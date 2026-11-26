@@ -704,9 +704,9 @@ mod tests {
     #[test]
     fn a_plain_text_export_is_named_after_its_vault_folder() {
         let exported = [
-            meta(0, "Notes-plain-text-2/", true, 0),
-            meta(1, "Notes-plain-text-2/My notes/", true, 0),
-            meta(2, "Notes-plain-text-2/My notes/docs/hi.txt", false, 5),
+            meta(0, "Notes-plain-text_2/", true, 0),
+            meta(1, "Notes-plain-text_2/My notes/", true, 0),
+            meta(2, "Notes-plain-text_2/My notes/docs/hi.txt", false, 5),
         ];
         assert_eq!(
             plain_text_package(&exported, true).map(|package| package.vault),

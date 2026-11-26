@@ -178,7 +178,7 @@ pub enum IncompleteReplacePolicy {
     ResetSettings,
     /// Delete `.upriv/` permanently, then create a fresh layout.
     Delete,
-    /// Rename `.upriv` → `.upriv-invalidated-<timestamp>` (append more stamps on collision).
+    /// Rename `.upriv` → `.upriv-invalidated-<stamp>` (`_<n>` after it on collision).
     Rename,
 }
 
@@ -385,7 +385,7 @@ fn walk_refuse_symlinks(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Rename `.upriv` → `.upriv-invalidated-<stamp>`; on collision append `-<n>`.
+/// Rename `.upriv` → `.upriv-invalidated-<stamp>`; on collision append `_<n>`.
 pub fn rename_incomplete_upriv(upriv: &Path) -> Result<PathBuf> {
     let parent = upriv.parent().ok_or_else(|| {
         UprivError::Io(std::io::Error::other(
@@ -396,7 +396,7 @@ pub fn rename_incomplete_upriv(upriv: &Path) -> Result<PathBuf> {
     let mut dest = parent.join(format!(".upriv-invalidated-{stamp}"));
     let mut n = 2;
     while dest.host_exists() {
-        dest = parent.join(format!(".upriv-invalidated-{stamp}-{n}"));
+        dest = parent.join(format!(".upriv-invalidated-{stamp}_{n}"));
         n += 1;
     }
     match crate::host_fs::rename(upriv, &dest) {
@@ -708,7 +708,7 @@ version =a broken
         let dest = rename_incomplete_upriv(&upriv).unwrap();
         assert_eq!(
             dest,
-            dir.path().join(format!(".upriv-invalidated-{stamp}-2"))
+            dir.path().join(format!(".upriv-invalidated-{stamp}_2"))
         );
         assert!(dest.join("marker").host_is_file());
     }

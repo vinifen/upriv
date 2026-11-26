@@ -23,14 +23,16 @@ function keyFileName(key: string): string {
 /**
  * The file an export of the backups `keys` writes into its folder: one keeps
  * its own name, several go into `upriv-backups-<id>.zip`. While that name is
- * taken core adds the next free `number` (`{name}-2.zip`, `export_backups`).
+ * taken core adds the next free `number` after an underscore
+ * (`{name}_2.zip`, `export_backups`), which no vault id holds, so the copy
+ * never reads as a backup of another vault.
  */
 export function backupExportFilename(keys: readonly string[], vaultId: string, number = 1): string {
   const stem =
     keys.length === 1
       ? keyFileName(keys[0]).replace(/\.zip$/, "")
       : `upriv-backups-${vaultId.trim()}`;
-  return number > 1 ? `${stem}-${number}.zip` : `${stem}.zip`;
+  return number > 1 ? `${stem}_${number}.zip` : `${stem}.zip`;
 }
 
 /**

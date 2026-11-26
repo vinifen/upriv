@@ -177,9 +177,9 @@ describe("applyImportVaultName", () => {
     ...createEmptyCreateVaultDraft([]),
     source: "import" as const,
     importKind: "file" as const,
-    importFileName: "test-plain-text-2.zip",
-    importFilePath: "/tmp/test-plain-text-2.zip",
-    displayName: "test-plain-text-2",
+    importFileName: "test-plain-text_2.zip",
+    importFilePath: "/tmp/test-plain-text_2.zip",
+    displayName: "test-plain-text_2",
   };
 
   it("names the vault after its folder, whatever the file is called", () => {

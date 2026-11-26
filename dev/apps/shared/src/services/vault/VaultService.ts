@@ -138,7 +138,7 @@ export interface VaultService {
    * job `job`. `-upriv.zip` = envelope of `store/` (no zip password). `.7z` =
    * logical stream (never `.enc` blobs). `-plain-text.zip` = the readable
    * files, not encrypted. When that name is already in the folder the
-   * file gets the next free number (`{display_name}-upriv-2.zip`, see
+   * file gets the next free number (`{display_name}-upriv_2.zip`, see
    * `vaultExportToast`); nothing is replaced.
    * Every file goes in; the result names the ones kept with zeros where their
    * data was missing or damaged. Rejects with `job_cancelled` after

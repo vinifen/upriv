@@ -1680,7 +1680,9 @@ impl OutsideZips {
 /// Copy backups of this vault into `dest_dir` as the job `job_id`. One keeps
 /// its own file name; several go into one Stored zip, `upriv-backups-<id>.zip`.
 /// A name already in the folder is never replaced: the file takes the next
-/// free number (`upriv-backups-<id>-2.zip`) and the export logs
+/// free number after an underscore (`<stamp>-<id>_2.zip`,
+/// `upriv-backups-<id>_2.zip`), which no vault id holds, so the copy never
+/// reads as a backup of another vault, and the export logs
 /// `backup_export_numbered`. A stopped or failed export leaves no file.
 ///
 /// Backups are frozen files, so this vault may be open and every other export
@@ -2717,14 +2719,28 @@ mode = "encrypted_dir"
         let stamps = std::slice::from_ref(&first);
         let written = export_backups(&root, "notes", stamps, out.path(), &test_job_id()).unwrap();
         let stem = file_of(&first).strip_suffix(".zip").unwrap();
-        assert_eq!(written.path, out.path().join(format!("{stem}-2.zip")));
+        assert_eq!(written.path, out.path().join(format!("{stem}_2.zip")));
         assert_eq!(written.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older");
 
         crate::host_fs::write(out.path().join("upriv-backups-notes.zip"), b"older").unwrap();
         let bundle =
             export_backups(&root, "notes", &[first, second], out.path(), &test_job_id()).unwrap();
-        assert_eq!(bundle.path, out.path().join("upriv-backups-notes-2.zip"));
+        assert_eq!(bundle.path, out.path().join("upriv-backups-notes_2.zip"));
+    }
+
+    #[test]
+    fn a_numbered_backup_export_is_not_a_backup_name() {
+        // An id may end in a number; the export's number follows an
+        // underscore, which no id holds, so the copy names no other vault.
+        for id in ["notes", "pictures-2"] {
+            let backup = backup_zip_filename("20261124193307", id).unwrap();
+            assert!(parse_zip_name(&backup).is_some());
+            let stem = backup.strip_suffix(".zip").unwrap();
+            let numbered = NumberedExportName::new(stem, "zip").file_name(2);
+            assert_eq!(numbered, format!("20261124193307-{id}_2.zip"));
+            assert_eq!(parse_zip_name(&numbered), None);
+        }
     }
 
     #[test]

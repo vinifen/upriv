@@ -6,7 +6,7 @@
 //! is complete. A file already using the name, or one still being written, is
 //! never replaced: the data-folder zip refuses that name (its window asks for
 //! another), and a vault or backup export takes the next free number
-//! (`Notes-upriv-2.zip`).
+//! (`Notes-upriv_2.zip`).
 
 use std::io::ErrorKind;
 use std::panic::AssertUnwindSafe;
@@ -80,7 +80,9 @@ impl ExportFile {
 const EXPORT_NAME_NUMBER_MAX: u32 = 9_999;
 
 /// An export file name that takes a number while it is taken:
-/// `Notes-upriv.zip`, then `Notes-upriv-2.zip`, `Notes-upriv-3.zip`, …
+/// `Notes-upriv.zip`, then `Notes-upriv_2.zip`, `Notes-upriv_3.zip`, … The
+/// number follows an underscore, which no vault id holds, so it never reads
+/// as part of one.
 pub(super) struct NumberedExportName {
     stem: String,
     extension: String,
@@ -100,7 +102,7 @@ impl NumberedExportName {
         if number <= 1 {
             self.stem.clone()
         } else {
-            format!("{}-{number}", self.stem)
+            format!("{}_{number}", self.stem)
         }
     }
 
@@ -148,7 +150,7 @@ pub struct ExportedFile {
     pub path: PathBuf,
     pub size: u64,
     /// `1` for the export's own name; higher when that name was taken and the
-    /// file got this number (`Notes-upriv-2.zip`).
+    /// file got this number (`Notes-upriv_2.zip`).
     pub number: u32,
     /// Logical paths of the files a `.7z` or plain-text `.zip` kept with zeros
     /// where their data was missing or damaged. Empty for a zip of `store/`
@@ -327,16 +329,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let name = NumberedExportName::new("My notes-upriv", "zip");
         assert_eq!(name.file_name(1), "My notes-upriv.zip");
-        assert_eq!(name.file_name(3), "My notes-upriv-3.zip");
-        assert_eq!(name.stem(3), "My notes-upriv-3");
+        assert_eq!(name.file_name(3), "My notes-upriv_3.zip");
+        assert_eq!(name.stem(3), "My notes-upriv_3");
         assert_eq!(name.first_free(dir.path(), 1).unwrap(), 1);
 
         crate::host_fs::write(dir.path().join("My notes-upriv.zip"), b"older").unwrap();
         // A copy still being written holds its name too.
-        crate::host_fs::write(dir.path().join("My notes-upriv-2.zip.upriv-part"), b"half").unwrap();
+        crate::host_fs::write(dir.path().join("My notes-upriv_2.zip.upriv-part"), b"half").unwrap();
         assert_eq!(name.first_free(dir.path(), 1).unwrap(), 3);
         let target = NumberedExportTarget::new(dir.path(), name).unwrap();
-        assert_eq!(target.stem(), "My notes-upriv-3");
+        assert_eq!(target.stem(), "My notes-upriv_3");
     }
 
     #[test]
@@ -350,7 +352,7 @@ mod tests {
         let (dest, number) = name.install(dir.path(), &partial, 1).unwrap();
         assert_eq!(
             (dest.clone(), number),
-            (dir.path().join("My notes-sevenzip-2.7z"), 2)
+            (dir.path().join("My notes-sevenzip_2.7z"), 2)
         );
         assert_eq!(crate::host_fs::read(&dest).unwrap(), b"export");
         assert_eq!(

@@ -7,7 +7,7 @@
 //! holding one folder named after the vault's id. An import names the vault
 //! from the settings the file carries, so the file can be renamed. It never
 //! replaces a file already using that name: it takes the next free number
-//! instead (`{display_name}-upriv-2.zip`, with the package folder named the
+//! instead (`{display_name}-upriv_2.zip`, with the package folder named the
 //! same) and logs `vault_export_numbered`. Each
 //! export runs as a job the UI can stop by its id (`job_cancel`); a stopped or
 //! failed export removes the file it was writing, overwriting a plain-text one
@@ -516,7 +516,7 @@ mod tests {
         // An id with spaces around it names the same vault folder.
         let padded = export_store_zip(&root, " notes ", out.path(), &test_job_id()).unwrap();
         let members = zip_members(&padded.path);
-        assert_eq!(members[1], "My notes-upriv-2/notes/");
+        assert_eq!(members[1], "My notes-upriv_2/notes/");
         crate::host_fs::remove_file(&padded.path).unwrap();
         let plain = export_plain_zip(
             &root,
@@ -553,7 +553,7 @@ mod tests {
         let older = out.path().join("My notes-upriv.zip");
         crate::host_fs::write(&older, b"older export").unwrap();
         let zip = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
-        assert_eq!(zip.path, out.path().join("My notes-upriv-2.zip"));
+        assert_eq!(zip.path, out.path().join("My notes-upriv_2.zip"));
         assert_eq!(zip.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older export");
         // The package folder is named like the file; the vault folder is the
@@ -561,9 +561,9 @@ mod tests {
         let members = zip_members(&zip.path);
         assert_eq!(
             members[..2],
-            ["My notes-upriv-2/", "My notes-upriv-2/notes/"]
+            ["My notes-upriv_2/", "My notes-upriv_2/notes/"]
         );
-        assert!(members.contains(&"My notes-upriv-2/notes/store/header/vault.header".into()));
+        assert!(members.contains(&"My notes-upriv_2/notes/store/header/vault.header".into()));
 
         // A .7z still being written under the name holds it too.
         let writing = out.path().join("My notes-sevenzip.7z.upriv-part");
@@ -578,15 +578,15 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(seven.path, out.path().join("My notes-sevenzip-2.7z"));
+        assert_eq!(seven.path, out.path().join("My notes-sevenzip_2.7z"));
         assert_eq!(crate::host_fs::read(&writing).unwrap(), b"another export");
         assert_eq!(
             entry_names(out.path()),
             [
-                "My notes-sevenzip-2.7z",
                 "My notes-sevenzip.7z.upriv-part",
-                "My notes-upriv-2.zip",
-                "My notes-upriv.zip"
+                "My notes-sevenzip_2.7z",
+                "My notes-upriv.zip",
+                "My notes-upriv_2.zip"
             ]
         );
     }
@@ -1145,9 +1145,9 @@ mode = "encrypted_dir"
         let first = export();
         assert_eq!(first.path, out.path().join("My notes-plain-text.zip"));
         let second = export();
-        assert_eq!(second.path, out.path().join("My notes-plain-text-2.zip"));
+        assert_eq!(second.path, out.path().join("My notes-plain-text_2.zip"));
         let package = zip_package(&crate::host_fs::read(&second.path).unwrap());
-        assert_eq!(package, Package::new("My notes-plain-text-2", "notes"));
+        assert_eq!(package, Package::new("My notes-plain-text_2", "notes"));
         // The encrypted export has a name of its own.
         let encrypted = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
         assert_eq!(encrypted.path, out.path().join("My notes-upriv.zip"));

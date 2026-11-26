@@ -1306,7 +1306,7 @@ mod tests {
         assert_eq!(zip_names(&out), envelope);
 
         // An export holds the same envelope in its package.
-        let package = Package::new("Notes-upriv-2", "Notes");
+        let package = Package::new("Notes-upriv_2", "Notes");
         zip_store_with_config_to_path(
             &src,
             &StoreEnvelope::export(package),
@@ -1317,13 +1317,13 @@ mod tests {
         )
         .unwrap();
         let mut packaged = vec![
-            "Notes-upriv-2/".to_string(),
-            "Notes-upriv-2/Notes/".to_string(),
+            "Notes-upriv_2/".to_string(),
+            "Notes-upriv_2/Notes/".to_string(),
         ];
         packaged.extend(
             envelope
                 .iter()
-                .map(|name| format!("Notes-upriv-2/Notes/{name}")),
+                .map(|name| format!("Notes-upriv_2/Notes/{name}")),
         );
         assert_eq!(zip_names(&out), packaged);
     }

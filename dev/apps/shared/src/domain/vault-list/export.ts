@@ -143,8 +143,8 @@ const EXPORT_KIND_SUFFIX: Record<VaultExportFormat, string> = {
  * `{name}-upriv.zip`, `{name}-plain-text.zip`, `{name}-sevenzip.7z`. Inside,
  * a folder named like the file holds the vault's folder, which names the
  * vault when it is imported, so the file can be renamed. While that name is
- * taken core adds the next free `number` (`{name}-upriv-2.zip`), the same way
- * (`export_stem`, `NumberedExportName`).
+ * taken core adds the next free `number` after an underscore
+ * (`{name}-upriv_2.zip`), the same way (`export_stem`, `NumberedExportName`).
  */
 export function vaultExportFilename(
   displayName: string,
@@ -152,13 +152,13 @@ export function vaultExportFilename(
   number = 1,
 ): string {
   const stem = `${vaultFolderName(displayName)}-${EXPORT_KIND_SUFFIX[format]}`;
-  const name = number > 1 ? `${stem}-${number}` : stem;
+  const name = number > 1 ? `${stem}_${number}` : stem;
   return format === "seven_zip" ? `${name}.7z` : `${name}.zip`;
 }
 
 /**
  * The name core saved the export under when its own name was already in the
- * folder (`{name}-upriv-2.zip`), or `null` when it kept that name.
+ * folder (`{name}-upriv_2.zip`), or `null` when it kept that name.
  * `writtenPath` is the path the export answered with.
  */
 export function vaultExportSavedAs(

@@ -133,6 +133,9 @@ fn name_taken(index: &VaultIndex, parent: &str, base: &str) -> bool {
     }
 }
 
+/// `base`, or the first of `base_2`, `base_3`, … that `existing` does not
+/// hold. A file's number goes before its extension (`photo_2.jpg`), a
+/// folder's after its whole name (`Photos_2`).
 fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String {
     if !existing.iter().any(|n| n == base) {
         return base.to_string();
@@ -140,7 +143,7 @@ fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String 
     if folder {
         let mut index = 2;
         loop {
-            let candidate = format!("{base} {index}");
+            let candidate = format!("{base}_{index}");
             if !existing.iter().any(|n| n == &candidate) {
                 return candidate;
             }
@@ -153,7 +156,7 @@ fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String 
     };
     let mut index = 2;
     loop {
-        let candidate = format!("{stem}-{index}{ext}");
+        let candidate = format!("{stem}_{index}{ext}");
         if !existing.iter().any(|n| n == &candidate) {
             return candidate;
         }
@@ -544,6 +547,39 @@ mod tests {
         assert_eq!(from_ui_path("/a/b").unwrap(), "a/b");
         assert_eq!(to_ui_path("a/b"), "/a/b");
         assert!(from_ui_path("..").is_err());
+    }
+
+    #[test]
+    fn a_taken_name_takes_the_next_number_after_an_underscore() {
+        let taken = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            unique_with_pattern(&taken(&["notes.md"]), "photo.jpg", false),
+            "photo.jpg"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["photo.jpg"]), "photo.jpg", false),
+            "photo_2.jpg"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["photo.jpg", "photo_2.jpg"]), "photo.jpg", false),
+            "photo_3.jpg"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["archive.tar.gz"]), "archive.tar.gz", false),
+            "archive.tar_2.gz"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&[".env"]), ".env", false),
+            ".env_2"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["Photos"]), "Photos", true),
+            "Photos_2"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["v1.0", "v1.0_2"]), "v1.0", true),
+            "v1.0_3"
+        );
     }
 
     #[test]

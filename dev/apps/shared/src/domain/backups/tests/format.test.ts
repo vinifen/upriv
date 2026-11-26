@@ -23,10 +23,10 @@ describe("backupExportFilename", () => {
 
   it("adds the number core takes when the name is in the folder", () => {
     expect(backupExportFilename(["data/20260927151022-casis.zip"], "casis", 2)).toBe(
-      "20260927151022-casis-2.zip",
+      "20260927151022-casis_2.zip",
     );
     expect(backupExportFilename(["data/a.zip", "data/b.zip"], "casis", 3)).toBe(
-      "upriv-backups-casis-3.zip",
+      "upriv-backups-casis_3.zip",
     );
   });
 });

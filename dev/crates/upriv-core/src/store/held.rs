@@ -1090,9 +1090,9 @@ mod tests {
         store.write(&mut opened, "docs/b.txt", b"newer");
 
         let restored = restore_held(&store.dir, &mut opened.index, &[name]).unwrap();
-        assert_eq!(restored[0].path, "docs/b-2.txt");
+        assert_eq!(restored[0].path, "docs/b_2.txt");
         assert_eq!(store.read(&opened, "docs/b.txt"), b"newer");
-        assert_eq!(store.read(&opened, "docs/b-2.txt"), b"second");
+        assert_eq!(store.read(&opened, "docs/b_2.txt"), b"second");
     }
 
     #[test]

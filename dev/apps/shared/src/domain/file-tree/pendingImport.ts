@@ -1,6 +1,6 @@
 import { sanitizeLogicalFileName } from "./fileNameValidation";
 import { importPathSegments } from "./importPaths";
-import { addChild, isDescendantPath } from "./treeOps";
+import { addChild, isDescendantPath, uniqueName } from "./treeOps";
 import type { FileTreeNode } from "./types";
 import { fileBaseName, findNode, joinPath } from "./treeUtils";
 
@@ -49,20 +49,6 @@ export function walkPlaceholderEntries(
     type: "file",
     sessionId,
   }));
-}
-
-/** Same `name-2.ext` rule as `unique_file_name` in `upriv-core`. */
-export function uniqueLogicalFileName(existing: readonly string[], base: string): string {
-  if (!existing.includes(base)) return base;
-  const dot = base.lastIndexOf(".");
-  const stem = dot > 0 ? base.slice(0, dot) : base;
-  const ext = dot > 0 ? base.slice(dot) : "";
-  let index = 2;
-  for (;;) {
-    const candidate = `${stem}-${index}${ext}`;
-    if (!existing.includes(candidate)) return candidate;
-    index += 1;
-  }
 }
 
 function childrenAt(tree: FileTreeNode | undefined, parentPath: string): FileTreeNode[] {
@@ -128,7 +114,7 @@ export function planPendingImport(
         current = next;
         continue;
       }
-      const name = uniqueLogicalFileName(takenAt(current), raw);
+      const name = uniqueName(takenAt(current), raw);
       if (!takenAt(current).includes(name)) takenAt(current).push(name);
       current = joinPath(current, name);
       byPath.set(current, { path: current, type: "file", sessionId });

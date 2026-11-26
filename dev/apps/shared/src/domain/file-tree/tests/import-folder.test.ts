@@ -115,9 +115,9 @@ describe("folder import name policy", () => {
     ]);
 
     expect(skipped).toBe(0);
-    expect(paths).toEqual(["/pack/CON_.txt", "/pack/file_.md", "/pack/file_-2.md"]);
+    expect(paths).toEqual(["/pack/CON_.txt", "/pack/file_.md", "/pack/file__2.md"]);
     expect(getVaultFileContent(VAULT, "/pack/file_.md")?.content).toBe("q");
-    expect(getVaultFileContent(VAULT, "/pack/file_-2.md")?.content).toBe("p");
+    expect(getVaultFileContent(VAULT, "/pack/file__2.md")?.content).toBe("p");
   });
 
   it("does not create empty folders that were never listed as file ancestors", async () => {

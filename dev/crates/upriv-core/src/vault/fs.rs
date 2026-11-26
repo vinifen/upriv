@@ -2361,11 +2361,23 @@ mode = "encrypted_dir"
         let err = fs_create_named_file(&root, "notes", "/", "exact.txt").unwrap_err();
         assert!(matches!(err, UprivError::VaultPathExists(_)));
         let unique = fs_create_file(&root, "notes", "/", "exact.txt").unwrap();
-        assert_eq!(unique.0, "/exact-2.txt");
+        assert_eq!(unique.0, "/exact_2.txt");
         fs_mkdir(&root, "notes", "/inbox").unwrap();
         let moved =
             fs_relocate(&root, "notes", "/exact.txt", "/inbox", "renamed.txt", false).unwrap();
         assert_eq!(moved.0, "/inbox/renamed.txt");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_folder_created_beside_a_taken_name_takes_the_next_number_after_an_underscore() {
+        let (_tmp, root) = open_notes();
+        let create = |name: &str| fs_create_folder(&root, "notes", "/", name).unwrap().0;
+        assert_eq!(create("inbox"), "/inbox");
+        assert_eq!(create("inbox"), "/inbox_2");
+        assert_eq!(create("inbox"), "/inbox_3");
+        assert_eq!(create("v1.0"), "/v1.0");
+        assert_eq!(create("v1.0"), "/v1.0_2");
         close_vault(&root, "notes").unwrap();
     }
 
@@ -3115,10 +3127,10 @@ mode = "encrypted_dir"
         });
         let mut paths = [left.unwrap().0, right.unwrap().0];
         paths.sort();
-        assert_eq!(paths, ["/same-2.txt".to_string(), "/same.txt".to_string()]);
+        assert_eq!(paths, ["/same.txt".to_string(), "/same_2.txt".to_string()]);
         let mut bodies = [
             fs_read_file(&root, "notes", "/same.txt").unwrap(),
-            fs_read_file(&root, "notes", "/same-2.txt").unwrap(),
+            fs_read_file(&root, "notes", "/same_2.txt").unwrap(),
         ];
         bodies.sort();
         assert_eq!(bodies, [b"alpha-file".to_vec(), b"beta-file!!".to_vec()]);

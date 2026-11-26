@@ -3,7 +3,7 @@
 //! folder named after the vault's id, which holds the vault
 //! (`My notes-upriv/my-notes/…`). Import names the new vault after the name
 //! its settings carry ([`imported_vault_name`]), so the archive file can be
-//! renamed (`My notes-upriv-2.zip`) and the vault keeps its name.
+//! renamed (`My notes-upriv_2.zip`) and the vault keeps its name.
 //!
 //! The vault folder holds the vault's own files and nothing else. What an
 //! export carries about the vault, the `.upriv-config/` of a `.7z` or a
@@ -229,17 +229,17 @@ mod tests {
             "Notes_ 2026-plain-text"
         );
         assert_eq!(export_stem("CON", PackageKind::SevenZip), "vault-sevenzip");
-        let package = Package::new("Notes_ 2026-upriv-2", "notes-2026");
-        assert_eq!(package.root(), "Notes_ 2026-upriv-2/notes-2026");
+        let package = Package::new("Notes_ 2026-upriv_2", "notes-2026");
+        assert_eq!(package.root(), "Notes_ 2026-upriv_2/notes-2026");
         assert_eq!(
             package.member("a/b.txt"),
-            "Notes_ 2026-upriv-2/notes-2026/a/b.txt"
+            "Notes_ 2026-upriv_2/notes-2026/a/b.txt"
         );
     }
 
     #[test]
     fn an_import_takes_the_name_its_settings_carry_or_else_the_vault_folder() {
-        let package = Package::new("My notes-upriv-2", "my-notes");
+        let package = Package::new("My notes-upriv_2", "my-notes");
         assert_eq!(
             imported_vault_name(Some("My notes: 2026"), &package),
             "My notes: 2026"
