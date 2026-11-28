@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isVaultBlockingDataFolderChange,
+  isVaultDisplayStatusQuiet,
   isVaultSessionLive,
   isVaultFileManagerEligible,
   isVaultFileManagerRetained,
@@ -24,10 +25,15 @@ import {
 import { vaultRowFixture } from "./fixtures.shared";
 
 describe("resolveVaultDisplayStatus", () => {
-  it("shows a vault an import still fills as creating, so it offers no unlock", () => {
+  it("shows a vault a create makes as creating, and one an import fills as importing", () => {
+    expect(resolveVaultDisplayStatus(vaultRowFixture({ session: "creating" }))).toBe("creating");
     const status = resolveVaultDisplayStatus(vaultRowFixture({ session: "importing" }));
-    expect(status).toBe("creating");
+    expect(status).toBe("importing");
+    // Neither offers an unlock, nor reads as open.
+    expect(isVaultListRowUnlockTarget("creating")).toBe(false);
     expect(isVaultListRowUnlockTarget(status)).toBe(false);
+    expect(isVaultFileManagerEligible(vaultRowFixture({ session: "importing" }))).toBe(false);
+    expect(isVaultSessionLive(vaultRowFixture({ session: "importing" }))).toBe(false);
   });
 
   it("prioritizes session over persistence", () => {
@@ -67,6 +73,28 @@ describe("resolveVaultListStatus", () => {
     expect(isVaultListClosed(row, { queuedVaultIds: ["a"] })).toBe(false);
     expect(isVaultListClosed(row)).toBe(true);
     expect(isVaultListClosed(vaultRowFixture({ id: "a", session: "open" }))).toBe(false);
+  });
+
+  it("reads Importing once a create's import fills the vault, and for an import into one", () => {
+    const row = vaultRowFixture({ id: "a", session: null });
+    expect(resolveVaultListStatus(row, { creatingVaultIds: ["a"] })).toBe("creating");
+    expect(resolveVaultListStatus(row, { creatingVaultIds: ["a"], importingVaultIds: ["a"] })).toBe(
+      "importing",
+    );
+    expect(resolveVaultListStatus(row, { importingVaultIds: ["a"] })).toBe("importing");
+    expect(resolveVaultListStatus(row, { importingVaultIds: ["b"] })).toBe("closed");
+  });
+
+  it("counts importing as closed-vault work: busy, not quiet, and holding the vault", () => {
+    const row = vaultRowFixture({ id: "a", session: null });
+    const pipeline = { importingVaultIds: ["a"] };
+    expect(isVaultPipelineDisplayBusy("importing")).toBe(true);
+    expect(isVaultDisplayStatusQuiet("importing")).toBe(false);
+    expect(isVaultDisplayStatusQuiet("creating")).toBe(true);
+    expect(isVaultListClosed(row, pipeline)).toBe(false);
+    expect(isVaultBlockingDataFolderChange(row, pipeline)).toBe(true);
+    expect(vaultDeleteHold(row, pipeline)).toBe("busy");
+    expect(vaultStatusLabelKey("importing", "a", pipeline)).toBe("vault.status.importing");
   });
 
   it("prefers active opening over queued for the same id", () => {
@@ -281,10 +309,47 @@ describe("vaultStatusLabelKey", () => {
     expect(vaultStatusLabelKey("open", "notes", {}, autoClosed)).toBe("vault.status.open");
   });
 
-  it("offers Delete now on a deleting row until it was told once", () => {
-    expect(vaultDeleteNowOffered("deleting", "a")).toBe(true);
-    expect(vaultDeleteNowOffered("deleting", "a", { deleteNowVaultIds: ["a"] })).toBe(false);
-    expect(vaultDeleteNowOffered("closed", "a")).toBe(false);
+  it("offers Delete now while a running delete overwrites, for either kind of delete", () => {
+    const row = vaultRowFixture({ id: "a" });
+    const overwriting = { overwritingDeleteVaultIds: ["a"] };
+    expect(vaultDeleteNowOffered(row, "deleting", overwriting)).toBe(true);
+    expect(vaultDeleteNowOffered(row, "deleting_backups", overwriting)).toBe(true);
+    // A running `none` delete, one waiting, and one told already are not overwriting.
+    expect(vaultDeleteNowOffered(row, "deleting", { deletingVaultIds: ["a"] })).toBe(false);
+    expect(vaultDeleteNowOffered(row, "deleting_backups")).toBe(false);
+    expect(vaultDeleteNowOffered(row, "deleting", { deleteNowVaultIds: ["a"] })).toBe(false);
+    expect(vaultDeleteNowOffered(row, "closed", overwriting)).toBe(false);
+  });
+
+  it("offers Delete now on a delete that did not finish while its mode overwrites", () => {
+    const unfinished = (deleteMode?: "none" | "keys" | "all") =>
+      vaultRowFixture({ id: "a", session: "deleting", deleteUnfinished: true, deleteMode });
+    expect(vaultDeleteNowOffered(unfinished("keys"), "deleting")).toBe(true);
+    expect(vaultDeleteNowOffered(unfinished("all"), "deleting")).toBe(true);
+    expect(vaultDeleteNowOffered(unfinished("none"), "deleting")).toBe(false);
+    // Continue put it back in the queue: it is no longer unfinished.
+    expect(vaultDeleteNowOffered(unfinished("all"), "deleting", { deletingVaultIds: ["a"] })).toBe(
+      false,
+    );
+  });
+
+  it("names a delete of backups, and says Queued while it waits", () => {
+    const row = vaultRowFixture({ id: "a" });
+    const pipeline = { deletingBackupsVaultIds: ["a"] };
+    expect(resolveVaultListStatus(row, pipeline)).toBe("deleting_backups");
+    expect(vaultStatusLabelKey("deleting_backups", "a", pipeline)).toBe(
+      "vault.status.deleting_backups",
+    );
+    const queued = {
+      ...pipeline,
+      rowWork: { a: { startedAt: null, timed: true, stop: "ready" as const, stoppingSince: null } },
+    };
+    expect(vaultStatusLabelKey("deleting_backups", "a", queued)).toBe("vault.status.queued");
+    expect(isVaultPipelineDisplayBusy("deleting_backups")).toBe(true);
+    expect(isVaultDisplayStatusQuiet("deleting_backups")).toBe(false);
+    // It is closed-vault work: the data folder waits, and so does a delete of the vault.
+    expect(isVaultBlockingDataFolderChange(row, pipeline)).toBe(true);
+    expect(vaultDeleteHold(row, pipeline)).toBe("busy");
   });
 
   it("says a delete did not finish only while none of it runs here", () => {

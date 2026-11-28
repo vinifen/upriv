@@ -405,7 +405,9 @@ impl<R: Read> Read for BudgetReader<R> {
 
 /// Stage every entry and return the carried layout when `keep_workspace` asks
 /// for it. A full wave seals the index, and the tail is sealed once at the end.
-/// A returned error, or a stop of `job`, still abandons the new vault.
+/// A returned error or a stop of `job` ends the fill, and [`fill_new_vault`]
+/// settles the new vault: it keeps the files that got in, and deletes it only
+/// when none did.
 fn ingest_planned<R: Read + Seek>(
     root: &VaultRoot,
     vault_id: &str,

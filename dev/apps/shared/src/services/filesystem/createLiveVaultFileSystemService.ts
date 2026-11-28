@@ -7,6 +7,7 @@ import {
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
   type OsFolderAnswer,
+  type ImportRoomRequest,
   type VaultFileContent,
   type VaultFileLanguage,
 } from "../../domain";
@@ -44,8 +45,10 @@ export interface LiveVaultFileSystemRpc {
     parentPath: string,
     name: string,
     osPath: string,
+    sourceFolder: string,
     job: string,
   ): Promise<{ path: string; revision: number }>;
+  importRoom(request: ImportRoomRequest): Promise<number | null>;
   truncate(id: string, path: string, size: number): Promise<number>;
   createFile(
     id: string,
@@ -328,10 +331,19 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async importFileFromOsPath(vaultId, parentPath, fileName, osPath, job) {
-      const created = await rpc.importOsFile(vaultId, parentPath, fileName, osPath, job);
+    async importFileFromOsPath(vaultId, parentPath, fileName, osPath, sourceFolder, job) {
+      const created = await rpc.importOsFile(
+        vaultId,
+        parentPath,
+        fileName,
+        osPath,
+        sourceFolder,
+        job,
+      );
       return created.path;
     },
+
+    importRoom: (request) => rpc.importRoom(request),
 
     async createFolder(vaultId, parentPath, baseName) {
       try {

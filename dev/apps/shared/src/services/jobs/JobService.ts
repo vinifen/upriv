@@ -26,4 +26,10 @@ export interface JobService {
    * goes on without it. `false` when the job writes none now.
    */
   skipBackup(job: string): Promise<boolean>;
+  /**
+   * Delete now for a delete running as the job (`job_hurry`): what it has not
+   * overwritten yet goes with no overwrite. `false` when no job runs under
+   * that id.
+   */
+  hurry(job: string): Promise<boolean>;
 }

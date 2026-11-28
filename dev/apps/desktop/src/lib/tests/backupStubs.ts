@@ -32,6 +32,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
         device: null,
         status: "ok",
         entries,
+        deleting: [],
       },
     ],
   };
@@ -41,7 +42,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
 export function backupServiceStub(overrides: Partial<BackupService> = {}): BackupService {
   return {
     listBackups: async () => dataFolderListing([]),
-    deleteBackups: async () => undefined,
+    deleteBackups: async () => ({ removed: 0, keptFolders: [] }),
     promoteToSave: async () => undefined,
     renameBackup: async (_vaultId, key) => backupEntry(key),
     forgetFolder: async () => undefined,

@@ -5,6 +5,7 @@
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod backup;
+mod backup_delete;
 mod backup_folder;
 mod closed_store;
 mod config_folder;
@@ -13,6 +14,7 @@ mod data_folder;
 mod data_folder_export;
 mod delete;
 mod embedded_settings;
+mod erase;
 mod export;
 mod export_folder;
 mod files_zip;
@@ -20,6 +22,7 @@ mod folder_status;
 pub(crate) mod fs;
 mod header_commit;
 mod import;
+mod import_into;
 mod import_job;
 mod import_slots;
 mod key_pass;
@@ -59,10 +62,11 @@ use crate::store::{
 
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
-    backup_listing, backup_zip_file, delete_backups, export_backups, forget_backup_folder,
-    list_backups, promote_backup_save, rename_backup, save_backup_now, BackupEntry, BackupListing,
-    BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
+    backup_listing, export_backups, forget_backup_folder, list_backups, promote_backup_save,
+    rename_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing, BackupSection,
+    BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
+pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub use config_folder::{ExportInclude, ImportExtras};
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
@@ -72,8 +76,9 @@ pub use data_folder::{
     DataFolderView,
 };
 pub use data_folder_export::{export_data_folder, DataFolderExport};
-pub use delete::{delete_vault, hurry_delete, OutsideBackups, VaultDeleteOutcome};
+pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
 pub use embedded_settings::EmbeddedVaultSettings;
+pub use erase::DeleteMode;
 pub use export::{export_logical_seven_zip, export_plain_zip, export_store_zip};
 pub use export_folder::ExportedFile;
 pub use files_zip::{
@@ -92,6 +97,7 @@ pub use import::{
     read_import_archive_bytes, read_import_zip_bytes_settings, read_import_zip_settings,
     StoreZipSettings,
 };
+pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
 pub use import_slots::{import_slots, import_slots_for};
 pub use key_pass::{update_key_copies, vault_key_status, KeyCopies, KeyStatus};
@@ -102,8 +108,9 @@ pub use open_close::{
     CloseBackupReason, CloseState, CloseVaultOutcome, StorageReset, VaultOpened,
 };
 pub use os_import::{
-    abort_import_vault, finish_import_session, import_logical_os_path, ingest_import_directory,
-    ingest_import_reader, open_import_session, BlockedItems,
+    abort_import_vault, finish_import_session, import_logical_os_path, import_room,
+    ingest_import_directory, ingest_import_reader, open_import_session, BlockedItems,
+    ImportUnreadable,
 };
 pub use partial::{hurry_partial_wipes, wait_for_partial_wipes};
 pub use password_change::{
@@ -156,8 +163,9 @@ pub struct VaultListItem {
     /// Beside closed: `open`, `recovery` (also a vault whose import a quit
     /// or a crash cut off: `import_unfinished`), `deleting` (a delete
     /// started, or a vault whose create or store copy was cut off, which the
-    /// launch sweep removes), or `importing` (a create or an import still
-    /// makes or fills it).
+    /// launch sweep removes), `creating` (a create or a store copy still
+    /// makes it), or `importing` (an import fills it: one that made it, from
+    /// its unlock on, or one into the vault as it is).
     pub session: Option<&'static str>,
     pub storage_mode: VaultStorageMode,
     pub order: i64,
@@ -176,6 +184,9 @@ pub struct VaultListItem {
     /// The row is `deleting` and no delete of it runs in this process: one
     /// that a quit or a crash stopped, which Continue goes on with.
     pub delete_unfinished: bool,
+    /// The mode a delete that started goes on with, while `[deleting]` is in
+    /// its `config.toml`.
+    pub delete_mode: Option<DeleteMode>,
     /// The row is `recovery` because a quit or a crash cut off the import
     /// that filled it: an unlock keeps the files it got in.
     pub import_unfinished: bool,
@@ -369,14 +380,18 @@ fn list_item_from_entry(
     // copy makes is recorded, and a cut-off one, with nothing to keep, is
     // removed by the launch sweep. One an import fills is marked
     // `[importing]`, and a cut-off one is in recovery: the person keeps what
-    // got in or deletes it. While either runs, the row is `importing`.
+    // got in or deletes it. While a create or a copy runs the row is
+    // `creating`; while an import's session holds any vault (one it fills,
+    // closed to the person meanwhile), or a marked vault is held, it is
+    // `importing`. Neither is ever `open`.
     let making = listed.imports.contains(&entry.id);
     let filling = entry.config.importing.is_some();
-    let running =
-        (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
+    let held = (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
     let deleting = entry.config.deleting.is_some();
-    let session = if running {
+    let session = if crate::session::is_vault_ingest_at(&entry.vault_dir) {
         Some("importing")
+    } else if held {
+        Some(if making { "creating" } else { "importing" })
     } else if making {
         Some("deleting")
     } else if is_vault_open_at(&entry.vault_dir) {
@@ -426,6 +441,7 @@ fn list_item_from_entry(
         key_count: header.map_or(0, |probe| probe.keys),
         password_change,
         delete_unfinished: deleting && !making && !is_vault_closing_at(&entry.vault_dir),
+        delete_mode: entry.config.deleting.map(|deleting| deleting.mode),
         import_unfinished,
         plain_leftover,
         plain_records,

@@ -11,6 +11,10 @@ import {
   formatImportOutcomeToast,
   importLogicalFiles,
   importFileSlots,
+  filesTooLarge,
+  importSpaceShortText,
+  sourceFolderOf,
+  withTooLarge,
   getParentPath,
   isInternalVaultPath,
   isInternalVaultFileName,
@@ -76,6 +80,7 @@ import {
   FolderPickerUnavailableError,
   listGrantedImportFolder,
   nativeOsPathFromImportUri,
+  pickedFolderAnswers,
   pickImportFolderGrant,
   uriByteSource,
   type MobileImportFile,
@@ -535,10 +540,25 @@ export function useVaultFileManager({
       const prepared = preparedSession != null;
       const sessionId = preparedSession ?? beginImportSession();
       const signal = importAbortRef.current.signal;
-      const relativePaths = files.map((file) => file.relativePath);
       importPeekRef.current = null;
       try {
-        if (!prepared && files.length > IMPORT_EXPLORER_SKELETON_FILES) {
+        // The room on the data folder's drive, before the first file. A
+        // phone asks nothing before a batch, so a file the drive cannot hold
+        // is left out and named at the end with the rest.
+        let tooLarge: MobileImportFile[];
+        try {
+          tooLarge =
+            files.length > 0 ? await filesTooLarge(files, (file) => file.size, fs.importRoom) : [];
+        } catch (error) {
+          clearImportSession(sessionId);
+          showToast(
+            importSpaceShortText(error, t) ?? t(mobileErrorI18nKey(error, "error.unexpected")),
+          );
+          return;
+        }
+        const fitted = files.filter((file) => !tooLarge.includes(file));
+        const relativePaths = fitted.map((file) => file.relativePath);
+        if (!prepared && fitted.length > IMPORT_EXPLORER_SKELETON_FILES) {
           setPendingImports((prev) =>
             replaceSessionPending(prev, sessionId, walkPlaceholderEntries(parentPath, sessionId)),
           );
@@ -549,8 +569,9 @@ export function useVaultFileManager({
         await yieldToPaint();
         const planTree = treeRef.current;
         const plannedByRelative = plannedImportPathMap(parentPath, relativePaths, planTree);
-        const skeleton = files.length > IMPORT_EXPLORER_SKELETON_FILES;
-        const result = await importLogicalFiles(files, {
+        const skeleton = fitted.length > IMPORT_EXPLORER_SKELETON_FILES;
+        const pickedFolder = options?.releaseSafTree;
+        const result = await importLogicalFiles(fitted, {
           vaultId,
           parentPath,
           skippedUnsupported: options?.skippedUnsupported,
@@ -559,6 +580,7 @@ export function useVaultFileManager({
           importFile: fs.importFile,
           signal,
           importSlots: importFileSlots(nativeProcessorCount(), true),
+          sourceAnswers: pickedFolder ? () => pickedFolderAnswers(pickedFolder) : undefined,
           importBinaryFile: async (id, parent, name, file) => {
             if (Platform.OS === "android" && file.uri.startsWith("content:")) {
               const target = joinPath(parent, name);
@@ -569,7 +591,16 @@ export function useVaultFileManager({
             }
             const osPath = nativeOsPathFromImportUri(file.cacheUri ?? file.uri);
             if (osPath) {
-              return withImportJob((job) => fs.importFileFromOsPath(id, parent, name, osPath, job));
+              return withImportJob((job) =>
+                fs.importFileFromOsPath(
+                  id,
+                  parent,
+                  name,
+                  osPath,
+                  sourceFolderOf(osPath, file.relativePath),
+                  job,
+                ),
+              );
             }
             const source = await uriByteSource(file);
             return fs.importFileFromBytes(id, parent, name, source);
@@ -608,6 +639,19 @@ export function useVaultFileManager({
           },
         });
 
+        const leftOut = withTooLarge(
+          result.leftOut.count > 0 ? result.leftOut : null,
+          tooLarge.map((file) => file.relativePath),
+          fitted.length,
+        );
+        if (leftOut) {
+          const report: ImportBlockedReport = {
+            vaultName: entry.displayName,
+            blocked: leftOut,
+            stage: "left_out",
+          };
+          setLeftOutReports((prev) => [...prev, report]);
+        }
         if (signal.aborted && result.importedPaths.length === 0) {
           clearImportSession(sessionId);
           return;
@@ -616,15 +660,6 @@ export function useVaultFileManager({
         if (!signal.aborted && options?.openFirstViewable && !importPeekRef.current) {
           const toOpen = result.importedPaths.find((path) => fs.isFileViewable(vaultId, path));
           if (toOpen) dispatch({ type: "open_file", path: toOpen });
-        }
-
-        if (result.leftOut.count > 0) {
-          const report: ImportBlockedReport = {
-            vaultName: entry.displayName,
-            blocked: result.leftOut,
-            stage: "left_out",
-          };
-          setLeftOutReports((prev) => [...prev, report]);
         }
         const message = formatImportOutcomeToast(
           result.importedPaths.length,
@@ -636,6 +671,8 @@ export function useVaultFileManager({
           showToast(
             t("modal.file_manager.toast.import_write_failed", { name: result.writeFailureName }),
           );
+        } else if (result.sourceGone) {
+          showToast(t("error.import_source_gone"));
         } else if (options?.releaseSafTree) {
           const note = t("vault.create.option.import_folder_dot_note");
           showToast(message ? `${message} ${note}` : note);

@@ -84,11 +84,11 @@ pub fn is_keys_io_method(method: &str) -> bool {
     )
 }
 
-/// The delete of a vault. Own worker: overwriting every key copy must not
-/// sit ahead of a close, and Delete now (`vault_delete_hurry`) answers on
-/// stdin while it runs.
+/// The delete of a vault or of its backups, one at a time. Own worker: its
+/// overwrite must not sit ahead of a close, and Delete now (`job_hurry`)
+/// answers on stdin while it runs.
 pub fn is_delete_io_method(method: &str) -> bool {
-    method == "vault_delete"
+    matches!(method, "vault_delete" | "backup_delete")
 }
 
 /// The pass after an open that makes every key copy the header's. Own worker:
@@ -108,6 +108,7 @@ pub fn is_pack_io_method(method: &str) -> bool {
             | "vault_import_7z"
             | "vault_import_files_zip"
             | "vault_import_os_path"
+            | "vault_import_into"
             | "vault_export"
             | "vault_unfinished_sweep"
             | "vault_plain_remove"
@@ -120,8 +121,9 @@ pub fn is_pack_io_method(method: &str) -> bool {
 /// for a data folder that answers, where an unlock would put a vault's files,
 /// an encrypted vault's unlocked folder after its open, and listing,
 /// deleting, pinning, naming, and forgetting
-/// backups; and the sizes Info measures by walking every file of a vault or
-/// of the data folder. A folder can be a sleeping or dead drive, and a walk
+/// backups; the sizes Info measures by walking every file of a vault or of
+/// the data folder; and the room an import needs on the data folder's drive.
+/// A folder can be a sleeping or dead drive, and a walk
 /// of many files takes long on a slow one, so they stay off stdin, where a
 /// stop and Close now arrive, on a lane of several threads, so the rows of a
 /// list check side by side. The backups themselves run on the close and pack
@@ -134,12 +136,12 @@ pub fn is_folder_method(method: &str) -> bool {
             | "vault_unlocked_destination"
             | "vault_unlocked_folder_attach"
             | "backup_list"
-            | "backup_delete"
             | "backup_promote"
             | "backup_rename"
             | "backup_folder_forget"
             | "vault_disk_usage"
             | "data_folder_size"
+            | "import_room"
     )
 }
 
@@ -285,13 +287,14 @@ mod tests {
             heavy_lane("vault_close", &empty),
             heavy_lane("vault_change_password", &empty)
         );
+        // Both deletes share one lane: one runs at a time.
         assert_eq!(heavy_lane("vault_delete", &empty), Some(HeavyLane::Delete));
+        assert_eq!(heavy_lane("backup_delete", &empty), Some(HeavyLane::Delete));
         assert_eq!(
             heavy_lane("vault_key_copies_update", &empty),
             Some(HeavyLane::KeyCopies)
         );
-        // Delete now and Close now answer on stdin, beside the work they hurry.
-        assert_eq!(heavy_lane("vault_delete_hurry", &empty), None);
+        // Close now answers on stdin, beside the close it hurries.
         assert_eq!(heavy_lane("vault_close_hurry", &empty), None);
         assert_eq!(
             heavy_lane("vault_close", &empty),
@@ -311,6 +314,10 @@ mod tests {
             Some(HeavyLane::Pack)
         );
         assert_eq!(
+            heavy_lane("vault_import_into", &empty),
+            Some(HeavyLane::Pack)
+        );
+        assert_eq!(
             heavy_lane("vault_import_zip", &empty),
             Some(HeavyLane::Pack)
         );
@@ -322,12 +329,12 @@ mod tests {
             "vault_unlocked_destination",
             "vault_unlocked_folder_attach",
             "backup_list",
-            "backup_delete",
             "backup_promote",
             "backup_rename",
             "backup_folder_forget",
             "vault_disk_usage",
             "data_folder_size",
+            "import_room",
         ] {
             assert_eq!(
                 heavy_lane(method, &empty),
@@ -355,6 +362,7 @@ mod tests {
         assert_eq!(heavy_lane("job_status", &empty), None);
         assert_eq!(heavy_lane("job_cancel", &empty), None);
         assert_eq!(heavy_lane("job_skip_backup", &empty), None);
+        assert_eq!(heavy_lane("job_hurry", &empty), None);
         assert_ne!(
             heavy_lane("vault_close", &empty),
             heavy_lane("vault_import_7z", &empty)
@@ -414,6 +422,7 @@ mod tests {
             "data_folder_search",
             "data_folder_size",
             "folder_status",
+            "import_room",
             "vault_change_kdf",
             "vault_change_password",
             "vault_change_storage",
@@ -426,6 +435,7 @@ mod tests {
             "vault_fs_import_os_file",
             "vault_import_7z",
             "vault_import_files_zip",
+            "vault_import_into",
             "vault_import_os_path",
             "vault_import_probe",
             "vault_import_zip",

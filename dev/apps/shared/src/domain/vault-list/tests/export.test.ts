@@ -219,6 +219,14 @@ describe("vaultCanExport", () => {
     expect(vaultCanExport(vault, { deletingVaultIds: ["other"] })).toBe(true);
   });
 
+  it("blocks a vault a create makes or an import fills, here or in core", () => {
+    expect(vaultCanExport(vaultListItemFixture({ session: "creating" }))).toBe(false);
+    expect(vaultCanExport(vaultListItemFixture({ session: "importing" }))).toBe(false);
+    const vault = vaultListItemFixture({ id: "a", session: null });
+    expect(vaultCanExport(vault, { importingVaultIds: ["a"] })).toBe(false);
+    expect(vaultCanExport(vault, { importingVaultIds: ["other"] })).toBe(true);
+  });
+
   it("blocks in-flight opening, closing, creating, and queued pipelines", () => {
     const vault = vaultListItemFixture({ id: "a", session: null });
     expect(vaultCanExport(vault, { openingVaultIds: ["a"] })).toBe(false);

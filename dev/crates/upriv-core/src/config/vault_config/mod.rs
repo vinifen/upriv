@@ -562,6 +562,7 @@ path = "relative/backups"
             },
             deleting: Some(VaultDeletingSection {
                 outside_backups: true,
+                mode: crate::vault::DeleteMode::None,
             }),
             importing: Some(VaultImportingSection {
                 started_at: "2026-11-24T00:20:46.000Z".into(),

@@ -20,7 +20,8 @@ import { VaultGroupSettingsModal } from "./modals/VaultGroupSettingsModal";
 import { VaultGroupsModal } from "./modals/VaultGroupsModal";
 import { VaultNoteModal } from "./modals/VaultNoteModal";
 import { ExportVaultModal } from "./modals/ExportVaultModal";
-import { DeleteNowModal } from "./modals/DeleteNowModal";
+import { ImportIntoVaultModal } from "./modals/ImportIntoVaultModal";
+import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { VaultDeleteModal } from "./modals/VaultDeleteModal";
 import { VaultGroupsInvalidBanner } from "./VaultGroupsInvalidBanner";
 import { VaultList } from "./row/VaultList";
@@ -62,6 +63,7 @@ export function VaultListPage() {
     deleteVault,
     createVault,
     importDrop,
+    importInto,
     exportVault,
   } = screen;
 
@@ -129,6 +131,7 @@ export function VaultListPage() {
           onOpenGroupDelete={list.onOpenGroupDelete}
           onToggleGroupCollapsed={list.onToggleGroupCollapsed}
           onExportVault={list.onExportVault}
+          onOpenImportInto={list.onOpenImportInto}
           onOpenFileManager={screen.openFromVault}
           onLockVault={list.onLockVault}
           onUnlockVault={list.onUnlockVault}
@@ -178,18 +181,29 @@ export function VaultListPage() {
         onExport={backups.onExport}
         onExportBusy={backups.onExportBusy}
         onStopExport={backups.onStopExport}
+        deleteAllowed={backups.deleteAllowed}
+        deleteQueue={backups.deleteQueue}
+        onDelete={backups.onDelete}
+        onCancelDelete={backups.onCancelDelete}
+        onDeleteNow={backups.onDeleteNow}
       />
       <VaultDeleteModal
         vault={deleteVault.vault}
         pipelineListStatus={list.pipelineListStatus}
-        job={deleteVault.job}
+        queue={deleteVault.queue}
         onClose={deleteVault.onClose}
         onDelete={deleteVault.onDelete}
+        onCancel={deleteVault.onCancel}
       />
-      <DeleteNowModal
-        vault={list.deleteNowVault}
-        onCancel={list.onCancelDeleteNow}
-        onConfirm={list.onConfirmDeleteNow}
+      <DeleteNowModal {...list.deleteNow} />
+      <ImportIntoVaultModal
+        vault={importInto.vault}
+        pipelineListStatus={list.pipelineListStatus}
+        job={importInto.job}
+        retry={importInto.retry}
+        onClose={importInto.onClose}
+        onImport={importInto.onImport}
+        onStop={importInto.onStop}
       />
       <ExportVaultModal
         vault={exportVault.vault}

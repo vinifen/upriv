@@ -5,6 +5,7 @@ import type {
   VaultFileLanguage,
 } from "../../domain/file-tree";
 import type { OsFolderAnswer } from "../../domain/folder-lists";
+import type { ImportRoomRequest } from "../../domain/vault-create/importRoom";
 
 /** Slice-only byte source so large files never sit in RAM as one buffer. */
 export interface VaultBinaryByteSource {
@@ -50,15 +51,25 @@ export interface VaultFileSystemService {
   /**
    * Daemon/FFI streams `osPath` into `store/` (no renderer/JSON file bytes),
    * as the job `job`. The file is in the sealed index when this resolves; a
-   * stop rejects with `job_cancelled` and leaves nothing of it.
+   * stop rejects with `job_cancelled` and leaves nothing of it. A file that
+   * cannot be read rejects with `import_source_unreadable`, or with
+   * `import_source_gone` when `sourceFolder`, the folder the batch's chosen
+   * items came from, no longer answers either.
    */
   importFileFromOsPath(
     vaultId: string,
     parentPath: string,
     fileName: string,
     osPath: string,
+    sourceFolder: string,
     job: string,
   ): Promise<string | null>;
+  /**
+   * The room for a batch on the data folder's drive, before its first file:
+   * the largest file the drive holds when one of the files is above it,
+   * otherwise `null`. Files that do not fit reject with `import_space_short`.
+   */
+  importRoom(request: ImportRoomRequest): Promise<number | null>;
   createFolder(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
   ensureFolder(vaultId: string, parentPath: string, folderName: string): Promise<string | null>;
   renamePath(vaultId: string, path: string, newName: string): Promise<string | null>;

@@ -255,9 +255,10 @@ describe("importLogicalFiles", () => {
   });
 
   it.each([1, 3])(
-    "leaves out a file core could not read, with why, and goes on (%i slots)",
+    "leaves out a file core could not read twice, with why, and goes on (%i slots)",
     async (slots) => {
       const dropped: string[] = [];
+      const tries: string[] = [];
       const result = await importLogicalFiles(
         [
           { name: "a.txt", relativePath: "pack/a.txt" },
@@ -272,6 +273,7 @@ describe("importLogicalFiles", () => {
           importFile: () => null,
           importSlots: slots,
           importBinaryFile: async (_id, parent, name) => {
+            tries.push(name);
             if (name === "b.txt") {
               throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "no", {
                 path: "/home/a/pack/b.txt",
@@ -286,9 +288,119 @@ describe("importLogicalFiles", () => {
       expect(result.importedPaths).toEqual(["/pack/a.txt", "/pack/c.txt"]);
       expect(result.leftOut.items).toEqual([{ path: "pack/b.txt", reason: "permission" }]);
       expect(result.writeFailureName).toBeNull();
-      expect(dropped).toEqual(["pack/b.txt"]);
+      // Tried once more after the rest, and dropped each time.
+      expect(tries.filter((name) => name === "b.txt")).toHaveLength(2);
+      expect(tries[tries.length - 1]).toBe("b.txt");
+      expect(dropped).toEqual(["pack/b.txt", "pack/b.txt"]);
     },
   );
+
+  it("imports a file that reads the second time it is tried", async () => {
+    let held = true;
+    const result = await importLogicalFiles(
+      [
+        { name: "a.txt", relativePath: "a.txt" },
+        { name: "b.txt", relativePath: "b.txt" },
+      ],
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "",
+        ensureFolder: () => "/",
+        importFile: () => null,
+        importBinaryFile: async (_id, _parent, name) => {
+          if (name === "a.txt" && held) {
+            // Another program lets go of it once the rest is in.
+            held = false;
+            throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "busy", {
+              reason: "unreadable",
+            });
+          }
+          return `/${name}`;
+        },
+      },
+    );
+    expect(result.importedPaths).toEqual(["/a.txt", "/b.txt"]);
+    expect(result.leftOut.count).toBe(0);
+  });
+
+  it("names a dropped folder none of whose files got in as one line", async () => {
+    const result = await importLogicalFiles(
+      ["Trip/day0/a.jpg", "Trip/day0/b.jpg", "Trip/day1/c.jpg"].map((relativePath) => ({
+        name: relativePath.split("/").pop() ?? "",
+        relativePath,
+      })),
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "",
+        ensureFolder: async (_id, parent, name) =>
+          parent === "/" ? `/${name}` : `${parent}/${name}`,
+        importFile: () => null,
+        importBinaryFile: async (_id, parent, name) => {
+          if (parent === "/Trip/day0") {
+            throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "no", {
+              reason: "permission",
+            });
+          }
+          return `${parent}/${name}`;
+        },
+      },
+    );
+    expect(result.leftOut).toEqual({
+      count: 2,
+      items: [{ path: "Trip/day0", reason: "permission", files: 2 }],
+      whole: false,
+    });
+  });
+
+  it("ends the batch when core says what it came from is gone", async () => {
+    const started: string[] = [];
+    const result = await importLogicalFiles(
+      ["a.txt", "b.txt", "c.txt"].map((name) => ({ name, relativePath: name })),
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "",
+        ensureFolder: () => "/",
+        importFile: () => null,
+        importBinaryFile: async (_id, _parent, name) => {
+          started.push(name);
+          if (name === "b.txt") throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_GONE, "gone");
+          return `/${name}`;
+        },
+      },
+    );
+    expect(started).toEqual(["a.txt", "b.txt"]);
+    expect(result.sourceGone).toBe(true);
+    expect(result.importedPaths).toEqual(["/a.txt"]);
+    expect(result.leftOut.count).toBe(0);
+  });
+
+  it("ends the batch when a file is gone and what it came from no longer answers", async () => {
+    let answers = true;
+    const result = await importLogicalFiles(
+      ["a.txt", "b.txt", "c.txt"].map((name) => ({ name, relativePath: name })),
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "",
+        ensureFolder: () => "/",
+        importFile: () => null,
+        importBinaryFile: async (_id, _parent, name) => {
+          if (name === "a.txt") return "/a.txt";
+          answers = false;
+          throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "gone", {
+            reason: "missing",
+          });
+        },
+        sourceAnswers: async () => answers,
+      },
+    );
+    expect(result.sourceGone).toBe(true);
+    expect(result.importedPaths).toEqual(["/a.txt"]);
+    expect(result.leftOut.count).toBe(0);
+  });
 
   it("treats a thrown ensureFolder as import_write_failed and stops the batch", async () => {
     const imported: string[] = [];
@@ -425,6 +537,36 @@ describe("importLogicalFiles", () => {
     expect(started).not.toContain("c.txt");
     expect(result.importedPaths).toContain("/a.txt");
     expect(result.writeFailureName).toBeNull();
+  });
+
+  it("names a file already left out when the batch stops before the next file", async () => {
+    const abort = new AbortController();
+    let reads = 0;
+    const result = await importLogicalFiles(
+      ["a.txt", "b.txt"].map((name) => ({ name, relativePath: name })),
+      {
+        vaultId: "v",
+        parentPath: "/",
+        signal: abort.signal,
+        readContent: async (file) => {
+          reads += 1;
+          if (file.name === "a.txt") {
+            abort.abort();
+            throw new Error("denied");
+          }
+          return "b";
+        },
+        ensureFolder: () => "/",
+        importFile: async (_id, _parent, name) => `/${name}`,
+      },
+    );
+    expect(reads).toBe(1);
+    expect(result.importedPaths).toEqual([]);
+    expect(result.leftOut).toEqual({
+      count: 1,
+      items: [{ path: "a.txt", reason: "unreadable" }],
+      whole: false,
+    });
   });
 });
 

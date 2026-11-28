@@ -26,6 +26,7 @@ function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
     status: async () => null,
     cancel: vi.fn(async () => undefined),
     skipBackup: async () => false,
+    hurry: async () => false,
   };
 }
 

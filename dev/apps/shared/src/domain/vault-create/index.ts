@@ -35,17 +35,25 @@ export {
 export {
   IMPORT_BLOCK_REASON_I18N,
   IMPORT_BLOCKED_LIST_MAX,
-  importBlockedError,
+  emptyImportList,
   importBlockedList,
+  importBlockedUnnamed,
+  importLeftOutCount,
+  importLeftOutList,
   importSourceReason,
+  importSpaceShort,
+  importSpaceShortText,
+  leftOutReport,
   parseImportBlocked,
   parseImportEnding,
+  withTooLarge,
   type ImportBlocked,
   type ImportBlockedItem,
   type ImportBlockedReport,
   type ImportBlockReason,
   type ImportEnding,
 } from "./importBlocked";
+export { filesTooLarge, type ImportRoomCheck, type ImportRoomRequest } from "./importRoom";
 export {
   NO_CREATE_VAULT_LISTS,
   canSubmitCreateVault,

@@ -105,7 +105,11 @@ export {
   storageChangeReportLines,
   type StorageChangeResult,
 } from "./storageChange";
-export { parseVaultDeleteOutcome, type VaultDeleteOutcome } from "./delete";
+export {
+  parseVaultDeleteOutcome,
+  type VaultDeleteOutcome,
+  type VaultDeleteRequest,
+} from "./delete";
 export type { VaultRebuildResult } from "./rebuild";
 export {
   parseBackupSkip,

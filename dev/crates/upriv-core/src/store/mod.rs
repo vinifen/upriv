@@ -12,6 +12,7 @@
 use crate::host_fs::HostFsQuery;
 mod aead;
 mod chunk;
+mod footprint;
 mod header;
 mod held;
 mod index;
@@ -44,15 +45,18 @@ pub use chunk::{
     write_logical_file, write_logical_range, RetiredFileChunks, SEED_LOGICAL_PATH,
     VAULT_FS_MAX_INLINE_BYTES,
 };
+pub(crate) use footprint::{largest_storable, stored_bytes};
 pub use header::{
     create_header, ensure_danger_notice, header_bytes, load_header, HeaderBlock, HeaderKdf,
     VaultHeader, CHUNK_SIZE, FORMAT_VERSION, HEADER_DIR_NAME, HEADER_FILE_NAME,
     STORE_DANGER_FILE_NAME,
 };
 pub(crate) use header::{read_header_files, save_header};
+#[cfg(test)]
+pub(crate) use held::held_blob_paths;
 pub(crate) use held::{
-    backup_zip_header, delete_held, delete_released, held_blob_paths, held_dir, held_disk_bytes,
-    newly_missing, remove_empty_held, restore_held, settle_held,
+    backup_zip_header, delete_held, delete_released, held_dir, held_disk_bytes, newly_missing,
+    remove_empty_held, restore_held, settle_held,
 };
 pub(crate) use index::sha256_hex;
 pub use index::{
@@ -66,11 +70,10 @@ pub(crate) use key_copy::{read_key_copy, read_prefix};
 pub(crate) use keys::KeyringDraft;
 pub use keys::{KeyId, Keyring, MAX_KEYS};
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
+pub(crate) use record::{append_record, rebuild_tree, record_made_blob, RebuildSources, Records};
 #[cfg(test)]
-pub(crate) use record::read_record;
-pub(crate) use record::{
-    append_record, list_blobs, rebuild_tree, record_made_blob, RebuildSources, Records,
-};
+pub(crate) use record::{list_blobs, read_record};
+pub(crate) use storage::known_or_default;
 pub use storage::{VaultPlainFiles, VaultStorage, VaultStorageMode};
 pub use tree::{
     build_file_tree, child_logical_path, delete_empty_directory, delete_logical_path,

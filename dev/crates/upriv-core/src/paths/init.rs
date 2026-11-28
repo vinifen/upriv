@@ -387,12 +387,16 @@ fn walk_refuse_symlinks(dir: &Path) -> Result<()> {
 
 /// Rename `.upriv` → `.upriv-invalidated-<stamp>`; on collision append `_<n>`.
 pub fn rename_incomplete_upriv(upriv: &Path) -> Result<PathBuf> {
+    rename_incomplete_upriv_stamped(upriv, &utc_filename_stamp())
+}
+
+/// [`rename_incomplete_upriv`], naming the folder by `stamp`.
+fn rename_incomplete_upriv_stamped(upriv: &Path, stamp: &str) -> Result<PathBuf> {
     let parent = upriv.parent().ok_or_else(|| {
         UprivError::Io(std::io::Error::other(
             "incomplete .upriv has no parent directory",
         ))
     })?;
-    let stamp = utc_filename_stamp();
     let mut dest = parent.join(format!(".upriv-invalidated-{stamp}"));
     let mut n = 2;
     while dest.host_exists() {
@@ -701,11 +705,12 @@ version =a broken
         let upriv = dir.path().join(".upriv");
         crate::host_fs::create_dir_all(&upriv).unwrap();
         crate::host_fs::write(upriv.join("marker"), "x").unwrap();
-        let stamp = crate::time::utc_filename_stamp();
+        // A stamp of its own: the clock's, read twice, could tick in between.
+        let stamp = "20261127120000";
         let first = dir.path().join(format!(".upriv-invalidated-{stamp}"));
         crate::host_fs::create_dir_all(&first).unwrap();
 
-        let dest = rename_incomplete_upriv(&upriv).unwrap();
+        let dest = rename_incomplete_upriv_stamped(&upriv, stamp).unwrap();
         assert_eq!(
             dest,
             dir.path().join(format!(".upriv-invalidated-{stamp}_2"))

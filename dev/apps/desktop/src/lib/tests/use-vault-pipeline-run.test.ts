@@ -22,7 +22,12 @@ function deferred() {
 }
 
 function jobStub(cancel: JobService["cancel"] = vi.fn(async () => undefined)): JobService {
-  return { status: vi.fn(async () => null), cancel, skipBackup: async () => false };
+  return {
+    status: vi.fn(async () => null),
+    cancel,
+    skipBackup: async () => false,
+    hurry: async () => false,
+  };
 }
 
 function renderPipeline(jobs: JobService = jobStub(), onStopRefused = vi.fn()) {
@@ -388,6 +393,34 @@ describe("useVaultPipelineRun", () => {
 
     // The stub's `job_status` never answers that it runs: the open is queued.
     expect(result.current.runWork?.startedAt).toBeNull();
+  });
+
+  it("reads a create as importing once its job reports the importing step", async () => {
+    for (const step of [null, "importing"] as const) {
+      const progress: JobProgress = { bytesDone: 0, bytesTotal: 0, stoppable: true, step };
+      const jobs = { ...jobStub(), status: vi.fn(async () => progress) };
+      const { result, unmount } = renderPipeline(jobs);
+      const hang = deferred();
+      act(() => {
+        result.current.start({
+          vaultId: "vault-a",
+          kind: "create",
+          stepCount: 1,
+          presentation: "background",
+          failureMode: "advance",
+          runPipeline: async () => hang.promise,
+          onComplete: () => undefined,
+          onError: () => undefined,
+        });
+      });
+      await waitFor(() => expect(result.current.runWork?.startedAt).not.toBeNull());
+      expect(result.current.creatingVaultIds).toEqual(["vault-a"]);
+      expect(result.current.importingVaultIds).toEqual(step === null ? [] : ["vault-a"]);
+
+      await act(async () => hang.resolve());
+      await waitFor(() => expect(result.current.importingVaultIds).toEqual([]));
+      unmount();
+    }
   });
 
   it("queues create behind open; waiting create stays creating (not queued badge)", async () => {

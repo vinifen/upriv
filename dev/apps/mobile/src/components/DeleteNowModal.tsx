@@ -1,29 +1,40 @@
 import { Text } from "react-native";
-import type { VaultListItem } from "@upriv/shared";
 import { Button, Modal, ModalFooterActions } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
+/** What Delete now ends early: a delete of the vault, or a delete of its backups. */
+export type DeleteNowSubject = "vault" | "backups";
+
 interface DeleteNowModalProps {
-  /** The vault whose delete ends early; `null` keeps the window closed. */
-  vault: VaultListItem | null;
+  open: boolean;
+  subject: DeleteNowSubject;
+  /** The vault's name, under the title. */
+  contextTitle?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 /**
  * Delete now always asks first: the files it has not reached go without an
- * overwrite, so their bytes stay on the disk until it reuses the space.
+ * overwrite, so their bytes stay on the disk until it reuses the space. It
+ * shows above the window that asked for it (the Backups window).
  */
-export function DeleteNowModal({ vault, onCancel, onConfirm }: DeleteNowModalProps) {
+export function DeleteNowModal({
+  open,
+  subject,
+  contextTitle,
+  onCancel,
+  onConfirm,
+}: DeleteNowModalProps) {
   const { t } = useTranslation();
   const { typography, colors } = useTheme();
   return (
     <Modal
-      open={vault !== null}
-      title={t("modal.delete_now.title")}
+      open={open}
+      title={t(subject === "vault" ? "modal.delete_now.title" : "modal.delete_now.title_backups")}
       titleIcon="trash"
-      contextTitle={vault?.displayName}
+      contextTitle={contextTitle}
       panelClassName="max-w-md"
       onClose={onCancel}
       footer={

@@ -11,10 +11,16 @@ import { rpcVaultClosePhase } from "@/lib/rpc";
 import { useDesktopEvent } from "@/lib/useDesktopEvent";
 
 /** What the quit's close adds to the list status, so its rows show it. */
-export interface QuitCloseRows {
+interface QuitCloseRows {
   closingVaultIds: readonly string[];
   backingUpVaultIds: readonly string[];
   rowWork: Readonly<Record<string, VaultRowWork>>;
+}
+
+/** The quit's close as the list sees it: whether the quit started, and its rows. */
+export interface QuitCloseProgress extends QuitCloseRows {
+  /** `quit_closing` came: nothing new should start in this window. */
+  quitStarted: boolean;
 }
 
 const NO_ROWS: QuitCloseRows = { closingVaultIds: [], backingUpVaultIds: [], rowWork: {} };
@@ -41,12 +47,13 @@ function vaultsToClose(
  * each vault it closes stands (`vault_close_phase`, answered beside the quit):
  * the vaults open then, and any an open still running then unlocks. Show it on its row
  * (Closing…, Backing up…, then Closed), and publish it for the quit window.
- * Asking stops once every vault is closed; the app exits right after.
+ * Asking stops once every vault is closed; the app exits right after. It also
+ * says that the quit started, so the delete queue starts nothing more.
  */
 export function useQuitCloseProgress(
   vaults: readonly VaultListItem[],
   setVaultRuntimeState: (vaultId: string, patch: VaultRuntimePatch) => void,
-): QuitCloseRows {
+): QuitCloseProgress {
   const [closes, setCloses] = useState<readonly QuitCloseVault[]>([]);
   const vaultsRef = useRef(vaults);
   vaultsRef.current = vaults;
@@ -126,7 +133,7 @@ export function useQuitCloseProgress(
     publishQuitClose(closes);
   }, [closes]);
 
-  return useMemo(() => {
+  const rows = useMemo(() => {
     if (closes.length === 0) return NO_ROWS;
     const closing = closes.filter((vault) => vault.stage === "flush" || vault.stage === "backup");
     const rowWork: Record<string, VaultRowWork> = {};
@@ -146,4 +153,5 @@ export function useQuitCloseProgress(
       rowWork,
     };
   }, [closes]);
+  return useMemo(() => ({ ...rows, quitStarted }), [quitStarted, rows]);
 }

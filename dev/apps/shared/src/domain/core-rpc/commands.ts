@@ -106,10 +106,8 @@ export const CORE_RPC_COMMANDS = {
   VAULT_CONFIG_SAVE: "vault_config_save",
   /** Deep rename: display name + folder/`[vault].id` migration (vault closed). */
   VAULT_RENAME: "vault_rename",
-  /** A job: each key copy overwritten, then the vault's folder removed. */
+  /** A job on the delete lane: the vault's files go with the chosen mode, its folder last. */
   VAULT_DELETE: "vault_delete",
-  /** Delete now for a running delete: the blobs not reached go with no overwrite. */
-  VAULT_DELETE_HURRY: "vault_delete_hurry",
   VAULT_EXPORT: "vault_export",
   VAULT_UNFINISHED_SWEEP: "vault_unfinished_sweep",
   VAULT_EXPORT_CAPABILITIES: "vault_export_capabilities",
@@ -119,6 +117,13 @@ export const CORE_RPC_COMMANDS = {
   VAULT_IMPORT_FILES_ZIP: "vault_import_files_zip",
   /** One OS file, or the children of one OS folder, streamed into a new vault. */
   VAULT_IMPORT_OS_PATH: "vault_import_os_path",
+  /** One OS file or folder streamed into a closed vault, under its own name in its top folder. */
+  VAULT_IMPORT_INTO: "vault_import_into",
+  /**
+   * The room on the data folder's drive for an import whose walk ran outside
+   * core: the file manager's batch, or a phone's picked folder.
+   */
+  IMPORT_ROOM: "import_room",
   VAULT_IMPORT_PROBE: "vault_import_probe",
   VAULT_FS_LIST: "vault_fs_list",
   /** Blobs the open vault set aside in `held/`: files to put back, and pieces. */
@@ -164,6 +169,10 @@ export const CORE_RPC_COMMANDS = {
   BACKUP_RENAME: "backup_rename",
   /** Stop listing a folder of backups that cannot be reached; its files stay. */
   BACKUP_FOLDER_FORGET: "backup_folder_forget",
+  /**
+   * A job on the delete lane: backups of a closed vault go with the chosen
+   * mode. A delete that did not finish goes on with the mode it began with.
+   */
   BACKUP_DELETE: "backup_delete",
   BACKUP_PROMOTE: "backup_promote",
   /** Zip the closed vault straight into `saves/` where its backups go. */
@@ -191,6 +200,11 @@ export const CORE_RPC_COMMANDS = {
    * writes none now.
    */
   JOB_SKIP_BACKUP: "job_skip_backup",
+  /**
+   * Delete now for that job: what it has not overwritten yet goes with no
+   * overwrite. `hurried: false` when no job runs under that id.
+   */
+  JOB_HURRY: "job_hurry",
 } as const;
 
 /**

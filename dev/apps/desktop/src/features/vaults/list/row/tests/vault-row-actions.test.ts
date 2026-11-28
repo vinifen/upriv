@@ -17,13 +17,14 @@ const fileSystem = vi.hoisted(() => ({
   osPath: vi.fn<() => Promise<OsFolderAnswer>>(),
 }));
 const rpc = vi.hoisted(() => ({ rpcRevealOsPath: vi.fn(async () => undefined) }));
+const vaultService = vi.hoisted(() => ({ canExportVault: false, canImportInto: true }));
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/features/system/settings", () => ({
   useAppSettingsContext: () => ({ settings: createDefaultAppSettings() }),
 }));
 vi.mock("@/platform/services", () => ({
-  useVaultService: () => ({ canExportVault: false }),
+  useVaultService: () => vaultService,
   useVaultFileSystemService: () => fileSystem,
 }));
 vi.mock("@/lib/rpc", () => rpc);
@@ -51,6 +52,7 @@ function show(
     onOpenSettings: vi.fn(),
     onOpenDelete: vi.fn(),
     onDeleteWork: vi.fn(),
+    onOpenImportInto: vi.fn(),
   };
   const actions = createElement(VaultRowActions, {
     vault,
@@ -187,6 +189,34 @@ describe("Close now in More options", () => {
   });
 });
 
+describe("Import into vault in More options", () => {
+  it("is there while the vault is closed, and opens its window", () => {
+    const { onOpenImportInto } = show(CLOSED);
+    fireEvent.click(moreButton());
+    fireEvent.click(menuItem("action.import_into")!);
+    expect(onOpenImportInto).toHaveBeenCalledWith("notes");
+  });
+
+  it("is not there while the vault is open, or while other work holds it", () => {
+    show(OPEN);
+    fireEvent.click(moreButton());
+    expect(menuItem("action.import_into")).toBeNull();
+    cleanup();
+    show(CLOSED, { exportingVaultIds: ["notes"] });
+    fireEvent.click(moreButton());
+    expect(menuItem("action.import_into")).toBeNull();
+  });
+
+  it("stays while the vault's own import runs, with Backups beside it", () => {
+    show(CLOSED, { importingVaultIds: ["notes"], importIntoVaultIds: ["notes"] });
+    expect(moreButton().disabled).toBe(false);
+    fireEvent.click(moreButton());
+    expect(menuItem("action.import_into")?.disabled).toBe(false);
+    expect(menuItem("action.backups")?.disabled).toBe(false);
+    expect(menuItem("action.note")).toBeNull();
+  });
+});
+
 describe("Delete vault in the Settings menu", () => {
   it("comes after the settings screens and opens its own window", () => {
     const { onOpenDelete, onOpenSettings } = show(CLOSED);
@@ -232,14 +262,43 @@ describe("Delete vault in the Settings menu", () => {
 });
 
 describe("Delete now in More options", () => {
-  it("is there while a delete runs, and asks for Delete now", () => {
-    const { onDeleteWork } = show(CLOSED, { deletingVaultIds: ["notes"] });
+  it("is there while a delete of the vault overwrites, and asks for Delete now", () => {
+    const { onDeleteWork } = show(CLOSED, {
+      deletingVaultIds: ["notes"],
+      overwritingDeleteVaultIds: ["notes"],
+    });
     fireEvent.click(moreButton());
     fireEvent.click(menuItem("action.delete_now")!);
     expect(onDeleteWork).toHaveBeenCalledWith(CLOSED, true);
   });
 
-  it("goes once it was asked for, and is never there otherwise", () => {
+  it("is there while a delete of its backups overwrites, beside Backups", () => {
+    const { onDeleteWork } = show(CLOSED, {
+      deletingBackupsVaultIds: ["notes"],
+      overwritingDeleteVaultIds: ["notes"],
+    });
+    fireEvent.click(moreButton());
+    expect(menuItem("action.backups")?.disabled).toBe(false);
+    fireEvent.click(menuItem("action.delete_now")!);
+    expect(onDeleteWork).toHaveBeenCalledWith(CLOSED, true);
+  });
+
+  it("is there for a delete that did not finish, only when its mode overwrites", () => {
+    const unfinished = { ...CLOSED, session: "deleting", deleteUnfinished: true } as VaultListItem;
+    show({ ...unfinished, deleteMode: "all" });
+    fireEvent.click(moreButton());
+    expect(menuItem("action.delete_now")).not.toBeNull();
+    cleanup();
+    show({ ...unfinished, deleteMode: "none" });
+    fireEvent.click(moreButton());
+    expect(menuItem("action.delete_now")).toBeNull();
+  });
+
+  it("is not there for a delete that overwrites nothing or waits, once asked, or otherwise", () => {
+    show(CLOSED, { deletingVaultIds: ["notes"] });
+    fireEvent.click(moreButton());
+    expect(menuItem("action.delete_now")).toBeNull();
+    cleanup();
     show(CLOSED, { deletingVaultIds: ["notes"], deleteNowVaultIds: ["notes"] });
     fireEvent.click(moreButton());
     expect(menuItem("action.delete_now")).toBeNull();

@@ -8,6 +8,10 @@ import {
   formatImportOutcomeToast,
   importLogicalFiles,
   importFileSlots,
+  filesTooLarge,
+  importSpaceShortText,
+  sourceFolderOf,
+  withTooLarge,
   yieldToPaint,
   getParentPath,
   isInternalVaultPath,
@@ -325,6 +329,45 @@ export function useVaultFileManager({
   const showError = useCallback(
     (error: unknown) => showToast(t(desktopErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
+  );
+
+  /**
+   * The room for a batch on the data folder's drive, before its first file:
+   * files the drive cannot hold as one file join the batch's question with
+   * the walk's own `blocked` items, and the rest must fit. Answers the files
+   * to import, or `null` when nothing is: no room, or the person cancelled.
+   */
+  const fitBatch = useCallback(
+    async (
+      files: readonly DroppedImportFile[],
+      blocked: ImportBlocked | null,
+      signal: AbortSignal,
+    ): Promise<DroppedImportFile[] | null> => {
+      let tooLarge: DroppedImportFile[] = [];
+      if (files.length > 0) {
+        try {
+          tooLarge = await filesTooLarge(
+            files,
+            (file) => file.byteSize ?? file.file.size,
+            fs.importRoom,
+          );
+        } catch (error) {
+          const short = importSpaceShortText(error, t);
+          if (short) showToast(short);
+          else showError(error);
+          return null;
+        }
+      }
+      const rest = files.filter((file) => !tooLarge.includes(file));
+      const asked = withTooLarge(
+        blocked,
+        tooLarge.map((file) => file.relativePath),
+        rest.length,
+      );
+      if (asked && !(await askLeaveOut(asked, signal))) return null;
+      return rest;
+    },
+    [askLeaveOut, fs, showError, showToast, t],
   );
 
   const sendToFolder = useCallback(
@@ -774,7 +817,14 @@ export function useVaultFileManager({
               const job = newJobId();
               importJobsRef.current.add(job);
               try {
-                return await fs.importFileFromOsPath(id, parent, name, logical.osPath, job);
+                return await fs.importFileFromOsPath(
+                  id,
+                  parent,
+                  name,
+                  logical.osPath,
+                  sourceFolderOf(logical.osPath, logical.relativePath),
+                  job,
+                );
               } finally {
                 importJobsRef.current.delete(job);
               }
@@ -821,6 +871,7 @@ export function useVaultFileManager({
         },
       );
 
+      if (result.leftOut.count > 0) reportLeftOut(result.leftOut);
       if (signal.aborted && result.importedPaths.length === 0) {
         clearImportSession(sessionId);
         return;
@@ -830,8 +881,6 @@ export function useVaultFileManager({
         const toOpen = result.importedPaths.find((path) => fs.isFileViewable(vaultId, path));
         if (toOpen) dispatch({ type: "open_file", path: toOpen });
       }
-
-      if (result.leftOut.count > 0) reportLeftOut(result.leftOut);
       const message = formatImportOutcomeToast(
         result.importedPaths.length,
         result.skippedInvalid,
@@ -844,6 +893,7 @@ export function useVaultFileManager({
           t("modal.file_manager.toast.import_write_failed", { name: result.writeFailureName }),
         );
       }
+      if (result.sourceGone) showToast(t("error.import_source_gone"));
 
       if (result.importedPaths.length === 0) {
         try {
@@ -885,20 +935,29 @@ export function useVaultFileManager({
     ) => {
       const sessionId = beginImportSession();
       const signal = importAbortRef.current.signal;
-      const planTree = treeRef.current;
-      const relativePaths = files.map((file) => file.relativePath);
       importPeekRef.current = null;
-      if (files.length > IMPORT_EXPLORER_SKELETON_FILES) {
-        setPendingImports((prev) =>
-          replaceSessionPending(prev, sessionId, walkPlaceholderEntries(parentPath, sessionId)),
-        );
-        dispatch({ type: "expand_folder", path: parentPath });
-        await yieldToPaint();
-      }
-      revealPendingImport(sessionId, parentPath, relativePaths, planTree);
-      await yieldToPaint();
       try {
-        await applyImportedBatch(sessionId, parentPath, files, options, signal, planTree);
+        const fitted = await fitBatch(files, null, signal);
+        if (!fitted || fitted.length === 0 || signal.aborted) {
+          clearImportSession(sessionId);
+          return;
+        }
+        const planTree = treeRef.current;
+        if (fitted.length > IMPORT_EXPLORER_SKELETON_FILES) {
+          setPendingImports((prev) =>
+            replaceSessionPending(prev, sessionId, walkPlaceholderEntries(parentPath, sessionId)),
+          );
+          dispatch({ type: "expand_folder", path: parentPath });
+          await yieldToPaint();
+        }
+        revealPendingImport(
+          sessionId,
+          parentPath,
+          fitted.map((file) => file.relativePath),
+          planTree,
+        );
+        await yieldToPaint();
+        await applyImportedBatch(sessionId, parentPath, fitted, options, signal, planTree);
       } catch {
         await reloadTree();
         clearImportSession(sessionId);
@@ -915,6 +974,7 @@ export function useVaultFileManager({
       clearImportSession,
       dispatch,
       endImportSession,
+      fitBatch,
       reloadTree,
       revealPendingImport,
       showToast,
@@ -938,14 +998,11 @@ export function useVaultFileManager({
           showToast(t("modal.file_manager.toast.import_truncated"));
         }
         // Nothing is copied until the person chooses to import without them.
-        if (listed.blocked) {
-          const leaveOut = await askLeaveOut(listed.blocked, signal);
-          if (!leaveOut || signal.aborted || !importInFlightRef.current.has(sessionId)) {
-            clearImportSession(sessionId);
-            return;
-          }
+        const files = await fitBatch(listed.files, listed.blocked, signal);
+        if (!files || signal.aborted || !importInFlightRef.current.has(sessionId)) {
+          clearImportSession(sessionId);
+          return;
         }
-        const files = listed.files;
         if (files.length === 0) {
           clearImportSession(sessionId);
           if (!listed.truncated) showToast(t("modal.file_manager.toast.import_drop_empty"));
@@ -972,11 +1029,11 @@ export function useVaultFileManager({
     },
     [
       applyImportedBatch,
-      askLeaveOut,
       beginImportSession,
       clearImportSession,
       dispatch,
       endImportSession,
+      fitBatch,
       reloadTree,
       revealPendingImport,
       showToast,

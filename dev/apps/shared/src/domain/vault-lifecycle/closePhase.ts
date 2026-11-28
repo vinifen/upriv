@@ -18,6 +18,12 @@ export type VaultCloseState =
 
 export const CLOSE_PHASE_POLL_MS = 400;
 
+/**
+ * How often an import into a vault asks how its close stands: the import may
+ * run for hours before its close, so it asks as often as a job's progress.
+ */
+export const IMPORT_CLOSE_PHASE_POLL_MS = 1_000;
+
 /** `null` when the answer is not one. */
 export function parseVaultCloseState(raw: unknown): VaultCloseState | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -62,10 +68,11 @@ export interface ClosePhaseEvents {
 }
 
 /**
- * Wait for `work`, the `vault_close` call. While it runs, poll the core close,
- * and while its backup runs call `onBackup` at each read, so a window can show
- * how far the zip got. A failed read is skipped; it never fails the close. A
- * close has no time limit: Close now is its stop.
+ * Wait for `work`, a call that ends with the vault's close: `vault_close`, or
+ * `vault_import_into`, which closes the vault it filled. While it runs, poll
+ * the core close, and while its backup runs call `onBackup` at each read, so
+ * a window can show how far the zip got. A failed read is skipped; it never
+ * fails the close. A close has no time limit: Close now is its stop.
  */
 export async function waitForClose<T>(
   work: Promise<T>,

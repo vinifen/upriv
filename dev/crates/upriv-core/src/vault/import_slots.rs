@@ -1,9 +1,12 @@
-//! How many files an import may read and encrypt at once.
+//! How many files an import reads, encrypts, and writes at once. Two imports
+//! each take the whole count, on lanes of their own: the workers of a file or
+//! folder import into a new vault (`vault/os_import.rs`, on the pack lane),
+//! and the import lane the file manager's imports run on. Both can run at
+//! once, so up to twice the count of files stream together.
 //!
-//! One of those files is the one being written into the vault. The others
-//! read and encrypt the next files. The index is updated one file at a time.
-//! A single core stays on one file. The cap leaves cores for the interface,
-//! unlock, and close.
+//! Each file's ciphertext is written and made durable on its own; the index
+//! names one file at a time. A single core stays on one file. One import
+//! alone leaves cores for the interface, unlock, and close.
 
 /// `phone` uses the smaller cap (Android and iOS). Desktop uses the larger one.
 pub fn import_slots_for(cores: usize, phone: bool) -> usize {

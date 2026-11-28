@@ -22,9 +22,9 @@ use crate::runtime_state::{
 };
 use crate::session::{
     any_close_under, check_unlock_allowed, hurry_close_at, hurry_closes_under, insert_session,
-    is_vault_closing_at, is_vault_open_at, open_session_ids_under, take_session,
-    vault_close_step_at, with_unlock_lock, with_vault_dir_lock, ClosePhase, CloseStep,
-    ClosingGuard, Job, JobKind, OpenSession, PreparingGuard,
+    is_vault_closing_at, is_vault_ingest_at, is_vault_open_at, open_session_ids_under,
+    take_session, vault_close_step_at, with_unlock_lock, with_vault_dir_lock, CloseBackup,
+    ClosePhase, CloseStep, ClosingGuard, IngestMark, Job, JobKind, OpenSession, PreparingGuard,
 };
 use crate::store::{
     content_hash_hex, content_hash_with_index, flush_index_parts, index_logical_hash,
@@ -226,13 +226,17 @@ pub fn wait_for_previous_app(root: &VaultRoot, vault_id: &str, job_id: &str) -> 
     Ok(())
 }
 
-/// Unlock for an in-process ingest (an import). Nothing appears outside the
-/// app: no unlocked folder of any kind.
+/// Unlock for an in-process ingest (an import), under the full unlock rule.
+/// Nothing appears outside the app: no unlocked folder of any kind, and the
+/// session is marked as an import's ([`IngestMark`]), so the vault reads as
+/// importing and refuses the person's unlock until it closes. Its close writes
+/// no backup until the import says otherwise. The answer says what the open
+/// found, such as a storage value it reset.
 pub(crate) fn open_vault_for_ingest(
     root: &VaultRoot,
     vault_id: &str,
     password: &[u8],
-) -> Result<()> {
+) -> Result<VaultOpened> {
     open_unlocked_session(
         root,
         vault_id,
@@ -240,7 +244,6 @@ pub(crate) fn open_vault_for_ingest(
         OpenKind::Ingest,
         &Job::untracked(),
     )
-    .map(|_| ())
 }
 
 /// While a create, a store copy, or an import still makes or fills the vault,
@@ -250,6 +253,7 @@ pub(crate) fn open_vault_for_ingest(
 fn refuse_while_made(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Result<()> {
     let filling = || load_vault_config(vault_dir).is_ok_and(|config| config.importing.is_some());
     if crate::runtime_state::vault_recorded_unfinished(root, vault_id)
+        || is_vault_ingest_at(vault_dir)
         || (filling() && super::unfinished::import_running(root, vault_id, vault_dir))
     {
         return Err(UprivError::VaultImportUnfinished);
@@ -261,7 +265,7 @@ fn refuse_while_made(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Resu
 enum OpenKind {
     /// The person opens the vault: an unlocked folder may follow.
     User,
-    /// An import streams files into a vault it just made.
+    /// An import streams files into the vault: one it made, or one it fills.
     Ingest,
 }
 
@@ -373,7 +377,10 @@ fn open_unlocked_session(
             session.index.writes.track_digests =
                 config.backup.enabled && config.backup.skip_unchanged;
             session.lock = Some(lock);
-            session.skip_close_backup = !user;
+            if !user {
+                session.close_backup = CloseBackup::Never;
+                session.ingest = Some(IngestMark::enter(&vault_dir));
+            }
             session.storage_reset = storage_reset.is_some();
             insert_session(session)?;
             if let Err(error) = mark_session_open(root, vault_id, None) {
@@ -531,6 +538,9 @@ struct BackupDue {
     /// `[backup] keep_current`: unchanged files still get a zip while no
     /// backup in the folder in use holds the vault as it is.
     keep_current: bool,
+    /// The session always backs up ([`CloseBackup::Always`]): a zip whatever
+    /// the files and the settings say.
+    forced: bool,
 }
 
 /// How the backup of a close that sealed ended.
@@ -556,9 +566,9 @@ enum CloseBackupNeed {
 /// a zip with no reason to tell. Files count as changed against this device's
 /// last zip, or the tree its first open here found ([`note_first_open`]).
 /// Unchanged files get one only with `keep_current`, while no zip of the store
-/// as it is sits in the folder in use.
+/// as it is sits in the folder in use. A session that always backs up gets one.
 fn close_backup_need(root: &VaultRoot, vault_id: &str, due: &BackupDue) -> CloseBackupNeed {
-    if due.logical_hash.is_none() || due.logical_hash != due.last_hash {
+    if due.forced || due.logical_hash.is_none() || due.logical_hash != due.last_hash {
         return CloseBackupNeed::Write(None);
     }
     if !due.keep_current {
@@ -593,7 +603,7 @@ fn write_close_backup(
     };
     closing.set_phase(ClosePhase::Backup);
     match backup_on_close(root, vault_id, closing.backup_job()) {
-        Ok(Some(written)) => {
+        Ok(written) => {
             let recorded = update_vault_persistence(vault_dir, vault_id, |persistence| {
                 if let Some(record) = persistence.this_device_record_mut() {
                     *record = BackupDeviceRecord {
@@ -622,7 +632,7 @@ fn write_close_backup(
             }
         }
         // Close now ended it; the next normal close writes it.
-        Ok(None) | Err(UprivError::JobCancelled) => CloseBackupReport::default(),
+        Err(UprivError::JobCancelled) => CloseBackupReport::default(),
         Err(error) => {
             let class = classify_write_failure(&error);
             let os = class.os.map(|code| code.to_string());
@@ -840,8 +850,13 @@ fn close_vault_inner(
         let keep_current = backup_config
             .as_ref()
             .is_none_or(|backup| backup.keep_current);
-        // Only a close that may skip its zip needs the contents id.
-        let skip_backup = session.skip_close_backup || hurried();
+        // A session that always backs up writes its zip with backups off and
+        // unchanged files too; Close now writes none whatever the session says.
+        let close_backup = session.close_backup;
+        let forced = close_backup == CloseBackup::Always;
+        let skip_backup = close_backup == CloseBackup::Never || hurried();
+        // Only a close that may skip its zip, or records this device's last
+        // one for the next close to compare, needs the contents id.
         let logical_hash =
             (skip_when_unchanged && !skip_backup).then(|| index_logical_hash(&session.index));
         let previous = load_vault_persistence(&vault_dir).ok().flatten();
@@ -859,6 +874,7 @@ fn close_vault_inner(
             }),
             rewritten: this_device.is_some_and(|record| record.rewritten),
             keep_current,
+            forced,
         };
         let display_name = match config {
             Some(config) => config.vault.display_name,
@@ -876,7 +892,7 @@ fn close_vault_inner(
         if pin_backup {
             backup_pinned = pin_newest_backup(root, vault_id);
         }
-        Ok((!skip_backup && !backups_off).then_some(due))
+        Ok((!skip_backup && (forced || !backups_off)).then_some(due))
     })();
     let backup_due = match persist {
         Ok(due) => due,
@@ -1187,7 +1203,14 @@ mode = "encrypted_dir"
 
         // Its close writes and prunes this vault's backups.
         let stamps = std::slice::from_ref(&saved);
-        assert!(locked(crate::vault::delete_backups(&root, "notes", stamps)));
+        assert!(locked(crate::vault::delete_backups(
+            &root,
+            "notes",
+            stamps,
+            crate::vault::DeleteMode::Keys,
+            false,
+            &job()
+        )));
         assert!(locked(crate::vault::promote_backup_save(
             &root, "notes", &saved
         )));
@@ -1225,7 +1248,7 @@ mode = "encrypted_dir"
         assert!(locked(crate::vault::delete_vault(
             &root,
             "notes",
-            false,
+            Default::default(),
             false,
             &job()
         )));

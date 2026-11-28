@@ -76,10 +76,11 @@ import { SystemInfoModal } from "@/features/system/info/SystemInfoModal";
 import { VaultInfoModal } from "@/features/vaults/info/VaultInfoModal";
 import { CreateVaultModal } from "@/features/vaults/create/CreateVaultModal";
 import { ExportVaultModal } from "@/features/vaults/list/ExportVaultModal";
+import { ImportIntoVaultModal } from "@/features/vaults/list/ImportIntoVaultModal";
 import { VaultGroupsModal } from "@/features/vaults/list/VaultGroupsModal";
 import { VaultNoteModal } from "@/features/vaults/list/VaultNoteModal";
 import { GroupedVaultPicker } from "@/features/vaults/list/GroupedVaultPicker";
-import { DeleteNowModal } from "@/features/vaults/list/DeleteNowModal";
+import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { VaultDeleteModal } from "@/features/vaults/list/VaultDeleteModal";
 import {
@@ -252,9 +253,11 @@ export function VaultListScreen() {
     setExportVault,
     exportPasswordError,
     setExportPasswordError,
-    refusedImport,
+    importReport,
     retryRefusedImport,
-    closeRefusedImport,
+    closeImportReport,
+    importIntoWindow,
+    openImportInto,
     backupsVault,
     backupSaveJob,
     backupCloseBackup,
@@ -336,12 +339,14 @@ export function VaultListScreen() {
     changeStorage,
     stopStorageChange,
     deleteVault,
-    runningDelete,
-    startVaultDelete,
+    deleteQueue,
+    enqueueVaultDelete,
+    cancelDelete,
     handleDeleteWork,
-    deleteNowVault,
-    cancelDeleteNow,
-    confirmDeleteNow,
+    deleteNow,
+    backupDeleteAllowed,
+    deleteBackups,
+    deleteNowRunning,
     backupSaveStop,
     handleCloseBackupStop,
     handleChangeBackupStop,
@@ -695,6 +700,7 @@ export function VaultListScreen() {
         onStopWork={(rowVault) => stopRowWork(rowVault.id)}
         onDeleteWork={handleDeleteWork}
         onExport={handleRowExport}
+        onOpenImportInto={openImportInto}
         onOpenBackups={(rowVault) => setBackupsVault(rowVault)}
         onOpenNote={(rowVault) => setNoteVaultId(rowVault.id)}
         onOpenVaultInfo={(rowVault) => setVaultInfoVaultId(rowVault.id)}
@@ -1516,15 +1522,12 @@ export function VaultListScreen() {
       <VaultDeleteModal
         vault={deleteVault}
         pipelineListStatus={pipelineStatus}
-        job={runningDelete}
+        queue={deleteQueue}
         onClose={() => setDeleteVaultId(null)}
-        onDelete={(vaultId, outsideBackups) => startVaultDelete(vaultId, outsideBackups, false)}
+        onDelete={(vaultId, request) => enqueueVaultDelete(vaultId, request, false)}
+        onCancel={cancelDelete}
       />
-      <DeleteNowModal
-        vault={deleteNowVault}
-        onCancel={cancelDeleteNow}
-        onConfirm={confirmDeleteNow}
-      />
+      <DeleteNowModal {...deleteNow} />
 
       <ExportVaultModal
         vault={exportVault}
@@ -1547,6 +1550,8 @@ export function VaultListScreen() {
           show(t(mobileErrorI18nKey(error, "error.unexpected")));
         }}
       />
+
+      <ImportIntoVaultModal {...importIntoWindow} pipelineListStatus={pipelineStatus} />
 
       {/* Delete group, the last entry of the group's Settings menu. */}
       <Modal
@@ -1776,6 +1781,11 @@ export function VaultListScreen() {
         onExport={handleBackupExport}
         onExportBusy={handleBackupExportBusy}
         onStopExport={handleBackupExportStop}
+        deleteAllowed={backupDeleteAllowed}
+        deleteQueue={deleteQueue}
+        onDelete={deleteBackups}
+        onCancelDelete={cancelDelete}
+        onDeleteNow={deleteNowRunning}
       />
 
       <FileManagerLayer />
@@ -1835,9 +1845,9 @@ export function VaultListScreen() {
       />
 
       <ImportBlockedModal
-        report={refusedImport}
+        report={importReport}
         onLeaveOut={retryRefusedImport}
-        onClose={closeRefusedImport}
+        onClose={closeImportReport}
       />
       <Toast toast={toast} onDismiss={dismiss} />
 

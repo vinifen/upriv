@@ -20,6 +20,7 @@ import {
   plainPlaceChanges,
   storageModeIsPlaintext,
   storageResetToastKey,
+  importSpaceShortText,
   BACKUP_CLOSE_TOAST_MS,
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
@@ -439,6 +440,7 @@ export function useVaultLifecycleActions({
       backingUpVaultIds: pipeline.backingUpVaultIds,
       exportingVaultIds: exportJobVaultId ? [exportJobVaultId] : [],
       creatingVaultIds: pipeline.creatingVaultIds,
+      importingVaultIds: pipeline.importingVaultIds,
       queuedVaultIds: pipeline.queuedVaultIds,
       queuedOpenVaultIds: pipeline.queuedOpenVaultIds,
       recoveringVaultIds: plainRemoveJob ? [plainRemoveJob.vaultId] : undefined,
@@ -452,6 +454,7 @@ export function useVaultLifecycleActions({
       pipeline.backingUpVaultIds,
       pipeline.closingVaultIds,
       pipeline.creatingVaultIds,
+      pipeline.importingVaultIds,
       pipeline.openingVaultIds,
       pipeline.queuedOpenVaultIds,
       pipeline.queuedVaultIds,
@@ -827,10 +830,12 @@ export function useVaultLifecycleActions({
 
   /**
    * Create or import a vault as a core job. It completes when the vault is
-   * made, also when the person stopped its import with files in: core keeps
-   * them, and the toast says so. `onRemoved` runs when it did not complete:
-   * it failed, or was stopped before any file got in. Core removed the vault
-   * then, unless a stopped import could not be sealed and core left it in
+   * made, and when the person stopped its import: core keeps the files that
+   * got in, or removes the vault when none did (`removed`). `unreadable`
+   * names the files the copy had already failed to read. The toast says which.
+   * `onRemoved` runs when it did not complete: it failed, or was stopped
+   * before the import answered. A failure keeps files that got in as Import
+   * not finished, and a stopped import that could not be sealed is in
    * recovery, so the row comes from the list core answers.
    */
   const startCreatePipeline = useCallback(
@@ -839,7 +844,8 @@ export function useVaultLifecycleActions({
       /** Answers how its import ended: what it left out, or the person's stop. */
       runCreate: (job: string) => Promise<ImportEnding>,
       hooks: {
-        onComplete: () => void;
+        /** The vault is made; `ending` says what its import left out. */
+        onComplete: (ending: ImportEnding) => void;
         onRemoved: () => void;
         /**
          * The import was refused for items it names: a window lists them, not
@@ -859,8 +865,9 @@ export function useVaultLifecycleActions({
           ending = await runCreate(job);
         },
         onComplete: () => {
-          hooks.onComplete();
-          if (ending) notifyCreated(vaultId, ending);
+          if (!ending) return;
+          hooks.onComplete(ending);
+          notifyCreated(vaultId, ending);
         },
         onError: (errorI18nKey, error) => {
           dismissToast();
@@ -869,7 +876,7 @@ export function useVaultLifecycleActions({
             hooks.onBlocked(blocked);
           } else {
             hooks.onRemoved();
-            showToast(t(errorI18nKey), 8000);
+            showToast(importSpaceShortText(error, t) ?? t(errorI18nKey), 8000);
           }
         },
         onStopped: () => {

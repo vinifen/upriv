@@ -1128,7 +1128,7 @@ mod tests {
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].file_name, name);
         // It holds the vault as it was, under the old password.
-        let zip = crate::vault::backup_zip_file(&root, "notes", &saved[0].key).unwrap();
+        let zip = crate::vault::backup::locate_backup_zip(&root, "notes", &saved[0].key).unwrap();
         assert!(zip.host_is_file());
         reads_whole(&root, NEW, &files);
     }

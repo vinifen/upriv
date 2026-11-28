@@ -12,6 +12,20 @@ export function importPathSegments(relativePath: string): string[] {
   return relativePath.replace(/\\/g, "/").split("/").filter(Boolean);
 }
 
+/**
+ * The folder a dropped or picked file's chosen item sits in: its OS path
+ * less the parts of its path in the batch. Core asks after it when the file
+ * cannot be read, to tell a file gone from a source gone.
+ */
+export function sourceFolderOf(osPath: string, relativePath: string): string {
+  const separator = osPath.includes("\\") && !osPath.includes("/") ? "\\" : "/";
+  const parts = osPath.split(/[\\/]/);
+  const depth = importPathSegments(relativePath).length;
+  const folder = parts.slice(0, Math.max(1, parts.length - depth)).join(separator);
+  if (/^[A-Za-z]:$/.test(folder)) return `${folder}\\`;
+  return folder || separator;
+}
+
 export async function resolveImportDestination(
   vaultId: string,
   baseParentPath: string,

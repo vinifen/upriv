@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createLiveVaultService } from "./createLiveVaultService";
+import { parseImportedInto, type ImportedInto } from "./importInto";
 import { forgetVaultSettings, peekVaultSettings } from "./vaultSettingsMemory";
 
 describe("createLiveVaultService", () => {
@@ -73,6 +74,57 @@ describe("createLiveVaultService", () => {
     expect(createVault).not.toHaveBeenCalled();
   });
 
+  it("imports into a vault, reporting how far its close's backup got", async () => {
+    let finish!: (result: ImportedInto) => void;
+    const importInto = vi.fn(
+      () =>
+        new Promise<ImportedInto>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const progress = { bytesDone: 4, bytesTotal: 8, stoppable: true };
+    const closePhase = vi.fn(async () => ({
+      state: "closing" as const,
+      phase: "backup" as const,
+      progress,
+    }));
+    const service = createLiveVaultService({
+      listVaults: vi.fn(async () => []),
+      createVault: vi.fn(),
+      getSettings: vi.fn(),
+      importInto,
+      closePhase,
+    });
+    expect(service.canImportInto).toBe(true);
+    const onBackup = vi.fn();
+    const input = { password: "secret", source: "/home/a/Photos", leaveOut: false, backup: true };
+    const imported = service.importInto("notes", input, "job-1", { onBackup });
+    await vi.waitFor(() => expect(onBackup).toHaveBeenCalledWith(progress));
+    const result = parseImportedInto({ name: "Photos", imported: 3 });
+    finish(result);
+    await expect(imported).resolves.toBe(result);
+    expect(importInto).toHaveBeenCalledWith("notes", input, "job-1");
+    expect(closePhase).toHaveBeenCalledWith("notes");
+  });
+
+  it("offers no import into a vault until both of its calls are wired", async () => {
+    const service = createLiveVaultService({
+      listVaults: vi.fn(async () => []),
+      createVault: vi.fn(),
+      getSettings: vi.fn(),
+      importInto: vi.fn(),
+    });
+    expect(service.canImportInto).toBe(false);
+    await expect(
+      service.importInto(
+        "notes",
+        { password: "secret", source: "/a", leaveOut: false, backup: false },
+        "job-1",
+        { onBackup: vi.fn() },
+      ),
+    ).rejects.toMatchObject({ code: "not_implemented" });
+  });
+
   it("keeps the last read so preferences can open without waiting", async () => {
     forgetVaultSettings("notes");
     const config = { vault: { id: "notes", display_name: "Notes" } } as never;
@@ -91,7 +143,12 @@ describe("createLiveVaultService", () => {
     expect(peekVaultSettings("notes")).not.toBe(config);
     await service.registerSettings("notes", config);
     expect(peekVaultSettings("notes")).toEqual(config);
-    await service.deleteVault("notes", { outsideBackups: false, now: false, job: "delete-1" });
+    await service.deleteVault("notes", {
+      mode: "keys",
+      outsideBackups: false,
+      now: false,
+      job: "delete-1",
+    });
     expect(peekVaultSettings("notes")).toBeUndefined();
   });
 });

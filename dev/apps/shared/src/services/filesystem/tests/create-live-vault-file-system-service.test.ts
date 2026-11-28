@@ -27,6 +27,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     write: async () => 1,
     writeRange: async () => 1,
     importOsFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
+    importRoom: async () => null,
     truncate: async () => 1,
     createFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
     createFolder: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
@@ -223,10 +224,25 @@ describe("createLiveVaultFileSystemService", () => {
     const writeRange = vi.fn(async () => 1);
     const fs = createLiveVaultFileSystemService(rpcStub({ importOsFile, writeRange }));
     await expect(
-      fs.importFileFromOsPath("v", "/", "pack.zip", "/tmp/pack.zip", "job-1"),
+      fs.importFileFromOsPath("v", "/", "pack.zip", "/tmp/pack.zip", "/tmp", "job-1"),
     ).resolves.toBe("/pack.zip");
-    expect(importOsFile).toHaveBeenCalledWith("v", "/", "pack.zip", "/tmp/pack.zip", "job-1");
+    expect(importOsFile).toHaveBeenCalledWith(
+      "v",
+      "/",
+      "pack.zip",
+      "/tmp/pack.zip",
+      "/tmp",
+      "job-1",
+    );
     expect(writeRange).not.toHaveBeenCalled();
+  });
+
+  it("asks core for a batch's room", async () => {
+    const importRoom = vi.fn(async () => 4_000);
+    const fs = createLiveVaultFileSystemService(rpcStub({ importRoom }));
+    const request = { bytes: 5_030, files: 3, largest: 5_000 };
+    await expect(fs.importRoom(request)).resolves.toBe(4_000);
+    expect(importRoom).toHaveBeenCalledWith(request);
   });
 
   it("stops a preview once the file is past the preview limit", async () => {

@@ -1,7 +1,7 @@
 //! Long work a person can stop: opening, creating, importing, the password and
 //! unlock-RAM change, the pass that updates key copies, the rebuild, exports,
 //! backups, file imports, the copy of a data folder, the removal of a leftover
-//! folder, and the delete of a vault.
+//! folder, and the delete of a vault or of its backups.
 //!
 //! The UI names each job with an id it sends with the request, then asks
 //! `job_status` and `job_cancel` by that id. A stop can arrive while the
@@ -53,8 +53,11 @@ pub(crate) enum JobKind {
     KeyCopies,
     /// A closed vault's header and tree, built again from its blobs.
     Rebuild,
-    /// The delete of a vault: each key copy overwritten, then the folder.
+    /// The delete of a vault, with the mode the person chose.
     VaultDelete,
+    /// The delete of a closed vault's backups, with the mode the person
+    /// chose.
+    BackupDelete,
     VaultExport,
     BackupSave,
     BackupExport,
@@ -85,6 +88,7 @@ impl JobKind {
             Self::KeyCopies => "key_copies",
             Self::Rebuild => "rebuild",
             Self::VaultDelete => "vault_delete",
+            Self::BackupDelete => "backup_delete",
             Self::VaultExport => "vault_export",
             Self::BackupSave => "backup_save",
             Self::BackupExport => "backup_export",
@@ -121,21 +125,27 @@ pub enum JobStep {
     Finishing,
     /// Each blob's key copy made the header's ([`crate::store::pass_one`]).
     UpdatingKeyCopies,
-    /// A deleted vault's key copies overwritten.
-    Overwriting,
-    /// A deleted vault's files removed.
+    /// A delete overwrites what lets a password open the files (`keys`).
+    OverwritingKeys,
+    /// A delete overwrites every byte of the files (`all`).
+    OverwritingAll,
+    /// A delete removes files with no overwrite: `none`, or after Delete now.
     Removing,
+    /// The import that made a new vault fills it: the create is done.
+    Importing,
 }
 
 impl JobStep {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
         Self::Unlocking,
         Self::BackingUp,
         Self::RewritingFiles,
         Self::Finishing,
         Self::UpdatingKeyCopies,
-        Self::Overwriting,
+        Self::OverwritingKeys,
+        Self::OverwritingAll,
         Self::Removing,
+        Self::Importing,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -145,8 +155,10 @@ impl JobStep {
             Self::RewritingFiles => "rewriting_files",
             Self::Finishing => "finishing",
             Self::UpdatingKeyCopies => "updating_key_copies",
-            Self::Overwriting => "overwriting",
+            Self::OverwritingKeys => "overwriting_keys",
+            Self::OverwritingAll => "overwriting_all",
             Self::Removing => "removing",
+            Self::Importing => "importing",
         }
     }
 
@@ -187,6 +199,9 @@ struct JobState {
     backup_open: AtomicBool,
     /// [`skip_job_backup`] stopped that backup: it ends, and the job goes on.
     backup_skip: AtomicBool,
+    /// Delete now ([`hurry_job`]): the job removes what it has not
+    /// overwritten yet, with no overwrite.
+    hurry: AtomicBool,
     /// The person's stop ended the job, which answers with what it kept
     /// ([`Job::end_as_stopped`]).
     ends_as_stopped: AtomicBool,
@@ -202,6 +217,7 @@ impl JobState {
             step: AtomicU8::new(0),
             backup_open: AtomicBool::new(false),
             backup_skip: AtomicBool::new(false),
+            hurry: AtomicBool::new(false),
             ends_as_stopped: AtomicBool::new(false),
         }
     }
@@ -324,7 +340,8 @@ impl Job {
         jobs.quitting || jobs.stopped_early.iter().any(|early| early == id)
     }
 
-    /// Work nobody watches or stops: the wipe a vault delete runs.
+    /// Work nobody watches or stops: an open with no job id, the delete of a
+    /// vault an import could not finish, the move back of a data folder.
     pub(crate) fn untracked() -> Self {
         Self {
             listed: None,
@@ -361,7 +378,8 @@ impl Job {
     }
 
     /// The job is in `step` now, still counting the work it measured before:
-    /// a delete that goes on with Delete now.
+    /// a delete whose next file is in another mode, or goes on with Delete
+    /// now.
     pub(crate) fn set_step(&self, step: JobStep) {
         self.state.step.store(step.slot(), Ordering::Relaxed);
     }
@@ -376,6 +394,18 @@ impl Job {
 
     pub(crate) fn is_stopped(&self) -> bool {
         self.state.stop.load(Ordering::Relaxed)
+    }
+
+    /// Delete now was asked ([`hurry_job`], or [`Job::hurry`]): what the job
+    /// has not overwritten yet goes with no overwrite.
+    pub(crate) fn hurried(&self) -> bool {
+        self.state.hurry.load(Ordering::Relaxed)
+    }
+
+    /// Delete now from the start: a delete the person asks to finish that
+    /// way.
+    pub(crate) fn hurry(&self) {
+        self.state.hurry.store(true, Ordering::Relaxed);
     }
 
     /// Run `write`, the backup this job writes before its change, which the
@@ -784,6 +814,25 @@ fn skip_backup_in(registry: Registry, id: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Delete now for the job `id`: from its next check it removes what it has
+/// not overwritten yet, with no overwrite ([`Job::hurried`]). `false` when no
+/// job runs under that id. A malformed id is [`UprivError::JobIdInvalid`].
+pub fn hurry_job(id: &str) -> Result<bool> {
+    hurry_in(&JOBS, id)
+}
+
+fn hurry_in(registry: Registry, id: &str) -> Result<bool> {
+    if !is_valid_job_id(id) {
+        return Err(UprivError::JobIdInvalid);
+    }
+    let jobs = lock(registry);
+    let Some(state) = jobs.running.get(id) else {
+        return Ok(false);
+    };
+    state.hurry.store(true, Ordering::Relaxed);
+    Ok(true)
+}
+
 fn stop_all_in(registry: Registry) -> usize {
     let mut jobs = lock(registry);
     jobs.quitting = true;
@@ -1078,6 +1127,28 @@ mod tests {
         assert!(!skip_backup_in(registry, "changing").unwrap());
         let ((), next) = job.backup_step(|| ());
         assert!(!next);
+    }
+
+    #[test]
+    fn delete_now_reaches_the_running_job_and_does_not_stop_it() {
+        let registry = registry();
+        assert!(!hurry_in(registry, "deleting").unwrap(), "no job runs yet");
+        assert!(matches!(
+            hurry_in(registry, "../bad"),
+            Err(UprivError::JobIdInvalid)
+        ));
+        let job = Job::start_in(registry, "deleting").unwrap();
+        assert!(!job.hurried());
+        assert!(hurry_in(registry, "deleting").unwrap());
+        assert!(job.hurried());
+        job.ensure_running().unwrap();
+        assert!(!hurry_in(registry, "unknown").unwrap());
+        drop(job);
+        assert!(!hurry_in(registry, "deleting").unwrap(), "the job ended");
+
+        let asked = Job::start_in(registry, "asked").unwrap();
+        asked.hurry();
+        assert!(asked.hurried());
     }
 
     #[test]

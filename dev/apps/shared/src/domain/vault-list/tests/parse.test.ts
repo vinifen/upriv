@@ -47,6 +47,16 @@ describe("parseVaultListItemWire", () => {
     expect(row({ session: "recovery" }).importUnfinished).toBe(false);
   });
 
+  it("reads the mode a started delete goes on with, one it does not know as keys", () => {
+    const row = (fields: Record<string, unknown>) =>
+      parseVaultListItemWire({ id: "notes", displayName: "Notes", ...fields });
+    expect(row({ session: "deleting", deleteMode: "all" }).deleteMode).toBe("all");
+    expect(row({ session: "deleting", deleteMode: "none" }).deleteMode).toBe("none");
+    expect(row({ session: "deleting", deleteMode: "shred" }).deleteMode).toBe("keys");
+    expect(row({ session: "deleting", deleteMode: null }).deleteMode).toBeUndefined();
+    expect(row({}).deleteMode).toBeUndefined();
+  });
+
   it("collapses extra spaces in displayName", () => {
     const item = parseVaultListItemWire({
       id: "notes",

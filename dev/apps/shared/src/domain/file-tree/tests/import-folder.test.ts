@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { findNode } from "../treeUtils";
-import { foldersToExpandOnImport, resolveImportDestination } from "../importPaths";
+import { foldersToExpandOnImport, resolveImportDestination, sourceFolderOf } from "../importPaths";
 import {
   createVaultFile,
   createVaultFolder,
@@ -165,5 +165,18 @@ describe("folder import name policy", () => {
 
   it("keeps double spaces when creating a file", () => {
     expect(createVaultFile(VAULT, "/", "My  Notes.md")).toBe("/My  Notes.md");
+  });
+});
+
+describe("sourceFolderOf", () => {
+  it("is the folder the chosen item sits in", () => {
+    expect(sourceFolderOf("/home/a/Trip/day0/x.jpg", "Trip/day0/x.jpg")).toBe("/home/a");
+    expect(sourceFolderOf("/home/a/x.jpg", "x.jpg")).toBe("/home/a");
+    expect(sourceFolderOf("C:\\Users\\a\\Trip\\x.jpg", "Trip/x.jpg")).toBe("C:\\Users\\a");
+  });
+
+  it("keeps a drive's or the system's root", () => {
+    expect(sourceFolderOf("/x.jpg", "x.jpg")).toBe("/");
+    expect(sourceFolderOf("D:\\x.jpg", "x.jpg")).toBe("D:\\");
   });
 });

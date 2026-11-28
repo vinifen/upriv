@@ -111,8 +111,11 @@ fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
 
 fn attach(root: &VaultRoot, vault_id: &str, vault_dir: &Path, job: &Job) -> Result<AttachAnswer> {
     // A session whose open reset its storage value gets no folder, whatever
-    // the files say: they are what something changed outside Upriv.
-    if with_open_session(vault_dir, |session| Ok(session.storage_reset))? {
+    // the files say: they are what something changed outside Upriv. Nor does
+    // an import's session: nothing outside the app sees a vault files go into.
+    if with_open_session(vault_dir, |session| {
+        Ok(session.storage_reset || session.ingest.is_some())
+    })? {
         return Ok(AttachAnswer::Off);
     }
     let config = load_vault_config(vault_dir)?;

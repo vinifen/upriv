@@ -1,17 +1,24 @@
 import {
-  importBlockedError,
+  RpcError,
+  VAULT_ERROR_CODES,
+  filesTooLarge,
+  importLeftOutList,
   importSourceReason,
   isJobCancelled,
   isRootWelcomeReadmePath,
   type CreateVaultInput,
   type CreatedVault,
-  type ImportEnding,
+  type ImportBlockReason,
+  type ImportBlockedItem,
+  type ImportRoomCheck,
   type VaultListItem,
 } from "@upriv/shared";
 
 export interface ContentImportFile {
   logicalPath: string;
   uri: string;
+  /** Bytes, as the picker reported them; 0 when it reported none. */
+  size: number;
 }
 
 /** Folder or single file held in memory until the creating job streams it. */
@@ -30,17 +37,34 @@ function pickedPath(tree: ContentImportTree, file: ContentImportFile): string {
 }
 
 /**
+ * How a phone import that got files in ends: every file in or named
+ * (`whole`), the person's stop (`stopped`), or a failure (`failed`), which
+ * keeps the files and the vault's `[importing]` mark, so it reads Import not
+ * finished.
+ */
+export type ContentImportEnd = "whole" | "stopped" | "failed";
+
+/**
  * The calls one phone import makes. The create and every file run as the same
  * core job, so one Stop ends the import at the file in flight, or at the next
  * one when it comes between calls.
  */
 export interface ContentTreeImportIo {
+  /** The room on the data folder's drive, asked before the vault is made. */
+  importRoom: ImportRoomCheck;
   createVault(input: CreateVaultInput, job: string): Promise<VaultListItem>;
   openSession(id: string, password: string): Promise<void>;
   addDirectory(id: string, logicalPath: string): Promise<void>;
   addFile(id: string, logicalPath: string, uri: string, job: string): Promise<void>;
-  /** Seal and close the filled vault: whole, or with what got in before a stop. */
-  close(id: string, stopped: boolean): Promise<void>;
+  /** Whether the picked folder still answers: its grant holds and its volume is there. */
+  folderAnswers(directoryUri: string): Promise<boolean>;
+  /**
+   * The new vault `id` is made and its files go in (`on`), until the import
+   * ends: its row reads Importing…, as a core import's step makes it read.
+   */
+  filling(id: string, on: boolean): void;
+  /** Seal and close the filled vault, as `end` says. */
+  close(id: string, end: ContentImportEnd): Promise<void>;
   /** Delete the new vault. */
   abort(id: string): Promise<void>;
 }
@@ -69,7 +93,7 @@ function byDirectoryDepth(a: string, b: string): number {
 
 /** Children of the picked folder, at the vault root. The folder name is not a prefix. */
 export function contentTreeFromFolderPick(picked: {
-  files: { relativePath: string; uri: string }[];
+  files: { relativePath: string; uri: string; size: number }[];
   directories?: string[];
   folderName?: string;
   releaseSafTree?: string;
@@ -89,7 +113,9 @@ export function contentTreeFromFolderPick(picked: {
     const logical = relativeUnderPickedFolder(file.relativePath, folderName);
     if (!logical) throw new Error("import folder entry is outside the chosen folder");
     if (!file.uri.trim()) throw new Error("import folder entry is unavailable");
-    if (!skippedImportLogical(logical)) files.push({ logicalPath: logical, uri: file.uri });
+    if (!skippedImportLogical(logical)) {
+      files.push({ logicalPath: logical, uri: file.uri, size: file.size });
+    }
   }
   assertImportTreeNames(directories, files);
   return { directoryUri, picked: "folder", folderName, directories, files };
@@ -100,12 +126,13 @@ export function contentTreeFromPickedFile(picked: {
   path: string;
   uri: string;
   fileName: string;
+  size: number;
 }): ContentImportTree {
   const directoryUri = picked.path.trim();
   const uri = picked.uri.trim();
   const logicalPath = picked.fileName.trim();
   if (!directoryUri || !uri || !logicalPath) throw new Error("import file is unavailable");
-  const files = [{ logicalPath, uri }];
+  const files = [{ logicalPath, uri, size: picked.size }];
   assertImportTreeNames([], files);
   return { directoryUri, picked: "file", folderName: logicalPath, directories: [], files };
 }
@@ -224,14 +251,25 @@ export function createContentTreeRegistry() {
 }
 
 /**
- * Create the vault, stream the folder in, then close it, as the job `job`.
- * The person's stop keeps the files that got in: the vault is closed with
- * them (`stopped`), or, when none did, deleted. A failure deletes the new
- * vault instead of leaving it open or half-filled. A document that cannot be
- * read is left out and counted when the person chose that
- * (`importPackage.leaveOut`), unless it is the picked file itself. Otherwise
- * it ends the import as `import_blocked`, naming it; the documents after it
- * are not opened to check, since opening a cloud document may download it.
+ * Create the vault, stream the folder in, then close it, as the job `job`,
+ * by the import rule every import of files and folders follows:
+ *
+ * - The room on the data folder's drive is asked before the vault is made: a
+ *   document larger than it can hold is left out, and files that do not fit
+ *   refuse the import (`import_space_short`). The walk reads no size of a
+ *   picked folder's documents, so its check counts what it knows.
+ * - A document that cannot be read is left out and the import goes on. Once
+ *   the rest is in, each is tried once more, then named in the end list.
+ *   Nothing is opened ahead, since opening a cloud document may download it.
+ *   The person's stop names the documents already left out and does not try
+ *   them again; documents not started are not named.
+ * - The picked folder no longer answering ends the import
+ *   (`import_source_gone`), as a failure of the vault does.
+ * - Once files got in, nothing deletes the vault: the person's stop closes it
+ *   with them (`stopped`), and a failure keeps them as Import not finished.
+ *   With no file in, the person's stop deletes the new vault and the answer
+ *   is `removed`; a failure deletes it and rejects.
+ *
  * The welcome note is sealed at create, so it is dropped up front when the
  * picked tree already has a root `README.md` file or folder (same rule as
  * core).
@@ -242,6 +280,8 @@ export async function importContentTree(
   io: ContentTreeImportIo,
   job: string,
 ): Promise<CreatedVault> {
+  const tooLarge = await filesTooLarge(tree.files, (file) => file.size, io.importRoom);
+  const files = tree.files.filter((file) => !tooLarge.includes(file));
   const hasOwnReadme =
     tree.files.some((file) => isRootWelcomeReadmePath(file.logicalPath)) ||
     tree.directories.some((dir) => isRootWelcomeReadmePath(dir));
@@ -254,53 +294,149 @@ export async function importContentTree(
     },
     job,
   );
-  let ending: ImportEnding;
+  // The vault is made, and its files go in until the import ends.
+  io.filling(created.id, true);
   try {
-    await io.openSession(created.id, input.password);
-    for (const directory of tree.directories) {
-      await io.addDirectory(created.id, directory);
+    const progress: StreamProgress = { filesIn: 0 };
+    const names = (lost: readonly ImportBlockedItem[]) =>
+      importLeftOutList(
+        tree.files.map((file) => pickedPath(tree, file)),
+        [
+          ...lost,
+          ...tooLarge.map((file) => ({
+            path: pickedPath(tree, file),
+            reason: "too_large" as const,
+          })),
+        ],
+      );
+    let streamed: Streamed;
+    try {
+      await io.openSession(created.id, input.password);
+      for (const directory of tree.directories) {
+        await io.addDirectory(created.id, directory);
+      }
+      streamed = await streamFiles(tree, files, created.id, io, job, progress);
+    } catch (error) {
+      if (progress.filesIn === 0) {
+        await io.abort(created.id);
+        // A stop before any file got in removes the vault and still names
+        // what the copy had already failed to read. A failure rejects.
+        if (isJobCancelled(error)) {
+          return {
+            vault: null,
+            leftOut: 0,
+            unreadable: names([]),
+            stopped: true,
+            removed: true,
+          };
+        }
+        throw error;
+      }
+      // Out of reach of the delete: core seals what got in, or leaves the vault
+      // in recovery when that fails, and never deletes it.
+      await closeFailed(io, created.id);
+      throw error;
     }
-    const leaveOut = input.importPackage?.leaveOut === true && tree.picked === "folder";
-    ending = await streamFiles(tree, created.id, io, job, leaveOut);
-    if (!ending.stopped) await io.close(created.id, false);
-  } catch (error) {
-    await io.abort(created.id);
-    throw error;
+    const unreadable = names(streamed.lost);
+    if (streamed.stopped && progress.filesIn === 0) {
+      await io.abort(created.id);
+      return { vault: null, leftOut: 0, unreadable, stopped: true, removed: true };
+    }
+    const end = streamed.stopped ? "stopped" : "whole";
+    try {
+      await io.close(created.id, end);
+    } catch (error) {
+      // A finished import whose seal fails is tried once more, which keeps
+      // the files as Import not finished or lets the session go. A stop's
+      // close that fails leaves the session as that close left it.
+      if (end === "whole") await closeFailed(io, created.id);
+      throw error;
+    }
+    return { vault: created, leftOut: 0, unreadable, stopped: streamed.stopped, removed: false };
+  } finally {
+    io.filling(created.id, false);
   }
-  // Out of reach of the delete above: core seals what got in, or leaves the
-  // vault in recovery when that fails, and never deletes it.
-  if (ending.stopped) await io.close(created.id, true);
-  return { vault: created, ...ending };
+}
+
+/** The files that got in so far, which an import that ends early asks after. */
+interface StreamProgress {
+  filesIn: number;
+}
+
+/** Close a failed import's vault with what got in; a close that fails too leaves it to core. */
+async function closeFailed(io: ContentTreeImportIo, id: string): Promise<void> {
+  await io.close(id, "failed").catch(() => undefined);
+}
+
+/** Files a copy left out, and whether the person stopped it. */
+interface Streamed {
+  lost: ImportBlockedItem[];
+  stopped: boolean;
 }
 
 /**
- * Stream every file of `tree` into the open vault `id`. A stop that comes once
- * a file is in ends it `stopped`; one that comes before throws, as a failure.
+ * Stream `files` of `tree` into the open vault `id`, then each one that could
+ * not be read once more. The answer names the ones that failed twice. The
+ * person's stop names the documents already left out, with the first reason
+ * for one whose second try was cut, and does not try the rest. A failure of
+ * the vault, or the picked folder no longer answering, throws, with
+ * `progress` saying how many files got in.
  */
 async function streamFiles(
   tree: ContentImportTree,
+  files: readonly ContentImportFile[],
   id: string,
   io: ContentTreeImportIo,
   job: string,
-  leaveOut: boolean,
-): Promise<ImportEnding> {
-  let leftOut = 0;
-  let filesIn = 0;
-  for (const file of tree.files) {
+  progress: StreamProgress,
+): Promise<Streamed> {
+  const attempt = async (file: ContentImportFile): Promise<ImportBlockReason | null> => {
     try {
       await io.addFile(id, file.logicalPath, file.uri, job);
-      filesIn += 1;
+      progress.filesIn += 1;
+      return null;
     } catch (error) {
-      if (isJobCancelled(error) && filesIn > 0) return { leftOut, stopped: true };
       const reason = importSourceReason(error);
-      if (reason && leaveOut) {
-        leftOut += 1;
-        continue;
+      if (!reason) throw error;
+      const mayBeGone = reason === "missing" || reason === "unreadable";
+      if (mayBeGone && tree.picked === "folder" && !(await io.folderAnswers(tree.directoryUri))) {
+        throw new RpcError(
+          VAULT_ERROR_CODES.IMPORT_SOURCE_GONE,
+          "the picked folder no longer answers",
+        );
       }
-      throw reason
-        ? importBlockedError([{ path: pickedPath(tree, file), reason }], tree.picked === "file")
-        : error;
+      return reason;
+    }
+  };
+  const failed: { file: ContentImportFile; reason: ImportBlockReason }[] = [];
+  for (const file of files) {
+    try {
+      const reason = await attempt(file);
+      if (reason) failed.push({ file, reason });
+    } catch (error) {
+      if (!isJobCancelled(error)) throw error;
+      return {
+        lost: failed.map((item) => ({ path: pickedPath(tree, item.file), reason: item.reason })),
+        stopped: true,
+      };
     }
   }
-  return { leftOut, stopped: false };
+  // Once the rest is in, each document left out is tried once more.
+  const lost: ImportBlockedItem[] = [];
+  for (let index = 0; index < failed.length; index += 1) {
+    const item = failed[index];
+    if (!item) continue;
+    try {
+      const reason = await attempt(item.file);
+      if (reason) lost.push({ path: pickedPath(tree, item.file), reason });
+    } catch (error) {
+      if (!isJobCancelled(error)) throw error;
+      lost.push({ path: pickedPath(tree, item.file), reason: item.reason });
+      for (const rest of failed.slice(index + 1)) {
+        lost.push({ path: pickedPath(tree, rest.file), reason: rest.reason });
+      }
+      return { lost, stopped: true };
+    }
+  }
+  return { lost, stopped: false };
 }

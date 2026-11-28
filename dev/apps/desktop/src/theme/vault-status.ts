@@ -26,6 +26,8 @@ export const vaultStatusRowClass = {
     "border-l-2 border-vault-closed/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
   creating:
     "border-l-2 border-vault-closed/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
+  importing:
+    "border-l-2 border-vault-closed/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
   queued:
     "border-l-2 border-vault-closed/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
   exporting:
@@ -40,6 +42,8 @@ export const vaultStatusRowClass = {
     "border-l-2 border-vault-closed/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
   deleting:
     "border-l-2 border-vault-recovery/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
+  deleting_backups:
+    "border-l-2 border-vault-closed/60 bg-surface-container opacity-95 hover:bg-surface-row-hover [&:has(button:hover)]:bg-surface-container",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
 /** Status badge (uppercase mono chip) per display status. */
@@ -51,6 +55,7 @@ export const vaultStatusBadgeClass = {
   closing: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   opening: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   creating: "bg-surface-container-highest text-on-surface-variant animate-pulse",
+  importing: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   queued: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   exporting: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   backing_up: "bg-surface-container-highest text-on-surface-variant animate-pulse",
@@ -58,6 +63,7 @@ export const vaultStatusBadgeClass = {
   changing_kdf: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   changing_storage: "bg-surface-container-highest text-on-surface-variant animate-pulse",
   deleting: "bg-[var(--vault-recovery-badge-bg)] text-vault-recovery",
+  deleting_backups: "bg-surface-container-highest text-on-surface-variant animate-pulse",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
 /** Leading circle icon tint on vault row. */
@@ -69,6 +75,7 @@ export const vaultStatusIconClass = {
   closing: "bg-surface-container-highest text-on-surface-variant",
   opening: "bg-surface-container-highest text-on-surface-variant",
   creating: "bg-surface-container-highest text-on-surface-variant",
+  importing: "bg-surface-container-highest text-on-surface-variant",
   queued: "bg-surface-container-highest text-on-surface-variant",
   exporting: "bg-surface-container-highest text-on-surface-variant",
   backing_up: "bg-surface-container-highest text-on-surface-variant",
@@ -76,4 +83,5 @@ export const vaultStatusIconClass = {
   changing_kdf: "bg-surface-container-highest text-on-surface-variant",
   changing_storage: "bg-surface-container-highest text-on-surface-variant",
   deleting: "bg-[var(--vault-recovery-icon-bg)] text-vault-recovery",
+  deleting_backups: "bg-surface-container-highest text-on-surface-variant",
 } as const satisfies Record<VaultDisplayStatus, string>;

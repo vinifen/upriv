@@ -207,8 +207,9 @@ pub(crate) fn append_records(records: &Records<'_>, blobs: &[PathBuf]) -> Vec<Pa
 /// Append the first record of a blob an import made ahead of the session
 /// lock, before the flush that makes its chunks durable, so that one flush
 /// covers both. `node` is the entry the import is about to name and `save`
-/// the number of the session's next seal. False, and logged, when the record
-/// could not be written: the seal that names the blob then writes it.
+/// the number the session's next seal had when the import began the file.
+/// False, and logged, when the record could not be written: the seal that
+/// names the blob then writes it.
 pub(crate) fn record_made_blob(
     store_dir: &Path,
     keys: &Keyring,

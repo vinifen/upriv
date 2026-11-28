@@ -36,6 +36,7 @@ use crate::session::{
     PreparingGuard,
 };
 
+use super::backup::SET_ASIDE_SUFFIX;
 use super::backup_folder::BACKUPS_DIR;
 use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
@@ -320,11 +321,13 @@ fn log_exported(export: &DataFolderExport, vaults: usize) {
     );
 }
 
-/// Left behind by a write that did not finish: an atomic replace, a backup or
-/// export zip still being written. None of them is part of the data folder.
+/// Left behind by work that did not finish: an atomic replace, a backup or
+/// export zip still being written, a backup set aside for a delete
+/// ([`SET_ASIDE_SUFFIX`]). None of them is part of the data folder.
 fn is_transient_file(name: &str) -> bool {
     name.ends_with(PART_SUFFIX)
         || name.ends_with(".partial")
+        || name.ends_with(SET_ASIDE_SUFFIX)
         || name.ends_with(".tmp")
         || name.contains(".tmp.")
 }
@@ -549,7 +552,7 @@ mod tests {
     use crate::session::{cancel_job, ensure_data_folder_export_idle, job_status};
     use crate::store::KdfUnlockPreset;
     use crate::test_support::{test_job_id, vault_root_with};
-    use crate::vault::backup::delete_backups;
+    use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
     use crate::vault::fs::{fs_read_file, fs_write_file};
     use crate::vault::list_vaults;
@@ -671,6 +674,10 @@ mod tests {
             (upriv.join("vault_groups.toml.tmp"), "half"),
             (upriv.join("app/kept.txt"), "kept"),
             (backups.join("20260101000000-notes.zip.partial"), "half"),
+            (
+                backups.join("20260102000000-notes.zip.deleting"),
+                "set aside",
+            ),
             (backups.join("20260101000000-notes.zip"), "zip"),
         ] {
             crate::host_fs::write(path, body).unwrap();
@@ -693,6 +700,7 @@ mod tests {
             assert!(!name.ends_with(".lock"), "{name}");
             assert!(!name.contains(".tmp"), "{name}");
             assert!(!name.ends_with(".partial"), "{name}");
+            assert!(!name.ends_with(".deleting"), "{name}");
         }
     }
 
@@ -764,7 +772,14 @@ mod tests {
         ));
         assert!(!root.vault_dir("more").unwrap().host_exists());
         assert!(matches!(
-            delete_backups(&root, "notes", &[]),
+            delete_backups(
+                &root,
+                "notes",
+                &[],
+                crate::vault::DeleteMode::Keys,
+                false,
+                &test_job_id()
+            ),
             Err(UprivError::DataFolderExportBusy)
         ));
         assert!(matches!(

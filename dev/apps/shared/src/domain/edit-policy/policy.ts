@@ -23,6 +23,11 @@ export type ConfigEditGate =
   | "vault_quiet"
   | "vault_closed"
   | "vault_closed_or_recovery"
+  /**
+   * Closed or in recovery, as a delete of the vault needs, or deleting its
+   * backups already: another delete of its backups may join the queue.
+   */
+  | "vault_closed_recovery_or_deleting_backups"
   | "root_idle"
   | "no_open_session";
 
@@ -102,6 +107,11 @@ export function configEditGateAllows(gate: ConfigEditGate, ctx: ConfigEditContex
       const status = ctx.vaultStatus;
       if (status == null) return false;
       return status === "closed" || status === "recovery";
+    }
+    case "vault_closed_recovery_or_deleting_backups": {
+      const status = ctx.vaultStatus;
+      if (status == null) return false;
+      return status === "closed" || status === "recovery" || status === "deleting_backups";
     }
     case "root_idle":
       // An export copies the whole data folder, even one with no vaults.

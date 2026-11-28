@@ -16,8 +16,8 @@ use crate::store::{Keyring, OpenedStore, VaultHeader, VaultIndex};
 mod jobs;
 
 pub use jobs::{
-    cancel_job, job_status, log_request_panic, note_panic, skip_job_backup, stop_all_jobs,
-    JobStatus, JobStep, JobStop,
+    cancel_job, hurry_job, job_status, log_request_panic, note_panic, skip_job_backup,
+    stop_all_jobs, JobStatus, JobStep, JobStop,
 };
 pub(crate) use jobs::{is_quitting, Job, JobKind, JobWatch, ProgressReader};
 
@@ -59,9 +59,13 @@ pub struct OpenSession {
     /// Process lockfile; released when the session is dropped.
     #[zeroize(skip)]
     pub lock: Option<crate::lockfile::VaultLock>,
-    /// Import and other ingest sessions must not snapshot a vault that was just created.
+    /// Whether the close writes its backup zip.
     #[zeroize(skip)]
-    pub skip_close_backup: bool,
+    pub(crate) close_backup: CloseBackup,
+    /// Set for a session an import opened: the vault is not open to the
+    /// person while files go in ([`is_vault_ingest_at`]).
+    #[zeroize(skip)]
+    pub(crate) ingest: Option<IngestMark>,
     /// Files and folders an import staged that are not in the sealed index yet.
     #[zeroize(skip)]
     pub unsealed_imports: u64,
@@ -140,7 +144,8 @@ impl OpenSession {
             attach: AttachState::Idle,
             plain: None,
             lock: None,
-            skip_close_backup: false,
+            close_backup: CloseBackup::Settings,
+            ingest: None,
             unsealed_imports: 0,
             next_paced_seal: None,
             staged_blobs: crate::store::StagedBlobs::default(),
@@ -192,9 +197,10 @@ static CLOSING: LazyLock<Mutex<HashMap<PathBuf, Closing>>> =
 /// `rename_vault` honors this without waiting on Argon2 or using `UNLOCK_GATE`.
 static PREPARING: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
-/// Backup zips an export is reading, by vault dir. Each export adds its own
-/// entries, so two exports of one zip each hold it.
-static BACKUP_EXPORTS: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
+/// Backup zips a copy is reading (a backup export, a create from a backup),
+/// by vault dir. Each copy adds its own entries, so two copies of one zip
+/// each hold it.
+static BACKUP_READS: LazyLock<Mutex<HashMap<PathBuf, Vec<PathBuf>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes create (and other dir-scoped writes) per `vaults/<id>/`.
 static VAULT_DIR_GATES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
@@ -302,6 +308,53 @@ fn lock_throttle() -> MutexGuard<'static, HashMap<PathBuf, UnlockThrottle>> {
 
 pub fn is_vault_open_at(vault_dir: &Path) -> bool {
     lock_sessions().contains_key(vault_dir)
+}
+
+/// Whether a session's close writes its backup zip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseBackup {
+    /// As the vault's `[backup]` settings say: a person's open.
+    Settings,
+    /// Never: an import that fills a vault it just made, which holds nothing
+    /// a backup would keep yet, or an import into a vault whose person turned
+    /// Back up when it ends off.
+    Never,
+    /// Always, whatever `[backup] enabled` and `skip_unchanged` say: an import
+    /// into a vault whose person asked for a backup when it ends. A hurried
+    /// close (Close now) still writes none.
+    Always,
+}
+
+/// The vault folders an import's session holds, read without any session's
+/// lock, which the import holds while it writes.
+static INGESTS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Marks a session as an import's for as long as the session lives: the
+/// session owns it, so the mark goes whenever the session goes (a close, a
+/// session let go, a quit).
+pub(crate) struct IngestMark {
+    vault_dir: PathBuf,
+}
+
+impl IngestMark {
+    pub(crate) fn enter(vault_dir: &Path) -> Self {
+        lock_table(&INGESTS).insert(vault_dir.to_path_buf());
+        Self {
+            vault_dir: vault_dir.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for IngestMark {
+    fn drop(&mut self) {
+        lock_table(&INGESTS).remove(&self.vault_dir);
+    }
+}
+
+/// True while an import's session holds the vault: files go into it, and the
+/// person sees it as importing, never as open.
+pub(crate) fn is_vault_ingest_at(vault_dir: &Path) -> bool {
+    lock_table(&INGESTS).contains(vault_dir)
 }
 
 /// Ids of the sessions open under `vaults_dir`.
@@ -513,37 +566,37 @@ impl Drop for DataFolderExportGuard {
     }
 }
 
-fn lock_backup_exports() -> MutexGuard<'static, HashMap<PathBuf, Vec<PathBuf>>> {
-    lock_table(&BACKUP_EXPORTS)
+fn lock_backup_reads() -> MutexGuard<'static, HashMap<PathBuf, Vec<PathBuf>>> {
+    lock_table(&BACKUP_READS)
 }
 
-/// True while a backup export reads this vault's backups.
-pub(crate) fn is_vault_backup_export_at(vault_dir: &Path) -> bool {
-    lock_backup_exports()
+/// True while a copy reads this vault's backups.
+pub(crate) fn is_vault_backup_read_at(vault_dir: &Path) -> bool {
+    lock_backup_reads()
         .get(vault_dir)
         .is_some_and(|zips| !zips.is_empty())
 }
 
-/// Refuse with [`UprivError::BackupExporting`] while an export reads any of
-/// `zips`, so a delete or a pin never pulls a backup from under it.
-pub(crate) fn ensure_backups_not_exporting(vault_dir: &Path, zips: &[PathBuf]) -> Result<()> {
-    let exports = lock_backup_exports();
-    let reading = exports
+/// Refuse with [`UprivError::BackupInUse`] while a copy reads any of `zips`,
+/// so a delete or a pin never pulls a backup from under it.
+pub(crate) fn ensure_backups_not_read(vault_dir: &Path, zips: &[PathBuf]) -> Result<()> {
+    let reads = lock_backup_reads();
+    let reading = reads
         .get(vault_dir)
         .is_some_and(|held| zips.iter().any(|zip| held.contains(zip)));
     if reading {
-        return Err(UprivError::BackupExporting);
+        return Err(UprivError::BackupInUse);
     }
     Ok(())
 }
 
-/// Remove `zip` unless an export reads it; true when it was removed. The
-/// registry stays locked across the removal, so an export never starts on a
-/// zip that is halfway gone. Retention uses this: it runs without the vault's
+/// Remove `zip` unless a copy reads it; true when it was removed. The
+/// registry stays locked across the removal, so a copy never starts on a zip
+/// that is halfway gone. Retention uses this: it runs without the vault's
 /// lock, and a zip it skips goes on a later close.
-pub(crate) fn remove_backup_unless_exporting(vault_dir: &Path, zip: &Path) -> Result<bool> {
-    let exports = lock_backup_exports();
-    if exports
+pub(crate) fn remove_backup_unless_read(vault_dir: &Path, zip: &Path) -> Result<bool> {
+    let reads = lock_backup_reads();
+    if reads
         .get(vault_dir)
         .is_some_and(|held| held.iter().any(|read| read == zip))
     {
@@ -553,26 +606,27 @@ pub(crate) fn remove_backup_unless_exporting(vault_dir: &Path, zip: &Path) -> Re
     Ok(true)
 }
 
-/// Holds the backup zips an export reads. Until it is dropped, delete and
-/// rename of the vault refuse, delete and pin of those zips refuse, and
-/// retention leaves them. A backup is a frozen file, so open, close, and every
-/// other export stay free.
-pub(crate) struct BackupExportGuard {
+/// Holds the backup zips a copy reads: a backup export, or a create from a
+/// backup. Until it is dropped, delete and rename of the vault refuse, delete
+/// and pin of those zips refuse, and retention leaves them. A backup is a
+/// frozen file while it is held, so open, close, and every other copy stay
+/// free.
+pub(crate) struct BackupReadGuard {
     vault_dir: PathBuf,
     zips: Vec<PathBuf>,
 }
 
-impl BackupExportGuard {
+impl BackupReadGuard {
     /// Each zip must still be a file: retention may have removed one since
-    /// the export found it.
+    /// the copy found it.
     pub(crate) fn enter(vault_dir: &Path, zips: Vec<PathBuf>) -> Result<Self> {
         use crate::host_fs::HostFsQuery;
 
-        let mut exports = lock_backup_exports();
+        let mut reads = lock_backup_reads();
         if let Some(gone) = zips.iter().find(|zip| !zip.host_is_file()) {
             return Err(UprivError::VaultPathNotFound(gone.display().to_string()));
         }
-        exports
+        reads
             .entry(vault_dir.to_path_buf())
             .or_default()
             .extend(zips.iter().cloned());
@@ -583,20 +637,20 @@ impl BackupExportGuard {
     }
 }
 
-impl Drop for BackupExportGuard {
+impl Drop for BackupReadGuard {
     fn drop(&mut self) {
-        let mut exports = lock_backup_exports();
-        let Some(held) = exports.get_mut(&self.vault_dir) else {
+        let mut reads = lock_backup_reads();
+        let Some(held) = reads.get_mut(&self.vault_dir) else {
             return;
         };
-        // One entry per zip of this export; another export of the same zip keeps its own.
+        // One entry per zip of this copy; another copy of the same zip keeps its own.
         for zip in &self.zips {
             if let Some(at) = held.iter().position(|read| read == zip) {
                 held.swap_remove(at);
             }
         }
         if held.is_empty() {
-            exports.remove(&self.vault_dir);
+            reads.remove(&self.vault_dir);
         }
     }
 }

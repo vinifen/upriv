@@ -35,6 +35,7 @@ function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
     status: async () => null,
     cancel: vi.fn(async () => undefined),
     skipBackup: async () => false,
+    hurry: async () => false,
   };
 }
 
@@ -163,6 +164,7 @@ describe("useVaultBackupJob", () => {
       status: async () => null,
       cancel: vi.fn(async () => Promise.reject(refusal)),
       skipBackup: async () => false,
+      hurry: async () => false,
     };
     const on = events();
     const service = serviceSaving(() => new Promise<VaultBackupSaved>(() => undefined));

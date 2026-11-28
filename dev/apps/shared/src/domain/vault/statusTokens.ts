@@ -10,6 +10,7 @@ export const vaultStatusColorVar = {
   closing: "--vault-status-closed",
   opening: "--vault-status-closed",
   creating: "--vault-status-closed",
+  importing: "--vault-status-closed",
   queued: "--vault-status-closed",
   exporting: "--vault-status-closed",
   backing_up: "--vault-status-closed",
@@ -17,6 +18,7 @@ export const vaultStatusColorVar = {
   changing_kdf: "--vault-status-closed",
   changing_storage: "--vault-status-closed",
   deleting: "--vault-status-closed",
+  deleting_backups: "--vault-status-closed",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
 /** i18n keys for status labels — maps display status → catalog key. */
@@ -28,6 +30,7 @@ export const vaultStatusI18nKey = {
   closing: "vault.status.closing",
   opening: "vault.status.opening",
   creating: "vault.status.creating",
+  importing: "vault.status.importing",
   queued: "vault.status.queued",
   exporting: "vault.status.exporting",
   backing_up: "vault.status.backing_up",
@@ -35,6 +38,7 @@ export const vaultStatusI18nKey = {
   changing_kdf: "vault.status.changing_kdf",
   changing_storage: "vault.status.changing_storage",
   deleting: "vault.status.deleting",
+  deleting_backups: "vault.status.deleting_backups",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
 /** Why Delete waits (`vaultDeleteHold`): the Delete vault window's line and its toast. */

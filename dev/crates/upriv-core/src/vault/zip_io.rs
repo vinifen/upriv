@@ -19,8 +19,8 @@ use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_EN
 use super::package::Package;
 use crate::paths::STORE_DIR_NAME;
 use crate::store::{
-    HEADER_DIR_NAME, HEADER_FILE_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
-    STORE_DANGER_FILE_NAME,
+    DATA_DIR_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME,
+    INDEX_FILE_NAME, KEY_COPY_LEN, STORE_DANGER_FILE_NAME,
 };
 
 const ZIP_WRITE_BUFFER: usize = 256 * 1024;
@@ -411,6 +411,50 @@ pub(crate) fn zip_contains_store_header(path: &Path) -> bool {
         return false;
     };
     StoreEnvelope::find(&archive).is_some()
+}
+
+/// The byte ranges of the backup zip at `path` that let a password open its
+/// data, as `(offset, len)` sorted by offset: every entry under
+/// `store/header/` and `store/index/`, and `config.toml` (it holds the
+/// password hint), whole; and the key copy at the start of every file entry
+/// under `store/data/`, whatever their names. A backup zip is Stored, so an
+/// entry's data on disk is its bytes; a range never runs past them into the
+/// next entry's header.
+///
+/// Reads the central directory and each entry's local header, which gives
+/// where its data starts, and none of the data. A zip whose central
+/// directory or a local header does not read is an error.
+pub(crate) fn store_zip_key_ranges(path: &Path) -> Result<Vec<(u64, u64)>> {
+    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read)?;
+    let mut archive =
+        ZipArchive::new(buffered_zip_reader(file)?).map_err(|error| zip_err(path, error))?;
+    let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/");
+    let index = format!("{STORE_DIR_NAME}/{INDEX_DIR_NAME}/");
+    let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
+    let mut ranges = Vec::new();
+    for at in 0..archive.len() {
+        let entry = archive
+            .by_index_raw(at)
+            .map_err(|error| zip_err(path, error))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name();
+        let on_disk = entry.compressed_size();
+        let len =
+            if name.starts_with(&header) || name.starts_with(&index) || name == ZIP_CONFIG_ENTRY {
+                on_disk
+            } else if name.starts_with(&data) {
+                on_disk.min(KEY_COPY_LEN)
+            } else {
+                continue;
+            };
+        if len > 0 {
+            ranges.push((entry.data_start(), len));
+        }
+    }
+    ranges.sort_unstable();
+    Ok(ranges)
 }
 
 /// Require the two sealed index files to be present and byte-identical, after
@@ -1402,6 +1446,70 @@ mod tests {
                 b"cipher"
             );
         }
+    }
+
+    #[test]
+    fn the_key_ranges_of_a_backup_are_its_header_index_settings_and_each_key_copy() {
+        use crate::store::KdfUnlockPreset;
+        use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
+        const PW: &[u8] = b"pass-word-ok";
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        create_vault(
+            &root,
+            crate::test_support::quiet_config("notes", "Notes"),
+            PW,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        fs_write_file(&root, "notes", "/big.bin", &[3; 10_000]).unwrap();
+        fs_write_file(&root, "notes", "/small.txt", b"small").unwrap();
+        close_vault(&root, "notes").unwrap();
+        let mut config =
+            crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
+        config.backup.enabled = true;
+        crate::config::save_vault_config(root.vault_dir("notes").unwrap(), &config).unwrap();
+        let zip = super::super::backup::backup_on_close(&root, "notes", &Job::untracked())
+            .unwrap()
+            .path;
+
+        let ranges = store_zip_key_ranges(&zip).unwrap();
+        let bytes = crate::host_fs::read(&zip).unwrap();
+        let read =
+            |&(start, len): &(u64, u64)| bytes[start as usize..(start + len) as usize].to_vec();
+        let store = root.vault_store_dir("notes").unwrap();
+        let mut expected: Vec<Vec<u8>> = [HEADER_DIR_NAME, INDEX_DIR_NAME]
+            .iter()
+            .flat_map(|dir| crate::host_fs::read_dir(store.join(dir)).unwrap())
+            .map(|entry| crate::host_fs::read(entry.unwrap().path()).unwrap())
+            .chain(
+                crate::store::list_blobs(&store)
+                    .unwrap()
+                    .into_iter()
+                    .map(|(blob, _)| {
+                        let blob = crate::host_fs::read(blob).unwrap();
+                        blob[..blob.len().min(KEY_COPY_LEN as usize)].to_vec()
+                    }),
+            )
+            .collect();
+        let mut archive = ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        let mut settings = Vec::new();
+        archive
+            .by_name(ZIP_CONFIG_ENTRY)
+            .unwrap()
+            .read_to_end(&mut settings)
+            .unwrap();
+        expected.push(settings);
+        let mut found: Vec<Vec<u8>> = ranges.iter().map(read).collect();
+        expected.sort();
+        found.sort();
+        assert_eq!(found, expected);
+        assert!(ranges.windows(2).all(|pair| pair[0].0 < pair[1].0));
+
+        // A zip cut off before its central directory has no ranges to give.
+        let cut = zip.with_extension("cut");
+        crate::host_fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
+        assert!(store_zip_key_ranges(&cut).is_err());
     }
 
     #[test]

@@ -30,6 +30,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     importFile: async () => null,
     importFileFromBytes: async () => null,
     importFileFromOsPath: async () => null,
+    importRoom: async () => null,
     createFolder: async () => null,
     ensureFolder: async () => null,
     renamePath: async () => null,

@@ -48,7 +48,22 @@ use super::seven_zip_pack::{
 use super::wipe::WipeOptions;
 use super::zip_io::{zip_store_with_config_to_path, PacedFile, StoreEnvelope};
 
-fn closed_vault_paths(root: &VaultRoot, vault_id: &str) -> Result<(PathBuf, PathBuf)> {
+/// What closed-vault work touches, which decides what it refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClosedVaultUse {
+    /// It reads the store (an export, Back up now), so a pending password
+    /// change refuses it.
+    Store,
+    /// It changes only the vault's backups (their delete): a vault in
+    /// recovery may, as it may be deleted.
+    Backups,
+}
+
+fn closed_vault_paths(
+    root: &VaultRoot,
+    vault_id: &str,
+    touches: ClosedVaultUse,
+) -> Result<(PathBuf, PathBuf)> {
     let vault_dir = root.vault_dir(vault_id)?;
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
@@ -56,7 +71,7 @@ fn closed_vault_paths(root: &VaultRoot, vault_id: &str) -> Result<(PathBuf, Path
     if load_vault_config(&vault_dir)?.deleting.is_some() {
         return Err(UprivError::VaultDeleting);
     }
-    if super::closed_store::change_pending(&vault_dir) {
+    if touches == ClosedVaultUse::Store && super::closed_store::change_pending(&vault_dir) {
         return Err(UprivError::PasswordChangeInterrupted);
     }
     ensure_vault_session_closed(&vault_dir)?;
@@ -65,16 +80,20 @@ fn closed_vault_paths(root: &VaultRoot, vault_id: &str) -> Result<(PathBuf, Path
     Ok((vault_dir, store))
 }
 
-/// Closed vault plus the exclusive hold that refuses open until the export
-/// or save that took it returns.
+/// Closed vault plus the exclusive hold that refuses open until the export,
+/// save, or backup delete that took it returns.
 pub(super) struct ClosedVaultHold {
     pub(super) vault_dir: PathBuf,
     pub(super) store: PathBuf,
     _preparing: PreparingGuard,
 }
 
-pub(super) fn hold_closed_vault(root: &VaultRoot, vault_id: &str) -> Result<ClosedVaultHold> {
-    let (vault_dir, store) = closed_vault_paths(root, vault_id)?;
+pub(super) fn hold_closed_vault(
+    root: &VaultRoot,
+    vault_id: &str,
+    touches: ClosedVaultUse,
+) -> Result<ClosedVaultHold> {
+    let (vault_dir, store) = closed_vault_paths(root, vault_id, touches)?;
     let preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
     Ok(ClosedVaultHold {
         vault_dir,
@@ -138,7 +157,7 @@ pub fn export_store_zip(
 ) -> Result<ExportedFile> {
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
         let plan = export_target(root, vault_id, dest_dir, PackageKind::Store)?;
-        let hold = hold_closed_vault(root, vault_id)?;
+        let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
         plan.target.write(
             root,
             job,
@@ -261,7 +280,7 @@ fn with_logical_store<T>(
     password: &[u8],
     f: impl FnOnce(&Path, LogicalSource<'_>, &VaultIndex) -> Result<T>,
 ) -> Result<T> {
-    let hold = hold_closed_vault(root, vault_id)?;
+    let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
     with_held_vault(&hold, || {
         let opened = unlock_closed_store(&hold.vault_dir, password, || {
             open_store(&hold.store, password)

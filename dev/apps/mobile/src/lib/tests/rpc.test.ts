@@ -77,32 +77,55 @@ describe("folder lists on a phone", () => {
     expect(JSON.parse(params).lists).toEqual(lists);
   });
 
-  it("sends the outside backups choice, Delete now, and the job with a delete", async () => {
+  it("sends the mode, the outside backups choice, Delete now, and the job with a delete", async () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({ ok: true, result: { outside: "kept", folders: ["/sd/backups"] } }),
     );
     const { rpcVaultDelete } = await import("../rpc");
 
     await expect(
-      rpcVaultDelete("notes", { outsideBackups: false, now: true, job: "job-1" }),
+      rpcVaultDelete("notes", { mode: "all", outsideBackups: false, now: true, job: "job-1" }),
     ).resolves.toEqual({ outside: "kept", folder: "/sd/backups" });
     expect(native.invoke).toHaveBeenCalledWith(
       "vault_delete",
-      JSON.stringify({ id: "notes", outsideBackups: false, now: true, job: "job-1" }),
+      JSON.stringify({ id: "notes", mode: "all", outsideBackups: false, now: true, job: "job-1" }),
     );
   });
 
-  it("tells a running delete to finish now, and reads whether one ran", async () => {
-    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { running: true } }));
-    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { running: false } }));
-    const { rpcVaultDeleteHurry } = await import("../rpc");
-
-    await expect(rpcVaultDeleteHurry("notes")).resolves.toBe(true);
-    await expect(rpcVaultDeleteHurry("notes")).resolves.toBe(false);
-    expect(native.invoke).toHaveBeenCalledWith(
-      "vault_delete_hurry",
-      JSON.stringify({ id: "notes" }),
+  it("sends the keys, the mode, Delete now, and the job with a delete of backups", async () => {
+    native.invoke.mockResolvedValueOnce(
+      JSON.stringify({ ok: true, result: { removed: 1, keptFolders: ["f2"] } }),
     );
+    const { rpcBackupDelete } = await import("../rpc");
+
+    await expect(
+      rpcBackupDelete("notes", {
+        keys: ["data/a.zip", "f2/b.zip"],
+        mode: "none",
+        now: false,
+        job: "job-2",
+      }),
+    ).resolves.toEqual({ removed: 1, keptFolders: ["f2"] });
+    expect(native.invoke).toHaveBeenCalledWith(
+      "backup_delete",
+      JSON.stringify({
+        id: "notes",
+        keys: ["data/a.zip", "f2/b.zip"],
+        mode: "none",
+        now: false,
+        job: "job-2",
+      }),
+    );
+  });
+
+  it("tells a running delete to finish now, and reads whether core took it", async () => {
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { hurried: true } }));
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { hurried: false } }));
+    const { rpcJobHurry } = await import("../rpc");
+
+    await expect(rpcJobHurry("job-1")).resolves.toBe(true);
+    await expect(rpcJobHurry("job-1")).resolves.toBe(false);
+    expect(native.invoke).toHaveBeenCalledWith("job_hurry", JSON.stringify({ job: "job-1" }));
   });
 });
 
@@ -359,5 +382,47 @@ describe("storage rpc", () => {
         "job-4",
       ),
     ).rejects.toThrow("vault_change_storage: expected the stored value");
+  });
+});
+
+describe("import into a vault rpc", () => {
+  beforeEach(() => {
+    native.invoke.mockReset();
+  });
+
+  const input = {
+    password: "pw",
+    source: "/upriv-saf-tree/3f2a",
+    name: "Camera",
+    leaveOut: false,
+    backup: true,
+  };
+
+  it("sends the picked tree's root with its picker's name as one job, and reads where it landed", async () => {
+    native.invoke.mockResolvedValueOnce(
+      JSON.stringify({
+        ok: true,
+        result: {
+          name: "Camera_2",
+          imported: 3,
+          leftOut: 0,
+          unreadable: { count: 0, items: [] },
+          stopped: false,
+          close: { backupFailed: false },
+        },
+      }),
+    );
+    const { rpcVaultImportInto } = await import("../rpc");
+    const result = await rpcVaultImportInto("notes", input, "job-5");
+    const [method, params] = native.invoke.mock.calls[0];
+    expect(method).toBe("vault_import_into");
+    expect(JSON.parse(params)).toEqual({ id: "notes", ...input, job: "job-5" });
+    expect(result).toMatchObject({ name: "Camera_2", imported: 3, stopped: false });
+  });
+
+  it("refuses an answer that is not one", async () => {
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: "done" }));
+    const { rpcVaultImportInto } = await import("../rpc");
+    await expect(rpcVaultImportInto("notes", input, "job-5")).rejects.toBeInstanceOf(RpcError);
   });
 });

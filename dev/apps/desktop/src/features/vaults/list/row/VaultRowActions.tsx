@@ -14,6 +14,7 @@ import {
   vaultCloseNowOffered,
   vaultDeleteNowOffered,
   vaultExportMenuShown,
+  vaultImportIntoMenuShown,
   VAULT_SETTINGS_MENU_ICON,
   VAULT_SETTINGS_MENU_I18N,
   vaultRowControls,
@@ -38,6 +39,8 @@ interface VaultRowActionsProps {
   /** The Delete vault window, the last entry of the Settings menu. */
   onOpenDelete: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
+  /** The Import into vault window, opened again while that vault's import runs. */
+  onOpenImportInto: (vaultId: string) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   /** Block cards: stack ⋯ / settings to the right of the title. */
   layout?: "row" | "column";
@@ -46,7 +49,10 @@ interface VaultRowActionsProps {
   onLockVault?: (vault: VaultListItem) => void;
   onUnlockVault?: (vault: VaultListItem) => void;
   onCloseNow: (vault: VaultListItem) => void;
-  /** Continue (`now` false) or Delete now (`now` true) for a vault being deleted. */
+  /**
+   * Continue (`now` false) or Delete now (`now` true): a delete of the vault
+   * that did not finish, or the delete of the vault or of its backups that runs.
+   */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
 }
 
@@ -59,6 +65,7 @@ export function VaultRowActions({
   onOpenSettings,
   onOpenDelete,
   onExportVault,
+  onOpenImportInto,
   onOpenFileManager,
   layout = "row",
   includeLockAction = false,
@@ -87,9 +94,11 @@ export function VaultRowActions({
   );
   const showOsFileManager = canUseOpenWorkspace && osFolder.ready;
   const canExport = vaultService.canExportVault && vaultExportMenuShown(vault, pipelineListStatus);
+  const canImportInto =
+    vaultService.canImportInto && vaultImportIntoMenuShown(vault, pipelineListStatus);
   const controls = vaultRowControls(vault, pipelineListStatus);
   const closeNowOffered = vaultCloseNowOffered(listStatus, vault.id, pipelineListStatus);
-  const deleteNowOffered = vaultDeleteNowOffered(listStatus, vault.id, pipelineListStatus);
+  const deleteNowOffered = vaultDeleteNowOffered(vault, listStatus, pipelineListStatus);
 
   const stacked = layout === "column";
   const actionBtnProps = stacked
@@ -192,6 +201,19 @@ export function VaultRowActions({
             },
           ]
         : []),
+      ...(canImportInto
+        ? [
+            {
+              id: "import-into",
+              label: t("action.import_into"),
+              icon: <Icon name="add" size={18} />,
+              disabled: controls.moreMenuBlocked,
+              onSelect: () => {
+                window.requestAnimationFrame(() => onOpenImportInto(vault.id));
+              },
+            },
+          ]
+        : []),
       {
         id: "backups",
         label: t("action.backups"),
@@ -252,6 +274,7 @@ export function VaultRowActions({
     [
       controls.moreMenuBlocked,
       canExport,
+      canImportInto,
       canUnlock,
       canUseOpenWorkspace,
       closeNowOffered,
@@ -264,6 +287,7 @@ export function VaultRowActions({
       onExportVault,
       onLockVault,
       onOpenBackups,
+      onOpenImportInto,
       onOpenFileManager,
       controls.noteBlocked,
       controls.noteHidden,

@@ -1,14 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
+import contract from "../import-list.json";
 import {
   IMPORT_BLOCKED_LIST_MAX,
-  importBlockedError,
   importBlockedList,
+  importBlockedUnnamed,
+  importLeftOutCount,
+  importLeftOutList,
   importSourceReason,
+  importSpaceShort,
+  leftOutReport,
   parseImportBlocked,
   parseImportEnding,
 } from "../importBlocked";
+import { filesTooLarge, type ImportRoomRequest } from "../importRoom";
+
+describe("IMPORT_BLOCKED_LIST_MAX", () => {
+  it("is core's line limit", () => {
+    expect(IMPORT_BLOCKED_LIST_MAX).toBe(contract.lineLimit);
+  });
+});
 
 const blockedError = (details: unknown) =>
   new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "items cannot be imported", details);
@@ -71,23 +83,21 @@ describe("parseImportBlocked", () => {
   });
 });
 
-describe("importBlockedError", () => {
+describe("importBlockedList", () => {
   it("counts every item and names the first ones in path order", () => {
     const found = Array.from({ length: IMPORT_BLOCKED_LIST_MAX + 2 }, (_, index) => ({
       path: `Photos/${String(IMPORT_BLOCKED_LIST_MAX + 2 - index).padStart(4, "0")}`,
       reason: "unreadable" as const,
     }));
-    const parsed = parseImportBlocked(importBlockedError(found, false));
-    expect(parsed?.count).toBe(IMPORT_BLOCKED_LIST_MAX + 2);
-    expect(parsed?.items).toHaveLength(IMPORT_BLOCKED_LIST_MAX);
-    expect(parsed?.items[0].path).toBe("Photos/0001");
-    const paths = parsed?.items.map((item) => item.path) ?? [];
+    const list = importBlockedList(found, found.length, false);
+    expect(list.count).toBe(IMPORT_BLOCKED_LIST_MAX + 2);
+    expect(list.items).toHaveLength(IMPORT_BLOCKED_LIST_MAX);
+    expect(list.items[0].path).toBe("Photos/0001");
+    const paths = list.items.map((item) => item.path);
     expect(paths).toEqual([...paths].sort());
-    expect(parsed?.whole).toBe(false);
+    expect(list.whole).toBe(false);
   });
-});
 
-describe("importBlockedList", () => {
   it("counts at least the items given, and keeps the count beyond the names", () => {
     const items = [
       { path: "b", reason: "special" as const },
@@ -130,5 +140,166 @@ describe("parseImportEnding", () => {
     expect(parseImportEnding({ stopped: true }).stopped).toBe(true);
     expect(parseImportEnding({}).stopped).toBe(false);
     expect(parseImportEnding({ stopped: "true" }).stopped).toBe(false);
+  });
+
+  it("reads a removed vault only from removed: true", () => {
+    expect(parseImportEnding({ removed: true }).removed).toBe(true);
+    expect(parseImportEnding({}).removed).toBe(false);
+    expect(parseImportEnding({ removed: "true" }).removed).toBe(false);
+  });
+
+  it("reads the files the copy left out, with a folder line's count", () => {
+    const ending = parseImportEnding({
+      leftOut: 2,
+      unreadable: {
+        count: 5,
+        items: [
+          { path: "Album/2019", reason: "permission", files: 4 },
+          { path: "Album/a.txt", reason: "too_large" },
+          { path: "Album/b.txt", reason: "missing", files: "x" },
+        ],
+      },
+    });
+    expect(ending.unreadable).toEqual({
+      count: 5,
+      items: [
+        { path: "Album/2019", reason: "permission", files: 4 },
+        { path: "Album/a.txt", reason: "too_large" },
+        { path: "Album/b.txt", reason: "missing" },
+      ],
+      whole: false,
+    });
+    expect(importLeftOutCount(ending)).toBe(7);
+    expect(parseImportEnding({}).unreadable).toEqual({ count: 0, items: [], whole: false });
+  });
+});
+
+describe("leftOutReport", () => {
+  it("opens the end window, with only Close, when the copy left files out", () => {
+    const unreadable = {
+      count: 2,
+      items: [{ path: "Trip/day0", reason: "permission" as const, files: 2 }],
+      whole: false,
+    };
+    expect(leftOutReport("Trip", unreadable)).toEqual({
+      vaultName: "Trip",
+      blocked: unreadable,
+      stage: "left_out",
+    });
+    expect(leftOutReport("Trip", { count: 0, items: [], whole: false })).toBeNull();
+  });
+});
+
+describe("importBlockedUnnamed", () => {
+  it("counts the items the named lines do not cover", () => {
+    expect(
+      importBlockedUnnamed({
+        count: 12,
+        items: [
+          { path: "Album/2019", reason: "permission", files: 8 },
+          { path: "Album/a.txt", reason: "missing" },
+        ],
+        whole: false,
+      }),
+    ).toBe(3);
+    expect(
+      importBlockedUnnamed({ count: 1, items: [{ path: "a", reason: "name" }], whole: false }),
+    ).toBe(0);
+  });
+});
+
+describe("importLeftOutList", () => {
+  const planned = ["Trip/p/x/1", "Trip/p/x/2", "Trip/p/y/1", "Trip/q/1", "Trip/q/2", "notes.txt"];
+
+  it("makes the highest folder with nothing in one line, and names every other file", () => {
+    const list = importLeftOutList(planned, [
+      { path: "Trip/p/x/1", reason: "permission" },
+      { path: "Trip/p/x/2", reason: "permission" },
+      { path: "Trip/p/y/1", reason: "missing" },
+      { path: "Trip/q/1", reason: "missing" },
+    ]);
+    expect(list).toEqual({
+      count: 4,
+      items: [
+        { path: "Trip/p", reason: "permission", files: 3 },
+        { path: "Trip/q/1", reason: "missing" },
+      ],
+      whole: false,
+    });
+  });
+
+  it("makes a chosen folder with nothing in its own line", () => {
+    const failed = planned
+      .filter((path) => path.startsWith("Trip/"))
+      .map((path) => ({ path, reason: "missing" as const }));
+    expect(importLeftOutList(planned, failed).items).toEqual([
+      { path: "Trip", reason: "missing", files: 5 },
+    ]);
+  });
+
+  it("names a file the batch chose by itself", () => {
+    expect(importLeftOutList(planned, [{ path: "notes.txt", reason: "permission" }]).items).toEqual(
+      [{ path: "notes.txt", reason: "permission" }],
+    );
+  });
+});
+
+describe("importSpaceShort", () => {
+  it("reads the sizes of a refusal for room, and nothing else", () => {
+    const short = new RpcError(VAULT_ERROR_CODES.IMPORT_SPACE_SHORT, "short", {
+      needed: 900,
+      available: 100,
+    });
+    expect(importSpaceShort(short)).toEqual({ needed: 900, available: 100 });
+    expect(
+      importSpaceShort(new RpcError(VAULT_ERROR_CODES.IMPORT_SPACE_SHORT, "short")),
+    ).toBeNull();
+    expect(importSpaceShort(new RpcError("io_error", "disk full"))).toBeNull();
+  });
+});
+
+describe("filesTooLarge", () => {
+  const files = [
+    { name: "a", size: 10 },
+    { name: "movie", size: 5_000 },
+    { name: "b", size: 20 },
+  ];
+
+  it("answers the files above the drive's limit, and asks again for the rest", async () => {
+    const asked: ImportRoomRequest[] = [];
+    const tooLarge = await filesTooLarge(
+      files,
+      (file) => file.size,
+      async (request) => {
+        asked.push(request);
+        return request.largest > 4_000 ? 4_000 : null;
+      },
+    );
+    expect(tooLarge.map((file) => file.name)).toEqual(["movie"]);
+    expect(asked).toEqual([
+      { bytes: 5_030, files: 3, largest: 5_000 },
+      { bytes: 30, files: 2, largest: 20 },
+    ]);
+  });
+
+  it("asks once when every file fits, and passes a refusal on", async () => {
+    let asks = 0;
+    const room = async () => {
+      asks += 1;
+      return null;
+    };
+    expect(await filesTooLarge(files, (file) => file.size, room)).toEqual([]);
+    expect(asks).toBe(1);
+
+    const short = new RpcError(VAULT_ERROR_CODES.IMPORT_SPACE_SHORT, "short");
+    await expect(
+      filesTooLarge(
+        files,
+        (file) => file.size,
+        async () => {
+          throw short;
+        },
+      ),
+    ).rejects.toBe(short);
   });
 });

@@ -279,7 +279,7 @@ private fun deviceIdentityJson(ctx: Context): String {
  * "TOML failure from Rust" and "SAF failure from Kotlin".
  */
 /** Light RPCs that may run beside a long heavy call. */
-private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry", "vault_delete_hurry")
+private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
 
 /**
  * Same lanes as the desktop daemon (`upriv-daemon` `wire.rs`), plus a light
@@ -337,13 +337,14 @@ private object CoreLanes {
     "vault_plain_deletions", "vault_plain_send", "vault_plain_unsend" -> lifecycle
     "vault_change_password", "vault_password_change_finish", "vault_change_kdf",
     "vault_change_storage", "vault_rebuild" -> keys
-    "vault_delete" -> delete
+    "vault_delete", "backup_delete" -> delete
     "vault_key_copies_update" -> keyCopies
     "vault_fs_import_os_file", "vault_import_probe" -> importFiles
     "vault_import_zip",
     "vault_import_7z",
     "vault_import_files_zip",
     "vault_import_os_path",
+    "vault_import_into",
     "vault_export",
     "vault_unfinished_sweep",
     "vault_plain_remove",
@@ -352,8 +353,8 @@ private object CoreLanes {
     "data_folder_export" -> dataFolder
     "folder_status", "data_folder_search", "vault_unlocked_destination",
     "vault_unlocked_folder_attach", "backup_list",
-    "backup_delete", "backup_promote", "backup_rename", "backup_folder_forget",
-    "vault_disk_usage", "data_folder_size" -> folder
+    "backup_promote", "backup_rename", "backup_folder_forget",
+    "vault_disk_usage", "data_folder_size", "import_room" -> folder
     else -> light
   }
 

@@ -20,6 +20,7 @@ function section(
   folder: string,
   entries: VaultBackupEntry[],
   status: VaultBackupSection["status"] = "ok",
+  deleting: VaultBackupSection["deleting"] = [],
 ): VaultBackupSection {
   return {
     folder,
@@ -28,6 +29,7 @@ function section(
     device: null,
     status,
     entries,
+    deleting,
   };
 }
 
@@ -49,6 +51,24 @@ describe("backupListSections", () => {
       sections: [section("data", []), section("f1", [], "missing")],
     });
     expect(sections.map((one) => one.id)).toEqual(["f1"]);
+  });
+
+  it("shows a folder that holds only zips whose delete did not finish", () => {
+    const unfinished = {
+      key: "f1/20260101000000-notes.zip",
+      stamp: "20260101000000",
+      fileName: "20260101000000-notes.zip",
+      name: "",
+      saved: false,
+      sizeBytes: 3,
+      mode: "all" as const,
+    };
+    const sections = backupListSections({
+      sections: [section("data", []), section("f1", [], "ok", [unfinished])],
+    });
+    expect(sections.map((one) => one.id)).toEqual(["f1"]);
+    expect(sections[0].keys).toEqual([]);
+    expect(sections[0].deleting).toEqual([unfinished]);
   });
 });
 

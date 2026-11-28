@@ -154,13 +154,14 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_config_save" => vault_config_save(req.params),
         "vault_rename" => vault_rename(req.params),
         "vault_delete" => vault_ops::vault_delete(req.params),
-        "vault_delete_hurry" => vault_ops::vault_delete_hurry(req.params),
         "vault_export" => vault_ops::vault_export(req.params),
         "vault_unfinished_sweep" => vault_ops::vault_unfinished_sweep(req.params),
         "vault_import_zip" => vault_ops::vault_import_zip(req.params),
         "vault_import_7z" => vault_ops::vault_import_7z(req.params),
         "vault_import_files_zip" => vault_ops::vault_import_files_zip(req.params),
         "vault_import_os_path" => vault_ops::vault_import_os_path(req.params),
+        "vault_import_into" => vault_ops::vault_import_into(req.params),
+        "import_room" => vault_ops::import_room_rpc(req.params),
         "vault_ingest_open" => vault_ingest_open(req.params),
         "vault_ingest_directory" => vault_ops::vault_ingest_directory(req.params),
         "vault_discard_import" => vault_ops::vault_discard_import(req.params),
@@ -195,6 +196,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "job_status" => job_ops::status(req.params),
         "job_cancel" => job_ops::cancel(req.params),
         "job_skip_backup" => job_ops::skip_backup(req.params),
+        "job_hurry" => job_ops::hurry(req.params),
         other => err("unknown_method", format!("unknown method: {other}")),
     }
 }
@@ -952,6 +954,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "keyCount": item.key_count,
         "passwordChange": item.password_change,
         "deleteUnfinished": item.delete_unfinished,
+        "deleteMode": item.delete_mode.map(|mode| mode.as_str()),
         "importUnfinished": item.import_unfinished,
         "plainLeftover": item.plain_leftover,
         "plainRecords": item.plain_records,
@@ -986,6 +989,8 @@ struct VaultCreateParams {
     /// A phone import fills this vault next (`vault_ingest_*`); it keeps its
     /// `[importing]` mark until `vault_close` with `reason: "import"` (every
     /// file in) or `"import_stopped"` (the person stopped it with files in).
+    /// `"import_failed"` seals what got in and keeps the mark, so the vault
+    /// reads Import not finished.
     #[serde(default)]
     for_import: bool,
 }
@@ -1272,30 +1277,57 @@ fn vault_close(params: Value) -> RpcResponse {
         "user" => close_vault(&root, id),
         "auto" => close_vault_auto(&root, id),
         "now" => close_vault_now(&root, id),
-        // A phone import whose files are all in, or that the person stopped:
-        // the files that got in stay.
+        // A phone import whose files are all in, that the person stopped, or
+        // that failed after files got in: the files that got in stay, and a
+        // failed one keeps the vault's `[importing]` mark.
         "import" => finish_import_session(&root, id, ImportEnd::Whole),
         "import_stopped" => finish_import_session(&root, id, ImportEnd::Stopped),
+        "import_failed" => finish_import_session(&root, id, ImportEnd::Failed),
         other => {
             return err(
                 "invalid_request",
                 format!(
-                    "vault_close reason must be user, auto, now, import, or import_stopped, got {other}"
+                    "vault_close reason must be user, auto, now, import, import_stopped, or import_failed, got {other}"
                 ),
             );
         }
     };
     match closed {
-        Ok(outcome) => ok(json!({
-            "backupFailed": outcome.backup_failed,
-            "backupFailure": outcome.backup_failure,
-            "backupSwitches": outcome.backup_switches,
-            "backupReason": outcome.backup_reason,
-            "backupFolder": outcome.backup_folder,
-            "plain": outcome.plain,
-        })),
+        Ok(outcome) => ok(close_outcome_json(&outcome)),
         Err(error) => map_core_err(error),
     }
+}
+
+/// A close's outcome on the wire: `vault_close`'s answer, and the close in an
+/// import into a closed vault's.
+/// One line of an import's list: `path` and `reason`, and on a folder none of
+/// whose files got in, how many it held (`files`).
+pub(crate) fn import_line_json(item: &upriv_core::ImportBlockedItem) -> Value {
+    let mut line = json!({ "path": item.path, "reason": item.reason.as_str() });
+    if let Some(files) = item.files {
+        line["files"] = json!(files);
+    }
+    line
+}
+
+/// The files a copy left out, as `{ count, items }`. The paths go to the
+/// screen only; the log keeps the counts.
+pub(crate) fn unreadable_json(unreadable: &upriv_core::ImportUnreadable) -> Value {
+    json!({
+        "count": unreadable.count,
+        "items": unreadable.items.iter().map(import_line_json).collect::<Vec<_>>(),
+    })
+}
+
+pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Value {
+    json!({
+        "backupFailed": outcome.backup_failed,
+        "backupFailure": outcome.backup_failure,
+        "backupSwitches": outcome.backup_switches,
+        "backupReason": outcome.backup_reason,
+        "backupFolder": outcome.backup_folder,
+        "plain": outcome.plain,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1733,6 +1765,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             ("import_source_unreadable", Some(path.as_path()))
         }
         upriv_core::UprivError::ImportBlocked { .. } => ("import_blocked", None),
+        upriv_core::UprivError::ImportSpaceShort { .. } => ("import_space_short", None),
+        upriv_core::UprivError::ImportSourceGone => ("import_source_gone", None),
         upriv_core::UprivError::VaultMustBeClosed => ("vault_must_be_closed", None),
         upriv_core::UprivError::VaultBusy => ("vault_busy", None),
         upriv_core::UprivError::PasswordUnchanged => ("password_unchanged", None),
@@ -1743,7 +1777,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
         upriv_core::UprivError::DataFolderBusy => ("data_folder_busy", None),
         upriv_core::UprivError::DataFolderExportBusy => ("data_folder_export_busy", None),
-        upriv_core::UprivError::BackupExporting => ("backup_exporting", None),
+        upriv_core::UprivError::BackupInUse => ("backup_in_use", None),
         upriv_core::UprivError::DataFolderExportSpaceShort { .. } => {
             ("data_folder_export_space_short", None)
         }
@@ -1810,10 +1844,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             items,
             whole,
         } => {
-            let items: Vec<Value> = items
-                .iter()
-                .map(|item| json!({ "path": item.path, "reason": item.reason.as_str() }))
-                .collect();
+            let items: Vec<Value> = items.iter().map(import_line_json).collect();
             Some(json!({ "count": count, "items": items, "whole": whole }))
         }
         upriv_core::UprivError::ImportSourceUnreadable { path, reason } => Some(json!({
@@ -1822,7 +1853,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         })),
         upriv_core::UprivError::PlainSpaceShort { needed, available }
         | upriv_core::UprivError::DataFolderExportSpaceShort { needed, available }
-        | upriv_core::UprivError::PasswordChangeSpaceShort { needed, available } => {
+        | upriv_core::UprivError::PasswordChangeSpaceShort { needed, available }
+        | upriv_core::UprivError::ImportSpaceShort { needed, available } => {
             Some(json!({ "needed": needed, "available": available }))
         }
         upriv_core::UprivError::PlainFolderUnwritable { count } => Some(json!({ "count": count })),
@@ -1936,6 +1968,7 @@ mod error_mapping_tests {
                 items: vec![upriv_core::ImportBlockedItem {
                     path: "Work/db".into(),
                     reason: upriv_core::ImportBlockReason::Permission,
+                    files: None,
                 }],
                 whole: false,
             },
@@ -1955,6 +1988,52 @@ mod error_mapping_tests {
         assert_eq!(
             super::rpc_error_log_fields("import_blocked"),
             [("code", "import_blocked")]
+        );
+    }
+
+    #[test]
+    fn a_folder_line_carries_its_file_count() {
+        let unreadable = upriv_core::ImportUnreadable {
+            count: 4,
+            items: vec![
+                upriv_core::ImportBlockedItem {
+                    path: "Album/2019".into(),
+                    reason: upriv_core::ImportBlockReason::Permission,
+                    files: Some(3),
+                },
+                upriv_core::ImportBlockedItem {
+                    path: "Album/a.txt".into(),
+                    reason: upriv_core::ImportBlockReason::TooLarge,
+                    files: None,
+                },
+            ],
+        };
+        assert_eq!(
+            super::unreadable_json(&unreadable),
+            json!({
+                "count": 4,
+                "items": [
+                    { "path": "Album/2019", "reason": "permission", "files": 3 },
+                    { "path": "Album/a.txt", "reason": "too_large" },
+                ],
+            })
+        );
+    }
+
+    #[test]
+    fn an_import_that_does_not_fit_says_how_much_it_needs() {
+        let response = super::map_core_err_response(
+            upriv_core::UprivError::ImportSpaceShort {
+                needed: 900,
+                available: 100,
+            },
+            false,
+        );
+        let error = response.error.unwrap();
+        assert_eq!(error.code, "import_space_short");
+        assert_eq!(
+            error.details,
+            Some(json!({ "needed": 900, "available": 100 }))
         );
     }
 
@@ -2081,13 +2160,14 @@ mod contract_tests {
         "vault_config_save",
         "vault_rename",
         "vault_delete",
-        "vault_delete_hurry",
         "vault_export",
         "vault_unfinished_sweep",
         "vault_import_zip",
         "vault_import_7z",
         "vault_import_files_zip",
         "vault_import_os_path",
+        "vault_import_into",
+        "import_room",
         "vault_ingest_open",
         "vault_ingest_directory",
         "vault_discard_import",
@@ -2122,6 +2202,7 @@ mod contract_tests {
         "job_status",
         "job_cancel",
         "job_skip_backup",
+        "job_hurry",
     ];
 
     #[test]
@@ -2149,6 +2230,34 @@ mod contract_tests {
 
     fn error_code(response: &RpcResponse) -> Option<&str> {
         response.error.as_ref().map(|e| e.code.as_str())
+    }
+
+    #[test]
+    fn a_delete_always_names_a_mode_it_knows() {
+        for (method, params) in [
+            (
+                "vault_delete",
+                json!({ "id": "notes", "job": "rpc-delete" }),
+            ),
+            (
+                "vault_delete",
+                json!({ "id": "notes", "mode": "shred", "job": "rpc-delete" }),
+            ),
+            (
+                "backup_delete",
+                json!({ "id": "notes", "keys": [], "job": "rpc-delete" }),
+            ),
+            (
+                "backup_delete",
+                json!({ "id": "notes", "keys": [], "mode": "shred", "job": "rpc-delete" }),
+            ),
+        ] {
+            assert_eq!(
+                error_code(&call(method, params)),
+                Some("invalid_request"),
+                "{method}"
+            );
+        }
     }
 
     #[test]
@@ -2191,7 +2300,12 @@ mod contract_tests {
         assert_eq!(skip.result, Some(json!({ "stopping": false })));
         let malformed = call("job_skip_backup", json!({ "job": "a/b" }));
         assert_eq!(error_code(&malformed), Some("invalid_request"));
-        for method in ["job_status", "job_cancel", "job_skip_backup"] {
+        // Delete now for a job that never started hurries nothing.
+        let hurry = call("job_hurry", json!({ "job": "rpc-never-started" }));
+        assert_eq!(hurry.result, Some(json!({ "hurried": false })));
+        let malformed = call("job_hurry", json!({ "job": "a/b" }));
+        assert_eq!(error_code(&malformed), Some("invalid_request"));
+        for method in ["job_status", "job_cancel", "job_skip_backup", "job_hurry"] {
             assert_eq!(
                 error_code(&call(method, json!({}))),
                 Some("invalid_request")

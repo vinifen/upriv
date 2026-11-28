@@ -63,7 +63,6 @@ export const ELECTRON_IPC_METHODS = [
   "vault_config_save",
   "vault_rename",
   "vault_delete",
-  "vault_delete_hurry",
   "vault_export",
   "vault_unfinished_sweep",
   "vault_export_capabilities",
@@ -71,6 +70,8 @@ export const ELECTRON_IPC_METHODS = [
   "vault_import_7z",
   "vault_import_files_zip",
   "vault_import_os_path",
+  "vault_import_into",
+  "import_room",
   "vault_import_probe",
   "vault_fs_list",
   "vault_fs_held",
@@ -105,4 +106,5 @@ export const ELECTRON_IPC_METHODS = [
   "job_status",
   "job_cancel",
   "job_skip_backup",
+  "job_hurry",
 ] as const;

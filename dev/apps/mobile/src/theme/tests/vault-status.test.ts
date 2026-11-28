@@ -44,7 +44,7 @@ describe("vault status theme mapping", () => {
   });
 
   it("dims a row whose work is in flight and edges it in the closed color", () => {
-    for (const status of ["closing", "backing_up", "exporting", "opening"] as const) {
+    for (const status of ["closing", "backing_up", "exporting", "opening", "importing"] as const) {
       expect(vaultStatusRowSurface(status, colors as never)).toEqual({
         backgroundColor: colors.surfaceContainer,
         borderLeftWidth: 2,

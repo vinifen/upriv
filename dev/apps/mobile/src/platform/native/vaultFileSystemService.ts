@@ -7,6 +7,7 @@ import {
   rpcVaultFsHeld,
   rpcVaultFsHeldDelete,
   rpcVaultFsHeldRestore,
+  rpcImportRoom,
   rpcVaultFsImportOsFile,
   rpcVaultFsList,
   rpcVaultFsMove,
@@ -31,8 +32,9 @@ export const nativeVaultFileSystemService = createLiveVaultFileSystemService({
   readRange: (id, path, offset, len) => rpcVaultFsReadRange(id, path, offset, len),
   write: (id, path, contentB64) => rpcVaultFsWrite(id, path, contentB64),
   writeRange: (id, path, offset, contentB64) => rpcVaultFsWriteRange(id, path, offset, contentB64),
-  importOsFile: (id, parentPath, name, osPath, job) =>
-    rpcVaultFsImportOsFile(id, parentPath, name, osPath, job),
+  importOsFile: (id, parentPath, name, osPath, sourceFolder, job) =>
+    rpcVaultFsImportOsFile(id, parentPath, name, osPath, sourceFolder, job),
+  importRoom: (request) => rpcImportRoom(request),
   truncate: (id, path, size) => rpcVaultFsTruncate(id, path, size),
   createFile: (id, parentPath, name) => rpcVaultFsCreateFile(id, parentPath, name),
   createFolder: (id, parentPath, name) => rpcVaultFsCreateFolder(id, parentPath, name),

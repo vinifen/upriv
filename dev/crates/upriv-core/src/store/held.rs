@@ -201,6 +201,7 @@ fn list_held(held: &Path) -> Option<HashSet<String>> {
 
 /// Every held blob of the store at `store_dir`, by its path in `held/`
 /// ([`list_held`]). Empty when `held/` is not there or cannot be listed.
+#[cfg(test)]
 pub(crate) fn held_blob_paths(store_dir: &Path) -> Vec<PathBuf> {
     let held = held_dir(store_dir);
     let mut names: Vec<String> = list_held(&held).unwrap_or_default().into_iter().collect();

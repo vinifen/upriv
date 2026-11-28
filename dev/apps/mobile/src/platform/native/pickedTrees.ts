@@ -1,8 +1,8 @@
 import {
   OPERATION_LIMIT_MS,
   isSafContentUri,
-  type ExportFolderGrants,
   type JobProgress,
+  type PickedFolderGrants,
 } from "@upriv/shared";
 import { rpcJobStatus } from "@/lib/rpc";
 import { isDeviceTree } from "./deviceTrees";
@@ -11,8 +11,8 @@ import { checkTree, mountTree, safReleaseImportTree, unmountTree } from "./safVa
 /** How often an ended call asks whether core still runs its job. */
 const SETTLE_POLL_MS = 1_000;
 
-/** Bridge calls the export folders use. Injected so tests run without Android. */
-export interface ExportTreeIo {
+/** Bridge calls the picked folders use. Injected so tests run without Android. */
+export interface PickedTreeIo {
   /** `job_status`: `null` once core no longer runs that job. */
   jobStatus(job: string): Promise<JobProgress | null>;
   /** Throws when the tree's grant is gone or its drive is away. */
@@ -29,19 +29,19 @@ export interface ExportTreeIo {
 }
 
 /**
- * The folders picked for an export on a phone, each reached at its own tree
- * root: the vault export, the backup export, and Export data folder write
- * straight there, and nothing is staged in app storage.
+ * The folders picked on a phone, each reached at its own tree root: the vault
+ * export, the backup export, and Export data folder write straight there, an
+ * import into a vault reads from one, and nothing is staged in app storage.
  */
-export interface ExportTrees extends ExportFolderGrants {
+export interface PickedTrees extends PickedFolderGrants {
   /**
-   * Run `write` with the folder core writes into: a filesystem path as it is,
-   * or the root of the picked `content://` tree. The tree goes once
-   * `job_status` says `job` ended (waiting at most `OPERATION_LIMIT_MS` after
-   * the call returned) and nothing holds it: a call that failed in the
-   * bridge may leave core still removing its partial file there.
+   * Run `reach` with the folder core reaches: a filesystem path as it is, or
+   * the root of the picked `content://` tree. The tree goes once `job_status`
+   * says `job` ended (waiting at most `OPERATION_LIMIT_MS` after the call
+   * returned) and nothing holds it: a call that failed in the bridge may
+   * leave core still at work there, such as removing an export's partial file.
    */
-  withExportFolder<T>(destDir: string, job: string, write: (dir: string) => Promise<T>): Promise<T>;
+  withPickedFolder<T>(folder: string, job: string, reach: (dir: string) => Promise<T>): Promise<T>;
 }
 
 function timer(ms: number): Promise<void> {
@@ -49,14 +49,14 @@ function timer(ms: number): Promise<void> {
 }
 
 /**
- * A picked folder's mount and access go once nothing holds it and no export
- * writes there, so two fields may keep the same folder. A folder a row of
- * this phone names keeps both.
+ * A picked folder's mount and access go once nothing holds it and no job
+ * reaches it, so two owners may keep the same folder. A folder a row of this
+ * phone names keeps both.
  */
-export function createExportTrees(io: ExportTreeIo): ExportTrees {
+export function createPickedTrees(io: PickedTreeIo): PickedTrees {
   const wait = io.wait ?? timer;
   const holds = new Map<string, number>();
-  const writing = new Map<string, number>();
+  const using = new Map<string, number>();
 
   const count = (map: Map<string, number>, uri: string, delta: number) => {
     const left = (map.get(uri) ?? 0) + delta;
@@ -65,7 +65,7 @@ export function createExportTrees(io: ExportTreeIo): ExportTrees {
   };
 
   const letGoIfUnused = (uri: string) => {
-    if (holds.has(uri) || writing.has(uri) || io.isListed(uri)) return;
+    if (holds.has(uri) || using.has(uri) || io.isListed(uri)) return;
     io.unmountTree(uri);
     io.releaseTree(uri);
   };
@@ -96,25 +96,25 @@ export function createExportTrees(io: ExportTreeIo): ExportTrees {
       count(holds, uri, -1);
       letGoIfUnused(uri);
     },
-    async withExportFolder(destDir, job, write) {
-      const target = destDir.trim();
-      if (!isSafContentUri(target)) return write(target);
+    async withPickedFolder(folder, job, reach) {
+      const target = folder.trim();
+      if (!isSafContentUri(target)) return reach(target);
       io.checkTree(target);
       const root = io.mountTree(target);
-      count(writing, target, 1);
+      count(using, target, 1);
       try {
-        return await write(root);
+        return await reach(root);
       } finally {
         await untilJobEnds(job);
-        count(writing, target, -1);
+        count(using, target, -1);
         letGoIfUnused(target);
       }
     },
   };
 }
 
-/** The phone's export folders over the native bridge. */
-export const nativeExportTrees = createExportTrees({
+/** The phone's picked folders over the native bridge. */
+export const nativePickedTrees = createPickedTrees({
   jobStatus: (job) => rpcJobStatus(job),
   checkTree,
   mountTree,

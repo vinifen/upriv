@@ -1,3 +1,4 @@
+import type { DeleteMode } from "../delete-mode";
 import type { DeviceRef } from "../device";
 import type { FolderState, FolderSwitch } from "../folder-lists";
 
@@ -42,7 +43,37 @@ export interface VaultBackupSection {
   /** The device that wrote there; `null` for the data folder. */
   device: DeviceRef | null;
   status: FolderState;
+  /** Its backups. A zip whose delete started is never one of them. */
   entries: VaultBackupEntry[];
+  /** The zips whose delete started there and did not finish. */
+  deleting: VaultBackupDeleting[];
+}
+
+/**
+ * A zip whose delete started (`backup_list` `deleting`): set aside as
+ * `<name>.deleting`, or still under its name. A delete in the queue covers
+ * it, or Continue and Delete now finish it.
+ */
+export interface VaultBackupDeleting {
+  /** Selects it, with the zip's name: `<folder>/<file>` or `<folder>/saves/<file>`. */
+  key: string;
+  stamp: string;
+  /** The zip's name. */
+  fileName: string;
+  name: string;
+  saved: boolean;
+  /** Of the file found; `0` when its folder could not be read. */
+  sizeBytes: number;
+  /** The mode it goes on with. */
+  mode: DeleteMode;
+}
+
+/** `backup_delete`. */
+export interface BackupDeleteOutcome {
+  /** The zips that are gone. */
+  removed: number;
+  /** The folders that did not answer: their zips stay listed as not fully deleted. */
+  keptFolders: string[];
 }
 
 /** `backup_list`: one section per folder, the data folder first, then the folder in use. */

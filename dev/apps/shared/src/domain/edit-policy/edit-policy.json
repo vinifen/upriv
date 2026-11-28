@@ -4,6 +4,7 @@
     "vault_quiet",
     "vault_closed",
     "vault_closed_or_recovery",
+    "vault_closed_recovery_or_deleting_backups",
     "root_idle",
     "no_open_session"
   ],
@@ -27,7 +28,9 @@
     "action.finish_password_change": "vault_closed_or_recovery",
     "action.change_kdf": "vault_closed",
     "action.change_storage": "vault_closed",
-    "action.delete": "vault_closed_or_recovery"
+    "action.import_into": "vault_closed",
+    "action.delete": "vault_closed_or_recovery",
+    "action.delete_backups": "vault_closed_recovery_or_deleting_backups"
   },
   "app": {
     "ui": "anytime",
@@ -46,7 +49,9 @@
     "action.finish_password_change": "vault.change_password.vault_open",
     "action.change_kdf": "vault.change_kdf.vault_open",
     "action.change_storage": "vault.change_storage.vault_open",
-    "action.delete": "modal.delete_vault.hold.busy"
+    "action.import_into": "modal.import_into.locked",
+    "action.delete": "modal.delete_vault.hold.busy",
+    "action.delete_backups": "modal.backup.delete_locked"
   },
   "rustConfigSaveQuietTargets": ["unlocked_folder"],
   "plainLeftoverLocked": ["unlocked_folder", "vault.display_name", "vault.id"],

@@ -81,10 +81,22 @@ export const VAULT_ERROR_CODES = {
   /** File-manager OS path is relative, missing, a symlink, or inside `store/`. */
   IMPORT_SOURCE_UNREADABLE: "import_source_unreadable",
   /**
-   * Items of the file or folder chosen for a new vault cannot be imported, so
-   * nothing was (`details.count`, `details.items`): `parseImportBlocked`.
+   * The walk of the chosen file or folder found items that cannot be
+   * imported, so nothing was (`details.count`, `details.items`):
+   * `parseImportBlocked`.
    */
   IMPORT_BLOCKED: "import_blocked",
+  /**
+   * The data folder's drive cannot hold what an import would put in the
+   * vault, checked before anything is written (`details.needed`,
+   * `details.available`): `importSpaceShort`.
+   */
+  IMPORT_SPACE_SHORT: "import_space_short",
+  /**
+   * What the person chose to import stopped answering during the copy: its
+   * drive was removed, or its share or tree went away. What got in stays.
+   */
+  IMPORT_SOURCE_GONE: "import_source_gone",
   /** Export, a password or unlock-RAM change, or Finish refused while the vault is open or closing. */
   VAULT_MUST_BE_CLOSED: "vault_must_be_closed",
   /** Open refused while export, a password change, or an unlock-RAM change holds the vault. */
@@ -97,8 +109,8 @@ export const VAULT_ERROR_CODES = {
   STORAGE_UNCHANGED: "storage_unchanged",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */
   EXPORT_DESTINATION_RESERVED: "export_destination_reserved",
-  /** Delete or pin of a backup a backup export is reading. */
-  BACKUP_EXPORTING: "backup_exporting",
+  /** Delete or pin of a backup a copy is reading (a backup export, a create from a backup). */
+  BACKUP_IN_USE: "backup_in_use",
   /** A folder list change core cannot apply as it is (a row number or a selection it does not know). */
   FOLDER_LIST_INVALID: "folder_list_invalid",
   /** A row path this device's system cannot hold, or an empty one (`details.path`). */

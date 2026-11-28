@@ -28,6 +28,7 @@ const SESSION_KEYS = {
   closing: "modal.info.value.session.closing",
   recovery: "modal.info.value.session.recovery",
   deleting: "modal.info.value.session.deleting",
+  creating: "modal.info.value.session.creating",
   importing: "modal.info.value.session.importing",
 } as const satisfies Record<VaultSession, string>;
 

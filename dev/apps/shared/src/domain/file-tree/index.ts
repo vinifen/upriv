@@ -82,6 +82,7 @@ export {
   foldersToExpandOnImport,
   foldersToExpandForImportBatch,
   importPathSegments,
+  sourceFolderOf,
 } from "./importPaths";
 export {
   IMPORT_WALK_SLOT_COUNT,

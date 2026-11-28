@@ -72,6 +72,14 @@ export {
   type StorageChangeOutcome,
   type StorageChangeTarget,
 } from "./useStorageChangeJob";
+export { useImportIntoBackup } from "./useImportIntoBackup";
+export {
+  useImportIntoJob,
+  type ImportIntoCloseBackup,
+  type ImportIntoJob,
+  type ImportIntoJobEvents,
+  type ImportIntoTarget,
+} from "./useImportIntoJob";
 export { useUnlockedDestination, type UnlockedDestinationState } from "./useUnlockedDestination";
 export {
   useVaultChangeScreens,
@@ -87,11 +95,12 @@ export {
 } from "./useVaultChangeScreens";
 export { useKeyCopiesAfterOpen } from "./useKeyCopiesAfterOpen";
 export {
-  useVaultDeleteJob,
-  type VaultDeleteJob,
-  type VaultDeleteJobEvents,
-  type VaultDeleteTarget,
-} from "./useVaultDeleteJob";
+  useDeleteQueue,
+  type DeleteDone,
+  type DeleteQueueEvents,
+  type DeleteQueueOptions,
+  type DeleteQueueView,
+} from "./useDeleteQueue";
 export {
   useVaultExportJob,
   type VaultExportJobEvents,

@@ -355,6 +355,12 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
     return ids;
   }, [run, queued]);
 
+  /** The create in flight once its job reports its importing step: the vault is made, and its import fills it. */
+  const importingVaultIds = useMemo(() => {
+    if (run?.kind === "create" && track.progress?.step === "importing") return [run.vaultId];
+    return [];
+  }, [run, track]);
+
   /** Waiting open and close jobs. Create waits keep the creating label. */
   const queuedVaultIds = useMemo(
     () =>
@@ -401,6 +407,7 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
       backingUpVaultIds,
       closeBackup,
       creatingVaultIds,
+      importingVaultIds,
       queuedVaultIds,
       queuedOpenVaultIds,
       isRunning,
@@ -413,6 +420,7 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
       creatingVaultIds,
       dismissFailure,
       getVaultPipelineListStatus,
+      importingVaultIds,
       isRunning,
       isRunningNow,
       isVaultPipelineBusy,

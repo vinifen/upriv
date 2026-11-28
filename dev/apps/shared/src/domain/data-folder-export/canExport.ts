@@ -13,8 +13,8 @@ export const DATA_FOLDER_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 
 /**
  * Export data folder copies every vault, so each one must be closed or in
- * recovery with no work running on it, and no open, close, or create may be
- * on its way. Core refuses the rest (`data_folder_busy`).
+ * recovery with no work running on it, and no open, close, create, or import
+ * may be on its way. Core refuses the rest (`data_folder_busy`).
  */
 export function dataFolderCanExport(
   vaults: readonly VaultRow[],
@@ -25,6 +25,7 @@ export function dataFolderCanExport(
     pipeline.openingVaultIds,
     pipeline.closingVaultIds,
     pipeline.creatingVaultIds,
+    pipeline.importingVaultIds,
     pipeline.queuedVaultIds,
   ];
   if (inFlight.some((ids) => (ids?.length ?? 0) > 0)) return false;

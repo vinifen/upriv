@@ -1,8 +1,11 @@
 import { RpcError } from "../core-rpc/errors";
+import { parseDeleteMode } from "../delete-mode";
 import { parseDeviceRef } from "../device";
 import { parseFolderState, parseSwitches } from "../folder-lists";
 import type {
+  BackupDeleteOutcome,
   BackupSectionKind,
+  VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupListing,
   VaultBackupSaved,
@@ -41,6 +44,23 @@ export function parseBackupEntry(raw: unknown): VaultBackupEntry {
   };
 }
 
+/** One `backup_list` `deleting` row. A mode Upriv does not know reads as `keys`. */
+function parseBackupDeleting(raw: unknown): VaultBackupDeleting {
+  const record = asRecord(raw, "deleting backup");
+  if (typeof record.key !== "string" || !record.key) {
+    throw new RpcError(INVALID_RESPONSE, "deleting backup: expected key", raw);
+  }
+  return {
+    key: record.key,
+    stamp: text(record.stamp),
+    fileName: text(record.fileName),
+    name: text(record.name),
+    saved: record.saved === true,
+    sizeBytes: typeof record.sizeBytes === "number" ? record.sizeBytes : 0,
+    mode: parseDeleteMode(record.mode),
+  };
+}
+
 const SECTION_KINDS = new Set<BackupSectionKind>(["data_folder", "in_use", "other"]);
 
 function parseSection(raw: unknown): VaultBackupSection {
@@ -59,6 +79,7 @@ function parseSection(raw: unknown): VaultBackupSection {
     device: device ? parseDeviceRef(device.id, device.system) : null,
     status: parseFolderState(record.status),
     entries: Array.isArray(record.entries) ? record.entries.map(parseBackupEntry) : [],
+    deleting: Array.isArray(record.deleting) ? record.deleting.map(parseBackupDeleting) : [],
   };
 }
 
@@ -69,6 +90,17 @@ export function parseBackupListing(raw: unknown): VaultBackupListing {
     throw new RpcError(INVALID_RESPONSE, "backup_list: expected sections", raw);
   }
   return { sections: record.sections.map(parseSection) };
+}
+
+/** `backup_delete`. */
+export function parseBackupDeleteOutcome(raw: unknown): BackupDeleteOutcome {
+  const record = asRecord(raw, "backup_delete");
+  return {
+    removed: typeof record.removed === "number" ? record.removed : 0,
+    keptFolders: Array.isArray(record.keptFolders)
+      ? record.keptFolders.filter((folder): folder is string => typeof folder === "string")
+      : [],
+  };
 }
 
 /** `backup_save`. */

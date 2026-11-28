@@ -23,7 +23,10 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
   };
 }
 
-function dataFolder(entries: VaultBackupEntry[]): VaultBackupSection {
+function dataFolder(
+  entries: VaultBackupEntry[],
+  deleting: VaultBackupSection["deleting"] = [],
+): VaultBackupSection {
   return {
     folder: "data",
     kind: "data_folder",
@@ -31,6 +34,7 @@ function dataFolder(entries: VaultBackupEntry[]): VaultBackupSection {
     device: null,
     status: "ok",
     entries,
+    deleting,
   };
 }
 
@@ -123,6 +127,34 @@ describe("buildVaultInfoSections", () => {
     );
     expect(field(tied, "backup_count")).toBe("2");
     expect(field(tied, "backup_latest")).toBe("20260528120000-notes.zip");
+    // A zip whose delete did not finish is no backup: Info counts none of it.
+    const settingAside = buildVaultInfoSections(
+      snapshot({
+        backupSections: [
+          dataFolder(
+            [
+              entry("20260528120000-notes.zip", "2026-05-28T12:00:00.000Z", 10),
+              entry("20260529120000-notes.zip", "2026-05-29T09:00:00.000Z", 20),
+            ],
+            [
+              {
+                key: "data/20260530120000-notes.zip",
+                stamp: "20260530120000",
+                fileName: "20260530120000-notes.zip",
+                name: "",
+                saved: false,
+                sizeBytes: 500,
+                mode: "keys",
+              },
+            ],
+          ),
+        ],
+      }),
+      t,
+    );
+    for (const id of ["backup_count", "backup_latest", "backup_total_size", "backup_folder_data"]) {
+      expect(field(settingAside, id)).toBe(field(sections, id));
+    }
     expect(field(sections, "group")).toBe("Work");
     expect(field(sections, "hidden")).toBe("modal.info.value.no");
     expect(field(sections, "hidden_locked_by_group")).toBe("modal.info.value.no");
@@ -376,6 +408,7 @@ describe("buildVaultInfoSections", () => {
       device: { id: "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d", system: "linux" },
       status: "ok",
       entries: [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)],
+      deleting: [],
     };
     const sections = buildVaultInfoSections(
       snapshot({

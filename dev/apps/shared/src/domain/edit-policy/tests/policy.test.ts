@@ -95,6 +95,30 @@ describe("the Storage change", () => {
   });
 });
 
+describe("the import into a vault", () => {
+  it("starts on a closed vault only, with copy that says why it waits", () => {
+    expect(vaultConfigEditAllowed("action.import_into", vaultRowFixture())).toBe(true);
+    for (const session of ["open", "closing", "recovery", "creating", "importing"] as const) {
+      expect(vaultConfigEditAllowed("action.import_into", vaultRowFixture({ session }))).toBe(
+        false,
+      );
+    }
+    const row = vaultRowFixture({ id: "a" });
+    expect(vaultConfigEditAllowed("action.import_into", row, { importingVaultIds: ["a"] })).toBe(
+      false,
+    );
+    expect(vaultConfigEditLockedI18nKey("action.import_into")).toBe("modal.import_into.locked");
+  });
+
+  it("holds the vault's settings while it runs", () => {
+    const row = vaultRowFixture({ id: "a" });
+    const importing = { importingVaultIds: ["a"] };
+    expect(configEditGateAllows("vault_quiet", { vaultStatus: "importing" })).toBe(false);
+    expect(vaultConfigEditAllowed("vault.display_name", row, importing)).toBe(false);
+    expect(vaultConfigEditAllowed("action.delete", row, importing)).toBe(false);
+  });
+});
+
 describe("edit-policy.json contract", () => {
   it("matches exported vault/app tables", () => {
     expect(VAULT_CONFIG_EDIT_POLICY).toEqual(contract.vault);
@@ -210,6 +234,26 @@ describe("vaultConfigEditAllowed", () => {
     expect(vaultConfigEditAllowed("action.finish_password_change", recovery)).toBe(true);
     expect(vaultConfigEditAllowed("action.change_kdf", recovery)).toBe(false);
     expect(vaultConfigEditAllowed("action.change_password", recovery)).toBe(false);
+  });
+
+  it("lets backups be deleted while closed, in recovery, or deleting backups already", () => {
+    const allowed = (row: ReturnType<typeof vaultRowFixture>, pipeline = {}) =>
+      vaultConfigEditAllowed("action.delete_backups", row, pipeline);
+    const notes = vaultRowFixture({ id: "notes" });
+    expect(allowed(notes)).toBe(true);
+    expect(allowed(vaultRowFixture({ id: "notes", session: "recovery" }))).toBe(true);
+    // Another delete of its backups joins the queue behind the one running.
+    expect(allowed(notes, { deletingBackupsVaultIds: ["notes"] })).toBe(true);
+    expect(allowed(vaultRowFixture({ id: "notes", session: "open" }))).toBe(false);
+    expect(allowed(notes, { openingVaultIds: ["notes"] })).toBe(false);
+    expect(allowed(notes, { deletingVaultIds: ["notes"] })).toBe(false);
+    expect(allowed(vaultRowFixture({ id: "notes", session: "deleting" }))).toBe(false);
+    expect(allowed(notes, { backupJobVaultIds: ["notes"] })).toBe(false);
+    expect(allowed(notes, { exportingVaultIds: ["notes"] })).toBe(false);
+    expect(allowed(notes, { passwordChangeVaultIds: ["notes"] })).toBe(false);
+    expect(vaultConfigEditLockedI18nKey("action.delete_backups")).toBe(
+      "modal.backup.delete_locked",
+    );
   });
 
   it("allows Finish and delete on a closed vault, and nothing once a delete began", () => {

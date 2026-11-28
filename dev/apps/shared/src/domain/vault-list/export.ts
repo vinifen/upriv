@@ -218,32 +218,32 @@ export type VaultExportPipelineStatus = VaultPipelineListStatus;
 
 /**
  * Single-vault export (`.zip` of `store/`, `.7z`, or plain-text `.zip`). This
- * vault must be closed. Opening, closing, creating, queued, recovery, an open
- * session, a delete that runs or did not finish, and an export, backup, or
- * password or unlock-RAM change already running cannot export. Neither can
- * any vault while the data folder is exported. Other vaults may stay open.
+ * vault must be closed: core lists it with no session (none open, closing,
+ * in recovery, deleting, creating, or importing), and no open, close,
+ * create, import, export, backup, delete, or password, unlock-RAM, or Storage
+ * change of it runs or waits here. Neither can any vault while the data
+ * folder is exported. Other vaults may stay open.
  */
 export function vaultCanExport(
   vault: Pick<VaultRow, "id" | "session">,
   pipeline: VaultExportPipelineStatus = {},
 ): boolean {
   if (pipeline.dataFolderExporting) return false;
-  if (pipeline.openingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.closingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.creatingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.queuedVaultIds?.includes(vault.id)) return false;
-  if (pipeline.exportingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.backupJobVaultIds?.includes(vault.id)) return false;
-  if (pipeline.passwordChangeVaultIds?.includes(vault.id)) return false;
-  if (pipeline.kdfChangeVaultIds?.includes(vault.id)) return false;
-  if (pipeline.storageChangeVaultIds?.includes(vault.id)) return false;
-  if (pipeline.deletingVaultIds?.includes(vault.id)) return false;
-  return (
-    vault.session !== "open" &&
-    vault.session !== "closing" &&
-    vault.session !== "recovery" &&
-    vault.session !== "deleting"
-  );
+  const busy = [
+    pipeline.openingVaultIds,
+    pipeline.closingVaultIds,
+    pipeline.creatingVaultIds,
+    pipeline.importingVaultIds,
+    pipeline.queuedVaultIds,
+    pipeline.exportingVaultIds,
+    pipeline.backupJobVaultIds,
+    pipeline.passwordChangeVaultIds,
+    pipeline.kdfChangeVaultIds,
+    pipeline.storageChangeVaultIds,
+    pipeline.deletingVaultIds,
+  ];
+  if (busy.some((ids) => ids?.includes(vault.id))) return false;
+  return vault.session === null;
 }
 
 /**

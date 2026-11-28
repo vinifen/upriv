@@ -1,3 +1,13 @@
+import type { DeleteMode } from "../delete-mode";
+
+/** What the Delete vault window asks for (`vault_delete`). */
+export interface VaultDeleteRequest {
+  /** How the files go. On a delete that did not finish, the recorded mode wins. */
+  mode: DeleteMode;
+  /** The backups this vault wrote outside the data folder go too. */
+  outsideBackups: boolean;
+}
+
 /** What a delete did with the backups a vault keeps outside the data folder. */
 export type OutsideBackupsOutcome = "none" | "kept" | "removed" | "failed";
 

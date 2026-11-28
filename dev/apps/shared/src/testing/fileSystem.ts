@@ -425,6 +425,8 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
       importVaultFileFromBytes(vaultId, parentPath, fileName, source),
     importFileFromOsPath: async (vaultId, parentPath, fileName) =>
       importVaultFile(vaultId, parentPath, fileName, ""),
+    // The in-memory vault has room for anything.
+    importRoom: async () => null,
     createFolder: async (vaultId, parentPath, baseName) =>
       createVaultFolder(vaultId, parentPath, baseName),
     ensureFolder: async (vaultId, parentPath, folderName) =>

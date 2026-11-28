@@ -1026,7 +1026,11 @@ fn seal_into_new_blob(
 /// session lock: a copy of its keyring, wiped when the import ends.
 struct ImportKeys {
     keys: crate::store::Keyring,
-    /// The number of the session's next seal, for a blob's first record.
+    /// The number the session's next seal had when the import took its keys,
+    /// for a blob's first record. Any seal that lands meanwhile (another
+    /// worker's or import's wave, the batch's timer, a flush, any other change
+    /// the session commits) leaves it below the seal that names the blob,
+    /// never above.
     next_save: u64,
     /// The session keeps plaintext digests.
     hash: bool,
@@ -1168,7 +1172,7 @@ fn stage_import(session: &mut OpenSession) {
 
 /// Staged imports sealed together: a file manager import, or the files and
 /// folders of a vault import. A crash keeps every sealed wave in the index.
-const STAGED_IMPORT_WAVE: u64 = 32;
+pub(super) const STAGED_IMPORT_WAVE: u64 = 32;
 
 /// After a seal, an import's next seal waits this many times as long as that
 /// seal took, so sealing takes at most a tenth of an import's time. Each seal
@@ -1208,14 +1212,17 @@ fn import_timer_due(session: &OpenSession, now: Instant) -> Instant {
 }
 
 /// Seal the open import wave once it is due ([`import_wave_due`]). The rest
-/// stays staged until the batch's timer or [`fs_seal_staged_imports`].
+/// stays staged until the batch's timer or [`fs_seal_staged_imports`]. The
+/// check and the seal hold the session lock together, so an import's workers
+/// that each finish a file at once seal a due wave once.
 pub(crate) fn fs_seal_staged_wave(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let dir = require_open(root, vault_id)?;
-    let due = with_open_session(&dir, |session| Ok(import_wave_due(session, Instant::now())))?;
-    if due {
-        fs_seal_staged_imports(root, vault_id)?;
-    }
-    Ok(())
+    with_open_session(&dir, |session| {
+        if import_wave_due(session, Instant::now()) {
+            commit(session)?;
+        }
+        Ok(())
+    })
 }
 
 /// Flush the blobs staged since the last seal, then write the index once.
@@ -1233,7 +1240,7 @@ pub(crate) fn fs_seal_staged_imports(root: &VaultRoot, vault_id: &str) -> Result
 /// Create `logical` and its missing parents without sealing the index.
 /// [`fs_seal_staged_imports`] seals them with the staged files. `known` holds
 /// folders this batch already ensured, so a deep tree does not rescan the
-/// index for every file.
+/// index for every file or folder it is called for.
 pub(crate) fn fs_ensure_folder_path_staged(
     root: &VaultRoot,
     vault_id: &str,
@@ -1478,20 +1485,34 @@ pub fn fs_write_from_reader(
 /// imports can encrypt at the same time. The lock is taken only to name the
 /// file and stage it for the next seal (see [`stage_import`]). Runs as the job
 /// `job_id`: a stop fails the next read, and the file never enters the index.
+/// A file that cannot be opened or read is `ImportSourceUnreadable`, unless
+/// `source_folder`, the folder the batch's chosen items came from, no longer
+/// answers either: then the batch's source is gone (`ImportSourceGone`).
 pub fn fs_import_from_os_path(
     root: &VaultRoot,
     vault_id: &str,
     parent_ui: &str,
     base_name: &str,
     os_path: &Path,
+    source_folder: &Path,
     job_id: &str,
 ) -> Result<(String, u64)> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        let source = validate_import_os_path(root, vault_id, os_path)?;
-        let file = open_import_source(&source)?;
-        let dir = require_open(root, vault_id)?;
-        let parent = logical(parent_ui)?;
-        import_os_file_ahead(&dir, &parent, base_name, &source, job.progress_reader(file))
+        let imported = (|| {
+            let source = validate_import_os_path(root, vault_id, os_path)?;
+            let file = open_import_source(&source)?;
+            let dir = require_open(root, vault_id)?;
+            let parent = logical(parent_ui)?;
+            import_os_file_ahead(&dir, &parent, base_name, &source, job.progress_reader(file))
+        })();
+        match imported {
+            Err(UprivError::ImportSourceUnreadable { reason, .. })
+                if super::os_import::source_gone(source_folder, reason) =>
+            {
+                Err(UprivError::ImportSourceGone)
+            }
+            other => other,
+        }
     })
 }
 
@@ -2669,7 +2690,16 @@ mode = "encrypted_dir"
         // One file the file manager takes from the system.
         let source = tmp.path().join("from-the-system.txt");
         crate::host_fs::write(&source, b"picked in the file manager").unwrap();
-        fs_import_from_os_path(&root, "notes", "/", "picked.txt", &source, &test_job_id()).unwrap();
+        fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "picked.txt",
+            &source,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         fs_flush(&root, "notes").unwrap();
         close_vault(&root, "notes").unwrap();
         assert!(every_file_ends_with_its_record(&root) >= 4);
@@ -2895,12 +2925,15 @@ mode = "encrypted_dir"
     }
 
     /// Import timings on this machine: small files with paced seals, then
-    /// with a seal every wave. Set `UPRIV_IMPORT_REPORT_FILES` for another
-    /// count than 10 000:
+    /// with a seal every wave; then a folder import of small files and one of
+    /// 1 MiB files, one file at a time and with `import_slots()` workers, each
+    /// run twice. Set `UPRIV_IMPORT_REPORT_FILES` for another count than
+    /// 10 000 in the first part. Needs about 400 MiB free in the temp dir:
     /// `cargo test --release -p upriv-core --lib import_cost_report -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn import_cost_report() {
+        use crate::vault::os_import::{ingest_planned, plan_os_path, ChosenName};
         let files = std::env::var("UPRIV_IMPORT_REPORT_FILES")
             .ok()
             .and_then(|count| count.parse().ok())
@@ -2938,6 +2971,30 @@ mode = "encrypted_dir"
             let how = if paced { "paced" } else { "a seal every wave" };
             eprintln!("{files} files, {how}: {elapsed:.1?}, {seals} seals, index {index_kib} KiB");
             close_vault(&root, "notes").unwrap();
+        }
+
+        let slots = crate::vault::import_slots();
+        for (count, size) in [(3_000u64, 16usize), (200, 1024 * 1024)] {
+            let source = tempfile::TempDir::new().unwrap();
+            let body: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            for name in names("f", count) {
+                crate::host_fs::write(source.path().join(name), &body).unwrap();
+            }
+            let planned = plan_os_path(source.path(), ChosenName::Dropped).unwrap();
+            for workers in [1, slots] {
+                for _ in 0..2 {
+                    // Its close writes no backup, which the report would not time.
+                    let (_tmp, root) = vault_root_with(&[]);
+                    let config = crate::test_support::quiet_config("notes", "Notes");
+                    create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+                    open_vault(&root, "notes", b"pass-word-ok").unwrap();
+                    let started = Instant::now();
+                    ingest_planned(&root, "notes", &planned, workers, &Job::untracked()).unwrap();
+                    let elapsed = started.elapsed();
+                    eprintln!("{count} files of {size} bytes, {workers} at once: {elapsed:.1?}");
+                    close_vault(&root, "notes").unwrap();
+                }
+            }
         }
     }
 
@@ -2989,9 +3046,18 @@ mode = "encrypted_dir"
         let data = vec![0xA5u8; size];
         let src = tmp.path().join("payload.bin");
         crate::host_fs::write(&src, &data).unwrap();
-        let (path, _) =
-            fs_import_from_os_path(&root, "notes", "/", "payload.bin", &src, &test_job_id())
-                .unwrap();
+        let import = |name: &str, source: &std::path::Path| {
+            fs_import_from_os_path(
+                &root,
+                "notes",
+                "/",
+                name,
+                source,
+                tmp.path(),
+                &test_job_id(),
+            )
+        };
+        let (path, _) = import("payload.bin", &src).unwrap();
         assert_eq!(path, "/payload.bin");
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
@@ -3006,15 +3072,7 @@ mode = "encrypted_dir"
             Ok(())
         })
         .unwrap();
-        let relative = fs_import_from_os_path(
-            &root,
-            "notes",
-            "/",
-            "nope.bin",
-            std::path::Path::new("payload.bin"),
-            &test_job_id(),
-        )
-        .unwrap_err();
+        let relative = import("nope.bin", std::path::Path::new("payload.bin")).unwrap_err();
         assert!(matches!(
             relative,
             UprivError::ImportSourceUnreadable { .. }
@@ -3022,9 +3080,7 @@ mode = "encrypted_dir"
 
         let bait = store.join("bait.bin");
         crate::host_fs::write(&bait, b"x").unwrap();
-        let from_store =
-            fs_import_from_os_path(&root, "notes", "/", "bait.bin", &bait, &test_job_id())
-                .unwrap_err();
+        let from_store = import("bait.bin", &bait).unwrap_err();
         assert!(matches!(
             from_store,
             UprivError::ImportSourceUnreadable { .. }
@@ -3034,9 +3090,7 @@ mode = "encrypted_dir"
         {
             let link = tmp.path().join("link.bin");
             std::os::unix::fs::symlink(&src, &link).unwrap();
-            let linked =
-                fs_import_from_os_path(&root, "notes", "/", "link.bin", &link, &test_job_id())
-                    .unwrap_err();
+            let linked = import("link.bin", &link).unwrap_err();
             assert!(matches!(
                 linked,
                 UprivError::ImportSourceUnreadable {
@@ -3050,9 +3104,7 @@ mode = "encrypted_dir"
             let store_link = alias.join("into-store");
             std::os::unix::fs::symlink(&store, &store_link).unwrap();
             let via = store_link.join("bait.bin");
-            let via_store =
-                fs_import_from_os_path(&root, "notes", "/", "via.bin", &via, &test_job_id())
-                    .unwrap_err();
+            let via_store = import("via.bin", &via).unwrap_err();
             assert!(matches!(
                 via_store,
                 UprivError::ImportSourceUnreadable { .. }
@@ -3118,10 +3170,26 @@ mode = "encrypted_dir"
         crate::host_fs::write(&right_src, b"beta-file!!").unwrap();
         let (left, right) = std::thread::scope(|scope| {
             let left = scope.spawn(|| {
-                fs_import_from_os_path(&root, "notes", "/", "same.txt", &left_src, &test_job_id())
+                fs_import_from_os_path(
+                    &root,
+                    "notes",
+                    "/",
+                    "same.txt",
+                    &left_src,
+                    tmp.path(),
+                    &test_job_id(),
+                )
             });
             let right = scope.spawn(|| {
-                fs_import_from_os_path(&root, "notes", "/", "same.txt", &right_src, &test_job_id())
+                fs_import_from_os_path(
+                    &root,
+                    "notes",
+                    "/",
+                    "same.txt",
+                    &right_src,
+                    tmp.path(),
+                    &test_job_id(),
+                )
             });
             (left.join().unwrap(), right.join().unwrap())
         });
@@ -3244,9 +3312,16 @@ mode = "encrypted_dir"
             let src = tmp.path().join(&name);
             let body = format!("body-{index}");
             crate::host_fs::write(&src, &body).unwrap();
-            let (path, _) =
-                fs_import_from_os_path(&root, "notes", "/photos", &name, &src, &test_job_id())
-                    .unwrap();
+            let (path, _) = fs_import_from_os_path(
+                &root,
+                "notes",
+                "/photos",
+                &name,
+                &src,
+                tmp.path(),
+                &test_job_id(),
+            )
+            .unwrap();
             assert_eq!(path, format!("/photos/{name}"));
             let live = fs_read_file(&root, "notes", &path).unwrap();
             assert_eq!(live, body.as_bytes());
@@ -3279,8 +3354,16 @@ mode = "encrypted_dir"
         let (tmp, root) = open_notes();
         let before = fs_tree_revision(&root, "notes").unwrap();
         let src = os_source(tmp.path(), "one.txt", b"one");
-        let (path, revision) =
-            fs_import_from_os_path(&root, "notes", "/", "one.txt", &src, &test_job_id()).unwrap();
+        let (path, revision) = fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "one.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         assert!(revision > before, "the explorer sees the new file");
         assert_eq!(fs_read_file(&root, "notes", &path).unwrap(), b"one");
         // What a crash would keep: the sealed index does not name it yet.
@@ -3305,6 +3388,7 @@ mode = "encrypted_dir"
                 "/",
                 &format!("w{index}.txt"),
                 &src,
+                tmp.path(),
                 &test_job_id(),
             )
             .unwrap();
@@ -3317,6 +3401,7 @@ mode = "encrypted_dir"
             "/",
             &format!("w{last}.txt"),
             &src,
+            tmp.path(),
             &test_job_id(),
         )
         .unwrap();
@@ -3519,9 +3604,16 @@ mode = "encrypted_dir"
         let blobs = blob_count(&root);
         fs_write_staged(&root, "notes", "/empty.txt", &mut &b""[..]).unwrap();
         let src = os_source(tmp.path(), "e.txt", b"");
-        let (picked, _) =
-            fs_import_from_os_path(&root, "notes", "/", "picked.txt", &src, &test_job_id())
-                .unwrap();
+        let (picked, _) = fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "picked.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         assert_eq!(blob_count(&root), blobs, "an empty file has no blob");
         assert_eq!(fs_read_file(&root, "notes", "/empty.txt").unwrap(), b"");
         assert_eq!(fs_read_file(&root, "notes", &picked).unwrap(), b"");
@@ -3548,8 +3640,16 @@ mode = "encrypted_dir"
         fs_delete(&root, "notes", &docs).unwrap();
         let blobs = blob_count(&root);
         for src in [&full, &empty] {
-            let err = fs_import_from_os_path(&root, "notes", &docs, "a.txt", src, &test_job_id())
-                .unwrap_err();
+            let err = fs_import_from_os_path(
+                &root,
+                "notes",
+                &docs,
+                "a.txt",
+                src,
+                tmp.path(),
+                &test_job_id(),
+            )
+            .unwrap_err();
             assert!(matches!(err, UprivError::VaultPathNotFound(_)), "{err:?}");
         }
         // The phone streams each document by its path.
@@ -3588,6 +3688,41 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn a_file_gone_with_the_folder_it_came_from_is_the_batch_s_source_gone() {
+        let (tmp, root) = open_notes();
+        let folder = tmp.path().join("Drop");
+        crate::host_fs::create_dir_all(&folder).unwrap();
+        let import = || {
+            fs_import_from_os_path(
+                &root,
+                "notes",
+                "/",
+                "a.txt",
+                &folder.join("a.txt"),
+                &folder,
+                &test_job_id(),
+            )
+        };
+        // A file gone from a folder that still answers is that file's alone.
+        let missing = import().unwrap_err();
+        assert!(
+            matches!(
+                missing,
+                UprivError::ImportSourceUnreadable {
+                    reason: ImportBlockReason::Missing,
+                    ..
+                }
+            ),
+            "{missing:?}"
+        );
+        // With the folder gone too, the batch's source is gone.
+        crate::host_fs::remove_dir_all(&folder).unwrap();
+        let gone = import().unwrap_err();
+        assert!(matches!(gone, UprivError::ImportSourceGone), "{gone:?}");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
     fn a_new_import_folder_is_staged_with_its_files() {
         let (tmp, root) = open_notes();
         let src = os_source(tmp.path(), "a.txt", b"inside");
@@ -3599,7 +3734,16 @@ mode = "encrypted_dir"
             fs_ensure_folder(&root, "notes", "/", "docs").unwrap().0,
             docs
         );
-        fs_import_from_os_path(&root, "notes", &docs, "a.txt", &src, &test_job_id()).unwrap();
+        fs_import_from_os_path(
+            &root,
+            "notes",
+            &docs,
+            "a.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         fs_flush(&root, "notes").unwrap();
         assert!(sealed_index_names(&root, "docs"));
         assert!(sealed_index_names(&root, "docs/a.txt"));
@@ -3610,7 +3754,16 @@ mode = "encrypted_dir"
     fn another_change_or_close_seals_staged_imports() {
         let (tmp, root) = open_notes();
         let src = os_source(tmp.path(), "a.txt", b"staged");
-        fs_import_from_os_path(&root, "notes", "/", "a.txt", &src, &test_job_id()).unwrap();
+        fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "a.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         fs_create_folder(&root, "notes", "/", "docs").unwrap();
         assert!(sealed_index_names(&root, "a.txt"));
 

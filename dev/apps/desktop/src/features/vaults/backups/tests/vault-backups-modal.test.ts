@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
+  DeleteMode,
+  VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupListing,
   VaultBackupSection,
@@ -10,6 +12,7 @@ import type {
 } from "@upriv/shared";
 import type {
   BackupExportJob,
+  DeleteQueueView,
   PasswordChangeBackupStep,
   VaultCloseBackupWork,
 } from "@upriv/shared/react";
@@ -39,6 +42,7 @@ function folderSection(
     device: { id: "b".repeat(32), system: "linux" },
     status: "ok",
     entries,
+    deleting: [],
     ...patch,
   };
 }
@@ -66,6 +70,7 @@ const services = vi.hoisted(() => ({
   toast: {
     toast: null,
     dismiss: () => {},
+    show: () => {},
     showError: () => {},
     errorText: () => "",
   },
@@ -106,15 +111,23 @@ const vault: VaultListItem = {
   note: "",
 };
 
+const EMPTY_QUEUE: DeleteQueueView = { running: null, waiting: [], deleteNowOffered: false };
+
 interface HarnessProps {
   closeBackup?: (VaultCloseBackupWork & { stoppingSince: number | null }) | null;
   onStopCloseBackup?: () => void;
   changeBackup?: PasswordChangeBackupStep | null;
   onStopChangeBackup?: () => void;
+  onCreateVaultFromBackup?: (backup: VaultBackupEntry) => void;
   exportJob?: BackupExportJob | null;
   onExport: (keys: readonly string[], destDir: string) => void;
   onExportBusy?: () => void;
   onStopExport?: () => void;
+  deleteAllowed?: boolean;
+  deleteQueue?: DeleteQueueView;
+  onDelete?: (keys: readonly string[], mode: DeleteMode, now: boolean) => boolean;
+  onCancelDelete?: (id: string) => void;
+  onDeleteNow?: () => void;
 }
 
 /** The window with the folder the vault list keeps. */
@@ -123,10 +136,16 @@ function Harness({
   onStopCloseBackup = () => {},
   changeBackup = null,
   onStopChangeBackup = () => {},
+  onCreateVaultFromBackup,
   exportJob = null,
   onExport,
   onExportBusy = () => {},
   onStopExport = () => {},
+  deleteAllowed = true,
+  deleteQueue = EMPTY_QUEUE,
+  onDelete = () => true,
+  onCancelDelete = () => {},
+  onDeleteNow = () => {},
 }: HarnessProps) {
   const exportFolder = useExportFolder("modal.backup.export_picker_title");
   return createElement(VaultBackupsModal, {
@@ -142,11 +161,17 @@ function Harness({
     onStopChangeBackup,
     listRefreshToken: 0,
     onClose: () => {},
+    onCreateVaultFromBackup,
     exportFolder,
     exportJob,
     onExport,
     onExportBusy,
     onStopExport,
+    deleteAllowed,
+    deleteQueue,
+    onDelete,
+    onCancelDelete,
+    onDeleteNow,
   });
 }
 
@@ -212,6 +237,44 @@ function rowBox(entry: VaultBackupEntry): HTMLInputElement {
   if (!box) throw new Error(`no checkbox for ${entry.stamp}`);
   return box;
 }
+
+/** A delete of backups of this vault, as the queue holds it. */
+function backupDelete(keys: readonly string[]) {
+  return {
+    kind: "backups" as const,
+    vaultId: "notes",
+    displayName: "Notes",
+    keys,
+    mode: "keys" as DeleteMode,
+    now: false,
+  };
+}
+
+/** That delete, run by core. */
+function runningBackupDelete(
+  keys: readonly string[],
+  patch: Partial<NonNullable<DeleteQueueView["running"]>> = {},
+): NonNullable<DeleteQueueView["running"]> {
+  return {
+    ...backupDelete(keys),
+    id: "run-1",
+    startedAt: Date.now(),
+    progress: { bytesDone: 1, bytesTotal: 4, stoppable: true, step: "overwriting_keys" },
+    stoppingSince: null,
+    ...patch,
+  } as NonNullable<DeleteQueueView["running"]>;
+}
+
+/** A zip whose delete started in `all` mode and did not finish. */
+const LEFT: VaultBackupDeleting = {
+  key: "data/20251231000000-notes.zip",
+  stamp: "20251231000000",
+  fileName: "20251231000000-notes.zip",
+  name: "",
+  saved: false,
+  sizeBytes: 64,
+  mode: "all",
+};
 
 /** `second` comes after `first` in the page. */
 function follows(first: Element, second: Element): boolean {
@@ -511,6 +574,140 @@ describe("VaultBackupsModal delete", () => {
       buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent),
     ).toEqual(["action.row_options", "modal.backup.promote_to_save"]);
     expect(rowAction(PLAIN, "action.open_folder").disabled).toBe(false);
+  });
+
+  it("confirms with the vault ID and the count, in the mode chosen, and puts the delete in the queue", async () => {
+    const onDelete = vi.fn((_keys: readonly string[], _mode: DeleteMode, _now: boolean) => true);
+    await show({ onDelete });
+    expect(screen.queryByText("modal.backup.delete_locked")).toBeNull();
+    fireEvent.click(rowAction(PLAIN, "action.delete"));
+
+    const field = screen.getByLabelText<HTMLInputElement>("modal.backup.delete_confirm");
+    const confirmation = within(field.parentElement as HTMLElement);
+    const radios = confirmation.getAllByRole<HTMLInputElement>("radio");
+    expect(radios.map((radio) => radio.value)).toEqual(["keys", "none", "all"]);
+    expect(radios[0].checked).toBe(true);
+    expect(confirmation.getByText("notes_1")).not.toBeNull();
+    const confirm = confirmation.getByRole<HTMLButtonElement>("button", { name: "action.delete" });
+    fireEvent.change(field, { target: { value: "Notes_1" } });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(radios[1]);
+    fireEvent.change(field, { target: { value: " notes_1 " } });
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(onDelete).toHaveBeenCalledWith([PLAIN_KEY], "none", false);
+    expect(screen.queryByLabelText("modal.backup.delete_confirm")).toBeNull();
+  });
+
+  it("holds Delete, with the line, while deleting backups is not allowed", async () => {
+    await show({ deleteAllowed: false });
+    expect(screen.getByText("modal.backup.delete_locked")).not.toBeNull();
+    fireEvent.click(sectionBoxes()[0]);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "modal.backup.delete_selected" })
+        .disabled,
+    ).toBe(true);
+    expect(rowAction(PLAIN, "action.delete").disabled).toBe(true);
+  });
+
+  it("shows the backups a delete covers as deleting or queued, and holds them from every action", async () => {
+    const deleteQueue: DeleteQueueView = {
+      running: runningBackupDelete([PIN_KEY]),
+      waiting: [{ ...backupDelete([PLAIN_KEY]), id: "wait-1" }],
+      deleteNowOffered: true,
+    };
+    await show({ deleteQueue, onCreateVaultFromBackup: () => {} });
+    expect(within(row(PIN)).getByText("vault.status.deleting")).not.toBeNull();
+    expect(within(row(PLAIN)).getByText("vault.status.queued")).not.toBeNull();
+    expect(rowBox(PLAIN).disabled).toBe(true);
+    expect(screen.queryAllByLabelText("modal.backup.select_section")).toHaveLength(0);
+    expect(rowButton(PLAIN, "modal.backup.promote_to_save").disabled).toBe(true);
+    const menu = within(rowMenu(PLAIN));
+    for (const name of [
+      "action.create_vault_from_backup",
+      "modal.backup.rename",
+      "modal.backup.export",
+      "action.delete",
+    ]) {
+      expect(menu.getByText(name).closest("button")?.disabled).toBe(true);
+    }
+  });
+
+  it("lists this vault's deletes under the list in queue order: Delete now while it applies, and Cancel on each waiting one", async () => {
+    const onDeleteNow = vi.fn();
+    const onCancelDelete = vi.fn();
+    await show({
+      deleteQueue: {
+        running: runningBackupDelete([PIN_KEY]),
+        waiting: [{ ...backupDelete([PLAIN_KEY]), id: "wait-1" }],
+        deleteNowOffered: true,
+      },
+      onDeleteNow,
+      onCancelDelete,
+    });
+    expect(screen.getAllByText("modal.backup.deleting_count_one")).toHaveLength(2);
+    expect(screen.getByText("modal.delete.queued_note")).not.toBeNull();
+    const deleteNow = screen.getByRole("button", { name: "action.delete_now" });
+    const cancel = screen.getByRole("button", { name: "action.cancel" });
+    expect(follows(deleteNow, cancel)).toBe(true);
+
+    fireEvent.click(cancel);
+    expect(onCancelDelete).toHaveBeenCalledWith("wait-1");
+    fireEvent.click(deleteNow);
+    expect(screen.getByText("modal.delete_now.title_backups")).not.toBeNull();
+    expect(onDeleteNow).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "modal.delete_now.confirm" }));
+    expect(onDeleteNow).toHaveBeenCalledOnce();
+  });
+
+  it("offers no Delete now once it does not apply, and shows no other vault's delete", async () => {
+    await show({
+      deleteQueue: {
+        running: runningBackupDelete([PIN_KEY], { mode: "none" }),
+        waiting: [{ ...backupDelete(["data/other.zip"]), vaultId: "work", id: "wait-2" }],
+        deleteNowOffered: false,
+      },
+    });
+    expect(screen.getAllByText("modal.backup.deleting_count_one")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "action.delete_now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "action.cancel" })).toBeNull();
+  });
+
+  it("finishes the deletes that did not finish: Continue, or Delete now after its window", async () => {
+    const onDelete = vi.fn((_keys: readonly string[], _mode: DeleteMode, _now: boolean) => true);
+    listing({ ...dataSection([PLAIN]), deleting: [LEFT] });
+    await show({ onDelete });
+    expect(screen.getByText("modal.backup.unfinished_notice_one")).not.toBeNull();
+    expect(screen.getByText("vault.status.delete_unfinished")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "action.continue_delete" }));
+    expect(onDelete).toHaveBeenLastCalledWith([LEFT.key], "all", false);
+    fireEvent.click(screen.getByRole("button", { name: "action.delete_now" }));
+    fireEvent.click(screen.getByRole("button", { name: "modal.delete_now.confirm" }));
+    expect(onDelete).toHaveBeenLastCalledWith([LEFT.key], "all", true);
+  });
+
+  it("holds Continue while deleting is not allowed, and offers no Delete now when none overwrites", async () => {
+    listing({ ...dataSection([PLAIN]), deleting: [{ ...LEFT, mode: "none" }] });
+    await show({ deleteAllowed: false });
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "action.continue_delete" }).disabled,
+    ).toBe(true);
+    expect(screen.queryByRole("button", { name: "action.delete_now" })).toBeNull();
+  });
+
+  it("shows a zip whose delete the queue runs as deleting, with no notice", async () => {
+    listing({ ...dataSection([PLAIN]), deleting: [LEFT] });
+    await show({
+      deleteQueue: {
+        running: runningBackupDelete([LEFT.key]),
+        waiting: [],
+        deleteNowOffered: true,
+      },
+    });
+    expect(screen.queryByText("modal.backup.unfinished_notice_one")).toBeNull();
+    const left = screen.getByText(LEFT.fileName).closest("li") as HTMLElement;
+    expect(within(left).getByText("vault.status.deleting")).not.toBeNull();
   });
 });
 

@@ -93,6 +93,14 @@ pub fn write_with_folders(root: &VaultRoot, vault_id: &str, ui_path: &str, bytes
     crate::vault::fs_write_file(root, vault_id, ui_path, bytes).unwrap();
 }
 
+/// Whether this process reads and writes files whatever their mode, as root
+/// does: a test that needs a file it cannot read or write skips that check.
+#[cfg(unix)]
+pub fn running_as_root() -> bool {
+    // SAFETY: `geteuid` has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
 /// A job id no other test uses. Jobs share one process-wide registry.
 pub fn test_job_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);

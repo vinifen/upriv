@@ -209,9 +209,7 @@ mod tests {
         let (_tmp, root, _folder) = notes();
         let dir = root.vault_dir("notes").unwrap();
         let mut config = load_vault_config(&dir).unwrap();
-        config.deleting = Some(crate::config::vault_config::VaultDeletingSection {
-            outside_backups: false,
-        });
+        config.deleting = Some(crate::config::vault_config::VaultDeletingSection::default());
         save_vault_config(&dir, &config).unwrap();
         assert!(matches!(
             change(&root, PW, PLAIN_WHOLE),

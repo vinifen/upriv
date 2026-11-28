@@ -6,6 +6,7 @@ use crate::folder_list::backup::VaultBackupChoice;
 use crate::folder_list::unlocked::VaultUnlockedFolder;
 use crate::folder_list::DeviceGroups;
 use crate::store::{VaultStorage, VaultStorageMode};
+use crate::vault::DeleteMode;
 
 /// `[backup] mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -249,12 +250,16 @@ pub struct VaultConfig {
     pub importing: Option<VaultImportingSection>,
 }
 
-/// `[deleting]`: a delete of this vault started (`vault_delete`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `[deleting]`: a delete of this vault started (`vault_delete`), with the
+/// choice it goes on with until it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultDeletingSection {
     /// The backups outside the data folder go too.
     pub outside_backups: bool,
+    /// How the files go. Absent or unknown reads as `keys`.
+    #[serde(default, deserialize_with = "crate::store::known_or_default")]
+    pub mode: DeleteMode,
 }
 
 /// `[importing]`: an import fills this vault and has not finished.

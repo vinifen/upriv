@@ -117,6 +117,8 @@ describe("vaultRowControls", () => {
     };
     expect(controls({ exportingVaultIds: ["demo"] })).toEqual(holding);
     expect(controls({ backupJobVaultIds: ["demo"] })).toEqual(holding);
+    // More options keeps Backups and Delete now while its backups are deleted.
+    expect(controls({ deletingBackupsVaultIds: ["demo"] })).toEqual(holding);
   });
 
   it("keeps the gear and the menu open during a change or a delete so its window can reopen", () => {

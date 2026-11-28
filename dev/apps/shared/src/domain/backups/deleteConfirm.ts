@@ -1,18 +1,17 @@
 /**
- * Phrase typed to delete backups: the vault's current display name, then a
- * space and the count when two or more are chosen (`Notes`, `Notes 2`).
- * Backup file names may carry an older id; the phrase always uses the live name.
+ * Phrase typed to delete backups: the vault ID, an underscore, and the
+ * count, even for one (`notes_1`, `notes_3`). No vault ID holds an
+ * underscore, so the count never runs into an ID that ends in a number.
  */
-export function backupDeleteConfirmPhrase(displayName: string, count: number): string {
-  const name = displayName.trim();
-  return count === 1 ? name : `${name} ${count}`;
+export function backupDeleteConfirmPhrase(vaultId: string, count: number): string {
+  return `${vaultId.trim()}_${count}`;
 }
 
 export function matchesBackupDeleteConfirmation(
   input: string,
-  displayName: string,
+  vaultId: string,
   count: number,
 ): boolean {
   if (count <= 0) return false;
-  return input.trim() === backupDeleteConfirmPhrase(displayName, count);
+  return input.trim() === backupDeleteConfirmPhrase(vaultId, count);
 }
