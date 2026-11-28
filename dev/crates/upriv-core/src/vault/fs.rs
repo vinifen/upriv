@@ -22,7 +22,7 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession};
 use crate::store::{
-    blobs_need_pack, build_file_tree, child_logical_path, delete_empty_directory, delete_held,
+    blobs_need_pack, build_file_tree, child_logical_path, delete_empty_directory,
     delete_logical_path, ensure_folder, file_name, flush_index_parts, from_ui_path,
     is_export_config, is_plain_internal, is_reserved_logical, mkdir_logical, move_logical_path,
     mutation_blob_ids, pack_blob_waste, read_logical_file, read_logical_range,
@@ -30,9 +30,11 @@ use crate::store::{
     rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, to_ui_path,
     truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
     write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
-    ImportBlob, RecordsDue, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
+    ImportBlob, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
     INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
+
+use super::release::{release_setting, take_out_released};
 
 fn store_dir(session: &OpenSession) -> std::path::PathBuf {
     session.vault_dir.join(crate::paths::STORE_DIR_NAME)
@@ -44,8 +46,8 @@ fn store_dir(session: &OpenSession) -> std::path::PathBuf {
 /// An error means the previous index is still the one on disk, so the caller
 /// may undo its change and delete the blobs it made. Any `Ok` means the new
 /// index is in place: keep the change. A blob the change dropped goes only
-/// through the released list ([`list_released`]), listed before the seal and
-/// deleted once a seal flushes.
+/// through the released list ([`VaultIndex::list_released`]), listed before
+/// the seal and taken out once a seal flushes ([`take_out`]).
 pub(crate) fn commit(session: &mut OpenSession) -> Result<Sealed> {
     let sealed = seal_index(session)?;
     if session.plain.is_some() {
@@ -68,10 +70,10 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
     // between its two index writes leaves those blobs named or released.
     let mut dropped = copied
         .as_ref()
-        .map(ChunkBlobMutation::superseded_ids)
+        .map(ChunkBlobMutation::superseded_entries)
         .unwrap_or_default();
     if let Some(layout) = &layout {
-        dropped.extend(layout.dropped_ids());
+        dropped.extend(layout.dropped());
     }
     let listed = session.index.list_released(dropped);
     let sealed = match flush_index_parts(store_dir(session), &session.keys, &mut session.index) {
@@ -93,7 +95,7 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
     if sealed == Sealed::Flushed {
         // No index on disk names the spans a rewrite left behind any more.
         session.index.clear_unsealed_holes();
-        delete_released(session);
+        take_out(session);
     }
     Ok(sealed)
 }
@@ -151,17 +153,33 @@ pub(crate) fn undo_copy(session: &mut OpenSession, copied: Option<ChunkBlobMutat
     }
 }
 
-/// After a seal that flushed: delete the blobs the index lists as released,
-/// by this session or by one that ended before a seal flushed
-/// ([`crate::store::delete_released`]). A seal that does not flush keeps them
-/// listed, so a session that ends first hands them to the next one.
-pub(crate) fn delete_released(session: &mut OpenSession) {
+/// After a seal that flushed: take out the blobs the index lists as released,
+/// by this session or by one that ended before a seal flushed, by the
+/// vault's setting as `config.toml` says now ([`take_out_released`]). Nobody
+/// stops it; a close of the vault told to hurry does. A seal that does not
+/// flush keeps them listed, so a session that ends first hands them to the
+/// next one.
+pub(crate) fn take_out(session: &mut OpenSession) {
+    if !session.index.has_released_to_take_out() {
+        return;
+    }
+    let setting = release_setting(&session.vault_dir);
     let store = store_dir(session);
-    crate::store::delete_released(&store, &mut session.index);
+    take_out_released(
+        &store,
+        &mut session.index,
+        &session.keys,
+        setting,
+        &Job::untracked(),
+    );
 }
 
-fn retired_ids(retired: impl IntoIterator<Item = RetiredFileChunks>) -> Vec<String> {
-    retired.into_iter().map(|item| item.file_id).collect()
+/// The released entries of the blobs `retired` holds.
+fn released(retired: impl IntoIterator<Item = RetiredFileChunks>) -> Vec<ReleasedBlob> {
+    retired
+        .into_iter()
+        .map(RetiredFileChunks::released)
+        .collect()
 }
 
 /// The layout the file manager writes at the vault root. A layout file in a
@@ -179,10 +197,10 @@ pub(crate) struct StagedLayout {
 
 impl StagedLayout {
     /// The blobs the seal of this layout drops: the layout's previous blob.
-    pub(crate) fn dropped_ids(&self) -> Vec<String> {
-        let mut ids = self.superseded.superseded_ids();
-        ids.extend(self.retired.iter().map(|retired| retired.file_id.clone()));
-        ids
+    pub(crate) fn dropped(&self) -> Vec<ReleasedBlob> {
+        let mut entries = self.superseded.superseded_entries();
+        entries.extend(released(self.retired.iter().cloned()));
+        entries
     }
 }
 
@@ -219,7 +237,7 @@ pub(crate) fn stage_pending_layout(session: &mut OpenSession) -> Option<StagedLa
 }
 
 /// After a seal (`Some`), the layout is in place, and its previous blob was
-/// listed as released before that seal ([`StagedLayout::dropped_ids`]). After
+/// listed as released before that seal ([`StagedLayout::dropped`]). After
 /// a failed seal (`None`) the layout is held again for the next one; its new
 /// blob is set aside by the next open if no index ever names it.
 pub(crate) fn settle_staged_layout(
@@ -248,13 +266,13 @@ fn commit_or_restore(session: &mut OpenSession, before: VaultIndex) -> Result<()
 /// Seal `session.index` with the `retired` blobs listed as released. A failed
 /// seal restores the previous index, list included, and leaves blobs in
 /// place. After a seal the logical delete has landed and counts as done; the
-/// first seal that flushes deletes the blobs.
-fn commit_then_unlink(
+/// first seal that flushes takes the blobs out.
+fn commit_releasing(
     session: &mut OpenSession,
     before: VaultIndex,
     retired: Vec<RetiredFileChunks>,
 ) -> Result<()> {
-    session.index.list_released(retired_ids(retired));
+    session.index.list_released(released(retired));
     match commit(session) {
         Ok(_) => Ok(()),
         Err(error) => {
@@ -267,7 +285,7 @@ fn commit_then_unlink(
 /// Seal a mutation that wrote blobs, with the blobs it drops listed as
 /// released. A failed seal leaves the previous index on disk, so the change
 /// is undone and its new blobs deleted. Once the new index is in place
-/// nothing it names is ever deleted, flushed or not.
+/// nothing it names is ever taken out, flushed or not.
 ///
 /// Its blobs are flushed with the session's staged ones, so a blob that is
 /// also staged and fails to flush here is copied before the next seal, not
@@ -279,8 +297,8 @@ fn commit_mutation(
     retired: Option<RetiredFileChunks>,
 ) -> Result<()> {
     session.staged_blobs.add(&mutation);
-    let mut dropped = mutation.superseded_ids();
-    dropped.extend(retired_ids(retired));
+    let mut dropped = mutation.superseded_entries();
+    dropped.extend(released(retired));
     session.index.list_released(dropped);
     match commit(session) {
         Ok(sealed) => {
@@ -338,7 +356,7 @@ fn pack_sealed_waste(session: &mut OpenSession, ids: &[String]) {
     match packed.map(|packed| packed.mutation) {
         Ok(packed) if packed.created.is_empty() => {}
         Ok(packed) => {
-            let listed = session.index.list_released(packed.superseded_ids());
+            let listed = session.index.list_released(packed.superseded_entries());
             if seal_packed(session, &packed).is_err() {
                 session.index.unlist_released(&listed);
                 packed.restore_packed_nodes(&mut session.index);
@@ -1728,7 +1746,7 @@ pub fn fs_delete(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64>
         session.dirty = true;
         let before = session.index.clone();
         let retired = delete_logical_path(&mut session.index, &path)?;
-        commit_then_unlink(session, before, retired)?;
+        commit_releasing(session, before, retired)?;
         Ok(session.tree_revision)
     })
 }
@@ -1821,7 +1839,7 @@ pub fn fs_relocate(
                 return Err(error);
             }
         };
-        commit_then_unlink(session, before, retired)?;
+        commit_releasing(session, before, retired)?;
         Ok((to_ui_path(&next), session.tree_revision))
     })
 }
@@ -1849,7 +1867,7 @@ pub(super) fn seal_reader(
 }
 
 /// Name `sealed` at `path`, replacing a file there. The replaced blob is
-/// returned; unlink it only after [`seal_staged_sync`] succeeds.
+/// returned, for [`seal_staged_sync`] to list as released.
 pub(super) fn stage_sealed(
     session: &mut OpenSession,
     path: &str,
@@ -1898,8 +1916,8 @@ pub(super) fn stage_mkdir(session: &mut OpenSession, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Drop `path` (and anything under it). Unlink the returned blobs only after
-/// [`seal_staged_sync`] succeeds.
+/// Drop `path` (and anything under it). Returns its blobs, for
+/// [`seal_staged_sync`] to list as released.
 pub(super) fn stage_delete(
     session: &mut OpenSession,
     path: &str,
@@ -1932,7 +1950,7 @@ pub(super) fn seal_staged_sync(
 ) -> Result<()> {
     let listed = session
         .index
-        .list_released(retired_ids(retired.iter().cloned()));
+        .list_released(released(retired.iter().cloned()));
     if let Err(error) = seal_index(session) {
         session.index.unlist_released(&listed);
         return Err(error);
@@ -2097,12 +2115,22 @@ pub fn fs_held_restore(
     })
 }
 
-/// Delete the held blobs `names` for good. Returns the tree revision.
+/// Delete the held blobs `names` for good, by the vault's setting as
+/// `config.toml` says now ([`super::release::delete_held`]). Returns the tree
+/// revision.
 pub fn fs_held_delete(root: &VaultRoot, vault_id: &str, names: &[String]) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         let held = session.index.held.len();
-        let deleted = delete_held(&store_dir(session), &mut session.index, names);
+        let setting = release_setting(&session.vault_dir);
+        let deleted = super::release::delete_held(
+            &store_dir(session),
+            &mut session.index,
+            &session.keys,
+            names,
+            setting,
+            &Job::untracked(),
+        );
         if session.index.held.len() != held {
             session.dirty = true;
             session.tree_revision = session.tree_revision.saturating_add(1);
@@ -3936,8 +3964,8 @@ mode = "encrypted_dir"
     }
 
     /// A seal whose index folder does not flush keeps the blob it let go, and
-    /// the index on disk lists it, so a session that ends now hands it on. The
-    /// first seal that flushes deletes it.
+    /// the index on disk lists it, with where its pieces were, so a session
+    /// that ends now hands it on. The first seal that flushes takes it out.
     #[cfg(unix)]
     #[test]
     fn a_blob_an_unflushed_seal_lets_go_is_listed_on_disk_until_a_seal_flushes() {
@@ -3959,7 +3987,13 @@ mode = "encrypted_dir"
             crate::store::open_index_under(&store_dir(session), &session.keys)
         })
         .unwrap();
-        assert_eq!(on_disk.released, [old_id]);
+        let names: Vec<&str> = on_disk
+            .released
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, [old_id.as_str()]);
+        assert!(on_disk.released[0].layout.is_some());
 
         fs_write_file(&root, "notes", "/b.txt", b"flushed").unwrap();
         assert!(!old.host_exists());
@@ -4198,7 +4232,12 @@ mode = "encrypted_dir"
         let old_id = old_blob.file_stem().unwrap().to_str().unwrap().to_string();
         let released = |root: &VaultRoot| {
             with_open_session(&root.vault_dir("notes").unwrap(), |session| {
-                Ok(session.index.released.clone())
+                Ok(session
+                    .index
+                    .released
+                    .iter()
+                    .map(|entry| entry.name.clone())
+                    .collect::<Vec<String>>())
             })
             .unwrap()
         };

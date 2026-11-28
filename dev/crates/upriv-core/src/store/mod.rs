@@ -12,6 +12,7 @@
 use crate::host_fs::HostFsQuery;
 mod aead;
 mod chunk;
+mod erasing;
 mod footprint;
 mod header;
 mod held;
@@ -31,20 +32,19 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UprivError};
 
-#[cfg(test)]
-pub(crate) use chunk::blob_path;
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
-    blobs_need_pack, chunk_count, convert_files, convert_held_blob, flush_made_blob,
-    mutation_blob_ids, pack_blob_waste, read_file_chunks_keeping, read_logical_range_keeping,
-    record_imported_file, seal_import_chunk, BlobPackMode, ChunkBlobMutation, ImportBlob,
-    RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
+    blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files, convert_held_blob,
+    flush_made_blob, layout_ranges, mutation_blob_ids, pack_blob_waste, read_file_chunks_keeping,
+    read_logical_range_keeping, record_imported_file, recorded_ranges, seal_import_chunk,
+    BlobPackMode, ChunkBlobMutation, ImportBlob, RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
 };
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
     write_logical_file, write_logical_range, RetiredFileChunks, SEED_LOGICAL_PATH,
     VAULT_FS_MAX_INLINE_BYTES,
 };
+pub(crate) use erasing::move_into_waiting;
 pub(crate) use footprint::{largest_storable, stored_bytes};
 pub use header::{
     create_header, ensure_danger_notice, header_bytes, load_header, HeaderBlock, HeaderKdf,
@@ -55,13 +55,14 @@ pub(crate) use header::{read_header_files, save_header};
 #[cfg(test)]
 pub(crate) use held::held_blob_paths;
 pub(crate) use held::{
-    backup_zip_header, delete_held, delete_released, held_dir, held_disk_bytes, newly_missing,
-    remove_empty_held, restore_held, settle_held,
+    backup_zip_header, held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held,
+    restore_held, settle_held,
 };
 pub(crate) use index::sha256_hex;
 pub use index::{
-    sealed_index_bytes, ChunkList, ChunkVersion, ContentDigest, FileProblem, HeldBlob, Sealed,
-    VaultIndex, VaultNode, DATA_DIR_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
+    sealed_index_bytes, BlobLayout, ChunkList, ChunkVersion, ContentDigest, FileProblem, HeldBlob,
+    ReleasedBlob, Sealed, VaultIndex, VaultNode, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
+    INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
 pub use kdf::{KdfUnlockPreset, Kek};
 pub(crate) use key_copy::KEY_COPY_LEN;
@@ -70,9 +71,11 @@ pub(crate) use key_copy::{read_key_copy, read_prefix};
 pub(crate) use keys::KeyringDraft;
 pub use keys::{KeyId, Keyring, MAX_KEYS};
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
-pub(crate) use record::{append_record, rebuild_tree, record_made_blob, RebuildSources, Records};
 #[cfg(test)]
-pub(crate) use record::{list_blobs, read_record};
+pub(crate) use record::list_blobs;
+pub(crate) use record::{
+    append_record, read_record, rebuild_tree, record_made_blob, RebuildSources, Records,
+};
 pub(crate) use storage::known_or_default;
 pub use storage::{VaultPlainFiles, VaultStorage, VaultStorageMode};
 pub use tree::{

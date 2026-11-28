@@ -58,7 +58,7 @@ use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::{
     append_record, convert_files, convert_held_blob, flush_made_blob, held_dir, newly_missing,
     sealed_index_bytes, HeaderKdf, HeldBlob, KeyId, Keyring, PendingChange, PendingSide, Records,
-    VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME, MAX_KEYS,
+    ReleasedBlob, VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME, MAX_KEYS,
 };
 use crate::time::utc_timestamp_iso_millis;
 
@@ -499,12 +499,14 @@ struct Batch {
 
 impl Batch {
     /// What a seal releases before this batch makes it: the new blobs, a
-    /// tree file's by its id, a held one's by its name in `held/`.
-    fn reserved(&self) -> Vec<String> {
+    /// tree file's by its id, a held one's by its name in `held/`. None has
+    /// a layout yet: one a crash leaves is taken out by its own record.
+    fn reserved(&self) -> Vec<ReleasedBlob> {
         self.tree
             .iter()
             .map(|(_, new_id)| new_id.clone())
             .chain(self.held.iter().map(|(_, new_id)| held_name(new_id)))
+            .map(|name| ReleasedBlob { name, layout: None })
             .collect()
     }
 }
@@ -632,7 +634,7 @@ struct BatchMade {
     /// Each held blob rewritten: its entry before, and its new file.
     held: Vec<(HeldBlob, std::path::PathBuf)>,
     /// The old blobs the batch's seal releases.
-    dropped: Vec<String>,
+    dropped: Vec<ReleasedBlob>,
 }
 
 impl BatchMade {
@@ -681,14 +683,17 @@ fn convert_batch(
         return Err(error);
     }
     let mut made = BatchMade {
-        dropped: packed.mutation.superseded_ids(),
+        dropped: packed.mutation.superseded_entries(),
         tree: packed.mutation,
         held: Vec::new(),
     };
     for (name, new_id) in &batch.held {
         match convert_held(store, keys, name, new_id, &on_chunk) {
             Ok(Some((before, path))) => {
-                made.dropped.push(name.clone());
+                made.dropped.push(ReleasedBlob {
+                    name: name.clone(),
+                    layout: None,
+                });
                 made.held.push((before, path));
             }
             Ok(None) => {}
@@ -1569,11 +1574,17 @@ mod tests {
         let third = plan.next_batch(1000).unwrap();
         assert_eq!(third.tree.len(), 1);
         assert!(plan.next_batch(1000).is_none());
-        // Each new blob is released by its id before it exists.
-        assert_eq!(
-            second.reserved(),
-            vec![second.tree[0].1.clone(), second.tree[1].1.clone()]
-        );
+        // Each new blob is released by its id before it exists, with no
+        // layout yet.
+        let reserved: Vec<ReleasedBlob> = second
+            .tree
+            .iter()
+            .map(|(_, new_id)| ReleasedBlob {
+                name: new_id.clone(),
+                layout: None,
+            })
+            .collect();
+        assert_eq!(second.reserved(), reserved);
     }
 
     /// RF-49: no file of the vault folder holds a file's plaintext at any

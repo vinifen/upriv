@@ -15,7 +15,7 @@
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -76,19 +76,30 @@ pub struct VaultIndex {
     /// vault's `held/` folder. Not part of the tree.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<HeldBlob>,
-    /// Blobs this tree let go of: a blob of `data/` by its file id, one of
-    /// `held/` by its file name there. The ones each seal dropped, and the
-    /// ones a password change reserves for its next batch before they exist.
-    /// Whichever index file a crash leaves, every blob of a seal cut short is
-    /// named or listed here, so none reaches `held/` as unnamed. The first
-    /// seal that flushes deletes them ([`Self::take_released`]), unless a file
-    /// or a held entry names one again (a file emptied and written again keeps
-    /// its id).
+    /// Blobs this tree let go of ([`ReleasedBlob`]), each with where its
+    /// pieces were: the ones each seal dropped, and the ones a password
+    /// change reserves for its next batch before they exist. Whichever index
+    /// file a crash leaves, every blob of a seal cut short is named or listed
+    /// here, so none reaches `held/` as unnamed. The first seal that flushes
+    /// takes them out ([`Self::take_released`]), unless a file or a held
+    /// entry names one again (a file emptied and written again keeps its id).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub released: Vec<String>,
+    pub released: Vec<ReleasedBlob>,
+    /// Blobs that may hold dead pieces, by file id ([`Self::note_rewritten`]):
+    /// pieces a range write, a truncate, or an undone pack left that the tree
+    /// no longer names, which only the blob's own layout tells from the live
+    /// ones. Each seal keeps only the ids a file names.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub rewritten: BTreeSet<String>,
     /// Not sealed. Cleared after the index that abandoned these spans is flushed.
     #[serde(skip)]
     pub dead_until_seal: Vec<DeadBlobSpan>,
+    /// Not sealed. Released blobs this session removed or moved without a
+    /// flush that shows it on the disk: they stay listed in every seal of
+    /// the session, so a power cut that brings one back still finds it
+    /// released, and they are not tried again.
+    #[serde(skip)]
+    pub released_unflushed: Vec<String>,
     /// Not sealed. What this session's writes left for close to look at.
     #[serde(skip)]
     pub writes: SessionWrites,
@@ -112,7 +123,9 @@ struct IndexFile {
     #[serde(default)]
     held: Vec<HeldBlob>,
     #[serde(default)]
-    released: Vec<String>,
+    released: Vec<ReleasedBlob>,
+    #[serde(default)]
+    rewritten: BTreeSet<String>,
 }
 
 impl TryFrom<IndexFile> for VaultIndex {
@@ -128,7 +141,9 @@ impl TryFrom<IndexFile> for VaultIndex {
             nodes: file.nodes,
             held: file.held,
             released: file.released,
+            rewritten: file.rewritten,
             dead_until_seal: Vec::new(),
+            released_unflushed: Vec::new(),
             writes: SessionWrites::default(),
             lookup,
         };
@@ -147,7 +162,9 @@ impl PartialEq for VaultIndex {
             && self.nodes == other.nodes
             && self.held == other.held
             && self.released == other.released
+            && self.rewritten == other.rewritten
             && self.dead_until_seal == other.dead_until_seal
+            && self.released_unflushed == other.released_unflushed
             && self.writes == other.writes
     }
 }
@@ -371,6 +388,29 @@ pub struct HeldBlob {
     /// none does, so it cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<VaultNode>,
+}
+
+/// A blob a seal let go of ([`VaultIndex::released`]), with where its pieces
+/// were then, so whichever later seal takes it out overwrites the same bytes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReleasedBlob {
+    /// A blob of `data/` by its file id, one of `held/` by its name there.
+    pub name: String,
+    /// `None` for a held blob, and for a blob a password change released
+    /// before it made it: only the blob's own newest record says where its
+    /// pieces are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<BlobLayout>,
+}
+
+/// Where a file's pieces lie in its blob: the file's size, and its chunk
+/// offsets in chunk order as runs, each its first offset and how many pieces
+/// follow one another from it, one full piece apart. A blob written in one go
+/// is one run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BlobLayout {
+    pub size: u64,
+    pub runs: Vec<(u64, u32)>,
 }
 
 /// Bytes in a [`ChunkVersion`].
@@ -729,7 +769,9 @@ impl VaultIndex {
             nodes: Vec::new(),
             held: Vec::new(),
             released: Vec::new(),
+            rewritten: BTreeSet::new(),
             dead_until_seal: Vec::new(),
+            released_unflushed: Vec::new(),
             writes: SessionWrites::default(),
             lookup: PathLookup::default(),
         }
@@ -1007,46 +1049,91 @@ impl VaultIndex {
     }
 
     /// List `entries` as released ([`Self::released`]) for the seal about to
-    /// drop them, and return the ones it added: [`Self::unlist_released`]
+    /// drop them, and return the names it added: [`Self::unlist_released`]
     /// takes them back when that seal fails, since the previous index, still
-    /// on disk, names them.
+    /// on disk, names them. A name already listed keeps its entry.
     pub(crate) fn list_released(
         &mut self,
-        entries: impl IntoIterator<Item = String>,
+        entries: impl IntoIterator<Item = ReleasedBlob>,
     ) -> Vec<String> {
         let mut added = Vec::new();
         for entry in entries {
-            if !self.released.contains(&entry) {
-                self.released.push(entry.clone());
-                added.push(entry);
+            if !self.released.iter().any(|listed| listed.name == entry.name) {
+                added.push(entry.name.clone());
+                self.released.push(entry);
             }
         }
         added
     }
 
     pub(crate) fn unlist_released(&mut self, added: &[String]) {
-        self.released.retain(|entry| !added.contains(entry));
+        self.released.retain(|entry| !added.contains(&entry.name));
     }
 
     /// Empty the released list after a seal that flushed, and return what of
-    /// it to delete: every entry no file and no held entry names again.
-    pub(crate) fn take_released(&mut self) -> Vec<String> {
-        let released = std::mem::take(&mut self.released);
-        if released.is_empty() {
-            return released;
+    /// it to take out. An entry a held entry names, or a file with data, is
+    /// not: one with a layout is a file emptied and written again under its
+    /// id, whose blob joins the rewritten list, and one with none is a blob a
+    /// password change reserved that its batch now names. An entry of
+    /// [`Self::released_unflushed`] stays listed.
+    pub(crate) fn take_released(&mut self) -> Vec<ReleasedBlob> {
+        if self.released.is_empty() {
+            return Vec::new();
         }
-        let named: std::collections::HashSet<&str> = self
+        let named: HashSet<String> = self
+            .nodes
+            .iter()
+            .filter_map(VaultNode::as_file)
+            .filter(|(_, size, _)| *size > 0)
+            .map(|(file_id, _, _)| file_id.to_string())
+            .chain(self.held.iter().map(|entry| entry.name.clone()))
+            .collect();
+        let mut taken = Vec::new();
+        let mut kept = Vec::new();
+        for entry in std::mem::take(&mut self.released) {
+            if self.released_unflushed.contains(&entry.name) {
+                kept.push(entry);
+            } else if !named.contains(&entry.name) {
+                taken.push(entry);
+            } else if entry.layout.is_some() {
+                self.note_rewritten(&entry.name);
+            }
+        }
+        self.released = kept;
+        taken
+    }
+
+    /// True when the released list holds an entry the next take-out looks
+    /// at: one this session did not already take out without a flush
+    /// ([`Self::released_unflushed`]).
+    pub(crate) fn has_released_to_take_out(&self) -> bool {
+        self.released
+            .iter()
+            .any(|entry| !self.released_unflushed.contains(&entry.name))
+    }
+
+    /// A write left dead pieces in the blob `file_id`: it joins this
+    /// session's edits, which the close packs, and the sealed rewritten list.
+    pub(crate) fn note_rewritten(&mut self, file_id: &str) {
+        self.writes.rewritten_blobs.insert(file_id.to_string());
+        self.rewritten.insert(file_id.to_string());
+    }
+
+    /// Count the seal about to write this tree ([`Self::saves`]), and keep
+    /// only the rewritten ids a file with data names.
+    pub(crate) fn next_save(&mut self) {
+        self.saves = self.saves.saturating_add(1);
+        if self.rewritten.is_empty() {
+            return;
+        }
+        let named: HashSet<&str> = self
             .nodes
             .iter()
             .filter_map(VaultNode::as_file)
             .filter(|(_, size, _)| *size > 0)
             .map(|(file_id, _, _)| file_id)
-            .chain(self.held.iter().map(|entry| entry.name.as_str()))
             .collect();
-        released
-            .into_iter()
-            .filter(|entry| !named.contains(entry.as_str()))
-            .collect()
+        self.rewritten.retain(|id| named.contains(id.as_str()));
     }
 
     /// Every path of the tree is where the lookup says. Each save runs this
@@ -1173,7 +1260,7 @@ pub fn save_sealed_index(
     if let Some(parent) = path.parent() {
         crate::host_fs::create_dir_all(parent)?;
     }
-    index.saves = index.saves.saturating_add(1);
+    index.next_save();
     let sealed = sealed_index_bytes(keys, index)?;
     // Copy first. The primary file is the commit, so a crash before that write
     // still opens the previous tree. Both live in one folder: once its flush

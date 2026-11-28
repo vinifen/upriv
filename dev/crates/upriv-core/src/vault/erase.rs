@@ -7,7 +7,9 @@
 //! ([`store_zip_key_ranges`]). `all` overwrites every byte, and `none`
 //! removes the files as they are. The engine never unlocks a vault, never
 //! reads a key, and never reads plain text: it overwrites by position and by
-//! folder, so a missing or damaged piece never stops it.
+//! folder, so a missing or damaged piece never stops it. The take-out of an
+//! open vault's released blobs hands it the ranges to overwrite in each
+//! (`vault::release`).
 //!
 //! An overwritten file joins a batch of files on one device. One flush makes
 //! the batch durable ([`make_durable`]), then the names go and their folders
@@ -94,6 +96,17 @@ pub(crate) enum Reach {
     NoKeys,
 }
 
+/// What happens to a file's name once its overwrite is on the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Then {
+    /// It goes.
+    Remove,
+    /// It stays, for the caller to take ([`Eraser::take_kept`]): a released
+    /// blob that moves into the waiting folder once its strip is durable.
+    /// After Delete now it goes.
+    Keep,
+}
+
 /// Removes files with a mode, for the job `job`, by the rules of the module
 /// documentation. Measure everything first, then [`Eraser::begin`], then
 /// erase, then [`Eraser::settle`].
@@ -110,12 +123,14 @@ pub(crate) struct Eraser<'a> {
     batch: Batch,
     /// Folders whose names changed since the last [`Eraser::settle`].
     folders: BTreeSet<PathBuf>,
+    /// Overwritten names on the disk that the caller takes ([`Then::Keep`]).
+    kept: Vec<PathBuf>,
 }
 
 /// Overwritten files whose names wait for the overwrite to reach the disk.
 #[derive(Default)]
 struct Batch {
-    files: Vec<(PathBuf, fs::File)>,
+    files: Vec<(PathBuf, fs::File, Then)>,
     bytes: u64,
     /// The device every file of the batch is on; `None` off Unix, where
     /// [`make_durable`] flushes each file.
@@ -132,6 +147,7 @@ impl<'a> Eraser<'a> {
             zips: HashMap::new(),
             batch: Batch::default(),
             folders: BTreeSet::new(),
+            kept: Vec::new(),
         }
     }
 
@@ -199,7 +215,40 @@ impl<'a> Eraser<'a> {
         };
         let len = file.metadata()?.len();
         let ranges = self.ranges_of(path, len, reach, mode);
-        self.overwrite(path, file, &ranges, mode)
+        self.overwrite(path, file, &ranges, mode, Then::Remove)
+    }
+
+    /// Overwrite the `(offset, len)` ranges `ranges_of` gives the file at
+    /// `path` from its length, as `keys` mode overwrites, then once its batch
+    /// is durable do with its name what `then` says. Delete now removes the
+    /// name at once with no overwrite, whatever `then` says. A link or a
+    /// special file loses only its name; a file already gone is done.
+    pub(crate) fn ranges(
+        &mut self,
+        path: &Path,
+        ranges_of: impl FnOnce(u64) -> Vec<(u64, u64)>,
+        then: Then,
+    ) -> Result<()> {
+        self.job.ensure_running()?;
+        if self.job.hurried() {
+            self.job.set_step(JobStep::Removing);
+            return self.remove(path);
+        }
+        let file = match open_nofollow(path, NofollowMode::ReadWrite) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if nofollow_reject(&error).is_some() => return self.remove(path),
+            Err(error) => return Err(error.into()),
+        };
+        let len = file.metadata()?.len();
+        let ranges = within(ranges_of(len), len);
+        self.overwrite(path, file, &ranges, DeleteMode::Keys, then)
+    }
+
+    /// The names overwritten and on the disk since the last call that
+    /// [`Then::Keep`] left to the caller.
+    pub(crate) fn take_kept(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.kept)
     }
 
     /// Every regular file under `dir` with the reach `reach_of` gives it,
@@ -241,8 +290,8 @@ impl<'a> Eraser<'a> {
     }
 
     /// Make every overwritten file durable, then remove the names that wait
-    /// for it, then flush the folders whose names changed. A flush that fails
-    /// keeps every name of its batch.
+    /// for it, or keep them for the caller ([`Then`]), then flush the folders
+    /// whose names changed. A flush that fails keeps every name of its batch.
     pub(crate) fn settle(&mut self) -> Result<()> {
         let batch = std::mem::take(&mut self.batch);
         if !batch.files.is_empty() {
@@ -250,10 +299,14 @@ impl<'a> Eraser<'a> {
             // Each file closes before its name goes: on Windows a file removed
             // while open can keep its name until it closes (on exFAT and FAT
             // always), and then its folder cannot go.
-            let paths: Vec<PathBuf> = batch.files.into_iter().map(|(path, _)| path).collect();
+            let names: Vec<(PathBuf, Then)> = batch
+                .files
+                .into_iter()
+                .map(|(path, _, then)| (path, then))
+                .collect();
             durable?;
-            for path in &paths {
-                self.remove(path)?;
+            for (path, then) in names {
+                self.after_durable(path, then)?;
             }
         }
         for folder in std::mem::take(&mut self.folders) {
@@ -336,11 +389,7 @@ impl<'a> Eraser<'a> {
                 .unwrap_or_else(|| vec![(0, len)]),
             _ => vec![(0, len)],
         };
-        ranges
-            .into_iter()
-            .filter(|&(start, _)| start < len)
-            .map(|(start, range)| (start, range.min(len - start)))
-            .collect()
+        within(ranges, len)
     }
 
     /// Overwrite `ranges` of the open `file`, then hold it for its batch. A
@@ -352,11 +401,12 @@ impl<'a> Eraser<'a> {
         mut file: fs::File,
         ranges: &[(u64, u64)],
         mode: DeleteMode,
+        then: Then,
     ) -> Result<()> {
         let bytes: u64 = ranges.iter().map(|&(_, len)| len).sum();
         if bytes == 0 {
             drop(file);
-            return self.remove(path);
+            return self.after_durable(path.to_path_buf(), then);
         }
         self.job.set_step(mode.step());
         let progress = Progress::new(self.job, self.opts.passes);
@@ -365,17 +415,17 @@ impl<'a> Eraser<'a> {
         if self.job.hurried() {
             self.job.set_step(JobStep::Removing);
         }
-        self.hold(path, file, bytes)
+        self.hold(path, file, bytes, then)
     }
 
     /// Put an overwritten file in the batch, which settles when it is full
     /// or the file is on another device. A storage-access file is flushed on
-    /// its own, and its name goes at once.
-    fn hold(&mut self, path: &Path, file: fs::File, bytes: u64) -> Result<()> {
+    /// its own, and its name is done with at once.
+    fn hold(&mut self, path: &Path, file: fs::File, bytes: u64, then: Then) -> Result<()> {
         let Some(local) = file.as_local() else {
             file.sync_all()?;
             drop(file);
-            return self.remove(path);
+            return self.after_durable(path.to_path_buf(), then);
         };
         let device = device_of(local)?;
         if !self.batch.files.is_empty() && self.batch.device != device {
@@ -383,11 +433,21 @@ impl<'a> Eraser<'a> {
         }
         self.batch.device = device;
         self.batch.bytes = self.batch.bytes.saturating_add(bytes);
-        self.batch.files.push((path.to_path_buf(), file));
+        self.batch.files.push((path.to_path_buf(), file, then));
         if self.batch.files.len() >= BATCH_FILES || self.batch.bytes >= BATCH_BYTES {
             self.settle()?;
         }
         Ok(())
+    }
+
+    /// The overwrite of the file at `path` is on the disk: its name goes, or
+    /// is kept for the caller ([`Then`]).
+    fn after_durable(&mut self, path: PathBuf, then: Then) -> Result<()> {
+        if then == Then::Keep && !self.job.hurried() {
+            self.kept.push(path);
+            return Ok(());
+        }
+        self.remove(&path)
     }
 
     fn tree_in(
@@ -436,6 +496,16 @@ impl<'a> Eraser<'a> {
     }
 }
 
+/// The `ranges` that start inside a file of `len` bytes, each cut at its end,
+/// so an overwrite never grows the file.
+fn within(ranges: Vec<(u64, u64)>, len: u64) -> Vec<(u64, u64)> {
+    ranges
+        .into_iter()
+        .filter(|&(start, _)| start < len)
+        .map(|(start, range)| (start, range.min(len - start)))
+        .collect()
+}
+
 /// True when `mode` overwrites some of a file `reach` describes.
 fn overwrites_any(reach: Reach, mode: DeleteMode) -> bool {
     match mode {
@@ -456,14 +526,14 @@ fn device_of(_file: &std::fs::File) -> io::Result<Option<u64>> {
     Ok(None)
 }
 
-fn flush_batch(files: &[(PathBuf, fs::File)]) -> io::Result<()> {
+fn flush_batch(files: &[(PathBuf, fs::File, Then)]) -> io::Result<()> {
     #[cfg(test)]
     if take_failed_batch_flush() {
         return Err(io::Error::other("test: batch flush failed"));
     }
     let local: Vec<&std::fs::File> = files
         .iter()
-        .filter_map(|(_, file)| file.as_local())
+        .filter_map(|(_, file, _)| file.as_local())
         .collect();
     make_durable(&local)
 }
@@ -840,7 +910,7 @@ mod tests {
         let mut eraser = Eraser::new(zeros(1), &job);
         let open = open_nofollow(&path, NofollowMode::ReadWrite).unwrap();
         cancel_job(&id).unwrap();
-        let stopped = eraser.overwrite(&path, open, &[(0, 10)], DeleteMode::All);
+        let stopped = eraser.overwrite(&path, open, &[(0, 10)], DeleteMode::All, Then::Remove);
         assert!(matches!(stopped, Err(UprivError::JobCancelled)));
         assert_eq!(fs::read(&path).unwrap(), [4; 10]);
         // The next file is not even opened.

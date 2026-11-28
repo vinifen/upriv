@@ -106,6 +106,11 @@ pub const STORE_DIR_NAME: &str = "store";
 /// Backups and store zips leave it out.
 pub const HELD_DIR_NAME: &str = "held";
 
+/// The waiting folder, beside `store/`: `vaults/<id>/erasing/`, blobs the
+/// vault let go of that wait to be overwritten in full. Backups and store
+/// zips leave it out.
+pub const ERASING_DIR_NAME: &str = "erasing";
+
 /// Atomically write `bytes` to `path` (temp + `sync_all` + rename + parent fsync).
 /// The destination is never truncated in place, on a storage-access folder
 /// too: a drive pulled mid-write keeps the previous bytes.

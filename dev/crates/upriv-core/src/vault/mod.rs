@@ -36,6 +36,7 @@ mod persistence;
 mod plain;
 mod plain_zip;
 mod rebuild;
+mod release;
 mod rename;
 mod seven_zip;
 mod seven_zip_pack;

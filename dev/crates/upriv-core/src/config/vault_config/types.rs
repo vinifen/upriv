@@ -90,7 +90,8 @@ impl Default for VaultBackupSection {
     }
 }
 
-/// `[security]`. Wipe settings for a plain-text vault's folder.
+/// `[security]`. How the vault's files leave the disk: the wipe of a
+/// plain-text vault's folder, and what an open vault lets go of.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultSecuritySection {
@@ -98,6 +99,12 @@ pub struct VaultSecuritySection {
     pub wipe_passes: u32,
     #[serde(default)]
     pub wipe_pattern: VaultWipePattern,
+    /// Overwriting: how a blob the open vault lets go of leaves the disk (a
+    /// deleted or replaced file, the old blob a compaction replaces, Set-aside
+    /// data deleted for good), read each time one goes. Absent or unknown
+    /// reads as `keys`.
+    #[serde(default, deserialize_with = "crate::store::known_or_default")]
+    pub overwrite: DeleteMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_changed_at: Option<String>,
 }
@@ -107,6 +114,7 @@ impl Default for VaultSecuritySection {
         Self {
             wipe_passes: 1,
             wipe_pattern: VaultWipePattern::Random,
+            overwrite: DeleteMode::default(),
             password_changed_at: None,
         }
     }

@@ -64,7 +64,7 @@ impl WipeOptions {
     pub fn for_vault_dir(vault_dir: &Path) -> Self {
         match crate::config::load_vault_config(vault_dir) {
             Ok(config) => Self::from_vault_config(&config),
-            Err(_) => Self::from_security(&Default::default()),
+            Err(_) => Self::default(),
         }
     }
 
@@ -73,6 +73,13 @@ impl WipeOptions {
             passes: security.wipe_passes.max(1),
             pattern: security.wipe_pattern,
         }
+    }
+}
+
+/// The settings a vault's `[security]` has before anyone changes them.
+impl Default for WipeOptions {
+    fn default() -> Self {
+        Self::from_security(&Default::default())
     }
 }
 

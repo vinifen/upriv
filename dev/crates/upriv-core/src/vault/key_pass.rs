@@ -29,7 +29,7 @@ use crate::paths::VaultRoot;
 use crate::session::{is_vault_closing_at, with_open_session, Job, JobKind, JobStep};
 use crate::store::{
     pack_blob_waste, pass_one, pass_targets, BlobPackMode, PassStep, PassTarget, Records,
-    StagedBlobs, KEY_COPY_LEN,
+    ReleasedBlob, StagedBlobs, KEY_COPY_LEN,
 };
 
 use super::closed_store::ClosedStore;
@@ -114,7 +114,7 @@ impl Failed {
 /// blobs with the header's key copy, and flush the copies. Returns the old
 /// blobs, for the seal that names the copies to release. A copy that does not
 /// flush is undone, and the error returned.
-fn copy_failed(store: &mut ClosedStore, file_ids: &[String]) -> Result<Vec<String>> {
+fn copy_failed(store: &mut ClosedStore, file_ids: &[String]) -> Result<Vec<ReleasedBlob>> {
     let dir = store.store_dir();
     let packed = pack_blob_waste(
         &dir,
@@ -132,7 +132,7 @@ fn copy_failed(store: &mut ClosedStore, file_ids: &[String]) -> Result<Vec<Strin
         packed.mutation.discard_created();
         return Err(error);
     }
-    Ok(packed.mutation.superseded_ids())
+    Ok(packed.mutation.superseded_entries())
 }
 
 /// Resume the pass of the open vault `vault_id` as the job `job_id`: the call

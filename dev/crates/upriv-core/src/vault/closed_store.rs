@@ -4,10 +4,10 @@
 //! meanwhile.
 //!
 //! It seals as a session does: the blobs a seal drops are listed as released
-//! in the index it writes, and deleted once that seal is flushed
-//! ([`crate::store::delete_released`]). Every write of the header or index
-//! records the store's hash in the same step, so the list never reads one as
-//! a change outside Upriv.
+//! in the index it writes, and taken out once that seal is flushed, by the
+//! vault's setting ([`take_out_released`]). Every write of the header or
+//! index records the store's hash in the same step, so the list never reads
+//! one as a change outside Upriv.
 
 use std::path::{Path, PathBuf};
 
@@ -19,14 +19,15 @@ use crate::runtime_state::refuse_if_held_elsewhere;
 use crate::session::{
     check_unlock_allowed, counts_as_failed_unlock, ensure_vault_session_closed,
     is_vault_closing_at, is_vault_open_at, record_unlock_failure, record_unlock_success,
-    with_vault_dir_lock, PreparingGuard,
+    with_vault_dir_lock, Job, PreparingGuard,
 };
 use crate::store::{
-    delete_released, flush_index_parts, settle_held, unlock, Kek, Keyring, Sealed, Unlock,
+    flush_index_parts, settle_held, unlock, Kek, Keyring, ReleasedBlob, Sealed, Unlock,
     VaultHeader, VaultIndex,
 };
 
 use super::header_commit::{commit_header, CommitRecord};
+use super::release::{release_setting, take_out_released};
 
 /// A closed vault's store whose header and index opened together.
 pub(crate) struct ClosedStore {
@@ -40,7 +41,7 @@ pub(crate) struct ClosedStore {
     pub index: VaultIndex,
     /// `data/` and `held/` were matched with the tree ([`Self::settle`]), and
     /// no file was found missing for the first time: only then are released
-    /// blobs deleted.
+    /// blobs taken out.
     pub settled: bool,
 }
 
@@ -52,7 +53,7 @@ impl ClosedStore {
     /// Match `data/` and `held/` with the tree, as an open does
     /// ([`settle_held`]), and seal what that changed. When the walk found a
     /// file missing for the first time, it set the released blobs aside and
-    /// emptied the list, so what a later seal releases is safe to delete.
+    /// emptied the list, so what a later seal releases is safe to take out.
     pub(crate) fn settle(&mut self) -> Result<()> {
         let store = self.store_dir();
         let vault_dir = self.vault_dir.clone();
@@ -65,16 +66,20 @@ impl ClosedStore {
     }
 
     /// [`Self::seal_under`] the store's own keys.
-    pub(crate) fn seal(&mut self, dropped: Vec<String>) -> Result<Sealed> {
+    pub(crate) fn seal(&mut self, dropped: Vec<ReleasedBlob>) -> Result<Sealed> {
         let keys = self.keys.clone();
         self.seal_under(&keys, dropped)
     }
 
     /// Seal the tree under `keys`' pair, with `dropped` listed as released,
-    /// and record the store's hash. A seal that flushed deletes what the
+    /// and record the store's hash. A seal that flushed takes out what the
     /// released list holds, once the store is settled. An error takes
     /// `dropped` off the list again and leaves the previous index on disk.
-    pub(crate) fn seal_under(&mut self, keys: &Keyring, dropped: Vec<String>) -> Result<Sealed> {
+    pub(crate) fn seal_under(
+        &mut self,
+        keys: &Keyring,
+        dropped: Vec<ReleasedBlob>,
+    ) -> Result<Sealed> {
         let store = self.store_dir();
         let listed = self.index.list_released(dropped);
         let sealed = match flush_index_parts(&store, keys, &mut self.index) {
@@ -86,12 +91,28 @@ impl ClosedStore {
         };
         if sealed == Sealed::Flushed {
             self.index.clear_unsealed_holes();
-            if self.settled {
-                delete_released(&store, &mut self.index);
-            }
+            self.take_out(Some(keys));
         }
         self.record(CommitRecord::Hash);
         Ok(sealed)
+    }
+
+    /// After a seal that flushed, under `keys` or the store's own: take out
+    /// what the released list holds, once the store is settled
+    /// ([`take_out_released`]). It runs to its end: the job takes a stop
+    /// between its own steps.
+    fn take_out(&mut self, keys: Option<&Keyring>) {
+        if !self.settled || !self.index.has_released_to_take_out() {
+            return;
+        }
+        let setting = release_setting(&self.vault_dir);
+        take_out_released(
+            &self.store_dir(),
+            &mut self.index,
+            keys.unwrap_or(&self.keys),
+            setting,
+            &Job::untracked(),
+        );
     }
 
     /// Make `keys` the header's top block with the tree, through the
@@ -110,8 +131,8 @@ impl ClosedStore {
         self.header = header;
         self.keys = keys;
         self.kek = kek;
-        if sealed == Sealed::Flushed && self.settled {
-            delete_released(&self.store_dir(), &mut self.index);
+        if sealed == Sealed::Flushed {
+            self.take_out(None);
         }
         Ok(())
     }

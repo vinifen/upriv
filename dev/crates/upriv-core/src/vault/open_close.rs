@@ -805,13 +805,13 @@ fn close_vault_inner(
         // What this seal drops is listed in the index it writes.
         let mut dropped = copied
             .as_ref()
-            .map(ChunkBlobMutation::superseded_ids)
+            .map(ChunkBlobMutation::superseded_entries)
             .unwrap_or_default();
         if let Some(layout) = &layout {
-            dropped.extend(layout.dropped_ids());
+            dropped.extend(layout.dropped());
         }
         if packed_ok {
-            dropped.extend(packed.superseded_ids());
+            dropped.extend(packed.superseded_entries());
         }
         let listed = session.index.list_released(dropped);
         let (sealed_index, sealed) =
@@ -832,7 +832,7 @@ fn close_vault_inner(
         // the next session's first seal that flushes.
         let hash = if sealed == Sealed::Flushed {
             session.index.clear_unsealed_holes();
-            super::fs::delete_released(&mut session);
+            super::fs::take_out(&mut session);
             // The index just written is still in hand; only the header is read.
             content_hash_with_index(&store, &sealed_index)?
         } else {

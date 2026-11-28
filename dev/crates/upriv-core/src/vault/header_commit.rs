@@ -80,7 +80,7 @@ pub(crate) fn seal_commit(
         ..previous.clone()
     };
     index.key_copies_due = true;
-    index.saves = index.saves.saturating_add(1);
+    index.next_save();
     let sealed = SealedCommit {
         header: header_bytes(&header)?,
         index: sealed_index_bytes(keys, index)?,

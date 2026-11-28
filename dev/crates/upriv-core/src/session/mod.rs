@@ -492,6 +492,15 @@ pub(crate) fn hurry_close_at(vault_dir: &Path) -> bool {
         .is_some()
 }
 
+/// True while a close of this vault runs and was told to finish the Close now
+/// way. Read from the closing table alone, with no session lock, so work that
+/// holds the session while the close waits for it sees the hurry.
+pub(crate) fn is_close_hurried_at(vault_dir: &Path) -> bool {
+    lock_table(&CLOSING)
+        .get(vault_dir)
+        .is_some_and(|closing| closing.hurry.load(Ordering::Relaxed))
+}
+
 /// [`hurry_close_at`] for every close running under `vaults_dir`.
 pub(crate) fn hurry_closes_under(vaults_dir: &Path) {
     lock_table(&CLOSING)
@@ -1000,6 +1009,31 @@ mod tests {
         assert!(!guard.backup_job().is_stopped());
         guard.hurry().store(true, Ordering::Relaxed);
         assert!(guard.backup_job().is_stopped());
+    }
+
+    /// Work a close waits for, such as a delete's take-out, follows that
+    /// close: once it is told to hurry, the work's job is hurried too, and
+    /// stays so.
+    #[test]
+    fn a_job_that_follows_a_close_is_hurried_once_that_close_is() {
+        let dir = PathBuf::from(format!(
+            "/upriv-test-follow-close-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let job = Job::untracked();
+        job.follow_close_of(&dir);
+        assert!(!job.hurried(), "no close runs");
+        let guard = ClosingGuard::enter(&dir);
+        assert!(!is_close_hurried_at(&dir));
+        assert!(!job.hurried());
+        guard.hurry().store(true, Ordering::Relaxed);
+        assert!(is_close_hurried_at(&dir));
+        assert!(job.hurried());
+        drop(guard);
+        assert!(!is_close_hurried_at(&dir));
+        assert!(job.hurried(), "a hurry once seen stays");
+        assert!(!Job::untracked().hurried(), "a job that follows no close");
     }
 
     #[test]

@@ -544,6 +544,7 @@ path = "relative/backups"
             security: VaultSecuritySection {
                 wipe_passes: 2,
                 wipe_pattern: VaultWipePattern::Zeros,
+                overwrite: crate::vault::DeleteMode::All,
                 password_changed_at: Some("2026-01-01T00:00:00Z".into()),
             },
             auto_close: VaultAutoCloseSection {
@@ -606,6 +607,24 @@ path = "relative/backups"
                 "{field} must be serialized, got:\n{raw}"
             );
         }
+    }
+
+    /// The Overwriting setting reads as `keys` when it is absent or names a
+    /// mode Upriv does not know, so the vault still loads.
+    #[test]
+    fn an_absent_or_unknown_overwrite_reads_as_keys() {
+        for security in ["", "[security]\noverwrite = \"shred\"\n"] {
+            let cfg: VaultConfig = toml::from_str(&format!(
+                "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n{security}"
+            ))
+            .expect("the vault loads");
+            assert_eq!(cfg.security.overwrite, crate::vault::DeleteMode::Keys);
+        }
+        let cfg: VaultConfig = toml::from_str(
+            "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n[security]\noverwrite = \"none\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.security.overwrite, crate::vault::DeleteMode::None);
     }
 
     #[test]

@@ -263,7 +263,7 @@ fn path_occupied(index: &VaultIndex, path: &str) -> bool {
 }
 
 /// Drop `logical_path` and everything under it from the index. Chunk blobs stay
-/// on disk until the caller seals the index and then unlinks them.
+/// on disk, and the seal that drops them lists them as released.
 pub fn delete_logical_path(
     index: &mut VaultIndex,
     logical_path: &str,
@@ -275,10 +275,7 @@ pub fn delete_logical_path(
     let retired = index
         .remove_tree(logical_path)
         .iter()
-        .filter_map(|node| node.as_file())
-        .map(|(file_id, _, _)| RetiredFileChunks {
-            file_id: file_id.to_string(),
-        })
+        .filter_map(RetiredFileChunks::of)
         .collect();
     Ok(retired)
 }
@@ -373,8 +370,8 @@ pub fn relocate_logical_path(
 
 /// Like [`relocate_logical_path`], but replaces an existing file or empty
 /// directory at the destination. A destination that still has children fails
-/// with `directory not empty`. Returns chunk blobs the caller unlinks only
-/// after the index seal succeeds.
+/// with `directory not empty`. Returns the replaced file's blob, which the
+/// seal that drops it lists as released.
 pub fn relocate_replacing(
     index: &mut VaultIndex,
     from: &str,
@@ -411,10 +408,7 @@ pub fn relocate_replacing(
                 detail: "destination is a file".into(),
             });
         }
-        let chunks = node.as_file().map(|(file_id, _, _)| RetiredFileChunks {
-            file_id: file_id.to_string(),
-        });
-        Some(chunks)
+        Some(RetiredFileChunks::of(node))
     } else {
         None
     };

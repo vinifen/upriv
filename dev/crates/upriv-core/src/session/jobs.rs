@@ -13,8 +13,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::error::{Result, UprivError};
@@ -202,6 +203,9 @@ struct JobState {
     /// Delete now ([`hurry_job`]): the job removes what it has not
     /// overwritten yet, with no overwrite.
     hurry: AtomicBool,
+    /// The vault folder whose close this job follows
+    /// ([`Job::follow_close_of`]).
+    close_of: OnceLock<PathBuf>,
     /// The person's stop ended the job, which answers with what it kept
     /// ([`Job::end_as_stopped`]).
     ends_as_stopped: AtomicBool,
@@ -218,6 +222,7 @@ impl JobState {
             backup_open: AtomicBool::new(false),
             backup_skip: AtomicBool::new(false),
             hurry: AtomicBool::new(false),
+            close_of: OnceLock::new(),
             ends_as_stopped: AtomicBool::new(false),
         }
     }
@@ -396,10 +401,30 @@ impl Job {
         self.state.stop.load(Ordering::Relaxed)
     }
 
-    /// Delete now was asked ([`hurry_job`], or [`Job::hurry`]): what the job
-    /// has not overwritten yet goes with no overwrite.
+    /// Delete now was asked ([`hurry_job`], or [`Job::hurry`]), or a close of
+    /// the vault this job follows was told to hurry ([`Job::follow_close_of`]):
+    /// what the job has not overwritten yet goes with no overwrite.
     pub(crate) fn hurried(&self) -> bool {
-        self.state.hurry.load(Ordering::Relaxed)
+        if self.state.hurry.load(Ordering::Relaxed) {
+            return true;
+        }
+        let hurried = self
+            .state
+            .close_of
+            .get()
+            .is_some_and(|vault_dir| super::is_close_hurried_at(vault_dir));
+        if hurried {
+            self.state.hurry.store(true, Ordering::Relaxed);
+        }
+        hurried
+    }
+
+    /// Follow the close of the vault at `vault_dir`: once a close of it is
+    /// told to finish the Close now way, this job is hurried too. For work an
+    /// open vault runs that its close waits for, such as the take-out of a
+    /// delete.
+    pub(crate) fn follow_close_of(&self, vault_dir: &Path) {
+        let _ = self.state.close_of.set(vault_dir.to_path_buf());
     }
 
     /// Delete now from the start: a delete the person asks to finish that
