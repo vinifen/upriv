@@ -13,8 +13,8 @@
 //!   nonce, and every byte no live piece covers: old pieces, records, the
 //!   tail ([`layout_ranges`]). What stays is ciphertext no key opens;
 //! - Overwrite everything strips it the same way, makes the strip durable,
-//!   then moves it into the waiting folder ([`move_into_waiting`]), where an
-//!   overwrite of every byte waits for it.
+//!   then moves it into the waiting folder ([`move_into_waiting`]), whose
+//!   every byte the next normal close overwrites (`vault::erase`).
 //!
 //! A blob no sealed layout describes (a held blob, a blob a password change
 //! released before it made it) is stripped as far as its newest record and
@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use crate::config::load_vault_config;
+use crate::config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::session::Job;
@@ -51,7 +51,7 @@ use crate::store::{
 };
 
 use super::erase::{DeleteMode, Eraser, Then};
-use super::wipe::WipeOptions;
+use super::wipe::{PreviousCopies, WipeOptions};
 
 /// How an open vault lets go of a blob: its Overwriting mode, and how an
 /// overwrite writes (`[security]` of `config.toml`).
@@ -61,16 +61,33 @@ pub(crate) struct ReleaseSetting {
     pub wipe: WipeOptions,
 }
 
+impl ReleaseSetting {
+    /// The setting the vault config `config` holds.
+    pub(crate) fn of(config: &VaultConfig) -> Self {
+        Self {
+            mode: config.security.overwrite,
+            wipe: WipeOptions::from_vault_config(config),
+        }
+    }
+
+    /// What a save does with the header and index files it replaces: in the
+    /// modes that overwrite, the part that opens each is overwritten.
+    pub(crate) fn previous_copies(&self) -> PreviousCopies {
+        if self.mode.overwrites() {
+            PreviousCopies::Erase(self.wipe)
+        } else {
+            PreviousCopies::Keep
+        }
+    }
+}
+
 /// The vault's own [`ReleaseSetting`] as its `config.toml` says now, or the
 /// defaults when it does not read.
 pub(crate) fn release_setting(vault_dir: &Path) -> ReleaseSetting {
-    match load_vault_config(vault_dir) {
-        Ok(config) => ReleaseSetting {
-            mode: config.security.overwrite,
-            wipe: WipeOptions::from_vault_config(&config),
-        },
-        Err(_) => ReleaseSetting::default(),
-    }
+    load_vault_config(vault_dir).map_or_else(
+        |_| ReleaseSetting::default(),
+        |config| ReleaseSetting::of(&config),
+    )
 }
 
 /// Take out what `index` lists as released after a seal of it that flushed,
@@ -89,10 +106,17 @@ pub(crate) fn take_out_released(
     if entries.is_empty() {
         return;
     }
-    let items = entries
+    let items: Vec<Item> = entries
         .into_iter()
         .filter_map(|entry| Item::of(store_dir, entry))
         .collect();
+    // The close removes each of these folders the take-outs emptied.
+    index.vacated.extend(
+        items
+            .iter()
+            .filter(|item| !item.held)
+            .filter_map(|item| item.path.parent().map(Path::to_path_buf)),
+    );
     let ends = take_out(store_dir, keys, setting, job, items);
     let vault_id = vault_id_of(store_dir);
     log_count(&vault_id, "vault_released_kept", ends.stayed.len());
@@ -386,9 +410,9 @@ mod tests {
         create_empty_store, delete_logical_path, flush_index, open_store, write_logical_file,
         KdfUnlockPreset, OpenedStore, VaultNode, CHUNK_SIZE, KEY_COPY_LEN,
     };
-    use crate::test_support::{quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{open_vault_overwriting, patterned, test_job_id};
+    use crate::vault::close_vault;
     use crate::vault::fs::{fs_flush, fs_read_file, fs_truncate, fs_write_file, fs_write_range};
-    use crate::vault::{close_vault, create_vault, open_vault};
 
     /// The tests that read bytes through a second name of each file, which
     /// these build.
@@ -397,7 +421,9 @@ mod tests {
         crate::paths::HELD_DIR_NAME,
         crate::session::ClosingGuard,
         crate::store::INTERNAL_WORKSPACE_FILE,
+        crate::test_support::hard_link,
         crate::vault::fs::{fs_delete, fs_held_delete, fs_held_list},
+        crate::vault::open_vault,
         std::sync::atomic::Ordering,
     };
 
@@ -414,13 +440,6 @@ mod tests {
                 pattern: VaultWipePattern::Zeros,
             },
         }
-    }
-
-    /// Bytes no two files of a test share, so a piece never repeats.
-    fn body(len: u64, seed: u8) -> Vec<u8> {
-        (0..len)
-            .map(|at| (at % 251) as u8 ^ seed.wrapping_mul(31))
-            .collect()
     }
 
     /// What a strip of a blob `len` bytes long whose live pieces `node` gives
@@ -462,28 +481,6 @@ mod tests {
         out
     }
 
-    /// A second name for `file` in `dir`, so a test reads what a take-out
-    /// left in its bytes once its name is gone.
-    #[cfg(unix)]
-    fn link(file: &Path, dir: &Path) -> PathBuf {
-        crate::host_fs::create_dir_all(dir).unwrap();
-        let link = dir.join(file.file_name().unwrap());
-        std::fs::hard_link(file, &link).unwrap();
-        link
-    }
-
-    /// The open vault `notes`, whose Overwriting mode is `mode` and whose
-    /// overwrites write zeros.
-    fn open_notes(mode: DeleteMode) -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
-        let mut config = quiet_config("notes", "Notes");
-        config.security.overwrite = mode;
-        config.security.wipe_pattern = VaultWipePattern::Zeros;
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
-        open_vault(&root, "notes", PW).unwrap();
-        (tmp, root)
-    }
-
     fn vault_dir(root: &VaultRoot) -> PathBuf {
         root.vault_dir("notes").unwrap()
     }
@@ -521,7 +518,7 @@ mod tests {
     /// its record. Returns its node, its blob, and the blob's bytes.
     #[cfg(unix)]
     fn sealed_file(root: &VaultRoot) -> (VaultNode, PathBuf, Vec<u8>) {
-        fs_write_file(root, "notes", "/a.bin", &body(3 * CHUNK + 1000, 1)).unwrap();
+        fs_write_file(root, "notes", "/a.bin", &patterned(3 * CHUNK + 1000, 1)).unwrap();
         let node = node_of(root, "a.bin");
         let blob = blob_of(root, &node);
         let bytes = crate::host_fs::read(&blob).unwrap();
@@ -539,9 +536,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn overwrite_the_keys_strips_a_deleted_file_then_removes_it() {
-        let (tmp, root) = open_notes(DeleteMode::Keys);
+        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
-        let seen = link(&blob, &tmp.path().join("links"));
+        let seen = hard_link(&blob, &tmp.path().join("links"));
         fs_delete(&root, "notes", "/a.bin").unwrap();
         assert!(!blob.host_exists());
         let strip = expected_strip(&node, before.len() as u64);
@@ -555,9 +552,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn dont_overwrite_removes_a_deleted_file_as_it_is() {
-        let (tmp, root) = open_notes(DeleteMode::None);
+        let (tmp, root) = open_vault_overwriting(DeleteMode::None);
         let (_, blob, before) = sealed_file(&root);
-        let seen = link(&blob, &tmp.path().join("links"));
+        let seen = hard_link(&blob, &tmp.path().join("links"));
         fs_delete(&root, "notes", "/a.bin").unwrap();
         assert!(!blob.host_exists());
         assert_eq!(std::fs::read(&seen).unwrap(), before);
@@ -570,7 +567,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn overwrite_everything_strips_a_deleted_file_then_moves_it_into_the_waiting_folder() {
-        let (_tmp, root) = open_notes(DeleteMode::All);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::All);
         let (node, blob, before) = sealed_file(&root);
         fs_delete(&root, "notes", "/a.bin").unwrap();
         assert!(!blob.host_exists());
@@ -590,15 +587,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_edited_in_the_session_loses_every_old_piece_nonce_included() {
-        let (tmp, root) = open_notes(DeleteMode::Keys);
-        fs_write_file(&root, "notes", "/a.bin", &body(2 * CHUNK, 2)).unwrap();
+        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        fs_write_file(&root, "notes", "/a.bin", &patterned(2 * CHUNK, 2)).unwrap();
         let old_first = node_of(&root, "a.bin").chunk_offsets().unwrap()[0];
         fs_write_range(&root, "notes", "/a.bin", 10, b"edited").unwrap();
         fs_flush(&root, "notes").unwrap();
         let node = node_of(&root, "a.bin");
         assert_ne!(node.chunk_offsets().unwrap()[0], old_first, "placed anew");
         let blob = blob_of(&root, &node);
-        let seen = link(&blob, &tmp.path().join("links"));
+        let seen = hard_link(&blob, &tmp.path().join("links"));
         let before = std::fs::read(&seen).unwrap();
         fs_delete(&root, "notes", "/a.bin").unwrap();
         let after = std::fs::read(&seen).unwrap();
@@ -616,9 +613,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_unflushed_seal_takes_nothing_out_and_the_next_one_does() {
-        let (tmp, root) = open_notes(DeleteMode::Keys);
+        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
-        let seen = link(&blob, &tmp.path().join("links"));
+        let seen = hard_link(&blob, &tmp.path().join("links"));
         crate::paths::fail_folder_flushes(2);
         fs_write_file(&root, "notes", "/a.bin", b"replaced").unwrap();
         crate::paths::fail_folder_flushes(0);
@@ -637,8 +634,8 @@ mod tests {
     /// leaves it, and lists it as rewritten.
     #[test]
     fn a_file_emptied_and_written_again_keeps_its_blob_as_rewritten() {
-        let (_tmp, root) = open_notes(DeleteMode::Keys);
-        fs_write_file(&root, "notes", "/a.txt", &body(CHUNK + 10, 4)).unwrap();
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        fs_write_file(&root, "notes", "/a.txt", &patterned(CHUNK + 10, 4)).unwrap();
         let node = node_of(&root, "a.txt");
         let id = node.as_file().unwrap().0.to_string();
         let blob = blob_of(&root, &node);
@@ -667,9 +664,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_take_out_cut_off_is_done_again_from_the_sealed_layout_after_a_crash() {
-        let (tmp, root) = open_notes(DeleteMode::Keys);
+        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
-        let seen = link(&blob, &tmp.path().join("links"));
+        let seen = hard_link(&blob, &tmp.path().join("links"));
         super::super::erase::fail_batch_flushes(1);
         fs_delete(&root, "notes", "/a.bin").unwrap();
         assert!(blob.host_exists(), "its strip is not on the disk");
@@ -692,7 +689,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_move_whose_folder_flush_fails_stays_listed_until_the_next_session() {
-        let (_tmp, root) = open_notes(DeleteMode::All);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::All);
         let (node, blob, _) = sealed_file(&root);
         let id = node.as_file().unwrap().0.to_string();
         crate::paths::fail_blob_folder_flushes(1);
@@ -701,6 +698,7 @@ mod tests {
         assert!(!blob.host_exists());
         assert_eq!(released_names(&root), std::slice::from_ref(&id));
         close_vault(&root, "notes").unwrap();
+        assert!(!erasing(&root).host_exists(), "the close erased it");
         let store = root.vault_store_dir("notes").unwrap();
         let on_disk = open_store(&store, PW).unwrap();
         let listed: Vec<&str> = on_disk
@@ -714,7 +712,6 @@ mod tests {
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"next").unwrap();
         assert!(released_names(&root).is_empty());
-        assert!(erasing(&root).join(format!("{id}.blob")).host_exists());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -732,7 +729,7 @@ mod tests {
             &opened.keys,
             &mut opened.index,
             path,
-            &body(CHUNK + 500, 3),
+            &patterned(CHUNK + 500, 3),
         )
         .unwrap();
         made.sync_before_index(&opened.records()).unwrap();
@@ -750,13 +747,13 @@ mod tests {
     #[test]
     fn a_held_blob_deleted_for_good_follows_the_mode() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = open_notes(mode);
+            let (tmp, root) = open_vault_overwriting(mode);
             let (name, node) = held_file(&root, "docs.txt");
             let held = fs_held_list(&root, "notes").unwrap();
             assert_eq!(held.len(), 1, "{mode:?}");
             assert_eq!(held[0].name, name);
             let path = vault_dir(&root).join(HELD_DIR_NAME).join(&name);
-            let seen = link(&path, &tmp.path().join("links"));
+            let seen = hard_link(&path, &tmp.path().join("links"));
             let before = std::fs::read(&seen).unwrap();
 
             let stray = ["00000000-0000-4000-8000-000000000001.blob".to_string()];
@@ -789,7 +786,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_apps_own_held_file_is_taken_out_at_the_open() {
-        let (_tmp, root) = open_notes(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (name, _) = held_file(&root, INTERNAL_WORKSPACE_FILE);
         assert!(fs_held_list(&root, "notes").unwrap().is_empty());
         assert!(released_names(&root).is_empty());
@@ -825,7 +822,7 @@ mod tests {
                     &opened.keys,
                     &mut opened.index,
                     path,
-                    &body(CHUNK + 300, at as u8),
+                    &patterned(CHUNK + 300, at as u8),
                 )
                 .unwrap();
                 made.sync_before_index(&opened.records()).unwrap();
@@ -909,7 +906,7 @@ mod tests {
     #[test]
     fn a_hurried_close_removes_what_is_not_stripped_with_no_overwrite() {
         let mut released = Released::new(&["a.txt"]);
-        let seen = link(&released.blobs[0], &released.vault_dir.join("links"));
+        let seen = hard_link(&released.blobs[0], &released.vault_dir.join("links"));
         let before = std::fs::read(&seen).unwrap();
         let closing = ClosingGuard::enter(&released.vault_dir);
         closing.hurry().store(true, Ordering::Relaxed);

@@ -38,7 +38,7 @@ use super::persistence::{
     DATA_FOLDER_REF,
 };
 use crate::config::list_saves::save_backup_switch;
-use crate::config::{load_vault_config, VaultBackupMode};
+use crate::config::{load_vault_config, VaultBackupMode, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::failure::classify_write_failure;
@@ -911,21 +911,25 @@ pub(crate) fn close_backup_place(
 }
 
 /// Write this vault's close backup where its backups go, then apply
-/// retention in that folder. A switch is saved and logged. The close decides
-/// whether a zip is due (its `[backup]` settings, or a session that always
-/// backs up); this writes it.
+/// retention in that folder, by `config`, the vault config the close read. A
+/// switch is saved and logged. The close decides whether a zip is due (its
+/// `[backup]` settings, or a session that always backs up); this writes it,
+/// with no file of `leave_out` (paths below `store/`): the blobs the vault
+/// let go of that are still in `data/`.
 pub(crate) fn backup_on_close(
     root: &VaultRoot,
     vault_id: &str,
+    config: &VaultConfig,
+    leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Result<WrittenBackup> {
     let vault_dir = root.vault_dir(vault_id)?;
-    let config = load_vault_config(&vault_dir)?;
     let mut written = job.settle(write_backup(
         root,
         vault_id,
         &vault_dir,
         BackupDir::Standard,
+        leave_out,
         job,
     ))?;
     let _ = with_vault_dir_lock(&vault_dir, || {
@@ -953,6 +957,18 @@ pub(crate) fn backup_on_close(
     Ok(written)
 }
 
+/// [`backup_on_close`] with the vault config as it is now, leaving nothing
+/// out: the backup of a close whose take-out left no blob in `data/`.
+#[cfg(test)]
+pub(crate) fn close_backup_zip(
+    root: &VaultRoot,
+    vault_id: &str,
+    job: &Job,
+) -> Result<WrittenBackup> {
+    let config = load_vault_config(root.vault_dir(vault_id)?)?;
+    backup_on_close(root, vault_id, &config, &HashSet::new(), job)
+}
+
 /// Zip this closed vault's `store/` straight into `saves/` where its backups
 /// go, as the job `job_id`. A save is never pruned and is written even when
 /// close backups are off. Open, delete, and rename of this vault wait until the
@@ -967,6 +983,7 @@ pub fn save_backup_now(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result
                 vault_id,
                 &hold.vault_dir,
                 BackupDir::Saves,
+                &HashSet::new(),
                 job,
             ))?;
             written.save_switches(root, &hold.vault_dir);
@@ -1000,12 +1017,13 @@ pub(crate) fn vault_id_log_field(vault_id: &str) -> Option<(&'static str, &str)>
 /// Write a zip where this vault's backups go: the selected folder, or the
 /// first choice of the chain that works when it fails. A write that fails in
 /// a row's folder moves on as well; the data folder ends the chain, and its
-/// failure is the backup's.
+/// failure is the backup's. The zip holds no file of `leave_out`.
 fn write_backup(
     root: &VaultRoot,
     vault_id: &str,
     vault_dir: &Path,
     into: BackupDir,
+    leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Result<WrittenBackup> {
     let Targets {
@@ -1015,7 +1033,7 @@ fn write_backup(
     } = targets(root, vault_id, vault_dir);
     let needed = zip_bytes_of(vault_dir);
     let outcome = fail_over(&selected, &chain, |target| {
-        write_to(vault_dir, vault_id, target, needed, into, job)
+        write_to(vault_dir, vault_id, target, needed, into, leave_out, job)
     });
     let device = this_device();
     let (target, (stamp, path), switched) = match outcome {
@@ -1052,6 +1070,7 @@ fn write_to(
     target: &BackupTarget,
     needed: Option<u64>,
     into: BackupDir,
+    leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Try<(String, PathBuf), UprivError> {
     if job.is_stopped() {
@@ -1062,7 +1081,7 @@ fn write_to(
         return Try::Fails(state);
     }
     discard_listed_partials(vault_dir, &target.dir);
-    match write_backup_zip(vault_dir, vault_id, &target.dir, into, job) {
+    match write_backup_zip(vault_dir, vault_id, &target.dir, into, leave_out, job) {
         Ok(written) => Try::Works(written),
         Err(_) if job.is_stopped() => Try::Stop(UprivError::JobCancelled),
         Err(UprivError::JobCancelled) => Try::Stop(UprivError::JobCancelled),
@@ -1218,7 +1237,7 @@ fn save_zip_before_change(
     let needed = super::zip_io::store_zip_bytes(&vault_dir.join(STORE_DIR_NAME)).unwrap_or(0);
     let place =
         start_backup_place(root, vault_id, vault_dir, needed, reserve).ok_or(BackupSkip::NoRoom)?;
-    let (_, zip) = write_backup_zip(vault_dir, vault_id, &place.dir, into, job)
+    let (_, zip) = write_backup_zip(vault_dir, vault_id, &place.dir, into, &HashSet::new(), job)
         .map_err(|_| BackupSkip::Failed)?;
     record_written(vault_dir, vault_id, &place, &zip);
     Ok(zip)
@@ -1378,16 +1397,18 @@ fn list_written_zip(vault_dir: &Path, vault_id: &str, name: &str) {
     }
 }
 
-/// Write the zip as `<name>.partial`, check it, then rename it into `backups`,
-/// the place it belongs in. A stop from `job` is honored until that rename. A
-/// save is the whole of its job, so from there on its stop is refused rather
-/// than taken and then ignored; every other zip is one step of longer work,
-/// which a stop still ends after it. Returns its stamp and where it landed.
+/// Write the zip as `<name>.partial`, with no file of `leave_out`, check it,
+/// then rename it into `backups`, the place it belongs in. A stop from `job`
+/// is honored until that rename. A save is the whole of its job, so from
+/// there on its stop is refused rather than taken and then ignored; every
+/// other zip is one step of longer work, which a stop still ends after it.
+/// Returns its stamp and where it landed.
 fn write_backup_zip(
     vault_dir: &Path,
     vault_id: &str,
     backups: &Path,
     into: BackupDir,
+    leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Result<(String, PathBuf)> {
     let dir = if into.in_saves() {
@@ -1412,6 +1433,7 @@ fn write_backup_zip(
             &settings,
             &stamp,
             &partial,
+            leave_out,
             job,
         )?;
         sync_closed_file(&partial)?;
@@ -2489,7 +2511,7 @@ mode = "encrypted_dir"
             .join(crate::store::STORE_DANGER_FILE_NAME);
         let notice_bytes = crate::host_fs::read(&notice).unwrap();
         crate::host_fs::remove_file(&notice).unwrap();
-        let stamp = backup_on_close(&root, "notes", &Job::untracked())
+        let stamp = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
         assert_eq!(crate::host_fs::read(&notice).unwrap(), notice_bytes);
@@ -2622,8 +2644,8 @@ mode = "encrypted_dir"
         assert_eq!(list_backups(&root, "notes").unwrap(), vec![saved.clone()]);
 
         // `keep_last = 1` rotates standard backups only.
-        backup_on_close(&root, "notes", &Job::untracked()).unwrap();
-        backup_on_close(&root, "notes", &Job::untracked()).unwrap();
+        close_backup_zip(&root, "notes", &Job::untracked()).unwrap();
+        close_backup_zip(&root, "notes", &Job::untracked()).unwrap();
         let listed = list_backups(&root, "notes").unwrap();
         assert_eq!(listed.len(), 2);
         assert!(listed.contains(&saved));
@@ -2739,6 +2761,7 @@ mode = "encrypted_dir"
                 "notes",
                 &vault_dir.join(BACKUPS_DIR),
                 BackupDir::Saves,
+                &HashSet::new(),
                 &running
             )),
             Err(UprivError::JobCancelled)
@@ -2770,7 +2793,15 @@ mode = "encrypted_dir"
         // The rename and the flushes of a save finish its job.
         let id = test_job_id();
         let saving = Job::start(&id).unwrap();
-        write_backup_zip(&vault_dir, "notes", &backups, BackupDir::Saves, &saving).unwrap();
+        write_backup_zip(
+            &vault_dir,
+            "notes",
+            &backups,
+            BackupDir::Saves,
+            &HashSet::new(),
+            &saving,
+        )
+        .unwrap();
         assert!(matches!(
             crate::session::cancel_job(&id),
             Err(UprivError::JobNotStoppable)
@@ -2784,6 +2815,7 @@ mode = "encrypted_dir"
             "notes",
             &backups,
             BackupDir::ChangeSave,
+            &HashSet::new(),
             &changing,
         )
         .unwrap();
@@ -2827,7 +2859,7 @@ mode = "encrypted_dir"
             KdfUnlockPreset::M32,
         )
         .unwrap();
-        let stamp = backup_on_close(&root, "notes", &Job::untracked())
+        let stamp = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
         let backups = root.vault_dir("notes").unwrap().join("backups");
@@ -2859,7 +2891,7 @@ mode = "encrypted_dir"
             KdfUnlockPreset::M32,
         )
         .unwrap();
-        let stamp = backup_on_close(&root, "notes", &Job::untracked())
+        let stamp = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
         let backups = root.vault_dir("notes").unwrap().join("backups");
@@ -2905,7 +2937,7 @@ mode = "encrypted_dir"
             KdfUnlockPreset::M32,
         )
         .unwrap();
-        let stamp = backup_on_close(&root, "notes", &Job::untracked())
+        let stamp = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
         let backups = root.vault_dir("notes").unwrap().join("backups");
@@ -2931,7 +2963,7 @@ mode = "encrypted_dir"
             KdfUnlockPreset::M32,
         )
         .unwrap();
-        let stamp = backup_on_close(&root, "notes", &Job::untracked())
+        let stamp = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
         let backups = root.vault_dir("notes").unwrap().join("backups");
@@ -2964,10 +2996,10 @@ mode = "encrypted_dir"
         let mut config = sample_config("notes", "Notes");
         config.backup.mode = VaultBackupMode::KeepAll;
         create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
-        let first = backup_on_close(&root, "notes", &Job::untracked())
+        let first = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
-        let second = backup_on_close(&root, "notes", &Job::untracked())
+        let second = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
         (
@@ -3285,7 +3317,7 @@ mode = "encrypted_dir"
     }
 
     fn close_backup(root: &VaultRoot) -> WrittenBackup {
-        backup_on_close(root, "notes", &Job::untracked()).unwrap()
+        close_backup_zip(root, "notes", &Job::untracked()).unwrap()
     }
 
     fn zips_in(dir: &Path) -> Vec<String> {
@@ -3439,7 +3471,7 @@ mode = "encrypted_dir"
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let stopped = backup_on_close(&root, "notes", &Job::stopped_by(stop));
+        let stopped = close_backup_zip(&root, "notes", &Job::stopped_by(stop));
         assert!(matches!(stopped, Err(UprivError::JobCancelled)));
         assert!(zips_in(&drive.path().join("upriv-notes-backups")).is_empty());
         assert!(zips_in(&data_folder(&root)).is_empty());
@@ -3787,7 +3819,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
         let first = close_backup(&root);
         crate::vault::rename_vault(&root, "notes", "Journal").unwrap();
-        let written = backup_on_close(&root, "journal", &Job::untracked()).unwrap();
+        let written = close_backup_zip(&root, "journal", &Job::untracked()).unwrap();
         assert_eq!(written.path.parent(), first.path.parent());
         assert_eq!(list_backups(&root, "journal").unwrap().len(), 2);
     }

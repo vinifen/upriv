@@ -306,6 +306,116 @@ pub(crate) fn write_bytes_atomic_reporting(
     write_bytes_atomic_staged(path, bytes, true)
 }
 
+/// The file a write put new bytes in place of, kept so that what it held does
+/// not stay readable in free space ([`write_bytes_atomic_keeping`]).
+pub(crate) enum Replaced {
+    /// A handle on its bytes, opened before the rename: Unix.
+    Handle(crate::host_fs::File),
+    /// The file itself under another name beside the new one
+    /// (`<name>.old.<pid>.<nonce>`): Windows and storage-access folders.
+    Aside(PathBuf),
+}
+
+/// What an aside file's name adds to the name of the file it replaced.
+const ASIDE_MARK: &str = ".old.";
+
+/// [`write_bytes_atomic_reporting`] that keeps the file the write replaces
+/// ([`Replaced`]) for the caller to erase, with every aside file a crash left
+/// beside `path`.
+///
+/// On Unix the replaced file is opened before the rename, and its handle
+/// comes back only once the folder flush shows the new name on the disk:
+/// before that, a power cut could bring the old name back over bytes already
+/// erased. A folder that does not flush drops the handle, and the error says
+/// so. On Windows and in a storage-access folder no handle is kept across
+/// the rename: the replaced file is renamed aside first, the new one goes
+/// in, and the aside file comes back. An error before the new file is in
+/// renames it back. Neither has a folder flush.
+pub(crate) fn write_bytes_atomic_keeping(
+    path: &Path,
+    bytes: &[u8],
+) -> std::result::Result<Vec<Replaced>, AtomicWriteError> {
+    if !writes_aside(path) {
+        let previous = open_nofollow(path, NofollowMode::ReadWrite).ok();
+        write_bytes_atomic_staged(path, bytes, true)?;
+        return Ok(previous.map(Replaced::Handle).into_iter().collect());
+    }
+    let mut replaced: Vec<Replaced> = asides_left(path).into_iter().map(Replaced::Aside).collect();
+    let aside = aside_path(path);
+    let mut moved = false;
+    write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
+        match crate::host_fs::rename_no_replace(path, &aside) {
+            Ok(()) => moved = true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let placed = place_beside_aside(tmp, path);
+        if placed.is_err() && moved {
+            // The new file is not in: the replaced one goes back. One that
+            // cannot stays aside, for the next save to erase.
+            let _ = crate::host_fs::rename_no_replace(&aside, path);
+        }
+        placed
+    })?;
+    if moved {
+        replaced.push(Replaced::Aside(aside));
+    }
+    Ok(replaced)
+}
+
+/// The new file of an aside write goes in, the replaced one being aside.
+fn place_beside_aside(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if take_failed_aside_place() {
+        return Err(std::io::Error::other("test: the new file did not go in"));
+    }
+    crate::host_fs::rename(tmp, path)
+}
+
+/// The replaced file goes aside under another name before the new one goes
+/// in where no handle is kept across the rename: on Windows, and in a
+/// storage-access folder.
+fn writes_aside(path: &Path) -> bool {
+    #[cfg(test)]
+    if ASIDE_WRITES.with(std::cell::Cell::get) {
+        return true;
+    }
+    cfg!(windows) || crate::host_fs::is_bridge_path(path)
+}
+
+/// A new name beside `path` for the file it names, which no other write
+/// takes.
+fn aside_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    path.with_file_name(format!("{name}{ASIDE_MARK}{}.{nonce}", std::process::id()))
+}
+
+/// The aside files of `path` a crash left before their erase: regular files
+/// beside it whose name starts with its name and [`ASIDE_MARK`]. Nothing when
+/// the folder cannot be listed.
+fn asides_left(path: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}{ASIDE_MARK}", name.to_string_lossy());
+    let Ok(entries) = crate::host_fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.host_is_file()))
+        .map(|entry| entry.path())
+        .collect()
+}
+
 fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> Result<()> {
     write_bytes_atomic_staged(path, bytes, create_parents).map_err(UprivError::from)
 }
@@ -314,6 +424,19 @@ fn write_bytes_atomic_staged(
     path: &Path,
     bytes: &[u8],
     create_parents: bool,
+) -> std::result::Result<(), AtomicWriteError> {
+    write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
+        crate::host_fs::rename(tmp, path)
+    })
+}
+
+/// The atomic write, whose new file goes from its temp file to `path` by
+/// `place`. An error of `place` leaves `path` as it was.
+fn write_bytes_atomic_placing(
+    path: &Path,
+    bytes: &[u8],
+    create_parents: bool,
+    place: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), AtomicWriteError> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -338,7 +461,7 @@ fn write_bytes_atomic_staged(
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        crate::host_fs::rename(&tmp, path)?;
+        place(&tmp, path)?;
         Ok(())
     })();
     if let Err(error) = placed {
@@ -373,6 +496,42 @@ thread_local! {
     /// can copy the disk as a crash at that moment would leave it.
     static ATOMIC_WRITE_OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
+    /// [`write_bytes_atomic_keeping`] on this thread puts the replaced file
+    /// aside, as Windows and storage-access folders do.
+    static ASIDE_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Aside writes on this thread still to go through before one fails once
+    /// the replaced file is aside, before the new one goes in: `None` while
+    /// none is to fail.
+    static FAILED_ASIDE_PLACE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Make [`write_bytes_atomic_keeping`] on this thread put the replaced file
+/// aside, as on Windows and in a storage-access folder.
+#[cfg(all(test, unix))]
+pub(crate) fn write_aside(on: bool) {
+    ASIDE_WRITES.with(|aside| aside.set(on));
+}
+
+/// Make the aside write that follows the next `through` on this thread fail
+/// with the replaced file aside and the new one not in yet.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_aside_place_after(through: u32) {
+    FAILED_ASIDE_PLACE.with(|left| left.set(Some(through)));
+}
+
+#[cfg(test)]
+fn take_failed_aside_place() -> bool {
+    FAILED_ASIDE_PLACE.with(|left| match left.get() {
+        Some(0) => {
+            left.set(None);
+            true
+        }
+        Some(through) => {
+            left.set(Some(through - 1));
+            false
+        }
+        None => false,
+    })
 }
 
 /// Call `observer` before and after each atomic write on this thread, until

@@ -27,7 +27,7 @@ use crate::store::{
 };
 
 use super::header_commit::{commit_header, CommitRecord};
-use super::release::{release_setting, take_out_released};
+use super::release::{release_setting, take_out_released, ReleaseSetting};
 
 /// A closed vault's store whose header and index opened together.
 pub(crate) struct ClosedStore {
@@ -75,14 +75,17 @@ impl ClosedStore {
     /// and record the store's hash. A seal that flushed takes out what the
     /// released list holds, once the store is settled. An error takes
     /// `dropped` off the list again and leaves the previous index on disk.
+    /// The vault's setting is read for each seal.
     pub(crate) fn seal_under(
         &mut self,
         keys: &Keyring,
         dropped: Vec<ReleasedBlob>,
     ) -> Result<Sealed> {
         let store = self.store_dir();
+        let setting = release_setting(&self.vault_dir);
         let listed = self.index.list_released(dropped);
-        let sealed = match flush_index_parts(&store, keys, &mut self.index) {
+        let previous = setting.previous_copies();
+        let sealed = match flush_index_parts(&store, keys, &mut self.index, previous) {
             Ok((_, sealed)) => sealed,
             Err(error) => {
                 self.index.unlist_released(&listed);
@@ -91,21 +94,20 @@ impl ClosedStore {
         };
         if sealed == Sealed::Flushed {
             self.index.clear_unsealed_holes();
-            self.take_out(Some(keys));
+            self.take_out(Some(keys), setting);
         }
         self.record(CommitRecord::Hash);
         Ok(sealed)
     }
 
     /// After a seal that flushed, under `keys` or the store's own: take out
-    /// what the released list holds, once the store is settled
+    /// what the released list holds by `setting`, once the store is settled
     /// ([`take_out_released`]). It runs to its end: the job takes a stop
     /// between its own steps.
-    fn take_out(&mut self, keys: Option<&Keyring>) {
+    fn take_out(&mut self, keys: Option<&Keyring>, setting: ReleaseSetting) {
         if !self.settled || !self.index.has_released_to_take_out() {
             return;
         }
-        let setting = release_setting(&self.vault_dir);
         take_out_released(
             &self.store_dir(),
             &mut self.index,
@@ -120,6 +122,7 @@ impl ClosedStore {
     /// `record` says. The index is sealed with `key_copies_due` on. The
     /// store then holds `keys` and `kek`.
     pub(crate) fn commit(&mut self, keys: Keyring, kek: Kek, record: CommitRecord) -> Result<()> {
+        let setting = release_setting(&self.vault_dir);
         let (header, sealed) = commit_header(
             &self.vault_dir,
             &self.vault_id,
@@ -127,12 +130,13 @@ impl ClosedStore {
             &keys,
             &mut self.index,
             record,
+            setting.previous_copies(),
         )?;
         self.header = header;
         self.keys = keys;
         self.kek = kek;
         if sealed == Sealed::Flushed {
-            self.take_out(None);
+            self.take_out(None, setting);
         }
         Ok(())
     }
@@ -146,8 +150,9 @@ impl ClosedStore {
 /// Unlock the closed vault at `vault_dir` with `password` ([`unlock`]) and let
 /// `decide` turn what it opened, or why it opened nothing, into the caller's
 /// answer, under the unlock limit: an answer [`counts_as_failed_unlock`]
-/// counts once, and any other clears the count. The caller holds the process
-/// unlock gate.
+/// counts once, and any other clears the count. A twin file the unlock writes
+/// again replaces the old one by the vault's setting. The caller holds the
+/// process unlock gate.
 pub(crate) fn unlock_counted<T>(
     vault_dir: &Path,
     password: &[u8],
@@ -158,7 +163,8 @@ pub(crate) fn unlock_counted<T>(
     }
     check_unlock_allowed(vault_dir)?;
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
-    let answer = decide(unlock(&store, password));
+    let previous = release_setting(vault_dir).previous_copies();
+    let answer = decide(unlock(&store, password, previous));
     match &answer {
         Ok(_) => record_unlock_success(vault_dir),
         Err(error) if counts_as_failed_unlock(error) => {

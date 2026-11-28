@@ -196,7 +196,7 @@ mod tests {
         }
         let mut opened = open_store(&store, PW).unwrap();
         opened.index.key_copies_due = true;
-        crate::store::flush_index_parts(&store, &opened.keys, &mut opened.index).unwrap();
+        crate::store::flush_index(&store, &mut opened).unwrap();
         let header = opened.header;
         for blob in blobs(&root) {
             let copy = read_key_copy(&blob).unwrap();

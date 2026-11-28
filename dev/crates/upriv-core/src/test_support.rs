@@ -107,6 +107,42 @@ pub fn test_job_id() -> String {
     format!("test-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// The open vault `notes`, with no close backup, password `pass-word-ok`,
+/// whose Overwriting mode is `mode` and whose overwrites write zeros, so a
+/// test can tell what an overwrite reached.
+pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, VaultRoot) {
+    let (tmp, root) = vault_root_with(&[]);
+    let mut config = quiet_config("notes", "Notes");
+    config.security.overwrite = mode;
+    config.security.wipe_pattern = crate::config::vault_config::VaultWipePattern::Zeros;
+    crate::vault::create_vault(
+        &root,
+        config,
+        b"pass-word-ok",
+        crate::store::KdfUnlockPreset::M32,
+    )
+    .unwrap();
+    crate::vault::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+    (tmp, root)
+}
+
+/// A second name for `file` in `dir`, so a test reads what an overwrite left
+/// in its bytes once its name is gone.
+#[cfg(unix)]
+pub fn hard_link(file: &Path, dir: &Path) -> PathBuf {
+    crate::host_fs::create_dir_all(dir).unwrap();
+    let link = dir.join(file.file_name().unwrap());
+    std::fs::hard_link(file, &link).unwrap();
+    link
+}
+
+/// `len` bytes that differ for each `seed`, so no two files share a piece.
+pub fn patterned(len: u64, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|at| (at % 251) as u8 ^ seed.wrapping_mul(31))
+        .collect()
+}
+
 /// Copy the folder `src` into `dst`, files and folders alike.
 pub fn copy_dir(src: &Path, dst: &Path) {
     crate::host_fs::create_dir_all(dst).unwrap();

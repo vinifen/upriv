@@ -13,6 +13,7 @@
 //! failed export removes the file it was writing, overwriting a plain-text one
 //! first, and returns the error ([`UprivError::JobCancelled`] for a stop).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::load_vault_config;
@@ -173,6 +174,7 @@ pub fn export_store_zip(
                         &settings,
                         &utc_filename_stamp(),
                         partial,
+                        &HashSet::new(),
                         job,
                     )
                 })

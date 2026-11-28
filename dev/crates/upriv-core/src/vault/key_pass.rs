@@ -323,7 +323,7 @@ mod tests {
         }
         let mut opened = open_store(store(root), password).unwrap();
         opened.index.key_copies_due = true;
-        crate::store::flush_index_parts(store(root), &opened.keys, &mut opened.index).unwrap();
+        crate::store::flush_index(store(root), &mut opened).unwrap();
     }
 
     fn key_copies(root: &VaultRoot) -> Vec<(PathBuf, Vec<u8>)> {

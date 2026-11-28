@@ -9,7 +9,9 @@
 //! reads a key, and never reads plain text: it overwrites by position and by
 //! folder, so a missing or damaged piece never stops it. The take-out of an
 //! open vault's released blobs hands it the ranges to overwrite in each
-//! (`vault::release`).
+//! (`vault::release`), and a close hands it the waiting folder
+//! ([`erase_waiting`]) and the dead spans of live blobs
+//! ([`erase_dead_spans`]), with no key in RAM.
 //!
 //! An overwritten file joins a batch of files on one device. One flush makes
 //! the batch durable ([`make_durable`]), then the names go and their folders
@@ -31,7 +33,7 @@ use crate::host_fs as fs;
 use crate::host_fs::HostFsQuery;
 use crate::paths::{nofollow_reject, open_nofollow, NofollowMode};
 use crate::session::{Job, JobStep};
-use crate::store::KEY_COPY_LEN;
+use crate::store::{erasing_items, BlobSpans, KEY_COPY_LEN};
 
 use super::backup::sync_dir;
 use super::wipe::{
@@ -102,9 +104,12 @@ pub(crate) enum Then {
     /// It goes.
     Remove,
     /// It stays, for the caller to take ([`Eraser::take_kept`]): a released
-    /// blob that moves into the waiting folder once its strip is durable.
-    /// After Delete now it goes.
+    /// blob that moves into the waiting folder once its strip is durable, or
+    /// an item whose second pass is still to come. After Delete now it goes.
     Keep,
+    /// It stays whatever happens: a live blob whose dead spans are
+    /// overwritten. Delete now leaves it as it is.
+    Stay,
 }
 
 /// Removes files with a mode, for the job `job`, by the rules of the module
@@ -221,8 +226,9 @@ impl<'a> Eraser<'a> {
     /// Overwrite the `(offset, len)` ranges `ranges_of` gives the file at
     /// `path` from its length, as `keys` mode overwrites, then once its batch
     /// is durable do with its name what `then` says. Delete now removes the
-    /// name at once with no overwrite, whatever `then` says. A link or a
-    /// special file loses only its name; a file already gone is done.
+    /// name at once with no overwrite, unless `then` is [`Then::Stay`], whose
+    /// file it leaves as it is. A link or a special file loses only its name,
+    /// or keeps it with [`Then::Stay`]; a file already gone is done.
     pub(crate) fn ranges(
         &mut self,
         path: &Path,
@@ -231,13 +237,21 @@ impl<'a> Eraser<'a> {
     ) -> Result<()> {
         self.job.ensure_running()?;
         if self.job.hurried() {
+            if then == Then::Stay {
+                return Ok(());
+            }
             self.job.set_step(JobStep::Removing);
             return self.remove(path);
         }
         let file = match open_nofollow(path, NofollowMode::ReadWrite) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) if nofollow_reject(&error).is_some() => return self.remove(path),
+            Err(error) if nofollow_reject(&error).is_some() => {
+                return match then {
+                    Then::Stay => Ok(()),
+                    Then::Remove | Then::Keep => self.remove(path),
+                };
+            }
             Err(error) => return Err(error.into()),
         };
         let len = file.metadata()?.len();
@@ -440,14 +454,17 @@ impl<'a> Eraser<'a> {
         Ok(())
     }
 
-    /// The overwrite of the file at `path` is on the disk: its name goes, or
-    /// is kept for the caller ([`Then`]).
+    /// The overwrite of the file at `path` is on the disk: its name goes, is
+    /// kept for the caller, or stays ([`Then`]).
     fn after_durable(&mut self, path: PathBuf, then: Then) -> Result<()> {
-        if then == Then::Keep && !self.job.hurried() {
-            self.kept.push(path);
-            return Ok(());
+        match then {
+            Then::Stay => Ok(()),
+            Then::Keep if !self.job.hurried() => {
+                self.kept.push(path);
+                Ok(())
+            }
+            Then::Keep | Then::Remove => self.remove(&path),
         }
-        self.remove(&path)
     }
 
     fn tree_in(
@@ -494,6 +511,73 @@ impl<'a> Eraser<'a> {
         }
         Ok(())
     }
+}
+
+/// What an erase of the waiting folder did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct WaitingErased {
+    /// Items that were there when it began.
+    pub items: usize,
+    /// Items still there: an overwrite or a flush that failed keeps one, so
+    /// it is never lost before its overwrite is on the disk.
+    pub left: usize,
+}
+
+/// Overwrite `items`, the items of the waiting folder beside `store_dir`
+/// ([`erasing_items`]), in full with `opts`, as the job `job`, in two passes:
+/// the key copy of every item first, made durable, then every other byte,
+/// durable before its name goes. A cut after the first pass leaves no key
+/// copy. A hurry (Close now) removes what is not overwritten yet, with no
+/// overwrite. Anything else in the folder is left alone.
+pub(crate) fn erase_waiting(
+    store_dir: &Path,
+    items: Vec<PathBuf>,
+    opts: WipeOptions,
+    job: &Job,
+) -> WaitingErased {
+    if items.is_empty() {
+        return WaitingErased::default();
+    }
+    let mut eraser = Eraser::new(opts, job);
+    for item in &items {
+        // A failure keeps the item for the next erase.
+        let _ = eraser.ranges(item, |len| vec![(0, KEY_COPY_LEN.min(len))], Then::Keep);
+    }
+    let _ = eraser.settle();
+    #[cfg(test)]
+    if CUT_AFTER_FIRST_PASS.with(Cell::get) {
+        return WaitingErased {
+            items: items.len(),
+            left: items.len(),
+        };
+    }
+    for item in eraser.take_kept() {
+        let _ = eraser.ranges(
+            &item,
+            |len| vec![(KEY_COPY_LEN, len.saturating_sub(KEY_COPY_LEN))],
+            Then::Remove,
+        );
+    }
+    let _ = eraser.settle();
+    let left = erasing_items(store_dir).map_or(items.len(), |left| left.len());
+    WaitingErased {
+        items: items.len(),
+        left,
+    }
+}
+
+/// Overwrite the dead spans of each live blob of `spans` with `opts`, as the
+/// job `job`, and make them durable. Every blob keeps its name and its live
+/// bytes. A hurry stops the spans where they are. True when every span is
+/// overwritten and on the disk.
+pub(crate) fn erase_dead_spans(spans: &[BlobSpans], opts: WipeOptions, job: &Job) -> bool {
+    let mut eraser = Eraser::new(opts, job);
+    let mut done = true;
+    for (blob, ranges) in spans {
+        done &= eraser.ranges(blob, |_| ranges.clone(), Then::Stay).is_ok();
+    }
+    done &= eraser.settle().is_ok();
+    done && !job.hurried()
 }
 
 /// The `ranges` that start inside a file of `len` bytes, each cut at its end,
@@ -577,6 +661,16 @@ impl OverwriteWatch for Progress<'_> {
 thread_local! {
     /// Batch flushes still to fail on this thread.
     static FAILED_BATCH_FLUSHES: Cell<u32> = const { Cell::new(0) };
+    /// An erase of the waiting folder on this thread ends after its first
+    /// pass, as a power cut there would end it.
+    static CUT_AFTER_FIRST_PASS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Make every erase of the waiting folder on this thread end after its first
+/// pass, or not.
+#[cfg(all(test, unix))]
+pub(crate) fn cut_waiting_after_first_pass(on: bool) {
+    CUT_AFTER_FIRST_PASS.with(|cut| cut.set(on));
 }
 
 /// Make the next `count` batch flushes on this thread fail.
@@ -919,6 +1013,101 @@ mod tests {
             Err(UprivError::JobCancelled)
         ));
         assert!(path.host_exists());
+    }
+
+    /// The waiting folder beside a store in `tmp`, with two items and a file
+    /// of another name, each with a second name in `links`.
+    #[cfg(unix)]
+    fn waiting(tmp: &Path) -> (PathBuf, Vec<PathBuf>, PathBuf) {
+        let store = tmp.join("vault").join(crate::paths::STORE_DIR_NAME);
+        let dir = tmp.join("vault").join(crate::paths::ERASING_DIR_NAME);
+        let first = dir.join(format!("{}.blob", uuid::Uuid::new_v4()));
+        let second = dir.join(format!("{}.2.blob", uuid::Uuid::new_v4()));
+        write(&first, &[1; 9000]);
+        write(&second, &[2; 100]);
+        let stray = dir.join("stray.txt");
+        write(&stray, b"keep");
+        let seen = links(&[&first, &second], &tmp.join("links"));
+        (store, seen, stray)
+    }
+
+    /// Each item loses its key copy in a first pass made durable before any
+    /// other byte is written, so a cut there leaves no key copy and every
+    /// body; the next erase finishes it.
+    #[cfg(unix)]
+    #[test]
+    fn the_waiting_folder_loses_every_key_copy_first_then_every_byte() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (store, seen, stray) = waiting(tmp.path());
+        let (_id, job) = job();
+        cut_waiting_after_first_pass(true);
+        let cut = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        cut_waiting_after_first_pass(false);
+        assert_eq!(cut, WaitingErased { items: 2, left: 2 });
+        let mut first = vec![0u8; KEY_COPY_LEN as usize];
+        first.resize(9000, 1);
+        assert_eq!(std::fs::read(&seen[0]).unwrap(), first);
+        assert_eq!(std::fs::read(&seen[1]).unwrap(), [0; 100]);
+
+        let done = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        assert_eq!(done, WaitingErased { items: 2, left: 0 });
+        assert_eq!(std::fs::read(&seen[0]).unwrap(), [0; 9000]);
+        assert!(stray.host_exists(), "a file of another name is no item");
+    }
+
+    /// Close now removes what waits with no overwrite.
+    #[cfg(unix)]
+    #[test]
+    fn a_hurried_erase_removes_what_waits_with_no_overwrite() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (store, seen, _) = waiting(tmp.path());
+        let (id, job) = job();
+        assert!(hurry_job(&id).unwrap());
+        let done = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        assert_eq!(done, WaitingErased { items: 2, left: 0 });
+        assert_eq!(std::fs::read(&seen[0]).unwrap(), [1; 9000]);
+        assert_eq!(std::fs::read(&seen[1]).unwrap(), [2; 100]);
+    }
+
+    /// A batch whose flush fails keeps every item it held, for the next erase.
+    #[test]
+    fn an_item_whose_overwrite_is_not_on_the_disk_keeps_its_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+        let item = tmp
+            .path()
+            .join("vault")
+            .join(crate::paths::ERASING_DIR_NAME)
+            .join(format!("{}.blob", uuid::Uuid::new_v4()));
+        write(&item, &[3; 5000]);
+        let (_id, job) = job();
+        fail_batch_flushes(1);
+        let failed = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        assert_eq!(failed, WaitingErased { items: 1, left: 1 });
+        assert!(item.host_exists());
+    }
+
+    /// Dead spans are overwritten in place, cut to the file, and the blob
+    /// keeps its name and every other byte. A hurry stops them.
+    #[cfg(unix)]
+    #[test]
+    fn dead_spans_are_overwritten_in_place_and_a_hurry_stops_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blob = tmp.path().join("live.blob");
+        write(&blob, &[7; 10_000]);
+        let spans = vec![(blob.clone(), vec![(100, 50), (9000, 2000)])];
+        let (_id, running) = job();
+        assert!(erase_dead_spans(&spans, zeros(1), &running));
+        let mut expected = vec![7u8; 10_000];
+        expected[100..150].fill(0);
+        expected[9000..].fill(0);
+        assert_eq!(std::fs::read(&blob).unwrap(), expected);
+
+        write(&blob, &[7; 10_000]);
+        let (id, hurried) = job();
+        assert!(hurry_job(&id).unwrap());
+        assert!(!erase_dead_spans(&spans, zeros(1), &hurried));
+        assert_eq!(std::fs::read(&blob).unwrap(), [7; 10_000]);
     }
 
     #[test]

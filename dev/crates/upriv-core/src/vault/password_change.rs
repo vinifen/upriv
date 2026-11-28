@@ -1364,7 +1364,9 @@ mod tests {
         let file_name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
         // The seed's blob holds a file of the app, which goes when it is set
         // aside; every other blob of the vault stays.
-        let Ok(crate::store::Unlock::Pending(pending)) = crate::store::unlock(&store, NEW) else {
+        let Ok(crate::store::Unlock::Pending(pending)) =
+            crate::store::unlock(&store, NEW, crate::vault::wipe::PreviousCopies::Keep)
+        else {
             panic!("the copy is pending");
         };
         let seed = pending

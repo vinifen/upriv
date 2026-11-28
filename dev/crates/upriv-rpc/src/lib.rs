@@ -1345,10 +1345,10 @@ struct VaultIdParams {
 }
 
 /// Where a vault's close stands: `state` is `open`, `closing`, or `closed`,
-/// and `phase` (`flush` or `backup`) is the step of a running close, `null`
-/// otherwise. In `backup`, `progress` is how far its zip got, as `job_status`
-/// answers it; `null` otherwise. Light: it answers while the close, or the
-/// quit, holds its lane.
+/// and `phase` (`flush`, `erase`, or `backup`) is the step of a running
+/// close, `null` otherwise. In `backup`, `progress` is how far its zip got,
+/// as `job_status` answers it; `null` otherwise. Light: it answers while the
+/// close, or the quit, holds its lane.
 fn vault_close_phase(params: Value) -> RpcResponse {
     let parsed: VaultIdParams = match serde_json::from_value(params) {
         Ok(value) => value,

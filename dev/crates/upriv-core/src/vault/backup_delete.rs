@@ -307,7 +307,7 @@ mod tests {
     use crate::store::KdfUnlockPreset;
     use crate::test_support::{backup_rows, quiet_config, test_job_id, vault_root_with};
     use crate::vault::backup::{
-        backup_listing, backup_on_close, entry_key, list_backups, BackupDeletingEntry,
+        backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
         WrittenBackup,
     };
     #[cfg(unix)]
@@ -334,7 +334,7 @@ mod tests {
 
     /// A backup of `notes` where its backups go now.
     fn backup(root: &VaultRoot) -> WrittenBackup {
-        backup_on_close(root, "notes", &Job::untracked()).unwrap()
+        close_backup_zip(root, "notes", &Job::untracked()).unwrap()
     }
 
     fn file_name(written: &WrittenBackup) -> String {

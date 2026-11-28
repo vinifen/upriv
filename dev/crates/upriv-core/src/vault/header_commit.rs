@@ -25,8 +25,10 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::store::{
     header_bytes, read_header_files, sealed_index_bytes, Keyring, Sealed, VaultHeader, VaultIndex,
-    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
+    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, INDEX_FILE_PART,
 };
+
+use super::wipe::{CopyPart, PreviousCopies};
 
 /// How far [`commit_files`] publishes the new header and index, in the order
 /// of the writes.
@@ -94,37 +96,52 @@ pub(crate) fn seal_commit(
 /// new header's password picks it and repairs the other files from it. A
 /// step before it that fails returns the error, and the old header still
 /// opens the vault. A step after it that fails is logged and the commit
-/// stands. A file in place whose folder did not flush counts as written.
+/// stands. A file in place whose folder did not flush counts as written. The
+/// files the writes replaced go as `previous` says
+/// ([`PreviousCopies::settle`]), also when a step fails: an old header file
+/// holds the keys under the password it had.
 pub(crate) fn commit_files(
     store: &Path,
     sealed: &SealedCommit,
     through: HeaderCommitStep,
+    previous: PreviousCopies,
 ) -> Result<Sealed> {
-    let mut flushed = Sealed::Flushed;
+    let mut replaced = Vec::new();
+    let mut unflushed = 0;
+    let mut tail_failed = false;
     for step in HeaderCommitStep::ALL {
-        let (path, bytes) = match step {
+        let (path, bytes, part) = match step {
             HeaderCommitStep::IndexCopy => (
                 store.join(INDEX_DIR_NAME).join(INDEX_COPY_FILE_NAME),
                 &sealed.index,
+                INDEX_FILE_PART,
             ),
-            HeaderCommitStep::HeaderPrimary => (VaultHeader::path(store), &sealed.header),
-            HeaderCommitStep::HeaderCopy => (VaultHeader::copy_path(store), &sealed.header),
+            HeaderCommitStep::HeaderPrimary => {
+                (VaultHeader::path(store), &sealed.header, CopyPart::Whole)
+            }
+            HeaderCommitStep::HeaderCopy => (
+                VaultHeader::copy_path(store),
+                &sealed.header,
+                CopyPart::Whole,
+            ),
             HeaderCommitStep::IndexPrimary => (
                 store.join(INDEX_DIR_NAME).join(INDEX_FILE_NAME),
                 &sealed.index,
+                INDEX_FILE_PART,
             ),
         };
-        match crate::paths::write_bytes_atomic_reporting(&path, bytes) {
-            Ok(()) => {}
+        match previous.write(&path, bytes) {
+            Ok(old) => replaced.extend(old.into_iter().map(|one| (one, part))),
             Err(crate::paths::AtomicWriteError::Unflushed(_)) => {
-                flushed = Sealed::Unflushed;
+                unflushed += 1;
                 log_step(store, "vault_header_commit_unflushed", step);
             }
             Err(crate::paths::AtomicWriteError::NotWritten(error)) => {
                 if step <= HeaderCommitStep::HeaderPrimary {
+                    previous.settle(store, replaced, unflushed);
                     return Err(error);
                 }
-                flushed = Sealed::Unflushed;
+                tail_failed = true;
                 log_step(store, "vault_header_commit_tail_failed", step);
             }
         }
@@ -132,7 +149,12 @@ pub(crate) fn commit_files(
             break;
         }
     }
-    Ok(flushed)
+    previous.settle(store, replaced, unflushed);
+    Ok(if unflushed == 0 && !tail_failed {
+        Sealed::Flushed
+    } else {
+        Sealed::Unflushed
+    })
 }
 
 /// The generation the next header write of the store at `store` takes: one
@@ -167,9 +189,10 @@ pub(crate) enum CommitRecord {
 }
 
 /// Seal and write the header of `keys` with `index`, all four files
-/// ([`commit_files`]), and record the store. Returns the header now on disk,
-/// and whether every write flushed. An error leaves the old header opening
-/// the vault. A record that cannot be written is logged.
+/// ([`commit_files`]), the files they replace going as `copies` says, and
+/// record the store. Returns the header now on disk, and whether every write
+/// flushed. An error leaves the old header opening the vault. A record that
+/// cannot be written is logged.
 pub(crate) fn commit_header(
     vault_dir: &Path,
     vault_id: &str,
@@ -177,10 +200,11 @@ pub(crate) fn commit_header(
     keys: &Keyring,
     index: &mut VaultIndex,
     record: CommitRecord,
+    copies: PreviousCopies,
 ) -> Result<(VaultHeader, Sealed)> {
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
     let (header, sealed) = seal_commit(previous, keys, index)?;
-    let flushed = commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary)?;
+    let flushed = commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, copies)?;
     record_commit(vault_dir, vault_id, record);
     Ok((header, flushed))
 }
@@ -250,12 +274,10 @@ mod tests {
         }
     }
 
-    /// At every step of the commit the store opens with the one password the
-    /// header of that moment wants, and reads its files.
-    #[test]
-    fn every_step_of_the_commit_opens_and_reads() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = tmp.path().join("store");
+    /// A seeded store in `tmp` under `OLD` at 32 MiB, and the commit that
+    /// moves its header to 64 MiB.
+    fn store_and_commit(tmp: &Path) -> (std::path::PathBuf, SealedCommit) {
+        let store = tmp.join("store");
         create_seeded_store(
             &store,
             OLD,
@@ -273,10 +295,27 @@ mod tests {
             .seal(opened.header.newest_generation() + 1, kdf, &kek)
             .unwrap();
         let (_, sealed) = seal_commit(&opened.header, &next, &mut opened.index).unwrap();
+        (store, sealed)
+    }
+
+    #[cfg(unix)]
+    fn erase() -> PreviousCopies {
+        PreviousCopies::Erase(crate::vault::wipe::WipeOptions {
+            passes: 1,
+            pattern: crate::config::vault_config::VaultWipePattern::Zeros,
+        })
+    }
+
+    /// At every step of the commit the store opens with the one password the
+    /// header of that moment wants, and reads its files.
+    #[test]
+    fn every_step_of_the_commit_opens_and_reads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (store, sealed) = store_and_commit(tmp.path());
         for through in HeaderCommitStep::ALL {
             let copy = tmp.path().join(through.as_str());
             copy_tree(&store, &copy);
-            commit_files(&copy, &sealed, through).unwrap();
+            commit_files(&copy, &sealed, through, PreviousCopies::Keep).unwrap();
             let reopened = open_store(&copy, OLD).unwrap();
             let expected = if through == HeaderCommitStep::IndexCopy {
                 KdfUnlockPreset::M32
@@ -292,5 +331,53 @@ mod tests {
             );
             read_logical_file(&copy, &reopened.keys, &reopened.index, SEED_LOGICAL_PATH).unwrap();
         }
+    }
+
+    /// In a mode that overwrites, a commit overwrites each header file it
+    /// replaced whole once every write is on the disk: the old header no
+    /// longer holds the keys under the password it had.
+    #[cfg(unix)]
+    #[test]
+    fn a_commit_that_erases_overwrites_the_old_header_files_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (store, sealed) = store_and_commit(tmp.path());
+        let into = tmp.path().join("links");
+        let links = [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
+            .map(|file| crate::test_support::hard_link(&file, &into));
+        let flushed =
+            commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, erase()).unwrap();
+        assert_eq!(flushed, Sealed::Flushed);
+        for link in &links {
+            let old = crate::host_fs::read(link).unwrap();
+            assert!(!old.is_empty() && old.iter().all(|byte| *byte == 0));
+        }
+        let reopened = open_store(&store, OLD).unwrap();
+        assert_eq!(reopened.header.unlock_preset(), Some(KdfUnlockPreset::M64));
+    }
+
+    /// A step after the commit that fails leaves the commit standing, and
+    /// what the other writes replaced is erased all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_step_after_the_commit_still_erases_what_the_others_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (store, sealed) = store_and_commit(tmp.path());
+        let header =
+            crate::test_support::hard_link(&VaultHeader::path(&store), &tmp.path().join("links"));
+        let copy = VaultHeader::copy_path(&store);
+        let copy_before = crate::host_fs::read(&copy).unwrap();
+        // The index copy and the header primary go in; the header copy does
+        // not, and the index primary still does.
+        crate::paths::write_aside(true);
+        crate::paths::fail_aside_place_after(2);
+        let flushed =
+            commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, erase()).unwrap();
+        crate::paths::write_aside(false);
+        assert_eq!(flushed, Sealed::Unflushed);
+        let old = crate::host_fs::read(&header).unwrap();
+        assert!(!old.is_empty() && old.iter().all(|byte| *byte == 0));
+        assert_eq!(crate::host_fs::read(&copy).unwrap(), copy_before);
+        let reopened = open_store(&store, OLD).unwrap();
+        assert_eq!(reopened.header.unlock_preset(), Some(KdfUnlockPreset::M64));
     }
 }

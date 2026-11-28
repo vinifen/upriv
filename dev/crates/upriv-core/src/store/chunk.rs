@@ -515,6 +515,92 @@ pub(crate) fn recorded_ranges(record: Option<&BlobLayout>, blob_len: u64) -> Vec
     merge_ranges(ranges, blob_len)
 }
 
+/// A live blob, and the `(offset, len)` ranges of it no live piece or newest
+/// record covers.
+pub(crate) type BlobSpans = (PathBuf, Vec<(u64, u64)>);
+
+/// What a normal close overwrites inside the blobs of the rewritten list
+/// ([`VaultIndex::rewritten`]), from the index it just sealed: in each, every
+/// byte between the key copy and the newest record that no live piece covers.
+#[derive(Debug, Default)]
+pub(crate) struct DeadSpans {
+    /// Each blob with dead bytes.
+    pub blobs: Vec<BlobSpans>,
+    /// Every listed blob was measured. One that does not end with a record,
+    /// or does not read, keeps its spans for a later close.
+    pub complete: bool,
+}
+
+/// The dead spans of every blob `index` lists as rewritten ([`DeadSpans`]).
+/// Each blob ends with its newest record, which the seal of a close writes
+/// ([`StagedBlobs::stage_unrecorded`]). A blob that is gone has none.
+pub(crate) fn dead_spans(store_dir: &Path, index: &VaultIndex) -> DeadSpans {
+    let mut spans = DeadSpans {
+        blobs: Vec::new(),
+        complete: true,
+    };
+    for node in index.nodes() {
+        let Some((file_id, size, _)) = node.as_file() else {
+            continue;
+        };
+        if size == 0 || !index.rewritten.contains(file_id) {
+            continue;
+        }
+        match blob_dead_spans(store_dir, node, file_id) {
+            Ok(Some((blob, ranges))) if !ranges.is_empty() => spans.blobs.push((blob, ranges)),
+            Ok(_) => {}
+            Err(_) => spans.complete = false,
+        }
+    }
+    spans
+}
+
+/// The dead spans of the blob of the file `node`: `None` when it is gone. An
+/// error when it does not read, does not end with a record, or holds pieces
+/// that overlap, start inside the key copy, or reach past that record.
+fn blob_dead_spans(store_dir: &Path, node: &VaultNode, file_id: &str) -> Result<Option<BlobSpans>> {
+    let blob = blob_path(store_dir, file_id)?;
+    let mut file = match crate::paths::open_nofollow(&blob, crate::paths::NofollowMode::Read) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let len = file.metadata()?.len();
+    let invalid = |detail: &str| UprivError::VaultStoreInvalid {
+        path: PathBuf::from(&node.path),
+        detail: detail.into(),
+    };
+    let (record_start, _) = super::record::newest_record_span(&mut file, len)
+        .ok_or_else(|| invalid("a rewritten blob does not end with a record"))?;
+    let layout = chunk_layout(node).ok_or_else(|| invalid("a folder has no blob"))?;
+    let offsets = layout_offsets(&layout).ok_or_else(|| invalid("bad chunk list"))?;
+    let mut pieces: Vec<(u64, u64)> = offsets
+        .iter()
+        .enumerate()
+        .map(|(at, &offset)| {
+            let plain = chunk_plain_len(layout.size, at as u32, CHUNK_SIZE);
+            (offset, cipher_len(plain) as u64)
+        })
+        .collect();
+    pieces.sort_unstable();
+    let mut ranges = Vec::new();
+    let mut cursor = KEY_COPY_LEN;
+    for (offset, piece) in pieces {
+        let end = offset
+            .checked_add(piece)
+            .filter(|end| offset >= cursor && *end <= record_start)
+            .ok_or_else(|| invalid("a live piece lies over another or past the record"))?;
+        if offset > cursor {
+            ranges.push((cursor, offset - cursor));
+        }
+        cursor = end;
+    }
+    if record_start > cursor {
+        ranges.push((cursor, record_start - cursor));
+    }
+    Ok(Some((blob, ranges)))
+}
+
 /// The 4096-byte blocks that hold the nonce of a piece at `offset`, as
 /// `(start, len)`: one block, or two when the nonce crosses a block's end.
 fn nonce_blocks(offset: u64) -> Option<(u64, u64)> {
@@ -771,6 +857,38 @@ impl StagedBlobs {
         for path in &mutation.trimmed {
             if !self.failed.contains(path) {
                 self.note_behind(path);
+            }
+        }
+    }
+
+    /// Stage behind its record every blob `index` lists as rewritten whose
+    /// last bytes are not a record, so the seal of a close ends each with one
+    /// ([`RecordsDue::All`]): its dead spans end where its newest record
+    /// starts ([`dead_spans`]). A blob this session staged already is not
+    /// read again, and one that does not read is left to that close's spans.
+    pub(crate) fn stage_unrecorded(&mut self, store_dir: &Path, index: &VaultIndex) {
+        for node in index.nodes() {
+            let Some((file_id, size, _)) = node.as_file() else {
+                continue;
+            };
+            if size == 0 || !index.rewritten.contains(file_id) {
+                continue;
+            }
+            let Ok(path) = blob_path(store_dir, file_id) else {
+                continue;
+            };
+            if self.behind.contains(&path) || self.made.contains(&path) {
+                continue;
+            }
+            let ends_with_record =
+                crate::paths::open_nofollow(&path, crate::paths::NofollowMode::Read).and_then(
+                    |mut file| {
+                        let len = file.metadata()?.len();
+                        Ok(super::record::newest_record_span(&mut file, len).is_some())
+                    },
+                );
+            if matches!(ends_with_record, Ok(false)) {
+                self.behind.insert(path);
             }
         }
     }

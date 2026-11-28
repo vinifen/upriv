@@ -5,6 +5,7 @@
 use crate::host_fs::File;
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
+use std::collections::HashSet;
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -578,8 +579,10 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
 }
 
 /// Zip of `store/` plus `README.md` and `config.toml` in `envelope`, written
-/// to `dest`. Each write fails once `job` is asked to stop. Its progress
-/// counts the bytes of `store/` copied.
+/// to `dest`, with no file of `leave_out` (paths below `store/`): a close
+/// leaves out the blobs the vault let go of that are still in `data/`. Each
+/// write fails once `job` is asked to stop. Its progress counts the bytes of
+/// `store/` copied.
 ///
 /// `created_stamp` is UTC `YYYYMMDDHHmmss` and is written into `README.md`.
 pub(super) fn zip_store_with_config_to_path(
@@ -588,11 +591,12 @@ pub(super) fn zip_store_with_config_to_path(
     config_toml: &[u8],
     created_stamp: &str,
     dest: &Path,
+    leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Result<u64> {
     // One listing gives both the size `README.md` records and what to copy.
     let prefix = PathBuf::from(envelope.member(STORE_DIR_NAME));
-    let tree = ZipTree::list(store, &prefix)?;
+    let tree = ZipTree::list(store, &prefix, leave_out)?;
     job.set_total(tree.bytes);
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
     let file = job_zip_file(job, PacedFile::new(File::create(dest)?));
@@ -616,7 +620,7 @@ pub(super) fn zip_entry_overhead(name: &str) -> u64 {
 /// At most how many bytes [`zip_store_with_config_to_path`] writes for a
 /// backup of `store`: its files, what each entry adds, and [`ZIP_SLACK`].
 pub(super) fn store_zip_bytes(store: &Path) -> Result<u64> {
-    let tree = ZipTree::list(store, Path::new(STORE_DIR_NAME))?;
+    let tree = ZipTree::list(store, Path::new(STORE_DIR_NAME), &HashSet::new())?;
     let overhead: u64 = tree
         .entries
         .iter()
@@ -719,20 +723,21 @@ struct ZipTree<'a> {
 }
 
 impl<'a> ZipTree<'a> {
-    /// Everything under `root`, named under `prefix` in the zip. A symlink or
-    /// a special file refuses the copy.
-    fn list(root: &'a Path, prefix: &'a Path) -> Result<Self> {
+    /// Everything under `root` but the files `leave_out` names (paths below
+    /// `root`), named under `prefix` in the zip. A symlink or a special file
+    /// refuses the copy.
+    fn list(root: &'a Path, prefix: &'a Path, leave_out: &HashSet<PathBuf>) -> Result<Self> {
         let mut tree = Self {
             root,
             prefix,
             entries: Vec::new(),
             bytes: 0,
         };
-        tree.add_dir(Path::new(""))?;
+        tree.add_dir(Path::new(""), leave_out)?;
         Ok(tree)
     }
 
-    fn add_dir(&mut self, rel: &Path) -> Result<()> {
+    fn add_dir(&mut self, rel: &Path, leave_out: &HashSet<PathBuf>) -> Result<()> {
         // `join("")` would add a trailing separator to a storage-access path.
         let dir = if rel.as_os_str().is_empty() {
             self.root.to_path_buf()
@@ -754,7 +759,9 @@ impl<'a> ZipTree<'a> {
             }
             if ft.host_is_dir() {
                 self.entries.push(TreeEntry::Dir(child.clone()));
-                self.add_dir(&child)?;
+                self.add_dir(&child, leave_out)?;
+            } else if leave_out.contains(&child) {
+                continue;
             } else if ft.host_is_file() {
                 // A storage-access listing carries the length; a local entry
                 // reads it without following a link.
@@ -1106,7 +1113,7 @@ mod tests {
     fn zip_dir(src: &Path) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        ZipTree::list(src, Path::new(""))
+        ZipTree::list(src, Path::new(""), &HashSet::new())
             .unwrap()
             .write(&mut zip, options, &Job::untracked())
             .unwrap();
@@ -1327,6 +1334,7 @@ mod tests {
             b"[vault]\n",
             "20260529120000",
             &out,
+            &HashSet::new(),
             &job,
         )
         .unwrap();
@@ -1357,6 +1365,7 @@ mod tests {
             b"[vault]\n",
             "20260529120000",
             &out,
+            &HashSet::new(),
             &Job::untracked(),
         )
         .unwrap();
@@ -1396,6 +1405,7 @@ mod tests {
             b"[vault]\n",
             "20260529120000",
             &out,
+            &HashSet::new(),
             &job,
         )
         .unwrap();
@@ -1422,8 +1432,16 @@ mod tests {
         ] {
             let out = tmp.path().join("store.zip");
             let job = Job::untracked();
-            zip_store_with_config_to_path(&src, &envelope, config, "20260529120000", &out, &job)
-                .unwrap();
+            zip_store_with_config_to_path(
+                &src,
+                &envelope,
+                config,
+                "20260529120000",
+                &out,
+                &HashSet::new(),
+                &job,
+            )
+            .unwrap();
             let zipped = crate::host_fs::read(&out).unwrap();
             let archive = ZipArchive::new(Cursor::new(zipped.as_slice())).unwrap();
             let found = StoreEnvelope::find(&archive).unwrap();
@@ -1469,7 +1487,7 @@ mod tests {
             crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
         config.backup.enabled = true;
         crate::config::save_vault_config(root.vault_dir("notes").unwrap(), &config).unwrap();
-        let zip = super::super::backup::backup_on_close(&root, "notes", &Job::untracked())
+        let zip = super::super::backup::close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .path;
 
@@ -1541,6 +1559,7 @@ mod tests {
             config,
             "20260529120000",
             &out,
+            &HashSet::new(),
             &Job::untracked(),
         )
         .unwrap();

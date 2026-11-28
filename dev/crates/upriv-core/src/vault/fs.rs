@@ -34,7 +34,7 @@ use crate::store::{
     INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
 
-use super::release::{release_setting, take_out_released};
+use super::release::{release_setting, take_out_released, ReleaseSetting};
 
 fn store_dir(session: &OpenSession) -> std::path::PathBuf {
     session.vault_dir.join(crate::paths::STORE_DIR_NAME)
@@ -76,7 +76,15 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
         dropped.extend(layout.dropped());
     }
     let listed = session.index.list_released(dropped);
-    let sealed = match flush_index_parts(store_dir(session), &session.keys, &mut session.index) {
+    // The vault's setting as `config.toml` says now: what the seal does with
+    // the index files it replaces, and how its take-out lets blobs go.
+    let setting = release_setting(&session.vault_dir);
+    let sealed = match flush_index_parts(
+        store_dir(session),
+        &session.keys,
+        &mut session.index,
+        setting.previous_copies(),
+    ) {
         Ok((_, sealed)) => sealed,
         Err(error) => {
             session.index.unlist_released(&listed);
@@ -95,7 +103,7 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
     if sealed == Sealed::Flushed {
         // No index on disk names the spans a rewrite left behind any more.
         session.index.clear_unsealed_holes();
-        take_out(session);
+        take_out(session, setting);
     }
     Ok(sealed)
 }
@@ -154,16 +162,14 @@ pub(crate) fn undo_copy(session: &mut OpenSession, copied: Option<ChunkBlobMutat
 }
 
 /// After a seal that flushed: take out the blobs the index lists as released,
-/// by this session or by one that ended before a seal flushed, by the
-/// vault's setting as `config.toml` says now ([`take_out_released`]). Nobody
-/// stops it; a close of the vault told to hurry does. A seal that does not
-/// flush keeps them listed, so a session that ends first hands them to the
-/// next one.
-pub(crate) fn take_out(session: &mut OpenSession) {
+/// by this session or by one that ended before a seal flushed, by `setting`
+/// ([`take_out_released`]). Nobody stops it; a close of the vault told to
+/// hurry does. A seal that does not flush keeps them listed, so a session
+/// that ends first hands them to the next one.
+pub(crate) fn take_out(session: &mut OpenSession, setting: ReleaseSetting) {
     if !session.index.has_released_to_take_out() {
         return;
     }
-    let setting = release_setting(&session.vault_dir);
     let store = store_dir(session);
     take_out_released(
         &store,

@@ -24,8 +24,10 @@
 //!   without it, and the result says why.
 //! - The tree: each blob is named by the newer of its own record and the
 //!   newest backup that names it, and the tree is sealed. No blob is moved,
-//!   rewritten, or deleted. A blob nothing names, or whose path a newer file
-//!   took, stays in `data/`, and the next open sets it aside in `held/`.
+//!   rewritten, or deleted, and no header or index file the rebuild replaces
+//!   is overwritten: they are what failed. A blob nothing names, or whose
+//!   path a newer file took, stays in `data/`, and the next open sets it
+//!   aside in `held/`.
 //!
 //! A rebuilt file holds the data its record or backup names: the file as the
 //! close of the last session that wrote it left it, or as the seal that made
@@ -53,6 +55,7 @@ use super::closed_store::{lock_closed_vault, unlock_counted, ClosedStore};
 use super::header_commit::{commit_header, next_generation, record_commit, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::record_store_rewritten;
+use super::wipe::PreviousCopies;
 
 /// What a rebuild put back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -230,6 +233,7 @@ fn finish_header_only(mut store: ClosedStore) -> Result<VaultRebuild> {
         &store.keys,
         &mut store.index,
         CommitRecord::Rewritten,
+        PreviousCopies::Keep,
     )?;
     log_event(
         LogLevel::Warn,
@@ -301,9 +305,15 @@ fn tree_step(
             &tree.keys,
             &mut rebuilt.index,
             CommitRecord::Hash,
+            PreviousCopies::Keep,
         )?;
     } else {
-        flush_index_parts(&store_dir, &tree.keys, &mut rebuilt.index)?;
+        flush_index_parts(
+            &store_dir,
+            &tree.keys,
+            &mut rebuilt.index,
+            PreviousCopies::Keep,
+        )?;
     }
     record_rebuild(vault_dir, vault_id, super::files_bytes(&rebuilt.index));
     let storage_reset = reset_storage_copy(vault_dir, vault_id);
@@ -641,8 +651,10 @@ mode = "encrypted_dir"
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"newer").unwrap();
         close_vault(&root, "notes").unwrap();
-        // The older version's blob, as a seal that never flushed would leave it.
+        // The older version's blob, as a seal that never flushed would leave
+        // it; the close removed the folder it emptied.
         assert!(!older.host_exists());
+        crate::host_fs::create_dir_all(older.parent().unwrap()).unwrap();
         crate::host_fs::write(&older, &older_bytes).unwrap();
         lose_index(&root);
 
@@ -676,6 +688,7 @@ mode = "encrypted_dir"
         fs_delete(&root, "notes", "/x").unwrap();
         fs_write_file(&root, "notes", "/x", b"a file now").unwrap();
         close_vault(&root, "notes").unwrap();
+        crate::host_fs::create_dir_all(under.parent().unwrap()).unwrap();
         crate::host_fs::write(&under, &under_bytes).unwrap();
         lose_index(&root);
 

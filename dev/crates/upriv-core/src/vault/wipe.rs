@@ -7,7 +7,8 @@
 //!
 //! Work that overwrites many files makes them durable together
 //! ([`make_durable`], in batches of [`BATCH_FILES`] files or [`BATCH_BYTES`]):
-//! the plain-text sweep, and the delete engine (`vault::erase`).
+//! the plain-text sweep, the delete engine (`vault::erase`), and a save that
+//! replaced header or index files ([`PreviousCopies`]).
 
 use crate::host_fs as fs;
 #[allow(unused_imports)]
@@ -81,6 +82,177 @@ impl Default for WipeOptions {
     fn default() -> Self {
         Self::from_security(&Default::default())
     }
+}
+
+/// What a save does with the header or index file it puts new bytes in place
+/// of, by the vault's Overwriting mode: an old index file still names the
+/// files deleted since, and an old header still opens the keys with the
+/// password.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum PreviousCopies {
+    /// Its bytes stay where they were: Don't overwrite, or a write that
+    /// erases nothing (a rebuild, a store being made).
+    Keep,
+    /// The part of it that opens what it held is overwritten once the new
+    /// file is surely in place ([`erase_replaced`]).
+    Erase(WipeOptions),
+}
+
+impl PreviousCopies {
+    /// Write `bytes` to `path` atomically, as one write of a save. In
+    /// [`Self::Erase`] the file it replaces comes back for [`Self::settle`].
+    pub(crate) fn write(
+        self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> std::result::Result<Vec<crate::paths::Replaced>, crate::paths::AtomicWriteError> {
+        match self {
+            Self::Keep => {
+                crate::paths::write_bytes_atomic_reporting(path, bytes).map(|()| Vec::new())
+            }
+            Self::Erase(_) => crate::paths::write_bytes_atomic_keeping(path, bytes),
+        }
+    }
+
+    /// After the writes of one save of the store at `store_dir`, those that
+    /// failed too: erase what they replaced ([`erase_replaced`]), unless
+    /// `unflushed` of them put their file in place without the folder flush
+    /// that proves it, when a power cut could still bring an old name back.
+    /// Then nothing is erased, and the log says so. A write that put nothing
+    /// in place replaced nothing and does not count.
+    pub(crate) fn settle(
+        self,
+        store_dir: &Path,
+        replaced: Vec<(crate::paths::Replaced, CopyPart)>,
+        unflushed: usize,
+    ) {
+        let Self::Erase(opts) = self else {
+            return;
+        };
+        if unflushed == 0 {
+            erase_replaced(store_dir, replaced, &opts);
+        } else {
+            log_copy_kept(store_dir, replaced.len() + unflushed);
+        }
+    }
+
+    /// A write that is a save on its own, such as a twin written again at an
+    /// unlock: [`Self::write`], then [`Self::settle`] of `part` of the file it
+    /// replaced.
+    pub(crate) fn write_alone(
+        self,
+        store_dir: &Path,
+        path: &Path,
+        bytes: &[u8],
+        part: CopyPart,
+    ) -> Result<()> {
+        match self.write(path, bytes) {
+            Ok(replaced) => {
+                let replaced = replaced.into_iter().map(|one| (one, part)).collect();
+                self.settle(store_dir, replaced, 0);
+                Ok(())
+            }
+            Err(crate::paths::AtomicWriteError::Unflushed(error)) => {
+                self.settle(store_dir, Vec::new(), 1);
+                Err(error)
+            }
+            Err(crate::paths::AtomicWriteError::NotWritten(error)) => Err(error),
+        }
+    }
+}
+
+/// What of a replaced header or index file a save overwrites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyPart {
+    /// Its first bytes: an index file's nonce and synthetic IV lie in its
+    /// first 4096 bytes, and it does not decrypt without them.
+    Head(u64),
+    /// All of it: a header file is a few KB.
+    Whole,
+}
+
+/// Overwrite the part `part` of each file a save replaced with `opts`, make
+/// them durable together, then let them go: a handle closes, an aside file
+/// loses its name. Each new file is surely on the disk before this runs. A
+/// file that cannot be erased stays as it is, and the log says
+/// `vault_copy_kept`. An aside file that stays, erased or not, is erased by
+/// the next save of its file.
+fn erase_replaced(
+    store_dir: &Path,
+    replaced: Vec<(crate::paths::Replaced, CopyPart)>,
+    opts: &WipeOptions,
+) {
+    if replaced.is_empty() {
+        return;
+    }
+    let mut kept = 0usize;
+    let mut written: Vec<(fs::File, Option<std::path::PathBuf>)> = Vec::new();
+    for (one, part) in replaced {
+        let (mut file, aside) = match one {
+            crate::paths::Replaced::Handle(file) => (file, None),
+            crate::paths::Replaced::Aside(path) => {
+                match open_nofollow(&path, NofollowMode::ReadWrite) {
+                    Ok(file) => (file, Some(path)),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(_) => {
+                        kept += 1;
+                        continue;
+                    }
+                }
+            }
+        };
+        let erased = file.metadata().and_then(|meta| {
+            let end = match part {
+                CopyPart::Head(head) => head.min(meta.len()),
+                CopyPart::Whole => meta.len(),
+            };
+            overwrite_contents_unflushed(&mut file, &[(0, end)], opts, &AtomicBool::new(false))
+        });
+        match erased {
+            Ok(()) => written.push((file, aside)),
+            Err(_) => kept += 1,
+        }
+    }
+    let local: Vec<&std::fs::File> = written
+        .iter()
+        .filter_map(|(file, _)| file.as_local())
+        .collect();
+    let durable = make_durable(&local).is_ok()
+        && written
+            .iter()
+            .filter(|(file, _)| file.as_local().is_none())
+            .all(|(file, _)| file.sync_all().is_ok());
+    if durable {
+        for (file, aside) in written {
+            drop(file);
+            if let Some(aside) = aside {
+                let _ = fs::remove_file(&aside);
+            }
+        }
+    } else {
+        kept += written.len();
+    }
+    log_copy_kept(store_dir, kept);
+}
+
+/// `count` header or index files a save of the store at `store_dir`
+/// replaced keep their bytes: the folder of the new file did not flush, or
+/// the erase failed. Nothing is logged for none.
+fn log_copy_kept(store_dir: &Path, count: usize) {
+    if count == 0 {
+        return;
+    }
+    let id = store_dir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let count = count.to_string();
+    crate::logging::log_event(
+        crate::logging::LogLevel::Warn,
+        "vault_copy_kept",
+        &[("id", id), ("count", count.as_str())],
+    );
 }
 
 /// Depth-first overwrite of a file or directory. Refuses to follow symlinks.

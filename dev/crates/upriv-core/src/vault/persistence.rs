@@ -105,6 +105,11 @@ pub struct VaultPersistence {
     /// About what the vault's files hold, in bytes, as the index counts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_bytes: Option<u64>,
+    /// The save count of the tree a normal close sealed and then overwrote
+    /// every dead span of (`VaultIndex::saves`): the next unlock of that same
+    /// tree empties its rewritten list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spans_overwritten_save: Option<u64>,
     /// The vault id at its first backup outside the data folder, which names
     /// this vault's folder there. A rename keeps it, so the backups stay
     /// connected.
@@ -138,6 +143,7 @@ impl VaultPersistence {
             display_name,
             content_hash,
             files_bytes: None,
+            spans_overwritten_save: None,
             backup_folder_id: None,
             backup_folders: Vec::new(),
             backups_written: Vec::new(),

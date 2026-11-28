@@ -669,6 +669,9 @@ impl Drop for BackupReadGuard {
 pub enum ClosePhase {
     /// Packing, index flush, and state write.
     Flush,
+    /// Overwriting what the vault let go of, with no key in RAM: the waiting
+    /// folder, and the dead spans of the blobs edits left them in.
+    Erase,
     /// Writing the close backup zip.
     Backup,
 }
@@ -686,6 +689,7 @@ impl ClosePhase {
     pub fn as_str(self) -> &'static str {
         match self {
             ClosePhase::Flush => "flush",
+            ClosePhase::Erase => "erase",
             ClosePhase::Backup => "backup",
         }
     }
@@ -734,6 +738,15 @@ impl ClosingGuard {
     /// The job the close backup zip runs as.
     pub(crate) fn backup_job(&self) -> &Job {
         &self.backup
+    }
+
+    /// The job the close's erase step runs as: it follows this close, so
+    /// Close now hurries it, and what it has not overwritten goes with no
+    /// overwrite.
+    pub(crate) fn erase_job(&self) -> Job {
+        let job = Job::untracked();
+        job.follow_close_of(&self.vault_dir);
+        job
     }
 
     pub(crate) fn set_phase(&self, phase: ClosePhase) {
@@ -983,7 +996,11 @@ mod tests {
             let guard = ClosingGuard::enter(&dir);
             let step = vault_close_step_at(&dir).unwrap();
             assert_eq!(step.phase, ClosePhase::Flush);
-            // The flush reports no backup progress.
+            // The flush reports no backup progress, nor does the erase.
+            assert_eq!(step.backup, None);
+            guard.set_phase(ClosePhase::Erase);
+            let step = vault_close_step_at(&dir).unwrap();
+            assert_eq!(step.phase, ClosePhase::Erase);
             assert_eq!(step.backup, None);
             guard.set_phase(ClosePhase::Backup);
             guard.backup_job().set_total(400);
@@ -1009,6 +1026,23 @@ mod tests {
         assert!(!guard.backup_job().is_stopped());
         guard.hurry().store(true, Ordering::Relaxed);
         assert!(guard.backup_job().is_stopped());
+    }
+
+    /// Close now hurries the close's erase step: what it has not
+    /// overwritten goes with no overwrite. Nothing stops it.
+    #[test]
+    fn close_now_hurries_the_close_erase() {
+        let dir = PathBuf::from(format!(
+            "/upriv-test-close-erase-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let guard = ClosingGuard::enter(&dir);
+        let erase = guard.erase_job();
+        assert!(!erase.hurried());
+        guard.hurry().store(true, Ordering::Relaxed);
+        assert!(erase.hurried());
+        assert!(!erase.is_stopped());
     }
 
     /// Work a close waits for, such as a delete's take-out, follows that

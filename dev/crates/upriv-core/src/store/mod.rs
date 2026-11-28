@@ -31,20 +31,22 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UprivError};
+use crate::vault::wipe::PreviousCopies;
 
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
     blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files, convert_held_blob,
-    flush_made_blob, layout_ranges, mutation_blob_ids, pack_blob_waste, read_file_chunks_keeping,
-    read_logical_range_keeping, record_imported_file, recorded_ranges, seal_import_chunk,
-    BlobPackMode, ChunkBlobMutation, ImportBlob, RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
+    dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids, pack_blob_waste,
+    read_file_chunks_keeping, read_logical_range_keeping, record_imported_file, recorded_ranges,
+    seal_import_chunk, BlobPackMode, BlobSpans, ChunkBlobMutation, DeadSpans, ImportBlob,
+    RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
 };
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
     write_logical_file, write_logical_range, RetiredFileChunks, SEED_LOGICAL_PATH,
     VAULT_FS_MAX_INLINE_BYTES,
 };
-pub(crate) use erasing::move_into_waiting;
+pub(crate) use erasing::{erasing_items, move_into_waiting, remove_empty_erasing, remove_vacated};
 pub(crate) use footprint::{largest_storable, stored_bytes};
 pub use header::{
     create_header, ensure_danger_notice, header_bytes, load_header, HeaderBlock, HeaderKdf,
@@ -58,12 +60,12 @@ pub(crate) use held::{
     backup_zip_header, held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held,
     restore_held, settle_held,
 };
-pub(crate) use index::sha256_hex;
 pub use index::{
     sealed_index_bytes, BlobLayout, ChunkList, ChunkVersion, ContentDigest, FileProblem, HeldBlob,
     ReleasedBlob, Sealed, VaultIndex, VaultNode, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
     INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
+pub(crate) use index::{sha256_hex, INDEX_FILE_PART};
 pub use kdf::{KdfUnlockPreset, Kek};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
@@ -183,12 +185,13 @@ pub fn create_seeded_store(
 /// of [`unlock`]. A pending password change is refused with
 /// [`UprivError::PasswordChangeInterrupted`]: only an open and a rebuild settle
 /// one. `data/` stays as it is: the unlocks that go on to change the store
-/// match its blobs with the index ([`settle_held`]).
+/// match its blobs with the index ([`settle_held`]). A twin file it writes
+/// again replaces the old one with its bytes left as they are.
 ///
 /// Bypasses the in-app unlock throttle on purpose (library API). `open_vault` is
 /// the throttled surface.
 pub fn open_store(store_dir: impl AsRef<Path>, password: &[u8]) -> Result<OpenedStore> {
-    match unlock(store_dir.as_ref(), password)? {
+    match unlock(store_dir.as_ref(), password, PreviousCopies::Keep)? {
         Unlock::Steady(unlocked) => Ok(OpenedStore {
             header: unlocked.header,
             keys: unlocked.keys,
@@ -259,7 +262,12 @@ pub fn probe_header(store_dir: impl AsRef<Path>) -> Option<HeaderProbe> {
 
 #[cfg(test)]
 pub fn flush_index(store_dir: impl AsRef<Path>, store: &mut OpenedStore) -> Result<()> {
-    let (_, sealed) = flush_index_parts(store_dir, &store.keys, &mut store.index)?;
+    let (_, sealed) = flush_index_parts(
+        store_dir,
+        &store.keys,
+        &mut store.index,
+        PreviousCopies::Keep,
+    )?;
     if sealed == Sealed::Flushed {
         store.index.clear_unsealed_holes();
     }
@@ -278,14 +286,16 @@ pub fn sealed_index_contains(store_dir: &Path, keys: &Keyring, logical_path: &st
 /// sealed bytes, which are now the primary index file, and whether that file
 /// is flushed. The seal counts one more save in `index`
 /// ([`VaultIndex::saves`]). An error leaves the previous primary in place. A
-/// seal that does not flush is logged (`vault_index_unflushed`).
-pub fn flush_index_parts(
+/// seal that does not flush is logged (`vault_index_unflushed`). The index
+/// files it replaces go as `previous` says.
+pub(crate) fn flush_index_parts(
     store_dir: impl AsRef<Path>,
     keys: &Keyring,
     index: &mut Index,
+    previous: PreviousCopies,
 ) -> Result<(Vec<u8>, Sealed)> {
     let store_dir = store_dir.as_ref();
-    let (bytes, sealed) = save_sealed_index(store_dir, keys, index)?;
+    let (bytes, sealed) = save_sealed_index(store_dir, keys, index, previous)?;
     if sealed == Sealed::Unflushed {
         index::log_index_unflushed(store_dir);
     }
@@ -407,7 +417,8 @@ mod tests {
         create_empty_store(&dir, b"correct-horse", KdfUnlockPreset::M32).expect("create");
         let mut opened = open_store(&dir, b"correct-horse").expect("open");
         opened.index.push(VaultNode::dir("docs"));
-        let (sealed, flushed) = flush_index_parts(&dir, &opened.keys, &mut opened.index).unwrap();
+        let (sealed, flushed) =
+            flush_index_parts(&dir, &opened.keys, &mut opened.index, PreviousCopies::Keep).unwrap();
         assert_eq!(flushed, Sealed::Flushed);
         assert_eq!(
             content_hash_with_index(&dir, &sealed).unwrap(),
