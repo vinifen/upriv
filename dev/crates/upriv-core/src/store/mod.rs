@@ -47,7 +47,9 @@ pub use chunk::{
     write_logical_file, write_logical_range, RetiredFileChunks, SEED_LOGICAL_PATH,
     VAULT_FS_MAX_INLINE_BYTES,
 };
-pub(crate) use erasing::{erasing_items, move_into_waiting, remove_empty_erasing, remove_vacated};
+pub(crate) use erasing::{
+    erasing_items, erasing_usage, move_into_waiting, remove_empty_erasing, remove_vacated,
+};
 pub(crate) use footprint::{largest_storable, stored_bytes};
 pub use header::{
     create_header, ensure_danger_notice, header_bytes, load_header, HeaderBlock, HeaderKdf,
@@ -424,6 +426,59 @@ pub fn index_logical_hash(index: &VaultIndex) -> String {
         hasher.update([0]);
     }
     format!("sha256:{:x}", hasher.finalize())
+}
+
+/// The chunks of `node` that `blob`, the bytes of a blob, holds in a form
+/// `keys` opens: each read at the offset the node names and opened under the
+/// AAD of its index, length, and version, as a read of the file opens it. A
+/// test reads with it what an overwrite left of a blob let go of.
+#[cfg(all(test, unix))]
+pub(crate) fn chunks_that_open(blob: &[u8], keys: &Keyring, node: &VaultNode) -> Vec<u32> {
+    let Some((file_id, size, versions)) = node.as_file() else {
+        return Vec::new();
+    };
+    let (Some(offsets), Some(key_ids)) = (node.chunk_offsets(), node.chunk_keys()) else {
+        return Vec::new();
+    };
+    (0..versions.len())
+        .filter(|&at| {
+            let index = at as u32;
+            let plain_len = chunk::chunk_plain_len(size, index, CHUNK_SIZE);
+            let start = offsets[at] as usize;
+            let Some(sealed) = blob.get(start..start + chunk::cipher_len(plain_len)) else {
+                return false;
+            };
+            let Some(key) = keys.content(key_ids[at]) else {
+                return false;
+            };
+            header::chunk_aad(keys.identity(), file_id, index, plain_len, versions[at])
+                .is_ok_and(|aad| aead::decrypt_xchacha(key, sealed, &aad).is_ok())
+        })
+        .map(|at| at as u32)
+        .collect()
+}
+
+/// The sealed index file `bytes` opens under the pair of `keys`' block.
+#[cfg(all(test, unix))]
+pub(crate) fn index_opens(bytes: &[u8], keys: &Keyring) -> bool {
+    index::IndexPair::of(keys).is_ok_and(|pair| index::open_sealed_index(&pair, bytes).is_ok())
+}
+
+/// The header file `bytes` opens with `password`: it reads as a header, and
+/// the keyring of a block it holds opens under the key the password derives.
+#[cfg(all(test, unix))]
+pub(crate) fn header_opens(bytes: &[u8], password: &[u8]) -> bool {
+    let Ok(header) = header::parse_header_bytes(bytes) else {
+        return false;
+    };
+    std::iter::once(&header.top)
+        .chain(header.change.as_ref())
+        .any(|block| {
+            block
+                .kdf
+                .derive_kek(password)
+                .is_ok_and(|kek| Keyring::open(header.content_identity, block, &kek).is_ok())
+        })
 }
 
 #[cfg(test)]

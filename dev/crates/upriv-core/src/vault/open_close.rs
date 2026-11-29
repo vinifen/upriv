@@ -29,9 +29,9 @@ use crate::session::{
 };
 use crate::store::{
     blob_path, content_hash_hex, content_hash_with_index, dead_spans, erasing_items,
-    flush_index_parts, index_logical_hash, pack_blob_waste, remove_empty_erasing, remove_vacated,
-    BlobPackMode, ChunkBlobMutation, DeadSpans, OpenedStore, RecordsDue, Sealed, Unlock,
-    VaultIndex, VaultStorage,
+    flush_index_parts, index_file_hash, index_logical_hash, pack_blob_waste, remove_empty_erasing,
+    remove_vacated, BlobPackMode, ChunkBlobMutation, DeadSpans, OpenedStore, RecordsDue, Sealed,
+    Unlock, VaultIndex, VaultStorage,
 };
 
 use super::backup::{
@@ -68,28 +68,17 @@ fn discard_mount(mount: Option<crate::mount::MountedVault>) -> Option<PathBuf> {
 }
 
 /// What the password opened at an open, as a closed store the session takes
-/// over, with the hash of the index file it opened: a steady header and its
-/// index, or a pending password change settled first ([`settle_pending`]),
-/// whose index the settle sealed and has no hash here. A lost index is its
-/// error.
-fn opened_store(
-    vault_dir: &Path,
-    vault_id: &str,
-    unlocked: Result<Unlock>,
-) -> Result<(ClosedStore, Option<String>)> {
+/// over: a steady header and its index, or a pending password change settled
+/// first ([`settle_pending`]). A lost index is its error.
+fn opened_store(vault_dir: &Path, vault_id: &str, unlocked: Result<Unlock>) -> Result<ClosedStore> {
     match unlocked? {
         Unlock::Pending(pending) => match settle_pending(vault_dir, vault_id, pending)? {
-            SettledPending::Settled(store) => Ok((*store, None)),
+            SettledPending::Settled(store) => Ok(*store),
             SettledPending::IndexLost(_) => Err(UprivError::VaultIndexUnreadable {
                 detail: "the index does not open under the settled header".into(),
             }),
         },
-        Unlock::Steady(unlocked) => {
-            let index_hash = unlocked.index_hash.clone();
-            let store = steady(vault_dir, vault_id, Ok(Unlock::Steady(unlocked)))?;
-            Ok((store, Some(index_hash)))
-        }
-        lost => steady(vault_dir, vault_id, Ok(lost)).map(|store| (store, None)),
+        steady_or_lost => steady(vault_dir, vault_id, Ok(steady_or_lost)),
     }
 }
 
@@ -336,7 +325,7 @@ fn open_unlocked_session(
             // and a backup zip still marked unfinished will never finish.
             release_recorded_mount(root, vault_id);
             discard_unfinished_backups(&vault_dir);
-            let (mut store, index_hash) = unlock_counted(&vault_dir, password, |unlocked| {
+            let mut store = unlock_counted(&vault_dir, password, |unlocked| {
                 opened_store(&vault_dir, vault_id, unlocked)
             })?;
             // The sealed value decides. Plain text goes to disk only when its
@@ -351,21 +340,11 @@ fn open_unlocked_session(
             } else {
                 job.final_step()?;
             }
-            // The last close overwrote every dead span of this very tree, so
-            // its rewritten list goes before the walk; the session's next
-            // seal carries it.
-            if spans_overwritten(&vault_dir, &store.index) {
-                store.index.clear_rewritten();
-            }
-            // The positions list goes before anything is written, so it never
-            // describes a session. In a mode that overwrites, a tree with no
-            // list of its own follows a session that ended in a crash, or a
-            // list that could not be written: any blob may hold pieces no
-            // sealed index names, so every file joins the rewritten list.
-            let listed = super::positions::take(&store.store_dir(), index_hash.as_deref());
-            if !listed && config.security.overwrite.overwrites() {
-                store.index.note_all_rewritten();
-            }
+            // Before the walk, so the session's next seal carries what they
+            // change; then the positions list goes before anything is
+            // written, so it never describes a session.
+            store.check_rewritten(config.security.overwrite.overwrites());
+            super::positions::remove(&store.store_dir());
             // Reading needs no seal: a vault on a disk that refuses writes
             // still opens, and the session's next seal carries the records.
             if store.settle().is_err() {
@@ -524,6 +503,11 @@ pub struct CloseVaultOutcome {
     pub backup_folder: Option<String>,
     /// What happened to a plaintext vault's folder.
     pub plain: Option<super::plain::PlainCloseSummary>,
+    /// Zips of this vault are recorded in folders outside the data folder,
+    /// as the vault list reads it ([`VaultPersistence::has_outside_backups`]):
+    /// once the close's zip and its rotation are recorded, or as the close
+    /// left `persistence.json` when it wrote no zip.
+    pub outside_backups: bool,
 }
 
 /// Why a close wrote a zip of files that did not change since this device's
@@ -583,6 +567,9 @@ struct CloseBackupReport {
     reason: Option<CloseBackupReason>,
     /// The folder the zip went to.
     folder: Option<String>,
+    /// Whether zips are recorded outside the data folder once the zip and
+    /// its rotation are recorded; `None` when no zip was.
+    outside_backups: Option<bool>,
 }
 
 /// What a close does about its zip.
@@ -642,6 +629,7 @@ fn write_close_backup(
     closing.set_phase(ClosePhase::Backup);
     match backup_on_close(root, vault_id, config, leave_out, closing.backup_job()) {
         Ok(written) => {
+            let mut outside_backups = None;
             let recorded = update_vault_persistence(vault_dir, vault_id, |persistence| {
                 if let Some(record) = persistence.this_device_record_mut() {
                     *record = BackupDeviceRecord {
@@ -651,6 +639,7 @@ fn write_close_backup(
                         rewritten: false,
                     };
                 }
+                outside_backups = Some(persistence.has_outside_backups());
             });
             if recorded.is_err() {
                 log_event(
@@ -667,6 +656,7 @@ fn write_close_backup(
                     .map(|folder| folder.to_string_lossy().into_owned()),
                 switches: written.switches,
                 reason,
+                outside_backups,
             }
         }
         // Close now ended it; the next normal close writes it.
@@ -685,6 +675,9 @@ struct Flushed {
     /// The positions list of the tree the close sealed, written once its
     /// erase step is done.
     positions: ClosePositions,
+    /// Zips are recorded outside the data folder, as the close saved
+    /// `persistence.json`: the answer when it writes no zip.
+    outside_backups: bool,
 }
 
 /// The positions list a close writes, built while the keys were in RAM,
@@ -793,17 +786,6 @@ fn erase_at_close(
     remove_empty_erasing(store);
     remove_vacated(vacated);
     spans_done
-}
-
-/// The last normal close overwrote every dead span of the very tree `index`
-/// holds ([`VaultPersistence::spans_overwritten_save`]): its rewritten list
-/// has nothing left to overwrite.
-fn spans_overwritten(vault_dir: &Path, index: &VaultIndex) -> bool {
-    load_vault_persistence(vault_dir)
-        .ok()
-        .flatten()
-        .and_then(|persistence| persistence.spans_overwritten_save)
-        == Some(index.saves)
 }
 
 /// The close backup failed with `error`: logged, and the report says why.
@@ -1025,7 +1007,7 @@ fn close_vault_inner(
         let mut spans = None;
         let hash = if sealed == Sealed::Flushed {
             session.index.clear_unsealed_holes();
-            super::fs::take_out(&mut session, setting);
+            super::fs::take_out(&mut session, setting, &Job::untracked());
             if setting.mode.overwrites() && !hurried() && !session.index.rewritten.is_empty() {
                 spans = Some(dead_spans(&store, &session.index));
             }
@@ -1045,7 +1027,7 @@ fn close_vault_inner(
             (Vec::new(), Vec::new())
         };
         let positions = ClosePositions {
-            list: PositionsList::build(&session.index, &sealed_index),
+            list: PositionsList::build(&session.index, index_file_hash(&sealed_index)),
             rewritten,
             unrecorded,
         };
@@ -1105,6 +1087,7 @@ fn close_vault_inner(
             backup_due: (!skip_backup && (forced || !backups_off)).then_some(due),
             spans,
             positions,
+            outside_backups: persistence.has_outside_backups(),
         })
     })();
     let flushed = match persist {
@@ -1207,6 +1190,7 @@ fn close_vault_inner(
         backup_reason: report.reason,
         backup_folder: report.folder,
         plain,
+        outside_backups: report.outside_backups.unwrap_or(flushed.outside_backups),
     })
 }
 
@@ -3028,7 +3012,7 @@ mod erase_tests {
             backups_on(&root);
             fs_write_file(&root, "notes", "/a.bin", &patterned(CHUNK + 300, 1)).unwrap();
             let node = node_of(&root, "a.bin");
-            fs_delete(&root, "notes", "/a.bin").unwrap();
+            fs_delete(&root, "notes", "/a.bin", None).unwrap();
             let stripped = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
             assert_eq!(stripped.host_exists(), mode == DeleteMode::All, "{mode:?}");
             let whole = erasing(&root).join(format!("{}.blob", uuid::Uuid::new_v4()));
@@ -3151,7 +3135,7 @@ mod erase_tests {
         backups_on(&root);
         fs_write_file(&root, "notes", "/a.bin", &patterned(5000, 5)).unwrap();
         let node = node_of(&root, "a.bin");
-        fs_delete(&root, "notes", "/a.bin").unwrap();
+        fs_delete(&root, "notes", "/a.bin", None).unwrap();
         let item = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
         assert!(item.host_exists());
 

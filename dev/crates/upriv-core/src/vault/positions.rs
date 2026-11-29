@@ -13,11 +13,14 @@
 //! overwrite.
 //!
 //! The create writes it, and so does every close once its erase step is
-//! done. Every open takes it out before it writes anything ([`take`]), so it
-//! never describes a session in progress: an open in a mode that overwrites
-//! whose tree has no list follows a crash, or a list that could not be
-//! written, and every file joins the rewritten list. Backups and store zips
-//! carry it with `store/`.
+//! done, and every job on the closed vault at its end. Every open, and every
+//! such job, takes it out before it writes anything ([`listed`], then
+//! [`remove`]), so it never describes a session or a job in progress: one in
+//! a mode that overwrites whose tree has no list follows a crash, or a list
+//! that could not be written, and every file joins the rewritten list. A job
+//! that wrote no index after an unlock that found no list writes none, since
+//! the tree on disk does not carry that note. Backups and store zips carry it
+//! with `store/`.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read};
@@ -29,8 +32,7 @@ use sha2::{Digest, Sha256};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{write_bytes_atomic, POSITIONS_FILE_NAME};
 use crate::store::{
-    index_file_hash, sha256_hex, slot_runs, VaultIndex, INDEX_DIR_NAME, INDEX_FILE_NAME,
-    KEY_COPY_LEN,
+    sha256_hex, slot_runs, VaultIndex, INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
 };
 
 /// The format of the list.
@@ -84,10 +86,10 @@ impl Place {
 }
 
 impl PositionsList {
-    /// The list of the tree `index`, sealed into the index file whose bytes
-    /// are `sealed`: the runs of each blob a file with data names. A blob
-    /// whose chunk list gives no run is `old`.
-    pub(crate) fn build(index: &VaultIndex, sealed: &[u8]) -> Self {
+    /// The list of the tree `index`, sealed into the index file whose hash is
+    /// `index_hash` (`store::index_file_hash`): the runs of each blob a file
+    /// with data names. A blob whose chunk list gives no run is `old`.
+    pub(crate) fn build(index: &VaultIndex, index_hash: String) -> Self {
         let blobs = index
             .nodes()
             .iter()
@@ -108,7 +110,7 @@ impl PositionsList {
             .collect();
         Self {
             format: FORMAT,
-            index: index_file_hash(sealed),
+            index: index_hash,
             blobs,
         }
     }
@@ -175,20 +177,53 @@ pub(crate) fn write(store_dir: &Path, vault_id: &str, list: &PositionsList) {
     }
 }
 
-/// Take the list out of the store at `store_dir`, as an open does before it
-/// writes anything, and tell whether it was the list of the tree the open
-/// unlocked, whose index file's hash is `index_hash` (`None`: a tree the
-/// open sealed itself before this). A list that cannot be removed stays.
-pub(crate) fn take(store_dir: &Path, index_hash: Option<&str>) -> bool {
-    let path = list_path(store_dir);
-    let read = crate::host_fs::read(&path);
-    if matches!(&read, Err(error) if error.kind() == io::ErrorKind::NotFound) {
+/// True when the store at `store_dir` holds the list of the tree an unlock
+/// opened, whose index file's hash is `index_hash` (`None`: no hash is
+/// known, and no list counts). Nothing is written.
+pub(crate) fn listed(store_dir: &Path, index_hash: Option<&str>) -> bool {
+    let Some(hash) = index_hash else {
         return false;
+    };
+    crate::host_fs::read(list_path(store_dir)).is_ok_and(|bytes| read_valid(&bytes, hash).is_some())
+}
+
+/// Take the list out of the store at `store_dir`, before an open or a job on
+/// the closed vault writes anything. A list that cannot be removed stays: it
+/// names the index file it was written beside, which the first seal replaces.
+pub(crate) fn remove(store_dir: &Path) {
+    let _ = crate::host_fs::remove_file(list_path(store_dir));
+}
+
+/// Write the list of the tree `index`, whose index file's hash is
+/// `index_hash`, into the store at `store_dir` of the vault `vault_id`, at the
+/// end of a job on the closed vault, which overwrites no dead span: in a mode
+/// that overwrites (`overwrites`), every blob of the rewritten list is `old`.
+pub(crate) fn write_after_job(
+    store_dir: &Path,
+    vault_id: &str,
+    index: &VaultIndex,
+    index_hash: String,
+    overwrites: bool,
+) {
+    let mut list = PositionsList::build(index, index_hash);
+    if overwrites {
+        list.mark_old(index.rewritten.iter().map(String::as_str));
     }
-    let listed =
-        read.is_ok_and(|bytes| index_hash.is_some_and(|hash| read_valid(&bytes, hash).is_some()));
-    let _ = crate::host_fs::remove_file(&path);
-    listed
+    write(store_dir, vault_id, &list);
+}
+
+/// The list of the store at `store_dir` counts for the index file beside it,
+/// and is the list of `index`, the tree that file holds: every blob a file
+/// with data names placed by its runs, and in a mode that overwrites
+/// (`overwrites`) each blob of its rewritten list `old`.
+#[cfg(all(test, unix))]
+pub(crate) fn assert_lists(store_dir: &Path, index: &VaultIndex, overwrites: bool) {
+    let list = read_in(store_dir).expect("a list that counts for the index beside it");
+    let mut expected = PositionsList::build(index, list.index.clone());
+    if overwrites {
+        expected.mark_old(index.rewritten.iter().map(String::as_str));
+    }
+    assert_eq!(list, expected);
 }
 
 /// The list of the store at `store_dir`, when it counts for the index file

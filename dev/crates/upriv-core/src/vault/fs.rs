@@ -49,14 +49,22 @@ fn store_dir(session: &OpenSession) -> std::path::PathBuf {
 /// through the released list ([`VaultIndex::list_released`]), listed before
 /// the seal and taken out once a seal flushes ([`take_out`]).
 pub(crate) fn commit(session: &mut OpenSession) -> Result<Sealed> {
-    let sealed = seal_index(session)?;
+    commit_as(session, &Job::untracked())
+}
+
+/// [`commit`], whose take-out runs as `job`: the file manager's delete, whose
+/// Stop ends the take-out's overwrite.
+fn commit_as(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
+    let sealed = seal_index(session, job)?;
     if session.plain.is_some() {
         super::plain::store_changed(&session.vault_dir);
     }
     Ok(sealed)
 }
 
-fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
+/// Seal the index; after a seal that flushed, take out what it released as
+/// `job` ([`take_out`]).
+fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
     let started = Instant::now();
     let layout = stage_pending_layout(session);
     let copied = match sync_staged(session, RecordsDue::Made) {
@@ -103,7 +111,7 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
     if sealed == Sealed::Flushed {
         // No index on disk names the spans a rewrite left behind any more.
         session.index.clear_unsealed_holes();
-        take_out(session, setting);
+        take_out(session, setting, job);
     }
     Ok(sealed)
 }
@@ -162,22 +170,17 @@ pub(crate) fn undo_copy(session: &mut OpenSession, copied: Option<ChunkBlobMutat
 }
 
 /// After a seal that flushed: take out the blobs the index lists as released,
-/// by this session or by one that ended before a seal flushed, by `setting`
-/// ([`take_out_released`]). Nobody stops it; a close of the vault told to
-/// hurry does. A seal that does not flush keeps them listed, so a session
-/// that ends first hands them to the next one.
-pub(crate) fn take_out(session: &mut OpenSession, setting: ReleaseSetting) {
+/// by this session or by one that ended before a seal flushed, by `setting`,
+/// as `job` ([`take_out_released`]). The file manager's delete is the one
+/// job whose stop ends it; a close of the vault told to hurry ends any. A
+/// seal that does not flush keeps them listed, so a session that ends first
+/// hands them to the next one.
+pub(crate) fn take_out(session: &mut OpenSession, setting: ReleaseSetting, job: &Job) {
     if !session.index.has_released_to_take_out() {
         return;
     }
     let store = store_dir(session);
-    take_out_released(
-        &store,
-        &mut session.index,
-        &session.keys,
-        setting,
-        &Job::untracked(),
-    );
+    take_out_released(&store, &mut session.index, &session.keys, setting, job);
 }
 
 /// The released entries of the blobs `retired` holds.
@@ -272,14 +275,15 @@ fn commit_or_restore(session: &mut OpenSession, before: VaultIndex) -> Result<()
 /// Seal `session.index` with the `retired` blobs listed as released. A failed
 /// seal restores the previous index, list included, and leaves blobs in
 /// place. After a seal the logical delete has landed and counts as done; the
-/// first seal that flushes takes the blobs out.
+/// first seal that flushes takes the blobs out, this one as `job`.
 fn commit_releasing(
     session: &mut OpenSession,
     before: VaultIndex,
     retired: Vec<RetiredFileChunks>,
+    job: &Job,
 ) -> Result<()> {
     session.index.list_released(released(retired));
-    match commit(session) {
+    match commit_as(session, job) {
         Ok(_) => Ok(()),
         Err(error) => {
             session.index = before;
@@ -1756,7 +1760,49 @@ pub fn fs_ensure_folder(
     })
 }
 
-pub fn fs_delete(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
+/// What a delete of an open vault's files did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FsDeleted {
+    /// The tree revision after it.
+    pub revision: u64,
+    /// The person's Stop ended its overwrite: what that had not reached waits
+    /// in the waiting folder for the next normal close.
+    pub stopped: bool,
+}
+
+/// Run `work`, a delete that answers the tree revision, as the file
+/// manager's delete `job_id` ([`JobKind::FileDelete`]), whose Stop ends the
+/// overwrite of what the delete let go of; with no id, as a mount's delete,
+/// which nobody stops. A close of the vault told to hurry ends the overwrite
+/// of either.
+fn as_file_delete(
+    job_id: Option<&str>,
+    vault_id: &str,
+    work: impl FnOnce(&Job) -> Result<u64>,
+) -> Result<FsDeleted> {
+    let delete = |job: &Job| -> Result<FsDeleted> {
+        let revision = work(job)?;
+        Ok(FsDeleted {
+            revision,
+            stopped: job.ends_as_stopped(),
+        })
+    };
+    match job_id {
+        Some(id) => Job::run(id, JobKind::FileDelete, Some(vault_id), delete),
+        None => delete(&Job::untracked()),
+    }
+}
+
+/// Delete the file or folder at `ui_path` of the open vault `vault_id`, as
+/// the job `job_id` when the file manager names one ([`as_file_delete`]). The
+/// delete is sealed first; then what it let go of leaves the disk by the
+/// vault's Overwriting setting.
+pub fn fs_delete(
+    root: &VaultRoot,
+    vault_id: &str,
+    ui_path: &str,
+    job_id: Option<&str>,
+) -> Result<FsDeleted> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     if path.is_empty() {
@@ -1766,12 +1812,14 @@ pub fn fs_delete(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64>
         });
     }
     require_user_visible_logical(&path)?;
-    with_open_session(&dir, |session| {
-        session.dirty = true;
-        let before = session.index.clone();
-        let retired = delete_logical_path(&mut session.index, &path)?;
-        commit_releasing(session, before, retired)?;
-        Ok(session.tree_revision)
+    as_file_delete(job_id, vault_id, |job| {
+        with_open_session(&dir, |session| {
+            session.dirty = true;
+            let before = session.index.clone();
+            let retired = delete_logical_path(&mut session.index, &path)?;
+            commit_releasing(session, before, retired, job)?;
+            Ok(session.tree_revision)
+        })
     })
 }
 
@@ -1863,7 +1911,7 @@ pub fn fs_relocate(
                 return Err(error);
             }
         };
-        commit_releasing(session, before, retired)?;
+        commit_releasing(session, before, retired, &Job::untracked())?;
         Ok((to_ui_path(&next), session.tree_revision))
     })
 }
@@ -1983,7 +2031,7 @@ pub(super) fn seal_staged_sync(
     let listed = session
         .index
         .list_released(released(retired.iter().cloned()));
-    if let Err(error) = seal_index(session) {
+    if let Err(error) = seal_index(session, &Job::untracked()) {
         session.index.unlist_released(&listed);
         return Err(error);
     }
@@ -2148,26 +2196,33 @@ pub fn fs_held_restore(
 }
 
 /// Delete the held blobs `names` for good, by the vault's setting as
-/// `config.toml` says now ([`super::release::delete_held`]). Returns the tree
-/// revision.
-pub fn fs_held_delete(root: &VaultRoot, vault_id: &str, names: &[String]) -> Result<u64> {
+/// `config.toml` says now ([`super::release::delete_held`]), as the job
+/// `job_id` when the file manager names one ([`as_file_delete`]).
+pub fn fs_held_delete(
+    root: &VaultRoot,
+    vault_id: &str,
+    names: &[String],
+    job_id: Option<&str>,
+) -> Result<FsDeleted> {
     let dir = require_open(root, vault_id)?;
-    with_open_session(&dir, |session| {
-        let held = session.index.held.len();
-        let setting = release_setting(&session.vault_dir);
-        let deleted = super::release::delete_held(
-            &store_dir(session),
-            &mut session.index,
-            &session.keys,
-            names,
-            setting,
-            &Job::untracked(),
-        );
-        if session.index.held.len() != held {
-            session.dirty = true;
-            session.tree_revision = session.tree_revision.saturating_add(1);
-        }
-        deleted.map(|()| session.tree_revision)
+    as_file_delete(job_id, vault_id, |job| {
+        with_open_session(&dir, |session| {
+            let held = session.index.held.len();
+            let setting = release_setting(&session.vault_dir);
+            let deleted = super::release::delete_held(
+                &store_dir(session),
+                &mut session.index,
+                &session.keys,
+                names,
+                setting,
+                job,
+            );
+            if session.index.held.len() != held {
+                session.dirty = true;
+                session.tree_revision = session.tree_revision.saturating_add(1);
+            }
+            deleted.map(|()| session.tree_revision)
+        })
     })
 }
 
@@ -3697,7 +3752,7 @@ mode = "encrypted_dir"
         let full = os_source(tmp.path(), "a.txt", b"orphan?");
         let empty = os_source(tmp.path(), "e.txt", b"");
         let (docs, _) = fs_ensure_folder(&root, "notes", "/", "docs").unwrap();
-        fs_delete(&root, "notes", &docs).unwrap();
+        fs_delete(&root, "notes", &docs, None).unwrap();
         let blobs = blob_count(&root);
         for src in [&full, &empty] {
             let err = fs_import_from_os_path(
@@ -4294,7 +4349,7 @@ mode = "encrypted_dir"
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
         damage(&blob_of(&root, "b.txt"));
         fs_read_file(&root, "notes", "/b.txt").unwrap_err();
-        fs_delete(&root, "notes", "/b.txt").unwrap();
+        fs_delete(&root, "notes", "/b.txt", None).unwrap();
         assert!(fs_list_tree(&root, "notes")
             .unwrap()
             .children
@@ -4451,7 +4506,9 @@ mode = "encrypted_dir"
         assert!(held.host_exists());
 
         let revision = fs_tree_revision(&root, "notes").unwrap();
-        assert!(fs_held_delete(&root, "notes", std::slice::from_ref(&name)).unwrap() > revision);
+        let deleted = fs_held_delete(&root, "notes", std::slice::from_ref(&name), None).unwrap();
+        assert!(deleted.revision > revision);
+        assert!(!deleted.stopped);
         assert!(!held.host_exists());
         assert!(
             !held.parent().unwrap().host_exists(),

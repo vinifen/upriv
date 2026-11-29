@@ -28,6 +28,10 @@
 //!   is overwritten: they are what failed. A blob nothing names, or whose
 //!   path a newer file took, stays in `data/`, and the next open sets it
 //!   aside in `held/`.
+//! - The rebuild takes out and erases nothing. In a mode that overwrites,
+//!   every file of the tree it seals joins the rewritten list, and the
+//!   positions list it writes after the seal marks each one `old`; in Don't
+//!   overwrite that list marks none.
 //!
 //! A rebuilt file holds the data its record or backup names: the file as the
 //! close of the last session that wrote it left it, or as the seal that made
@@ -46,15 +50,19 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{with_unlock_lock, Job, JobKind};
 use crate::store::{
-    flush_index_parts, key_copy_opens, newest_key_copy, open_index_under, restore_header,
-    save_header, Kek, Keyring, RebuildSources, Unlock, VaultHeader, VaultStorage,
+    flush_index_parts, index_file_hash, key_copy_opens, newest_key_copy, open_index_under,
+    restore_header, save_header, Kek, Keyring, RebuildSources, Unlock, VaultHeader, VaultIndex,
+    VaultStorage,
 };
 
 use super::backup::{copy_before_rebuild, BackupSkip, CopyBefore};
-use super::closed_store::{hide_sizes_setting, lock_closed_vault, unlock_counted, ClosedStore};
+use super::closed_store::{
+    hide_sizes_setting, lock_closed_vault, spans_overwritten_save, unlock_counted, ClosedStore,
+};
 use super::header_commit::{commit_header, next_generation, record_commit, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::record_store_rewritten;
+use super::release::release_setting;
 use super::wipe::PreviousCopies;
 
 /// What a rebuild put back.
@@ -212,6 +220,7 @@ fn from_key_copies(vault_dir: &Path, vault_id: &str, password: &[u8]) -> Result<
             restored.keys,
             restored.kek,
             index,
+            None,
         )))),
         Err(_) => Ok(Start::tree(
             restored.header,
@@ -223,9 +232,11 @@ fn from_key_copies(vault_dir: &Path, vault_id: &str, password: &[u8]) -> Result<
 }
 
 /// The header read back, with the index that opened under it: the four
-/// writes commit both, with the pass due.
+/// writes commit both, with the pass due, and the positions list follows
+/// ([`write_positions`]).
 fn finish_header_only(mut store: ClosedStore) -> Result<VaultRebuild> {
-    commit_header(
+    let overwrites = note_rewritten(&store.vault_dir, &mut store.index);
+    let committed = commit_header(
         &store.vault_dir,
         &store.vault_id,
         &store.header,
@@ -234,6 +245,13 @@ fn finish_header_only(mut store: ClosedStore) -> Result<VaultRebuild> {
         CommitRecord::Rewritten,
         PreviousCopies::Keep,
     )?;
+    write_positions(
+        &store.vault_dir,
+        &store.vault_id,
+        &store.index,
+        committed.index_hash,
+        overwrites,
+    );
     log_event(
         LogLevel::Warn,
         "vault_rebuilt",
@@ -296,8 +314,15 @@ fn tree_step(
     // such a chunk has none, and reads as damaged.
     rebuilt.index.drop_keys(|id| tree.keys.contains(id));
     rebuilt.index.hide_sizes = hide_sizes_setting(vault_dir);
+    // At least the save count whose dead spans the last close overwrote; the
+    // seal counts one more, so the next unlock never takes this tree for the
+    // one that close sealed.
+    if let Some(save) = spans_overwritten_save(vault_dir) {
+        rebuilt.index.saves = rebuilt.index.saves.max(save);
+    }
+    let overwrites = note_rewritten(vault_dir, &mut rebuilt.index);
     job.final_step()?;
-    if rewritten {
+    let index_hash = if rewritten {
         commit_header(
             vault_dir,
             vault_id,
@@ -306,15 +331,18 @@ fn tree_step(
             &mut rebuilt.index,
             CommitRecord::Hash,
             PreviousCopies::Keep,
-        )?;
+        )?
+        .index_hash
     } else {
-        flush_index_parts(
+        let (sealed, _) = flush_index_parts(
             &store_dir,
             &tree.keys,
             &mut rebuilt.index,
             PreviousCopies::Keep,
         )?;
-    }
+        index_file_hash(&sealed)
+    };
+    write_positions(vault_dir, vault_id, &rebuilt.index, index_hash, overwrites);
     record_rebuild(vault_dir, vault_id, super::files_bytes(&rebuilt.index));
     let storage_reset = reset_storage_copy(vault_dir, vault_id);
     let counts = [
@@ -339,6 +367,34 @@ fn tree_step(
         copy_skipped,
         storage_reset,
     })
+}
+
+/// In a mode that overwrites, every file of the tree `index` the rebuild
+/// seals joins the rewritten list: the session before the loss may have
+/// left pieces in its blobs that no record names, so the next normal close
+/// overwrites each one's dead spans. True in such a mode. The vault's setting
+/// is read now.
+fn note_rewritten(vault_dir: &Path, index: &mut VaultIndex) -> bool {
+    let overwrites = release_setting(vault_dir).mode.overwrites();
+    if overwrites {
+        index.note_all_rewritten();
+    }
+    overwrites
+}
+
+/// Write the positions list of the tree `index` the rebuild sealed, whose
+/// index file's hash is `index_hash`, beside it: in a mode that overwrites
+/// (`overwrites`), every file is `old`. The rebuild takes out and erases
+/// nothing, so this is all it writes outside the store's files.
+fn write_positions(
+    vault_dir: &Path,
+    vault_id: &str,
+    index: &VaultIndex,
+    index_hash: String,
+    overwrites: bool,
+) {
+    let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
+    super::positions::write_after_job(&store, vault_id, index, index_hash, overwrites);
 }
 
 /// A rebuilt tree holds the default storage value, so the copy in
@@ -712,7 +768,7 @@ mode = "encrypted_dir"
         let under = blob_of(&root, "x/y.txt");
         let under_bytes = crate::host_fs::read(&under).unwrap();
         open_vault(&root, "notes", PW).unwrap();
-        fs_delete(&root, "notes", "/x").unwrap();
+        fs_delete(&root, "notes", "/x", None).unwrap();
         fs_write_file(&root, "notes", "/x", b"a file now").unwrap();
         close_vault(&root, "notes").unwrap();
         crate::host_fs::create_dir_all(under.parent().unwrap()).unwrap();

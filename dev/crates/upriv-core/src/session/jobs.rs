@@ -1,7 +1,8 @@
 //! Long work a person can stop: opening, creating, importing, the password and
-//! unlock-RAM change, the pass that updates key copies, the rebuild, exports,
-//! backups, file imports, the copy of a data folder, the removal of a leftover
-//! folder, and the delete of a vault or of its backups.
+//! unlock-RAM change, the pass that brings every blob in line after an open,
+//! the rebuild, exports, backups, file imports, the file manager's deletes,
+//! the copy of a data folder, the removal of a leftover folder, and the
+//! delete of a vault or of its backups.
 //!
 //! The UI names each job with an id it sends with the request, then asks
 //! `job_status` and `job_cancel` by that id. A stop can arrive while the
@@ -41,6 +42,11 @@ pub(crate) enum JobKind {
     ImportProbe,
     /// One file streamed into an open vault.
     FileImport,
+    /// A delete from an open vault's file manager, of files and folders or
+    /// of Set-aside data for good. The delete itself is sealed first; a stop
+    /// ends its overwrite, and what that had not reached waits in the waiting
+    /// folder for the next normal close.
+    FileDelete,
     /// The password change of a closed vault: a new key, every file rewritten.
     PasswordChange,
     /// The files an unfinished password change left on earlier keys, rewritten.
@@ -57,8 +63,7 @@ pub(crate) enum JobKind {
     Rebuild,
     /// The delete of a vault, with the mode the person chose.
     VaultDelete,
-    /// The delete of a closed vault's backups, with the mode the person
-    /// chose.
+    /// The delete of a closed vault's backups, by its Overwriting setting.
     BackupDelete,
     VaultExport,
     BackupSave,
@@ -83,6 +88,7 @@ impl JobKind {
             Self::VaultImport => "vault_import",
             Self::ImportProbe => "import_probe",
             Self::FileImport => "file_import",
+            Self::FileDelete => "file_delete",
             Self::PasswordChange => "password_change",
             Self::PasswordChangeFinish => "password_change_finish",
             Self::UnlockRamChange => "unlock_ram_change",
@@ -471,7 +477,8 @@ impl Job {
         self.state.ends_as_stopped.store(true, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
+    /// The person's stop ended this job ([`Job::end_as_stopped`]), which
+    /// answers so.
     pub(crate) fn ends_as_stopped(&self) -> bool {
         self.state.ends_as_stopped.load(Ordering::Relaxed)
     }

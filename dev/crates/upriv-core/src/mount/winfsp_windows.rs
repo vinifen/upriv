@@ -789,7 +789,8 @@ impl EncryptedFs {
         if opened.is_dir {
             let _ = vfs::fs_rmdir(&self.root, &self.vault_id, &ui);
         } else {
-            let _ = vfs::fs_delete(&self.root, &self.vault_id, &ui);
+            // The system's own delete window is all that shows: no job to stop.
+            let _ = vfs::fs_delete(&self.root, &self.vault_id, &ui, None);
         }
     }
 

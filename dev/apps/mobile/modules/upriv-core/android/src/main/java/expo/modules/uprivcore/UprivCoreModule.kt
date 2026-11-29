@@ -339,7 +339,8 @@ private object CoreLanes {
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete" -> delete
     "vault_key_copies_update" -> keyCopies
-    "vault_fs_import_os_file", "vault_import_probe" -> importFiles
+    "vault_fs_import_os_file", "vault_import_probe",
+    "vault_fs_delete", "vault_fs_held_delete" -> importFiles
     "vault_import_zip",
     "vault_import_7z",
     "vault_import_files_zip",

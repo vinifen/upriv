@@ -4,9 +4,11 @@
 //! overwrite of every byte: in Overwrite everything, once its strip is on the
 //! disk; a Set-aside blob deleted for good; and a blob a Stop left before its
 //! strip. No index names an item, so nothing reads one as a file, the walk
-//! at the unlock never looks here, and backups and store zips copy `store/`
-//! only.
+//! at the unlock never looks here, backups and store zips copy `store/` only,
+//! and Export data folder leaves the folder out. Vault Info counts its items
+//! ([`erasing_usage`]).
 
+use crate::host_fs::DirEntry;
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::io;
@@ -58,10 +60,53 @@ pub(crate) fn is_item(name: &str) -> bool {
     id_ok && n_ok
 }
 
-/// Every item of the waiting folder beside `store_dir`: the regular files
-/// whose names [`is_item`] takes. A link, a folder, or a file of another name
-/// is no item of the vault's. Nothing when there is no waiting folder.
+/// Every item of the waiting folder beside `store_dir` ([`item_entries`]),
+/// in name order.
 pub(crate) fn erasing_items(store_dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut items: Vec<PathBuf> = item_entries(store_dir)?
+        .iter()
+        .map(DirEntry::path)
+        .collect();
+    items.sort();
+    Ok(items)
+}
+
+/// What waits in the waiting folder: its items, and their bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ErasingUsage {
+    pub items: u64,
+    pub bytes: u64,
+}
+
+/// How many items wait in the waiting folder beside `store_dir`
+/// ([`item_entries`]), and their bytes, for Vault Info. Lengths come from the
+/// listing where it carries them, as a phone's storage-access listing does,
+/// and from each item's own entry otherwise; no item is opened.
+pub(crate) fn erasing_usage(store_dir: &Path) -> io::Result<ErasingUsage> {
+    let mut usage = ErasingUsage::default();
+    for entry in item_entries(store_dir)? {
+        let len = match entry.known_len() {
+            Some(len) => len,
+            None => {
+                // A link swapped in after the listing is no item.
+                let meta = crate::host_fs::symlink_metadata(entry.path())?;
+                if meta.file_type().is_symlink() || !meta.host_is_file() {
+                    continue;
+                }
+                meta.len()
+            }
+        };
+        usage.items += 1;
+        usage.bytes = usage.bytes.saturating_add(len);
+    }
+    Ok(usage)
+}
+
+/// The entries of the waiting folder beside `store_dir` that are items: the
+/// regular files whose names [`is_item`] takes. A link, a folder, or a file
+/// of another name is no item of the vault's. Nothing when there is no
+/// waiting folder.
+fn item_entries(store_dir: &Path) -> io::Result<Vec<DirEntry>> {
     let entries = match crate::host_fs::read_dir(erasing_dir(store_dir)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -72,10 +117,9 @@ pub(crate) fn erasing_items(store_dir: &Path) -> io::Result<Vec<PathBuf>> {
         let entry = entry?;
         let named = entry.file_name().to_str().is_some_and(is_item);
         if named && entry.file_type()?.host_is_file() {
-            items.push(entry.path());
+            items.push(entry);
         }
     }
-    items.sort();
     Ok(items)
 }
 

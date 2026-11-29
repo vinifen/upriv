@@ -19,7 +19,7 @@ use upriv_core::{
     probe_logical_seven_zip, probe_logical_seven_zip_path, promote_backup_save,
     read_import_archive_bytes, read_import_zip_bytes_settings, read_import_zip_settings,
     save_backup_now, seven_zip_export_available, sweep_unfinished, vault_list_item, BlockedItems,
-    ChosenItem, DeleteMode, ExportInclude, ImportExtras, ImportZipProbe, ImportedVault,
+    ChosenItem, DeleteMode, ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault,
     KdfUnlockPreset, OsFolder, VaultConfig, VaultRoot, ZipImportClass,
 };
 
@@ -128,12 +128,36 @@ struct VaultFsMoveParams {
     to_folder_path: String,
 }
 
+/// A delete of files and folders. The file manager names it with `job`, so
+/// `job_cancel` stops its overwrite; a delete with none (a phone dropping a
+/// file its import could not finish) runs with no job.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaultFsDeleteParams {
+    id: String,
+    path: String,
+    #[serde(default)]
+    job: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultHeldParams {
     id: String,
     /// Held blob names, as `vault_fs_held` lists them.
     names: Vec<String>,
+}
+
+/// Set-aside data deleted for good, as the job `job` when the file manager
+/// names one ([`VaultFsDeleteParams`]).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaultHeldDeleteParams {
+    id: String,
+    /// Held blob names, as `vault_fs_held` lists them.
+    names: Vec<String>,
+    #[serde(default)]
+    job: Option<String>,
 }
 
 /// The zips whose delete starts go by the vault's Overwriting setting, which
@@ -462,8 +486,10 @@ pub(super) fn vault_fs_held_restore(params: Value) -> RpcResponse {
     }
 }
 
+/// Delete Set-aside data for good. `stopped`: the job's Stop ended its
+/// overwrite, and what that had not reached waits for the next normal close.
 pub(super) fn vault_fs_held_delete(params: Value) -> RpcResponse {
-    let parsed: VaultHeldParams = match serde_json::from_value(params) {
+    let parsed: VaultHeldDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -474,10 +500,20 @@ pub(super) fn vault_fs_held_delete(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_held_delete(&root, parsed.id.trim(), &parsed.names) {
-        Ok(revision) => ok(json!({ "revision": revision })),
+    match fs_held_delete(
+        &root,
+        parsed.id.trim(),
+        &parsed.names,
+        parsed.job.as_deref(),
+    ) {
+        Ok(deleted) => ok(fs_deleted_json(deleted)),
         Err(error) => map_core_err(error),
     }
+}
+
+/// What `vault_fs_delete` and `vault_fs_held_delete` answer.
+fn fs_deleted_json(deleted: FsDeleted) -> Value {
+    json!({ "revision": deleted.revision, "stopped": deleted.stopped })
 }
 
 pub(super) fn vault_fs_revision(params: Value) -> RpcResponse {
@@ -673,8 +709,9 @@ pub(super) fn vault_fs_ensure_folder(params: Value) -> RpcResponse {
     }
 }
 
+/// Delete a file or a folder, answered as [`vault_fs_held_delete`] is.
 pub(super) fn vault_fs_delete(params: Value) -> RpcResponse {
-    let parsed: VaultFsPathParams = match serde_json::from_value(params) {
+    let parsed: VaultFsDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -682,8 +719,8 @@ pub(super) fn vault_fs_delete(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_delete(&root, parsed.id.trim(), &parsed.path) {
-        Ok(revision) => ok(json!({ "revision": revision })),
+    match fs_delete(&root, parsed.id.trim(), &parsed.path, parsed.job.as_deref()) {
+        Ok(deleted) => ok(fs_deleted_json(deleted)),
         Err(error) => map_core_err(error),
     }
 }
@@ -1401,13 +1438,14 @@ pub(super) fn backup_save(params: Value) -> RpcResponse {
         Ok(saved) => ok(json!({
             "backup": saved.entry,
             "switches": saved.switches,
+            "outsideBackups": saved.outside_backups,
         })),
         Err(error) => map_core_err(error),
     }
 }
 
-/// Delete backups of a closed vault, as a job, with the mode the person
-/// chose. `keptFolders` names the folders that did not answer: their zips
+/// Delete backups of a closed vault, as a job, by the vault's Overwriting
+/// setting. `keptFolders` names the folders that did not answer: their zips
 /// stay listed as not fully deleted.
 pub(super) fn backup_delete(params: Value) -> RpcResponse {
     let parsed: BackupDeleteParams = match serde_json::from_value(params) {

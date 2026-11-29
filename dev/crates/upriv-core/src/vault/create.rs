@@ -11,7 +11,7 @@ use crate::session::{
     ensure_data_folder_export_idle, with_unlock_lock, with_vault_dir_lock,
     with_vault_registry_lock, Job, JobKind, PreparingGuard,
 };
-use crate::store::{content_hash_hex, create_seeded_store, KdfUnlockPreset};
+use crate::store::{content_hash_hex, create_seeded_store, index_file_hash, KdfUnlockPreset};
 
 use super::open_close::abandon_failed_import;
 use super::persistence::{save_vault_persistence, VaultPersistence};
@@ -119,7 +119,8 @@ pub(super) fn create_vault_with_welcome(
                     &initial_files,
                 )
             })?;
-            let positions = PositionsList::build(&seeded.index, &seeded.sealed_index);
+            let positions =
+                PositionsList::build(&seeded.index, index_file_hash(&seeded.sealed_index));
             super::positions::write(&store, &id, &positions);
             crate::host_fs::create_dir_all(dest.join("backups"))?;
             let hash = content_hash_hex(&store)?;

@@ -1080,7 +1080,7 @@ mod tests {
         let (tmp, root) = vault_root_with(&[]);
         let folder = open_chosen_vault(&tmp, &root);
         crate::vault::fs_write_file(&root, "notes", "/top.txt", b"edited").unwrap();
-        crate::vault::fs_delete(&root, "notes", "/docs/b.txt").unwrap();
+        crate::vault::fs_delete(&root, "notes", "/docs/b.txt", None).unwrap();
         crate::plain_sync(&root, "notes").unwrap();
         assert!(folder_files(&folder).is_empty());
         assert_eq!(

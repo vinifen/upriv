@@ -197,6 +197,10 @@ impl WrittenBackup {
 pub struct SavedBackup {
     pub entry: BackupEntry,
     pub switches: Vec<Switch>,
+    /// Zips of this vault are recorded in folders outside the data folder
+    /// once this one is ([`VaultPersistence::has_outside_backups`]), as the
+    /// vault list reads it.
+    pub outside_backups: bool,
 }
 
 /// A zip name: `<stamp>-<id>.zip`, or `<stamp>-<id> <name>.zip` for a backup
@@ -1000,6 +1004,10 @@ pub fn save_backup_now(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result
             ))?;
             written.save_switches(root, &hold.vault_dir);
             let file_name = backup_zip_filename(&written.stamp, vault_id)?;
+            let outside_backups = load_vault_persistence(&hold.vault_dir)
+                .ok()
+                .flatten()
+                .is_some_and(|saved| saved.has_outside_backups());
             Ok(SavedBackup {
                 entry: BackupEntry {
                     key: entry_key(&written.folder, true, &file_name),
@@ -1015,6 +1023,7 @@ pub fn save_backup_now(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result
                     lower_unlock_ram: false,
                 },
                 switches: written.switches,
+                outside_backups,
             })
         })
     })
@@ -3449,6 +3458,59 @@ mode = "encrypted_dir"
         assert_eq!(
             locate_backup_zip(&root, "notes", &in_use.entries[0].key).unwrap(),
             written.path
+        );
+    }
+
+    /// The close's answer and Back up now's say whether zips of the vault
+    /// are recorded outside the data folder, as the list reads it: true once
+    /// one lands in a row's folder, also through closes that write none, and
+    /// false once a delete removes the last one.
+    #[test]
+    fn a_close_and_back_up_now_answer_whether_zips_are_outside_the_data_folder() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
+        let close = |root: &VaultRoot| {
+            open_vault(root, "notes", PASSWORD).unwrap();
+            close_vault(root, "notes").unwrap()
+        };
+        let save = |root: &VaultRoot| save_backup_now(root, "notes", &test_job_id()).unwrap();
+        let first = close(&root);
+        assert!(
+            first.backup_folder.is_some(),
+            "the first close writes a zip"
+        );
+        assert!(first.outside_backups);
+        assert!(save(&root).outside_backups);
+        let unchanged = close(&root);
+        assert!(unchanged.backup_folder.is_none(), "unchanged files skip it");
+        assert!(unchanged.outside_backups);
+
+        // The data folder takes the zips from here on; the row's stay.
+        let dir = root.vault_dir("notes").unwrap();
+        let mut config = load_vault_config(&dir).unwrap();
+        let device = this_device().id.clone().unwrap();
+        config.backup.devices.0.get_mut(&device).unwrap().selected =
+            Selection::Fixed(crate::folder_list::backup::VaultBackupChoice::DataFolder);
+        crate::config::save_vault_config(&dir, &config).unwrap();
+        let moved = close(&root);
+        assert!(moved.backup_folder.is_some(), "its last zip is elsewhere");
+        assert!(moved.outside_backups);
+
+        let outside: Vec<String> = backup_listing(&root, "notes")
+            .unwrap()
+            .sections
+            .into_iter()
+            .filter(|section| section.path.starts_with(drive.path()))
+            .flat_map(|section| section.entries.into_iter().map(|entry| entry.key))
+            .collect();
+        assert_eq!(outside.len(), 2, "the row's zip and its save");
+        crate::vault::delete_backups(&root, "notes", &outside, false, &test_job_id()).unwrap();
+        assert!(!close(&root).outside_backups);
+        assert!(!save(&root).outside_backups);
+        assert!(
+            !crate::vault::vault_list_item(&root, "notes")
+                .unwrap()
+                .outside_backups
         );
     }
 

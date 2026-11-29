@@ -24,8 +24,9 @@ use std::path::Path;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::store::{
-    header_bytes, read_header_files, sealed_index_bytes, Keyring, Sealed, VaultHeader, VaultIndex,
-    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, INDEX_FILE_PART,
+    header_bytes, index_file_hash, read_header_files, sealed_index_bytes, Keyring, Sealed,
+    VaultHeader, VaultIndex, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
+    INDEX_FILE_PART,
 };
 
 use super::wipe::{CopyPart, PreviousCopies};
@@ -188,11 +189,22 @@ pub(crate) enum CommitRecord {
     Rewritten,
 }
 
+/// What [`commit_header`] wrote.
+pub(crate) struct Committed {
+    /// The header now on disk.
+    pub header: VaultHeader,
+    /// Whether every write flushed.
+    pub sealed: Sealed,
+    /// The hash of the index the commit wrote ([`index_file_hash`]), which
+    /// the primary index file holds once its write is in.
+    pub index_hash: String,
+}
+
 /// Seal and write the header of `keys` with `index`, all four files
 /// ([`commit_files`]), the files they replace going as `copies` says, and
-/// record the store. Returns the header now on disk, and whether every write
-/// flushed. An error leaves the old header opening the vault. A record that
-/// cannot be written is logged.
+/// record the store. An error leaves the old header opening the vault, and
+/// the primary index file as it was. A record that cannot be written is
+/// logged.
 pub(crate) fn commit_header(
     vault_dir: &Path,
     vault_id: &str,
@@ -201,12 +213,16 @@ pub(crate) fn commit_header(
     index: &mut VaultIndex,
     record: CommitRecord,
     copies: PreviousCopies,
-) -> Result<(VaultHeader, Sealed)> {
+) -> Result<Committed> {
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
     let (header, sealed) = seal_commit(previous, keys, index)?;
     let flushed = commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, copies)?;
     record_commit(vault_dir, vault_id, record);
-    Ok((header, flushed))
+    Ok(Committed {
+        header,
+        sealed: flushed,
+        index_hash: index_file_hash(&sealed.index),
+    })
 }
 
 /// Record the store as a commit left it ([`CommitRecord`]).

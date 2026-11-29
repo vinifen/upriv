@@ -92,7 +92,7 @@ pub use fs::{
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_held_delete, fs_held_list,
     fs_held_restore, fs_import_from_os_path, fs_list_tree, fs_mkdir, fs_move, fs_os_path,
     fs_preview_fits, fs_read_file, fs_read_range, fs_rename, fs_tree_revision, fs_truncate,
-    fs_write_file, fs_write_from_reader, fs_write_range, HeldFile, HeldItem, OsFolder,
+    fs_write_file, fs_write_from_reader, fs_write_range, FsDeleted, HeldFile, HeldItem, OsFolder,
 };
 pub use import::{
     import_store_from_archive_path, import_store_zip, parse_backup_import_path,
@@ -201,6 +201,10 @@ pub struct VaultListItem {
     /// Zips of this vault are recorded in folders outside the data folder.
     /// Read from the vault's own files, with no drive access.
     pub outside_backups: bool,
+    /// The vault's Overwriting setting (`[security] overwrite`): the mode
+    /// the Delete vault window starts on, and the one the Backups window's
+    /// delete goes by.
+    pub overwrite: DeleteMode,
 }
 
 /// One vault under a vault-root (scan row before session/header enrichment).
@@ -425,7 +429,6 @@ fn list_item_from_entry(
     let plain_leftover = plain_records
         .iter()
         .any(|record| record.state == PlainRecordState::Leftover);
-    // Almost no vault has any, so the settings are read only for one that does.
     let outside_backups = saved
         .as_ref()
         .is_some_and(VaultPersistence::has_outside_backups);
@@ -448,6 +451,7 @@ fn list_item_from_entry(
         plain_leftover,
         plain_records,
         outside_backups,
+        overwrite: entry.config.security.overwrite,
     }
 }
 
@@ -468,9 +472,10 @@ pub fn list_vaults(root: &VaultRoot) -> Result<Vec<VaultListItem>> {
         .collect())
 }
 
-/// What a vault takes on disk, in bytes of regular files: its `store/`, and
-/// the blobs it set aside in `held/` (none when that folder is absent; other
-/// files left there are not the vault's).
+/// What a vault takes on disk, in bytes of regular files: its `store/`, the
+/// blobs it set aside in `held/`, and what waits in its waiting folder for
+/// an overwrite (none when a folder is absent; other files left there are
+/// not the vault's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VaultDiskUsage {
     pub store_bytes: u64,
@@ -478,6 +483,10 @@ pub struct VaultDiskUsage {
     /// About what the vault's files hold, as its last close, create, or
     /// rebuild recorded it. `None` until one did.
     pub files_bytes: Option<u64>,
+    /// Items of the waiting folder, which the next normal close overwrites.
+    pub erasing_items: u64,
+    /// The bytes those items take.
+    pub erasing_bytes: u64,
 }
 
 /// [`VaultDiskUsage`] of a vault. Directory entries and symlink targets are
@@ -495,6 +504,7 @@ pub fn vault_disk_usage(root: &VaultRoot, vault_id: &str) -> Result<VaultDiskUsa
             detail: "store directory is missing".into(),
         });
     }
+    let erasing = crate::store::erasing_usage(&store)?;
     Ok(VaultDiskUsage {
         store_bytes: sum_regular_file_bytes(&store)?,
         held_bytes: crate::store::held_disk_bytes(&store)?,
@@ -502,6 +512,8 @@ pub fn vault_disk_usage(root: &VaultRoot, vault_id: &str) -> Result<VaultDiskUsa
             .ok()
             .flatten()
             .and_then(|persistence| persistence.files_bytes),
+        erasing_items: erasing.items,
+        erasing_bytes: erasing.bytes,
     })
 }
 
@@ -619,6 +631,8 @@ mod tests {
                 store_bytes: 10 + 25 + 4,
                 held_bytes: 0,
                 files_bytes: None,
+                erasing_items: 0,
+                erasing_bytes: 0,
             }
         );
         let held = root
@@ -643,6 +657,36 @@ mod tests {
             vault_disk_usage(&root, "notes").unwrap().held_bytes,
             64 + 16
         );
+    }
+
+    #[test]
+    fn disk_usage_counts_the_items_waiting_to_be_erased() {
+        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(vault_dir.join(crate::paths::STORE_DIR_NAME)).unwrap();
+        let waiting = vault_dir.join(crate::paths::ERASING_DIR_NAME);
+        crate::host_fs::create_dir_all(&waiting).unwrap();
+        crate::host_fs::write(
+            waiting.join("00000000-0000-4000-8000-000000000001.blob"),
+            vec![1u8; 300],
+        )
+        .unwrap();
+        crate::host_fs::write(
+            waiting.join("00000000-0000-4000-8000-000000000001.2.blob"),
+            vec![1u8; 20],
+        )
+        .unwrap();
+        // Only items count: no other name, and no link.
+        crate::host_fs::write(waiting.join(".DS_Store"), vec![2u8; 6_000]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            "/etc/passwd",
+            waiting.join("00000000-0000-4000-8000-000000000002.blob"),
+        )
+        .unwrap();
+        let usage = vault_disk_usage(&root, "notes").unwrap();
+        assert_eq!((usage.erasing_items, usage.erasing_bytes), (2, 300 + 20));
+        assert_eq!(usage.store_bytes, 0, "the waiting folder is not in store/");
     }
 
     #[test]

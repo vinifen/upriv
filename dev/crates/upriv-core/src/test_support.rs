@@ -136,6 +136,20 @@ pub fn hard_link(file: &Path, dir: &Path) -> PathBuf {
     link
 }
 
+/// An item in the waiting folder of the vault at `vault_dir`, as a blob let
+/// go of waits there for the overwrite of every byte: patterned bytes under
+/// a fresh file id. Returns it, and a second name of it in `links`
+/// ([`hard_link`]) that shows what the overwrite left.
+#[cfg(unix)]
+pub fn waiting_item(vault_dir: &Path, links: &Path) -> (PathBuf, PathBuf) {
+    let dir = vault_dir.join(crate::paths::ERASING_DIR_NAME);
+    crate::host_fs::create_dir_all(&dir).unwrap();
+    let item = dir.join(format!("{}.blob", uuid::Uuid::new_v4()));
+    crate::host_fs::write(&item, patterned(20_000, 7)).unwrap();
+    let link = hard_link(&item, links);
+    (item, link)
+}
+
 /// `len` bytes that differ for each `seed`, so no two files share a piece.
 pub fn patterned(len: u64, seed: u8) -> Vec<u8> {
     (0..len)

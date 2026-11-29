@@ -119,15 +119,14 @@ pub fn is_pack_io_method(method: &str) -> bool {
 
 /// The calls that reach a folder of a list: the status of a row, the search
 /// for a data folder that answers, where an unlock would put a vault's files,
-/// an encrypted vault's unlocked folder after its open, and listing,
-/// deleting, pinning, naming, and forgetting
-/// backups; the sizes Info measures by walking every file of a vault or of
-/// the data folder; and the room an import needs on the data folder's drive.
-/// A folder can be a sleeping or dead drive, and a walk
+/// an encrypted vault's unlocked folder after its open, and listing, pinning,
+/// naming, and forgetting backups; the sizes Info measures by walking every
+/// file of a vault or of the data folder; and the room an import needs on the
+/// data folder's drive. A folder can be a sleeping or dead drive, and a walk
 /// of many files takes long on a slow one, so they stay off stdin, where a
 /// stop and Close now arrive, on a lane of several threads, so the rows of a
 /// list check side by side. The backups themselves run on the close and pack
-/// lanes.
+/// lanes, and their deletes on the delete lane.
 pub fn is_folder_method(method: &str) -> bool {
     matches!(
         method,
@@ -145,11 +144,18 @@ pub fn is_folder_method(method: &str) -> bool {
     )
 }
 
-/// One vault file copied in from the operating system, and the password test
-/// of a `.7z` before an import. Several slots, so neither waits behind a long
-/// export, and a stop for either still reaches stdin.
+/// One vault file copied in from the operating system, the password test of
+/// a `.7z` before an import, and the file manager's deletes, whose overwrite
+/// of what they let go of can take long. Several slots, so none waits behind
+/// a long export, and a stop for any still reaches stdin.
 pub fn is_import_io_method(method: &str) -> bool {
-    matches!(method, "vault_fs_import_os_file" | "vault_import_probe")
+    matches!(
+        method,
+        "vault_fs_import_os_file"
+            | "vault_import_probe"
+            | "vault_fs_delete"
+            | "vault_fs_held_delete"
+    )
 }
 
 /// The zip of the whole data folder, and the copy of a phone's private data
@@ -352,6 +358,14 @@ mod tests {
             heavy_lane("vault_import_probe", &empty),
             Some(HeavyLane::Import)
         );
+        // So are the file manager's deletes, whose overwrite a stop ends.
+        for method in ["vault_fs_delete", "vault_fs_held_delete"] {
+            assert_eq!(
+                heavy_lane(method, &empty),
+                Some(HeavyLane::Import),
+                "{method}"
+            );
+        }
         let adopting = serde_json::json!({ "adoptPrivateRoot": true, "job": "copy" });
         assert_eq!(
             heavy_lane("data_folder_apply", &adopting),
@@ -432,6 +446,8 @@ mod tests {
             "vault_discard_import",
             "vault_disk_usage",
             "vault_export",
+            "vault_fs_delete",
+            "vault_fs_held_delete",
             "vault_fs_import_os_file",
             "vault_import_7z",
             "vault_import_files_zip",

@@ -959,6 +959,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "plainLeftover": item.plain_leftover,
         "plainRecords": item.plain_records,
         "outsideBackups": item.outside_backups,
+        "overwrite": item.overwrite.as_str(),
     })
 }
 
@@ -1329,6 +1330,7 @@ pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Val
         "backupReason": outcome.backup_reason,
         "backupFolder": outcome.backup_folder,
         "plain": outcome.plain,
+        "outsideBackups": outcome.outside_backups,
     })
 }
 
@@ -1419,6 +1421,8 @@ fn vault_disk_usage_rpc(params: Value) -> RpcResponse {
             "storeBytes": usage.store_bytes,
             "heldBytes": usage.held_bytes,
             "filesBytes": usage.files_bytes,
+            "erasingItems": usage.erasing_items,
+            "erasingBytes": usage.erasing_bytes,
         })),
         Err(error) => map_core_err(error),
     }
