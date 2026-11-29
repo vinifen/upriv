@@ -6,13 +6,19 @@ import {
   type VaultRuntimePatch,
 } from "@upriv/shared";
 import { JOB_PROGRESS_POLL_MS } from "@upriv/shared/react";
-import { nextQuitClose, publishQuitClose, type QuitCloseVault } from "@/lib/quitClose";
+import {
+  nextQuitClose,
+  publishQuitClose,
+  quitCloseRuns,
+  type QuitCloseVault,
+} from "@/lib/quitClose";
 import { rpcVaultClosePhase } from "@/lib/rpc";
 import { useDesktopEvent } from "@/lib/useDesktopEvent";
 
 /** What the quit's close adds to the list status, so its rows show it. */
 interface QuitCloseRows {
   closingVaultIds: readonly string[];
+  erasingVaultIds: readonly string[];
   backingUpVaultIds: readonly string[];
   rowWork: Readonly<Record<string, VaultRowWork>>;
 }
@@ -23,7 +29,12 @@ export interface QuitCloseProgress extends QuitCloseRows {
   quitStarted: boolean;
 }
 
-const NO_ROWS: QuitCloseRows = { closingVaultIds: [], backingUpVaultIds: [], rowWork: {} };
+const NO_ROWS: QuitCloseRows = {
+  closingVaultIds: [],
+  erasingVaultIds: [],
+  backingUpVaultIds: [],
+  rowWork: {},
+};
 
 /** Vaults core holds open that the quit does not track yet, waiting for it. */
 function vaultsToClose(
@@ -46,7 +57,7 @@ function vaultsToClose(
  * window's close queue, so no row would move. Once the quit starts, ask core how
  * each vault it closes stands (`vault_close_phase`, answered beside the quit):
  * the vaults open then, and any an open still running then unlocks. Show it on its row
- * (Closing…, Backing up…, then Closed), and publish it for the quit window.
+ * (Closing…, Overwriting…, Backing up…, then Closed), and publish it for the quit window.
  * Asking stops once every vault is closed; the app exits right after. It also
  * says that the quit started, so the delete queue starts nothing more.
  */
@@ -135,7 +146,7 @@ export function useQuitCloseProgress(
 
   const rows = useMemo(() => {
     if (closes.length === 0) return NO_ROWS;
-    const closing = closes.filter((vault) => vault.stage === "flush" || vault.stage === "backup");
+    const closing = closes.filter((vault) => quitCloseRuns(vault.stage));
     const rowWork: Record<string, VaultRowWork> = {};
     for (const vault of closing) {
       rowWork[vault.vaultId] = {
@@ -147,6 +158,9 @@ export function useQuitCloseProgress(
     }
     return {
       closingVaultIds: closing.map((vault) => vault.vaultId),
+      erasingVaultIds: closing
+        .filter((vault) => vault.stage === "erase")
+        .map((vault) => vault.vaultId),
       backingUpVaultIds: closing
         .filter((vault) => vault.stage === "backup")
         .map((vault) => vault.vaultId),

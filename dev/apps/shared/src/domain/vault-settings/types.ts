@@ -252,7 +252,11 @@ export function vaultSettingsEqualIgnoringIdentity(
   );
 }
 
-/** List fields synced from `[vault]` on save (`vault_config_save` / `vault_rename`). */
+/**
+ * List fields synced on save (`vault_config_save` / `vault_rename`): `[vault]`,
+ * and the Overwriting mode, which Delete vault starts on and the Backups
+ * window names.
+ */
 export interface VaultSettingsListPatch {
   /** Effective vault id after save (may differ from the modal’s previous id when renamed). */
   id: string;
@@ -261,6 +265,7 @@ export interface VaultSettingsListPatch {
   note: string;
   hidden: boolean;
   passwordHint?: string;
+  overwrite: DeleteMode;
   /** Set after an unlock-RAM change. Omitted saves leave the list row's preset. */
   unlockPreset?: KdfUnlockPreset;
 }

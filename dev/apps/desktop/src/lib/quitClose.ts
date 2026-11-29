@@ -4,6 +4,11 @@ import type { VaultCloseState } from "@upriv/shared";
 /** Where one vault stands in the quit's close. */
 export type QuitCloseStage = "waiting" | "flush" | "erase" | "backup" | "closed";
 
+/** Its close runs: it saves, overwrites what the vault let go of, or backs up. */
+export function quitCloseRuns(stage: QuitCloseStage): boolean {
+  return stage !== "waiting" && stage !== "closed";
+}
+
 /** One vault the quit closes, as its row and the quit window show it. */
 export interface QuitCloseVault {
   vaultId: string;

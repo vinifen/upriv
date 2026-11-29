@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextQuitClose, type QuitCloseVault } from "../quitClose";
+import { nextQuitClose, quitCloseRuns, type QuitCloseVault } from "../quitClose";
 
 const waiting: QuitCloseVault = {
   vaultId: "notes",
@@ -16,12 +16,22 @@ describe("nextQuitClose", () => {
   it("counts from the first answer that the close runs, and follows its step", () => {
     const flushing = nextQuitClose(waiting, { state: "closing", phase: "flush" }, 1_000);
     expect(flushing).toMatchObject({ stage: "flush", startedAt: 1_000 });
+    const erasing = nextQuitClose(flushing, { state: "closing", phase: "erase" }, 3_000);
+    expect(erasing).toMatchObject({ stage: "erase", startedAt: 1_000 });
     const backing = nextQuitClose(
-      flushing,
+      erasing,
       { state: "closing", phase: "backup", progress: null },
       5_000,
     );
     expect(backing).toMatchObject({ stage: "backup", startedAt: 1_000 });
+  });
+
+  it("counts a close as running from its seal to its backup", () => {
+    expect(quitCloseRuns("waiting")).toBe(false);
+    expect(quitCloseRuns("flush")).toBe(true);
+    expect(quitCloseRuns("erase")).toBe(true);
+    expect(quitCloseRuns("backup")).toBe(true);
+    expect(quitCloseRuns("closed")).toBe(false);
   });
 
   it("marks a close that ended between two answers as closed", () => {

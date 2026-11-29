@@ -114,6 +114,7 @@ const vault: VaultListItem = {
 const EMPTY_QUEUE: DeleteQueueView = { running: null, waiting: [], deleteNowOffered: false };
 
 interface HarnessProps {
+  vaultRow?: VaultListItem;
   closeBackup?: (VaultCloseBackupWork & { stoppingSince: number | null }) | null;
   onStopCloseBackup?: () => void;
   changeBackup?: PasswordChangeBackupStep | null;
@@ -132,6 +133,7 @@ interface HarnessProps {
 
 /** The window with the folder the vault list keeps. */
 function Harness({
+  vaultRow = vault,
   closeBackup = null,
   onStopCloseBackup = () => {},
   changeBackup = null,
@@ -149,7 +151,7 @@ function Harness({
 }: HarnessProps) {
   const exportFolder = useExportFolder("modal.backup.export_picker_title");
   return createElement(VaultBackupsModal, {
-    vault,
+    vault: vaultRow,
     open: true,
     canSaveNow: true,
     saveJob: null,
@@ -576,27 +578,48 @@ describe("VaultBackupsModal delete", () => {
     expect(rowAction(PLAIN, "action.open_folder").disabled).toBe(false);
   });
 
-  it("confirms with the vault ID and the count, in the mode chosen, and puts the delete in the queue", async () => {
+  it("confirms with the vault ID and the count, names the vault's Overwriting mode, and puts the delete in the queue", async () => {
     const onDelete = vi.fn((_keys: readonly string[], _mode: DeleteMode, _now: boolean) => true);
-    await show({ onDelete });
+    listParams.length = 0;
+    await show({ onDelete, vaultRow: { ...vault, overwrite: "none" } });
     expect(screen.queryByText("modal.backup.delete_locked")).toBeNull();
     fireEvent.click(rowAction(PLAIN, "action.delete"));
 
     const field = screen.getByLabelText<HTMLInputElement>("modal.backup.delete_confirm");
     const confirmation = within(field.parentElement as HTMLElement);
-    const radios = confirmation.getAllByRole<HTMLInputElement>("radio");
-    expect(radios.map((radio) => radio.value)).toEqual(["keys", "none", "all"]);
-    expect(radios[0].checked).toBe(true);
+    // No choice here: the setting decides, and the line names it.
+    expect(confirmation.queryAllByRole("radio")).toEqual([]);
+    expect(confirmation.getByText("modal.backup.delete_mode_in_use")).not.toBeNull();
+    expect(listParams).toContainEqual({
+      key: "modal.backup.delete_mode_in_use",
+      params: { mode: "modal.delete_mode.none.title" },
+    });
     expect(confirmation.getByText("notes_1")).not.toBeNull();
     const confirm = confirmation.getByRole<HTMLButtonElement>("button", { name: "action.delete" });
     fireEvent.change(field, { target: { value: "Notes_1" } });
     expect(confirm.disabled).toBe(true);
-    fireEvent.click(radios[1]);
     fireEvent.change(field, { target: { value: " notes_1 " } });
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     expect(onDelete).toHaveBeenCalledWith([PLAIN_KEY], "none", false);
     expect(screen.queryByLabelText("modal.backup.delete_confirm")).toBeNull();
+  });
+
+  it("goes by Overwrite the keys when the row names no setting", async () => {
+    const onDelete = vi.fn((_keys: readonly string[], _mode: DeleteMode, _now: boolean) => true);
+    listParams.length = 0;
+    await show({ onDelete });
+    fireEvent.click(rowAction(PLAIN, "action.delete"));
+    expect(listParams).toContainEqual({
+      key: "modal.backup.delete_mode_in_use",
+      params: { mode: "modal.delete_mode.keys.title" },
+    });
+    const field = screen.getByLabelText<HTMLInputElement>("modal.backup.delete_confirm");
+    fireEvent.change(field, { target: { value: "notes_1" } });
+    fireEvent.click(
+      within(field.parentElement as HTMLElement).getByRole("button", { name: "action.delete" }),
+    );
+    expect(onDelete).toHaveBeenCalledWith([PLAIN_KEY], "keys", false);
   });
 
   it("holds Delete, with the line, while deleting backups is not allowed", async () => {

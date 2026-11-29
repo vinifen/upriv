@@ -127,7 +127,12 @@ describe("FileManagerDialogs unsaved prompt", () => {
 describe("FileManagerDialogs delete prompt", () => {
   it("deletes and keeps asking when Don't ask again is left off", async () => {
     const fm = renderDeletePrompt();
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(
+      await screen.findByText(
+        "How deleted files leave the disk is set in vault settings, under Overwriting.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(fm.confirmDelete).toHaveBeenCalledTimes(1);
     expect(fm.stopAskingBeforeDelete).not.toHaveBeenCalled();
   });
@@ -245,6 +250,11 @@ describe("FileManagerDialogs set-aside data", () => {
     fireEvent.click(rowDelete);
     expect(held.remove).not.toHaveBeenCalled();
     expect(screen.getByText("Delete “report.txt” for good?")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "How deleted files leave the disk is set in vault settings, under Overwriting.",
+      ),
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText("Delete “report.txt” for good?")).toBeNull();
 

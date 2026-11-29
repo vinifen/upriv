@@ -49,7 +49,6 @@ import { useTranslation } from "@/i18n";
 import { useErrorToast } from "@/hooks/useErrorToast";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useRevealWhen } from "@/hooks/useRevealWhen";
-import { DeleteModeChoice } from "@/components/DeleteModeChoice";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { VaultSettingsSection, settingsControlClass } from "@/components/settings";
 import {
@@ -107,8 +106,10 @@ interface VaultBackupsModalProps {
   /** The delete queue, which the list owns: a delete outlives this window. */
   deleteQueue: DeleteQueueView;
   /**
-   * Put a delete of these backups in the queue. A key whose delete did not
-   * finish goes on with the mode it began with. False when the queue refuses it.
+   * Put a delete of these backups in the queue. Core deletes them in the
+   * vault's Overwriting mode, and a key whose delete did not finish goes on
+   * with the mode it began with; `mode` stands for them in the queue (its
+   * step, and whether Delete now applies). False when the queue refuses it.
    */
   onDelete: (keys: readonly string[], mode: DeleteMode, now: boolean) => boolean;
   /** Take a waiting delete out of the queue. */
@@ -165,7 +166,6 @@ export function VaultBackupsModal({
 
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [deleteTargets, setDeleteTargets] = useState<string[] | null>(null);
-  const [deleteMode, setDeleteMode] = useState<DeleteMode>(DEFAULT_DELETE_MODE);
   const [confirmText, setConfirmText] = useState("");
   /** Delete now waiting for its window: of the running delete, or of the unfinished ones. */
   const [deleteNowFor, setDeleteNowFor] = useState<"running" | "unfinished" | null>(null);
@@ -246,6 +246,9 @@ export function VaultBackupsModal({
 
   if (!open || !vault) return null;
 
+  /** The vault's Overwriting setting: what a delete of its backups goes by, named above Delete. */
+  const overwrite = vault.overwrite ?? DEFAULT_DELETE_MODE;
+
   const handleClose = () => {
     setSelected(new Set());
     setDeleteTargets(null);
@@ -266,11 +269,10 @@ export function VaultBackupsModal({
     setSelected((current) => toggleBackupSection(current, keys));
   };
 
-  // Each confirmation starts with nothing typed and the recommended mode.
+  // Each confirmation starts with nothing typed.
   const beginDelete = (keys: string[]) => {
     if (keys.length === 0 || !deleteAllowed) return;
     setDeleteTargets(keys);
-    setDeleteMode(DEFAULT_DELETE_MODE);
     setConfirmText("");
   };
 
@@ -283,7 +285,7 @@ export function VaultBackupsModal({
   const handleConfirmDelete = () => {
     if (!deleteTargets || !canConfirmDelete) return;
     const targets = deleteTargets;
-    if (!onDelete(targets, deleteMode, false)) {
+    if (!onDelete(targets, overwrite, false)) {
       show(t("toast.backup_delete_failed"));
       return;
     }
@@ -619,7 +621,11 @@ export function VaultBackupsModal({
             {deleteTargets !== null ? (
               <div ref={confirmRef} className="space-y-3 rounded-xl bg-surface-container px-4 py-4">
                 <DeleteTargetsSentence targets={deleteTargets} />
-                <DeleteModeChoice value={deleteMode} onChange={setDeleteMode} />
+                <p className="text-sm leading-relaxed text-on-surface-variant">
+                  {t("modal.backup.delete_mode_in_use", {
+                    mode: t(DELETE_MODE_I18N[overwrite].title),
+                  })}
+                </p>
                 <label htmlFor={confirmInputId} className="block text-sm text-on-surface-variant">
                   {t("modal.backup.delete_confirm")}
                 </label>

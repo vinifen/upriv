@@ -115,6 +115,11 @@ interface UseVaultLifecycleActionsOptions {
   blockOpenVaultIdsRef?: MutableRefObject<Set<string>>;
   /** An open reset the vault's storage value: its row reads encrypted. */
   onStorageReset?: (vaultId: string) => void;
+  /**
+   * A close answered whether zips of the vault are recorded outside the data
+   * folder: the row follows, so Delete vault's switch is right with no reload.
+   */
+  onOutsideBackups: (vaultId: string, outsideBackups: boolean) => void;
 }
 
 export function useVaultLifecycleActions({
@@ -128,6 +133,7 @@ export function useVaultLifecycleActions({
   settingsPersistVaultIdsRef,
   blockOpenVaultIdsRef,
   onStorageReset,
+  onOutsideBackups,
 }: UseVaultLifecycleActionsOptions) {
   const vaultService = useVaultService();
   const fs = useVaultFileSystemService();
@@ -437,6 +443,7 @@ export function useVaultLifecycleActions({
     () => ({
       openingVaultIds: pipeline.openingVaultIds,
       closingVaultIds: [...new Set([...pipeline.closingVaultIds, ...closingHold.holdIds])],
+      erasingVaultIds: pipeline.erasingVaultIds,
       backingUpVaultIds: pipeline.backingUpVaultIds,
       exportingVaultIds: exportJobVaultId ? [exportJobVaultId] : [],
       creatingVaultIds: pipeline.creatingVaultIds,
@@ -454,6 +461,7 @@ export function useVaultLifecycleActions({
       pipeline.backingUpVaultIds,
       pipeline.closingVaultIds,
       pipeline.creatingVaultIds,
+      pipeline.erasingVaultIds,
       pipeline.importingVaultIds,
       pipeline.openingVaultIds,
       pipeline.queuedOpenVaultIds,
@@ -985,6 +993,7 @@ export function useVaultLifecycleActions({
                 ? "auto"
                 : "user",
           );
+          onOutsideBackups(vaultId, outcome.outsideBackups);
           plainCloseRef.current = outcome.plain;
           backupFailureRef.current = outcome.backupFailed
             ? (outcome.backupFailure ?? "other")
@@ -1113,6 +1122,7 @@ export function useVaultLifecycleActions({
       handlePipelineError,
       isCredentialVerifying,
       notifyPipelineComplete,
+      onOutsideBackups,
       pipeline,
       releaseClosedSession,
       revealClosed,

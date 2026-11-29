@@ -11,7 +11,7 @@ import {
   type Ref,
 } from "react";
 import { Icon } from "@/components/icons";
-import { Button } from "@/components/ui";
+import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   getParentPath,
@@ -36,7 +36,7 @@ import {
   type SessionPathKind,
   type VaultWorkspaceAction,
 } from "@upriv/shared";
-import { useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
+import { useElapsed, useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 import { ExplorerActions, ExplorerToolButton } from "./ExplorerActions";
@@ -458,6 +458,39 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
   );
 }
 
+/**
+ * The file manager's deletes, Set-aside data's Delete for good too, once they
+ * run past one second: Deleting files…, how long core has run them (Queued
+ * while they wait for their lane), and Stop, which ends their overwrite and
+ * leaves the rest for the next normal close.
+ */
+function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
+  const { t } = useTranslation();
+  const work = fm.deleteWork;
+  const asked = useElapsed(work?.requestedAt ?? null);
+  if (!work || !asked?.visible) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
+    >
+      <Icon name="trash" size={11} className="shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{t("modal.file_manager.deleting")}</span>
+      {work.startedAt === null ? (
+        <span className="shrink-0">{t("vault.status.queued")}</span>
+      ) : (
+        <ElapsedTime startedAt={work.startedAt} layout="inline" />
+      )}
+      <JobStopButton
+        stoppingSince={work.stoppingSince}
+        stoppable={work.stoppable}
+        onStop={fm.stopDeletes}
+        size="sm"
+      />
+    </div>
+  );
+}
+
 /** Data the vault set aside, and the way to the window that reviews it. */
 function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
@@ -842,6 +875,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
           {t("modal.file_manager.explorer.folder_empty")}
         </p>
       ) : null}
+      <FileDeletesBar fm={fm} />
       <FileProblemsBar fm={fm} />
       <HeldFilesBar fm={fm} />
       <nav

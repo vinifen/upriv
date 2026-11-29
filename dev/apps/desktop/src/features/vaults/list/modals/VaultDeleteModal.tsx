@@ -13,8 +13,7 @@ import {
   type VaultPipelineListStatus,
 } from "@upriv/shared";
 import type { DeleteQueueView } from "@upriv/shared/react";
-import { DeleteModeChoice } from "@/components/DeleteModeChoice";
-import { settingsControlClass } from "@/components/settings";
+import { DeleteModeChoice, settingsControlClass } from "@/components/settings";
 import { Button, JobProgressBar, Modal, SwitchRow } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useVaultService } from "@/platform/services";
@@ -34,7 +33,8 @@ interface VaultDeleteModalProps {
 
 /**
  * The Delete vault window, opened from the row's Settings menu. Each opening
- * starts with nothing typed, the recommended mode, and the outside backups kept.
+ * starts with nothing typed, the vault's Overwriting mode, and the outside
+ * backups kept.
  */
 export function VaultDeleteModal({ vault, ...props }: VaultDeleteModalProps) {
   if (!vault) return null;
@@ -42,11 +42,13 @@ export function VaultDeleteModal({ vault, ...props }: VaultDeleteModalProps) {
 }
 
 /**
- * What a delete removes, how, the vault ID to type, and the outside-backups
- * switch. A delete waiting its turn says so, with Cancel. While it runs, its
- * step, bar, and elapsed time take their place: it goes on when the window
- * closes, and Delete now in More options ends it early. One that did not
- * finish offers Continue, in the mode it began with.
+ * What a delete removes, how (the vault's Overwriting mode wears In use), the
+ * vault ID to type, and the outside-backups switch, disabled with a line while
+ * the vault keeps no backups outside the data folder. A delete waiting its
+ * turn says so, with Cancel. While it runs, its step, bar, and elapsed time
+ * take their place: it goes on when the window closes, and Delete now in More
+ * options ends it early. One that did not finish offers Continue, in the mode
+ * it began with.
  */
 function VaultDeleteWindow({
   vault,
@@ -60,8 +62,10 @@ function VaultDeleteWindow({
   const vaultService = useVaultService();
   const confirmId = useId();
   const [confirm, setConfirm] = useState("");
-  const [mode, setMode] = useState<DeleteMode>(DEFAULT_DELETE_MODE);
+  const inUse = vault.overwrite ?? DEFAULT_DELETE_MODE;
+  const [mode, setMode] = useState<DeleteMode>(inUse);
   const [removeOutsideBackups, setRemoveOutsideBackups] = useState(false);
+  const hasOutsideBackups = vault.outsideBackups === true;
 
   const running =
     queue.running?.kind === "vault" && queue.running.vaultId === vault.id ? queue.running : null;
@@ -79,7 +83,7 @@ function VaultDeleteWindow({
     // Continue goes on with the mode and the choice the delete began with.
     const request: VaultDeleteRequest = unfinished
       ? { mode: recordedMode, outsideBackups: false }
-      : { mode, outsideBackups: removeOutsideBackups };
+      : { mode, outsideBackups: hasOutsideBackups && removeOutsideBackups };
     if (onDelete(vault.id, request)) setConfirm("");
   };
 
@@ -151,16 +155,23 @@ function VaultDeleteWindow({
           {hold ? (
             <p className="text-sm text-on-surface-variant">{t(VAULT_DELETE_HOLD_I18N_KEY[hold])}</p>
           ) : null}
-          <DeleteModeChoice value={mode} onChange={setMode} disabled={hold !== null} />
-          {vault.outsideBackups === true ? (
-            <SwitchRow
-              checked={removeOutsideBackups}
-              disabled={hold !== null}
-              onChange={setRemoveOutsideBackups}
-              label={t("modal.delete_vault.outside_backups")}
-              hint={t("modal.delete_vault.outside_backups_help")}
-            />
-          ) : null}
+          <DeleteModeChoice
+            value={mode}
+            onChange={setMode}
+            inUse={inUse}
+            disabled={hold !== null}
+          />
+          <SwitchRow
+            checked={hasOutsideBackups && removeOutsideBackups}
+            disabled={hold !== null || !hasOutsideBackups}
+            onChange={setRemoveOutsideBackups}
+            label={t("modal.delete_vault.outside_backups")}
+            hint={t(
+              hasOutsideBackups
+                ? "modal.delete_vault.outside_backups_help"
+                : "modal.delete_vault.outside_backups_none",
+            )}
+          />
           <div className="space-y-2">
             <label htmlFor={confirmId} className="block text-sm text-on-surface-variant">
               {t("modal.delete_vault.confirm")}

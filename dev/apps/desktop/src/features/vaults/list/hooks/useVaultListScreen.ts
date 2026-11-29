@@ -398,6 +398,7 @@ export function useVaultListScreen() {
     updateVaultSettings,
     updateVaultUnlockPreset,
     updateVaultStorageMode,
+    updateVaultOutsideBackups,
     markVaultsHidden,
     setGroupCollapsed,
     setGroups,
@@ -588,6 +589,7 @@ export function useVaultListScreen() {
   const [leftOutImport, setLeftOutImport] = useState<ImportBlockedReport | null>(null);
   const backupJob = useVaultBackupJob(backupService, jobs, {
     onSaved: (vaultId, saved) => {
+      updateVaultOutsideBackups(vaultId, saved.outsideBackups);
       const done = t("toast.backup_now_saved", { name: vaultName(vaultId) });
       const switched = switchesMessage(saved.switches, t, vaultName);
       showToast(switched ? `${done} ${switched}` : done);
@@ -935,6 +937,7 @@ export function useVaultListScreen() {
     settingsPersistVaultIdsRef,
     blockOpenVaultIdsRef,
     onStorageReset: (vaultId) => updateVaultStorageMode(vaultId, "encrypted_dir"),
+    onOutsideBackups: updateVaultOutsideBackups,
   });
   const closeBackup = lifecycle.pipeline.closeBackup;
   const closeBackupVaultId = closeBackup?.vaultId ?? null;
@@ -1041,6 +1044,12 @@ export function useVaultListScreen() {
         ...new Set([
           ...(lifecycle.pipelineListStatus.closingVaultIds ?? []),
           ...quitClose.closingVaultIds,
+        ]),
+      ],
+      erasingVaultIds: [
+        ...new Set([
+          ...(lifecycle.pipelineListStatus.erasingVaultIds ?? []),
+          ...quitClose.erasingVaultIds,
         ]),
       ],
       backingUpVaultIds: [

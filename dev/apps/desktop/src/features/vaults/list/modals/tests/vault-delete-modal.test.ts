@@ -95,13 +95,35 @@ describe("Delete vault window", () => {
     expect(screen.queryByText("modal.delete_vault.title")).toBeNull();
   });
 
-  it("starts on Overwrite the keys, the recommended mode, in the order shown", () => {
+  it("starts on Overwrite the keys when the row names no setting, in the order shown", () => {
     show(CLOSED);
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((radio) => radio.value)).toEqual(["keys", "none", "all"]);
     expect(modeRadio("keys").checked).toBe(true);
-    expect(screen.getByText("modal.settings.badge.recommended")).not.toBeNull();
+    expect(modeRadio("keys").closest("label")?.textContent).toContain(
+      "modal.settings.badge.recommended",
+    );
+    expect(modeRadio("keys").closest("label")?.textContent).toContain(
+      "modal.settings.badge.in_use",
+    );
+    expect(modeRadio("all").closest("label")?.textContent).toContain(
+      "modal.settings.badge.not_recommended",
+    );
     expect(screen.getByText("modal.delete_mode.note")).not.toBeNull();
+  });
+
+  it("starts on the vault's Overwriting mode, which wears In use, and sends another chosen", () => {
+    const { onDelete } = show({ ...CLOSED, overwrite: "all" });
+    expect(modeRadio("all").checked).toBe(true);
+    expect(screen.getAllByText("modal.settings.badge.in_use")).toHaveLength(1);
+    expect(modeRadio("all").closest("label")?.textContent).toContain("modal.settings.badge.in_use");
+    expect(modeRadio("keys").closest("label")?.textContent).not.toContain(
+      "modal.settings.badge.in_use",
+    );
+    fireEvent.click(modeRadio("none"));
+    fireEvent.change(confirmField(), { target: { value: "notes" } });
+    fireEvent.click(deleteButton());
+    expect(onDelete).toHaveBeenCalledWith("notes", { mode: "none", outsideBackups: false });
   });
 
   it("waits until the vault ID is typed, then puts the delete in the queue", () => {
@@ -134,15 +156,36 @@ describe("Delete vault window", () => {
     expect(onDelete).toHaveBeenCalledWith("notes", { mode: "keys", outsideBackups: false });
   });
 
-  it("sends the outside-backups switch, shown only when the vault keeps backups there", () => {
-    show(CLOSED);
-    expect(screen.queryByRole("switch")).toBeNull();
+  it("always shows the outside-backups switch, off and disabled with a line while the vault keeps none", () => {
+    const first = show(CLOSED);
+    const none = screen.getByRole("switch");
+    expect(none.getAttribute("aria-checked")).toBe("false");
+    expect((none as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("modal.delete_vault.outside_backups_none")).not.toBeNull();
+    expect(screen.queryByText("modal.delete_vault.outside_backups_help")).toBeNull();
+    fireEvent.change(confirmField(), { target: { value: "notes" } });
+    fireEvent.click(deleteButton());
+    expect(first.onDelete).toHaveBeenCalledWith("notes", { mode: "keys", outsideBackups: false });
     cleanup();
+
     const { onDelete } = show({ ...CLOSED, outsideBackups: true });
-    fireEvent.click(screen.getByRole("switch"));
+    const some = screen.getByRole("switch");
+    expect((some as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("modal.delete_vault.outside_backups_help")).not.toBeNull();
+    fireEvent.click(some);
     fireEvent.change(confirmField(), { target: { value: "notes" } });
     fireEvent.click(deleteButton());
     expect(onDelete).toHaveBeenCalledWith("notes", { mode: "keys", outsideBackups: true });
+  });
+
+  it("sends no outside backups once the row says it has none, though the switch was on", () => {
+    const view = show({ ...CLOSED, outsideBackups: true });
+    fireEvent.click(screen.getByRole("switch"));
+    view.show({ ...CLOSED, outsideBackups: false });
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+    fireEvent.change(confirmField(), { target: { value: "notes" } });
+    fireEvent.click(deleteButton());
+    expect(view.onDelete).toHaveBeenCalledWith("notes", { mode: "keys", outsideBackups: false });
   });
 
   it("says why it waits while the vault is open, and does not start", () => {

@@ -37,6 +37,7 @@ describe("useFileDeleteJobs", () => {
     const ids: string[] = [];
     let firstDone!: Promise<string>;
     let secondDone!: Promise<string>;
+    const before = Date.now();
     act(() => {
       firstDone = result.current.run((job) => {
         ids.push(job);
@@ -49,12 +50,20 @@ describe("useFileDeleteJobs", () => {
     });
     expect(ids).toHaveLength(2);
     expect(ids[0]).not.toBe(ids[1]);
-    expect(result.current.work).toEqual({ startedAt: null, stoppingSince: null });
+    expect(result.current.work).toMatchObject({
+      startedAt: null,
+      stoppable: true,
+      stoppingSince: null,
+    });
+    const askedAt = result.current.work!.requestedAt;
+    expect(askedAt).toBeGreaterThanOrEqual(before);
 
     await act(async () => {
       first.resolve("one");
       await firstDone;
     });
+    // The second is the oldest now: the line follows it.
+    expect(result.current.work?.requestedAt).toBeGreaterThanOrEqual(askedAt);
     expect(result.current.work).not.toBeNull();
     await act(async () => {
       second.resolve("two");
@@ -87,6 +96,14 @@ describe("useFileDeleteJobs", () => {
       await vi.advanceTimersByTimeAsync(JOB_PROGRESS_POLL_MS);
     });
     expect(result.current.work?.startedAt).not.toBeNull();
+    expect(result.current.work?.stoppable).toBe(true);
+
+    // Its last step refuses a stop: the line's Stop says so.
+    answers[job] = { bytesDone: 0, bytesTotal: 0, stoppable: false };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(JOB_PROGRESS_POLL_MS);
+    });
+    expect(result.current.work?.stoppable).toBe(false);
     await act(async () => {
       work.resolve();
       await work.promise;

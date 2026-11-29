@@ -36,6 +36,7 @@ import {
   VaultSettingsUnlockedFolderSection,
   VaultSettingsVaultSection,
   VaultSettingsGroupSection,
+  VaultSettingsOverwritingSection,
   VaultSettingsSection,
 } from "@/components/settings";
 import { useAppSettingsContext } from "@/features/system/settings";
@@ -1206,7 +1207,13 @@ function renderPreferenceSection(
           onChange={(patch) => patchDraft("backup", patch)}
         />
       );
-    default:
-      return null;
+    case "overwriting":
+      return (
+        <VaultSettingsOverwritingSection
+          config={draft.security}
+          plaintext={draft.storage.mode === "upriv_plain"}
+          onChange={(patch) => patchDraft("security", patch)}
+        />
+      );
   }
 }

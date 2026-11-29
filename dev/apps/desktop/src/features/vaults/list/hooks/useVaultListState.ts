@@ -16,6 +16,7 @@ import {
   applyVaultUnlockPreset,
   remapVaultIdInGroups,
   mergeVaultListSnapshot,
+  withOutsideBackups,
   canReorderGroupedVaults,
   canReorderVaultList,
   DEFAULT_VAULT_LIST_SORT,
@@ -284,6 +285,11 @@ export function useVaultListState(
     );
   }, []);
 
+  /** A close or Back up now answered whether zips of the vault are recorded outside the data folder. */
+  const updateVaultOutsideBackups = useCallback((vaultId: string, outsideBackups: boolean) => {
+    setVaults((current) => withOutsideBackups(current, vaultId, outsideBackups));
+  }, []);
+
   const updateVaultSettings = useCallback((vaultId: string, patch: VaultSettingsListPatch) => {
     const nextId = patch.id || vaultId;
     setVaults((current) => {
@@ -485,6 +491,7 @@ export function useVaultListState(
     updateVaultSettings,
     updateVaultUnlockPreset,
     updateVaultStorageMode,
+    updateVaultOutsideBackups,
     markVaultsHidden,
     setGroupCollapsed,
     setGroups,

@@ -7,6 +7,7 @@ export function vaultSettingsFixture(
     storageMode?: StorageMode;
     sevenZip?: Partial<VaultSettingsConfig["seven_zip"]>;
     vault?: Partial<VaultSettingsConfig["vault"]>;
+    security?: Partial<VaultSettingsConfig["security"]>;
   } = {},
 ): VaultSettingsConfig {
   const storageMode = overrides.storageMode ?? "encrypted_dir";
@@ -35,6 +36,7 @@ export function vaultSettingsFixture(
       wipe_pattern: "random",
       overwrite: "keys",
       hide_sizes: true,
+      ...overrides.security,
     },
     auto_close: {
       enabled: false,

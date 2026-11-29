@@ -75,6 +75,9 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
                 ? t("modal.file_manager.delete.body_folder", { name: deleteTarget.name })
                 : t("modal.file_manager.delete.body_file", { name: deleteTarget.name })}
             </p>
+            <p className="text-xs leading-relaxed text-on-surface-variant">
+              {t("modal.file_manager.delete.disk_note")}
+            </p>
             <label className="flex cursor-pointer items-center gap-2 text-sm text-on-surface-variant">
               <input
                 type="checkbox"

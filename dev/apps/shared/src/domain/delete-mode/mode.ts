@@ -1,4 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
+import type { PolicyRadioBadge } from "../vault-settings/policyRadioBadge";
 
 /**
  * How a delete removes its files (core `DeleteMode`), for a vault and for
@@ -25,23 +26,45 @@ export function parseDeleteMode(raw: unknown): DeleteMode {
 }
 
 /**
- * Each mode's title, its one-line description, and the step a delete in that
+ * Each mode's title, what it does to a vault that is deleted (`description`,
+ * Delete vault's window), what it does to what a vault lets go of (`setting`,
+ * the Overwriting section of vault settings), and the step a delete in that
  * mode shows before core names one (`job_status` `step`).
  */
 export const DELETE_MODE_I18N = {
   keys: {
     title: "modal.delete_mode.keys.title",
     description: "modal.delete_mode.keys.description",
+    setting: "modal.settings.field.overwrite.keys.description",
     step: "job.step.overwriting_keys",
   },
   none: {
     title: "modal.delete_mode.none.title",
     description: "modal.delete_mode.none.description",
+    setting: "modal.settings.field.overwrite.none.description",
     step: "job.step.removing",
   },
   all: {
     title: "modal.delete_mode.all.title",
     description: "modal.delete_mode.all.description",
+    setting: "modal.settings.field.overwrite.all.description",
     step: "job.step.overwriting_all",
   },
-} as const satisfies Record<DeleteMode, { title: I18nKey; description: I18nKey; step: I18nKey }>;
+} as const satisfies Record<
+  DeleteMode,
+  { title: I18nKey; description: I18nKey; setting: I18nKey; step: I18nKey }
+>;
+
+/**
+ * The badges a mode wears wherever the three show (vault settings, Delete
+ * vault): Recommended on `keys`, Not recommended on `all`, which wears SSDs
+ * and flash drives without reaching every copy, and In use on `inUse`, the
+ * vault's Overwriting setting, where the window names it.
+ */
+export function deleteModeBadges(mode: DeleteMode, inUse?: DeleteMode): PolicyRadioBadge[] {
+  const badges: PolicyRadioBadge[] = [];
+  if (mode === "keys") badges.push("recommended");
+  if (mode === "all") badges.push("not-recommended");
+  if (mode === inUse) badges.push("in-use");
+  return badges;
+}

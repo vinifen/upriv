@@ -45,6 +45,11 @@ const mocks = vi.hoisted(() => {
     hurry: vi.fn(async () => false),
   };
   const lifecycleService = { hurryClose: vi.fn(async () => true) };
+  const backupService = { saveNow: vi.fn() };
+  /** What the list passed the lifecycle hook last, so a test can answer as a close. */
+  const lifecycleOptions: { current: { onOutsideBackups: (id: string, on: boolean) => void } } = {
+    current: { onOutsideBackups: () => {} },
+  };
   const createHooks: {
     onComplete: (ending: ImportEnding) => void;
     onRemoved: () => void;
@@ -71,13 +76,21 @@ const mocks = vi.hoisted(() => {
     vaultService,
     jobs,
     lifecycleService,
+    backupService,
+    lifecycleOptions,
     lifecycle,
     createHooks,
     empty: {},
     groups: { list: async () => ({ groups: [], invalid: false }) },
     refresh: { isRefreshing: false, refresh: async () => undefined },
     fileManager: { openFromVault: () => {}, syncWithVaultList: () => {}, cancelImports: () => {} },
-    quitClose: { rowWork: {}, closingVaultIds: [], backingUpVaultIds: [], quitStarted: false },
+    quitClose: {
+      rowWork: {},
+      closingVaultIds: [],
+      erasingVaultIds: [],
+      backingUpVaultIds: [],
+      quitStarted: false,
+    },
     translation: {
       t: (key: string, params?: Record<string, string>) =>
         params ? `${key} ${Object.values(params).join(" ")}` : key,
@@ -96,7 +109,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("@/platform/services", () => ({
-  useBackupService: () => mocks.empty,
+  useBackupService: () => mocks.backupService,
   useDataFolderService: () => mocks.empty,
   useJobService: () => mocks.jobs,
   useVaultGroupService: () => mocks.groups,
@@ -112,7 +125,10 @@ vi.mock("@/features/system/settings", () => ({
 vi.mock("@/features/system/refresh", () => ({ useAppRefresh: () => mocks.refresh }));
 vi.mock("@/features/vaults/file-manager", () => ({ useFileManager: () => mocks.fileManager }));
 vi.mock("@/features/vaults/lifecycle", () => ({
-  useVaultLifecycleActions: () => mocks.lifecycle,
+  useVaultLifecycleActions: (options: (typeof mocks.lifecycleOptions)["current"]) => {
+    mocks.lifecycleOptions.current = options;
+    return mocks.lifecycle;
+  },
 }));
 vi.mock("@/i18n", () => ({ useTranslation: () => mocks.translation }));
 vi.mock("@/lib/useDaemonReady", () => ({ useDaemonReady: () => true }));
@@ -124,6 +140,7 @@ vi.mock("@upriv/shared/react", async (importOriginal) => ({
     select({ entries: {}, maximizedVaultId: null } as never),
 }));
 
+import { backupEntry } from "@/lib/tests/backupStubs";
 import { useVaultListScreen } from "../useVaultListScreen";
 
 const NOTES: VaultListItem = {
@@ -344,5 +361,33 @@ describe("useVaultListScreen: an import into a vault", () => {
     act(() => hook.result.current.backups.onStopCloseBackup());
     await waitFor(() => expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes"));
     expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("useVaultListScreen: backups outside the data folder", () => {
+  const notes = (hook: Awaited<ReturnType<typeof renderScreen>>) =>
+    hook.result.current.list.vaults.find((vault) => vault.id === "notes");
+
+  it("follows each close's answer on the row, with no reload", async () => {
+    const hook = await renderScreen([NOTES]);
+    const reads = mocks.vaultService.listVaults.mock.calls.length;
+    act(() => mocks.lifecycleOptions.current.onOutsideBackups("notes", true));
+    expect(notes(hook)?.outsideBackups).toBe(true);
+    act(() => mocks.lifecycleOptions.current.onOutsideBackups("notes", false));
+    expect(notes(hook)?.outsideBackups).toBe(false);
+    expect(mocks.vaultService.listVaults.mock.calls.length).toBe(reads);
+  });
+
+  it("follows Back up now's answer on the row", async () => {
+    mocks.backupService.saveNow.mockResolvedValueOnce({
+      backup: backupEntry("20260101000000"),
+      switches: [],
+      outsideBackups: true,
+    });
+    const hook = await renderScreen([NOTES]);
+    act(() => hook.result.current.list.onOpenBackups("notes"));
+    act(() => hook.result.current.backups.onSaveNow());
+    await waitFor(() => expect(notes(hook)?.outsideBackups).toBe(true));
+    expect(mocks.backupService.saveNow).toHaveBeenCalledWith("notes", expect.any(String));
   });
 });

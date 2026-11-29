@@ -7,10 +7,10 @@ import type { VaultListItem } from "./types";
  * when the row already says so.
  */
 export function withOutsideBackups(
-  rows: readonly VaultListItem[],
+  rows: VaultListItem[],
   vaultId: string,
   outsideBackups: boolean,
-): readonly VaultListItem[] {
+): VaultListItem[] {
   const at = rows.findIndex((row) => row.id === vaultId);
   if (at < 0 || rows[at]!.outsideBackups === outsideBackups) return rows;
   return rows.map((row, index) => (index === at ? { ...row, outsideBackups } : row));
