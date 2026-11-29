@@ -886,7 +886,7 @@ fn close_vault_inner(
     let vault_dir = vault_dir_or_not_found(root, vault_id)?;
     let closing = ClosingGuard::enter(&vault_dir);
     super::unlocked_folder::stop_attach(&vault_dir);
-    super::key_pass::stop_key_copies(&vault_dir);
+    super::key_pass::stop_blobs_update(&vault_dir);
     let hurry = Arc::clone(closing.hurry());
     if kind.immediate() {
         hurry.store(true, Ordering::Relaxed);
@@ -948,7 +948,7 @@ fn close_vault_inner(
         };
         let packed_ok = if packed.created.is_empty() {
             false
-        } else if packed.sync_before_index(&session.records()).is_ok() {
+        } else if packed.sync_before_index(&mut session.records()).is_ok() {
             true
         } else {
             packed.restore_packed_nodes(&mut session.index);
@@ -2673,6 +2673,71 @@ mode = "encrypted_dir"
         assert_eq!(std::fs::read(&index).unwrap(), original);
         close_vault(&root, "notes").unwrap();
         assert_eq!(listed_session(&root, "notes"), None);
+    }
+
+    /// A large file of a vault that hides its sizes, edited in place: the
+    /// new piece takes the filler, and the close puts the new record where
+    /// the old one was. The blob keeps its id, its length, and a filler, so
+    /// the file is never packed for it, and it reads back.
+    #[test]
+    fn editing_a_large_padded_file_fills_its_filler_and_keeps_its_size() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let pw: &[u8] = b"pass-word-ok";
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            pw,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        let store = root.vault_store_dir("notes").unwrap();
+        // 80 full chunks: the blob ends half a MiB below a Padmé length, so
+        // its filler holds one slot.
+        let body = crate::test_support::patterned(80 * u64::from(crate::store::CHUNK_SIZE), 9);
+        open_vault(&root, "notes", pw).unwrap();
+        crate::vault::fs_write_from_reader(&root, "notes", "/big.bin", &mut body.as_slice())
+            .unwrap();
+        close_vault(&root, "notes").unwrap();
+        let end = |store: &Path| {
+            let opened = open_store(store, pw).unwrap();
+            let node = opened.index.find("big.bin").unwrap().clone();
+            let blob = blob_path(store, node.as_file().unwrap().0).unwrap();
+            let mut file =
+                crate::paths::open_nofollow(&blob, crate::paths::NofollowMode::Read).unwrap();
+            let len = file.metadata().unwrap().len();
+            let newest = crate::store::newest_record(&mut file, len).unwrap();
+            let chain = crate::store::record_chain(&mut file, 0, len).unwrap();
+            (node, blob, len, newest, chain)
+        };
+        let (node, blob, len, newest, _) = end(&store);
+        assert_eq!(crate::store::padme(len), len);
+        let (filler_at, record_at) = newest.filler(node.filler_at).unwrap();
+        let slot = u64::from(crate::store::CHUNK_SIZE) + 40;
+        assert!(record_at - filler_at >= slot, "the filler holds a slot");
+
+        open_vault(&root, "notes", pw).unwrap();
+        crate::vault::fs_write_range(&root, "notes", "/big.bin", 10, b"edited").unwrap();
+        close_vault(&root, "notes").unwrap();
+        let (edited, same_blob, after, newest, chain) = end(&store);
+        assert_eq!(same_blob, blob, "not packed");
+        assert_eq!(after, len);
+        assert_eq!(edited.chunk_offsets().unwrap()[0], filler_at);
+        assert_eq!(edited.filler_at, Some(filler_at + slot));
+        assert_eq!(
+            newest.filler(edited.filler_at),
+            Some((filler_at + slot, newest.start))
+        );
+        assert_eq!(chain, [newest.span()], "the old record is gone");
+
+        open_vault(&root, "notes", pw).unwrap();
+        let head = crate::vault::fs_read_range(&root, "notes", "/big.bin", 0, 100).unwrap();
+        let mut want = body[..100].to_vec();
+        want[10..16].copy_from_slice(b"edited");
+        assert_eq!(head, want);
+        let tail_at = body.len() as u64 - 100;
+        let tail = crate::vault::fs_read_range(&root, "notes", "/big.bin", tail_at, 100).unwrap();
+        assert_eq!(tail, body[body.len() - 100..]);
+        close_vault(&root, "notes").unwrap();
     }
 }
 

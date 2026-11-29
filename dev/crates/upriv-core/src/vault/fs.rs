@@ -386,7 +386,7 @@ fn pack_sealed_waste(session: &mut OpenSession, ids: &[String]) {
 
 /// Record and flush the blobs a pack made, then seal the tree that names them.
 fn seal_packed(session: &mut OpenSession, packed: &ChunkBlobMutation) -> Result<Sealed> {
-    packed.sync_before_index(&session.records())?;
+    packed.sync_before_index(&mut session.records())?;
     commit(session)
 }
 
@@ -931,6 +931,9 @@ struct PreparedImport {
     size: u64,
     /// Digest of the plaintext read, when the session tracks digests.
     sha256: Option<String>,
+    /// Where the filler starts that the blob's first record, written by the
+    /// import, put before it ([`crate::store::VaultNode::filler_at`]).
+    filler_at: Option<u64>,
 }
 
 impl Drop for PreparedImport {
@@ -1021,6 +1024,7 @@ fn seal_into_new_blob(
     let mut mutation = blob.mutation();
     drop(blob);
     let sha256 = hasher.map(crate::store::sha256_hex);
+    let mut filler_at = None;
     if let Ahead::Durable { path } = ahead {
         let node = crate::store::imported_node(
             path,
@@ -1029,8 +1033,15 @@ fn seal_into_new_blob(
             chunks.clone(),
             sha256.clone(),
         );
-        let recorded = crate::store::record_made_blob(store, &keys.keys, &node, keys.next_save);
-        if recorded {
+        let recorded = crate::store::record_made_blob(
+            store,
+            &keys.keys,
+            &node,
+            keys.next_save,
+            keys.hide_sizes,
+        );
+        if let Ok(recorded) = recorded {
+            filler_at = recorded;
             mutation.mark_recorded();
         }
         if let Err(error) = mutation.flush_unnamed() {
@@ -1043,6 +1054,7 @@ fn seal_into_new_blob(
         chunks,
         size,
         sha256,
+        filler_at,
     }))
 }
 
@@ -1058,6 +1070,8 @@ struct ImportKeys {
     next_save: u64,
     /// The session keeps plaintext digests.
     hash: bool,
+    /// The session hides file sizes: a blob's first record is padded.
+    hide_sizes: bool,
 }
 
 fn session_secrets(dir: &Path) -> Result<ImportKeys> {
@@ -1066,6 +1080,7 @@ fn session_secrets(dir: &Path) -> Result<ImportKeys> {
             keys: session.keys.clone(),
             next_save: session.index.saves.saturating_add(1),
             hash: session.index.writes.track_digests,
+            hide_sizes: session.index.hide_sizes,
         })
     })
 }
@@ -1097,6 +1112,7 @@ fn commit_prepared(
         size,
         chunks,
         prepared.sha256.take(),
+        prepared.filler_at,
     ) {
         Ok(retired) => {
             let committed = commit_mutation(session, before, mutation, retired);
@@ -1160,6 +1176,7 @@ fn publish_prepared(
             prepared.size,
             std::mem::take(&mut prepared.chunks),
             prepared.sha256.take(),
+            prepared.filler_at,
         ) {
             mutation.discard_created();
             return Err(error);
@@ -1400,6 +1417,7 @@ fn import_os_file_ahead(
             prepared.size,
             std::mem::take(&mut prepared.chunks),
             prepared.sha256.take(),
+            prepared.filler_at,
         ) {
             mutation.discard_created();
             return Err(error);
@@ -1879,12 +1897,13 @@ pub(super) fn stage_sealed(
     path: &str,
     mut sealed: SealedFile,
 ) -> Result<Option<RetiredFileChunks>> {
-    let (size, chunks, mutation, sha256) = match sealed.prepared.as_mut() {
+    let (size, chunks, mutation, sha256, filler_at) = match sealed.prepared.as_mut() {
         Some(prepared) => (
             prepared.size,
             std::mem::take(&mut prepared.chunks),
             std::mem::take(&mut prepared.mutation),
             prepared.sha256.take(),
+            prepared.filler_at,
         ),
         None => {
             let empty = session
@@ -1892,7 +1911,13 @@ pub(super) fn stage_sealed(
                 .writes
                 .track_digests
                 .then(|| crate::store::sha256_hex(<sha2::Sha256 as sha2::Digest>::new()));
-            (0, ChunkList::default(), ChunkBlobMutation::default(), empty)
+            (
+                0,
+                ChunkList::default(),
+                ChunkBlobMutation::default(),
+                empty,
+                None,
+            )
         }
     };
     match record_imported_file(
@@ -1902,6 +1927,7 @@ pub(super) fn stage_sealed(
         size,
         chunks,
         sha256,
+        filler_at,
     ) {
         Ok(retired) => {
             session.staged_blobs.add(&mutation);

@@ -11,7 +11,8 @@
 //! - Overwrite the keys strips it, makes the strip durable, then removes it.
 //!   The strip overwrites the key copy, the block that holds each piece's
 //!   nonce, and every byte no live piece covers: old pieces, records, the
-//!   tail ([`layout_ranges`]). What stays is ciphertext no key opens;
+//!   tail, and of the filler before the newest record the block at each of
+//!   its slots ([`layout_ranges`]). What stays is ciphertext no key opens;
 //! - Overwrite everything strips it the same way, makes the strip durable,
 //!   then moves it into the waiting folder ([`move_into_waiting`]), whose
 //!   every byte the next normal close overwrites (`vault::erase`).
@@ -46,8 +47,9 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::session::Job;
 use crate::store::{
-    blob_path, chunk_layout, held_blob_id, held_dir, layout_ranges, move_into_waiting, read_record,
-    recorded_ranges, remove_empty_held, BlobLayout, Keyring, ReleasedBlob, StagedBlobs, VaultIndex,
+    blob_path, chunk_layout, held_blob_id, held_dir, layout_ranges, move_into_waiting,
+    newest_record, read_record, recorded_ranges, remove_empty_held, BlobLayout, Keyring,
+    ReleasedBlob, StagedBlobs, VaultIndex,
 };
 
 use super::erase::{DeleteMode, Eraser, Then};
@@ -287,15 +289,23 @@ fn strip(
             (DeleteMode::Keys, Some(_)) => Then::Remove,
             _ => Then::Keep,
         };
+        // The blob's last footer, read from the file the strip has open,
+        // says where its filler ends.
         let stripped = match &item.entry.layout {
             Some(layout) => eraser.ranges(
                 &item.path,
-                |len| layout_ranges(layout, len).unwrap_or_else(|| vec![(0, len)]),
+                |file, len| {
+                    layout_ranges(layout, len, newest_record(file, len))
+                        .unwrap_or_else(|| vec![(0, len)])
+                },
                 then,
             ),
             None => eraser.ranges(
                 &item.path,
-                |len| recorded_ranges(item.record_layout(keys).as_ref(), len),
+                |file, len| {
+                    let record = item.record_layout(keys);
+                    recorded_ranges(record.as_ref(), len, newest_record(file, len))
+                },
                 then,
             ),
         };
@@ -442,11 +452,14 @@ mod tests {
         }
     }
 
-    /// What a strip of a blob `len` bytes long whose live pieces `node` gives
-    /// overwrites, worked out from the layout rule: its key copy, the 4096-byte
-    /// blocks of each piece's nonce, and every byte from the key copy's end on
-    /// that no live piece covers.
-    fn expected_strip(node: &VaultNode, len: u64) -> Vec<(u64, u64)> {
+    /// What a strip of the blob whose bytes are `before` and whose live pieces
+    /// `node` gives overwrites, worked out from the layout rule: its key copy,
+    /// the 4096-byte blocks of each piece's nonce, and every byte from the key
+    /// copy's end on that no live piece covers, but the filler before its
+    /// newest record, of which only the block at each slot of the last
+    /// piece's grid goes.
+    fn expected_strip(node: &VaultNode, before: &[u8]) -> Vec<(u64, u64)> {
+        let len = before.len() as u64;
         let (_, size, _) = node.as_file().unwrap();
         let mut pieces: Vec<(u64, u64)> = node
             .chunk_offsets()
@@ -459,15 +472,33 @@ mod tests {
             })
             .collect();
         pieces.sort_unstable();
+        let block = |offset: u64| {
+            let start = offset / 4096 * 4096;
+            (start, (offset + 24).div_ceil(4096) * 4096 - start)
+        };
         let mut ranges = vec![(0, KEY_COPY_LEN)];
         let mut cursor = KEY_COPY_LEN;
-        for (offset, piece) in pieces {
+        for &(offset, piece) in &pieces {
             ranges.push((cursor, offset - cursor));
-            let block = offset / 4096 * 4096;
-            ranges.push((block, (offset + 24).div_ceil(4096) * 4096 - block));
+            ranges.push(block(offset));
             cursor = offset + piece;
         }
-        ranges.push((cursor, len - cursor));
+        let newest = crate::store::newest_record(&mut std::io::Cursor::new(before), len);
+        match newest.and_then(|newest| newest.filler(node.filler_at)) {
+            Some((start, end)) => {
+                ranges.push((cursor, start - cursor));
+                let spacing = CHUNK + PIECE_OVERHEAD;
+                let mut slot = pieces.last().unwrap().0 + spacing;
+                while slot < end {
+                    if slot >= start {
+                        ranges.push(block(slot));
+                    }
+                    slot += spacing;
+                }
+                ranges.push((end, len - end));
+            }
+            None => ranges.push((cursor, len - cursor)),
+        }
         ranges
     }
 
@@ -541,7 +572,7 @@ mod tests {
         let seen = hard_link(&blob, &tmp.path().join("links"));
         fs_delete(&root, "notes", "/a.bin").unwrap();
         assert!(!blob.host_exists());
-        let strip = expected_strip(&node, before.len() as u64);
+        let strip = expected_strip(&node, &before);
         assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
         assert!(!erasing(&root).host_exists(), "nothing waits");
         assert!(released_names(&root).is_empty());
@@ -572,7 +603,7 @@ mod tests {
         fs_delete(&root, "notes", "/a.bin").unwrap();
         assert!(!blob.host_exists());
         let item = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
-        let strip = expected_strip(&node, before.len() as u64);
+        let strip = expected_strip(&node, &before);
         assert_eq!(
             crate::host_fs::read(&item).unwrap(),
             zeroed(&before, &strip)
@@ -599,7 +630,7 @@ mod tests {
         let before = std::fs::read(&seen).unwrap();
         fs_delete(&root, "notes", "/a.bin").unwrap();
         let after = std::fs::read(&seen).unwrap();
-        let strip = expected_strip(&node, before.len() as u64);
+        let strip = expected_strip(&node, &before);
         assert_eq!(after, zeroed(&before, &strip));
         let old = old_first as usize;
         assert!(after[old..old + CHUNK as usize]
@@ -624,7 +655,7 @@ mod tests {
 
         fs_write_file(&root, "notes", "/b.txt", b"flushed").unwrap();
         assert!(!blob.host_exists());
-        let strip = expected_strip(&node, before.len() as u64);
+        let strip = expected_strip(&node, &before);
         assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
         close_vault(&root, "notes").unwrap();
     }
@@ -678,7 +709,7 @@ mod tests {
         assert!(fs_read_file(&root, "notes", "/a.bin").is_err());
         fs_write_file(&root, "notes", "/b.txt", b"next").unwrap();
         assert!(!blob.host_exists());
-        let strip = expected_strip(&node, before.len() as u64);
+        let strip = expected_strip(&node, &before);
         assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
         close_vault(&root, "notes").unwrap();
     }
@@ -732,7 +763,7 @@ mod tests {
             &patterned(CHUNK + 500, 3),
         )
         .unwrap();
-        made.sync_before_index(&opened.records()).unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
         let node = opened.index.find(path).unwrap().clone();
         drop(opened);
         open_vault(root, "notes", PW).unwrap();
@@ -766,7 +797,7 @@ mod tests {
             assert!(!vault_dir(&root).join(HELD_DIR_NAME).host_exists());
             let item = erasing(&root).join(&name);
             if mode.overwrites() {
-                let strip = expected_strip(&node, before.len() as u64);
+                let strip = expected_strip(&node, &before);
                 assert_eq!(
                     crate::host_fs::read(&item).unwrap(),
                     zeroed(&before, &strip),
@@ -825,7 +856,7 @@ mod tests {
                     &patterned(CHUNK + 300, at as u8),
                 )
                 .unwrap();
-                made.sync_before_index(&opened.records()).unwrap();
+                made.sync_before_index(&mut opened.records()).unwrap();
             }
             flush_index(&store, &mut opened).unwrap();
             let mut nodes = Vec::new();
@@ -930,7 +961,7 @@ mod tests {
         let before = crate::host_fs::read(&released.blobs[0]).unwrap();
         released.take_out(zeros(DeleteMode::Keys), &Job::untracked());
         assert!(!released.blobs[0].host_exists());
-        let strip = expected_strip(&released.nodes[0], before.len() as u64);
+        let strip = expected_strip(&released.nodes[0], &before);
         assert_eq!(
             crate::host_fs::read(released.item(0)).unwrap(),
             zeroed(&before, &strip)

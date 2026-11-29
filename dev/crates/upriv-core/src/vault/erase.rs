@@ -318,16 +318,16 @@ impl<'a> Eraser<'a> {
     }
 
     /// Overwrite the `(offset, len)` ranges `ranges_of` gives the file at
-    /// `path` from its length, as `keys` mode overwrites, then once its batch
-    /// is durable do with its name what `then` says. Delete now removes the
-    /// name at once with no overwrite, unless `then` is [`Then::Stay`], whose
-    /// file it leaves as it is. A link or a special file loses only its name,
-    /// or keeps it with [`Then::Stay`]; a file already gone is done. One pass,
-    /// outside [`Eraser::passes`].
+    /// `path` from the file, open, and its length, as `keys` mode overwrites,
+    /// then once its batch is durable do with its name what `then` says.
+    /// Delete now removes the name at once with no overwrite, unless `then`
+    /// is [`Then::Stay`], whose file it leaves as it is. A link or a special
+    /// file loses only its name, or keeps it with [`Then::Stay`]; a file
+    /// already gone is done. One pass, outside [`Eraser::passes`].
     pub(crate) fn ranges(
         &mut self,
         path: &Path,
-        ranges_of: impl FnOnce(u64) -> Vec<(u64, u64)>,
+        ranges_of: impl FnOnce(&mut fs::File, u64) -> Vec<(u64, u64)>,
         then: Then,
     ) -> Result<()> {
         self.job.ensure_running()?;
@@ -338,7 +338,7 @@ impl<'a> Eraser<'a> {
             self.job.set_step(JobStep::Removing);
             return self.remove(path);
         }
-        let file = match open_nofollow(path, NofollowMode::ReadWrite) {
+        let mut file = match open_nofollow(path, NofollowMode::ReadWrite) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) if nofollow_reject(&error).is_some() => {
@@ -350,7 +350,7 @@ impl<'a> Eraser<'a> {
             Err(error) => return Err(error.into()),
         };
         let len = file.metadata()?.len();
-        let ranges = within(ranges_of(len), len);
+        let ranges = within(ranges_of(&mut file, len), len);
         self.overwrite(path, file, &ranges, DeleteMode::Keys, then)
     }
 
@@ -697,7 +697,9 @@ pub(crate) fn erase_dead_spans(spans: &[BlobSpans], opts: WipeOptions, job: &Job
     let mut eraser = Eraser::new(opts, job);
     let mut done = true;
     for (blob, ranges) in spans {
-        done &= eraser.ranges(blob, |_| ranges.clone(), Then::Stay).is_ok();
+        done &= eraser
+            .ranges(blob, |_, _| ranges.clone(), Then::Stay)
+            .is_ok();
     }
     done &= eraser.settle().is_ok();
     done && !job.hurried()

@@ -102,7 +102,7 @@ pub use import::{
 pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
 pub use import_slots::{import_slots, import_slots_for};
-pub use key_pass::{update_key_copies, vault_key_status, KeyCopies, KeyStatus};
+pub use key_pass::{update_blobs, vault_key_status, BlobsUpdate, KeyCopies, KeyStatus, Sizes};
 pub use lost_sessions::{data_folder_entered, end_lost_sessions, leave_lost_data_folder};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,

@@ -963,7 +963,7 @@ mod tests {
                 b"second",
             )
             .unwrap();
-            made.sync_before_index(&opened.records()).unwrap();
+            made.sync_before_index(&mut opened.records()).unwrap();
             self.blob_of(&opened, "docs/b.txt")
         }
 
@@ -1283,7 +1283,7 @@ mod tests {
             b"only",
         )
         .unwrap();
-        made.sync_before_index(&opened.records()).unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
         let only = store.blob_of(&opened, "a.txt");
         let id = only.file_stem().unwrap().to_str().unwrap().to_string();
         // An index that releases the blob holding a file's only copy, while
@@ -1432,7 +1432,7 @@ mod tests {
             b"{}",
         )
         .unwrap();
-        made.sync_before_index(&opened.records()).unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
         let layout = store.blob_of(&opened, INTERNAL_WORKSPACE_FILE);
         let name = layout.file_name().unwrap().to_str().unwrap().to_string();
         store.put_index(&previous);

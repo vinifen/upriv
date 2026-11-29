@@ -20,6 +20,7 @@ mod index;
 mod kdf;
 mod key_copy;
 mod keys;
+mod padme;
 mod pass;
 mod record;
 mod storage;
@@ -72,12 +73,14 @@ pub(crate) use key_copy::KEY_COPY_LEN;
 pub(crate) use key_copy::{read_key_copy, read_prefix};
 pub(crate) use keys::KeyringDraft;
 pub use keys::{KeyId, Keyring, MAX_KEYS};
+#[cfg(test)]
+pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
 #[cfg(test)]
 pub(crate) use record::list_blobs;
 pub(crate) use record::{
-    append_record, read_record, rebuild_tree, record_chain, record_made_blob, RebuildSources,
-    Records,
+    append_record, drop_filler, newest_record, read_record, rebuild_tree, record_chain,
+    record_made_blob, RebuildSources, Records,
 };
 #[cfg(all(test, unix))]
 pub(crate) use record::{fail_record_appends, fake_record};
@@ -114,10 +117,10 @@ pub struct OpenedStore {
 impl OpenedStore {
     /// What a seal of this store's tree writes its records and key copies
     /// with.
-    pub(crate) fn records(&self) -> Records<'_> {
+    pub(crate) fn records(&mut self) -> Records<'_> {
         Records {
             keys: &self.keys,
-            index: &self.index,
+            index: &mut self.index,
         }
     }
 }
@@ -163,7 +166,8 @@ pub struct SeededStore {
 }
 
 /// Create `store/` plus a non-secret seed chunk (`upriv-seed.txt` in the index),
-/// with `storage` sealed in the first index.
+/// with `storage` sealed in the first index. With `hide_sizes`, every blob and
+/// the index are padded ([`VaultIndex::hide_sizes`]).
 ///
 /// `initial_files` are `(logical_path, plaintext)` pairs sealed beside the seed
 /// before the first index write — plaintext never leaves RAM.
@@ -172,21 +176,23 @@ pub fn create_seeded_store(
     password: &[u8],
     preset: KdfUnlockPreset,
     storage: VaultStorage,
+    hide_sizes: bool,
     initial_files: &[(&str, &[u8])],
 ) -> Result<SeededStore> {
     let store_dir = store_dir.as_ref();
     let (header, keys) = create_store_core(store_dir, password, preset)?;
     let mut index = Index::empty();
     index.storage = storage;
+    index.hide_sizes = hide_sizes;
     let seed = seed_plaintext(header.content_identity);
     let files =
         std::iter::once((SEED_LOGICAL_PATH, seed.as_slice())).chain(initial_files.iter().copied());
     for (logical_path, plaintext) in files {
         let (_retired, mutation) =
             chunk::write_logical_file(store_dir, &keys, &mut index, logical_path, plaintext)?;
-        mutation.sync_before_index(&Records {
+        mutation.sync_before_index(&mut Records {
             keys: &keys,
-            index: &index,
+            index: &mut index,
         })?;
     }
     let sealed_index = save_new_sealed_index(store_dir, &keys, &mut index)?;
@@ -708,6 +714,7 @@ mod tests {
             password,
             KdfUnlockPreset::M32,
             VaultStorage::default(),
+            false,
             &[],
         )
         .expect("create");
@@ -728,10 +735,60 @@ mod tests {
             mode: VaultStorageMode::UprivPlain,
             plain_files: VaultPlainFiles::Whole,
         };
-        create_seeded_store(&dir, b"seed-plain-ok", KdfUnlockPreset::M32, storage, &[])
-            .expect("create");
+        create_seeded_store(
+            &dir,
+            b"seed-plain-ok",
+            KdfUnlockPreset::M32,
+            storage,
+            false,
+            &[],
+        )
+        .expect("create");
         let opened = open_store(&dir, b"seed-plain-ok").expect("open");
         assert_eq!(opened.index.storage, storage);
+    }
+
+    /// With Hide file sizes on, every blob of a new store, each record's
+    /// sealed bytes, and both index files are Padmé lengths, and the files
+    /// read back.
+    #[test]
+    fn a_store_that_hides_sizes_has_only_padme_lengths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        let password = b"seed-padded-ok";
+        let body = vec![7u8; 300_000];
+        create_seeded_store(
+            &dir,
+            password,
+            KdfUnlockPreset::M32,
+            VaultStorage::default(),
+            true,
+            &[("big.bin", &body)],
+        )
+        .expect("create");
+        let padded = |len: u64| crate::store::padme::padme(len) == len;
+        for index_file in [index::index_path(&dir), index::index_copy_path(&dir)] {
+            assert!(padded(crate::host_fs::metadata(&index_file).unwrap().len()));
+        }
+        let opened = open_store(&dir, password).expect("open");
+        for node in opened.index.nodes() {
+            let (file_id, _, _) = node.as_file().unwrap();
+            let blob = blob_path(&dir, file_id).unwrap();
+            let mut file =
+                crate::paths::open_nofollow(&blob, crate::paths::NofollowMode::Read).unwrap();
+            let len = file.metadata().unwrap().len();
+            assert!(padded(len), "{len}");
+            let newest = newest_record(&mut file, len).unwrap();
+            assert!(padded(newest.len - record::FOOTER_LEN), "{newest:?}");
+            assert_eq!(
+                newest.filler(node.filler_at).map(|(_, end)| end),
+                Some(newest.start)
+            );
+            let record = read_record(&blob, file_id, &opened.keys, false).unwrap();
+            assert_eq!(record.node.filler_at, node.filler_at);
+        }
+        let got = read_logical_file(&dir, &opened.keys, &opened.index, "big.bin").unwrap();
+        assert_eq!(got, body);
     }
 
     #[test]
@@ -744,6 +801,7 @@ mod tests {
             password,
             KdfUnlockPreset::M32,
             VaultStorage::default(),
+            false,
             &[("README.md", b"# Hello\n")],
         )
         .expect("create");

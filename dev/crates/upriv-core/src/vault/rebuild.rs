@@ -51,7 +51,7 @@ use crate::store::{
 };
 
 use super::backup::{copy_before_rebuild, BackupSkip, CopyBefore};
-use super::closed_store::{lock_closed_vault, unlock_counted, ClosedStore};
+use super::closed_store::{hide_sizes_setting, lock_closed_vault, unlock_counted, ClosedStore};
 use super::header_commit::{commit_header, next_generation, record_commit, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::record_store_rewritten;
@@ -205,15 +205,14 @@ fn from_key_copies(vault_dir: &Path, vault_id: &str, password: &[u8]) -> Result<
         &[("id", vault_id)],
     );
     match open_index_under(&store_dir, &restored.keys) {
-        Ok(index) => Ok(Start::Done(Box::new(ClosedStore {
-            vault_dir: vault_dir.to_path_buf(),
-            vault_id: vault_id.to_string(),
-            header: restored.header,
-            keys: restored.keys,
-            kek: restored.kek,
+        Ok(index) => Ok(Start::Done(Box::new(ClosedStore::new(
+            vault_dir,
+            vault_id,
+            restored.header,
+            restored.keys,
+            restored.kek,
             index,
-            settled: false,
-        }))),
+        )))),
         Err(_) => Ok(Start::tree(
             restored.header,
             restored.keys,
@@ -296,6 +295,7 @@ fn tree_step(
     // A file a backup named may sit on a key the header no longer holds:
     // such a chunk has none, and reads as damaged.
     rebuilt.index.drop_keys(|id| tree.keys.contains(id));
+    rebuilt.index.hide_sizes = hide_sizes_setting(vault_dir);
     job.final_step()?;
     if rewritten {
         commit_header(
@@ -580,6 +580,33 @@ mode = "encrypted_dir"
         let (_tmp, root) = notes_with_a_file();
         lose_index(&root);
         assert!(!rebuild_now(&root, PW).unwrap().storage_reset);
+    }
+
+    /// A vault that hides its sizes is rebuilt from its padded records: each
+    /// file comes back with the filler its blob has, and the tree it seals is
+    /// padded too.
+    #[test]
+    fn a_padded_blob_is_named_from_its_padded_record() {
+        let (_tmp, root) = notes_with_a_file();
+        let before = open_store(store(&root), PW).unwrap();
+        let node = before.index.find("a.txt").unwrap().clone();
+        assert!(node.filler_at.is_some());
+        let blob = blob_of(&root, "a.txt");
+        let bytes = crate::host_fs::read(&blob).unwrap();
+        lose_index(&root);
+
+        rebuild_now(&root, PW).unwrap();
+        let after = open_store(store(&root), PW).unwrap();
+        let rebuilt = after.index.find("a.txt").unwrap();
+        assert_eq!(rebuilt.filler_at, node.filler_at);
+        assert_eq!(rebuilt.chunk_offsets(), node.chunk_offsets());
+        assert_eq!(crate::host_fs::read(&blob).unwrap(), bytes, "no blob moves");
+        for name in [INDEX_FILE_NAME, INDEX_COPY_FILE_NAME] {
+            let index = store(&root).join(INDEX_DIR_NAME).join(name);
+            let len = crate::host_fs::metadata(&index).unwrap().len();
+            assert_eq!(crate::store::padme(len), len, "{name}");
+        }
+        reads(&root, PW, "/a.txt", b"kept");
     }
 
     #[test]

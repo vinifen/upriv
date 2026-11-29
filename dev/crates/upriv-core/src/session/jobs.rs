@@ -50,8 +50,9 @@ pub(crate) enum JobKind {
     /// The Storage change of a closed vault: its storage value sealed in the
     /// index, then copied into `config.toml`.
     StorageChange,
-    /// The pass that makes an open vault's key copies the header's.
-    KeyCopies,
+    /// The pass after an open that brings every blob in line with the vault:
+    /// its key copy the header's, its size rounded or not as the vault says.
+    BlobsUpdate,
     /// A closed vault's header and tree, built again from its blobs.
     Rebuild,
     /// The delete of a vault, with the mode the person chose.
@@ -86,7 +87,7 @@ impl JobKind {
             Self::PasswordChangeFinish => "password_change_finish",
             Self::UnlockRamChange => "unlock_ram_change",
             Self::StorageChange => "storage_change",
-            Self::KeyCopies => "key_copies",
+            Self::BlobsUpdate => "blobs_update",
             Self::Rebuild => "rebuild",
             Self::VaultDelete => "vault_delete",
             Self::BackupDelete => "backup_delete",
@@ -126,6 +127,9 @@ pub enum JobStep {
     Finishing,
     /// Each blob's key copy made the header's ([`crate::store::pass_one`]).
     UpdatingKeyCopies,
+    /// Each blob padded, or its filler taken out, as the vault's Hide file
+    /// sizes setting says.
+    UpdatingSizes,
     /// A delete overwrites what lets a password open the files (`keys`).
     OverwritingKeys,
     /// A delete overwrites every byte of the files (`all`).
@@ -137,12 +141,13 @@ pub enum JobStep {
 }
 
 impl JobStep {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Unlocking,
         Self::BackingUp,
         Self::RewritingFiles,
         Self::Finishing,
         Self::UpdatingKeyCopies,
+        Self::UpdatingSizes,
         Self::OverwritingKeys,
         Self::OverwritingAll,
         Self::Removing,
@@ -156,6 +161,7 @@ impl JobStep {
             Self::RewritingFiles => "rewriting_files",
             Self::Finishing => "finishing",
             Self::UpdatingKeyCopies => "updating_key_copies",
+            Self::UpdatingSizes => "updating_sizes",
             Self::OverwritingKeys => "overwriting_keys",
             Self::OverwritingAll => "overwriting_all",
             Self::Removing => "removing",

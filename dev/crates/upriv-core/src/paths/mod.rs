@@ -136,7 +136,7 @@ pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 pub(crate) fn sync_file_durable(path: &Path) -> Result<()> {
     let file = open_nofollow(path, NofollowMode::ReadWrite)?;
     #[cfg(test)]
-    if take_one(&FAILED_FILE_FLUSHES) {
+    if take_failed_file_flush() {
         return Err(std::io::Error::other("test: file flush failed").into());
     }
     sync_handle(&file)
@@ -580,6 +580,13 @@ pub(crate) fn fail_folder_flushes(count: u32) {
 #[cfg(test)]
 pub(crate) fn fail_file_flushes(count: u32) {
     FAILED_FILE_FLUSHES.with(|left| left.set(count));
+}
+
+/// True when the file flush about to run is one [`fail_file_flushes`] made
+/// fail.
+#[cfg(test)]
+pub(crate) fn take_failed_file_flush() -> bool {
+    take_one(&FAILED_FILE_FLUSHES)
 }
 
 /// Make the next `count` flushes of folders that name staged blobs on this

@@ -283,6 +283,7 @@ mod tests {
             OLD,
             KdfUnlockPreset::M32,
             crate::store::VaultStorage::default(),
+            false,
             &[],
         )
         .unwrap();

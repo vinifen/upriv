@@ -673,11 +673,11 @@ fn convert_batch(
         Ok(())
     };
     let packed = convert_files(&dir, keys, &mut store.index, &batch.tree, &on_chunk)?;
-    let records = Records {
+    let mut records = Records {
         keys,
-        index: &store.index,
+        index: &mut store.index,
     };
-    if let Err(error) = packed.mutation.sync_before_index(&records) {
+    if let Err(error) = packed.mutation.sync_before_index(&mut records) {
         packed.mutation.restore_packed_nodes(&mut store.index);
         packed.mutation.discard_created();
         return Err(error);
@@ -739,17 +739,22 @@ fn convert_held(
         Err(error) => return Err(error),
     };
     let save = store.index.saves.saturating_add(1);
-    let flushed = append_record(&copy.path, keys, &copy.node, save, None)
-        .and_then(|()| flush_made_blob(&copy.path));
-    if let Err(error) = flushed {
-        let _ = crate::host_fs::remove_file(&copy.path);
-        return Err(error);
-    }
+    let hide_sizes = store.index.hide_sizes;
+    let flushed = append_record(&copy.path, keys, &copy.node, save, None, hide_sizes)
+        .and_then(|written| flush_made_blob(&copy.path).map(|()| written.filler_at));
+    let filler_at = match flushed {
+        Ok(filler_at) => filler_at,
+        Err(error) => {
+            let _ = crate::host_fs::remove_file(&copy.path);
+            return Err(error);
+        }
+    };
     let size = crate::host_fs::metadata(&copy.path)
         .map(|meta| meta.len())
         .unwrap_or(before.size);
     let mut file = copy.node;
     file.problem = copy.problem.or(node.problem);
+    file.filler_at = filler_at;
     store.index.held[at] = HeldBlob {
         name: held_name(new_id),
         size,
@@ -804,15 +809,7 @@ pub(crate) fn settle_pending(
             let settled = keys
                 .draft()
                 .seal(generation, keys.block().kdf.clone(), &kek)?;
-            let mut store = ClosedStore {
-                vault_dir: vault_dir.to_path_buf(),
-                vault_id: vault_id.to_string(),
-                header,
-                keys,
-                kek: kek.clone(),
-                index,
-                settled: false,
-            };
+            let mut store = ClosedStore::new(vault_dir, vault_id, header, keys, kek.clone(), index);
             store.commit(settled, kek, CommitRecord::Rewritten)?;
             record_password_changed(vault_dir, vault_id, None);
             log_event(
@@ -824,15 +821,7 @@ pub(crate) fn settle_pending(
         }
         (PendingSide::Top, Some(index)) if !newly_missing(&store_dir, &index) => {
             let top = keys.clone();
-            let mut store = ClosedStore {
-                vault_dir: vault_dir.to_path_buf(),
-                vault_id: vault_id.to_string(),
-                header,
-                keys,
-                kek,
-                index,
-                settled: false,
-            };
+            let mut store = ClosedStore::new(vault_dir, vault_id, header, keys, kek, index);
             // The attempt's key sealed nothing this index names.
             stop_change(&mut store, &top, false)?;
             log_event(

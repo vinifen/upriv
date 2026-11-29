@@ -85,10 +85,10 @@ pub struct OpenSession {
     /// the last seal. Layout is not vault data, so it waits in RAM for the
     /// next seal or close instead of sealing the index on its own.
     pub pending_layout: Option<Zeroizing<Vec<u8>>>,
-    /// The stop flag of the pass running on this session
-    /// (`vault_key_copies_update`); a close sets it.
+    /// The stop flag of the pass after the open running on this session
+    /// (`vault_key_copies_update`, `vault::update_blobs`); a close sets it.
     #[zeroize(skip)]
-    pub(crate) key_copies: Option<Arc<AtomicBool>>,
+    pub(crate) blobs_update: Option<Arc<AtomicBool>>,
     /// The open found the sealed storage value and its copy in `config.toml`
     /// disagreeing and reset both: no unlocked folder attaches to this
     /// session, even when the reset could not be written.
@@ -151,28 +151,28 @@ impl OpenSession {
             staged_blobs: crate::store::StagedBlobs::default(),
             deferred: None,
             pending_layout: None,
-            key_copies: None,
+            blobs_update: None,
             storage_reset: false,
         }
     }
 
     /// What the next seal of this session's tree writes its records and key
     /// copies with.
-    pub(crate) fn records(&self) -> crate::store::Records<'_> {
+    pub(crate) fn records(&mut self) -> crate::store::Records<'_> {
         crate::store::Records {
             keys: &self.keys,
-            index: &self.index,
+            index: &mut self.index,
         }
     }
 
     /// Record and flush the staged blobs ([`crate::store::StagedBlobs::sync`])
     /// for the seal of the tree as it is now.
     pub(crate) fn sync_staged_blobs(&mut self, due: crate::store::RecordsDue) -> Result<()> {
-        let records = crate::store::Records {
+        let mut records = crate::store::Records {
             keys: &self.keys,
-            index: &self.index,
+            index: &mut self.index,
         };
-        self.staged_blobs.sync(&records, due)
+        self.staged_blobs.sync(&mut records, due)
     }
 }
 

@@ -98,7 +98,7 @@ mod tests {
     use crate::test_support::{dir_bytes, quiet_config, test_job_id, vault_root_with};
     use crate::vault::closed_store::{steady, unlock_counted};
     use crate::vault::{
-        close_vault, create_vault, fs_read_file, fs_write_file, open_vault, update_key_copies,
+        close_vault, create_vault, fs_read_file, fs_write_file, open_vault, update_blobs,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -206,11 +206,13 @@ mod tests {
         }
 
         open_vault(&root, "notes", PW).unwrap();
-        let done = update_key_copies(&root, "notes", &test_job_id()).unwrap();
-        assert_eq!(done, KeyCopies::Done);
+        let done = update_blobs(&root, "notes", &test_job_id()).unwrap();
+        assert_eq!(done.key_copies, KeyCopies::Done);
         // Nothing left: the next call answers at once.
         assert_eq!(
-            update_key_copies(&root, "notes", &test_job_id()).unwrap(),
+            update_blobs(&root, "notes", &test_job_id())
+                .unwrap()
+                .key_copies,
             KeyCopies::Done
         );
         close_vault(&root, "notes").unwrap();

@@ -26,7 +26,7 @@ use upriv_core::{
     finish_import_session, finish_password_change, hurry_close, known_vault_ids, list_vaults,
     load_app_settings, load_vault_config, load_vault_groups, open_import_session, rebuild_vault,
     rename_vault, reorder_vault_group_grouped_vaults, reorder_vault_groups, repair_vault_groups,
-    resolve_vault_root, save_app_settings_session, suggested_vault_root, update_key_copies,
+    resolve_vault_root, save_app_settings_session, suggested_vault_root, update_blobs,
     update_vault_group, vault_disk_usage, vault_key_status, vault_list_item, AppSettings,
     CloseState, ImportEnd, IncompleteReplacePolicy, KdfUnlockPreset, ResolveVaultRoot,
     ResolveVaultRootOptions, UpdateVaultGroupParams, VaultConfig, VaultGroup, VaultListItem,
@@ -1148,7 +1148,9 @@ struct VaultJobParams {
 }
 
 /// The pass after an open: every blob's key copy made the header's, when
-/// one is behind. Answers `done` at once when nothing is due.
+/// one is behind, then every blob padded or not as the vault's Hide file
+/// sizes says. Answers `{ keyCopies, sizes }`, each `done` at once when
+/// nothing of it is due.
 fn vault_key_copies_update(params: Value) -> RpcResponse {
     let parsed: VaultJobParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -1158,8 +1160,8 @@ fn vault_key_copies_update(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match update_key_copies(&root, parsed.id.trim(), &parsed.job) {
-        Ok(state) => ok(json!({ "keyCopies": state })),
+    match update_blobs(&root, parsed.id.trim(), &parsed.job) {
+        Ok(state) => ok(json!(state)),
         Err(error) => map_core_err(error),
     }
 }

@@ -5,12 +5,15 @@
 //!
 //! It seals as a session does: the blobs a seal drops are listed as released
 //! in the index it writes, and taken out once that seal is flushed, by the
-//! vault's setting ([`take_out_released`]). Every write of the header or
-//! index records the store's hash in the same step, so the list never reads
-//! one as a change outside Upriv.
+//! vault's setting ([`take_out_released`]). Its index and the records it
+//! writes are padded as the vault's Hide file sizes says when the store is
+//! unlocked ([`hide_sizes_setting`]). Every write of the header or index
+//! records the store's hash in the same step, so the list never reads one as
+//! a change outside Upriv.
 
 use std::path::{Path, PathBuf};
 
+use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
@@ -46,6 +49,28 @@ pub(crate) struct ClosedStore {
 }
 
 impl ClosedStore {
+    /// The store of the vault at `vault_dir` an unlock opened, not settled
+    /// yet, whose seals hide file sizes as its `config.toml` says now.
+    pub(crate) fn new(
+        vault_dir: &Path,
+        vault_id: &str,
+        header: VaultHeader,
+        keys: Keyring,
+        kek: Kek,
+        mut index: VaultIndex,
+    ) -> Self {
+        index.hide_sizes = hide_sizes_setting(vault_dir);
+        Self {
+            vault_dir: vault_dir.to_path_buf(),
+            vault_id: vault_id.to_string(),
+            header,
+            keys,
+            kek,
+            index,
+            settled: false,
+        }
+    }
+
     pub(crate) fn store_dir(&self) -> PathBuf {
         self.vault_dir.join(crate::paths::STORE_DIR_NAME)
     }
@@ -186,15 +211,14 @@ pub(crate) fn steady(
 ) -> Result<ClosedStore> {
     match unlocked? {
         Unlock::Steady(unlocked) => {
-            let store = ClosedStore {
-                vault_dir: vault_dir.to_path_buf(),
-                vault_id: vault_id.to_string(),
-                header: unlocked.header,
-                keys: unlocked.keys,
-                kek: unlocked.kek,
-                index: unlocked.index,
-                settled: false,
-            };
+            let store = ClosedStore::new(
+                vault_dir,
+                vault_id,
+                unlocked.header,
+                unlocked.keys,
+                unlocked.kek,
+                unlocked.index,
+            );
             if unlocked.repaired {
                 store.record(CommitRecord::Hash);
             }
@@ -244,6 +268,14 @@ pub(crate) fn lock_closed_vault<T>(
         super::delete::refuse_deleting(&vault_dir)?;
         work(&vault_dir)
     })
+}
+
+/// Whether the vault at `vault_dir` hides its file sizes, as its
+/// `config.toml` says now: on when that does not read, as when the setting
+/// is absent. A session reads it at its open, a job on the closed vault at
+/// its unlock, and it holds until the end of either.
+pub(crate) fn hide_sizes_setting(vault_dir: &Path) -> bool {
+    load_vault_config(vault_dir).map_or(true, |config| config.security.hide_sizes)
 }
 
 /// True when either header file of the store at `vault_dir` holds a pending

@@ -545,6 +545,7 @@ path = "relative/backups"
                 wipe_passes: 2,
                 wipe_pattern: VaultWipePattern::Zeros,
                 overwrite: crate::vault::DeleteMode::All,
+                hide_sizes: false,
                 password_changed_at: Some("2026-01-01T00:00:00Z".into()),
             },
             auto_close: VaultAutoCloseSection {
@@ -625,6 +626,24 @@ path = "relative/backups"
         )
         .unwrap();
         assert_eq!(cfg.security.overwrite, crate::vault::DeleteMode::None);
+    }
+
+    /// Hide file sizes is on when the setting is absent, and reads as set.
+    #[test]
+    fn hide_sizes_reads_on_when_absent() {
+        for (security, hidden) in [
+            ("", true),
+            ("[security]\nwipe_passes = 1\n", true),
+            ("[security]\nhide_sizes = false\n", false),
+            ("[security]\nhide_sizes = true\n", true),
+        ] {
+            let cfg: VaultConfig = toml::from_str(&format!(
+                "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n{security}"
+            ))
+            .unwrap();
+            assert_eq!(cfg.security.hide_sizes, hidden, "{security}");
+        }
+        assert!(VaultSecuritySection::default().hide_sizes);
     }
 
     #[test]

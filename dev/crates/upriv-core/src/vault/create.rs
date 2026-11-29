@@ -110,7 +110,14 @@ pub(super) fn create_vault_with_welcome(
             let store = dest.join(crate::paths::STORE_DIR_NAME);
             // Same process-wide Argon2 gate as `open_vault` — never two KDFs at once.
             let seeded = with_unlock_lock(|| {
-                create_seeded_store(&store, password, preset, config.storage, &initial_files)
+                create_seeded_store(
+                    &store,
+                    password,
+                    preset,
+                    config.storage,
+                    config.security.hide_sizes,
+                    &initial_files,
+                )
             })?;
             let positions = PositionsList::build(&seeded.index, &seeded.sealed_index);
             super::positions::write(&store, &id, &positions);

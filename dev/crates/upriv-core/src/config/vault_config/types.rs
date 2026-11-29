@@ -105,6 +105,12 @@ pub struct VaultSecuritySection {
     /// reads as `keys`.
     #[serde(default, deserialize_with = "crate::store::known_or_default")]
     pub overwrite: DeleteMode,
+    /// Hide file sizes: every blob, record, and index file of the vault is
+    /// rounded to a Padmé length, so no file's exact size shows. Read when
+    /// the vault opens, or a job on the closed vault starts. Absent reads as
+    /// on.
+    #[serde(default = "default_true")]
+    pub hide_sizes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_changed_at: Option<String>,
 }
@@ -115,6 +121,7 @@ impl Default for VaultSecuritySection {
             wipe_passes: 1,
             wipe_pattern: VaultWipePattern::Random,
             overwrite: DeleteMode::default(),
+            hide_sizes: true,
             password_changed_at: None,
         }
     }

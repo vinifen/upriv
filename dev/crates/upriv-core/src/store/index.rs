@@ -12,6 +12,10 @@
 //!
 //! Beside the tree it holds the vault's storage value ([`VaultStorage`]),
 //! the only value that lets an open write plain text to disk.
+//!
+//! In a vault that hides its file sizes, each index file's length is a Padmé
+//! value ([`encode_index`]), so it tells little about how many files the
+//! tree holds or how long their names are.
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
@@ -19,11 +23,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
-use super::aead::{open_index, seal_index, INDEX_KEY_LEN};
+use super::aead::{open_index, seal_index, AES_SIV_NONCE_LEN, AES_SIV_TAG_LEN, INDEX_KEY_LEN};
 use super::chunk::validate_logical_path;
 use super::header::index_aad;
 use super::keys::{KeyId, Keyring};
+use super::padme::padded_len;
 use super::storage::VaultStorage;
 use super::tree::parent_logical;
 use crate::error::{Result, UprivError};
@@ -89,7 +95,8 @@ pub struct VaultIndex {
     /// Blobs that may hold dead pieces, by file id ([`Self::note_rewritten`]):
     /// pieces a range write, a truncate, or an undone pack left that the tree
     /// no longer names, which only the blob's own layout tells from the live
-    /// ones. Each seal keeps only the ids a file names.
+    /// ones, and records the blob's newest one does not link to
+    /// ([`Self::note_unlinked`]). Each seal keeps only the ids a file names.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub rewritten: BTreeSet<String>,
     /// Not sealed. Cleared after the index that abandoned these spans is flushed.
@@ -108,6 +115,12 @@ pub struct VaultIndex {
     /// Not sealed. What this session's writes left for close to look at.
     #[serde(skip)]
     pub writes: SessionWrites,
+    /// Not sealed. The vault hides its file sizes (`[security] hide_sizes`),
+    /// as `config.toml` said when the session or the job on the closed vault
+    /// began: each seal pads this index, and each record written pads its
+    /// blob ([`super::record`]). Off for a store with no vault around it.
+    #[serde(skip)]
+    pub hide_sizes: bool,
     /// Not sealed. Where each path sits in `nodes`.
     #[serde(skip)]
     lookup: PathLookup,
@@ -151,6 +164,7 @@ impl TryFrom<IndexFile> for VaultIndex {
             released_unflushed: Vec::new(),
             vacated: BTreeSet::new(),
             writes: SessionWrites::default(),
+            hide_sizes: false,
             lookup,
         };
         index.check_tree()?;
@@ -173,6 +187,7 @@ impl PartialEq for VaultIndex {
             && self.released_unflushed == other.released_unflushed
             && self.vacated == other.vacated
             && self.writes == other.writes
+            && self.hide_sizes == other.hide_sizes
     }
 }
 
@@ -422,11 +437,14 @@ pub struct ReleasedBlob {
 /// Where a file's pieces lie in its blob: the file's size, and its chunk
 /// offsets in chunk order as runs, each its first offset and how many pieces
 /// follow one another from it, one full piece apart. A blob written in one go
-/// is one run.
+/// is one run. A padded blob also says where the filler before its newest
+/// record starts ([`VaultNode::filler_at`]).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BlobLayout {
     pub size: u64,
     pub runs: Vec<(u64, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filler_at: Option<u64>,
 }
 
 /// Bytes in a [`ChunkVersion`].
@@ -568,6 +586,12 @@ pub struct VaultNode {
     /// the index so the mark stays across sessions; not vault content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<FileProblem>,
+    /// Where the filler of a padded blob starts: the random bytes before its
+    /// newest record that round its size (Hide file sizes), present even
+    /// when that filler is empty. No piece lies in it: placing one there
+    /// moves this past the piece's slot. `None` for a blob with no filler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filler_at: Option<u64>,
 }
 
 /// SHA-256 of a file's plaintext, bound to the storage it was written to.
@@ -649,6 +673,7 @@ impl VaultNode {
             modified_at: now,
             content_digest: None,
             problem: None,
+            filler_at: None,
         }
     }
 
@@ -661,6 +686,7 @@ impl VaultNode {
             modified_at: now,
             content_digest: None,
             problem: None,
+            filler_at: None,
         }
     }
 
@@ -757,7 +783,8 @@ impl VaultNode {
     }
 
     /// Point this file at `file_id` and `chunks`, keeping its size, times,
-    /// and marks. A directory stays as it is.
+    /// and marks. The blob there has no filler until its record writes one.
+    /// A directory stays as it is.
     pub(crate) fn set_storage(&mut self, new_id: String, chunks: ChunkList) {
         if let VaultNodeKind::File {
             file_id,
@@ -771,6 +798,7 @@ impl VaultNode {
             *chunk_versions = chunks.versions;
             *chunk_keys = chunks.keys;
             *chunk_offsets = chunks.offsets;
+            self.filler_at = None;
         }
     }
 }
@@ -790,6 +818,7 @@ impl VaultIndex {
             released_unflushed: Vec::new(),
             vacated: BTreeSet::new(),
             writes: SessionWrites::default(),
+            hide_sizes: false,
             lookup: PathLookup::default(),
         }
     }
@@ -1136,6 +1165,15 @@ impl VaultIndex {
         self.rewritten.insert(file_id.to_string());
     }
 
+    /// The blob `file_id` got its first padded record, which links to none
+    /// of the records before it, written while the vault showed its sizes:
+    /// they stay in the blob as dead spans, so it joins the sealed rewritten
+    /// list, and a normal close that overwrites goes over them. The session's
+    /// edits, which the close packs, stay as they are.
+    pub(crate) fn note_unlinked(&mut self, file_id: &str) {
+        self.rewritten.insert(file_id.to_string());
+    }
+
     /// Empty the sealed rewritten list: a close in Don't overwrite, which
     /// leaves what the vault let go of where it is, and an open after a close
     /// that overwrote every dead span of the tree it sealed. The session's
@@ -1216,6 +1254,13 @@ pub fn index_copy_path(store_dir: impl AsRef<Path>) -> PathBuf {
         .join(INDEX_COPY_FILE_NAME)
 }
 
+/// Bytes a seal adds to the index's plaintext: AES-SIV's nonce and its
+/// synthetic IV.
+const SEALED_INDEX_OVERHEAD: u64 = (AES_SIV_NONCE_LEN + AES_SIV_TAG_LEN) as u64;
+
+/// The index's plaintext: its JSON, then, when it hides sizes
+/// ([`VaultIndex::hide_sizes`]), spaces up to the length whose sealed file is
+/// a Padmé value. The decoder skips them as trailing whitespace.
 pub fn encode_index(index: &VaultIndex) -> Result<Vec<u8>> {
     // Each save in debug test builds proves the edits kept the tree rules, so
     // the next read does not refuse a tree they made.
@@ -1226,10 +1271,21 @@ pub fn encode_index(index: &VaultIndex) -> Result<Vec<u8>> {
             panic!("the tree keeps its rules: {problem}");
         }
     }
-    serde_json::to_vec(index).map_err(|error| UprivError::VaultStoreInvalid {
+    let mut json = serde_json::to_vec(index).map_err(|error| UprivError::VaultStoreInvalid {
         path: PathBuf::from(INDEX_FILE_NAME),
         detail: format!("serialize index: {error}"),
-    })
+    })?;
+    if !index.hide_sizes {
+        return Ok(json);
+    }
+    let len = padded_len(json.len() as u64, SEALED_INDEX_OVERHEAD) as usize;
+    // A buffer of its own, sized once: growing `json` could leave a copy of
+    // the tree behind in memory freed unwiped.
+    let mut padded = Vec::with_capacity(len);
+    padded.extend_from_slice(&json);
+    padded.resize(len, b' ');
+    json.zeroize();
+    Ok(padded)
 }
 
 pub fn decode_index(bytes: &[u8]) -> Result<VaultIndex> {
