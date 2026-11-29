@@ -18,7 +18,7 @@
 //! - Inside a change ([`pass_closed`]): the job that holds the keys of a
 //!   closed vault runs the key copies after its commit, on a local set of
 //!   staged blobs.
-//! - After an open ([`update_blobs`], `vault_key_copies_update`): the key
+//! - After an open ([`update_blobs`], `vault_blobs_update`): the key
 //!   copies, then the sizes, one blob at a time under the session's lock,
 //!   through the session's staged blobs, so a read or a write waits at most
 //!   for one blob's writes and their flushes. A close stops it, and none

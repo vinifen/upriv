@@ -88,11 +88,17 @@ export const CORE_RPC_COMMANDS = {
   VAULT_CHANGE_KDF: "vault_change_kdf",
   /** A job: the closed vault's storage value sealed with its password, then copied to `config.toml`. */
   VAULT_CHANGE_STORAGE: "vault_change_storage",
-  /** A job after each open: every blob's key copy made the header's. Core decides whether any is due. */
-  VAULT_KEY_COPIES_UPDATE: "vault_key_copies_update",
+  /**
+   * A job after each open: every blob in line with the vault, its key copy the
+   * header's and its size rounded or not. Core decides whether any is due.
+   */
+  VAULT_BLOBS_UPDATE: "vault_blobs_update",
   /** A job: the header from the blobs' key copies, the tree from their records and the backups. */
   VAULT_REBUILD: "vault_rebuild",
-  /** Phase of an in-flight `vault_close` (`flush` | `backup` | null). Light; polled while closing. */
+  /**
+   * Phase of an in-flight `vault_close` (`flush` | `erase` | `backup` | null).
+   * Light; polled while closing.
+   */
   VAULT_CLOSE_PHASE: "vault_close_phase",
   VAULT_CLOSE_HURRY: "vault_close_hurry",
   VAULT_CONFIG_GET: "vault_config_get",

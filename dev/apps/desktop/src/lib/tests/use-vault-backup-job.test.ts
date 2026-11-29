@@ -24,6 +24,7 @@ function deferred<T>() {
 const saved: VaultBackupSaved = {
   backup: backupEntry("20260101000000", { saved: true }),
   switches: [],
+  outsideBackups: false,
 };
 
 function serviceSaving(saveNow: BackupService["saveNow"]): BackupService {

@@ -1,8 +1,11 @@
 import { parseJobStatus, type JobProgress } from "../jobs/progress";
 import { delayMs } from "../timing/delay";
 
-/** Step of a running close. */
-export type VaultClosePhase = "flush" | "backup";
+/**
+ * Step of a running close: the seal, the overwrite of what the vault let go
+ * of (with no key in RAM), then the backup.
+ */
+export type VaultClosePhase = "flush" | "erase" | "backup";
 
 /**
  * `vault_close_phase`: where one vault's close stands. `open` is core still
@@ -12,7 +15,7 @@ export type VaultClosePhase = "flush" | "backup";
  */
 export type VaultCloseState =
   | { state: "open" }
-  | { state: "closing"; phase: "flush" }
+  | { state: "closing"; phase: "flush" | "erase" }
   | { state: "closing"; phase: "backup"; progress: JobProgress | null }
   | { state: "closed" };
 
@@ -34,7 +37,7 @@ export function parseVaultCloseState(raw: unknown): VaultCloseState | null {
   };
   if (state === "open" || state === "closed") return { state };
   if (state !== "closing") return null;
-  if (phase === "flush") return { state, phase };
+  if (phase === "flush" || phase === "erase") return { state, phase };
   if (phase === "backup") return { state, phase, progress: parseJobStatus(progress) };
   return null;
 }
@@ -63,6 +66,11 @@ export async function askCloseToHurry(
 
 /** What a running close tells its watcher. */
 export interface ClosePhaseEvents {
+  /**
+   * The close overwrites what the vault let go of: at each read while it
+   * does. A watcher that shows no step leaves it out.
+   */
+  onErase?: () => void;
   /** The close writes its backup: at each read while it does, with how far the zip got. */
   onBackup: (progress: JobProgress | null) => void;
 }
@@ -70,9 +78,10 @@ export interface ClosePhaseEvents {
 /**
  * Wait for `work`, a call that ends with the vault's close: `vault_close`, or
  * `vault_import_into`, which closes the vault it filled. While it runs, poll
- * the core close, and while its backup runs call `onBackup` at each read, so
- * a window can show how far the zip got. A failed read is skipped; it never
- * fails the close. A close has no time limit: Close now is its stop.
+ * the core close: while its erase step runs call `onErase`, and while its
+ * backup runs call `onBackup`, at each read, so a row can say so and a window
+ * can show how far the zip got. A failed read is skipped; it never fails the
+ * close. A close has no time limit: Close now is its stop.
  */
 export async function waitForClose<T>(
   work: Promise<T>,
@@ -90,8 +99,9 @@ export async function waitForClose<T>(
         current = null;
       }
       if (settled) return;
-      if (current?.state === "closing" && current.phase === "backup") {
-        events.onBackup(current.progress);
+      if (current?.state === "closing") {
+        if (current.phase === "erase") events.onErase?.();
+        else if (current.phase === "backup") events.onBackup(current.progress);
       }
       await delayMs(pollMs);
     }

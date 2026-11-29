@@ -577,7 +577,7 @@ export function createMobileMockServices(): AppServices {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, "");
         const entry = mockBackup(vaultId, stamp, 128_000, true);
         MOCK_BACKUPS[vaultId] = [entry, ...(MOCK_BACKUPS[vaultId] ?? [])];
-        return { backup: { ...entry }, switches: [] };
+        return { backup: { ...entry }, switches: [], outsideBackups: false };
       },
       async exportTo(vaultId, keys, destDir) {
         return { path: `${destDir}/${backupExportFilename(keys, vaultId)}`, size: keys.length };

@@ -302,6 +302,20 @@ describe("vaultStatusLabelKey", () => {
     expect(vaultCloseNowOffered("open", "a")).toBe(false);
   });
 
+  it("names a close's erase step and its backup step, each only for its own vault", () => {
+    expect(vaultStatusLabelKey("closing", "a", { erasingVaultIds: ["a"] })).toBe(
+      "vault.status.erasing",
+    );
+    expect(vaultStatusLabelKey("closing", "b", { erasingVaultIds: ["a"] })).toBe(
+      "vault.status.closing",
+    );
+    expect(vaultStatusLabelKey("closing", "a", { backingUpVaultIds: ["a"] })).toBe(
+      "vault.status.backing_up",
+    );
+    // Only a close erases: the same id on another status says that status.
+    expect(vaultStatusLabelKey("open", "a", { erasingVaultIds: ["a"] })).toBe("vault.status.open");
+  });
+
   it("says auto-closed only for a closed vault that idle lock just finished", () => {
     const autoClosed = { autoClosed: true };
     expect(vaultStatusLabelKey("closed", "notes", {}, autoClosed)).toBe("vault.status.auto_closed");

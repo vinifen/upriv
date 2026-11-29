@@ -94,6 +94,11 @@ export type VaultPipelineListStatus = {
   queuedVaultIds?: readonly string[];
   /** Waiting open jobs. Absent means every `queued` row can resume unlock. */
   queuedOpenVaultIds?: readonly string[];
+  /**
+   * Active close that core reports is overwriting what the vault let go of.
+   * Still displays `closing`.
+   */
+  erasingVaultIds?: readonly string[];
   /** Active close that core reports is writing the close backup. Still displays `closing`. */
   backingUpVaultIds?: readonly string[];
   /** Running or waiting closes already told to finish the Close now way. */
@@ -295,6 +300,12 @@ export interface VaultRow {
   plainLeftover?: boolean;
   /** Backups of this vault are recorded in folders outside the data folder. */
   outsideBackups?: boolean;
+  /**
+   * The vault's Overwriting setting (`[security] overwrite`): the mode the
+   * Delete vault window starts on, and the one the Backups window's delete
+   * goes by. Absent reads as `keys`, as core reads a stored one.
+   */
+  overwrite?: DeleteMode;
   /**
    * The plain-text folders of this vault on record: a leftover to remove, or
    * a folder this device cannot reach, which keeps the vault from opening.

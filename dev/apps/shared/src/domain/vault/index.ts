@@ -113,7 +113,7 @@ export {
 export type { VaultRebuildResult } from "./rebuild";
 export {
   parseBackupSkip,
-  parseKeyCopiesUpdate,
+  parseBlobsUpdate,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
   parseUnlockRamChangeResult,
@@ -122,11 +122,13 @@ export {
   passwordChangeSpaceShort,
   unlockRamChangeReportLines,
   type BackupSkip,
+  type BlobsUpdate,
   type KeyChangeReportLine,
   type KeyCopies,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
   type PasswordChangeSpace,
+  type Sizes,
   type UnlockRamChangeResult,
   type VaultKeyStatus,
 } from "./keyChanges";

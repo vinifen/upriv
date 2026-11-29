@@ -107,7 +107,6 @@ export function useDeleteQueue(
         : backupService
             .deleteBackups(item.vaultId, {
               keys: item.keys,
-              mode: item.mode,
               now: item.now,
               job: jobId,
             })

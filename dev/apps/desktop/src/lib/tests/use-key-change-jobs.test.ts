@@ -55,7 +55,7 @@ function security(change: Partial<VaultSecurityService>): VaultSecurityService {
     finishPasswordChange: vi.fn(),
     changeKdfPreset: vi.fn(),
     changeStorage: vi.fn(),
-    updateKeyCopies: vi.fn(),
+    updateBlobs: vi.fn(),
     keyStatus: vi.fn(),
     rebuildIndex: vi.fn(),
     ...change,

@@ -28,8 +28,13 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.open_close.1",
     "modal.help.body.open_close.2",
     "modal.help.body.open_close.3",
+    "modal.help.body.open_close.4",
   ],
-  vault_settings: ["modal.help.body.vault_settings.1", "modal.help.body.vault_settings.2"],
+  vault_settings: [
+    "modal.help.body.vault_settings.1",
+    "modal.help.body.vault_settings.2",
+    "modal.help.body.vault_settings.3",
+  ],
   backups: ["modal.help.body.backups.1", "modal.help.body.backups.2"],
   system_settings: ["modal.help.body.system_settings.1", "modal.help.body.system_settings.2"],
   data_folder: ["modal.help.body.data_folder.1", "modal.help.body.data_folder.2"],
@@ -38,6 +43,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.security.1",
     "modal.help.body.security.2",
     "modal.help.body.security.3",
+    "modal.help.body.security.4",
   ],
   recovery: ["modal.help.body.recovery.1", "modal.help.body.recovery.2"],
 };

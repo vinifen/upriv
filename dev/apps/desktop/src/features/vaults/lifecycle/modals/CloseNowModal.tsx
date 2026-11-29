@@ -1,10 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  closeNowNoticeKeys,
-  closeNowQuitNoticeKeys,
-  storageModeIsPlaintext,
-  type VaultListItem,
-} from "@upriv/shared";
+import { closeNowNoticeKeys, closeNowQuitNoticeKeys, type VaultListItem } from "@upriv/shared";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 
@@ -41,9 +36,7 @@ export function CloseNowModal({ target, asks, onCancel, onConfirm }: CloseNowMod
 
   const quit = target?.kind === "quit";
   const notices =
-    target?.kind === "vault"
-      ? closeNowNoticeKeys(storageModeIsPlaintext(target.vault.storageMode))
-      : closeNowQuitNoticeKeys();
+    target?.kind === "vault" ? closeNowNoticeKeys(target.vault) : closeNowQuitNoticeKeys();
 
   return (
     <Modal

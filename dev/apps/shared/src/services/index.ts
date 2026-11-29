@@ -10,7 +10,9 @@ export type { DeviceService } from "./device/DeviceService";
 export type { FolderListService, FolderStatusList } from "./folder-lists/FolderListService";
 export type { JobService, JobStopBy } from "./jobs/JobService";
 export type {
+  FileDeleteEnd,
   FolderRemoval,
+  FsDeleted,
   VaultFileSystemService,
   VaultBinaryByteSource,
 } from "./filesystem/VaultFileSystemService";

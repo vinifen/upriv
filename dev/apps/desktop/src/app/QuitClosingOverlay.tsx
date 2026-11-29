@@ -12,6 +12,7 @@ import { useRunningWork } from "@/lib/runningWork";
 const QUIT_STAGE_LABEL: Record<QuitCloseStage, I18nKey> = {
   waiting: "vault.status.queued",
   flush: "vault.status.closing",
+  erase: "vault.status.erasing",
   backup: "vault.status.backing_up",
   closed: "vault.status.closed",
 };

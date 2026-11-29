@@ -19,6 +19,8 @@
     "backup": "anytime",
     "policy": "anytime",
     "security.wipe": "anytime",
+    "security.overwrite": "anytime",
+    "security.hide_sizes": "anytime",
     "seven_zip": "anytime",
     "vault.display_name": "vault_closed_or_recovery",
     "unlocked_folder": "vault_quiet",

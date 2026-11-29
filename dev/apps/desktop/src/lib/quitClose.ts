@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { VaultCloseState } from "@upriv/shared";
 
 /** Where one vault stands in the quit's close. */
-export type QuitCloseStage = "waiting" | "flush" | "backup" | "closed";
+export type QuitCloseStage = "waiting" | "flush" | "erase" | "backup" | "closed";
 
 /** One vault the quit closes, as its row and the quit window show it. */
 export interface QuitCloseVault {

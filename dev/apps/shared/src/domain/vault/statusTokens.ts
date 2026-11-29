@@ -55,8 +55,8 @@ export interface VaultStatusRowFlags {
 }
 
 /**
- * Row / badge / Info label. A closing vault in its backup phase says so, a
- * delete that is not running says it did not finish, and a vault in
+ * Row / badge / Info label. A closing vault in its erase or backup phase says
+ * so, a delete that is not running says it did not finish, and a vault in
  * recovery because its import was cut off says that.
  */
 export function vaultStatusLabelKey(
@@ -69,6 +69,9 @@ export function vaultStatusLabelKey(
   if (work?.stop === "stopping") return "vault.status.stopping";
   // A job waiting for its lane has not started: it says so, and counts nothing.
   if (work && work.startedAt === null) return "vault.status.queued";
+  if (status === "closing" && pipeline.erasingVaultIds?.includes(vaultId)) {
+    return "vault.status.erasing";
+  }
   if (status === "closing" && pipeline.backingUpVaultIds?.includes(vaultId)) {
     return "vault.status.backing_up";
   }

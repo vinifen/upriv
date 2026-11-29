@@ -106,5 +106,9 @@ export function parseBackupDeleteOutcome(raw: unknown): BackupDeleteOutcome {
 /** `backup_save`. */
 export function parseBackupSaved(raw: unknown): VaultBackupSaved {
   const record = asRecord(raw, "backup_save");
-  return { backup: parseBackupEntry(record.backup), switches: parseSwitches(record.switches) };
+  return {
+    backup: parseBackupEntry(record.backup),
+    switches: parseSwitches(record.switches),
+    outsideBackups: record.outsideBackups === true,
+  };
 }

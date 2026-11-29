@@ -63,9 +63,9 @@ import {
 import {
   TOAST_DEFAULT_MS,
   hereDevice,
+  useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
-  useKeyCopiesAfterOpen,
   usePlainRemoveJob,
   useVaultExportJob,
   useVaultPipelineRun,
@@ -133,7 +133,7 @@ export function useVaultLifecycleActions({
   const fs = useVaultFileSystemService();
   const lifecycleService = useVaultLifecycleService();
   const jobs = useJobService();
-  const updateKeyCopies = useKeyCopiesAfterOpen(useVaultSecurityService());
+  const updateBlobs = useBlobsUpdateAfterOpen(useVaultSecurityService());
   const { settings, patchSettings, replaceSettings, getSettingsSnapshot } = useAppSettingsContext();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const {
@@ -736,7 +736,7 @@ export function useVaultLifecycleActions({
             const row = vaultsRef.current.find((item) => item.id === vaultId);
             if (row && !storageModeIsPlaintext(row.storageMode)) startAttach(vaultId);
           }
-          updateKeyCopies(vaultId);
+          updateBlobs(vaultId);
         },
         onError: (errorI18nKey) => {
           openedRef.current.delete(vaultId);
@@ -807,7 +807,7 @@ export function useVaultLifecycleActions({
       showToast,
       startAttach,
       t,
-      updateKeyCopies,
+      updateBlobs,
       vaultName,
       vaultOpenHeld,
     ],

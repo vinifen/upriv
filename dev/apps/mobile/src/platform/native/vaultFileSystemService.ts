@@ -39,7 +39,7 @@ export const nativeVaultFileSystemService = createLiveVaultFileSystemService({
   createFile: (id, parentPath, name) => rpcVaultFsCreateFile(id, parentPath, name),
   createFolder: (id, parentPath, name) => rpcVaultFsCreateFolder(id, parentPath, name),
   ensureFolder: (id, parentPath, name) => rpcVaultFsEnsureFolder(id, parentPath, name),
-  delete: (id, path) => rpcVaultFsDelete(id, path),
+  delete: (id, path, job) => rpcVaultFsDelete(id, path, job),
   rename: (id, path, newName) => rpcVaultFsRename(id, path, newName),
   move: (id, fromPath, toFolderPath) => rpcVaultFsMove(id, fromPath, toFolderPath),
   osPath: (id, path) => rpcVaultFsOsPath(id, path),
@@ -48,5 +48,5 @@ export const nativeVaultFileSystemService = createLiveVaultFileSystemService({
   plainUnsend: (id, paths) => rpcVaultPlainUnsend(id, paths),
   held: (id) => rpcVaultFsHeld(id),
   heldRestore: (id, names) => rpcVaultFsHeldRestore(id, names),
-  heldDelete: (id, names) => rpcVaultFsHeldDelete(id, names),
+  heldDelete: (id, names, job) => rpcVaultFsHeldDelete(id, names, job),
 });

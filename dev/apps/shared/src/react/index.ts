@@ -93,7 +93,8 @@ export {
   type VaultChangeScreen,
   type VaultChangeScreens,
 } from "./useVaultChangeScreens";
-export { useKeyCopiesAfterOpen } from "./useKeyCopiesAfterOpen";
+export { useBlobsUpdateAfterOpen } from "./useBlobsUpdateAfterOpen";
+export { useFileDeleteJobs, type FileDeleteRun, type FileDeleteWork } from "./useFileDeleteJobs";
 export {
   useDeleteQueue,
   type DeleteDone,

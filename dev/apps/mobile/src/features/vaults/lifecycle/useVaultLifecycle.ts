@@ -68,9 +68,9 @@ import {
 import {
   TOAST_DEFAULT_MS,
   hereDevice,
+  useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
-  useKeyCopiesAfterOpen,
   usePlainRemoveJob,
   useVaultPipelineRun,
 } from "@upriv/shared/react";
@@ -130,7 +130,7 @@ export function useVaultLifecycle({
   const lifecycleService = useVaultLifecycleService();
   const fs = useVaultFileSystemService();
   const jobs = useJobService();
-  const updateKeyCopies = useKeyCopiesAfterOpen(useVaultSecurityService());
+  const updateBlobs = useBlobsUpdateAfterOpen(useVaultSecurityService());
   const {
     getEntry,
     subscribe: subscribeFileManager,
@@ -494,7 +494,7 @@ export function useVaultLifecycle({
           } else if (opened?.importKept) {
             showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
           }
-          updateKeyCopies(vaultId);
+          updateBlobs(vaultId);
         },
         onError: (errorI18nKey) => {
           openedRef.current.delete(vaultId);
@@ -566,7 +566,7 @@ export function useVaultLifecycle({
       settingsPersistVaultIdsRef,
       showToast,
       t,
-      updateKeyCopies,
+      updateBlobs,
       vaultName,
     ],
   );

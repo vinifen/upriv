@@ -20,6 +20,10 @@ export interface BackupDeleteItem {
   displayName: string;
   /** The backups' keys: `<folder>/[saves/]<file>`. */
   keys: readonly string[];
+  /**
+   * The mode the vault's Overwriting setting says, which core applies: it
+   * decides whether Delete now is offered. Core is never sent it.
+   */
   mode: DeleteMode;
   /** Delete now from the start. */
   now: boolean;

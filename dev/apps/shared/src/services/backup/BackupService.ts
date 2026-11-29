@@ -4,14 +4,15 @@ import type {
   VaultBackupListing,
   VaultBackupSaved,
 } from "../../domain/backups";
-import type { DeleteMode } from "../../domain/delete-mode";
 import type { VaultPathWriteResult } from "./pathWriteResult";
 
-/** A delete of backups (`backup_delete`), run as a job. */
+/**
+ * A delete of backups (`backup_delete`), run as a job. The zips whose delete
+ * starts now go by the vault's Overwriting setting, which core reads; a
+ * Continue goes on with the mode it began with.
+ */
 export interface BackupDeleteInput {
   keys: readonly string[];
-  /** How the zips whose delete starts now go; a Continue goes on with its own. */
-  mode: DeleteMode;
   /** Delete now from the start: what is not overwritten yet goes with no overwrite. */
   now: boolean;
   /** The job the delete runs as (`newJobId`). */

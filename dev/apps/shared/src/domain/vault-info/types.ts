@@ -4,6 +4,7 @@ import type { UnlockedFolderInfo } from "../folder-lists";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultListItem } from "../vault-list";
 import type { KdfUnlockPreset, VaultSettingsConfig } from "../vault-settings";
+import type { VaultErasingUsage } from "./diskUsage";
 
 export interface VaultRuntimeStats {
   /** `null` when core does not report a counter (do not invent one). */
@@ -16,6 +17,8 @@ export interface VaultRuntimeStats {
   heldBytes: number | null | "measuring";
   /** About what the vault's files hold, as core last recorded it. */
   filesBytes: number | null | "measuring";
+  /** What waits in the waiting folder for its overwrite, measured with `storeBytes`. */
+  erasing: VaultErasingUsage | null | "measuring";
   logicalFileCount: number | null;
 }
 

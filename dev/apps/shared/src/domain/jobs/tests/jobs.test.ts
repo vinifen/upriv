@@ -46,6 +46,7 @@ describe("parseJobStatus", () => {
       parseJobStatus({ running: true, bytesDone: 0, bytesTotal: 0, step })?.step;
     expect(status("rewriting_files")).toBe("rewriting_files");
     expect(status("updating_key_copies")).toBe("updating_key_copies");
+    expect(status("updating_sizes")).toBe("updating_sizes");
     expect(status("overwriting_keys")).toBe("overwriting_keys");
     expect(status("overwriting_all")).toBe("overwriting_all");
     expect(status("removing")).toBe("removing");

@@ -85,4 +85,9 @@ export interface VaultBackupListing {
 export interface VaultBackupSaved {
   backup: VaultBackupEntry;
   switches: FolderSwitch[];
+  /**
+   * Zips of the vault are recorded outside the data folder once this one is,
+   * as `vault_list` reads it: the row follows it with no reload.
+   */
+  outsideBackups: boolean;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import {
+  parseBlobsUpdate,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
   parseUnlockRamChangeResult,
@@ -126,6 +127,15 @@ describe("key change results", () => {
       keyCopies: "done",
     });
     expect(parseUnlockRamChangeResult({ keyCopies: "waiting" })).toEqual({ keyCopies: "waiting" });
+  });
+
+  it("reads where the pass after an open left the key copies and the sizes", () => {
+    expect(parseBlobsUpdate({ keyCopies: "done", sizes: "waiting" })).toEqual({
+      keyCopies: "done",
+      sizes: "waiting",
+    });
+    expect(parseBlobsUpdate({ keyCopies: "soon" })).toEqual({ keyCopies: "done", sizes: "done" });
+    expect(parseBlobsUpdate(null)).toEqual({ keyCopies: "done", sizes: "done" });
   });
 
   it("reads the key status of an open vault only", () => {

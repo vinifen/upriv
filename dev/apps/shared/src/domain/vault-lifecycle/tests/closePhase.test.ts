@@ -8,6 +8,7 @@ import {
 } from "../closePhase";
 
 const flush: VaultCloseState = { state: "closing", phase: "flush" };
+const erase: VaultCloseState = { state: "closing", phase: "erase" };
 const progress = { bytesDone: 10, bytesTotal: 40, stoppable: true, step: null };
 const backup: VaultCloseState = { state: "closing", phase: "backup", progress };
 
@@ -63,6 +64,9 @@ describe("parseVaultCloseState", () => {
     expect(parseVaultCloseState({ state: "open", phase: null })).toEqual({ state: "open" });
     expect(parseVaultCloseState({ state: "closing", phase: "flush", progress: null })).toEqual(
       flush,
+    );
+    expect(parseVaultCloseState({ state: "closing", phase: "erase", progress: null })).toEqual(
+      erase,
     );
     expect(
       parseVaultCloseState({
@@ -121,6 +125,33 @@ describe("waitForClose", () => {
     const reads = readProgress.mock.calls.length;
     await vi.advanceTimersByTimeAsync(500);
     expect(readProgress.mock.calls.length).toBe(reads);
+  });
+
+  it("reports the erase step at each read while it runs, and a watcher may leave it out", async () => {
+    const work = deferred<void>();
+    const answers: VaultCloseState[] = [flush, erase, erase, backup];
+    const readState = vi.fn(async () => answers.shift() ?? null);
+    const onErase = vi.fn();
+    const onBackup = vi.fn();
+
+    const watched = waitForClose(work.promise, readState, { onErase, onBackup }, 100);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onErase).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(onErase).toHaveBeenCalledTimes(2);
+    expect(onBackup).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onBackup).toHaveBeenCalledWith(progress);
+    work.resolve();
+    await watched;
+
+    const quiet = deferred<void>();
+    const onlyBackup = vi.fn();
+    const without = waitForClose(quiet.promise, async () => erase, { onBackup: onlyBackup }, 100);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(onlyBackup).not.toHaveBeenCalled();
+    quiet.resolve();
+    await without;
   });
 
   it("does not report backup after the close settled", async () => {

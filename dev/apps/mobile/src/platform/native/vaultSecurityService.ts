@@ -1,9 +1,9 @@
 import type { VaultSecurityService } from "@upriv/shared";
 import {
+  rpcVaultBlobsUpdate,
   rpcVaultChangeKdf,
   rpcVaultChangePassword,
   rpcVaultChangeStorage,
-  rpcVaultKeyCopiesUpdate,
   rpcVaultKeyStatus,
   rpcVaultPasswordChangeFinish,
   rpcVaultRebuild,
@@ -11,7 +11,7 @@ import {
 
 /**
  * Native → `vault_change_password`, `vault_password_change_finish`,
- * `vault_change_kdf`, `vault_change_storage`, `vault_key_copies_update`,
+ * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
  * `vault_key_status`, and `vault_rebuild`.
  */
 export const nativeVaultSecurityService: VaultSecurityService = {
@@ -31,8 +31,8 @@ export const nativeVaultSecurityService: VaultSecurityService = {
     return rpcVaultChangeStorage(vaultId, input.password, input.storage, input.job);
   },
 
-  updateKeyCopies(vaultId, job) {
-    return rpcVaultKeyCopiesUpdate(vaultId, job);
+  updateBlobs(vaultId, job) {
+    return rpcVaultBlobsUpdate(vaultId, job);
   },
 
   keyStatus(vaultId) {

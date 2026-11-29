@@ -63,6 +63,7 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       storeBytes: 2048,
       heldBytes: 0,
       filesBytes: 1024,
+      erasing: { items: 0, bytes: 0 },
       logicalFileCount: 4,
     },
     passwordInSession: true,
@@ -317,6 +318,7 @@ describe("buildVaultInfoSections", () => {
           storeBytes: null,
           heldBytes: null,
           filesBytes: null,
+          erasing: null,
           logicalFileCount: null,
         },
       }),
@@ -374,6 +376,38 @@ describe("buildVaultInfoSections", () => {
       t,
     );
     expect(field(sections, "held_size")).toBe("2.0 KB");
+  });
+
+  it("shows what waits to be erased only while something does", () => {
+    const base = snapshot();
+    expect(field(buildVaultInfoSections(base, t), "erasing")).toBeUndefined();
+    for (const erasing of ["measuring", null] as const) {
+      const sections = buildVaultInfoSections(
+        { ...base, runtime: { ...base.runtime, erasing } },
+        t,
+      );
+      expect(field(sections, "erasing")).toBeUndefined();
+    }
+    const sections = buildVaultInfoSections(
+      { ...base, runtime: { ...base.runtime, erasing: { items: 3, bytes: 2048 } } },
+      t,
+    );
+    expect(field(sections, "erasing")).toBe(
+      `modal.info.value.erasing:${JSON.stringify({ count: 3, size: "2.0 KB" })}`,
+    );
+  });
+
+  it("shows the overwriting mode and whether file sizes are hidden", () => {
+    const settings = vaultSettingsFixture();
+    settings.security = { ...settings.security, overwrite: "all", hide_sizes: false };
+    const sections = buildVaultInfoSections(snapshot({ settings }), t);
+    expect(field(sections, "overwrite")).toBe("modal.delete_mode.all.title");
+    expect(field(sections, "hide_sizes")).toBe("modal.info.value.no");
+    const reading = buildVaultInfoSections(snapshot({ settings: "reading" }), t);
+    const loading = reading
+      .flatMap((section) => section.fields)
+      .find((one) => one.id === "overwrite");
+    expect(loading?.loading).toBe(true);
   });
 
   it("says a cut-off import is not finished, and when it began, for that vault only", () => {

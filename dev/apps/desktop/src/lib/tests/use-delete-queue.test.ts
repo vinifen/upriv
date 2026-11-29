@@ -141,10 +141,11 @@ describe("useDeleteQueue", () => {
       item: vault("notes", { mode: "all", outsideBackups: true }),
       outcome: VAULT_DONE,
     });
-    expect(backupService.deleteBackups.mock.calls[0][1]).toMatchObject({
+    // Core reads the mode from the vault's setting: the request names none.
+    expect(backupService.deleteBackups.mock.calls[0][1]).toEqual({
       keys: ["data/a.zip"],
-      mode: "none",
       now: false,
+      job: expect.any(String),
     });
     expect(result.current.waiting).toEqual([]);
 

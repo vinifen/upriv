@@ -1,3 +1,4 @@
+import { parseDeleteMode } from "../delete-mode";
 import {
   ENCRYPTED_FOLDER_SWITCHES,
   VAULT_BACKUP_LIST,
@@ -64,6 +65,8 @@ export function applyEmbeddedVaultSettings(
   const security = {
     wipe_passes: source.security.wipe_passes,
     wipe_pattern: source.security.wipe_pattern,
+    overwrite: source.security.overwrite,
+    hide_sizes: source.security.hide_sizes,
   };
   const next: CreateVaultDraft = {
     ...draft,
@@ -237,9 +240,12 @@ export function parseEmbeddedVaultSettings(
         keep_current: keepCurrent,
         devices: parseDeviceGroups(settings.backup.devices, VAULT_BACKUP_LIST),
       },
+      // A value Upriv does not know, or none, reads as the default, as core reads a stored one.
       security: {
         wipe_passes: wipePasses,
         wipe_pattern: wipePattern,
+        overwrite: parseDeleteMode(settings.security.overwrite),
+        hide_sizes: bool(settings.security.hide_sizes) ?? true,
       },
       auto_close: {
         enabled: autoEnabled,

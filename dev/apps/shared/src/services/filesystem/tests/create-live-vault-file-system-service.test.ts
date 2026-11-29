@@ -32,7 +32,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     createFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
     createFolder: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
     ensureFolder: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
-    delete: async () => 1,
+    delete: async () => ({ revision: 1, stopped: false }),
     rename: async () => ({ path: "/renamed", revision: 1 }),
     move: async () => ({ path: "/moved", revision: 1 }),
     osPath: async (): Promise<OsFolderAnswer> => ({ state: "ready", osPath: "/tmp/mount" }),
@@ -40,7 +40,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     plainUnsend: async () => ({ removed: 0, kept: 0 }),
     held: async () => ({ items: [] }),
     heldRestore: async () => ({ paths: [], revision: 1 }),
-    heldDelete: async () => 1,
+    heldDelete: async () => ({ revision: 1, stopped: false }),
     ...overrides,
   };
 }
@@ -122,7 +122,7 @@ describe("createLiveVaultFileSystemService", () => {
   it("deletes the created node when import write fails", async () => {
     const created = { path: "/photo.jpg", revision: 1 };
     const createFile = vi.fn(async () => created);
-    const deleteFn = vi.fn(async () => 2);
+    const deleteFn = vi.fn(async () => ({ revision: 2, stopped: false }));
     const fs = createLiveVaultFileSystemService(
       rpcStub({
         createFile,
@@ -135,7 +135,44 @@ describe("createLiveVaultFileSystemService", () => {
     await expect(fs.importFile("v", "/", "photo.jpg", "data")).rejects.toMatchObject({
       code: VAULT_ERROR_CODES.FILE_TOO_LARGE,
     });
+    // A discard sends no job: nothing can stop it.
     expect(deleteFn).toHaveBeenCalledWith("v", "/photo.jpg");
+  });
+
+  it("tells how a delete ended: done, its overwrite stopped, refused before it began, or failed", async () => {
+    const outcome = (answer: () => Promise<{ revision: number; stopped: boolean }>) => {
+      const remove = vi.fn(answer);
+      return {
+        remove,
+        ended: createLiveVaultFileSystemService(rpcStub({ delete: remove })).deletePath(
+          "v",
+          "/a.txt",
+          "job-1",
+        ),
+      };
+    };
+    const done = outcome(async () => ({ revision: 2, stopped: false }));
+    await expect(done.ended).resolves.toBe("deleted");
+    expect(done.remove).toHaveBeenCalledWith("v", "/a.txt", "job-1");
+    await expect(outcome(async () => ({ revision: 2, stopped: true })).ended).resolves.toBe(
+      "stopped",
+    );
+    await expect(
+      outcome(async () => {
+        throw new RpcError("job_cancelled", "stopped");
+      }).ended,
+    ).resolves.toBe("cancelled");
+    // Already gone: another delete won.
+    await expect(
+      outcome(async () => {
+        throw new RpcError(VAULT_ERROR_CODES.PATH_NOT_FOUND, "gone");
+      }).ended,
+    ).resolves.toBe("deleted");
+    await expect(
+      outcome(async () => {
+        throw new RpcError("io_error", "disk");
+      }).ended,
+    ).resolves.toBe("failed");
   });
 
   it("returns null only when the path is missing, and rethrows other read errors", async () => {
@@ -291,7 +328,7 @@ describe("createLiveVaultFileSystemService", () => {
       ],
     }));
     const heldRestore = vi.fn(async () => ({ paths: ["/docs/b.txt"], revision: 3 }));
-    const heldDelete = vi.fn(async () => 4);
+    const heldDelete = vi.fn(async () => ({ revision: 4, stopped: false }));
     const fs = createLiveVaultFileSystemService(rpcStub({ held, heldRestore, heldDelete }));
 
     await expect(fs.getHeld("v")).resolves.toEqual([
@@ -308,8 +345,11 @@ describe("createLiveVaultFileSystemService", () => {
       revision: 3,
     });
     expect(heldRestore).toHaveBeenCalledWith("v", ["a.blob"]);
-    await expect(fs.deleteHeld("v", ["b.blob"])).resolves.toBe(4);
-    expect(heldDelete).toHaveBeenCalledWith("v", ["b.blob"]);
+    await expect(fs.deleteHeld("v", ["b.blob"], "job-1")).resolves.toEqual({
+      revision: 4,
+      stopped: false,
+    });
+    expect(heldDelete).toHaveBeenCalledWith("v", ["b.blob"], "job-1");
   });
 
   it("asks core whether a preview fits in free RAM", async () => {

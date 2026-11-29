@@ -31,6 +31,8 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
     security: {
       wipe_passes: 2,
       wipe_pattern: "zeros",
+      overwrite: "all",
+      hide_sizes: false,
     },
     auto_close: {
       enabled: true,
@@ -77,6 +79,8 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.backup.skip_unchanged).toBe(false);
     expect(next.backup.keep_current).toBe(false);
     expect(next.security.wipe_passes).toBe(2);
+    expect(next.security.overwrite).toBe("all");
+    expect(next.security.hide_sizes).toBe(false);
     expect(next.seven_zip.solid).toBe(true);
     expect(next.file_manager.confirm_delete).toBe(false);
     expect(next.kdf.unlock_preset).toBe("128mib");
@@ -213,5 +217,21 @@ describe("parseEmbeddedVaultSettings", () => {
 
   it("ignores a record without settings", () => {
     expect(parseEmbeddedVaultSettings({ ok: true })).toBeNull();
+  });
+
+  it("carries the overwriting settings, and reads a missing or unknown one as its default", () => {
+    expect(parseEmbeddedVaultSettings({ settings: settings() })?.settings.security).toMatchObject({
+      overwrite: "all",
+      hide_sizes: false,
+    });
+    const carried = settings();
+    const bare = {
+      ...carried,
+      security: { wipe_passes: 2, wipe_pattern: "zeros", overwrite: "shred" },
+    };
+    expect(parseEmbeddedVaultSettings({ settings: bare })?.settings.security).toMatchObject({
+      overwrite: "keys",
+      hide_sizes: true,
+    });
   });
 });

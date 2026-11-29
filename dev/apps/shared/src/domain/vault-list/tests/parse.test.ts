@@ -57,6 +57,15 @@ describe("parseVaultListItemWire", () => {
     expect(row({}).deleteMode).toBeUndefined();
   });
 
+  it("reads the Overwriting setting, a missing or unknown one as keys", () => {
+    const row = (fields: Record<string, unknown>) =>
+      parseVaultListItemWire({ id: "notes", displayName: "Notes", ...fields });
+    expect(row({ overwrite: "all" }).overwrite).toBe("all");
+    expect(row({ overwrite: "none" }).overwrite).toBe("none");
+    expect(row({ overwrite: "shred" }).overwrite).toBe("keys");
+    expect(row({}).overwrite).toBe("keys");
+  });
+
   it("collapses extra spaces in displayName", () => {
     const item = parseVaultListItemWire({
       id: "notes",

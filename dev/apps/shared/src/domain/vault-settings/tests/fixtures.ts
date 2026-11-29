@@ -33,6 +33,8 @@ export function vaultSettingsFixture(
     security: {
       wipe_passes: 1,
       wipe_pattern: "random",
+      overwrite: "keys",
+      hide_sizes: true,
     },
     auto_close: {
       enabled: false,

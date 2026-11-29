@@ -118,6 +118,15 @@ describe("parseBackupSaved", () => {
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);
     expect(saved.switches).toHaveLength(1);
     expect(saved.switches[0].to).toEqual({ kind: "fixed", choice: "data_folder" });
+    expect(saved.outsideBackups).toBe(false);
+  });
+
+  it("says when zips of the vault are recorded outside the data folder", () => {
+    const saved = parseBackupSaved({ backup: WIRE_ENTRY, switches: [], outsideBackups: true });
+    expect(saved.outsideBackups).toBe(true);
+    expect(parseBackupSaved({ backup: WIRE_ENTRY, outsideBackups: "yes" }).outsideBackups).toBe(
+      false,
+    );
   });
 });
 

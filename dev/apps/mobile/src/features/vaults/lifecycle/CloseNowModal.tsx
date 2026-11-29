@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { closeNowNoticeKeys, storageModeIsPlaintext, type VaultListItem } from "@upriv/shared";
+import { closeNowNoticeKeys, type VaultListItem } from "@upriv/shared";
 import { Button, Checkbox, Modal, ModalFooterActions } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -52,7 +52,7 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
             {t("modal.close_now.intro")}
           </Text>
           <View style={{ gap: 6 }}>
-            {closeNowNoticeKeys(storageModeIsPlaintext(vault.storageMode)).map((key) => (
+            {closeNowNoticeKeys(vault).map((key) => (
               <View key={key} style={{ flexDirection: "row", gap: 8 }}>
                 <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>•</Text>
                 <Text style={[typography.body, { color: colors.onSurfaceVariant, flex: 1 }]}>

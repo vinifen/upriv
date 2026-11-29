@@ -142,7 +142,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_password_change_finish" => vault_password_change_finish(req.params),
         "vault_change_kdf" => vault_change_kdf(req.params),
         "vault_change_storage" => vault_change_storage(req.params),
-        "vault_key_copies_update" => vault_key_copies_update(req.params),
+        "vault_blobs_update" => vault_blobs_update(req.params),
         "vault_rebuild" => vault_rebuild(req.params),
         "vault_close_phase" => vault_close_phase(req.params),
         "vault_close_hurry" => vault_close_hurry(req.params),
@@ -1152,7 +1152,7 @@ struct VaultJobParams {
 /// one is behind, then every blob padded or not as the vault's Hide file
 /// sizes says. Answers `{ keyCopies, sizes }`, each `done` at once when
 /// nothing of it is due.
-fn vault_key_copies_update(params: Value) -> RpcResponse {
+fn vault_blobs_update(params: Value) -> RpcResponse {
     let parsed: VaultJobParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -2154,7 +2154,7 @@ mod contract_tests {
         "vault_password_change_finish",
         "vault_change_kdf",
         "vault_change_storage",
-        "vault_key_copies_update",
+        "vault_blobs_update",
         "vault_rebuild",
         "vault_close_phase",
         "vault_close_hurry",

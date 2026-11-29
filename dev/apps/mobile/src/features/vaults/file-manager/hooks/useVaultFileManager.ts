@@ -61,6 +61,7 @@ import {
 import {
   useExplorerProblems,
   useExplorerSearch,
+  useFileDeleteJobs,
   useFolderFallback,
   useOpenTabContents,
   useOsFolderReady,
@@ -405,11 +406,18 @@ export function useVaultFileManager({
     (error: unknown) => showToast(t(mobileErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
   );
-  const held = useVaultHeld(fs, vaultId, {
-    mutated: treeMutated,
-    synced: syncTree,
-    failed: showHeldError,
-  });
+  const { run: runDelete } = useFileDeleteJobs(jobs);
+  /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
+  const deleteStopped = useCallback(
+    () => showToast(t("modal.file_manager.toast.delete_stopped")),
+    [showToast, t],
+  );
+  const held = useVaultHeld(
+    fs,
+    vaultId,
+    { mutated: treeMutated, synced: syncTree, failed: showHeldError, stopped: deleteStopped },
+    runDelete,
+  );
 
   /** Why the editor cannot show `path` (`editorFileProblem`). */
   const fileProblem = useCallback(
@@ -901,25 +909,32 @@ export function useVaultFileManager({
 
   /**
    * Take `path` off the tree at once, with any import still on its way into
-   * it, while core deletes it. Its tabs close once core confirms, so a failed
-   * delete keeps their edits; it says so and shows the tree core holds.
+   * it, while core deletes it as one of the file manager's delete jobs. Its
+   * tabs close once core confirms, so a failed delete keeps their edits; it
+   * says so and shows the tree core holds. A Stop before core started it
+   * leaves the path where it was; a Stop after keeps the delete.
    */
   const deleteNow = useCallback(
     (path: string, name: string) => {
       setTree((prev) => removeNode(prev, path));
       setPendingImports((prev) => dropPendingUnder(prev, path));
       setActiveImportWrites((prev) => dropActiveImportWritesUnder(prev, path));
-      void fs.deletePath(vaultId, path).then(async (deleted) => {
-        if (!deleted) {
+      void runDelete((job) => fs.deletePath(vaultId, path, job)).then(async (ended) => {
+        if (ended === "failed") {
           showToast(t("modal.file_manager.toast.delete_failed", { name }));
           await reloadTree();
           return;
         }
+        if (ended === "cancelled") {
+          await reloadTree();
+          return;
+        }
+        if (ended === "stopped") deleteStopped();
         dispatch({ type: "remove_paths", paths: [path] });
         await syncTree().catch(() => undefined);
       });
     },
-    [dispatch, fs, reloadTree, setTree, showToast, syncTree, t, vaultId],
+    [deleteStopped, dispatch, fs, reloadTree, runDelete, setTree, showToast, syncTree, t, vaultId],
   );
 
   const requestDelete = useCallback(

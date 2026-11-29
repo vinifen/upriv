@@ -21,6 +21,24 @@ export interface FolderRemoval {
 }
 
 /**
+ * What a delete of an open vault's files answered (`vault_fs_delete`,
+ * `vault_fs_held_delete`): the tree revision after it, and whether the Stop
+ * ended the overwrite of what it let go of, which then waits for the next
+ * normal close.
+ */
+export interface FsDeleted {
+  revision: number;
+  stopped: boolean;
+}
+
+/**
+ * How a delete from the file manager ended: `deleted`; `stopped`, gone, with
+ * the rest of its overwrite left for the next normal close; `cancelled`,
+ * stopped before core started it, so nothing went; or `failed`.
+ */
+export type FileDeleteEnd = "deleted" | "stopped" | "cancelled" | "failed";
+
+/**
  * Open-vault workspace file tree. Mutations persist into `store/` via the
  * daemon / FFI. Path-kind helpers stay sync (extension only).
  */
@@ -73,8 +91,12 @@ export interface VaultFileSystemService {
   createFolder(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
   ensureFolder(vaultId: string, parentPath: string, folderName: string): Promise<string | null>;
   renamePath(vaultId: string, path: string, newName: string): Promise<string | null>;
-  /** True once `path` is gone, also when it was gone already. */
-  deletePath(vaultId: string, path: string): Promise<boolean>;
+  /**
+   * Delete `path` as the job `job` (`vault_fs_delete`), whose Stop
+   * (`job_cancel`) ends the overwrite of what the delete lets go of. A path
+   * gone already counts as deleted.
+   */
+  deletePath(vaultId: string, path: string, job: string): Promise<FileDeleteEnd>;
   movePath(vaultId: string, fromPath: string, toFolderPath: string): Promise<string | null>;
   /**
    * Where `path` is in the OS: on the unlocked folder of an encrypted vault,
@@ -94,7 +116,11 @@ export interface VaultFileSystemService {
    * and the tree revision.
    */
   restoreHeld(vaultId: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
-  /** Delete these set-aside items for good. Resolves to the tree revision. */
-  deleteHeld(vaultId: string, names: string[]): Promise<number>;
+  /**
+   * Delete these set-aside items for good as the job `job`
+   * (`vault_fs_held_delete`), whose Stop ends the overwrite as `deletePath`'s
+   * does.
+   */
+  deleteHeld(vaultId: string, names: string[], job: string): Promise<FsDeleted>;
   languageFromPath(path: string): VaultFileLanguage;
 }

@@ -283,12 +283,13 @@ private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
 
 /**
  * Same lanes as the desktop daemon (`upriv-daemon` `wire.rs`), plus a light
- * lane for everything else. Argon2, close, keys, delete, key copies, and pack
- * are one thread each. File import uses up to two threads, the phone cap in
- * `import_slots_for`. A one-core phone uses one thread.
+ * lane for everything else. Argon2, close, keys, delete, the blobs update,
+ * and pack are one thread each. File import, which the file manager's deletes
+ * share, uses up to two threads, the phone cap in `import_slots_for`. A
+ * one-core phone uses one thread.
  *
  * Method names match `is_argon2_bound_method`, `is_lifecycle_io_method`,
- * `is_keys_io_method`, `is_delete_io_method`, `is_key_copies_io_method`,
+ * `is_keys_io_method`, `is_delete_io_method`, `is_blobs_update_io_method`,
  * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`, and
  * `is_folder_method`.
  */
@@ -303,7 +304,7 @@ private object CoreLanes {
   private val lifecycle = single("upriv-fs-io")
   private val keys = single("upriv-keys")
   private val delete = single("upriv-delete")
-  private val keyCopies = single("upriv-key-copies")
+  private val blobsUpdate = single("upriv-blobs-update")
   val pack = single("upriv-pack")
   private val dataFolder = single("upriv-data-folder")
   private val folderNames = AtomicInteger()
@@ -338,7 +339,7 @@ private object CoreLanes {
     "vault_change_password", "vault_password_change_finish", "vault_change_kdf",
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete" -> delete
-    "vault_key_copies_update" -> keyCopies
+    "vault_blobs_update" -> blobsUpdate
     "vault_fs_import_os_file", "vault_import_probe",
     "vault_fs_delete", "vault_fs_held_delete" -> importFiles
     "vault_import_zip",

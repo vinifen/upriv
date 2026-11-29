@@ -91,11 +91,12 @@ pub fn is_delete_io_method(method: &str) -> bool {
     matches!(method, "vault_delete" | "backup_delete")
 }
 
-/// The pass after an open that makes every key copy the header's. Own worker:
-/// it runs beside the session, one blob at a time, and must not wait behind
-/// a long export or a password change.
-pub fn is_key_copies_io_method(method: &str) -> bool {
-    method == "vault_key_copies_update"
+/// The pass after an open that brings every blob in line with the vault: its
+/// key copy the header's, its size rounded or not. Own worker: it runs beside
+/// the session, one blob at a time, and must not wait behind a long export or
+/// a password change.
+pub fn is_blobs_update_io_method(method: &str) -> bool {
+    method == "vault_blobs_update"
 }
 
 /// Zip and `.7z` import, portable export, the wipes of what a crashed plain-text
@@ -176,7 +177,7 @@ pub enum HeavyLane {
     Lifecycle,
     Keys,
     Delete,
-    KeyCopies,
+    BlobsUpdate,
     Pack,
     Import,
     DataFolder,
@@ -202,8 +203,8 @@ pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
     if is_delete_io_method(method) {
         return Some(HeavyLane::Delete);
     }
-    if is_key_copies_io_method(method) {
-        return Some(HeavyLane::KeyCopies);
+    if is_blobs_update_io_method(method) {
+        return Some(HeavyLane::BlobsUpdate);
     }
     if is_import_io_method(method) {
         return Some(HeavyLane::Import);
@@ -297,8 +298,8 @@ mod tests {
         assert_eq!(heavy_lane("vault_delete", &empty), Some(HeavyLane::Delete));
         assert_eq!(heavy_lane("backup_delete", &empty), Some(HeavyLane::Delete));
         assert_eq!(
-            heavy_lane("vault_key_copies_update", &empty),
-            Some(HeavyLane::KeyCopies)
+            heavy_lane("vault_blobs_update", &empty),
+            Some(HeavyLane::BlobsUpdate)
         );
         // Close now answers on stdin, beside the close it hurries.
         assert_eq!(heavy_lane("vault_close_hurry", &empty), None);
@@ -437,6 +438,7 @@ mod tests {
             "data_folder_size",
             "folder_status",
             "import_room",
+            "vault_blobs_update",
             "vault_change_kdf",
             "vault_change_password",
             "vault_change_storage",
@@ -456,7 +458,6 @@ mod tests {
             "vault_import_probe",
             "vault_import_zip",
             "vault_ingest_open",
-            "vault_key_copies_update",
             "vault_open",
             "vault_password_change_finish",
             "vault_plain_deletions",

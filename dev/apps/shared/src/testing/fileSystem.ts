@@ -432,7 +432,7 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     ensureFolder: async (vaultId, parentPath, folderName) =>
       ensureVaultFolder(vaultId, parentPath, folderName),
     renamePath: async (vaultId, path, newName) => renameVaultPath(vaultId, path, newName),
-    deletePath: async (vaultId, path) => deleteVaultPath(vaultId, path),
+    deletePath: async (vaultId, path) => (deleteVaultPath(vaultId, path) ? "deleted" : "failed"),
     movePath: async (vaultId, fromPath, toFolderPath) =>
       moveVaultPath(vaultId, fromPath, toFolderPath),
     osPath: async () => {
@@ -448,7 +448,7 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     restoreHeld: async (_vaultId: string, names: string[]) => {
       throw new RpcError(VAULT_ERROR_CODES.HELD_NOT_FOUND, `not held: ${names.join(", ")}`);
     },
-    deleteHeld: async () => 0,
+    deleteHeld: async () => ({ revision: 0, stopped: false }),
     previewFits: async () => true,
     languageFromPath: (path: string) => languageFromPath(path),
   };

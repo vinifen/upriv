@@ -1,3 +1,4 @@
+import { parseDeleteMode, type DeleteMode } from "../delete-mode";
 import type { StorageMode } from "../vault/types";
 import type { KdfUnlockPreset } from "./kdf";
 import { normalizeStoredName } from "../format/storedName";
@@ -31,14 +32,15 @@ export {
 
 /**
  * Preference sections of vault settings, Backup before Auto-close as the
- * create window lists them. Lock is always close. The storage value has its
- * own screen (Storage), which takes the password.
+ * create window lists them, and Overwriting last. Lock is always close. The
+ * storage value has its own screen (Storage), which takes the password.
  */
 export const VAULT_SETTINGS_SECTIONS = [
   "vault",
   "unlocked_folder",
   "backup",
   "auto_close",
+  "overwriting",
 ] as const;
 
 export type VaultSettingsSectionId = (typeof VAULT_SETTINGS_SECTIONS)[number];
@@ -102,7 +104,11 @@ export function sevenZipPatchFromCompressionPreset(
 
 const ENCRYPTED_SWITCHES = new Set<EncryptedFolderSwitch>(ENCRYPTED_FOLDER_SWITCHES);
 
-/** Normalize display name, the lists, and seven_zip. */
+/**
+ * Normalize display name, the lists, seven_zip, and the overwriting settings:
+ * a mode that is absent or unknown reads as `keys`, and Hide file sizes is on
+ * unless it is off.
+ */
 export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): VaultSettingsConfig {
   const encrypted = config.unlocked_folder?.encrypted;
   return {
@@ -110,6 +116,11 @@ export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): Vault
     vault: {
       ...config.vault,
       display_name: normalizeStoredName(config.vault.display_name),
+    },
+    security: {
+      ...config.security,
+      overwrite: parseDeleteMode(config.security?.overwrite),
+      hide_sizes: config.security?.hide_sizes !== false,
     },
     unlocked_folder: {
       encrypted: encrypted && ENCRYPTED_SWITCHES.has(encrypted) ? encrypted : "inherit",
@@ -182,6 +193,15 @@ export interface VaultSettingsConfig {
   security: {
     wipe_passes: number;
     wipe_pattern: WipePattern;
+    /**
+     * Overwriting: how what the open vault lets go of leaves the disk (a
+     * deleted or replaced file, the old parts of an edited one, Set-aside data
+     * deleted for good, the old backups a close replaces), read each time one
+     * goes.
+     */
+    overwrite: DeleteMode;
+    /** Hide file sizes: every stored file's size rounded. Applies from the next open. */
+    hide_sizes: boolean;
     /** ISO 8601 UTC; set by app on change-password — not shown in settings UI. */
     password_changed_at?: string;
   };

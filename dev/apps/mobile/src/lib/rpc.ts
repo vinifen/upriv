@@ -53,18 +53,18 @@ import {
   parseCloseVaultOutcome,
   parseImportedInto,
   parseJobStatus,
-  parseKeyCopiesUpdate,
+  parseBlobsUpdate,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
   parseUnlockRamChangeResult,
   parseVaultDiskUsage,
   parseVaultKeyStatus,
+  type BlobsUpdate,
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
   type ImportedInto,
   type ImportIntoInput,
   type ImportRoomRequest,
-  type KeyCopies,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
   type UnlockRamChangeResult,
@@ -113,6 +113,7 @@ import {
   type VaultGroupListResult,
   type VaultGroupUpdateInput,
   type FolderRemoval,
+  type FsDeleted,
   type VaultListItem,
   type VaultListChanges,
   type VaultRebuildResult,
@@ -745,11 +746,9 @@ export async function rpcVaultChangeStorage(
   return result;
 }
 
-/** The job after an open: every key copy made the header's, when one is behind. */
-export async function rpcVaultKeyCopiesUpdate(id: string, job: string): Promise<KeyCopies> {
-  return parseKeyCopiesUpdate(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_KEY_COPIES_UPDATE, { id, job }),
-  );
+/** The job after an open: every blob's key copy and size in line with the vault. */
+export async function rpcVaultBlobsUpdate(id: string, job: string): Promise<BlobsUpdate> {
+  return parseBlobsUpdate(await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_BLOBS_UPDATE, { id, job }));
 }
 
 /** Where an open vault's keys stand; null while it has no open session. */
@@ -835,6 +834,14 @@ function requireRevision(raw: unknown, label: string): number {
     throw new RpcError(BRIDGE.INVALID_RESPONSE, `${label}: expected revision`, raw);
   }
   return revision;
+}
+
+/** A delete's answer: the tree revision, and whether its Stop ended the overwrite. */
+function requireFsDeleted(raw: unknown, label: string): FsDeleted {
+  return {
+    revision: requireRevision(raw, label),
+    stopped: requireRecord(raw, label).stopped === true,
+  };
 }
 
 function requireCount(raw: unknown, field: string, label: string): number {
@@ -1095,9 +1102,14 @@ export async function rpcVaultFsHeldRestore(
   return { paths, revision: requireRevision(raw, "vault_fs_held_restore") };
 }
 
-export async function rpcVaultFsHeldDelete(id: string, names: string[]): Promise<number> {
-  return requireRevision(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD_DELETE, { id, names }),
+/** Delete set-aside items for good as the job `job`, whose Stop ends their overwrite. */
+export async function rpcVaultFsHeldDelete(
+  id: string,
+  names: string[],
+  job: string,
+): Promise<FsDeleted> {
+  return requireFsDeleted(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD_DELETE, { id, names, job }),
     "vault_fs_held_delete",
   );
 }
@@ -1224,9 +1236,13 @@ export async function rpcVaultFsEnsureFolder(
   );
 }
 
-export async function rpcVaultFsDelete(id: string, path: string): Promise<number> {
-  return requireRevision(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_DELETE, { id, path }),
+/**
+ * Delete `path`, as the file manager's job `job` when it names one, whose
+ * Stop ends the overwrite of what the delete lets go of.
+ */
+export async function rpcVaultFsDelete(id: string, path: string, job?: string): Promise<FsDeleted> {
+  return requireFsDeleted(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_DELETE, { id, path, job }),
     "vault_fs_delete",
   );
 }
@@ -1282,8 +1298,9 @@ export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
 }
 
 /**
- * Delete the backups `input.keys` as the job `input.job`, in `input.mode`. A
- * key whose delete did not finish goes on with the mode it began with.
+ * Delete the backups `input.keys` as the job `input.job`, by the vault's
+ * Overwriting setting. A key whose delete did not finish goes on with the
+ * mode it began with.
  */
 export async function rpcBackupDelete(
   id: string,
@@ -1293,7 +1310,6 @@ export async function rpcBackupDelete(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DELETE, {
       id,
       keys: [...input.keys],
-      mode: input.mode,
       now: input.now,
       job: input.job,
     }),

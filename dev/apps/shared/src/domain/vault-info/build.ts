@@ -1,4 +1,5 @@
 import type { VaultBackupEntry, VaultBackupSection } from "../backups";
+import { DELETE_MODE_I18N } from "../delete-mode";
 import { deviceName, type OsNames } from "../device";
 import { choiceNameLabel, fixedChoiceLabel } from "../folder-lists";
 import { formatBytes } from "../format/bytes";
@@ -251,6 +252,19 @@ export function buildVaultInfoSections(
           },
         ]
       : []),
+    // Only while something waits for its overwrite.
+    ...(runtime.erasing !== null && runtime.erasing !== "measuring" && runtime.erasing.items > 0
+      ? [
+          {
+            id: "erasing",
+            label: t("modal.info.field.erasing"),
+            value: t("modal.info.value.erasing", {
+              count: runtime.erasing.items,
+              size: formatBytes(runtime.erasing.bytes),
+            }),
+          },
+        ]
+      : []),
   ];
 
   const cryptoFields = [
@@ -409,6 +423,16 @@ export function buildVaultInfoSections(
         id: "file_manager_confirm_delete",
         label: t("modal.settings.field.file_manager.confirm_delete"),
         value: (read) => yesNo(t, read.file_manager.confirm_delete),
+      },
+      {
+        id: "overwrite",
+        label: t("modal.info.field.overwrite"),
+        value: (read) => t(DELETE_MODE_I18N[read.security.overwrite].title),
+      },
+      {
+        id: "hide_sizes",
+        label: t("modal.info.field.hide_sizes"),
+        value: (read) => yesNo(t, read.security.hide_sizes),
       },
     ];
   const configFields: InfoField[] =

@@ -11,15 +11,16 @@
 //! - `upriv-fs-io`: close and the quit (`app_shutdown`).
 //! - `upriv-keys`: the password change and its Finish, the unlock-RAM change,
 //!   and the rebuild: the work that changes a closed vault's keys or header.
-//! - `upriv-delete`: the delete of a vault (each key copy overwritten).
-//! - `upriv-key-copies`: the pass after an open that makes each blob's key
-//!   copy the header's.
+//! - `upriv-delete`: the delete of a vault or of its backups, one at a time.
+//! - `upriv-blobs-update`: the pass after an open that brings every blob in
+//!   line with the vault: its key copy the header's, its size rounded or not.
 //! - `upriv-pack`: zip and `.7z` import, vault and backup export. One at a time.
 //! - `upriv-data-folder`: the zip of the whole data folder, and a phone's copy
 //!   of its private data folder. Work it refuses on the other lanes answers at
 //!   once instead of waiting behind the copy.
-//! - `upriv-import`: file imports and the `.7z` password test. One thread per
-//!   import slot (one file on a single core, up to four on a large desktop).
+//! - `upriv-import`: file imports, the `.7z` password test, and the file
+//!   manager's deletes. One thread per import slot (one file on a single core,
+//!   up to four on a large desktop).
 //! - `upriv-folder`: the calls that reach a folder of a list (a row's status,
 //!   an unlocked folder's attach, the backup folders). Several threads, so the
 //!   rows of a list check side by side; a folder that stopped answering holds
@@ -217,8 +218,8 @@ fn run() -> io::Result<()> {
     let (lifecycle_tx, lifecycle_join) = spawn_named_worker("upriv-fs-io", Arc::clone(&stdout));
     let (keys_tx, keys_join) = spawn_named_worker("upriv-keys", Arc::clone(&stdout));
     let (delete_tx, delete_join) = spawn_named_worker("upriv-delete", Arc::clone(&stdout));
-    let (key_copies_tx, key_copies_join) =
-        spawn_named_worker("upriv-key-copies", Arc::clone(&stdout));
+    let (blobs_update_tx, blobs_update_join) =
+        spawn_named_worker("upriv-blobs-update", Arc::clone(&stdout));
     let (pack_tx, pack_join) = spawn_named_worker("upriv-pack", Arc::clone(&stdout));
     let (data_folder_tx, data_folder_join) =
         spawn_named_worker("upriv-data-folder", Arc::clone(&stdout));
@@ -350,7 +351,7 @@ fn run() -> io::Result<()> {
                         HeavyLane::Lifecycle => &lifecycle_tx,
                         HeavyLane::Keys => &keys_tx,
                         HeavyLane::Delete => &delete_tx,
-                        HeavyLane::KeyCopies => &key_copies_tx,
+                        HeavyLane::BlobsUpdate => &blobs_update_tx,
                         HeavyLane::Pack => &pack_tx,
                         HeavyLane::Import => &import_tx,
                         HeavyLane::DataFolder => &data_folder_tx,
@@ -392,7 +393,7 @@ fn run() -> io::Result<()> {
     for (name, tx, join) in [
         ("keys", keys_tx, keys_join),
         ("delete", delete_tx, delete_join),
-        ("key-copies", key_copies_tx, key_copies_join),
+        ("blobs-update", blobs_update_tx, blobs_update_join),
     ] {
         let _ = tx.send(HeavyJob::Shutdown);
         drop(tx);

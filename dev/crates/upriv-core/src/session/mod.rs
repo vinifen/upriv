@@ -86,7 +86,7 @@ pub struct OpenSession {
     /// next seal or close instead of sealing the index on its own.
     pub pending_layout: Option<Zeroizing<Vec<u8>>>,
     /// The stop flag of the pass after the open running on this session
-    /// (`vault_key_copies_update`, `vault::update_blobs`); a close sets it.
+    /// (`vault_blobs_update`, `vault::update_blobs`); a close sets it.
     #[zeroize(skip)]
     pub(crate) blobs_update: Option<Arc<AtomicBool>>,
     /// The open found the sealed storage value and its copy in `config.toml`

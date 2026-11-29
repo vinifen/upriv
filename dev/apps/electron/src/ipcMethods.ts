@@ -52,7 +52,7 @@ export const ELECTRON_IPC_METHODS = [
   "vault_password_change_finish",
   "vault_change_kdf",
   "vault_change_storage",
-  "vault_key_copies_update",
+  "vault_blobs_update",
   "vault_rebuild",
   "vault_close_phase",
   "vault_close_hurry",

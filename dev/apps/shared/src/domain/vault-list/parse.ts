@@ -85,6 +85,7 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     unlockPreset: parseUnlockPreset(r.unlockPreset),
     plainLeftover: r.plainLeftover === true,
     outsideBackups: r.outsideBackups === true,
+    overwrite: parseDeleteMode(r.overwrite),
     plainRecords: parsePlainRecords(r.plainRecords),
     keyCount: typeof r.keyCount === "number" ? r.keyCount : undefined,
     passwordChange: parsePasswordChange(r.passwordChange),

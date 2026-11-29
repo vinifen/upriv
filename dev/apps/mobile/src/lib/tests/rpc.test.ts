@@ -92,7 +92,7 @@ describe("folder lists on a phone", () => {
     );
   });
 
-  it("sends the keys, the mode, Delete now, and the job with a delete of backups", async () => {
+  it("sends the keys, Delete now, and the job with a delete of backups: core reads the mode", async () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({ ok: true, result: { removed: 1, keptFolders: ["f2"] } }),
     );
@@ -101,7 +101,6 @@ describe("folder lists on a phone", () => {
     await expect(
       rpcBackupDelete("notes", {
         keys: ["data/a.zip", "f2/b.zip"],
-        mode: "none",
         now: false,
         job: "job-2",
       }),
@@ -111,7 +110,6 @@ describe("folder lists on a phone", () => {
       JSON.stringify({
         id: "notes",
         keys: ["data/a.zip", "f2/b.zip"],
-        mode: "none",
         now: false,
         job: "job-2",
       }),

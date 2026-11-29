@@ -46,6 +46,16 @@ describe("a leftover plaintext folder", () => {
   });
 });
 
+describe("the overwriting settings", () => {
+  it("change at any time, open, closing, or closed", () => {
+    for (const session of [null, "open", "closing", "recovery"] as const) {
+      const row = vaultRowFixture({ session });
+      expect(vaultConfigEditAllowed("security.overwrite", row), String(session)).toBe(true);
+      expect(vaultConfigEditAllowed("security.hide_sizes", row), String(session)).toBe(true);
+    }
+  });
+});
+
 describe("a backup export of the vault's backups", () => {
   const row = vaultRowFixture({ id: "notes" });
   const exporting = { backupExportVaultIds: ["notes"] };

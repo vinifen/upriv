@@ -34,7 +34,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     createFolder: async () => null,
     ensureFolder: async () => null,
     renamePath: async () => null,
-    deletePath: async () => false,
+    deletePath: async () => "failed",
     movePath: async () => null,
     osPath: async () => {
       throw new Error("osPath not stubbed");
@@ -43,7 +43,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     removeFromFolder: async () => ({ removed: 0, kept: 0 }),
     getHeld: async () => [],
     restoreHeld: async () => ({ paths: [], revision: 0 }),
-    deleteHeld: async () => 0,
+    deleteHeld: async () => ({ revision: 0, stopped: false }),
     previewFits: async () => true,
     languageFromPath: () => "text",
     ...overrides,
