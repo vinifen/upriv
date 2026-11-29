@@ -864,7 +864,7 @@ Settings modal edits `config.toml` but **does not mirror every key** — advance
 | `[storage]` | — (the **Storage** area, §3.2.3c) | The copy of the sealed value; a save keeps the one on disk |
 | `[auto_close]` | **Preferences / Auto-close:** close after idle time inside Upriv | — |
 | `[file_manager]` | **Preferences / Vault:** `confirm_delete` (Ask before deleting files) | — |
-| `[security]` | **Preferences / Overwriting** (the last section): `overwrite` (keys, none, all, with the Recommended and Not recommended badges), then a note, then `hide_sizes` (Hide file sizes); a plain-text vault adds a line on its folder's wipe | `wipe_passes`, `wipe_pattern`, `password_changed_at` (set by app). Plaintext close overwrites the open folder whatever `overwrite` says; only Close now skips that. |
+| `[security]` | **Preferences / Overwriting** (the last section; the create wizard shows the same section on its General step, after Auto-close): `overwrite` (keys, none, all, with the Recommended and Not recommended badges), then a note, then `hide_sizes` (Hide file sizes); a plain-text vault adds a line on its folder's wipe | `wipe_passes`, `wipe_pattern`, `password_changed_at` (set by app). Plaintext close overwrites the open folder whatever `overwrite` says; only Close now skips that. |
 | Password / Unlock RAM / Storage | Settings **areas** (not TOML sections): change password; change Argon2id preset; change the storage value | Cost lives in `store/header/vault.header`, never a `[kdf]` section; the storage value in the sealed index |
 | `[seven_zip]` | compression preset (**none/low/medium/high** → `archive_mode` + `compression_level`), `encrypt_file_names` | `solid` (default `false`) |
 

@@ -51,6 +51,7 @@ import {
   VaultSettingsCloseSection,
   VaultSettingsGroupSection,
   VaultSettingsKdfSection,
+  VaultSettingsOverwritingSection,
   VaultSettingsSection,
   VaultSettingsStorageSection,
   VaultSettingsUnlockedFolderSection,
@@ -630,6 +631,16 @@ function CreateVaultGeneralStep({
             onAutoCloseChange={(patch) =>
               onChange({ auto_close: { ...draft.auto_close, ...patch } })
             }
+          />
+        </SettingsLockedFields>
+      </VaultSettingsSection>
+
+      <VaultSettingsSection title={t("modal.settings.section.overwriting")} defaultOpen>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsOverwritingSection
+            config={draft.security}
+            plaintext={draft.storage.mode === "upriv_plain"}
+            onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
           />
         </SettingsLockedFields>
       </VaultSettingsSection>

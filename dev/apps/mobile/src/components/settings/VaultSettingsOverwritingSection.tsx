@@ -5,9 +5,12 @@ import { spacing } from "@/theme/tokens";
 import { DeleteModeOptions } from "./DeleteModeChoice";
 import { FieldHint, SwitchRow } from "./settingsFields";
 
+/** The two `[security]` fields the section edits, in vault settings and in the create wizard. */
+type OverwritingConfig = Pick<VaultSettingsConfig["security"], "overwrite" | "hide_sizes">;
+
 interface VaultSettingsOverwritingSectionProps {
-  config: VaultSettingsConfig["security"];
-  onChange: (patch: Partial<VaultSettingsConfig["security"]>) => void;
+  config: OverwritingConfig;
+  onChange: (patch: Partial<OverwritingConfig>) => void;
   /** The vault stores plain text: the wipe of its folder at close gets its own line. */
   plaintext: boolean;
 }

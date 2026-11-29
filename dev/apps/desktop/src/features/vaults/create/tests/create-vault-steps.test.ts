@@ -90,6 +90,7 @@ describe("the .7z field locks", () => {
       "modal.settings.section.kdf",
       "modal.settings.section.backup",
       "modal.settings.section.auto_close",
+      "modal.settings.section.overwriting",
     ]) {
       const section = screen.getByRole("button", { name: title }) as HTMLButtonElement;
       expect(section.disabled).toBe(false);
@@ -101,7 +102,7 @@ describe("the .7z field locks", () => {
     const lockedSections = [...document.querySelectorAll("fieldset:disabled")].filter(
       (fieldset) => !fieldset.parentElement?.closest("fieldset:disabled"),
     );
-    expect(lockedSections.length).toBe(3);
+    expect(lockedSections.length).toBe(4);
     expect(isDisabled("modal.settings.field.group.new_name")).toBe(false);
   });
 
@@ -122,6 +123,57 @@ describe("the .7z field locks", () => {
     show("password", sevenZip({ passwordValidated: true, password: "secret" }));
     expect(screen.getByRole("status").textContent).toBe("vault.create.password_no_settings");
     expect(isDisabled("vault.create.password_hint")).toBe(false);
+  });
+});
+
+describe("the Overwriting section", () => {
+  afterEach(cleanup);
+
+  function mode(value: "keys" | "none" | "all"): HTMLInputElement {
+    return screen.getByRole("radio", {
+      name: new RegExp(`modal\\.delete_mode\\.${value}\\.title`),
+    });
+  }
+
+  it("sits on the General step after Auto-close, on the defaults, open", () => {
+    show("general", createEmptyCreateVaultDraft([]));
+    const titles = screen
+      .getAllByRole("button")
+      .map((button) => button.textContent ?? "")
+      .filter((text) => text.startsWith("modal.settings.section."));
+    expect(titles.indexOf("modal.settings.section.overwriting")).toBe(
+      titles.indexOf("modal.settings.section.auto_close") + 1,
+    );
+    expect(mode("keys").checked).toBe(true);
+    const sizes = screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" });
+    expect(sizes.getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByText("modal.settings.field.overwrite.plain_note")).toBeNull();
+  });
+
+  it("puts the choices into the draft's security, keeping its other fields", () => {
+    const draft = createEmptyCreateVaultDraft([]);
+    const onChange = show("general", draft);
+    fireEvent.click(mode("all"));
+    expect(onChange).toHaveBeenLastCalledWith({
+      security: { ...draft.security, overwrite: "all" },
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" }));
+    expect(onChange).toHaveBeenLastCalledWith({
+      security: { ...draft.security, hide_sizes: false },
+    });
+  });
+
+  it("shows a carried setting, and the plain-text line for a plain-text vault", () => {
+    const empty = createEmptyCreateVaultDraft([]);
+    show("general", {
+      ...empty,
+      storage: { mode: "upriv_plain", plain_files: "chosen" },
+      security: { ...empty.security, overwrite: "none", hide_sizes: false },
+    });
+    expect(mode("none").checked).toBe(true);
+    const sizes = screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" });
+    expect(sizes.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText("modal.settings.field.overwrite.plain_note")).toBeTruthy();
   });
 });
 
