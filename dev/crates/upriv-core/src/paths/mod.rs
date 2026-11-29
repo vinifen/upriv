@@ -111,6 +111,11 @@ pub const HELD_DIR_NAME: &str = "held";
 /// zips leave it out.
 pub const ERASING_DIR_NAME: &str = "erasing";
 
+/// The positions list, in `store/`: where the pieces of each blob of the
+/// tree its last close sealed sit, readable with no password
+/// (`vault::positions`). Backups and store zips carry it.
+pub const POSITIONS_FILE_NAME: &str = "positions.json";
+
 /// Atomically write `bytes` to `path` (temp + `sync_all` + rename + parent fsync).
 /// The destination is never truncated in place, on a storage-access folder
 /// too: a drive pulled mid-write keeps the previous bytes.

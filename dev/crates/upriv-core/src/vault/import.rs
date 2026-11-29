@@ -397,7 +397,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_backup_being_copied_into_a_new_vault_is_held_until_the_copy_ends() {
-        use crate::vault::{delete_backups, delete_vault, DeleteMode};
+        use crate::vault::{delete_backups, delete_vault};
         use std::cell::RefCell;
         use std::rc::Rc;
 
@@ -425,7 +425,6 @@ mode = "encrypted_dir"
                 &during,
                 "notes",
                 std::slice::from_ref(&asked),
-                DeleteMode::Keys,
                 false,
                 &test_job_id(),
             );
@@ -451,12 +450,63 @@ mode = "encrypted_dir"
             &root,
             "notes",
             std::slice::from_ref(&key),
-            DeleteMode::Keys,
             false,
             &test_job_id(),
         )
         .unwrap();
         delete_vault(&root, "notes", Default::default(), false, &test_job_id()).unwrap();
+    }
+
+    /// A backup and the zip of an export carry the vault's positions list
+    /// with `store/`: a vault made from either keeps a list that names its
+    /// own index, so its first open in a mode that overwrites notes no file
+    /// rewritten.
+    #[test]
+    fn a_vault_made_from_a_store_copy_keeps_a_positions_list_for_its_index() {
+        const PW: &[u8] = b"pass-word-ok";
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            PW,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"listed").unwrap();
+        close_vault(&root, "notes").unwrap();
+        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
+        let from_backup = import_from_backup(
+            &root,
+            "notes",
+            &key,
+            sample_config("from-backup", "From backup"),
+            &Job::untracked(),
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let exported =
+            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let zip = crate::host_fs::read(&exported.path).unwrap();
+        let from_zip = import_store_zip(
+            &root,
+            sample_config("from-zip", "From zip"),
+            &zip,
+            &test_job_id(),
+        )
+        .unwrap();
+
+        for id in [from_backup, from_zip] {
+            let store = root.vault_store_dir(&id).unwrap();
+            assert!(super::super::positions::read_in(&store).is_some(), "{id}");
+            open_vault(&root, &id, PW).unwrap();
+            let rewritten = crate::session::with_open_session(&root.vault_dir(&id).unwrap(), |s| {
+                Ok(s.index.rewritten.len())
+            })
+            .unwrap();
+            assert_eq!(rewritten, 0, "{id}");
+            close_vault(&root, &id).unwrap();
+        }
     }
 
     #[test]

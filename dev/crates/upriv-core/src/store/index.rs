@@ -337,6 +337,15 @@ pub(crate) fn sha256_hex(hasher: sha2::Sha256) -> String {
     format!("sha256:{:x}", hasher.finalize())
 }
 
+/// The SHA-256 of an index file's bytes: what a positions list names the
+/// index file it was written beside by (`vault::positions`).
+pub(crate) fn index_file_hash(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(bytes);
+    sha256_hex(hasher)
+}
+
 impl SessionWrites {
     /// The running digest of `file_id` when it covers exactly `len` bytes.
     pub(crate) fn take_stream(&mut self, file_id: &str, len: u64) -> Option<sha2::Sha256> {
@@ -1135,6 +1144,22 @@ impl VaultIndex {
         self.rewritten.clear();
     }
 
+    /// Every file with data joins the sealed rewritten list: an open in a
+    /// mode that overwrites found no positions list for its tree, so a
+    /// session before it may have left pieces no sealed index names, in any
+    /// blob. The next normal close overwrites their dead spans. The session's
+    /// edits, which the close packs, stay as they are.
+    pub(crate) fn note_all_rewritten(&mut self) {
+        let files = self
+            .nodes
+            .iter()
+            .filter_map(VaultNode::as_file)
+            .filter(|(_, size, _)| *size > 0);
+        for (file_id, _, _) in files {
+            self.rewritten.insert(file_id.to_string());
+        }
+    }
+
     /// Count the seal about to write this tree ([`Self::saves`]), and keep
     /// only the rewritten ids a file with data names.
     pub(crate) fn next_save(&mut self) {
@@ -1308,14 +1333,14 @@ pub(crate) fn save_sealed_index(
 }
 
 /// [`save_sealed_index`] for a store being made: an index that may not
-/// survive a power cut fails the creation.
+/// survive a power cut fails the creation. Returns the sealed bytes.
 pub(crate) fn save_new_sealed_index(
     store_dir: &Path,
     keys: &Keyring,
     index: &mut VaultIndex,
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     match save_sealed_index(store_dir, keys, index, PreviousCopies::Keep)? {
-        (_, Sealed::Flushed) => Ok(()),
+        (sealed, Sealed::Flushed) => Ok(sealed),
         (_, Sealed::Unflushed) => {
             Err(std::io::Error::other("the index folder could not be flushed").into())
         }
@@ -1364,6 +1389,12 @@ pub(crate) struct LoadedIndex {
 }
 
 impl LoadedIndex {
+    /// The hash of the index file that opened ([`index_file_hash`]). Once
+    /// the twin is repaired, the primary index file holds these bytes.
+    pub(crate) fn hash(&self) -> String {
+        index_file_hash(&self.raw)
+    }
+
     /// Write the other index file from this one when it differs, the file
     /// it replaces going as `previous` says. True when it was written.
     /// Called once a header and this index opened together.

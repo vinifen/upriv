@@ -24,6 +24,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use super::backup_delete::{
+    drop_records, erase_targets, record_targets, set_targets_aside, Target,
+};
 use super::backup_folder::{
     check_readable, check_target, targets, zip_bytes_of, BackupTarget, Targets, BACKUPS_DIR,
 };
@@ -37,6 +40,7 @@ use super::persistence::{
     load_vault_persistence, update_vault_persistence, DeletingZip, VaultPersistence, WrittenZip,
     DATA_FOLDER_REF,
 };
+use super::release::ReleaseSetting;
 use crate::config::list_saves::save_backup_switch;
 use crate::config::{load_vault_config, VaultBackupMode, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
@@ -51,8 +55,8 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::{VaultRoot, STORE_DIR_NAME};
 use crate::runtime_state::{refuse_if_held_elsewhere, UnfinishedWork};
 use crate::session::{
-    ensure_backups_not_read, ensure_data_folder_export_idle, remove_backup_unless_read,
-    try_with_vault_dir_lock, with_vault_dir_lock, BackupReadGuard, Job, JobKind,
+    ensure_backups_not_read, ensure_data_folder_export_idle, try_with_vault_dir_lock,
+    with_vault_dir_lock, BackupReadGuard, Job, JobKind,
 };
 use crate::store::{backup_zip_header, load_header};
 use crate::time::utc_filename_stamp;
@@ -226,6 +230,12 @@ fn stamp_from_zip_name(name: &str) -> Option<String> {
 
 fn stamp_from_partial_name(name: &str) -> Option<String> {
     stamp_from_zip_name(name.strip_suffix(".partial")?)
+}
+
+/// The stamp of a zip set aside for its delete. Its name stays taken until
+/// the zip is gone: the delete erases what bears that name.
+fn stamp_from_set_aside_name(name: &str) -> Option<String> {
+    stamp_from_zip_name(name.strip_suffix(SET_ASIDE_SUFFIX)?)
 }
 
 /// Stamp embedded in `backups/<stamp>-<id>.zip` (UTC `YYYYMMDDHHmmss`).
@@ -910,12 +920,13 @@ pub(crate) fn close_backup_place(
         })
 }
 
-/// Write this vault's close backup where its backups go, then apply
-/// retention in that folder, by `config`, the vault config the close read. A
-/// switch is saved and logged. The close decides whether a zip is due (its
-/// `[backup]` settings, or a session that always backs up); this writes it,
-/// with no file of `leave_out` (paths below `store/`): the blobs the vault
-/// let go of that are still in `data/`.
+/// Write this vault's close backup where its backups go, then rotate that
+/// folder ([`apply_retention`]), by `config`, the vault config the close read,
+/// as `job`, which the close's Close now stops. A switch is saved and logged.
+/// The close decides whether a zip is due (its `[backup]` settings, or a
+/// session that always backs up); this writes it, with no file of
+/// `leave_out` (paths below `store/`): the blobs the vault let go of that are
+/// still in `data/`.
 pub(crate) fn backup_on_close(
     root: &VaultRoot,
     vault_id: &str,
@@ -936,25 +947,26 @@ pub(crate) fn backup_on_close(
         written.save_switches(root, &vault_dir);
         Ok(())
     });
-    if let Err(error) = apply_retention(
-        &vault_dir,
-        vault_id,
-        &written.folder,
-        config.backup.mode,
-        config.backup.keep_last,
-    ) {
-        let class = classify_write_failure(&error);
-        log_event(
-            LogLevel::Warn,
-            "vault_backup_prune_failed",
-            &[
-                ("id", vault_id),
-                ("reason", class.reason),
-                ("kind", class.kind),
-            ],
-        );
+    match apply_retention(&vault_dir, vault_id, &written.folder, config, job) {
+        // Close now ended it; the next close's rotation finishes it.
+        Ok(()) | Err(UprivError::JobCancelled) => {}
+        Err(error) => log_prune_failed(vault_id, &error),
     }
     Ok(written)
+}
+
+/// Rotation failed: what it set aside stays for the next close's rotation.
+fn log_prune_failed(vault_id: &str, error: &UprivError) {
+    let class = classify_write_failure(error);
+    log_event(
+        LogLevel::Warn,
+        "vault_backup_prune_failed",
+        &[
+            ("id", vault_id),
+            ("reason", class.reason),
+            ("kind", class.kind),
+        ],
+    );
 }
 
 /// [`backup_on_close`] with the vault config as it is now, leaving nothing
@@ -1530,45 +1542,106 @@ fn install_zip(
     })
 }
 
-/// Keep the newest `keep_last` zips this vault wrote in `folder`, the folder
-/// in use, and delete the rest, in the order they were written, so a clock
-/// that runs behind never makes a new zip look old. A zip counts there when
-/// its reference names the same folder, whichever device wrote it. Zips
-/// elsewhere are never touched. A zip gone from the folder leaves the list.
-/// Call only after the newest zip is durable. A failed delete keeps its
-/// entry, so the next backup tries again.
+/// Rotation: keep the newest zips this vault wrote in `folder`, the folder in
+/// use, as `config` (the vault config the close read) says, and erase the
+/// rest by its Overwriting mode, with the steps of the Backups window's
+/// delete (`super::backup_delete`). The zips go in the order they were
+/// written, so a clock that runs behind never makes a new zip look old. A
+/// zip counts there when its reference names the same folder, whichever
+/// device wrote it; zips elsewhere are never touched, and a zip gone from the
+/// folder leaves the list. Call only after the newest zip is durable.
+///
+/// Under the vault folder's lock, each delete of a zip in that folder that
+/// did not finish is taken up, in its own mode, and each zip to rotate away
+/// that no copy reads is recorded with the vault's mode, taken off the list
+/// of zips Upriv wrote, and set aside as `<name>.deleting`. The erase runs
+/// outside that lock, so the Backups window stays free, and stops on the
+/// close's Close now (`job`'s stop): every zip it did not finish stays set
+/// aside for the next close's rotation. A zip a copy reads stays for a later
+/// close. Nothing runs once `job` is stopped.
 fn apply_retention(
     vault_dir: &Path,
     vault_id: &str,
     folder: &str,
-    mode: VaultBackupMode,
-    keep_last: u32,
+    config: &VaultConfig,
+    job: &Job,
 ) -> Result<()> {
-    let Some(saved) = load_vault_persistence(vault_dir)? else {
+    if job.is_stopped() {
         return Ok(());
+    }
+    let setting = ReleaseSetting::of(config);
+    let targets = with_vault_dir_lock(vault_dir, || {
+        let targets = rotation_targets(vault_dir, vault_id, folder, config, setting.mode)?;
+        set_targets_aside(&targets)?;
+        Ok(targets)
+    })?;
+    if targets.is_empty() {
+        return Ok(());
+    }
+    // A job of its own, so the close's backup bar stays as it is.
+    let erase = Job::stopped_by(job.stop_flag());
+    let erased = erase.settle(erase_targets(&targets, setting.wipe, &erase));
+    let removed = with_vault_dir_lock(vault_dir, || drop_records(vault_dir, vault_id, &targets))?;
+    if removed > 0 {
+        log_event(
+            LogLevel::Info,
+            "backups_rotated",
+            &[
+                ("id", vault_id),
+                ("count", &removed.to_string()),
+                ("mode", setting.mode.as_str()),
+            ],
+        );
+    }
+    erased
+}
+
+/// What rotation erases in `folder`, the folder in use, recorded on the disk
+/// before any is set aside: every delete of a zip there that did not finish,
+/// with its own mode, then each zip beyond what `config` keeps that no copy
+/// reads, with `mode`. One write of `persistence.json` records the new ones
+/// and drops the zips gone from the folder from the list of zips Upriv wrote.
+/// Call under the vault folder's lock, where a copy takes the zips it reads.
+fn rotation_targets(
+    vault_dir: &Path,
+    vault_id: &str,
+    folder: &str,
+    config: &VaultConfig,
+    mode: DeleteMode,
+) -> Result<Vec<Target>> {
+    let Some(saved) = load_vault_persistence(vault_dir)? else {
+        return Ok(Vec::new());
     };
     let dir = if folder == DATA_FOLDER_REF {
         vault_dir.join(BACKUPS_DIR)
     } else {
         match saved.folder(folder) {
             Some(found) => PathBuf::from(&found.dir),
-            None => return Ok(()),
+            None => return Ok(Vec::new()),
         }
     };
     let dir_text = dir.to_string_lossy();
-    let in_folder = |written: &WrittenZip| {
-        written.folder == folder
+    let in_folder = |reference: &str| {
+        reference == folder
             || saved
-                .folder(&written.folder)
+                .folder(reference)
                 .is_some_and(|found| found.dir == dir_text)
     };
-    let keep = keep_last.max(1) as usize;
+    let mut targets: Vec<Target> = saved
+        .backups_deleting
+        .iter()
+        .filter(|deleting| in_folder(&deleting.folder))
+        .map(|deleting| Target {
+            base: dir.clone(),
+            record: deleting.clone(),
+            new: false,
+        })
+        .collect();
+    let keep = config.backup.keep_last.max(1) as usize;
     let mut kept = 0usize;
-    let mut failure = None;
-    let mut removed_any = false;
     let mut remaining = Vec::with_capacity(saved.backups_written.len());
     for written in saved.backups_written.iter().rev() {
-        if !in_folder(written) {
+        if !in_folder(&written.folder) {
             remaining.push(written.clone());
             continue;
         }
@@ -1579,32 +1652,33 @@ fn apply_retention(
             }
             continue;
         }
-        if mode == VaultBackupMode::KeepAll || kept < keep {
+        if config.backup.mode == VaultBackupMode::KeepAll || kept < keep {
             kept += 1;
             remaining.push(written.clone());
-            continue;
-        }
-        match remove_backup_unless_read(vault_dir, &standard) {
-            Ok(true) => removed_any = true,
-            Ok(false) => remaining.push(written.clone()),
-            Err(error) => {
-                remaining.push(written.clone());
-                failure = Some(error);
-            }
+        } else if ensure_backups_not_read(vault_dir, std::slice::from_ref(&standard)).is_err() {
+            remaining.push(written.clone());
+        } else {
+            targets.push(Target {
+                base: dir.clone(),
+                record: DeletingZip {
+                    name: written.name.clone(),
+                    folder: written.folder.clone(),
+                    saved: false,
+                    mode,
+                },
+                new: true,
+            });
         }
     }
     remaining.reverse();
     if remaining != saved.backups_written {
         update_vault_persistence(vault_dir, vault_id, |persistence| {
             persistence.backups_written = remaining;
+            record_targets(persistence, &mut targets);
             persistence.drop_empty_folders();
         })?;
     }
-    // Only a folder a zip left needs its entry written down.
-    if removed_any {
-        sync_dir(&dir)?;
-    }
-    failure.map_or(Ok(()), Err)
+    Ok(targets)
 }
 
 /// Delete, pin, rename, and forget run under the vault's directory lock and
@@ -1795,10 +1869,11 @@ pub(crate) fn reuse_selected_backup_folder(root: &VaultRoot, vault_id: &str) -> 
     })
 }
 
-/// What `keys` mode overwrites in a file of a backup folder: the key ranges
-/// of a zip, of one a backup left unfinished (`.partial`), and of one set
-/// aside for its delete ([`SET_ASIDE_SUFFIX`]); nothing in any other file.
-pub(super) fn backup_file_reach(path: &Path) -> Reach {
+/// What `keys` mode overwrites in a file of a backup folder: what opens a
+/// zip ([`Reach::ZipPieces`]), of one a backup left unfinished (`.partial`),
+/// and of one set aside for its delete ([`SET_ASIDE_SUFFIX`]); nothing in any
+/// other file.
+pub(super) fn backup_file_reach(path: &Path) -> Reach<'static> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -1808,7 +1883,7 @@ pub(super) fn backup_file_reach(path: &Path) -> Reach {
         .or_else(|| name.strip_suffix(SET_ASIDE_SUFFIX))
         .unwrap_or(name);
     if zip.ends_with(".zip") {
-        Reach::ZipKeys
+        Reach::ZipPieces
     } else {
         Reach::NoKeys
     }
@@ -1895,15 +1970,16 @@ impl OutsideZips {
     pub(crate) fn measure(&self, eraser: &mut Eraser<'_>, mode: DeleteMode) {
         for folder in self.folders.iter().filter(|folder| folder.answers) {
             for target in &folder.targets {
-                eraser.measure(target, Reach::ZipKeys, mode);
+                eraser.measure(target, Reach::ZipPieces, mode);
             }
         }
     }
 
-    /// Erase the targets of each folder that answered with `mode`, then
-    /// remove each folder of Upriv's that is left empty. Returns the folders
-    /// that kept a target: they did not answer, or a zip could not be
-    /// erased, which the log names by its reason. A stop ends it.
+    /// Erase the targets of each folder that answered with `mode`, in the
+    /// pass the eraser runs ([`Eraser::passes`]), then remove each folder of
+    /// Upriv's that is left empty. Returns the folders that kept a target:
+    /// they did not answer, or a zip could not be erased, which the log names
+    /// by its reason. A stop ends it.
     pub(crate) fn erase(&self, eraser: &mut Eraser<'_>, mode: DeleteMode) -> Result<Vec<PathBuf>> {
         let mut kept = Vec::new();
         for folder in self
@@ -1918,7 +1994,7 @@ impl OutsideZips {
             let erased = folder
                 .targets
                 .iter()
-                .try_for_each(|target| eraser.file(target, Reach::ZipKeys, mode))
+                .try_for_each(|target| eraser.file(target, Reach::ZipPieces, mode))
                 .and_then(|()| eraser.settle());
             match erased {
                 Ok(()) => {}
@@ -2101,7 +2177,8 @@ fn backup_export_sources(
     Ok(entries)
 }
 
-/// One listing per directory. A stamp is taken by a finished zip or a `.partial`.
+/// One listing per directory. A stamp is taken by a finished zip, a
+/// `.partial`, or a zip set aside for its delete.
 fn dir_has_stamp(dir: &Path, stamp: &str) -> bool {
     let Ok(entries) = crate::host_fs::read_dir(dir) else {
         return false;
@@ -2111,7 +2188,9 @@ fn dir_has_stamp(dir: &Path, stamp: &str) -> bool {
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if stamp_from_partial_name(name).as_deref() == Some(stamp) {
+        if stamp_from_partial_name(name).as_deref() == Some(stamp)
+            || stamp_from_set_aside_name(name).as_deref() == Some(stamp)
+        {
             return true;
         }
         if stamp_from_zip_name(name).as_deref() == Some(stamp)
@@ -2275,19 +2354,12 @@ mod tests {
         delete_notes_in(root, outside, DeleteMode::Keys)
     }
 
-    /// Delete the backups `keys` of the vault `notes` in `keys` mode.
+    /// Delete the backups `keys` of the vault `notes` by its setting.
     fn delete_keys(
         root: &VaultRoot,
         keys: &[String],
     ) -> Result<super::super::backup_delete::BackupDeleteOutcome> {
-        super::super::backup_delete::delete_backups(
-            root,
-            "notes",
-            keys,
-            DeleteMode::Keys,
-            false,
-            &test_job_id(),
-        )
+        super::super::backup_delete::delete_backups(root, "notes", keys, false, &test_job_id())
     }
 
     fn delete_notes_in(
@@ -3227,21 +3299,27 @@ mode = "encrypted_dir"
         assert!(!zip.host_exists());
     }
 
+    /// Rotation by `notes`'s config, keeping its last zip.
+    fn keep_last_one(vault_dir: &Path) -> Result<()> {
+        let mut config = load_vault_config(vault_dir).unwrap();
+        config.backup.mode = VaultBackupMode::KeepLast;
+        config.backup.keep_last = 1;
+        apply_retention(
+            vault_dir,
+            "notes",
+            DATA_FOLDER_REF,
+            &config,
+            &Job::untracked(),
+        )
+    }
+
     #[test]
     fn retention_leaves_a_backup_being_exported_for_a_later_close() {
         let (_tmp, root, oldest, newest) = vault_with_two_backups();
         let vault_dir = root.vault_dir("notes").unwrap();
         let zip = locate_backup_zip(&root, "notes", &oldest).unwrap();
         let reading = BackupReadGuard::enter(&vault_dir, vec![zip.clone()]).unwrap();
-        let retain = || {
-            apply_retention(
-                &vault_dir,
-                "notes",
-                DATA_FOLDER_REF,
-                VaultBackupMode::KeepLast,
-                1,
-            )
-        };
+        let retain = || keep_last_one(&vault_dir);
 
         retain().unwrap();
         assert!(zip.host_is_file());
@@ -3554,34 +3632,38 @@ mode = "encrypted_dir"
         assert_eq!(zips_in(&dir).len(), 3);
     }
 
+    /// A zip rotation cannot set aside keeps the record it got first: it is
+    /// no backup from then on, and the next rotation finishes it.
     #[cfg(unix)]
     #[test]
-    fn a_delete_that_fails_keeps_its_entry_and_is_tried_again() {
+    fn a_zip_rotation_cannot_set_aside_keeps_its_record_for_the_next_rotation() {
         use std::os::unix::fs::PermissionsExt;
         if unsafe { libc::geteuid() } == 0 {
             return;
         }
-        let (_tmp, root, _, _) = vault_with_two_backups();
+        let (_tmp, root, oldest, newest) = vault_with_two_backups();
         let vault_dir = root.vault_dir("notes").unwrap();
         let backups = vault_dir.join(BACKUPS_DIR);
-        let retain = || {
-            apply_retention(
-                &vault_dir,
-                "notes",
-                DATA_FOLDER_REF,
-                VaultBackupMode::KeepLast,
-                1,
-            )
-        };
 
         std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let failed = retain();
+        let failed = keep_last_one(&vault_dir);
         std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(failed.is_err());
         assert_eq!(zips_in(&backups).len(), 2);
+        let listed: Vec<String> = list_backups(&root, "notes")
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(listed, [newest]);
+        let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert_eq!(saved.backups_deleting.len(), 1);
+        assert_eq!(saved.backups_deleting[0].name, file_of(&oldest));
 
-        retain().unwrap();
+        keep_last_one(&vault_dir).unwrap();
         assert_eq!(zips_in(&backups).len(), 1);
+        let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert!(saved.backups_deleting.is_empty());
     }
 
     #[test]
@@ -4033,11 +4115,199 @@ mode = "encrypted_dir"
             b"zip",
         )
         .unwrap();
+        // A zip set aside for its delete keeps its name taken.
+        crate::host_fs::write(
+            backups.join(set_aside_name("20260101000003-notes.zip")),
+            b"zip",
+        )
+        .unwrap();
         let listed = HashSet::from(["20260101000002".to_string()]);
 
         assert_eq!(
             unused_backup_stamp(backups, &listed, "20260101000000".into()).unwrap(),
-            "20260101000003"
+            "20260101000004"
         );
+    }
+
+    /// `notes`, whose closes keep their last zip and whose Overwriting mode
+    /// is `mode`, with zeros, holding a file of a few pieces, closed with its
+    /// positions list.
+    #[cfg(unix)]
+    fn rotating(mode: DeleteMode) -> (tempfile::TempDir, VaultRoot) {
+        let (tmp, root) = vault_root_with(&[]);
+        let mut config = sample_config("notes", "Notes");
+        config.backup.keep_last = 1;
+        config.security.overwrite = mode;
+        config.security.wipe_pattern = crate::config::vault_config::VaultWipePattern::Zeros;
+        create_vault(&root, config, PASSWORD, KdfUnlockPreset::M32).unwrap();
+        open_vault(&root, "notes", PASSWORD).unwrap();
+        let file = crate::test_support::patterned(3 * u64::from(crate::store::CHUNK_SIZE), 6);
+        crate::vault::fs_write_file(&root, "notes", "/a.bin", &file).unwrap();
+        close_vault(&root, "notes").unwrap();
+        (tmp, root)
+    }
+
+    /// A second name for the zip `written` in `dir`, with its bytes now.
+    #[cfg(unix)]
+    fn linked_zip(written: &WrittenBackup, dir: &Path) -> (PathBuf, Vec<u8>) {
+        let link = crate::test_support::hard_link(&written.path, dir);
+        let bytes = crate::host_fs::read(&link).unwrap();
+        (link, bytes)
+    }
+
+    /// `before`, the bytes of the zip at `zip`, once what opens it is zeros.
+    #[cfg(unix)]
+    fn keys_zeroed(zip: &Path, before: &[u8]) -> Vec<u8> {
+        let mut after = before.to_vec();
+        for (start, len) in super::super::zip_io::store_zip_ranges(zip).unwrap() {
+            after[start as usize..(start + len) as usize].fill(0);
+        }
+        assert_ne!(after, vec![0; before.len()], "the bodies stay");
+        after
+    }
+
+    #[cfg(unix)]
+    fn written_key(written: &WrittenBackup) -> String {
+        entry_key(
+            &written.folder,
+            false,
+            written.path.file_name().unwrap().to_str().unwrap(),
+        )
+    }
+
+    /// Rotation erases the zip it takes away by the vault's mode, with no
+    /// password: Don't overwrite removes it, Overwrite the keys reaches what
+    /// opens it by its own positions list, Overwrite everything every byte.
+    #[cfg(unix)]
+    #[test]
+    fn rotation_erases_the_old_zip_by_the_vault_s_mode() {
+        for mode in [DeleteMode::None, DeleteMode::Keys, DeleteMode::All] {
+            let (tmp, root) = rotating(mode);
+            let oldest = close_backup(&root);
+            let (link, before) = linked_zip(&oldest, &tmp.path().join("links"));
+            let expected = match mode {
+                DeleteMode::None => before.clone(),
+                DeleteMode::Keys => keys_zeroed(&oldest.path, &before),
+                DeleteMode::All => vec![0; before.len()],
+            };
+            let newest = close_backup(&root);
+            assert!(!oldest.path.host_exists(), "{mode:?}");
+            assert!(newest.path.host_is_file());
+            assert_eq!(crate::host_fs::read(&link).unwrap(), expected, "{mode:?}");
+            let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(saved.backups_deleting.is_empty());
+            assert_eq!(saved.backups_written.len(), 1);
+        }
+    }
+
+    /// A zip whose positions list is missing, or was written for another
+    /// index, goes whole in Overwrite the keys.
+    #[cfg(unix)]
+    #[test]
+    fn rotation_overwrites_whole_a_zip_with_no_list_for_its_index() {
+        for stale in [false, true] {
+            let (tmp, root) = rotating(DeleteMode::Keys);
+            let list = root
+                .vault_store_dir("notes")
+                .unwrap()
+                .join(crate::paths::POSITIONS_FILE_NAME);
+            if stale {
+                let bytes = crate::host_fs::read(&list).unwrap();
+                let mut read: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                read["index"] = serde_json::json!(crate::store::index_file_hash(b"other"));
+                crate::host_fs::write(&list, serde_json::to_vec(&read).unwrap()).unwrap();
+            } else {
+                crate::host_fs::remove_file(&list).unwrap();
+            }
+            let oldest = close_backup(&root);
+            assert!(super::super::zip_io::store_zip_ranges(&oldest.path).is_none());
+            let (link, _) = linked_zip(&oldest, &tmp.path().join("links"));
+            close_backup(&root);
+            assert!(!oldest.path.host_exists());
+            let after = crate::host_fs::read(&link).unwrap();
+            assert!(after.iter().all(|byte| *byte == 0), "stale: {stale}");
+        }
+    }
+
+    /// Overwrite everything reaches what opens the zip it rotates away
+    /// before any other byte. A stop (the close's Close now) or a crash after
+    /// that leaves the zip set aside, never listed as a backup and never read
+    /// by a backup export, and the next close's rotation finishes it.
+    #[cfg(unix)]
+    #[test]
+    fn a_rotation_stopped_or_cut_leaves_its_zip_aside_for_the_next_close() {
+        for crash in [false, true] {
+            let (tmp, root) = rotating(DeleteMode::All);
+            let oldest = close_backup(&root);
+            let (link, before) = linked_zip(&oldest, &tmp.path().join("links"));
+            let first_pass = keys_zeroed(&oldest.path, &before);
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stopping = std::sync::Arc::clone(&stop);
+            let seen = link.clone();
+            super::super::erase::after_first_pass(move || {
+                assert_eq!(crate::host_fs::read(&seen).unwrap(), first_pass);
+                if !crash {
+                    stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                crash
+            });
+            close_backup_zip(&root, "notes", &Job::stopped_by(stop)).unwrap();
+            let name = oldest.path.file_name().unwrap().to_str().unwrap();
+            let aside = oldest.path.with_file_name(set_aside_name(name));
+            assert!(aside.host_is_file(), "crash: {crash}");
+            assert!(!list_backups(&root, "notes")
+                .unwrap()
+                .iter()
+                .any(|entry| entry.file_name == name));
+            let deleting: Vec<String> = backup_listing(&root, "notes")
+                .unwrap()
+                .sections
+                .into_iter()
+                .flat_map(|section| section.deleting)
+                .map(|row| row.file_name)
+                .collect();
+            assert_eq!(deleting, [name]);
+            let out = tempfile::tempdir().unwrap();
+            assert!(matches!(
+                export_backups(
+                    &root,
+                    "notes",
+                    &[written_key(&oldest)],
+                    out.path(),
+                    &test_job_id()
+                ),
+                Err(UprivError::VaultPathNotFound(_))
+            ));
+
+            close_backup(&root);
+            assert!(!aside.host_exists());
+            let after = crate::host_fs::read(&link).unwrap();
+            assert!(after.iter().all(|byte| *byte == 0), "crash: {crash}");
+            let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(saved.backups_deleting.is_empty());
+        }
+    }
+
+    /// A delete of the Backups window cut short in the folder in use is
+    /// finished by the next close's rotation, in the mode it began with.
+    #[cfg(unix)]
+    #[test]
+    fn rotation_finishes_a_delete_cut_short_in_its_own_mode() {
+        let (tmp, root) = rotating(DeleteMode::None);
+        let first = close_backup(&root);
+        let (link, _) = linked_zip(&first, &tmp.path().join("links"));
+        let aside = cut_off_backup_delete(&root, &first, DeleteMode::All, true);
+        close_backup(&root);
+        assert!(!aside.host_exists());
+        let after = crate::host_fs::read(&link).unwrap();
+        assert!(after.iter().all(|byte| *byte == 0));
+        let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(saved.backups_deleting.is_empty());
     }
 }

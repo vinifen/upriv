@@ -71,6 +71,9 @@ pub(crate) struct Unlocked {
     /// settings. Wiped when it drops.
     pub kek: Kek,
     pub index: VaultIndex,
+    /// The hash of the index file that opened, which the primary index file
+    /// holds once the unlock is done ([`super::index_file_hash`]).
+    pub index_hash: String,
     /// The other header file or index file did not match and was written
     /// from this pair.
     pub repaired: bool,
@@ -211,6 +214,7 @@ pub(crate) fn unlock(
                     header: candidate.header.clone(),
                     keys,
                     kek,
+                    index_hash: loaded.hash(),
                     index: loaded.index,
                     repaired,
                 }));

@@ -18,10 +18,11 @@ use crate::session::Job;
 
 use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
 use super::package::Package;
-use crate::paths::STORE_DIR_NAME;
+use super::positions::{hash_index_file, read_valid, PositionsList};
+use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
-    DATA_DIR_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME,
-    INDEX_FILE_NAME, KEY_COPY_LEN, STORE_DANGER_FILE_NAME,
+    blob_file_id, record_chain, slot_ranges, DATA_DIR_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME,
+    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, STORE_DANGER_FILE_NAME,
 };
 
 const ZIP_WRITE_BUFFER: usize = 256 * 1024;
@@ -414,48 +415,89 @@ pub(crate) fn zip_contains_store_header(path: &Path) -> bool {
     StoreEnvelope::find(&archive).is_some()
 }
 
-/// The byte ranges of the backup zip at `path` that let a password open its
-/// data, as `(offset, len)` sorted by offset: every entry under
-/// `store/header/` and `store/index/`, and `config.toml` (it holds the
-/// password hint), whole; and the key copy at the start of every file entry
-/// under `store/data/`, whatever their names. A backup zip is Stored, so an
-/// entry's data on disk is its bytes; a range never runs past them into the
-/// next entry's header.
+/// The byte ranges of the backup zip at `path` that open its data, for a
+/// delete that holds no key, as `(offset, len)` sorted by offset: every entry
+/// under `store/header/` and `store/index/`, its positions list, and
+/// `config.toml` (it holds the password hint), whole; and each entry under
+/// `store/data/` by the slot rule with the zip's own positions list
+/// (`store::slot_ranges`): its key copy, the block at the start of every
+/// slot, every record its footers chain, and every byte outside the slots.
+/// A data entry that is not Stored, that the list does not place, or whose
+/// last bytes are not a footer that reads, goes whole. A backup zip is
+/// Stored, so an entry's data on disk is its bytes, and a range never runs
+/// past them into the next entry's header.
 ///
-/// Reads the central directory and each entry's local header, which gives
-/// where its data starts, and none of the data. A zip whose central
-/// directory or a local header does not read is an error.
-pub(crate) fn store_zip_key_ranges(path: &Path) -> Result<Vec<(u64, u64)>> {
-    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read)?;
-    let mut archive =
-        ZipArchive::new(buffered_zip_reader(file)?).map_err(|error| zip_err(path, error))?;
+/// Reads the central directory, each entry's local header, the positions
+/// list, the index entry it names (for its hash), and the footers of each
+/// data entry. `None` when the zip does not read, or its list is missing,
+/// does not read, or was written for another index: then only the whole
+/// overwrite is sure.
+pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
+    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
+    let list = zip_positions(&mut archive)?;
     let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/");
     let index = format!("{STORE_DIR_NAME}/{INDEX_DIR_NAME}/");
     let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
+    let positions = format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}");
     let mut ranges = Vec::new();
+    // Each blob the list places: where its data starts, its length, its runs.
+    let mut placed = Vec::new();
     for at in 0..archive.len() {
-        let entry = archive
-            .by_index_raw(at)
-            .map_err(|error| zip_err(path, error))?;
+        let entry = archive.by_index_raw(at).ok()?;
         if entry.is_dir() {
             continue;
         }
         let name = entry.name();
-        let on_disk = entry.compressed_size();
-        let len =
-            if name.starts_with(&header) || name.starts_with(&index) || name == ZIP_CONFIG_ENTRY {
-                on_disk
-            } else if name.starts_with(&data) {
-                on_disk.min(KEY_COPY_LEN)
-            } else {
-                continue;
-            };
-        if len > 0 {
-            ranges.push((entry.data_start(), len));
+        let whole = (entry.data_start(), entry.compressed_size());
+        if name.starts_with(&header)
+            || name.starts_with(&index)
+            || name == positions
+            || name == ZIP_CONFIG_ENTRY
+        {
+            ranges.push(whole);
+        } else if let Some(blob) = name.strip_prefix(&data) {
+            let runs = blob_file_id(Path::new(blob))
+                .filter(|_| entry.compression() == CompressionMethod::Stored)
+                .and_then(|file_id| list.runs_of(file_id));
+            match runs {
+                Some(runs) => placed.push((whole.0, whole.1, runs)),
+                None => ranges.push(whole),
+            }
         }
     }
+    let mut reader = archive.into_inner();
+    for (start, len, runs) in placed {
+        let pieces = record_chain(&mut reader, start, len)
+            .and_then(|records| slot_ranges(runs, &records, len));
+        match pieces {
+            Some(pieces) => {
+                ranges.extend(pieces.into_iter().map(|(at, piece)| (start + at, piece)))
+            }
+            None => ranges.push((start, len)),
+        }
+    }
+    ranges.retain(|&(_, len)| len > 0);
     ranges.sort_unstable();
-    Ok(ranges)
+    Some(ranges)
+}
+
+/// The positions list of a backup zip, when it counts for the index file the
+/// zip holds beside it.
+fn zip_positions<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<PositionsList> {
+    let index = archive
+        .by_name(&format!(
+            "{STORE_DIR_NAME}/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}"
+        ))
+        .ok()?;
+    let hash = hash_index_file(index).ok()?;
+    let mut bytes = Vec::new();
+    archive
+        .by_name(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}"))
+        .ok()?
+        .read_to_end(&mut bytes)
+        .ok()?;
+    read_valid(&bytes, &hash)
 }
 
 /// Require the two sealed index files to be present and byte-identical, after
@@ -935,7 +977,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
         if skip_store_unpack_entry(&enclosed) {
             continue;
         }
-        if !store_entry_allowed(&enclosed) {
+        if !store_entry_allowed(&enclosed, file.is_dir()) {
             return Err(UprivError::VaultStoreInvalid {
                 path: dest.join(&enclosed),
                 detail: "zip entry is not part of store/".into(),
@@ -988,10 +1030,12 @@ fn strip_store_envelope(path: PathBuf) -> PathBuf {
     path
 }
 
-fn store_entry_allowed(path: &Path) -> bool {
+/// A path under `store/` an unpack writes: in its header, index, or data
+/// folder, or its positions list, a file at the store root.
+fn store_entry_allowed(path: &Path, is_dir: bool) -> bool {
     let name = path.to_string_lossy().replace('\\', "/");
     let top = name.split('/').next().unwrap_or("");
-    matches!(top, "header" | "index" | "data")
+    matches!(top, "header" | "index" | "data") || (name == POSITIONS_FILE_NAME && !is_dir)
 }
 
 /// `README.md` and `config.toml` sit beside `store/`. The warning file is inside
@@ -1466,12 +1510,13 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_key_ranges_of_a_backup_are_its_header_index_settings_and_each_key_copy() {
+    /// A backup of a vault holding a file of four pieces and a small one,
+    /// and the zip's path.
+    fn backup_of_two_files() -> (tempfile::TempDir, crate::paths::VaultRoot, PathBuf) {
         use crate::store::KdfUnlockPreset;
         use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
         const PW: &[u8] = b"pass-word-ok";
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (tmp, root) = crate::test_support::vault_root_with(&[]);
         create_vault(
             &root,
             crate::test_support::quiet_config("notes", "Notes"),
@@ -1480,7 +1525,8 @@ mod tests {
         )
         .unwrap();
         open_vault(&root, "notes", PW).unwrap();
-        fs_write_file(&root, "notes", "/big.bin", &[3; 10_000]).unwrap();
+        let big = crate::test_support::patterned(3 * u64::from(crate::store::CHUNK_SIZE) + 300, 3);
+        fs_write_file(&root, "notes", "/big.bin", &big).unwrap();
         fs_write_file(&root, "notes", "/small.txt", b"small").unwrap();
         close_vault(&root, "notes").unwrap();
         let mut config =
@@ -1490,44 +1536,153 @@ mod tests {
         let zip = super::super::backup::close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .path;
+        (tmp, root, zip)
+    }
 
-        let ranges = store_zip_key_ranges(&zip).unwrap();
-        let bytes = crate::host_fs::read(&zip).unwrap();
-        let read =
-            |&(start, len): &(u64, u64)| bytes[start as usize..(start + len) as usize].to_vec();
-        let store = root.vault_store_dir("notes").unwrap();
-        let mut expected: Vec<Vec<u8>> = [HEADER_DIR_NAME, INDEX_DIR_NAME]
-            .iter()
-            .flat_map(|dir| crate::host_fs::read_dir(store.join(dir)).unwrap())
-            .map(|entry| crate::host_fs::read(entry.unwrap().path()).unwrap())
-            .chain(
-                crate::store::list_blobs(&store)
-                    .unwrap()
-                    .into_iter()
-                    .map(|(blob, _)| {
-                        let blob = crate::host_fs::read(blob).unwrap();
-                        blob[..blob.len().min(KEY_COPY_LEN as usize)].to_vec()
-                    }),
-            )
-            .collect();
-        let mut archive = ZipArchive::new(File::open(&zip).unwrap()).unwrap();
-        let mut settings = Vec::new();
-        archive
-            .by_name(ZIP_CONFIG_ENTRY)
-            .unwrap()
-            .read_to_end(&mut settings)
-            .unwrap();
-        expected.push(settings);
-        let mut found: Vec<Vec<u8>> = ranges.iter().map(read).collect();
-        expected.sort();
-        found.sort();
-        assert_eq!(found, expected);
+    /// Every entry of the zip at `path`, by name, with its bytes.
+    fn zip_entries(path: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut archive = ZipArchive::new(File::open(path).unwrap()).unwrap();
+        (0..archive.len())
+            .map(|at| {
+                let mut entry = archive.by_index(at).unwrap();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                (entry.name().to_string(), bytes)
+            })
+            .collect()
+    }
+
+    /// A Stored zip at `path` of `entries`.
+    fn write_zip(path: &Path, entries: &[(String, Vec<u8>)]) {
+        let mut zip = ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+        for (name, bytes) in entries {
+            if name.ends_with('/') {
+                zip.add_directory(name.as_str(), options).unwrap();
+            } else {
+                zip.start_file(name.as_str(), options).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+        }
+        zip.finish().unwrap();
+    }
+
+    /// A delete with no key reaches in a backup its header, index, positions
+    /// list, and settings whole, and in each blob its key copy, the block at
+    /// the start of every slot, and every record, the bodies of its pieces
+    /// left as they are.
+    #[test]
+    fn the_ranges_of_a_backup_are_its_keys_and_each_blob_by_its_slots() {
+        const KEY_COPY: u64 = crate::store::KEY_COPY_LEN;
+        let (_tmp, root, zip) = backup_of_two_files();
+        let ranges = store_zip_ranges(&zip).unwrap();
         assert!(ranges.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let covered = |at: u64| {
+            ranges
+                .iter()
+                .any(|&(start, len)| start <= at && at < start + len)
+        };
+
+        let spacing = u64::from(crate::store::CHUNK_SIZE) + 40;
+        let store = root.vault_store_dir("notes").unwrap();
+        let mut archive = ZipArchive::new(File::open(&zip).unwrap()).unwrap();
+        let mut blobs = 0;
+        for at in 0..archive.len() {
+            let entry = archive.by_index_raw(at).unwrap();
+            if entry.is_dir() {
+                continue;
+            }
+            let (name, start, len) = (entry.name().to_string(), entry.data_start(), entry.size());
+            let whole = name == ZIP_CONFIG_ENTRY
+                || name.starts_with("store/header/")
+                || name.starts_with("store/index/")
+                || name == format!("store/{POSITIONS_FILE_NAME}");
+            if let Some(blob) = name.strip_prefix("store/data/") {
+                blobs += 1;
+                let mut file = File::open(store.join("data").join(blob)).unwrap();
+                let records = record_chain(&mut file, 0, len).unwrap();
+                assert!((0..KEY_COPY).all(|byte| covered(start + byte)));
+                let mut slot = KEY_COPY;
+                while slot < records[0].0 {
+                    assert!((slot..slot + 24).all(|byte| covered(start + byte)));
+                    if slot + 2 * KEY_COPY < records[0].0 {
+                        assert!(!covered(start + slot + 2 * KEY_COPY), "a body stays");
+                    }
+                    slot += spacing;
+                }
+                for (record, record_len) in records {
+                    assert!((record..record + record_len).all(|byte| covered(start + byte)));
+                }
+            } else {
+                assert_eq!(
+                    (start..start + len).all(&covered),
+                    whole,
+                    "{name}: whole or untouched"
+                );
+                assert!(whole || !(start..start + len).any(&covered), "{name}");
+            }
+        }
+        assert_eq!(blobs, crate::store::list_blobs(&store).unwrap().len());
+    }
+
+    /// Only the whole overwrite is sure for a zip with no positions list, one
+    /// written for another index, or one that does not read.
+    #[test]
+    fn a_backup_with_no_list_or_a_stale_one_gives_no_ranges() {
+        let (tmp, _root, zip) = backup_of_two_files();
+        let entries = zip_entries(&zip);
+        let positions = format!("store/{POSITIONS_FILE_NAME}");
+        assert!(entries.iter().any(|(name, _)| *name == positions));
+
+        let unlisted = tmp.path().join("unlisted.zip");
+        let without: Vec<_> = entries
+            .iter()
+            .filter(|(name, _)| *name != positions)
+            .cloned()
+            .collect();
+        write_zip(&unlisted, &without);
+        assert_eq!(store_zip_ranges(&unlisted), None);
+
+        let stale = tmp.path().join("stale.zip");
+        let mut changed = entries.clone();
+        let index = format!("store/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}");
+        let (_, bytes) = changed.iter_mut().find(|(name, _)| *name == index).unwrap();
+        bytes[0] ^= 1;
+        write_zip(&stale, &changed);
+        assert_eq!(store_zip_ranges(&stale), None);
+
+        let rewritten = tmp.path().join("rewritten.zip");
+        write_zip(&rewritten, &entries);
+        assert!(store_zip_ranges(&rewritten).is_some());
 
         // A zip cut off before its central directory has no ranges to give.
+        let bytes = crate::host_fs::read(&zip).unwrap();
         let cut = zip.with_extension("cut");
         crate::host_fs::write(&cut, &bytes[..bytes.len() / 2]).unwrap();
-        assert!(store_zip_key_ranges(&cut).is_err());
+        assert_eq!(store_zip_ranges(&cut), None);
+    }
+
+    /// A store zip's positions list unpacks with its store, as a file; a
+    /// folder of that name does not.
+    #[test]
+    fn the_positions_list_unpacks_with_its_store() {
+        let (tmp, _root, zip) = backup_of_two_files();
+        let dest = tmp.path().join("unpacked");
+        unzip_store_path(&zip, &dest, &Job::untracked()).unwrap();
+        assert_eq!(
+            crate::host_fs::read(dest.join(POSITIONS_FILE_NAME)).unwrap(),
+            zip_entries(&zip)
+                .into_iter()
+                .find(|(name, _)| *name == format!("store/{POSITIONS_FILE_NAME}"))
+                .unwrap()
+                .1
+        );
+        assert!(store_entry_allowed(Path::new(POSITIONS_FILE_NAME), false));
+        assert!(!store_entry_allowed(Path::new(POSITIONS_FILE_NAME), true));
+        assert!(!store_entry_allowed(
+            &Path::new(POSITIONS_FILE_NAME).join("x"),
+            false
+        ));
     }
 
     #[test]

@@ -2232,8 +2232,10 @@ mod contract_tests {
         response.error.as_ref().map(|e| e.code.as_str())
     }
 
+    /// Delete vault names a mode it knows; a backup delete names none, since
+    /// core reads the vault's Overwriting setting.
     #[test]
-    fn a_delete_always_names_a_mode_it_knows() {
+    fn a_vault_delete_names_a_mode_it_knows_and_a_backup_delete_names_none() {
         for (method, params) in [
             (
                 "vault_delete",
@@ -2245,11 +2247,7 @@ mod contract_tests {
             ),
             (
                 "backup_delete",
-                json!({ "id": "notes", "keys": [], "job": "rpc-delete" }),
-            ),
-            (
-                "backup_delete",
-                json!({ "id": "notes", "keys": [], "mode": "shred", "job": "rpc-delete" }),
+                json!({ "id": "notes", "keys": [], "mode": "keys", "job": "rpc-delete" }),
             ),
         ] {
             assert_eq!(

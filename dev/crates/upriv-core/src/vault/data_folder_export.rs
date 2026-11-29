@@ -772,14 +772,7 @@ mod tests {
         ));
         assert!(!root.vault_dir("more").unwrap().host_exists());
         assert!(matches!(
-            delete_backups(
-                &root,
-                "notes",
-                &[],
-                crate::vault::DeleteMode::Keys,
-                false,
-                &test_job_id()
-            ),
+            delete_backups(&root, "notes", &[], false, &test_job_id()),
             Err(UprivError::DataFolderExportBusy)
         ));
         assert!(matches!(

@@ -111,12 +111,16 @@ impl Footer {
     }
 }
 
-fn footer_at(file: &mut crate::host_fs::File, end: u64) -> Option<Footer> {
+/// The footer that ends `end` bytes into the blob that starts `base` bytes
+/// into `file`, when those bytes are one. A blob is the whole file, at 0, or
+/// an entry of a Stored zip.
+fn footer_at<R: Read + Seek>(file: &mut R, base: u64, end: u64) -> Option<Footer> {
     if end < FOOTER_LEN {
         return None;
     }
     let mut bytes = [0u8; FOOTER_LEN as usize];
-    file.seek(SeekFrom::Start(end - FOOTER_LEN)).ok()?;
+    file.seek(SeekFrom::Start(base.checked_add(end - FOOTER_LEN)?))
+        .ok()?;
     file.read_exact(&mut bytes).ok()?;
     Footer::decode(&bytes, end)
 }
@@ -126,9 +130,35 @@ fn footer_at(file: &mut crate::host_fs::File, end: u64) -> Option<Footer> {
 /// keeps off it and the waste measure leaves it out. `None` when the blob
 /// does not end with a record.
 pub(crate) fn newest_record_span(file: &mut crate::host_fs::File, len: u64) -> Option<(u64, u64)> {
-    let footer = footer_at(file, len)?;
+    let footer = footer_at(file, 0, len)?;
     let start = footer.record_start(len);
     Some((start, len - start))
+}
+
+/// Every record of a blob `len` bytes long that starts `base` bytes into
+/// `file`, footer included, as `(start, len)` from the blob's start, newest
+/// first: the one its last bytes end with, then each one a footer links to,
+/// until a footer does not read. Read from the footers alone, with no key,
+/// for a delete that overwrites them all (`vault::erase`). `None` when the
+/// blob does not end with a record.
+pub(crate) fn record_chain<R: Read + Seek>(
+    file: &mut R,
+    base: u64,
+    len: u64,
+) -> Option<Vec<(u64, u64)>> {
+    let mut spans = Vec::new();
+    let mut end = len;
+    // Each footer's previous end lies before its record, so the walk only
+    // goes back.
+    while let Some(footer) = footer_at(file, base, end) {
+        let start = footer.record_start(end);
+        spans.push((start, end - start));
+        if footer.prev_end == 0 {
+            break;
+        }
+        end = footer.prev_end;
+    }
+    (!spans.is_empty()).then_some(spans)
 }
 
 /// What a record says about its blob.
@@ -158,22 +188,29 @@ pub(crate) struct Records<'a> {
     pub index: &'a VaultIndex,
 }
 
+/// What [`append_records`] wrote.
+#[derive(Debug, Default)]
+pub(crate) struct Appended {
+    /// The blobs that got a record.
+    pub recorded: Vec<PathBuf>,
+    /// The blobs a file with data names whose record could not be written.
+    pub failed: Vec<PathBuf>,
+}
+
 /// Append a record to each blob at `blobs` that a file of `records.index`
-/// names, describing that file as the next seal writes it, and return the
-/// blobs that got one. A blob no file names gets none. A record that cannot
-/// be written is logged and skipped: it only adds a way back, so the seal
-/// never fails for one.
-pub(crate) fn append_records(records: &Records<'_>, blobs: &[PathBuf]) -> Vec<PathBuf> {
+/// names, describing that file as the next seal writes it. A blob no file
+/// names gets none. A record that cannot be written is logged and skipped: it
+/// only adds a way back, so the seal never fails for one.
+pub(crate) fn append_records(records: &Records<'_>, blobs: &[PathBuf]) -> Appended {
+    let mut appended = Appended::default();
     if blobs.is_empty() {
-        return Vec::new();
+        return appended;
     }
     let by_id: HashMap<&str, &PathBuf> = blobs
         .iter()
         .filter_map(|path| Some((blob_file_id(path)?, path)))
         .collect();
     let save = records.index.saves.saturating_add(1);
-    let mut recorded = Vec::with_capacity(by_id.len());
-    let mut failed = 0usize;
     for node in records.index.nodes() {
         let Some((file_id, size, _)) = node.as_file() else {
             continue;
@@ -193,15 +230,15 @@ pub(crate) fn append_records(records: &Records<'_>, blobs: &[PathBuf]) -> Vec<Pa
                     Some(node.kind.clone()),
                     "a record reads back as the entry it was written from"
                 );
-                recorded.push(path.clone());
+                appended.recorded.push(path.clone());
             }
-            Err(_) => failed += 1,
+            Err(_) => appended.failed.push(path.clone()),
         }
     }
-    if failed > 0 {
-        log_record_failed(&blobs[0], failed);
+    if !appended.failed.is_empty() {
+        log_record_failed(&blobs[0], appended.failed.len());
     }
-    recorded
+    appended
 }
 
 /// Append the first record of a blob an import made ahead of the session
@@ -263,15 +300,19 @@ pub(crate) fn append_record(
     let Some((file_id, _, _)) = node.as_file() else {
         return Err(record_error("only a file has a record"));
     };
+    #[cfg(test)]
+    if take_failed_record_append() {
+        return Err(record_error("test: record append failed"));
+    }
     let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::ReadWrite)?;
     let len = file.metadata()?.len();
     let known_end = known
         .and_then(|(start, record_len)| start.checked_add(record_len))
         .filter(|end| *end <= len);
-    let previous = footer_at(&mut file, len)
+    let previous = footer_at(&mut file, 0, len)
         .map(|footer| (footer, len))
         .or_else(|| {
-            known_end.and_then(|end| footer_at(&mut file, end).map(|footer| (footer, end)))
+            known_end.and_then(|end| footer_at(&mut file, 0, end).map(|footer| (footer, end)))
         });
     let (seq, prev_end) = match previous {
         Some((footer, end)) => (footer.seq.saturating_add(1), end),
@@ -325,7 +366,7 @@ pub(crate) fn read_record(
     let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
     let len = file.metadata().ok()?.len();
     let mut end = len;
-    while let Some(footer) = footer_at(&mut file, end) {
+    while let Some(footer) = footer_at(&mut file, 0, end) {
         if let Some(record) = open_record(&mut file, end, footer, keys, file_id) {
             return Some(record);
         }
@@ -361,7 +402,7 @@ fn scan_back(
                 if end > len {
                     continue;
                 }
-                let Some(footer) = footer_at(file, end) else {
+                let Some(footer) = footer_at(file, 0, end) else {
                     continue;
                 };
                 if let Some(record) = open_record(file, end, footer, keys, file_id) {
@@ -606,6 +647,42 @@ pub(crate) fn list_blobs(store_dir: &Path) -> Result<Vec<(PathBuf, String)>> {
     Ok(blobs)
 }
 
+/// `record_len` bytes standing for a sealed record, then its footer, as the
+/// `seq`-th record of a blob whose previous footer ends at `prev_end` (0 for
+/// none): the footer chain a delete with no key reads, with no key to seal.
+#[cfg(test)]
+pub(crate) fn fake_record(seq: u32, record_len: u32, prev_end: u64) -> Vec<u8> {
+    let mut bytes = vec![b'r'; record_len as usize];
+    let footer = Footer {
+        seq,
+        len: record_len,
+        prev_end,
+    };
+    bytes.extend_from_slice(&footer.encode());
+    bytes
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Record appends still to fail on this thread.
+    static FAILED_RECORD_APPENDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Make the next `count` record appends on this thread fail.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_record_appends(count: u32) {
+    FAILED_RECORD_APPENDS.with(|left| left.set(count));
+}
+
+#[cfg(test)]
+fn take_failed_record_append() -> bool {
+    FAILED_RECORD_APPENDS.with(|left| {
+        let count = left.get();
+        left.set(count.saturating_sub(1));
+        count > 0
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,6 +786,41 @@ mod tests {
         assert_eq!(
             tail(&blob),
             crate::store::KEY_COPY_LEN + cipher_len(10) as u64
+        );
+    }
+
+    /// The footers give every record of a blob, newest first, with no key:
+    /// in a file of its own, or inside a larger one as an entry of a Stored
+    /// zip. A footer that does not read ends the chain, and a blob that does
+    /// not end with one has none.
+    #[test]
+    fn the_record_chain_walks_every_footer_back_from_the_end() {
+        let mut blob = vec![7u8; 5000];
+        blob.extend(fake_record(1, 80, 0));
+        blob.extend(vec![8u8; 3000]);
+        blob.extend(fake_record(2, 200, 5100));
+        let len = blob.len() as u64;
+        let chain = record_chain(&mut std::io::Cursor::new(&blob), 0, len).unwrap();
+        assert_eq!(chain, [(len - 220, 220), (5000, 100)]);
+
+        let mut zip = vec![1u8; 333];
+        zip.extend(&blob);
+        zip.extend([2u8; 50]);
+        assert_eq!(
+            record_chain(&mut std::io::Cursor::new(&zip), 333, len),
+            Some(chain)
+        );
+
+        let mut broken = vec![7u8; 5000];
+        broken.extend(fake_record(1, 200, 4000));
+        let broken_len = broken.len() as u64;
+        assert_eq!(
+            record_chain(&mut std::io::Cursor::new(&broken), 0, broken_len),
+            Some(vec![(5000, 220)])
+        );
+        assert_eq!(
+            record_chain(&mut std::io::Cursor::new(&blob[..5000]), 0, 5000),
+            None
         );
     }
 

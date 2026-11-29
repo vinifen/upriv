@@ -1,6 +1,8 @@
 //! Delete backups of a closed vault, as a job (`backup_delete`, the delete
-//! lane, no time limit), with the mode the person chose ([`DeleteMode`]) and
-//! the delete engine (`super::erase`).
+//! lane, no time limit), with the vault's Overwriting mode ([`DeleteMode`],
+//! `[security] overwrite`, read when the delete starts) and the delete engine
+//! (`super::erase`). Rotation sets aside and erases the old backups of a
+//! close with these same steps (`super::backup`).
 //!
 //! The vault is held as closed-vault work, so an open waits until the delete
 //! ends; a vault in recovery may delete its backups, as it may be deleted.
@@ -11,13 +13,16 @@
 //!    with `keys`. Any other key must name a backup that no copy holds (a
 //!    backup export, a create from a backup).
 //! 2. Under the vault folder's lock, one write of `persistence.json` records
-//!    every new zip and takes it off the list of zips Upriv wrote; then each
-//!    zip is renamed `<name>.deleting` and its folder flushed. From then on
-//!    nothing reads it as a backup: the Backups window shows it as not fully
-//!    deleted until it is gone.
+//!    every new zip with the mode ([`record_targets`]) and takes it off the
+//!    list of zips Upriv wrote; then each zip is renamed `<name>.deleting`
+//!    and its folder flushed ([`set_targets_aside`]). From then on nothing
+//!    reads it as a backup: the Backups window shows it as not fully deleted
+//!    until it is gone.
 //! 3. Outside that lock, so renaming and pinning other backups stay free, the
-//!    engine erases each set-aside zip with its record's mode.
-//! 4. The records of the zips that are gone are dropped.
+//!    engine erases each set-aside zip with its record's mode
+//!    ([`erase_targets`]): in `keys` what opens it, with no password; in
+//!    `all` that first for every zip, made durable, then every other byte.
+//! 4. The records of the zips that are gone are dropped ([`drop_records`]).
 //!
 //! A crash or a quit at any point leaves records a Continue finishes: it
 //! renames a zip not renamed yet, erases what is set aside, and drops a
@@ -47,6 +52,7 @@ use super::persistence::{
     load_vault_persistence, update_vault_persistence, DeletingZip, VaultPersistence,
     DATA_FOLDER_REF,
 };
+use super::release::release_setting;
 use super::wipe::WipeOptions;
 
 /// What a backup delete did.
@@ -59,16 +65,16 @@ pub struct BackupDeleteOutcome {
     pub kept_folders: Vec<PathBuf>,
 }
 
-/// One zip the delete erases.
+/// One zip a delete erases.
 #[derive(Debug, Clone)]
-struct Target {
-    /// The backup folder its key names.
-    base: PathBuf,
+pub(super) struct Target {
+    /// The backup folder its record names.
+    pub(super) base: PathBuf,
     /// Its record: the one on file, or the one this delete writes. Its
     /// folder is `use` until that write gives the folder in use a reference.
-    record: DeletingZip,
+    pub(super) record: DeletingZip,
     /// Not on record yet: this delete records it.
-    new: bool,
+    pub(super) new: bool,
 }
 
 /// The record of the key `parsed`, when its delete started.
@@ -84,14 +90,14 @@ fn record_of<'a>(
 }
 
 /// Delete the backups `keys` of the closed vault `vault_id`, as the job
-/// `job_id`, by the steps of the module documentation. `mode` is for the zips
-/// whose delete starts now; a Continue goes on with the mode it began with.
-/// `now` is Delete now from the start.
+/// `job_id`, by the steps of the module documentation. The zips whose delete
+/// starts now go by the vault's Overwriting mode as its `config.toml` says
+/// now (the default when it does not read); a Continue goes on with the mode
+/// it began with. `now` is Delete now from the start.
 pub fn delete_backups(
     root: &VaultRoot,
     vault_id: &str,
     keys: &[String],
-    mode: DeleteMode,
     now: bool,
     job_id: &str,
 ) -> Result<BackupDeleteOutcome> {
@@ -104,24 +110,19 @@ pub fn delete_backups(
         if now {
             job.hurry();
         }
+        let setting = release_setting(&hold.vault_dir);
         let away = folders_away(root, vault_id, &hold.vault_dir, keys)?;
         let targets = with_backups_settled(root, vault_id, |vault_dir| {
-            let targets = resolve(root, vault_id, vault_dir, keys, mode, &away)?;
-            set_aside(vault_dir, vault_id, targets)
+            let mut targets = resolve(root, vault_id, vault_dir, keys, setting.mode, &away)?;
+            if targets.iter().any(|target| target.new) {
+                update_vault_persistence(vault_dir, vault_id, |persistence| {
+                    record_targets(persistence, &mut targets);
+                })?;
+            }
+            set_targets_aside(&targets)?;
+            Ok(targets)
         })?;
-        let mut eraser = Eraser::new(WipeOptions::for_vault_dir(&hold.vault_dir), job);
-        for target in &targets {
-            for path in record_places(&target.base, &target.record) {
-                eraser.measure(&path, Reach::ZipKeys, target.record.mode);
-            }
-        }
-        eraser.begin();
-        for target in &targets {
-            for path in record_places(&target.base, &target.record) {
-                eraser.file(&path, Reach::ZipKeys, target.record.mode)?;
-            }
-        }
-        eraser.settle()?;
+        erase_targets(&targets, setting.wipe, job)?;
         let removed = with_backups_settled(root, vault_id, |vault_dir| {
             drop_records(vault_dir, vault_id, &targets)
         })?;
@@ -133,7 +134,7 @@ pub fn delete_backups(
                 ("id", vault_id),
                 ("count", &targets.len().to_string()),
                 ("continued", &continued.to_string()),
-                ("mode", mode.as_str()),
+                ("mode", setting.mode.as_str()),
                 ("now", if job.hurried() { "true" } else { "false" }),
                 ("kept", &away.len().to_string()),
             ],
@@ -233,28 +234,30 @@ fn resolve(
     Ok(targets)
 }
 
-/// Step 2: record every new zip and take it off the list of zips Upriv
-/// wrote, in one write, then rename each zip `<name>.deleting` and flush its
-/// folder. A zip already set aside stays as it is.
-fn set_aside(vault_dir: &Path, vault_id: &str, mut targets: Vec<Target>) -> Result<Vec<Target>> {
-    if targets.iter().any(|target| target.new) {
-        update_vault_persistence(vault_dir, vault_id, |persistence| {
-            for target in targets.iter_mut().filter(|target| target.new) {
-                let record = &mut target.record;
-                if record.folder == IN_USE_KEY {
-                    record.folder = persistence.folder_ref_for(&target.base.to_string_lossy());
-                }
-                // The list of written zips names a zip by its folder, in it
-                // or in its `saves/`.
-                persistence.backups_written.retain(|written| {
-                    written.name != record.name || written.folder != record.folder
-                });
-                persistence.backups_deleting.push(record.clone());
-            }
-        })?;
+/// Step 2, in the one write of `persistence.json` it makes: record every new
+/// zip of `targets` in `persistence` and take it off the list of zips Upriv
+/// wrote. A record whose folder is `use` gets the folder in use's reference.
+pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [Target]) {
+    for target in targets.iter_mut().filter(|target| target.new) {
+        let record = &mut target.record;
+        if record.folder == IN_USE_KEY {
+            record.folder = persistence.folder_ref_for(&target.base.to_string_lossy());
+        }
+        // The list of written zips names a zip by its folder, in it or in its
+        // `saves/`.
+        persistence
+            .backups_written
+            .retain(|written| written.name != record.name || written.folder != record.folder);
+        persistence.backups_deleting.push(record.clone());
     }
+}
+
+/// Step 2, once the records are on the disk: rename each zip of `targets`
+/// `<name>.deleting`, then flush the folders the renames changed. A zip
+/// already set aside stays as it is.
+pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
     let mut renamed: HashSet<PathBuf> = HashSet::new();
-    for target in &targets {
+    for target in targets {
         let [aside, zip] = record_places(&target.base, &target.record);
         if aside.host_exists() || !zip.host_is_file() {
             continue;
@@ -267,12 +270,37 @@ fn set_aside(vault_dir: &Path, vault_id: &str, mut targets: Vec<Target>) -> Resu
     for dir in &renamed {
         sync_dir(dir)?;
     }
-    Ok(targets)
+    Ok(())
 }
 
-/// Step 4: drop the record of each zip that is gone, set aside or not, then
-/// the folder references nothing names. Returns how many went.
-fn drop_records(vault_dir: &Path, vault_id: &str, targets: &[Target]) -> Result<usize> {
+/// Step 3: erase each zip of `targets`, set aside or not yet, with its
+/// record's mode and `wipe`, as the job `job`. In `keys`, what opens it
+/// ([`Reach::ZipPieces`]); in `all`, that first for every zip of `targets`,
+/// made durable, then every other byte.
+pub(super) fn erase_targets(targets: &[Target], wipe: WipeOptions, job: &Job) -> Result<()> {
+    let mut eraser = Eraser::new(wipe, job);
+    for target in targets {
+        for path in record_places(&target.base, &target.record) {
+            eraser.measure(&path, Reach::ZipPieces, target.record.mode);
+        }
+    }
+    eraser.begin();
+    let two = targets
+        .iter()
+        .any(|target| target.record.mode == DeleteMode::All);
+    eraser.passes(two, |eraser| {
+        for target in targets {
+            for path in record_places(&target.base, &target.record) {
+                eraser.file(&path, Reach::ZipPieces, target.record.mode)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Step 4: drop the record of each zip of `targets` that is gone, set aside
+/// or not, then the folder references nothing names. Returns how many went.
+pub(super) fn drop_records(vault_dir: &Path, vault_id: &str, targets: &[Target]) -> Result<usize> {
     let gone: Vec<&DeletingZip> = targets
         .iter()
         .filter(|target| record_file_len(&target.base, &target.record).is_none())
@@ -310,9 +338,14 @@ mod tests {
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
         WrittenBackup,
     };
-    #[cfg(unix)]
-    use crate::vault::backup::{locate_backup_zip, promote_backup_save, rename_backup};
     use crate::vault::{close_vault, create_vault, forget_backup_folder, open_vault};
+    #[cfg(unix)]
+    use {
+        super::super::erase::after_first_pass,
+        super::super::zip_io::store_zip_ranges,
+        crate::session::hurry_job,
+        crate::vault::backup::{locate_backup_zip, promote_backup_save, rename_backup},
+    };
 
     const PW: &[u8] = b"pass-word-ok";
 
@@ -351,8 +384,28 @@ mod tests {
         entry_key(&written.folder, false, &file_name(written))
     }
 
-    fn delete(root: &VaultRoot, keys: &[String], mode: DeleteMode) -> Result<BackupDeleteOutcome> {
-        delete_backups(root, "notes", keys, mode, false, &test_job_id())
+    fn delete(root: &VaultRoot, keys: &[String]) -> Result<BackupDeleteOutcome> {
+        delete_backups(root, "notes", keys, false, &test_job_id())
+    }
+
+    /// `notes` lets go of data in `mode` from now on.
+    fn set_mode(root: &VaultRoot, mode: DeleteMode) {
+        let dir = root.vault_dir("notes").unwrap();
+        let mut config = crate::config::load_vault_config(&dir).unwrap();
+        config.security.overwrite = mode;
+        crate::config::save_vault_config(&dir, &config).unwrap();
+    }
+
+    /// `bytes`, the bytes of the zip at `zip` before its delete, as a delete
+    /// in `keys` leaves them: what opens it is zeros, the rest as it was.
+    #[cfg(unix)]
+    fn keys_zeroed(zip: &Path, bytes: &[u8]) -> Vec<u8> {
+        let mut expected = bytes.to_vec();
+        for (start, len) in store_zip_ranges(zip).unwrap() {
+            expected[start as usize..(start + len) as usize].fill(0);
+        }
+        assert_ne!(expected, vec![0; bytes.len()], "the bodies stay");
+        expected
     }
 
     fn records(root: &VaultRoot) -> Vec<DeletingZip> {
@@ -397,7 +450,7 @@ mod tests {
                 let _ = cancel_job(&stop);
             }
         })));
-        let stopped = delete_backups(root, "notes", keys, DeleteMode::Keys, false, &job);
+        let stopped = delete_backups(root, "notes", keys, false, &job);
         observe_atomic_writes(None);
         assert!(matches!(stopped, Err(UprivError::JobCancelled)));
         unrenamed.load(Ordering::Relaxed)
@@ -410,18 +463,25 @@ mod tests {
         std::fs::read(file).unwrap()
     }
 
+    /// Each mode of the vault's setting reaches what it names, with no
+    /// password: in `keys`, what opens the zip, by its own positions list.
     #[cfg(unix)]
     #[test]
-    fn each_mode_reaches_what_it_names_and_the_zip_goes() {
+    fn each_mode_of_the_setting_reaches_what_it_names_and_the_zip_goes() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
             let (tmp, root) = notes(&[]);
+            set_mode(&root, mode);
             let first = backup(&root);
             let second = backup(&root);
-            let ranges = super::super::zip_io::store_zip_key_ranges(&first.path).unwrap();
             let link = tmp.path().join("link");
             let before = linked(&first.path, &link);
+            let expected = match mode {
+                DeleteMode::Keys => keys_zeroed(&first.path, &before),
+                DeleteMode::All => vec![0; before.len()],
+                DeleteMode::None => before.clone(),
+            };
 
-            let outcome = delete(&root, &[key(&first)], mode).unwrap();
+            let outcome = delete(&root, &[key(&first)]).unwrap();
             assert_eq!(outcome.removed, 1, "{mode:?}");
             assert!(outcome.kept_folders.is_empty());
             assert!(!first.path.host_exists());
@@ -434,40 +494,81 @@ mod tests {
                 .backups_written
                 .iter()
                 .any(|written| written.name == file_name(&first)));
-
-            let after = std::fs::read(&link).unwrap();
-            let mut expected = before.clone();
-            match mode {
-                DeleteMode::Keys => {
-                    for (start, len) in &ranges {
-                        expected[*start as usize..(start + len) as usize].fill(0);
-                    }
-                }
-                DeleteMode::All => expected.fill(0),
-                DeleteMode::None => {}
-            }
-            assert_eq!(after, expected, "{mode:?}");
+            assert_eq!(std::fs::read(&link).unwrap(), expected, "{mode:?}");
         }
     }
 
+    /// Delete now from the start removes the zips with no overwrite, in both
+    /// modes that overwrite.
     #[cfg(unix)]
     #[test]
     fn delete_now_removes_the_zips_with_no_overwrite() {
+        for mode in [DeleteMode::Keys, DeleteMode::All] {
+            let (tmp, root) = notes(&[]);
+            set_mode(&root, mode);
+            let written = backup(&root);
+            let link = tmp.path().join("link");
+            let before = linked(&written.path, &link);
+            delete_backups(&root, "notes", &[key(&written)], true, &test_job_id()).unwrap();
+            assert!(!written.path.host_exists());
+            assert_eq!(std::fs::read(&link).unwrap(), before, "{mode:?}");
+        }
+    }
+
+    /// Overwrite everything reaches what opens every zip it deletes, made
+    /// durable, before any other byte: cut there, each zip is set aside with
+    /// only its bodies left, and Continue finishes it.
+    #[cfg(unix)]
+    #[test]
+    fn overwrite_everything_reaches_what_opens_every_zip_before_any_other_byte() {
         let (tmp, root) = notes(&[]);
+        set_mode(&root, DeleteMode::All);
+        let zips = [backup(&root), backup(&root)];
+        let mut seen = Vec::new();
+        for (at, written) in zips.iter().enumerate() {
+            let link = tmp.path().join(format!("link-{at}"));
+            let before = linked(&written.path, &link);
+            seen.push((link, keys_zeroed(&written.path, &before)));
+        }
+        let at_cut = seen.clone();
+        after_first_pass(move || {
+            for (link, expected) in &at_cut {
+                assert_eq!(&std::fs::read(link).unwrap(), expected);
+            }
+            true
+        });
+        let keys: Vec<String> = zips.iter().map(key).collect();
+        assert!(delete(&root, &keys).is_err());
+        assert_eq!(deleting_rows(&root).len(), 2);
+        assert!(listed_names(&root).is_empty());
+
+        delete(&root, &keys).unwrap();
+        assert!(records(&root).is_empty());
+        for (link, _) in &seen {
+            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+        }
+    }
+
+    /// Delete now in the second pass of Overwrite everything removes what is
+    /// left at once: what opens the zip is gone, the bodies stay.
+    #[cfg(unix)]
+    #[test]
+    fn delete_now_in_the_second_pass_leaves_the_bodies_and_nothing_that_opens() {
+        let (tmp, root) = notes(&[]);
+        set_mode(&root, DeleteMode::All);
         let written = backup(&root);
         let link = tmp.path().join("link");
         let before = linked(&written.path, &link);
-        delete_backups(
-            &root,
-            "notes",
-            &[key(&written)],
-            DeleteMode::All,
-            true,
-            &test_job_id(),
-        )
-        .unwrap();
-        assert!(!written.path.host_exists());
-        assert_eq!(std::fs::read(&link).unwrap(), before);
+        let expected = keys_zeroed(&written.path, &before);
+        let job = test_job_id();
+        let hurried = job.clone();
+        after_first_pass(move || {
+            assert!(hurry_job(&hurried).unwrap());
+            false
+        });
+        delete_backups(&root, "notes", &[key(&written)], false, &job).unwrap();
+        assert!(records(&root).is_empty());
+        assert_eq!(std::fs::read(&link).unwrap(), expected);
     }
 
     #[test]
@@ -476,7 +577,7 @@ mod tests {
         let written = backup(&root);
         open_vault(&root, "notes", PW).unwrap();
         assert!(matches!(
-            delete(&root, &[key(&written)], DeleteMode::Keys),
+            delete(&root, &[key(&written)]),
             Err(UprivError::VaultMustBeClosed)
         ));
         close_vault(&root, "notes").unwrap();
@@ -499,7 +600,7 @@ mod tests {
             crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()),
             Err(UprivError::PasswordChangeInterrupted)
         ));
-        delete(&root, &[key(&written)], DeleteMode::Keys).unwrap();
+        delete(&root, &[key(&written)]).unwrap();
         assert!(!written.path.host_exists());
     }
 
@@ -509,7 +610,7 @@ mod tests {
         let written = backup(&root);
         let _running = PreparingGuard::enter_exclusive(&root.vault_dir("notes").unwrap()).unwrap();
         assert!(matches!(
-            delete(&root, &[key(&written)], DeleteMode::Keys),
+            delete(&root, &[key(&written)]),
             Err(UprivError::VaultBusy)
         ));
         assert!(written.path.host_is_file());
@@ -521,11 +622,32 @@ mod tests {
         let written = backup(&root);
         let missing = entry_key(DATA_FOLDER_REF, false, "20000101000000-notes.zip");
         assert!(matches!(
-            delete(&root, &[key(&written), missing], DeleteMode::Keys),
+            delete(&root, &[key(&written), missing]),
             Err(UprivError::VaultPathNotFound(_))
         ));
         assert!(written.path.host_is_file());
         assert!(records(&root).is_empty());
+    }
+
+    /// Each zip whose delete starts is recorded with the mode the vault's
+    /// setting says then, and a Continue keeps that mode once the setting
+    /// changes.
+    #[test]
+    fn a_delete_records_the_mode_of_the_setting_and_continue_keeps_it() {
+        let (_tmp, root) = notes(&[]);
+        set_mode(&root, DeleteMode::None);
+        let written = backup(&root);
+        cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
+        assert_eq!(records(&root)[0].mode, DeleteMode::None);
+        assert_eq!(deleting_rows(&root)[0].mode, DeleteMode::None);
+
+        set_mode(&root, DeleteMode::All);
+        delete(&root, &[key(&written)]).unwrap();
+        assert!(records(&root).is_empty());
+        let aside = written
+            .path
+            .with_file_name(set_aside_name(&file_name(&written)));
+        assert!(!aside.host_exists());
     }
 
     #[cfg(unix)]
@@ -534,9 +656,9 @@ mod tests {
         let (tmp, root) = notes(&[]);
         let written = backup(&root);
         let other = backup(&root);
-        let ranges = super::super::zip_io::store_zip_key_ranges(&written.path).unwrap();
         let link = tmp.path().join("link");
         let before = linked(&written.path, &link);
+        let expected = keys_zeroed(&written.path, &before);
 
         let unrenamed = cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
         assert!(unrenamed, "the record is on disk before the rename");
@@ -561,24 +683,14 @@ mod tests {
         ] {
             assert!(matches!(refused, Err(UprivError::VaultPathNotFound(_))));
         }
-        // Retention works from the zips Upriv wrote, which no longer name it.
-        let mut config =
-            crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
-        config.backup.keep_last = 1;
-        crate::config::save_vault_config(root.vault_dir("notes").unwrap(), &config).unwrap();
-        backup(&root);
-        assert!(aside.host_is_file(), "never rotated away");
 
         // Continue goes on with the mode it began with.
-        let outcome = delete(&root, &[key(&written)], DeleteMode::None).unwrap();
+        set_mode(&root, DeleteMode::None);
+        let outcome = delete(&root, &[key(&written)]).unwrap();
         assert_eq!(outcome.removed, 1);
         assert!(!aside.host_exists());
         assert!(records(&root).is_empty());
         assert!(deleting_rows(&root).is_empty());
-        let mut expected = before;
-        for (start, len) in &ranges {
-            expected[*start as usize..(start + len) as usize].fill(0);
-        }
         assert_eq!(std::fs::read(&link).unwrap(), expected);
     }
 
@@ -607,7 +719,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].mode, DeleteMode::All);
 
-        let outcome = delete(&root, &[rows[0].key.clone()], DeleteMode::Keys).unwrap();
+        let outcome = delete(&root, &[rows[0].key.clone()]).unwrap();
         assert_eq!(outcome.removed, 1);
         assert!(!written.path.host_exists());
         let aside = written
@@ -626,7 +738,7 @@ mod tests {
             record_unrenamed(&root, written, DeleteMode::Keys);
             crate::host_fs::remove_file(&written.path).unwrap();
         }
-        let outcome = delete(&root, &[key(&first)], DeleteMode::Keys).unwrap();
+        let outcome = delete(&root, &[key(&first)]).unwrap();
         assert_eq!(outcome.removed, 1);
         assert_eq!(records(&root).len(), 1);
         assert!(deleting_rows(&root).is_empty());
@@ -646,7 +758,7 @@ mod tests {
         assert_eq!(rows[0].mode, DeleteMode::Keys);
         assert!(listed_names(&root).is_empty());
 
-        delete(&root, &[rows[0].key.clone()], DeleteMode::None).unwrap();
+        delete(&root, &[rows[0].key.clone()]).unwrap();
         assert!(!aside.host_exists());
         assert!(records(&root).is_empty());
     }
@@ -663,7 +775,7 @@ mod tests {
         cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
         crate::host_fs::rename(&drive, tmp.path().join("away")).unwrap();
 
-        let outcome = delete(&root, &[key(&written)], DeleteMode::Keys).unwrap();
+        let outcome = delete(&root, &[key(&written)]).unwrap();
         assert_eq!(outcome.removed, 0);
         assert_eq!(outcome.kept_folders, vec![dir]);
         assert_eq!(records(&root).len(), 1);
@@ -723,7 +835,7 @@ mod tests {
         );
 
         let key = entry_key(&recorded[0].folder, false, &file_name(&written));
-        delete(&root, &[key], DeleteMode::Keys).unwrap();
+        delete(&root, &[key]).unwrap();
         assert!(records(&root).is_empty());
         assert!(!there.host_exists());
     }

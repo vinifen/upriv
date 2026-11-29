@@ -136,14 +136,13 @@ struct VaultHeldParams {
     names: Vec<String>,
 }
 
+/// The zips whose delete starts go by the vault's Overwriting setting, which
+/// core reads; a Continue goes on with the mode it began with.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BackupDeleteParams {
     id: String,
     keys: Vec<String>,
-    /// How the zips whose delete starts now go: the person's choice, always
-    /// sent. A Continue goes on with the mode it began with.
-    mode: DeleteMode,
     /// Delete now: what is not overwritten yet goes with no overwrite.
     #[serde(default)]
     now: bool,
@@ -1423,7 +1422,6 @@ pub(super) fn backup_delete(params: Value) -> RpcResponse {
         &root,
         parsed.id.trim(),
         &parsed.keys,
-        parsed.mode,
         parsed.now,
         &parsed.job,
     );

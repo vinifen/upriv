@@ -35,11 +35,11 @@ use crate::vault::wipe::PreviousCopies;
 
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
-    blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files, convert_held_blob,
-    dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids, pack_blob_waste,
-    read_file_chunks_keeping, read_logical_range_keeping, record_imported_file, recorded_ranges,
-    seal_import_chunk, BlobPackMode, BlobSpans, ChunkBlobMutation, DeadSpans, ImportBlob,
-    RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
+    blob_file_id, blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files,
+    convert_held_blob, dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids,
+    pack_blob_waste, read_file_chunks_keeping, read_logical_range_keeping, record_imported_file,
+    recorded_ranges, seal_import_chunk, slot_ranges, slot_runs, BlobPackMode, BlobSpans,
+    ChunkBlobMutation, DeadSpans, ImportBlob, RecordsDue, StagedBlobs, BLOB_FILE_SUFFIX,
 };
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
@@ -60,12 +60,12 @@ pub(crate) use held::{
     backup_zip_header, held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held,
     restore_held, settle_held,
 };
+pub(crate) use index::{index_file_hash, sha256_hex, INDEX_FILE_PART};
 pub use index::{
     sealed_index_bytes, BlobLayout, ChunkList, ChunkVersion, ContentDigest, FileProblem, HeldBlob,
     ReleasedBlob, Sealed, VaultIndex, VaultNode, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
     INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
-pub(crate) use index::{sha256_hex, INDEX_FILE_PART};
 pub use kdf::{KdfUnlockPreset, Kek};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
@@ -76,8 +76,11 @@ pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
 #[cfg(test)]
 pub(crate) use record::list_blobs;
 pub(crate) use record::{
-    append_record, read_record, rebuild_tree, record_made_blob, RebuildSources, Records,
+    append_record, read_record, rebuild_tree, record_chain, record_made_blob, RebuildSources,
+    Records,
 };
+#[cfg(all(test, unix))]
+pub(crate) use record::{fail_record_appends, fake_record};
 pub(crate) use storage::known_or_default;
 pub use storage::{VaultPlainFiles, VaultStorage, VaultStorageMode};
 pub use tree::{
@@ -150,6 +153,15 @@ pub fn create_empty_store(
     Ok(header)
 }
 
+/// A store [`create_seeded_store`] made.
+pub struct SeededStore {
+    pub header: VaultHeader,
+    /// The tree its first index holds.
+    pub index: VaultIndex,
+    /// The bytes of that index file.
+    pub sealed_index: Vec<u8>,
+}
+
 /// Create `store/` plus a non-secret seed chunk (`upriv-seed.txt` in the index),
 /// with `storage` sealed in the first index.
 ///
@@ -161,7 +173,7 @@ pub fn create_seeded_store(
     preset: KdfUnlockPreset,
     storage: VaultStorage,
     initial_files: &[(&str, &[u8])],
-) -> Result<VaultHeader> {
+) -> Result<SeededStore> {
     let store_dir = store_dir.as_ref();
     let (header, keys) = create_store_core(store_dir, password, preset)?;
     let mut index = Index::empty();
@@ -177,8 +189,12 @@ pub fn create_seeded_store(
             index: &index,
         })?;
     }
-    save_new_sealed_index(store_dir, &keys, &mut index)?;
-    Ok(header)
+    let sealed_index = save_new_sealed_index(store_dir, &keys, &mut index)?;
+    Ok(SeededStore {
+        header,
+        index,
+        sealed_index,
+    })
 }
 
 /// Unlock an existing steady `store/` (empty or populated index) by the rule

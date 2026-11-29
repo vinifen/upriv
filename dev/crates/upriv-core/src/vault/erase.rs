@@ -1,29 +1,35 @@
-//! The delete engine: how a delete removes a vault's files and its backup
-//! zips with the mode the person chose ([`DeleteMode`]).
+//! The delete engine: how a delete removes a vault's files, its backup zips,
+//! what an open vault let go of, and the waiting folder, with a mode
+//! ([`DeleteMode`]).
 //!
-//! `keys` overwrites what lets a password open data ([`Reach`]): the header
-//! and index files, the key copy that starts every blob, `persistence.json`,
-//! `config.toml`, and the same pieces inside each backup zip
-//! ([`store_zip_key_ranges`]). `all` overwrites every byte, and `none`
-//! removes the files as they are. The engine never unlocks a vault, never
-//! reads a key, and never reads plain text: it overwrites by position and by
-//! folder, so a missing or damaged piece never stops it. The take-out of an
-//! open vault's released blobs hands it the ranges to overwrite in each
-//! (`vault::release`), and a close hands it the waiting folder
-//! ([`erase_waiting`]) and the dead spans of live blobs
+//! `none` removes the files as they are. `keys` overwrites what opens data
+//! ([`Reach`]): the header and index files, the positions list,
+//! `persistence.json`, `config.toml`, and in each blob its key copy, the
+//! block that holds each piece's nonce, and every record, by the slot rule
+//! with the vault's positions list (`store::slot_ranges`), or the whole blob
+//! when the list cannot place it; inside each backup zip the same pieces,
+//! with the zip's own list ([`store_zip_ranges`]). `all` overwrites every
+//! byte, in two passes ([`Eraser::passes`]): the `keys` ranges of every file
+//! of the erase first, made durable, then every other byte, so an erase cut
+//! short anywhere leaves nothing that opens. The engine never unlocks a
+//! vault, never reads a key, and never reads plain text: it overwrites by
+//! position, by footer, and by folder, so a missing or damaged piece never
+//! stops it. The take-out of an open vault's released blobs hands it the
+//! ranges to overwrite in each (`vault::release`), and a close hands it the
+//! waiting folder ([`erase_waiting`]) and the dead spans of live blobs
 //! ([`erase_dead_spans`]), with no key in RAM.
 //!
 //! An overwritten file joins a batch of files on one device. One flush makes
 //! the batch durable ([`make_durable`]), then the names go and their folders
 //! are flushed, so a file whose overwrite has not reached the disk keeps its
 //! name, and what is left on disk is what is left to do. Delete now
-//! ([`Job::hurried`]) removes the rest with no overwrite, and still makes
-//! what was overwritten durable before its name goes. A stop ends the delete
-//! where it is: the file it was overwriting keeps its name.
+//! ([`Job::hurried`]) removes the rest with no overwrite, in either pass, and
+//! still makes what was overwritten durable before its name goes. A stop
+//! ends the delete where it is: the file it was overwriting keeps its name.
 
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
-use std::io;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -33,14 +39,14 @@ use crate::host_fs as fs;
 use crate::host_fs::HostFsQuery;
 use crate::paths::{nofollow_reject, open_nofollow, NofollowMode};
 use crate::session::{Job, JobStep};
-use crate::store::{erasing_items, BlobSpans, KEY_COPY_LEN};
+use crate::store::{erasing_items, record_chain, slot_ranges, BlobSpans, KEY_COPY_LEN};
 
 use super::backup::sync_dir;
 use super::wipe::{
     make_durable, overwrite_contents_unflushed, OverwriteWatch, WipeOptions, BATCH_BYTES,
     BATCH_FILES,
 };
-use super::zip_io::store_zip_key_ranges;
+use super::zip_io::store_zip_ranges;
 
 /// How a delete removes its files (TS `DeleteMode`). Its own parse refuses a
 /// value it does not know; where a mode is stored, an absent or unknown one
@@ -82,39 +88,63 @@ impl DeleteMode {
     }
 }
 
-/// What `keys` mode overwrites in one file. `all` overwrites every file
-/// whole, and `none` overwrites nothing.
+/// What `keys` mode overwrites in one file, and what the first pass of `all`
+/// overwrites. `all` overwrites every file whole in the end, and `none`
+/// overwrites nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reach {
-    /// The whole file: a header or index file, `persistence.json`,
-    /// `config.toml`.
+pub(crate) enum Reach<'a> {
+    /// The whole file: a header or index file, the positions list,
+    /// `persistence.json`, `config.toml`, a blob the slot rule cannot place.
     Whole,
-    /// Its first [`KEY_COPY_LEN`] bytes, where every blob keeps its key copy.
+    /// Its first [`KEY_COPY_LEN`] bytes, where every blob keeps its key copy:
+    /// what the first pass reaches in an item of the waiting folder
+    /// ([`erase_waiting`]).
     KeyCopy,
-    /// The key ranges of a backup zip ([`store_zip_key_ranges`]); the whole
-    /// file when they do not read.
-    ZipKeys,
+    /// A blob by the slot rule, from where its runs start in the positions
+    /// list (`store::slot_ranges`); the whole file when its last bytes are
+    /// not a footer that reads.
+    Pieces(&'a [u64]),
+    /// A backup zip ([`store_zip_ranges`]); the whole file when its ranges
+    /// do not read.
+    ZipPieces,
     /// Nothing: a file that holds no key.
     NoKeys,
 }
 
 /// What happens to a file's name once its overwrite is on the disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Then {
     /// It goes.
     Remove,
     /// It stays, for the caller to take ([`Eraser::take_kept`]): a released
-    /// blob that moves into the waiting folder once its strip is durable, or
-    /// an item whose second pass is still to come. After Delete now it goes.
+    /// blob that moves into the waiting folder once its strip is durable.
+    /// After Delete now it goes.
     Keep,
     /// It stays whatever happens: a live blob whose dead spans are
     /// overwritten. Delete now leaves it as it is.
     Stay,
+    /// It stays for the second pass of `all`, which overwrites every byte
+    /// these ranges, the first pass's, leave out. After Delete now it goes.
+    Again(Vec<(u64, u64)>),
+}
+
+/// Which pass of [`Eraser::passes`] runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Pass {
+    /// The only one: each file as its mode says.
+    #[default]
+    Only,
+    /// The first of two: a file of `all` loses its `keys` ranges and keeps
+    /// its name; any other file goes as in [`Pass::Only`].
+    Keys,
+    /// The second of two: a file of `all` whose first pass is on the disk
+    /// loses every other byte, then its name.
+    Rest,
 }
 
 /// Removes files with a mode, for the job `job`, by the rules of the module
 /// documentation. Measure everything first, then [`Eraser::begin`], then
-/// erase, then [`Eraser::settle`].
+/// erase ([`Eraser::passes`]), then [`Eraser::settle`].
 pub(crate) struct Eraser<'a> {
     opts: WipeOptions,
     job: &'a Job,
@@ -122,9 +152,14 @@ pub(crate) struct Eraser<'a> {
     total: u64,
     /// The mode of the first file measured, whose step the bar starts in.
     first: Option<DeleteMode>,
-    /// Each measured zip's key ranges, read once; `None` when they did not
-    /// read, and the zip is overwritten whole.
-    zips: HashMap<PathBuf, Option<Vec<(u64, u64)>>>,
+    /// The `keys` ranges a measure read from a file itself (a blob's footers,
+    /// a zip's entries), so its erase reads them no more; `None` when they
+    /// did not read, and the file is overwritten whole.
+    planned: HashMap<PathBuf, Option<Vec<(u64, u64)>>>,
+    pass: Pass,
+    /// The files of `all` whose first pass is on the disk, with the ranges it
+    /// overwrote.
+    again: HashMap<PathBuf, Vec<(u64, u64)>>,
     batch: Batch,
     /// Folders whose names changed since the last [`Eraser::settle`].
     folders: BTreeSet<PathBuf>,
@@ -149,7 +184,9 @@ impl<'a> Eraser<'a> {
             job,
             total: 0,
             first: None,
-            zips: HashMap::new(),
+            planned: HashMap::new(),
+            pass: Pass::Only,
+            again: HashMap::new(),
             batch: Batch::default(),
             folders: BTreeSet::new(),
             kept: Vec::new(),
@@ -157,7 +194,7 @@ impl<'a> Eraser<'a> {
     }
 
     /// Count what erasing `path` with `mode` overwrites, for the job's bar.
-    pub(crate) fn measure(&mut self, path: &Path, reach: Reach, mode: DeleteMode) {
+    pub(crate) fn measure(&mut self, path: &Path, reach: Reach<'_>, mode: DeleteMode) {
         if !self.counts(mode) {
             return;
         }
@@ -171,10 +208,10 @@ impl<'a> Eraser<'a> {
     /// [`Eraser::measure`] for every regular file under `dir`, each with the
     /// reach `reach_of` gives it. Lengths come from the listing, which a
     /// phone's storage-access listing carries, not from a call per file.
-    pub(crate) fn measure_tree(
+    pub(crate) fn measure_tree<'r>(
         &mut self,
         dir: &Path,
-        reach_of: impl Fn(&Path) -> Reach,
+        reach_of: impl Fn(&Path) -> Reach<'r>,
         mode: DeleteMode,
     ) {
         if !self.counts(mode) {
@@ -198,29 +235,86 @@ impl<'a> Eraser<'a> {
         self.job.begin(step, self.total);
     }
 
-    /// Overwrite what `reach` and `mode` cover in the file at `path`, then
-    /// remove its name: at once when nothing was overwritten, otherwise once
-    /// its batch is durable. A link or a special file loses only its name; a
+    /// Run `erase`, the caller's sequence of [`Eraser::file`],
+    /// [`Eraser::tree`], and [`Eraser::folder`] calls, once, or twice when
+    /// `two` (a file of the erase is in `all`): the first time each file of
+    /// `all` loses its `keys` ranges and keeps its name, every other file
+    /// goes as its mode says, and all of it is made durable; the second time
+    /// each file of `all` loses every other byte, and its name goes once that
+    /// is on the disk. A failure in the first pass ends the erase before the
+    /// second, so no byte past the `keys` ranges of one file is overwritten
+    /// before those of every file are on the disk. Every name is settled at
+    /// the end.
+    pub(crate) fn passes(
+        &mut self,
+        two: bool,
+        mut erase: impl FnMut(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        if !two {
+            self.pass = Pass::Only;
+            erase(self)?;
+            return self.settle();
+        }
+        self.pass = Pass::Keys;
+        let first = erase(self).and_then(|()| self.settle());
+        if let Err(error) = first {
+            self.pass = Pass::Only;
+            return Err(error);
+        }
+        #[cfg(test)]
+        if cut_after_first_pass() {
+            self.pass = Pass::Only;
+            return Err(io::Error::other("test: cut after the first pass").into());
+        }
+        self.pass = Pass::Rest;
+        let rest = erase(self).and_then(|()| self.settle());
+        self.pass = Pass::Only;
+        rest
+    }
+
+    /// Overwrite what `reach` and `mode` cover in the file at `path` in this
+    /// pass, then remove its name: at once when nothing was overwritten,
+    /// otherwise once its batch is durable. In the first of two passes a file
+    /// of `all` keeps its name; in the second only such a file whose first
+    /// pass is on the disk has anything left, and one the first pass did not
+    /// reach keeps its name. A link or a special file loses only its name; a
     /// file already gone is done.
-    pub(crate) fn file(&mut self, path: &Path, reach: Reach, mode: DeleteMode) -> Result<()> {
+    pub(crate) fn file(&mut self, path: &Path, reach: Reach<'_>, mode: DeleteMode) -> Result<()> {
         self.job.ensure_running()?;
-        if self.job.hurried() || !overwrites_any(reach, mode) {
-            self.job.set_step(if self.job.hurried() {
-                JobStep::Removing
-            } else {
-                mode.step()
-            });
+        if self.job.hurried() {
+            self.job.set_step(JobStep::Removing);
             return self.remove(path);
         }
-        let file = match open_nofollow(path, NofollowMode::ReadWrite) {
+        let done = match self.pass {
+            Pass::Rest => match self.again.remove(path) {
+                Some(done) => Some(done),
+                None => return Ok(()),
+            },
+            Pass::Only | Pass::Keys => None,
+        };
+        if done.is_none() && !overwrites_any(reach, mode) {
+            self.job.set_step(mode.step());
+            return self.remove(path);
+        }
+        let mut file = match open_nofollow(path, NofollowMode::ReadWrite) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) if nofollow_reject(&error).is_some() => return self.remove(path),
             Err(error) => return Err(error.into()),
         };
         let len = file.metadata()?.len();
-        let ranges = self.ranges_of(path, len, reach, mode);
-        self.overwrite(path, file, &ranges, mode, Then::Remove)
+        let (ranges, then) = match done {
+            Some(done) => (complement(&done, len), Then::Remove),
+            None if mode == DeleteMode::All && self.pass == Pass::Only => {
+                (vec![(0, len)], Then::Remove)
+            }
+            None if mode == DeleteMode::All => {
+                let ranges = self.keys_ranges(path, &mut file, len, reach);
+                (ranges.clone(), Then::Again(ranges))
+            }
+            None => (self.keys_ranges(path, &mut file, len, reach), Then::Remove),
+        };
+        self.overwrite(path, file, &ranges, mode, then)
     }
 
     /// Overwrite the `(offset, len)` ranges `ranges_of` gives the file at
@@ -228,7 +322,8 @@ impl<'a> Eraser<'a> {
     /// is durable do with its name what `then` says. Delete now removes the
     /// name at once with no overwrite, unless `then` is [`Then::Stay`], whose
     /// file it leaves as it is. A link or a special file loses only its name,
-    /// or keeps it with [`Then::Stay`]; a file already gone is done.
+    /// or keeps it with [`Then::Stay`]; a file already gone is done. One pass,
+    /// outside [`Eraser::passes`].
     pub(crate) fn ranges(
         &mut self,
         path: &Path,
@@ -249,7 +344,7 @@ impl<'a> Eraser<'a> {
             Err(error) if nofollow_reject(&error).is_some() => {
                 return match then {
                     Then::Stay => Ok(()),
-                    Then::Remove | Then::Keep => self.remove(path),
+                    _ => self.remove(path),
                 };
             }
             Err(error) => return Err(error.into()),
@@ -266,13 +361,13 @@ impl<'a> Eraser<'a> {
     }
 
     /// Every regular file under `dir` with the reach `reach_of` gives it,
-    /// then the folders left empty, `dir` included. A link or a special file
-    /// loses only its name and is never followed. A `dir` that is not there
-    /// is done.
-    pub(crate) fn tree(
+    /// then, in the last pass, the folders left empty, `dir` included. A link
+    /// or a special file loses only its name and is never followed. A `dir`
+    /// that is not there is done.
+    pub(crate) fn tree<'r>(
         &mut self,
         dir: &Path,
-        reach_of: impl Fn(&Path) -> Reach,
+        reach_of: impl Fn(&Path) -> Reach<'r>,
         mode: DeleteMode,
     ) -> Result<()> {
         match fs::symlink_metadata(dir) {
@@ -289,18 +384,24 @@ impl<'a> Eraser<'a> {
         self.tree_in(dir, &reach_of, mode, &mut folders)?;
         // The names go before the folders that hold them.
         self.settle()?;
+        if self.pass == Pass::Keys {
+            return Ok(());
+        }
         for folder in folders {
-            match fs::remove_dir(&folder) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-            self.folders.remove(&folder);
-            if let Some(parent) = folder.parent() {
-                self.folders.insert(parent.to_path_buf());
-            }
+            self.remove_folder(&folder)?;
         }
         Ok(())
+    }
+
+    /// Remove the folder `dir` in the last pass, once what it held is gone:
+    /// what is left of a folder after its files and folders went. A folder
+    /// already gone is done.
+    pub(crate) fn folder(&mut self, dir: &Path) -> Result<()> {
+        if self.pass == Pass::Keys {
+            return Ok(());
+        }
+        self.settle()?;
+        self.remove_folder(dir)
     }
 
     /// Make every overwritten file durable, then remove the names that wait
@@ -341,7 +442,12 @@ impl<'a> Eraser<'a> {
         mode.overwrites() && !self.job.hurried()
     }
 
-    fn measure_in(&mut self, dir: &Path, reach_of: &dyn Fn(&Path) -> Reach, mode: DeleteMode) {
+    fn measure_in<'r>(
+        &mut self,
+        dir: &Path,
+        reach_of: &dyn Fn(&Path) -> Reach<'r>,
+        mode: DeleteMode,
+    ) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -368,42 +474,53 @@ impl<'a> Eraser<'a> {
         }
     }
 
-    fn count(&mut self, path: &Path, len: u64, reach: Reach, mode: DeleteMode) {
+    /// Count a file of `len` bytes. In `keys` mode the ranges a blob's
+    /// footers or a zip's entries give are read now, once, for its erase; in
+    /// `all` every byte counts, both passes together.
+    fn count(&mut self, path: &Path, len: u64, reach: Reach<'_>, mode: DeleteMode) {
         let bytes = match (mode, reach) {
             (DeleteMode::None, _) | (DeleteMode::Keys, Reach::NoKeys) => 0,
             (DeleteMode::All, _) | (DeleteMode::Keys, Reach::Whole) => len,
             (DeleteMode::Keys, Reach::KeyCopy) => len.min(KEY_COPY_LEN),
-            (DeleteMode::Keys, Reach::ZipKeys) => {
-                let ranges = store_zip_key_ranges(path).ok();
-                let bytes = ranges
-                    .as_ref()
-                    .map_or(len, |ranges| ranges.iter().map(|&(_, len)| len).sum());
-                self.zips.insert(path.to_path_buf(), ranges);
+            (DeleteMode::Keys, Reach::Pieces(_) | Reach::ZipPieces) => {
+                let ranges = read_ranges(path, len, reach);
+                let bytes = ranges.as_ref().map_or(len, |ranges| {
+                    within(ranges.clone(), len)
+                        .iter()
+                        .map(|&(_, len)| len)
+                        .sum()
+                });
+                self.planned.insert(path.to_path_buf(), ranges);
                 bytes
             }
         };
         self.total = self.total.saturating_add(bytes);
     }
 
-    /// The `(offset, len)` ranges to overwrite in a file of `len` bytes. A
-    /// zip's are the ones its measure read; a range never grows the file.
-    fn ranges_of(
+    /// The `keys` ranges of the open `file` at `path`, `len` bytes long, by
+    /// `reach`: the ones its measure read, or read now; the whole file when
+    /// they do not read. A range never grows the file.
+    fn keys_ranges(
         &mut self,
         path: &Path,
+        file: &mut fs::File,
         len: u64,
-        reach: Reach,
-        mode: DeleteMode,
+        reach: Reach<'_>,
     ) -> Vec<(u64, u64)> {
-        let ranges = match (mode, reach) {
-            (DeleteMode::Keys, Reach::KeyCopy) => vec![(0, KEY_COPY_LEN)],
-            (DeleteMode::Keys, Reach::ZipKeys) => self
-                .zips
+        let ranges = match reach {
+            Reach::Whole => None,
+            Reach::KeyCopy => Some(vec![(0, KEY_COPY_LEN)]),
+            Reach::NoKeys => Some(Vec::new()),
+            Reach::Pieces(runs) => self
+                .planned
                 .remove(path)
-                .unwrap_or_else(|| store_zip_key_ranges(path).ok())
-                .unwrap_or_else(|| vec![(0, len)]),
-            _ => vec![(0, len)],
+                .unwrap_or_else(|| slot_pieces(file, runs, len)),
+            Reach::ZipPieces => self
+                .planned
+                .remove(path)
+                .unwrap_or_else(|| store_zip_ranges(path)),
         };
-        within(ranges, len)
+        within(ranges.unwrap_or_else(|| vec![(0, len)]), len)
     }
 
     /// Overwrite `ranges` of the open `file`, then hold it for its batch. A
@@ -455,7 +572,7 @@ impl<'a> Eraser<'a> {
     }
 
     /// The overwrite of the file at `path` is on the disk: its name goes, is
-    /// kept for the caller, or stays ([`Then`]).
+    /// kept for the caller or the second pass, or stays ([`Then`]).
     fn after_durable(&mut self, path: PathBuf, then: Then) -> Result<()> {
         match then {
             Then::Stay => Ok(()),
@@ -463,14 +580,18 @@ impl<'a> Eraser<'a> {
                 self.kept.push(path);
                 Ok(())
             }
-            Then::Keep | Then::Remove => self.remove(&path),
+            Then::Again(ranges) if !self.job.hurried() => {
+                self.again.insert(path, ranges);
+                Ok(())
+            }
+            Then::Keep | Then::Again(_) | Then::Remove => self.remove(&path),
         }
     }
 
-    fn tree_in(
+    fn tree_in<'r>(
         &mut self,
         dir: &Path,
-        reach_of: &dyn Fn(&Path) -> Reach,
+        reach_of: &dyn Fn(&Path) -> Reach<'r>,
         mode: DeleteMode,
         folders: &mut Vec<PathBuf>,
     ) -> Result<()> {
@@ -511,6 +632,20 @@ impl<'a> Eraser<'a> {
         }
         Ok(())
     }
+
+    /// Remove the empty folder `dir`. A folder already gone is done.
+    fn remove_folder(&mut self, dir: &Path) -> Result<()> {
+        match fs::remove_dir(dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.folders.remove(dir);
+        if let Some(parent) = dir.parent() {
+            self.folders.insert(parent.to_path_buf());
+        }
+        Ok(())
+    }
 }
 
 /// What an erase of the waiting folder did.
@@ -524,11 +659,12 @@ pub(crate) struct WaitingErased {
 }
 
 /// Overwrite `items`, the items of the waiting folder beside `store_dir`
-/// ([`erasing_items`]), in full with `opts`, as the job `job`, in two passes:
-/// the key copy of every item first, made durable, then every other byte,
-/// durable before its name goes. A cut after the first pass leaves no key
-/// copy. A hurry (Close now) removes what is not overwritten yet, with no
-/// overwrite. Anything else in the folder is left alone.
+/// ([`erasing_items`]), in full with `opts`, as the job `job`, in the two
+/// passes of `all`: the key copy of every item first, made durable, then
+/// every other byte, durable before its name goes. A cut after the first
+/// pass leaves no key copy. A hurry (Close now) removes what is not
+/// overwritten yet, with no overwrite. Anything else in the folder is left
+/// alone.
 pub(crate) fn erase_waiting(
     store_dir: &Path,
     items: Vec<PathBuf>,
@@ -539,26 +675,13 @@ pub(crate) fn erase_waiting(
         return WaitingErased::default();
     }
     let mut eraser = Eraser::new(opts, job);
-    for item in &items {
-        // A failure keeps the item for the next erase.
-        let _ = eraser.ranges(item, |len| vec![(0, KEY_COPY_LEN.min(len))], Then::Keep);
-    }
-    let _ = eraser.settle();
-    #[cfg(test)]
-    if CUT_AFTER_FIRST_PASS.with(Cell::get) {
-        return WaitingErased {
-            items: items.len(),
-            left: items.len(),
-        };
-    }
-    for item in eraser.take_kept() {
-        let _ = eraser.ranges(
-            &item,
-            |len| vec![(KEY_COPY_LEN, len.saturating_sub(KEY_COPY_LEN))],
-            Then::Remove,
-        );
-    }
-    let _ = eraser.settle();
+    // A failure keeps its item for the next erase.
+    let _ = eraser.passes(true, |eraser| {
+        for item in &items {
+            let _ = eraser.file(item, Reach::KeyCopy, DeleteMode::All);
+        }
+        Ok(())
+    });
     let left = erasing_items(store_dir).map_or(items.len(), |left| left.len());
     WaitingErased {
         items: items.len(),
@@ -580,6 +703,28 @@ pub(crate) fn erase_dead_spans(spans: &[BlobSpans], opts: WipeOptions, job: &Job
     done && !job.hurried()
 }
 
+/// The `keys` ranges `reach` reads from the file at `path`, `len` bytes
+/// long, itself: a blob's from its footers, a zip's from its entries. `None`
+/// when they do not read: only the whole overwrite is sure.
+fn read_ranges(path: &Path, len: u64, reach: Reach<'_>) -> Option<Vec<(u64, u64)>> {
+    match reach {
+        Reach::Pieces(runs) => {
+            let mut file = open_nofollow(path, NofollowMode::Read).ok()?;
+            slot_pieces(&mut file, runs, len)
+        }
+        Reach::ZipPieces => store_zip_ranges(path),
+        Reach::Whole | Reach::KeyCopy | Reach::NoKeys => None,
+    }
+}
+
+/// A blob's ranges by the slot rule, from where its runs start and the
+/// records its footers chain; `None` when its last bytes are not a footer
+/// that reads, or the runs do not fit it.
+fn slot_pieces<R: Read + Seek>(file: &mut R, runs: &[u64], len: u64) -> Option<Vec<(u64, u64)>> {
+    let records = record_chain(file, 0, len)?;
+    slot_ranges(runs, &records, len)
+}
+
 /// The `ranges` that start inside a file of `len` bytes, each cut at its end,
 /// so an overwrite never grows the file.
 fn within(ranges: Vec<(u64, u64)>, len: u64) -> Vec<(u64, u64)> {
@@ -590,8 +735,27 @@ fn within(ranges: Vec<(u64, u64)>, len: u64) -> Vec<(u64, u64)> {
         .collect()
 }
 
+/// The parts of a file of `len` bytes that `ranges` leave out, in order.
+fn complement(ranges: &[(u64, u64)], len: u64) -> Vec<(u64, u64)> {
+    let mut covered = ranges.to_vec();
+    covered.sort_unstable();
+    let mut gaps = Vec::new();
+    let mut at = 0u64;
+    for (start, range) in covered {
+        let start = start.min(len);
+        if start > at {
+            gaps.push((at, start - at));
+        }
+        at = at.max(start.saturating_add(range).min(len));
+    }
+    if at < len {
+        gaps.push((at, len - at));
+    }
+    gaps
+}
+
 /// True when `mode` overwrites some of a file `reach` describes.
-fn overwrites_any(reach: Reach, mode: DeleteMode) -> bool {
+fn overwrites_any(reach: Reach<'_>, mode: DeleteMode) -> bool {
     match mode {
         DeleteMode::None => false,
         DeleteMode::Keys => reach != Reach::NoKeys,
@@ -661,16 +825,24 @@ impl OverwriteWatch for Progress<'_> {
 thread_local! {
     /// Batch flushes still to fail on this thread.
     static FAILED_BATCH_FLUSHES: Cell<u32> = const { Cell::new(0) };
-    /// An erase of the waiting folder on this thread ends after its first
-    /// pass, as a power cut there would end it.
-    static CUT_AFTER_FIRST_PASS: Cell<bool> = const { Cell::new(false) };
+    /// What the next erase in two passes on this thread runs once its first
+    /// pass is on the disk.
+    static AFTER_FIRST_PASS: std::cell::RefCell<Option<Box<dyn FnOnce() -> bool>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Make every erase of the waiting folder on this thread end after its first
-/// pass, or not.
+/// Run `run` once the first pass of the next erase in two passes on this
+/// thread is on the disk. When it answers true, that erase ends there with
+/// an error, as a power cut there would end it.
 #[cfg(all(test, unix))]
-pub(crate) fn cut_waiting_after_first_pass(on: bool) {
-    CUT_AFTER_FIRST_PASS.with(|cut| cut.set(on));
+pub(crate) fn after_first_pass(run: impl FnOnce() -> bool + 'static) {
+    AFTER_FIRST_PASS.with(|slot| *slot.borrow_mut() = Some(Box::new(run)));
+}
+
+#[cfg(test)]
+fn cut_after_first_pass() -> bool {
+    let run = AFTER_FIRST_PASS.with(|slot| slot.borrow_mut().take());
+    run.is_some_and(|run| run())
 }
 
 /// Make the next `count` batch flushes on this thread fail.
@@ -701,6 +873,7 @@ mod tests {
     #[cfg(unix)]
     use {
         crate::session::{hurry_job, job_status},
+        crate::store::fake_record,
         std::io::Write,
         zip::write::FileOptions,
         zip::{CompressionMethod, ZipArchive, ZipWriter},
@@ -725,48 +898,117 @@ mod tests {
         fs::write(path, bytes).unwrap();
     }
 
-    /// The entries a backup zip holds, a key copy longer than its data
-    /// included.
+    /// Where the one run of [`blob_bytes`] starts.
     #[cfg(unix)]
-    const BACKUP: &[(&str, u8, usize)] = &[
-        ("README.md", b'r', 300),
-        ("config.toml", b'c', 120),
-        ("store/header/vault.header", b'h', 900),
-        ("store/header/vault.header.copy", b'H', 900),
-        ("store/index/root.idx.enc", b'i', 700),
-        ("store/data/ab/one.blob", b'd', 9000),
-        ("store/data/cd/two.blob", b'e', 1000),
-        ("store/DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md", b'x', 200),
-    ];
+    const RUNS: &[u64] = &[KEY_COPY_LEN];
+    /// The live piece of [`blob_bytes`]: shorter than a full one.
+    #[cfg(unix)]
+    const PIECE: u64 = 10_000;
+    /// The older record of [`blob_bytes`], footer included.
+    #[cfg(unix)]
+    const OLD_RECORD: u64 = 120;
+    /// Its newest record, footer included.
+    #[cfg(unix)]
+    const NEW_RECORD: u64 = 200;
 
-    /// A Stored zip of [`BACKUP`] at `path`.
+    /// A blob of one run: its key copy, one piece, an older record, and the
+    /// newest one, each of its own byte so a test sees what an overwrite
+    /// reached.
+    #[cfg(unix)]
+    fn blob_bytes() -> Vec<u8> {
+        let mut bytes = vec![b'k'; KEY_COPY_LEN as usize];
+        bytes.extend(std::iter::repeat_n(b'p', PIECE as usize));
+        let old_end = KEY_COPY_LEN + PIECE + OLD_RECORD;
+        bytes.extend(fake_record(1, (OLD_RECORD - 20) as u32, 0));
+        bytes.extend(fake_record(2, (NEW_RECORD - 20) as u32, old_end));
+        bytes
+    }
+
+    /// [`blob_bytes`] once the slot rule overwrote it with zeros: the key
+    /// copy, the block of its only slot, and both records; the rest of the
+    /// piece stays.
+    #[cfg(unix)]
+    fn blob_by_slots() -> Vec<u8> {
+        let mut bytes = blob_bytes();
+        let block = (2 * KEY_COPY_LEN) as usize;
+        bytes[..block].fill(0);
+        bytes[(KEY_COPY_LEN + PIECE) as usize..].fill(0);
+        bytes
+    }
+
+    /// The index file of [`BACKUP`] and its positions list, which places its
+    /// first blob by its runs.
+    #[cfg(unix)]
+    const INDEX: &[u8] = &[b'i'; 700];
+    #[cfg(unix)]
+    const LISTED: &str = "0f5c6a5e-1d8b-4c3a-9a57-6c1b7c0f2a11";
+    #[cfg(unix)]
+    const UNLISTED: &str = "7a9e4e1c-55a2-4b0d-8e1f-3d2c9b8a7f60";
+
+    #[cfg(unix)]
+    fn positions_json() -> Vec<u8> {
+        let hash = crate::store::index_file_hash(INDEX);
+        format!(r#"{{"format":1,"index":"{hash}","blobs":{{"{LISTED}":{{"runs":[4096]}}}}}}"#)
+            .into_bytes()
+    }
+
+    /// The entries a backup zip holds: settings, header, index, and
+    /// positions list, a blob the list places, one it does not, a notice,
+    /// and a readme.
+    #[cfg(unix)]
+    fn backup_entries() -> Vec<(String, Vec<u8>)> {
+        vec![
+            ("README.md".into(), vec![b'r'; 300]),
+            ("config.toml".into(), vec![b'c'; 120]),
+            ("store/header/vault.header".into(), vec![b'h'; 900]),
+            ("store/header/vault.header.copy".into(), vec![b'H'; 900]),
+            ("store/index/root.idx.enc".into(), INDEX.to_vec()),
+            ("store/positions.json".into(), positions_json()),
+            (format!("store/data/0f/{LISTED}.blob"), blob_bytes()),
+            (format!("store/data/7a/{UNLISTED}.blob"), vec![b'e'; 1000]),
+            (
+                "store/DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md".into(),
+                vec![b'x'; 200],
+            ),
+        ]
+    }
+
+    /// A Stored zip of [`backup_entries`] at `path`.
     #[cfg(unix)]
     fn backup_zip(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut zip = ZipWriter::new(std::fs::File::create(path).unwrap());
         let stored = FileOptions::default().compression_method(CompressionMethod::Stored);
-        for &(name, byte, len) in BACKUP {
+        for (name, bytes) in backup_entries() {
             zip.start_file(name, stored).unwrap();
-            zip.write_all(&vec![byte; len]).unwrap();
+            zip.write_all(&bytes).unwrap();
         }
         zip.finish().unwrap();
     }
 
-    /// The bytes of the zip at `path` once its key ranges are zeros: found
-    /// by the zip crate, entry by entry.
+    /// The bytes of the zip at `path` once its `keys` ranges are zeros, found
+    /// by the zip crate entry by entry: the settings, header, index, and
+    /// positions list whole, the placed blob by its slots, the other blob
+    /// whole.
     #[cfg(unix)]
     fn with_key_ranges_zeroed(path: &Path) -> Vec<u8> {
         let mut bytes = std::fs::read(path).unwrap();
         let mut archive = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
-        for &(name, _, len) in BACKUP {
-            let keys = match name {
-                "config.toml" => len,
-                _ if name.starts_with("store/header/") || name.starts_with("store/index/") => len,
-                _ if name.starts_with("store/data/") => len.min(KEY_COPY_LEN as usize),
-                _ => 0,
+        for (name, entry) in backup_entries() {
+            let start = archive.by_name(&name).unwrap().data_start() as usize;
+            let after = if name.ends_with(&format!("{LISTED}.blob")) {
+                blob_by_slots()
+            } else if name == "config.toml"
+                || name.starts_with("store/header/")
+                || name.starts_with("store/index/")
+                || name == "store/positions.json"
+                || name.starts_with("store/data/")
+            {
+                vec![0; entry.len()]
+            } else {
+                entry
             };
-            let start = archive.by_name(name).unwrap().data_start() as usize;
-            bytes[start..start + keys].fill(0);
+            bytes[start..start + after.len()].copy_from_slice(&after);
         }
         bytes
     }
@@ -787,9 +1029,9 @@ mod tests {
             .collect()
     }
 
-    /// A vault folder: blobs in shard folders, one shorter than a key copy,
-    /// a header file, a notice, and a backup folder with a zip and a cut-off
-    /// zip.
+    /// A vault folder: a blob the positions list places, one shorter than a
+    /// key copy, a header file, a notice, and a backup folder with a zip and
+    /// a cut-off zip.
     #[cfg(unix)]
     struct Fixture {
         _tmp: tempfile::TempDir,
@@ -819,7 +1061,7 @@ mod tests {
                 vault,
                 _tmp: tmp,
             };
-            write(&fixture.blob, &[7; 10_000]);
+            write(&fixture.blob, &blob_bytes());
             write(&fixture.short_blob, &[8; 100]);
             write(&fixture.header, &[9; 500]);
             write(&fixture.notice, &[6; 50]);
@@ -828,14 +1070,14 @@ mod tests {
             fixture
         }
 
-        fn reach(&self) -> impl Fn(&Path) -> Reach + '_ {
+        fn reach(&self) -> impl Fn(&Path) -> Reach<'static> + '_ {
             move |path: &Path| {
                 if path.starts_with(self.vault.join("data")) {
-                    Reach::KeyCopy
+                    Reach::Pieces(RUNS)
                 } else if path.starts_with(self.vault.join("header")) {
                     Reach::Whole
                 } else if path.starts_with(self.vault.join("backups")) {
-                    Reach::ZipKeys
+                    Reach::ZipPieces
                 } else {
                     Reach::NoKeys
                 }
@@ -847,10 +1089,24 @@ mod tests {
             let mut eraser = Eraser::new(opts, &job);
             eraser.measure_tree(&self.vault, self.reach(), mode);
             eraser.begin();
-            eraser.tree(&self.vault, self.reach(), mode).unwrap();
-            eraser.settle().unwrap();
+            eraser
+                .passes(mode == DeleteMode::All, |eraser| {
+                    eraser.tree(&self.vault, self.reach(), mode)
+                })
+                .unwrap();
             assert!(!self.vault.host_exists(), "every name and folder goes");
             (id, job)
+        }
+
+        fn all_files(&self) -> [&Path; 6] {
+            [
+                &self.blob,
+                &self.short_blob,
+                &self.header,
+                &self.notice,
+                &self.zip,
+                &self.partial,
+            ]
         }
     }
 
@@ -859,22 +1115,11 @@ mod tests {
     fn keys_overwrites_exactly_the_key_ranges_and_leaves_every_other_byte() {
         let fixture = Fixture::new();
         let zip_after = with_key_ranges_zeroed(&fixture.zip);
-        let seen = links(
-            &[
-                &fixture.blob,
-                &fixture.short_blob,
-                &fixture.header,
-                &fixture.notice,
-                &fixture.zip,
-                &fixture.partial,
-            ],
-            &fixture.links,
-        );
+        let seen = links(&fixture.all_files(), &fixture.links);
         let (id, _job) = fixture.erase(zeros(1), DeleteMode::Keys);
 
-        let mut blob = vec![0u8; KEY_COPY_LEN as usize];
-        blob.resize(10_000, 7);
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob);
+        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob_by_slots());
+        // No footer ends it: the whole file.
         assert_eq!(std::fs::read(&seen[1]).unwrap(), [0; 100]);
         assert_eq!(std::fs::read(&seen[2]).unwrap(), [0; 500]);
         assert_eq!(std::fs::read(&seen[3]).unwrap(), [6; 50]);
@@ -882,11 +1127,12 @@ mod tests {
         // A zip whose central directory does not read goes whole.
         assert_eq!(std::fs::read(&seen[5]).unwrap(), [0; 3000]);
 
-        let keys_in_zip = 120 + 900 + 900 + 700 + KEY_COPY_LEN + 1000;
+        let by_slots = 2 * KEY_COPY_LEN + OLD_RECORD + NEW_RECORD;
+        let keys_in_zip = 120 + 900 + 900 + 700 + positions_json().len() as u64 + by_slots + 1000;
         let status = job_status(&id).unwrap();
         assert_eq!(
             status.bytes_total,
-            KEY_COPY_LEN + 100 + 500 + keys_in_zip + 3000
+            by_slots + 100 + 500 + keys_in_zip + 3000
         );
         assert_eq!(status.bytes_done, status.bytes_total);
         assert_eq!(status.step, Some(JobStep::OverwritingKeys));
@@ -896,8 +1142,7 @@ mod tests {
     #[test]
     fn all_overwrites_every_byte_once_a_pass_and_none_leaves_every_byte() {
         let fixture = Fixture::new();
-        let files = [&fixture.blob, &fixture.notice, &fixture.zip];
-        let seen = links(&files.map(PathBuf::as_path), &fixture.links);
+        let seen = links(&fixture.all_files(), &fixture.links);
         let (id, _job) = fixture.erase(zeros(3), DeleteMode::All);
         for link in &seen {
             assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
@@ -910,11 +1155,80 @@ mod tests {
         let before = std::fs::read(&fixture.zip).unwrap();
         let seen = links(&[&fixture.blob, &fixture.zip], &fixture.links);
         let (id, _job) = fixture.erase(zeros(1), DeleteMode::None);
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), [7; 10_000]);
+        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob_bytes());
         assert_eq!(std::fs::read(&seen[1]).unwrap(), before);
         let status = job_status(&id).unwrap();
         assert_eq!(status.bytes_total, 0, "a bar with no end");
         assert_eq!(status.step, Some(JobStep::Removing));
+    }
+
+    /// Overwrite everything overwrites the `keys` ranges of every file and
+    /// makes them durable before any other byte: cut there, every file keeps
+    /// its name and every byte outside those ranges. The next erase in two
+    /// passes finishes them.
+    #[cfg(unix)]
+    #[test]
+    fn all_overwrites_the_keys_ranges_of_every_file_before_any_other_byte() {
+        let fixture = Fixture::new();
+        let files = fixture.all_files();
+        let seen = links(&files, &fixture.links);
+        let zip_after = with_key_ranges_zeroed(&fixture.zip);
+        let checked = std::rc::Rc::new(Cell::new(false));
+        let at_cut = std::rc::Rc::clone(&checked);
+        let (blob, zip, notice) = (seen[0].clone(), seen[4].clone(), seen[3].clone());
+        after_first_pass(move || {
+            assert_eq!(std::fs::read(&blob).unwrap(), blob_by_slots());
+            assert_eq!(std::fs::read(&zip).unwrap(), zip_after);
+            assert_eq!(std::fs::read(&notice).unwrap(), [6; 50]);
+            at_cut.set(true);
+            true
+        });
+        let (_id, job) = job();
+        let mut eraser = Eraser::new(zeros(1), &job);
+        let cut = eraser.passes(true, |eraser| {
+            eraser.tree(&fixture.vault, fixture.reach(), DeleteMode::All)
+        });
+        assert!(cut.is_err());
+        assert!(checked.get(), "the cut came after the first pass");
+        assert!(files.iter().all(|file| file.host_is_file()));
+
+        let mut eraser = Eraser::new(zeros(1), &job);
+        eraser
+            .passes(true, |eraser| {
+                eraser.tree(&fixture.vault, fixture.reach(), DeleteMode::All)
+            })
+            .unwrap();
+        assert!(!fixture.vault.host_exists());
+        for link in &seen {
+            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+        }
+    }
+
+    /// Delete now after the first pass of Overwrite everything removes every
+    /// name with no more overwrite: what opens data is gone, the bodies stay.
+    #[cfg(unix)]
+    #[test]
+    fn delete_now_in_the_second_pass_removes_what_is_left_with_no_overwrite() {
+        let fixture = Fixture::new();
+        let seen = links(&fixture.all_files(), &fixture.links);
+        let zip_after = with_key_ranges_zeroed(&fixture.zip);
+        let (id, job) = job();
+        let hurried = id.clone();
+        after_first_pass(move || {
+            assert!(hurry_job(&hurried).unwrap());
+            false
+        });
+        let mut eraser = Eraser::new(zeros(1), &job);
+        eraser
+            .passes(true, |eraser| {
+                eraser.tree(&fixture.vault, fixture.reach(), DeleteMode::All)
+            })
+            .unwrap();
+        assert!(!fixture.vault.host_exists());
+        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob_by_slots());
+        assert_eq!(std::fs::read(&seen[3]).unwrap(), [6; 50]);
+        assert_eq!(std::fs::read(&seen[4]).unwrap(), zip_after);
+        assert_eq!(job_status(&id).unwrap().step, Some(JobStep::Removing));
     }
 
     #[cfg(unix)]
@@ -934,10 +1248,11 @@ mod tests {
         let (_id, job) = job();
         let mut eraser = Eraser::new(zeros(1), &job);
         eraser
-            .tree(&dir, |_| Reach::Whole, DeleteMode::All)
+            .passes(true, |eraser| {
+                eraser.tree(&dir, |_| Reach::Whole, DeleteMode::All)?;
+                eraser.file(&named, Reach::Whole, DeleteMode::All)
+            })
             .unwrap();
-        eraser.file(&named, Reach::Whole, DeleteMode::All).unwrap();
-        eraser.settle().unwrap();
         assert!(!dir.host_exists());
         assert!(std::fs::symlink_metadata(&named).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
@@ -1015,6 +1330,16 @@ mod tests {
         assert!(path.host_exists());
     }
 
+    #[test]
+    fn the_complement_of_some_ranges_is_every_byte_they_leave_out() {
+        assert_eq!(
+            complement(&[(10, 5), (0, 4), (12, 10)], 30),
+            [(4, 6), (22, 8)]
+        );
+        assert_eq!(complement(&[], 7), [(0, 7)]);
+        assert!(complement(&[(0, 50)], 30).is_empty());
+    }
+
     /// The waiting folder beside a store in `tmp`, with two items and a file
     /// of another name, each with a second name in `links`.
     #[cfg(unix)]
@@ -1040,9 +1365,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (store, seen, stray) = waiting(tmp.path());
         let (_id, job) = job();
-        cut_waiting_after_first_pass(true);
+        after_first_pass(|| true);
         let cut = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
-        cut_waiting_after_first_pass(false);
         assert_eq!(cut, WaitingErased { items: 2, left: 2 });
         let mut first = vec![0u8; KEY_COPY_LEN as usize];
         first.resize(9000, 1);

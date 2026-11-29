@@ -10,19 +10,27 @@
 //! 3. The zips the vault keeps outside the data folder are read from
 //!    `persistence.json`, its only record of them, and each folder that holds
 //!    one to erase is asked whether it answers.
-//! 4. The engine measures what it overwrites, then erases, in this order:
-//!    every file of `store/data/` and `held/` (their key copies), the header
-//!    and index files, the rest of `store/`, everything in `backups/`, the
-//!    zips outside the data folder (those it wrote when the switch is on,
-//!    and every zip whose delete did not finish), `persistence.json`,
-//!    anything else in the folder, then `config.toml`, then the empty folder.
+//! 4. In a mode that overwrites, the positions list (`super::positions`) is
+//!    read before anything is overwritten: in `keys`, each blob of
+//!    `store/data/` it places loses its key copy, the block at the start of
+//!    every slot, and every record, and any other blob goes whole
+//!    ([`vault_reach`]).
+//! 5. The engine measures what it overwrites, then erases, in this order:
+//!    every file of `store/data/`, `held/`, and the waiting folder, the
+//!    header and index files, the rest of `store/`, everything in
+//!    `backups/`, the zips outside the data folder (those it wrote when the
+//!    switch is on, and every zip whose delete did not finish),
+//!    `persistence.json`, and anything else in the folder. `all` runs that
+//!    order twice ([`Eraser::passes`]): first what `keys` overwrites in every
+//!    file, made durable, then every other byte; names go in the second.
+//!    Then `config.toml`, then the empty folder.
 //!
 //! `config.toml` goes last, once every other name is gone: at every point a
 //! crash or a quit can stop the delete, the row is there, as `deleting`, and
 //! starting the delete again (Continue) goes on from what is left, with the
-//! choice it began with. Delete now (`job_hurry`, or `now`) removes what is
-//! not overwritten yet with no overwrite. A quit stops a running delete where
-//! it is; nothing goes on by itself at launch.
+//! choice it began with, from the first pass. Delete now (`job_hurry`, or
+//! `now`) removes what is not overwritten yet with no overwrite. A quit stops
+//! a running delete where it is; nothing goes on by itself at launch.
 
 use std::path::{Path, PathBuf};
 
@@ -36,16 +44,19 @@ use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{VaultRoot, HELD_DIR_NAME, STORE_DIR_NAME};
+use crate::paths::{
+    VaultRoot, ERASING_DIR_NAME, HELD_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
+};
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     record_unlock_success, with_vault_dir_lock, ClosingGuard, Job, JobKind,
 };
-use crate::store::{DATA_DIR_NAME, HEADER_DIR_NAME, INDEX_DIR_NAME};
+use crate::store::{blob_file_id, DATA_DIR_NAME, HEADER_DIR_NAME, INDEX_DIR_NAME};
 
 use super::backup::{backup_file_reach, outside_zips, OutsideZips};
 use super::erase::{DeleteMode, Eraser, Reach};
 use super::persistence::persistence_path;
+use super::positions::PositionsList;
 use super::wipe::WipeOptions;
 
 fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
@@ -255,19 +266,34 @@ fn release_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
 }
 
 /// What `keys` mode overwrites in each file of the vault folder `vault_dir`:
-/// a key copy at the start of each file of `store/data/` and `held/`,
-/// whatever its name; the header and index files, `persistence.json`, and
-/// `config.toml` whole; the key ranges of each zip in `backups/`; nothing in
-/// any other file.
-fn vault_reach(vault_dir: &Path) -> impl Fn(&Path) -> Reach {
+/// in each blob of `store/data/` that `list` places, its key copy, the block
+/// at the start of every slot, and every record ([`Reach::Pieces`]); any
+/// other file of `store/data/`, every file of `held/` and the waiting folder,
+/// the header and index files, the positions list, `persistence.json`, and
+/// `config.toml` whole; what opens each zip in `backups/`; nothing in any
+/// other file.
+fn vault_reach<'a>(
+    vault_dir: &Path,
+    list: Option<&'a PositionsList>,
+) -> impl Fn(&Path) -> Reach<'a> {
     let store = vault_dir.join(STORE_DIR_NAME);
-    let key_copies = [store.join(DATA_DIR_NAME), vault_dir.join(HELD_DIR_NAME)];
-    let whole = [store.join(HEADER_DIR_NAME), store.join(INDEX_DIR_NAME)];
-    let whole_files = [persistence_path(vault_dir), vault_config_path(vault_dir)];
+    let data = store.join(DATA_DIR_NAME);
+    let whole = [
+        vault_dir.join(HELD_DIR_NAME),
+        vault_dir.join(ERASING_DIR_NAME),
+        store.join(HEADER_DIR_NAME),
+        store.join(INDEX_DIR_NAME),
+    ];
+    let whole_files = [
+        store.join(POSITIONS_FILE_NAME),
+        persistence_path(vault_dir),
+        vault_config_path(vault_dir),
+    ];
     let backups = vault_dir.join(DATA_FOLDER_BACKUPS_DIR);
     move |path: &Path| {
-        if key_copies.iter().any(|dir| path.starts_with(dir)) {
-            Reach::KeyCopy
+        if path.starts_with(&data) {
+            list.and_then(|list| list.runs_of(blob_file_id(path)?))
+                .map_or(Reach::Whole, Reach::Pieces)
         } else if whole.iter().any(|dir| path.starts_with(dir))
             || whole_files.iter().any(|file| path == file)
         {
@@ -280,8 +306,9 @@ fn vault_reach(vault_dir: &Path) -> impl Fn(&Path) -> Reach {
     }
 }
 
-/// Step 4 of the module documentation: measure, then erase in its order.
-/// Returns the outside folders that kept a zip.
+/// Steps 4 and 5 of the module documentation: read the positions list,
+/// measure, then erase in its order. Returns the outside folders that kept a
+/// zip.
 fn erase_vault(
     vault_dir: &Path,
     opts: WipeOptions,
@@ -289,38 +316,79 @@ fn erase_vault(
     mode: DeleteMode,
     outside: &OutsideZips,
 ) -> Result<Vec<PathBuf>> {
-    let reach = vault_reach(vault_dir);
     let store = vault_dir.join(STORE_DIR_NAME);
+    let list = mode
+        .overwrites()
+        .then(|| super::positions::read_in(&store))
+        .flatten();
+    let reach = vault_reach(vault_dir, list.as_ref());
     let config = vault_config_path(vault_dir);
+    let persistence = persistence_path(vault_dir);
     let mut eraser = Eraser::new(opts, job);
     eraser.measure_tree(vault_dir, &reach, mode);
     outside.measure(&mut eraser, mode);
     eraser.begin();
-    for dir in [
-        store.join(DATA_DIR_NAME),
-        vault_dir.join(HELD_DIR_NAME),
-        store.join(HEADER_DIR_NAME),
-        store.join(INDEX_DIR_NAME),
-        store,
-        vault_dir.join(DATA_FOLDER_BACKUPS_DIR),
-    ] {
-        eraser.tree(&dir, &reach, mode)?;
-    }
-    let kept = outside.erase(&mut eraser, mode)?;
-    eraser.file(&persistence_path(vault_dir), Reach::Whole, mode)?;
-    let rest = crate::host_fs::read_dir(vault_dir)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<std::io::Result<Vec<_>>>()?;
-    for path in rest.iter().filter(|path| **path != config) {
-        eraser.tree(path, &reach, mode)?;
-    }
-    // `config.toml` goes only once every other name is gone, so a removal
-    // that fails keeps the `[deleting]` mark and Continue.
-    eraser.settle()?;
+    let mut kept = Vec::new();
+    eraser.passes(mode == DeleteMode::All, |eraser| {
+        let firsts = [
+            store.join(DATA_DIR_NAME),
+            vault_dir.join(HELD_DIR_NAME),
+            vault_dir.join(ERASING_DIR_NAME),
+            store.join(HEADER_DIR_NAME),
+            store.join(INDEX_DIR_NAME),
+        ];
+        for dir in &firsts {
+            eraser.tree(dir, &reach, mode)?;
+        }
+        for path in entries_besides(&store, &firsts)? {
+            eraser.tree(&path, &reach, mode)?;
+        }
+        eraser.folder(&store)?;
+        let backups = vault_dir.join(DATA_FOLDER_BACKUPS_DIR);
+        eraser.tree(&backups, &reach, mode)?;
+        for dir in outside.erase(eraser, mode)? {
+            if !kept.contains(&dir) {
+                kept.push(dir);
+            }
+        }
+        eraser.file(&persistence, Reach::Whole, mode)?;
+        let handled = [
+            store.clone(),
+            vault_dir.join(HELD_DIR_NAME),
+            vault_dir.join(ERASING_DIR_NAME),
+            backups,
+            persistence.clone(),
+            config.clone(),
+        ];
+        for path in entries_besides(vault_dir, &handled)? {
+            eraser.tree(&path, &reach, mode)?;
+        }
+        Ok(())
+    })?;
+    // `config.toml` goes only once every other name is gone, in one pass, so
+    // a removal that fails, or a cut in the first pass of `all`, keeps the
+    // `[deleting]` mark and Continue.
     eraser.file(&config, Reach::Whole, mode)?;
     eraser.settle()?;
     crate::host_fs::remove_dir(vault_dir)?;
     Ok(kept)
+}
+
+/// What the folder `dir` holds besides `handled`; nothing when it is gone.
+fn entries_besides(dir: &Path, handled: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let entries = match crate::host_fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut rest = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if !handled.contains(&path) {
+            rest.push(path);
+        }
+    }
+    Ok(rest)
 }
 
 /// What the delete did outside the data folder. A zip whose delete did not
@@ -359,12 +427,20 @@ mod tests {
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::store::KdfUnlockPreset;
-    #[cfg(unix)]
-    use crate::store::KEY_COPY_LEN;
     use crate::test_support::{quiet_config, test_job_id, vault_root_with};
     use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
+    #[cfg(unix)]
+    use {
+        super::super::erase::after_first_pass,
+        super::super::zip_io::store_zip_ranges,
+        crate::session::hurry_job,
+        crate::store::{record_chain, CHUNK_SIZE, KEY_COPY_LEN},
+    };
 
     const PW: &[u8] = b"pass-word-ok";
+    /// A full piece on disk: its plaintext, its nonce, and its tag.
+    #[cfg(unix)]
+    const SPACING: u64 = CHUNK_SIZE as u64 + 40;
 
     fn choice(mode: DeleteMode) -> VaultDeletingSection {
         VaultDeletingSection {
@@ -429,6 +505,55 @@ mod tests {
             .collect()
     }
 
+    /// `before`, a blob written in one go, as the slot rule leaves it: its
+    /// key copy, the block at the start of each slot, and every record are
+    /// zeros, and the rest of each piece is as it was.
+    #[cfg(unix)]
+    fn by_slots(before: &[u8]) -> Vec<u8> {
+        let len = before.len() as u64;
+        let records = record_chain(&mut std::io::Cursor::new(before), 0, len).unwrap();
+        let mut after = before.to_vec();
+        after[..KEY_COPY_LEN as usize].fill(0);
+        let mut slot = KEY_COPY_LEN;
+        while slot < records[0].0 {
+            let block = slot - slot % KEY_COPY_LEN;
+            let end = (slot + 24).div_ceil(KEY_COPY_LEN) * KEY_COPY_LEN;
+            after[block as usize..end.min(len) as usize].fill(0);
+            slot += SPACING;
+        }
+        for (start, record_len) in records {
+            after[start as usize..(start + record_len) as usize].fill(0);
+        }
+        after
+    }
+
+    /// `before`, the bytes of the zip at `zip`, once what opens it is zeros.
+    #[cfg(unix)]
+    fn keys_zeroed(zip: &Path, before: &[u8]) -> Vec<u8> {
+        let mut after = before.to_vec();
+        for (start, len) in store_zip_ranges(zip).unwrap() {
+            after[start as usize..(start + len) as usize].fill(0);
+        }
+        after
+    }
+
+    /// The files of `notes` a delete overwrites whole in every mode that
+    /// overwrites: its header and index files, its positions list, and
+    /// `persistence.json`.
+    #[cfg(unix)]
+    fn whole_files(root: &VaultRoot) -> Vec<PathBuf> {
+        let dir = root.vault_dir("notes").unwrap();
+        let store = dir.join(STORE_DIR_NAME);
+        let mut files: Vec<PathBuf> = [HEADER_DIR_NAME, INDEX_DIR_NAME]
+            .iter()
+            .flat_map(|sub| crate::host_fs::read_dir(store.join(sub)).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.push(store.join(POSITIONS_FILE_NAME));
+        files.push(persistence_path(&dir));
+        files
+    }
+
     #[test]
     fn delete_removes_the_closed_vault_and_its_folder_in_every_mode() {
         for mode in [DeleteMode::None, DeleteMode::Keys, DeleteMode::All] {
@@ -442,31 +567,119 @@ mod tests {
         }
     }
 
+    /// Overwrite the keys reaches, with no password, each blob by the slot
+    /// rule with the vault's positions list, every file that holds a key
+    /// whole, and what opens each backup; the bodies of the pieces stay.
     #[cfg(unix)]
     #[test]
-    fn keys_overwrites_each_key_copy_and_the_key_ranges_of_each_backup() {
+    fn keys_overwrites_what_opens_each_blob_by_its_slots_and_each_backup() {
         let (tmp, root, zip) = notes_with_backup();
-        let ranges = super::super::zip_io::store_zip_key_ranges(&zip).unwrap();
         let blob_links = linked(&blobs(&root), &tmp.path().join("blobs"));
-        let zip_link = linked(&[zip], &tmp.path().join("zips")).remove(0);
+        let whole_links = linked(&whole_files(&root), &tmp.path().join("whole"));
+        let (zip_link, zip_before) =
+            linked(std::slice::from_ref(&zip), &tmp.path().join("zips")).remove(0);
+        let zip_after = keys_zeroed(&zip, &zip_before);
         delete(&root, DeleteMode::Keys, false).unwrap();
 
         for (link, before) in &blob_links {
             assert!(crate::store::read_prefix(link).is_none());
-            let after = std::fs::read(link).unwrap();
-            let key_copy = KEY_COPY_LEN as usize;
-            assert!(after[..key_copy].iter().all(|byte| *byte == 0));
-            assert_eq!(
-                after[key_copy..],
-                before[key_copy..],
-                "the ciphertext stays"
-            );
+            assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
         }
-        let (link, mut expected) = zip_link;
-        for (start, len) in ranges {
-            expected[start as usize..(start + len) as usize].fill(0);
+        assert!(
+            blob_links
+                .iter()
+                .any(|(link, _)| std::fs::read(link).unwrap().iter().any(|byte| *byte != 0)),
+            "the bodies of a large file's pieces stay"
+        );
+        for (link, _) in &whole_links {
+            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
         }
-        assert_eq!(std::fs::read(link).unwrap(), expected);
+        assert_eq!(std::fs::read(zip_link).unwrap(), zip_after);
+    }
+
+    /// Only a positions list written for the index beside it places a blob:
+    /// with a stale one, Overwrite the keys overwrites each blob whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_positions_list_means_the_whole_overwrite_of_each_blob() {
+        let (tmp, root) = notes();
+        let list = root
+            .vault_store_dir("notes")
+            .unwrap()
+            .join(POSITIONS_FILE_NAME);
+        let mut read: serde_json::Value =
+            serde_json::from_slice(&crate::host_fs::read(&list).unwrap()).unwrap();
+        read["index"] = serde_json::json!(crate::store::index_file_hash(b"another index"));
+        crate::host_fs::write(&list, serde_json::to_vec(&read).unwrap()).unwrap();
+        let links = linked(&blobs(&root), &tmp.path().join("links"));
+        delete(&root, DeleteMode::Keys, false).unwrap();
+        for (link, _) in &links {
+            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+        }
+    }
+
+    /// Overwrite everything reaches what opens every file of the vault, made
+    /// durable, before any other byte: cut there, every name stays,
+    /// `config.toml` keeps its mark, and only bodies are left. Continue goes
+    /// on from the first pass with the mode the delete began with.
+    #[cfg(unix)]
+    #[test]
+    fn overwrite_everything_reaches_what_opens_every_file_before_any_other_byte() {
+        let (tmp, root, zip) = notes_with_backup();
+        let dir = root.vault_dir("notes").unwrap();
+        let blob_links = linked(&blobs(&root), &tmp.path().join("blobs"));
+        let whole_links = linked(&whole_files(&root), &tmp.path().join("whole"));
+        let (zip_link, zip_before) =
+            linked(std::slice::from_ref(&zip), &tmp.path().join("zips")).remove(0);
+        let zip_after = keys_zeroed(&zip, &zip_before);
+        let (at_cut, whole_at_cut, zip_at_cut) =
+            (blob_links.clone(), whole_links.clone(), zip_link.clone());
+        after_first_pass(move || {
+            for (link, before) in &at_cut {
+                assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
+            }
+            for (link, _) in &whole_at_cut {
+                assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            }
+            assert_eq!(std::fs::read(&zip_at_cut).unwrap(), zip_after);
+            true
+        });
+        assert!(delete(&root, DeleteMode::All, false).is_err());
+        assert!(is_deleting(&dir));
+        assert!(blobs(&root).len() == blob_links.len() && zip.host_is_file());
+
+        delete(&root, DeleteMode::None, false).unwrap();
+        assert!(!dir.host_exists());
+        let mut links: Vec<PathBuf> = blob_links.into_iter().map(|(link, _)| link).collect();
+        links.extend(whole_links.into_iter().map(|(link, _)| link));
+        links.push(zip_link);
+        for link in &links {
+            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+        }
+    }
+
+    /// Delete now in the second pass of Overwrite everything removes what is
+    /// left at once: what opens data is gone, the bodies stay.
+    #[cfg(unix)]
+    #[test]
+    fn delete_now_in_the_second_pass_leaves_the_bodies_and_nothing_that_opens() {
+        let (tmp, root, zip) = notes_with_backup();
+        let blob_links = linked(&blobs(&root), &tmp.path().join("blobs"));
+        let (zip_link, zip_before) =
+            linked(std::slice::from_ref(&zip), &tmp.path().join("zips")).remove(0);
+        let zip_after = keys_zeroed(&zip, &zip_before);
+        let job = test_job_id();
+        let hurried = job.clone();
+        after_first_pass(move || {
+            assert!(hurry_job(&hurried).unwrap());
+            false
+        });
+        delete_vault(&root, "notes", choice(DeleteMode::All), false, &job).unwrap();
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+        for (link, before) in &blob_links {
+            assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
+        }
+        assert_eq!(std::fs::read(zip_link).unwrap(), zip_after);
     }
 
     #[cfg(unix)]
@@ -494,14 +707,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn delete_now_overwrites_nothing() {
-        let (tmp, root) = notes();
-        let links = linked(&blobs(&root), &tmp.path().join("links"));
-        delete(&root, DeleteMode::Keys, true).unwrap();
-        assert!(!root.vault_dir("notes").unwrap().host_exists());
-        // Only the overwrite is left out: the bytes stay until the disk
-        // reuses the space.
-        for (link, before) in &links {
-            assert_eq!(&std::fs::read(link).unwrap(), before);
+        for mode in [DeleteMode::Keys, DeleteMode::All] {
+            let (tmp, root) = notes();
+            let links = linked(&blobs(&root), &tmp.path().join("links"));
+            delete(&root, mode, true).unwrap();
+            assert!(!root.vault_dir("notes").unwrap().host_exists());
+            // Only the overwrite is left out: the bytes stay until the disk
+            // reuses the space.
+            for (link, before) in &links {
+                assert_eq!(&std::fs::read(link).unwrap(), before, "{mode:?}");
+            }
         }
     }
 
@@ -513,12 +728,8 @@ mod tests {
         delete_unfinished_import(&root, "notes").unwrap();
         assert!(!root.vault_dir("notes").unwrap().host_exists());
         for (link, before) in &links {
-            let after = std::fs::read(link).unwrap();
             assert!(crate::store::read_prefix(link).is_none());
-            assert_eq!(
-                after[KEY_COPY_LEN as usize..],
-                before[KEY_COPY_LEN as usize..]
-            );
+            assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
         }
     }
 
@@ -598,39 +809,35 @@ mod tests {
         }
     }
 
+    /// Overwrite the keys reaches files by place, whatever their name or
+    /// shape: a file of `data/` the list does not place, everything in
+    /// `held/` and the waiting folder, and a zip that does not read, whole.
     #[cfg(unix)]
     #[test]
     fn keys_reaches_files_by_place_whatever_their_name_or_shape() {
         let (tmp, root) = notes();
         let dir = root.vault_dir("notes").unwrap();
-        let short = dir
+        let unplaced = dir
             .join(STORE_DIR_NAME)
             .join(DATA_DIR_NAME)
-            .join("zz/short.blob");
-        let stray = dir.join(HELD_DIR_NAME).join("stray.bin");
+            .join("zz/unplaced.blob");
+        let held = dir.join(HELD_DIR_NAME).join("stray.bin");
+        let waiting = dir
+            .join(ERASING_DIR_NAME)
+            .join(format!("{}.blob", uuid::Uuid::new_v4()));
         let broken = dir
             .join(DATA_FOLDER_BACKUPS_DIR)
             .join("20260101000000-notes.zip");
-        for (file, len) in [(&short, 100), (&stray, 6000), (&broken, 3000)] {
+        let files = [unplaced, held, waiting, broken];
+        for file in &files {
             crate::host_fs::create_dir_all(file.parent().unwrap()).unwrap();
-            crate::host_fs::write(file, vec![5u8; len]).unwrap();
+            crate::host_fs::write(file, vec![5u8; 9000]).unwrap();
         }
-        let links = linked(&[short, stray, broken], &tmp.path().join("links"));
+        let links = linked(&files, &tmp.path().join("links"));
         delete(&root, DeleteMode::Keys, false).unwrap();
-
-        assert_eq!(
-            std::fs::read(&links[0].0).unwrap(),
-            [0; 100],
-            "shorter than a key copy"
-        );
-        let stray = std::fs::read(&links[1].0).unwrap();
-        assert!(stray[..KEY_COPY_LEN as usize].iter().all(|byte| *byte == 0));
-        assert!(stray[KEY_COPY_LEN as usize..].iter().all(|byte| *byte == 5));
-        assert_eq!(
-            std::fs::read(&links[2].0).unwrap(),
-            [0; 3000],
-            "a zip whose central directory does not read goes whole"
-        );
+        for (link, _) in &links {
+            assert_eq!(std::fs::read(link).unwrap(), [0; 9000]);
+        }
     }
 
     #[cfg(unix)]

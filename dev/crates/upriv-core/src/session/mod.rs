@@ -599,22 +599,6 @@ pub(crate) fn ensure_backups_not_read(vault_dir: &Path, zips: &[PathBuf]) -> Res
     Ok(())
 }
 
-/// Remove `zip` unless a copy reads it; true when it was removed. The
-/// registry stays locked across the removal, so a copy never starts on a zip
-/// that is halfway gone. Retention uses this: it runs without the vault's
-/// lock, and a zip it skips goes on a later close.
-pub(crate) fn remove_backup_unless_read(vault_dir: &Path, zip: &Path) -> Result<bool> {
-    let reads = lock_backup_reads();
-    if reads
-        .get(vault_dir)
-        .is_some_and(|held| held.iter().any(|read| read == zip))
-    {
-        return Ok(false);
-    }
-    crate::host_fs::remove_file(zip)?;
-    Ok(true)
-}
-
 /// Holds the backup zips a copy reads: a backup export, or a create from a
 /// backup. Until it is dropped, delete and rename of the vault refuse, delete
 /// and pin of those zips refuse, and retention leaves them. A backup is a

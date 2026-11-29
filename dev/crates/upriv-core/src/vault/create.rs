@@ -15,6 +15,7 @@ use crate::store::{content_hash_hex, create_seeded_store, KdfUnlockPreset};
 
 use super::open_close::abandon_failed_import;
 use super::persistence::{save_vault_persistence, VaultPersistence};
+use super::positions::PositionsList;
 use super::unfinished::{forget_import, record_import};
 use super::welcome::VaultWelcome;
 
@@ -108,9 +109,11 @@ pub(super) fn create_vault_with_welcome(
             save_vault_config(&dest, &config)?;
             let store = dest.join(crate::paths::STORE_DIR_NAME);
             // Same process-wide Argon2 gate as `open_vault` — never two KDFs at once.
-            with_unlock_lock(|| {
+            let seeded = with_unlock_lock(|| {
                 create_seeded_store(&store, password, preset, config.storage, &initial_files)
             })?;
+            let positions = PositionsList::build(&seeded.index, &seeded.sealed_index);
+            super::positions::write(&store, &id, &positions);
             crate::host_fs::create_dir_all(dest.join("backups"))?;
             let hash = content_hash_hex(&store)?;
             let mut persistence =

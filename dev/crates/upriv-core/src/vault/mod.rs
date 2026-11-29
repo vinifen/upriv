@@ -35,6 +35,7 @@ mod password_change;
 mod persistence;
 mod plain;
 mod plain_zip;
+mod positions;
 mod rebuild;
 mod release;
 mod rename;
