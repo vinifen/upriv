@@ -94,28 +94,30 @@ describe("visibleTreeRows", () => {
 });
 
 describe("uniqueName", () => {
-  it("preserves the last extension when colliding", () => {
-    expect(uniqueName(["notes.md"], "notes.md")).toBe("notes-2.md");
-    expect(uniqueName(["notes.md", "notes-2.md"], "notes.md")).toBe("notes-3.md");
+  it("puts the number after an underscore, before the last extension", () => {
+    expect(uniqueName(["notes.md"], "notes.md")).toBe("notes_2.md");
+    expect(uniqueName(["notes.md", "notes_2.md"], "notes.md")).toBe("notes_3.md");
+    expect(uniqueName(["archive.tar.gz"], "archive.tar.gz")).toBe("archive.tar_2.gz");
   });
 
   it("does not treat a leading-dot name as an extension split", () => {
-    expect(uniqueName([".env"], ".env")).toBe(".env-2");
+    expect(uniqueName([".env"], ".env")).toBe(".env_2");
   });
 
   it("keeps internal spaces in the stem when suffixing a collision", () => {
-    expect(uniqueName(["My  Notes.md"], "My  Notes.md")).toBe("My  Notes-2.md");
+    expect(uniqueName(["My  Notes.md"], "My  Notes.md")).toBe("My  Notes_2.md");
   });
 });
 
 describe("uniqueFolderName", () => {
-  it("uses a space suffix, not a hyphen", () => {
-    expect(uniqueFolderName(["Notes"], "Notes")).toBe("Notes 2");
-    expect(uniqueFolderName(["Notes", "Notes 2"], "Notes")).toBe("Notes 3");
+  it("puts the number after an underscore, after the whole name", () => {
+    expect(uniqueFolderName(["Notes"], "Notes")).toBe("Notes_2");
+    expect(uniqueFolderName(["Notes", "Notes_2"], "Notes")).toBe("Notes_3");
+    expect(uniqueFolderName(["v1.0"], "v1.0")).toBe("v1.0_2");
   });
 
   it("keeps internal spaces when suffixing a collision", () => {
-    expect(uniqueFolderName(["My  Notes"], "My  Notes")).toBe("My  Notes 2");
+    expect(uniqueFolderName(["My  Notes"], "My  Notes")).toBe("My  Notes_2");
   });
 });
 

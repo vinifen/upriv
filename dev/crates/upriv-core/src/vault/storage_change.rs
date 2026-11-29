@@ -5,11 +5,15 @@
 //!
 //! 1. A choice equal to the copy is refused from `config.toml` alone, before
 //!    any unlock: the screen starts from the copy.
-//! 2. The password unlocks the store under the unlock limit, and blobs no
-//!    file names are set aside. Argon2id cannot be cut short: a stop during
-//!    it lands right after it, with nothing written.
+//! 2. The password unlocks the store under the unlock limit, and the open's
+//!    checks apply. Argon2id cannot be cut short: a stop during it lands
+//!    right after it, with nothing written. The positions list goes, blobs
+//!    no file names are set aside, and what waits in the waiting folder is
+//!    erased.
 //! 3. The index is sealed with the chosen value and the store's hash
 //!    recorded, then the copy is written: a step a stop cannot enter.
+//! 4. What waits is erased to its end. The positions list is written once
+//!    the job ends ([`super::closed_store::ClosedStore::changing`]).
 //!
 //! No file is converted: `store/` is ciphertext in both modes, and the mode
 //! only says where the unlocked files appear while the vault is open. A crash
@@ -68,23 +72,27 @@ fn change_storage(
             })
         })?;
         job.ensure_running()?;
-        store.settle()?;
-        job.final_step()?;
-        job.begin(JobStep::Finishing, 0);
-        store.index.storage = storage;
-        store.seal(Vec::new())?;
-        config.storage = storage;
-        save_vault_config(vault_dir, &config)?;
-        log_event(
-            LogLevel::Info,
-            "vault_storage_changed",
-            &[
-                ("id", vault_id),
-                ("mode", storage.mode.as_str()),
-                ("plain_files", storage.plain_files.as_str()),
-            ],
-        );
-        Ok(StorageChangeResult { storage })
+        store.changing(|store| {
+            store.settle()?;
+            store.erase_waiting(Some(job));
+            job.final_step()?;
+            job.begin(JobStep::Finishing, 0);
+            store.index.storage = storage;
+            store.seal(Vec::new())?;
+            config.storage = storage;
+            save_vault_config(vault_dir, &config)?;
+            log_event(
+                LogLevel::Info,
+                "vault_storage_changed",
+                &[
+                    ("id", vault_id),
+                    ("mode", storage.mode.as_str()),
+                    ("plain_files", storage.plain_files.as_str()),
+                ],
+            );
+            store.erase_waiting(None);
+            Ok(StorageChangeResult { storage })
+        })
     })
 }
 
@@ -204,14 +212,58 @@ mod tests {
         assert_eq!(sealed(&root), VaultStorage::default());
     }
 
+    /// The change applies the open's checks and writes the list of the tree
+    /// it sealed. One stopped before it sealed anything, after an unlock that
+    /// found no list, leaves none: the tree on disk does not carry the note
+    /// its checks made, so the next unlock notes every file rewritten again.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_that_sealed_nothing_leaves_no_list_where_the_unlock_found_none() {
+        use crate::test_support::{open_vault_overwriting, waiting_item};
+        let (tmp, root) = open_vault_overwriting(crate::vault::DeleteMode::Keys);
+        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
+        close_vault(&root, "notes").unwrap();
+        let store = root.vault_store_dir("notes").unwrap();
+        let list = store.join(crate::paths::POSITIONS_FILE_NAME);
+        crate::host_fs::remove_file(&list).unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let (item, seen) = waiting_item(&vault_dir, &tmp.path().join("links"));
+        let zeros = |bytes: &[u8]| bytes.iter().all(|&byte| byte == 0);
+
+        // Stopped once the item's key copy is overwritten, before any seal.
+        let id = test_job_id();
+        let stop = id.clone();
+        crate::vault::erase::after_first_pass(move || {
+            crate::session::cancel_job(&stop).unwrap();
+            false
+        });
+        assert!(matches!(
+            change_vault_storage(&root, "notes", PW, PLAIN_WHOLE, &id),
+            Err(UprivError::JobCancelled)
+        ));
+        assert_eq!(copy(&root), VaultStorage::default());
+        assert!(!list.exists());
+        assert!(item.exists(), "the rest of its overwrite waits");
+        let left = std::fs::read(&seen).unwrap();
+        assert!(zeros(&left[..crate::store::KEY_COPY_LEN as usize]));
+
+        change(&root, PW, PLAIN_WHOLE).unwrap();
+        assert!(!item.exists());
+        assert!(zeros(&std::fs::read(&seen).unwrap()));
+        let after = open_store(&store, PW).unwrap();
+        assert!(
+            !after.index.rewritten.is_empty(),
+            "noted again, then sealed"
+        );
+        crate::vault::positions::assert_lists(&store, &after.index, true);
+    }
+
     #[test]
     fn a_vault_being_deleted_is_refused() {
         let (_tmp, root, _folder) = notes();
         let dir = root.vault_dir("notes").unwrap();
         let mut config = load_vault_config(&dir).unwrap();
-        config.deleting = Some(crate::config::vault_config::VaultDeletingSection {
-            outside_backups: false,
-        });
+        config.deleting = Some(crate::config::vault_config::VaultDeletingSection::default());
         save_vault_config(&dir, &config).unwrap();
         assert!(matches!(
             change(&root, PW, PLAIN_WHOLE),

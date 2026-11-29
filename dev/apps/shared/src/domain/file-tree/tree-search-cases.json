@@ -1,0 +1,51 @@
+[
+  {
+    "name": "a match in any case keeps the folders that lead to it",
+    "folders": ["Docs", "Docs/Inner"],
+    "files": ["Docs/Inner/Report.PDF", "Docs/notes.txt", "top.md"],
+    "query": "report",
+    "paths": ["/Docs", "/Docs/Inner", "/Docs/Inner/Report.PDF"]
+  },
+  {
+    "name": "under a matching folder only what matches too",
+    "folders": ["photos", "photos/2024"],
+    "files": ["photos/a.jpg", "photos/2024/photos-trip.jpg"],
+    "query": "photos",
+    "paths": ["/photos", "/photos/2024", "/photos/2024/photos-trip.jpg"]
+  },
+  {
+    "name": "folders come before files, each by name in any case",
+    "folders": ["b-x", "A-x"],
+    "files": ["a-x.txt", "C-x.md"],
+    "query": "x",
+    "paths": ["/A-x", "/b-x", "/a-x.txt", "/C-x.md"]
+  },
+  {
+    "name": "the query is trimmed and may hold spaces",
+    "folders": [],
+    "files": ["my notes.md", "notebook.md"],
+    "query": "  y n ",
+    "paths": ["/my notes.md"]
+  },
+  {
+    "name": "the layout file is never found",
+    "folders": ["docs"],
+    "files": [".upriv-workspace.json", "docs/.upriv-workspace.json", "docs/upriv.md"],
+    "query": "upriv",
+    "paths": ["/docs", "/docs/upriv.md"]
+  },
+  {
+    "name": "a blank query matches nothing",
+    "folders": ["docs"],
+    "files": ["docs/a.txt"],
+    "query": "   ",
+    "paths": []
+  },
+  {
+    "name": "no match answers an empty root",
+    "folders": ["docs"],
+    "files": ["docs/a.txt"],
+    "query": "zzz",
+    "paths": []
+  }
+]

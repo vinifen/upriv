@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { RpcError, VAULT_ERROR_CODES, type HeldFileItem, type HeldItem } from "@upriv/shared";
-import { useHeldReview, useVaultHeld } from "@upriv/shared/react";
+import { useHeldReview, useVaultHeld, type FileDeleteRun } from "@upriv/shared/react";
 
 const FILE: HeldFileItem = {
   name: "a.blob",
@@ -20,15 +20,21 @@ function renderHeld(items: HeldItem[]) {
       held = held.filter((item) => !names.includes(item.name));
       return { paths: names.map(() => "/a.txt"), revision: 7 };
     }),
-    deleteHeld: vi.fn(async (_id: string, names: string[]) => {
+    deleteHeld: vi.fn(async (_id: string, names: string[], _job: string) => {
       held = held.filter((item) => !names.includes(item.name));
-      return 8;
+      return { revision: 8, stopped: false };
     }),
   };
-  const report = { mutated: vi.fn(), synced: vi.fn(async () => undefined), failed: vi.fn() };
+  const report = {
+    mutated: vi.fn(),
+    synced: vi.fn(async () => undefined),
+    failed: vi.fn(),
+    stopped: vi.fn(),
+  };
+  const runDelete: FileDeleteRun = (work) => work("delete-job");
   const onPutBack = vi.fn();
   const view = renderHook(() => {
-    const held = useVaultHeld(fs, "notes", report);
+    const held = useVaultHeld(fs, "notes", report, runDelete);
     const review = useHeldReview(held, onPutBack);
     return { held, review };
   });
@@ -76,6 +82,32 @@ describe("useVaultHeld", () => {
     expect(report.failed).toHaveBeenCalledTimes(1);
     expect(report.synced).toHaveBeenCalledTimes(1);
     expect(report.mutated).not.toHaveBeenCalled();
+  });
+
+  it("deletes as one of the file manager's delete jobs, and says when its Stop ended the overwrite", async () => {
+    const { result, report, fs } = renderHeld([PIECE]);
+    await waitFor(() => expect(result.current.held.summary).not.toBeNull());
+    fs.deleteHeld.mockResolvedValueOnce({ revision: 9, stopped: true });
+    await act(async () => {
+      await result.current.held.remove(["b.blob"]);
+    });
+    expect(fs.deleteHeld).toHaveBeenCalledWith("notes", ["b.blob"], "delete-job");
+    expect(report.mutated).toHaveBeenCalledWith(9);
+    expect(report.stopped).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports no failure when a Stop came before core started the delete", async () => {
+    const { result, report, fs } = renderHeld([PIECE]);
+    await waitFor(() => expect(result.current.held.summary).not.toBeNull());
+    fs.deleteHeld.mockRejectedValueOnce(new RpcError("job_cancelled", "stopped"));
+    let deleted = true;
+    await act(async () => {
+      deleted = await result.current.held.remove(["b.blob"]);
+    });
+    expect(deleted).toBe(false);
+    expect(report.failed).not.toHaveBeenCalled();
+    expect(report.stopped).not.toHaveBeenCalled();
+    expect(report.synced).toHaveBeenCalledTimes(1);
   });
 
   it("asks core once when a put back is pressed twice before the answer", async () => {
@@ -133,7 +165,7 @@ describe("useHeldReview", () => {
     await act(async () => {
       result.current.review.confirmDelete();
     });
-    expect(fs.deleteHeld).toHaveBeenCalledWith("notes", ["b.blob"]);
+    expect(fs.deleteHeld).toHaveBeenCalledWith("notes", ["b.blob"], "delete-job");
     expect(result.current.review.asking).toBeNull();
   });
 
@@ -159,7 +191,7 @@ describe("useHeldReview", () => {
     await act(async () => {
       result.current.review.confirmDelete();
     });
-    expect(fs.deleteHeld).toHaveBeenCalledWith("notes", ["b.blob"]);
+    expect(fs.deleteHeld).toHaveBeenCalledWith("notes", ["b.blob"], "delete-job");
   });
 
   it("drops the choice and the question when the window closes or an item is gone", async () => {

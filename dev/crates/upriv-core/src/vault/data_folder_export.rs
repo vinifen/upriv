@@ -5,9 +5,12 @@
 //! fills in `upriv-<UTC stamp>`.
 //!
 //! Vault bodies are already ciphertext, so the zip is Stored and has no
-//! password, like a backup zip. Every vault stays held until the zip is
-//! written: open, rename, delete, the password and unlock-RAM changes, export,
-//! and Back up now refuse with
+//! password, like a backup zip. Each vault's waiting folder (`erasing/`)
+//! stays out: what waits there was let go of, and only its overwrite reads
+//! it.
+//!
+//! Every vault stays held until the zip is written: open, rename, delete,
+//! the password and unlock-RAM changes, export, and Back up now refuse with
 //! `vault_busy`. A new vault, an import, and a backup delete or pin refuse with
 //! `data_folder_export_busy`. Settings, groups, and logs keep working: each
 //! write replaces its file whole or appends to it, so the copy holds one
@@ -28,7 +31,7 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata, OpenOptions};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::{VaultRoot, ERASING_DIR_NAME};
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
 use crate::session::{
     any_preparing_under, any_session_under, is_vault_closing_at, is_vault_open_at,
@@ -36,6 +39,7 @@ use crate::session::{
     PreparingGuard,
 };
 
+use super::backup::SET_ASIDE_SUFFIX;
 use super::backup_folder::BACKUPS_DIR;
 use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
@@ -320,11 +324,13 @@ fn log_exported(export: &DataFolderExport, vaults: usize) {
     );
 }
 
-/// Left behind by a write that did not finish: an atomic replace, a backup or
-/// export zip still being written. None of them is part of the data folder.
+/// Left behind by work that did not finish: an atomic replace, a backup or
+/// export zip still being written, a backup set aside for a delete
+/// ([`SET_ASIDE_SUFFIX`]). None of them is part of the data folder.
 fn is_transient_file(name: &str) -> bool {
     name.ends_with(PART_SUFFIX)
         || name.ends_with(".partial")
+        || name.ends_with(SET_ASIDE_SUFFIX)
         || name.ends_with(".tmp")
         || name.contains(".tmp.")
 }
@@ -350,8 +356,17 @@ impl DataFolderTree<'_> {
         if dir == self.runtime {
             return true;
         }
-        !self.include_backups
-            && dir.file_name() == Some(std::ffi::OsStr::new(BACKUPS_DIR))
+        !self.include_backups && self.is_vault_folder(dir, BACKUPS_DIR)
+    }
+
+    /// `dir` stays out of the zip: a vault's waiting folder.
+    fn leaves_out(&self, dir: &Path) -> bool {
+        self.is_vault_folder(dir, ERASING_DIR_NAME)
+    }
+
+    /// `dir` is the folder `name` of a vault, `vaults/<id>/<name>`.
+    fn is_vault_folder(&self, dir: &Path, name: &str) -> bool {
+        dir.file_name() == Some(std::ffi::OsStr::new(name))
             && dir.parent().and_then(Path::parent) == Some(self.vaults_dir.as_path())
     }
 
@@ -394,6 +409,9 @@ impl DataFolderTree<'_> {
                 Err(error) => return Err(error.into()),
             };
             if file_type.host_is_dir() {
+                if self.leaves_out(&path) {
+                    continue;
+                }
                 let child = format!("{name}{leaf}/");
                 if path.parent() == Some(self.vaults_dir.as_path()) {
                     with_vault_dir_lock(&path, || self.walk_vault(&path, &child, &meta, sink))?;
@@ -549,7 +567,7 @@ mod tests {
     use crate::session::{cancel_job, ensure_data_folder_export_idle, job_status};
     use crate::store::KdfUnlockPreset;
     use crate::test_support::{test_job_id, vault_root_with};
-    use crate::vault::backup::delete_backups;
+    use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
     use crate::vault::fs::{fs_read_file, fs_write_file};
     use crate::vault::list_vaults;
@@ -671,6 +689,10 @@ mod tests {
             (upriv.join("vault_groups.toml.tmp"), "half"),
             (upriv.join("app/kept.txt"), "kept"),
             (backups.join("20260101000000-notes.zip.partial"), "half"),
+            (
+                backups.join("20260102000000-notes.zip.deleting"),
+                "set aside",
+            ),
             (backups.join("20260101000000-notes.zip"), "zip"),
         ] {
             crate::host_fs::write(path, body).unwrap();
@@ -693,7 +715,40 @@ mod tests {
             assert!(!name.ends_with(".lock"), "{name}");
             assert!(!name.contains(".tmp"), "{name}");
             assert!(!name.ends_with(".partial"), "{name}");
+            assert!(!name.ends_with(".deleting"), "{name}");
         }
+    }
+
+    #[test]
+    fn the_copy_leaves_each_vaults_waiting_folder_out() {
+        let (_tmp, root) = notes_root();
+        let upriv = root.root().join(UPRIV_DIR_NAME);
+        let waiting = upriv.join("vaults/notes").join(ERASING_DIR_NAME);
+        crate::host_fs::create_dir_all(&waiting).unwrap();
+        crate::host_fs::write(
+            waiting.join("00000000-0000-4000-8000-000000000001.blob"),
+            "let go of",
+        )
+        .unwrap();
+        // A folder of that name anywhere else is no vault's waiting folder.
+        let other = upriv.join("app").join(ERASING_DIR_NAME);
+        crate::host_fs::create_dir_all(&other).unwrap();
+        crate::host_fs::write(other.join("kept.txt"), "kept").unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let export = export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).unwrap();
+        let top = format!("{NAME}/{}", data_folder_name(&root));
+        let names = zip_names(&export.path);
+        for kept in [
+            format!("{top}/.upriv/vaults/notes/config.toml"),
+            format!("{top}/.upriv/app/{ERASING_DIR_NAME}/kept.txt"),
+        ] {
+            assert!(names.contains(&kept), "{kept} missing from {names:?}");
+        }
+        let left_out = format!("{top}/.upriv/vaults/notes/{ERASING_DIR_NAME}");
+        assert!(
+            names.iter().all(|name| !name.starts_with(&left_out)),
+            "{names:?}"
+        );
     }
 
     #[test]
@@ -764,7 +819,7 @@ mod tests {
         ));
         assert!(!root.vault_dir("more").unwrap().host_exists());
         assert!(matches!(
-            delete_backups(&root, "notes", &[]),
+            delete_backups(&root, "notes", &[], false, &test_job_id()),
             Err(UprivError::DataFolderExportBusy)
         ));
         assert!(matches!(

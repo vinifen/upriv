@@ -20,6 +20,7 @@ import {
   plainPlaceChanges,
   storageModeIsPlaintext,
   storageResetToastKey,
+  importSpaceShortText,
   BACKUP_CLOSE_TOAST_MS,
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
@@ -62,9 +63,9 @@ import {
 import {
   TOAST_DEFAULT_MS,
   hereDevice,
+  useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
-  useKeyCopiesAfterOpen,
   usePlainRemoveJob,
   useVaultExportJob,
   useVaultPipelineRun,
@@ -114,6 +115,11 @@ interface UseVaultLifecycleActionsOptions {
   blockOpenVaultIdsRef?: MutableRefObject<Set<string>>;
   /** An open reset the vault's storage value: its row reads encrypted. */
   onStorageReset?: (vaultId: string) => void;
+  /**
+   * A close answered whether zips of the vault are recorded outside the data
+   * folder: the row follows, so Delete vault's switch is right with no reload.
+   */
+  onOutsideBackups: (vaultId: string, outsideBackups: boolean) => void;
 }
 
 export function useVaultLifecycleActions({
@@ -127,12 +133,13 @@ export function useVaultLifecycleActions({
   settingsPersistVaultIdsRef,
   blockOpenVaultIdsRef,
   onStorageReset,
+  onOutsideBackups,
 }: UseVaultLifecycleActionsOptions) {
   const vaultService = useVaultService();
   const fs = useVaultFileSystemService();
   const lifecycleService = useVaultLifecycleService();
   const jobs = useJobService();
-  const updateKeyCopies = useKeyCopiesAfterOpen(useVaultSecurityService());
+  const updateBlobs = useBlobsUpdateAfterOpen(useVaultSecurityService());
   const { settings, patchSettings, replaceSettings, getSettingsSnapshot } = useAppSettingsContext();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const {
@@ -436,9 +443,11 @@ export function useVaultLifecycleActions({
     () => ({
       openingVaultIds: pipeline.openingVaultIds,
       closingVaultIds: [...new Set([...pipeline.closingVaultIds, ...closingHold.holdIds])],
+      erasingVaultIds: pipeline.erasingVaultIds,
       backingUpVaultIds: pipeline.backingUpVaultIds,
       exportingVaultIds: exportJobVaultId ? [exportJobVaultId] : [],
       creatingVaultIds: pipeline.creatingVaultIds,
+      importingVaultIds: pipeline.importingVaultIds,
       queuedVaultIds: pipeline.queuedVaultIds,
       queuedOpenVaultIds: pipeline.queuedOpenVaultIds,
       recoveringVaultIds: plainRemoveJob ? [plainRemoveJob.vaultId] : undefined,
@@ -452,6 +461,8 @@ export function useVaultLifecycleActions({
       pipeline.backingUpVaultIds,
       pipeline.closingVaultIds,
       pipeline.creatingVaultIds,
+      pipeline.erasingVaultIds,
+      pipeline.importingVaultIds,
       pipeline.openingVaultIds,
       pipeline.queuedOpenVaultIds,
       pipeline.queuedVaultIds,
@@ -733,7 +744,7 @@ export function useVaultLifecycleActions({
             const row = vaultsRef.current.find((item) => item.id === vaultId);
             if (row && !storageModeIsPlaintext(row.storageMode)) startAttach(vaultId);
           }
-          updateKeyCopies(vaultId);
+          updateBlobs(vaultId);
         },
         onError: (errorI18nKey) => {
           openedRef.current.delete(vaultId);
@@ -804,7 +815,7 @@ export function useVaultLifecycleActions({
       showToast,
       startAttach,
       t,
-      updateKeyCopies,
+      updateBlobs,
       vaultName,
       vaultOpenHeld,
     ],
@@ -827,10 +838,12 @@ export function useVaultLifecycleActions({
 
   /**
    * Create or import a vault as a core job. It completes when the vault is
-   * made, also when the person stopped its import with files in: core keeps
-   * them, and the toast says so. `onRemoved` runs when it did not complete:
-   * it failed, or was stopped before any file got in. Core removed the vault
-   * then, unless a stopped import could not be sealed and core left it in
+   * made, and when the person stopped its import: core keeps the files that
+   * got in, or removes the vault when none did (`removed`). `unreadable`
+   * names the files the copy had already failed to read. The toast says which.
+   * `onRemoved` runs when it did not complete: it failed, or was stopped
+   * before the import answered. A failure keeps files that got in as Import
+   * not finished, and a stopped import that could not be sealed is in
    * recovery, so the row comes from the list core answers.
    */
   const startCreatePipeline = useCallback(
@@ -839,7 +852,8 @@ export function useVaultLifecycleActions({
       /** Answers how its import ended: what it left out, or the person's stop. */
       runCreate: (job: string) => Promise<ImportEnding>,
       hooks: {
-        onComplete: () => void;
+        /** The vault is made; `ending` says what its import left out. */
+        onComplete: (ending: ImportEnding) => void;
         onRemoved: () => void;
         /**
          * The import was refused for items it names: a window lists them, not
@@ -859,8 +873,9 @@ export function useVaultLifecycleActions({
           ending = await runCreate(job);
         },
         onComplete: () => {
-          hooks.onComplete();
-          if (ending) notifyCreated(vaultId, ending);
+          if (!ending) return;
+          hooks.onComplete(ending);
+          notifyCreated(vaultId, ending);
         },
         onError: (errorI18nKey, error) => {
           dismissToast();
@@ -869,7 +884,7 @@ export function useVaultLifecycleActions({
             hooks.onBlocked(blocked);
           } else {
             hooks.onRemoved();
-            showToast(t(errorI18nKey), 8000);
+            showToast(importSpaceShortText(error, t) ?? t(errorI18nKey), 8000);
           }
         },
         onStopped: () => {
@@ -978,6 +993,7 @@ export function useVaultLifecycleActions({
                 ? "auto"
                 : "user",
           );
+          onOutsideBackups(vaultId, outcome.outsideBackups);
           plainCloseRef.current = outcome.plain;
           backupFailureRef.current = outcome.backupFailed
             ? (outcome.backupFailure ?? "other")
@@ -1106,6 +1122,7 @@ export function useVaultLifecycleActions({
       handlePipelineError,
       isCredentialVerifying,
       notifyPipelineComplete,
+      onOutsideBackups,
       pipeline,
       releaseClosedSession,
       revealClosed,

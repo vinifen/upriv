@@ -16,12 +16,14 @@ import type {
   DataFolderStatus,
   DeviceInfo,
   FolderStatus,
+  ImportRoomRequest,
   ListsSaved,
   OsFolderAnswer,
   UnlockedFolderInfo,
   VaultBackupEntry,
   VaultListChanges,
   FolderRemoval,
+  FsDeleted,
   VaultCloseReason,
   VaultDiskUsage,
   VaultExportRequest,
@@ -38,6 +40,8 @@ import type {
   VaultBackupListing,
   VaultBackupSaved,
   VaultDeleteOutcome,
+  BackupDeleteInput,
+  BackupDeleteOutcome,
 } from "@upriv/shared";
 import {
   CORE_RPC_COMMANDS,
@@ -57,6 +61,7 @@ import {
   parseOsFolderAnswer,
   parseUnlockedFolderInfo,
   parseBackupSaved,
+  parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
   normalizeAppSettings,
   normalizeVaultSettingsConfig,
@@ -69,12 +74,14 @@ import {
   parseVaultGroupWire,
   parseVaultListItemWire,
   parseImportEnding,
+  parseImportedInto,
   parseVaultCloseHurry,
   parseVaultCloseState,
   parseVaultListResult,
   parseVaultRebuildResult,
   parseVaultRenameResult,
   parseVaultRootResolve,
+  vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parsePathWriteResult,
   parseVaultExportResult,
@@ -85,15 +92,17 @@ import {
   parsePlainLeftover,
   parseCloseVaultOutcome,
   parseJobStatus,
-  parseKeyCopiesUpdate,
+  parseBlobsUpdate,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
   parseUnlockRamChangeResult,
   parseVaultDiskUsage,
   parseVaultKeyStatus,
+  type BlobsUpdate,
   type ChangeVaultPasswordInput,
   type CloseVaultOutcome,
-  type KeyCopies,
+  type ImportedInto,
+  type ImportIntoInput,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
   type UnlockRamChangeResult,
@@ -665,10 +674,10 @@ export async function rpcVaultChangeStorage(
   return result;
 }
 
-/** The job after an open: every key copy made the header's, when one is behind. */
-export async function rpcVaultKeyCopiesUpdate(id: string, job: string): Promise<KeyCopies> {
-  return parseKeyCopiesUpdate(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_KEY_COPIES_UPDATE, { id, job }),
+/** The job after an open: every blob's key copy and size in line with the vault. */
+export async function rpcVaultBlobsUpdate(id: string, job: string): Promise<BlobsUpdate> {
+  return parseBlobsUpdate(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_BLOBS_UPDATE, { id, job }),
   );
 }
 
@@ -761,6 +770,14 @@ function requireRevision(raw: unknown, label: string): number {
   return revision;
 }
 
+/** A delete's answer: the tree revision, and whether its Stop ended the overwrite. */
+function requireFsDeleted(raw: unknown, label: string): FsDeleted {
+  return {
+    revision: requireRevision(raw, label),
+    stopped: requireRecord(raw, label).stopped === true,
+  };
+}
+
 function requireCount(raw: unknown, field: string, label: string): number {
   const count = requireRecord(raw, label)[field];
   if (typeof count !== "number" || !Number.isFinite(count)) {
@@ -786,7 +803,10 @@ function parseVaultResult(raw: unknown, label: string): VaultListItem {
   return parseVaultListItemWire(record.vault);
 }
 
-/** Delete the vault as the job `input.job`, or go on with a delete that did not finish. */
+/**
+ * Delete the vault as the job `input.job`, in `input.mode`, or go on with a
+ * delete that did not finish, which keeps the mode and the choice it began with.
+ */
 export async function rpcVaultDelete(
   id: string,
   input: VaultDeleteInput,
@@ -794,17 +814,12 @@ export async function rpcVaultDelete(
   return parseVaultDeleteOutcome(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_DELETE, {
       id,
+      mode: input.mode,
       outsideBackups: input.outsideBackups,
       now: input.now,
       job: input.job,
     }),
   );
-}
-
-/** Delete now for the delete running on this vault. False when none runs. */
-export async function rpcVaultDeleteHurry(id: string): Promise<boolean> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_DELETE_HURRY, { id });
-  return typeof raw === "object" && raw !== null && (raw as { running?: unknown }).running === true;
 }
 
 export async function rpcVaultExportCapabilities(): Promise<{ sevenZip: boolean }> {
@@ -870,12 +885,15 @@ export async function rpcVaultImportZip(
   return parseVaultResult(raw, "vault_import_zip");
 }
 
-/** The vault an import filled, and how its import ended. */
+/**
+ * The vault an import filled, and how its import ended. A stop that removed
+ * the new vault, because no file got in, has no vault.
+ */
 function parseCreatedVault(raw: unknown, method: string): CreatedVault {
-  return {
-    vault: parseVaultResult(raw, method),
-    ...parseImportEnding(requireRecord(raw, method)),
-  };
+  const record = requireRecord(raw, method);
+  const ending = parseImportEnding(record);
+  if (ending.removed) return { vault: null, ...ending };
+  return { vault: parseVaultResult(raw, method), ...ending };
 }
 
 export async function rpcVaultImport7z(
@@ -932,6 +950,29 @@ export async function rpcVaultImportOsPath(
   return parseCreatedVault(raw, "vault_import_os_path");
 }
 
+/** A chosen file or folder into the closed vault `id`, as the job `job`. */
+export async function rpcVaultImportInto(
+  id: string,
+  input: ImportIntoInput,
+  job: string,
+): Promise<ImportedInto> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_INTO, { id, ...input, job });
+  return parseImportedInto(requireRecord(raw, "vault_import_into"));
+}
+
+/**
+ * The room for an import whose walk ran here (`import_room`): the largest
+ * file the data folder's drive holds when one of the files is above it,
+ * otherwise `null`. Files that do not fit reject with `import_space_short`.
+ */
+export async function rpcImportRoom(request: ImportRoomRequest): Promise<number | null> {
+  const { limit } = requireRecord(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.IMPORT_ROOM, { ...request }),
+    "import_room",
+  );
+  return typeof limit === "number" && Number.isFinite(limit) ? limit : null;
+}
+
 /** A `.7z` password test runs as the job `job`; a zip is read at once and takes none. */
 export async function rpcVaultImportProbe(params: {
   archivePath?: string;
@@ -961,10 +1002,32 @@ export async function rpcVaultImportProbe(params: {
   };
 }
 
-export async function rpcVaultFsList(id: string): Promise<{ tree: unknown; revision: number }> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_LIST, { id });
-  const record = requireRecord(raw, "vault_fs_list");
-  return { tree: record.tree, revision: requireRevision(raw, "vault_fs_list") };
+/** The direct children of each folder of `paths`; parsed by the shared file system service. */
+export async function rpcVaultFsList(id: string, paths: readonly string[]): Promise<unknown> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_LIST, { id, paths });
+  requireRevision(raw, "vault_fs_list");
+  return raw;
+}
+
+/** The entries whose name holds `query`, and the folders that lead to them. */
+export async function rpcVaultFsSearch(id: string, query: string): Promise<unknown> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_SEARCH, { id, query });
+  requireRevision(raw, "vault_fs_search");
+  return raw;
+}
+
+/** Every file of the open vault that cannot be read in full. */
+export async function rpcVaultFsProblems(id: string): Promise<unknown> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_PROBLEMS, { id });
+  requireRevision(raw, "vault_fs_problems");
+  return raw;
+}
+
+/** Whether each path is a file, a folder, or gone. */
+export async function rpcVaultFsStat(id: string, paths: readonly string[]): Promise<unknown> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_STAT, { id, paths });
+  requireRevision(raw, "vault_fs_stat");
+  return raw;
 }
 
 export async function rpcVaultFsRevision(id: string): Promise<number> {
@@ -998,9 +1061,14 @@ export async function rpcVaultFsHeldRestore(
   return { paths, revision: requireRevision(raw, "vault_fs_held_restore") };
 }
 
-export async function rpcVaultFsHeldDelete(id: string, names: string[]): Promise<number> {
-  return requireRevision(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD_DELETE, { id, names }),
+/** Delete set-aside items for good as the job `job`, whose Stop ends their overwrite. */
+export async function rpcVaultFsHeldDelete(
+  id: string,
+  names: string[],
+  job: string,
+): Promise<FsDeleted> {
+  return requireFsDeleted(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD_DELETE, { id, names, job }),
     "vault_fs_held_delete",
   );
 }
@@ -1069,12 +1137,18 @@ export async function rpcVaultFsWriteRange(
   );
 }
 
-/** Copy one file into the vault as the job `job`; a stop leaves nothing of it. */
+/**
+ * Copy one file into the vault as the job `job`; a stop leaves nothing of it.
+ * `sourceFolder` is the folder it came from, an absolute path (the chosen
+ * folder, or the folder a chosen file sits in: `sourceFolderOf`), which core
+ * asks after when the file cannot be read (`import_source_gone`).
+ */
 export async function rpcVaultFsImportOsFile(
   id: string,
   parentPath: string,
   name: string,
   osPath: string,
+  sourceFolder: string,
   job: string,
 ): Promise<{ path: string; revision: number }> {
   return requirePathRevision(
@@ -1083,6 +1157,7 @@ export async function rpcVaultFsImportOsFile(
       parentPath,
       name,
       osPath,
+      sourceFolder,
       job,
     }),
     "vault_fs_import_os_file",
@@ -1129,9 +1204,17 @@ export async function rpcVaultFsEnsureFolder(
   );
 }
 
-export async function rpcVaultFsDelete(id: string, path: string): Promise<number> {
-  return requireRevision(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_DELETE, { id, path }),
+/**
+ * Delete `path`, as the file manager's job `job` when it names one, whose
+ * Stop ends the overwrite of what the delete lets go of.
+ */
+export async function rpcVaultFsDelete(id: string, path: string, job?: string): Promise<FsDeleted> {
+  return requireFsDeleted(
+    await desktopInvokeRaw(
+      CORE_RPC_COMMANDS.VAULT_FS_DELETE,
+      { id, path, job },
+      vaultFsDeleteTimeoutMs({ job }),
+    ),
     "vault_fs_delete",
   );
 }
@@ -1201,8 +1284,23 @@ export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
   return parseBackupListing(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_LIST, { id }));
 }
 
-export async function rpcBackupDelete(id: string, keys: readonly string[]): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DELETE, { id, keys: [...keys] });
+/**
+ * Delete the backups `input.keys` as the job `input.job`, by the vault's
+ * Overwriting setting. A key whose delete did not finish goes on with the
+ * mode it began with.
+ */
+export async function rpcBackupDelete(
+  id: string,
+  input: BackupDeleteInput,
+): Promise<BackupDeleteOutcome> {
+  return parseBackupDeleteOutcome(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DELETE, {
+      id,
+      keys: [...input.keys],
+      now: input.now,
+      job: input.job,
+    }),
+  );
 }
 
 export async function rpcBackupPromote(id: string, key: string): Promise<void> {
@@ -1257,6 +1355,12 @@ export async function rpcJobStatus(job: string): Promise<JobProgress | null> {
 
 export async function rpcJobCancel(job: string, by: JobStopBy): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.JOB_CANCEL, { job, by });
+}
+
+/** Delete now for the delete `job`: what is not overwritten yet goes as it is. `false` when it does not run. */
+export async function rpcJobHurry(job: string): Promise<boolean> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.JOB_HURRY, { job });
+  return typeof raw === "object" && raw !== null && (raw as { hurried?: unknown }).hurried === true;
 }
 
 /** Stop only the backup `job` writes before its change; `false` when it writes none now. */

@@ -17,6 +17,7 @@ export {
   moveVaultPath,
   renameVaultPath,
   resetVaultFileSession,
+  seedVaultFileTree,
   resetVaultWorkspaceSnapshots,
   remapVaultWorkspaceSnapshot,
   setVaultFileContent,

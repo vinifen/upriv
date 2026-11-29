@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { JobProgress } from "@upriv/shared";
-import { createExportTrees, type ExportTreeIo } from "../exportTrees";
+import { createPickedTrees, type PickedTreeIo } from "../pickedTrees";
 
 // The bridge is injected: the native module is not loaded.
 vi.mock("upriv-core", () => ({ getUprivCoreNative: () => null }));
@@ -8,9 +8,9 @@ vi.mock("upriv-core", () => ({ getUprivCoreNative: () => null }));
 const PICKED = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
 const ROOT = "/upriv-saf-tree/k1";
 
-function io(patch: Partial<ExportTreeIo> = {}) {
+function io(patch: Partial<PickedTreeIo> = {}) {
   const calls: string[] = [];
-  const bridge: ExportTreeIo = {
+  const bridge: PickedTreeIo = {
     jobStatus: async (): Promise<JobProgress | null> => null,
     checkTree: (uri) => calls.push(`check ${uri}`),
     mountTree: (uri) => {
@@ -26,20 +26,20 @@ function io(patch: Partial<ExportTreeIo> = {}) {
   return { bridge, calls };
 }
 
-describe("export trees", () => {
-  it("writes a path as it is, with no tree", async () => {
+describe("picked trees", () => {
+  it("hands a path over as it is, with no tree", async () => {
     const { bridge, calls } = io();
-    const trees = createExportTrees(bridge);
-    await expect(trees.withExportFolder("/sdcard/out", "job", async (dir) => dir)).resolves.toBe(
+    const trees = createPickedTrees(bridge);
+    await expect(trees.withPickedFolder("/sdcard/out", "job", async (dir) => dir)).resolves.toBe(
       "/sdcard/out",
     );
     expect(calls).toEqual([]);
   });
 
-  it("writes into the picked tree's root, then lets it go once nothing holds it", async () => {
+  it("hands over the picked tree's root, then lets it go once nothing holds it", async () => {
     const { bridge, calls } = io();
-    const trees = createExportTrees(bridge);
-    await expect(trees.withExportFolder(PICKED, "job", async (dir) => dir)).resolves.toBe(ROOT);
+    const trees = createPickedTrees(bridge);
+    await expect(trees.withPickedFolder(PICKED, "job", async (dir) => dir)).resolves.toBe(ROOT);
     expect(calls).toEqual([
       `check ${PICKED}`,
       `mount ${PICKED}`,
@@ -48,11 +48,11 @@ describe("export trees", () => {
     ]);
   });
 
-  it("keeps a folder a field holds until the field lets it go", async () => {
+  it("keeps a folder an owner holds until the owner lets it go", async () => {
     const { bridge, calls } = io();
-    const trees = createExportTrees(bridge);
+    const trees = createPickedTrees(bridge);
     trees.hold(PICKED);
-    await trees.withExportFolder(PICKED, "job", async () => undefined);
+    await trees.withPickedFolder(PICKED, "job", async () => undefined);
     expect(calls).not.toContain(`release ${PICKED}`);
     trees.release(PICKED);
     expect(calls.slice(-2)).toEqual([`unmount ${PICKED}`, `release ${PICKED}`]);
@@ -60,8 +60,8 @@ describe("export trees", () => {
 
   it("never lets go of a folder a row of this phone names", async () => {
     const { bridge, calls } = io({ isListed: () => true });
-    const trees = createExportTrees(bridge);
-    await trees.withExportFolder(PICKED, "job", async () => undefined);
+    const trees = createPickedTrees(bridge);
+    await trees.withPickedFolder(PICKED, "job", async () => undefined);
     expect(calls).toEqual([`check ${PICKED}`, `mount ${PICKED}`]);
   });
 
@@ -71,9 +71,9 @@ describe("export trees", () => {
       .mockResolvedValueOnce({ bytesDone: 1, bytesTotal: 2, stoppable: true })
       .mockResolvedValue(null);
     const { bridge, calls } = io({ jobStatus: status });
-    const trees = createExportTrees(bridge);
+    const trees = createPickedTrees(bridge);
     await trees
-      .withExportFolder(PICKED, "job", async () => {
+      .withPickedFolder(PICKED, "job", async () => {
         throw new Error("bridge failed");
       })
       .catch(() => undefined);
@@ -87,8 +87,8 @@ describe("export trees", () => {
         throw new Error("saf_unauthorized");
       },
     });
-    const trees = createExportTrees(bridge);
-    await expect(trees.withExportFolder(PICKED, "job", async () => undefined)).rejects.toThrow(
+    const trees = createPickedTrees(bridge);
+    await expect(trees.withPickedFolder(PICKED, "job", async () => undefined)).rejects.toThrow(
       "saf_unauthorized",
     );
     expect(calls).toEqual([]);

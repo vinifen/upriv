@@ -5,7 +5,6 @@ import {
   createDefaultWorkspaceState,
   serializeWorkspaceSnapshot,
   workspaceSnapshotFromState,
-  type FileTreeNode,
   type VaultFileSystemService,
   type VaultWorkspaceAction,
   type VaultWorkspaceState,
@@ -16,11 +15,15 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
   return {
     resetSession: () => undefined,
     getTreeRevision: async () => 0,
-    getFileTree: async () => ({
-      name: "",
-      type: "folder",
-      children: [{ name: "a.md", type: "file" }],
+    listFolders: async () => ({ revision: 0, problems: 0, folders: [] }),
+    searchTree: async () => ({
+      revision: 0,
+      tree: { name: "", type: "folder", children: [] },
+      truncated: false,
     }),
+    listProblems: async () => [],
+    statPaths: async (_vaultId, paths) =>
+      new Map(paths.map((path) => [path, path === "/a.md" ? "file" : null])),
     getFileContent: async () => null,
     isFileEditable: () => true,
     isFileViewable: () => true,
@@ -30,10 +33,11 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     importFile: async () => null,
     importFileFromBytes: async () => null,
     importFileFromOsPath: async () => null,
+    importRoom: async () => null,
     createFolder: async () => null,
     ensureFolder: async () => null,
     renamePath: async () => null,
-    deletePath: async () => false,
+    deletePath: async () => "failed",
     movePath: async () => null,
     osPath: async () => {
       throw new Error("osPath not stubbed");
@@ -42,7 +46,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     removeFromFolder: async () => ({ removed: 0, kept: 0 }),
     getHeld: async () => [],
     restoreHeld: async () => ({ paths: [], revision: 0 }),
-    deleteHeld: async () => 0,
+    deleteHeld: async () => ({ revision: 0, stopped: false }),
     previewFits: async () => true,
     languageFromPath: () => "text",
     ...overrides,
@@ -85,9 +89,7 @@ describe("useWorkspacePersistence", () => {
       }),
     });
     const dispatch = vi.fn();
-    renderHook(() =>
-      useWorkspacePersistence({ vaultId: "notes", workspace: empty, tree: null, fs, dispatch }),
-    );
+    renderHook(() => useWorkspacePersistence({ vaultId: "notes", workspace: empty, fs, dispatch }));
 
     await waitFor(() => {
       expect(hydrateCalls(dispatch)).toHaveLength(1);
@@ -123,7 +125,6 @@ describe("useWorkspacePersistence", () => {
         useWorkspacePersistence({
           vaultId: "notes",
           workspace: props.workspace,
-          tree: null,
           fs,
           dispatch,
         }),
@@ -175,7 +176,6 @@ describe("useWorkspacePersistence", () => {
         useWorkspacePersistence({
           vaultId: "teste",
           workspace: props.workspace,
-          tree: null,
           fs,
           dispatch: props.dispatch,
         }),
@@ -212,7 +212,6 @@ describe("useWorkspacePersistence", () => {
         useWorkspacePersistence({
           vaultId: "notes",
           workspace: props.workspace,
-          tree: null,
           fs,
           dispatch: vi.fn(),
         }),
@@ -250,7 +249,6 @@ describe("useWorkspacePersistence", () => {
         useWorkspacePersistence({
           vaultId: "notes",
           workspace: props.workspace,
-          tree: null,
           fs,
           dispatch: vi.fn(),
         }),
@@ -289,7 +287,6 @@ describe("useWorkspacePersistence", () => {
         useWorkspacePersistence({
           vaultId: "notes",
           workspace: props.workspace,
-          tree: null,
           fs,
           dispatch: vi.fn(),
         }),
@@ -344,7 +341,6 @@ describe("useWorkspacePersistence", () => {
         useWorkspacePersistence({
           vaultId: "notes",
           workspace: props.workspace,
-          tree: null,
           fs,
           dispatch: vi.fn(),
         }),
@@ -390,7 +386,6 @@ describe("useWorkspacePersistence", () => {
       useWorkspacePersistence({
         vaultId: "notes",
         workspace: createDefaultWorkspaceState(),
-        tree: null,
         fs,
         dispatch: vi.fn(),
       }),
@@ -415,7 +410,6 @@ describe("useWorkspacePersistence", () => {
       useWorkspacePersistence({
         vaultId: "notes",
         workspace: createDefaultWorkspaceState(),
-        tree: null,
         fs,
         dispatch: vi.fn(),
       }),
@@ -430,23 +424,20 @@ describe("useWorkspacePersistence", () => {
     expect(setFileContent).not.toHaveBeenCalled();
   });
 
-  it("checks a write against the loaded tree without listing the vault", async () => {
+  it("checks a write with core, keeping what exists and dropping what is gone", async () => {
     const setFileContent = vi.fn<VaultFileSystemService["setFileContent"]>(async () => 1);
     const getFileContent = vi.fn(async () => null);
-    const getFileTree = vi.fn<VaultFileSystemService["getFileTree"]>();
-    const fs = stubFs({ setFileContent, getFileContent, getFileTree });
-    const tree: FileTreeNode = {
-      name: "",
-      type: "folder",
-      children: [{ name: "b.md", type: "file" }],
-    };
+    const statPaths = vi.fn<VaultFileSystemService["statPaths"]>(
+      async (_vaultId, paths) =>
+        new Map(paths.map((path) => [path, path === "/b.md" ? "file" : null])),
+    );
+    const fs = stubFs({ setFileContent, getFileContent, statPaths });
     const empty = createDefaultWorkspaceState();
     const { rerender } = renderHook(
       (props: { workspace: VaultWorkspaceState }) =>
         useWorkspacePersistence({
           vaultId: "notes",
           workspace: props.workspace,
-          tree,
           fs,
           dispatch: vi.fn(),
         }),
@@ -458,38 +449,41 @@ describe("useWorkspacePersistence", () => {
     });
 
     await changePastWriteDelay(() =>
-      rerender({ workspace: { ...empty, openTabs: ["/b.md"], activeTabPath: "/b.md" } }),
+      rerender({
+        workspace: { ...empty, openTabs: ["/b.md", "/gone.md"], activeTabPath: "/b.md" },
+      }),
     );
     await waitFor(() => expect(setFileContent).toHaveBeenCalled());
-    expect(setFileContent.mock.calls.at(-1)?.[2]).toContain('"/b.md"');
-    expect(getFileTree).not.toHaveBeenCalled();
+    const written = setFileContent.mock.calls.at(-1)?.[2] ?? "";
+    expect(written).toContain('"/b.md"');
+    expect(written).not.toContain("gone.md");
+    expect(statPaths).toHaveBeenCalledWith("notes", expect.arrayContaining(["/b.md", "/gone.md"]));
   });
 
-  it("writes again once a tab opened before its tree arrived is in the tree", async () => {
+  it("writes again once the tree revision moves and core has the tab's file", async () => {
     const setFileContent = vi.fn<VaultFileSystemService["setFileContent"]>(async () => 1);
     const getFileContent = vi.fn(async () => null);
-    const fs = stubFs({ setFileContent, getFileContent });
-    const before: FileTreeNode = { name: "", type: "folder", children: [] };
-    const after: FileTreeNode = {
-      name: "",
-      type: "folder",
-      children: [{ name: "new.md", type: "file" }],
-    };
+    let exists = false;
+    const fs = stubFs({
+      setFileContent,
+      getFileContent,
+      statPaths: async (_vaultId, paths) =>
+        new Map(paths.map((path) => [path, exists && path === "/new.md" ? "file" : null])),
+    });
     const opened = {
       ...createDefaultWorkspaceState(),
       openTabs: ["/new.md"],
       activeTabPath: "/new.md",
     };
     const { rerender } = renderHook(
-      (props: { tree: FileTreeNode }) =>
+      (props: { workspace: VaultWorkspaceState }) =>
         useWorkspacePersistence({
           vaultId: "notes",
-          workspace: opened,
-          tree: props.tree,
+          workspace: props.workspace,
           fs,
           dispatch: vi.fn(),
         }),
-      { initialProps: { tree: before } },
+      { initialProps: { workspace: opened } },
     );
     await waitFor(() => expect(getFileContent).toHaveBeenCalled());
     await act(async () => {
@@ -497,7 +491,8 @@ describe("useWorkspacePersistence", () => {
     });
     setFileContent.mockClear();
 
-    await changePastWriteDelay(() => rerender({ tree: after }));
+    exists = true;
+    await changePastWriteDelay(() => rerender({ workspace: { ...opened, treeRevision: 1 } }));
     await waitFor(() => expect(setFileContent).toHaveBeenCalled());
     expect(setFileContent.mock.calls.at(-1)?.[2]).toContain('"/new.md"');
   });

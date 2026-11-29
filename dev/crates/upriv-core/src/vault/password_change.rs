@@ -11,9 +11,11 @@
 //!    and [`SPACE_MARGIN`]. Short of that, the change is refused with the
 //!    sizes.
 //! 4. The save of the store as it is, when **Back up first** is on and there
-//!    is room ([`backup_before_password_change`]). No room or a failure skips
-//!    it; the change goes on.
-//! 5. Blobs no file names are set aside, as at an open.
+//!    is room ([`backup_before_password_change`]), positions list included.
+//!    No room or a failure skips it; the change goes on. Then the open's
+//!    checks apply and the list goes ([`ClosedStore::changing`]).
+//! 5. Blobs no file names are set aside, as at an open, and what waits in
+//!    the waiting folder is erased ([`ClosedStore::erase_waiting`]).
 //! 6. A header holding more than [`KEYS_AT_START`] keys gets keys freed: the
 //!    files of the key with the least content are rewritten onto the write
 //!    key under the current password, and that key leaves the header.
@@ -28,14 +30,20 @@
 //!    with its own key, and written to a new blob with `change`'s key copy;
 //!    a chunk that does not read is carried byte for byte with no key. The
 //!    blobs are flushed, then the index is sealed under `change`'s pair,
-//!    naming the new blobs and releasing the old ones and the next batch's.
-//!    Held blobs with a file are rewritten too, in `held/`.
+//!    naming the new blobs and releasing the old ones and the next batch's,
+//!    and what the take-out of the old ones left waiting is erased. Held
+//!    blobs with a file are rewritten too, in `held/`.
 //! 10. Finish, a step a stop cannot enter: the header with `change`'s unlock
 //!     settings and the keys still in use, which after a full convert is the
 //!     new key alone; the chunks no key opens any more get none. Four writes
 //!     commit it ([`super::header_commit`]).
 //! 11. The pass makes every blob's key copy the final header's
 //!     ([`super::key_pass`]). A stop there is not a cancel.
+//! 12. What waits is erased to its end: a stop is not taken, since the
+//!     change is made.
+//!
+//! The positions list of the last tree sealed is written once the job ends
+//! ([`ClosedStore::changing`]).
 //!
 //! A stop, or a write that fails, after step 7 writes the stop header: the
 //! old unlock settings and keys, the attempt's key when a batch was sealed,
@@ -58,7 +66,7 @@ use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::{
     append_record, convert_files, convert_held_blob, flush_made_blob, held_dir, newly_missing,
     sealed_index_bytes, HeaderKdf, HeldBlob, KeyId, Keyring, PendingChange, PendingSide, Records,
-    VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME, MAX_KEYS,
+    ReleasedBlob, VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME, MAX_KEYS,
 };
 use crate::time::utc_timestamp_iso_millis;
 
@@ -143,50 +151,55 @@ pub fn change_vault_password(
                 (None, Some(BackupSkip::Off))
             };
             job.ensure_running()?;
-            store.settle()?;
-            free_keys(&mut store, reserve, job)?;
-            let kdf = store.keys.block().kdf.with_new_salt();
-            let new_kek = with_unlock_lock(|| kdf.derive_kek(new))?;
-            job.ensure_running()?;
-            let change = begin_change(&mut store, kdf, &new_kek)?;
-            if let Err(Interrupted { error, converted }) =
-                run_change(&mut store, &change, reserve, job)
-            {
-                if stop_change(&mut store, &change, converted).is_err() {
-                    // The header keeps `change`: the next unlock settles it.
-                    super::closed_store::log_left(
-                        vault_id,
-                        "vault_password_change_stop_failed",
-                        "commit",
+            // The save above carries the positions list, which goes now.
+            store.changing(|store| {
+                store.settle()?;
+                store.erase_waiting(Some(job));
+                free_keys(store, reserve, job)?;
+                let kdf = store.keys.block().kdf.with_new_salt();
+                let new_kek = with_unlock_lock(|| kdf.derive_kek(new))?;
+                job.ensure_running()?;
+                let change = begin_change(store, kdf, &new_kek)?;
+                if let Err(Interrupted { error, converted }) =
+                    run_change(store, &change, reserve, job)
+                {
+                    if stop_change(store, &change, converted).is_err() {
+                        // The header keeps `change`: the next unlock settles it.
+                        super::closed_store::log_left(
+                            vault_id,
+                            "vault_password_change_stop_failed",
+                            "commit",
+                        );
+                    }
+                    log_event(
+                        LogLevel::Info,
+                        "vault_password_change_stopped",
+                        &[("id", vault_id)],
                     );
+                    return Err(error);
                 }
+                job.begin(JobStep::Finishing, 0);
+                let generation = next_generation(&store.store_dir(), &store.header)?;
+                let finished = finish_keys(&mut store.index, &change)?.seal(
+                    generation,
+                    change.block().kdf.clone(),
+                    &new_kek,
+                )?;
+                store.commit(finished, new_kek, CommitRecord::Rewritten)?;
+                record_password_changed(vault_dir, vault_id, Some(hint));
                 log_event(
                     LogLevel::Info,
-                    "vault_password_change_stopped",
+                    "vault_password_changed",
                     &[("id", vault_id)],
                 );
-                return Err(error);
-            }
-            job.begin(JobStep::Finishing, 0);
-            let generation = next_generation(&store.store_dir(), &store.header)?;
-            let finished = finish_keys(&mut store.index, &change)?.seal(
-                generation,
-                change.block().kdf.clone(),
-                &new_kek,
-            )?;
-            store.commit(finished, new_kek, CommitRecord::Rewritten)?;
-            record_password_changed(vault_dir, vault_id, Some(hint));
-            log_event(
-                LogLevel::Info,
-                "vault_password_changed",
-                &[("id", vault_id)],
-            );
-            let key_copies = pass_closed(&mut store, job)?;
-            Ok(PasswordChangeResult {
-                backup,
-                backup_skipped,
-                unreadable: unreadable_files(&store.index),
-                key_copies,
+                let key_copies = pass_closed(store, job)?;
+                store.erase_waiting(None);
+                Ok(PasswordChangeResult {
+                    backup,
+                    backup_skipped,
+                    unreadable: unreadable_files(&store.index),
+                    key_copies,
+                })
             })
         })
     })
@@ -216,37 +229,48 @@ pub fn finish_password_change(
                     })
                 })?;
                 job.ensure_running()?;
-                if !store.keys.holds_key_below_since() {
-                    return Ok(PasswordChangeFinishResult {
+                // Nothing to rewrite: only the pass is left.
+                let reserve = store
+                    .keys
+                    .holds_key_below_since()
+                    .then(|| space_needed(&store))
+                    .transpose()?;
+                store.changing(|store| {
+                    let Some(reserve) = reserve else {
+                        let key_copies = pass_closed(store, job)?;
+                        store.erase_waiting(None);
+                        return Ok(PasswordChangeFinishResult {
+                            unreadable: unreadable_files(&store.index),
+                            key_copies,
+                        });
+                    };
+                    store.settle()?;
+                    store.erase_waiting(Some(job));
+                    let since = store.keys.since();
+                    let keys = store.keys.clone();
+                    let plan = ConvertPlan::of(&store.index, |key| key < since);
+                    convert(store, &keys, plan, reserve, job).map_err(|stopped| stopped.error)?;
+                    job.final_step()?;
+                    job.begin(JobStep::Finishing, 0);
+                    let generation = next_generation(&store.store_dir(), &store.header)?;
+                    let finished = finish_keys(&mut store.index, &keys)?.seal(
+                        generation,
+                        keys.block().kdf.clone(),
+                        &store.kek,
+                    )?;
+                    let kek = store.kek.clone();
+                    store.commit(finished, kek, CommitRecord::Hash)?;
+                    log_event(
+                        LogLevel::Info,
+                        "vault_password_change_finished",
+                        &[("id", vault_id)],
+                    );
+                    let key_copies = pass_closed(store, job)?;
+                    store.erase_waiting(None);
+                    Ok(PasswordChangeFinishResult {
                         unreadable: unreadable_files(&store.index),
-                        key_copies: pass_closed(&mut store, job)?,
-                    });
-                }
-                let reserve = space_needed(&store)?;
-                store.settle()?;
-                let since = store.keys.since();
-                let keys = store.keys.clone();
-                let plan = ConvertPlan::of(&store.index, |key| key < since);
-                convert(&mut store, &keys, plan, reserve, job).map_err(|stopped| stopped.error)?;
-                job.final_step()?;
-                job.begin(JobStep::Finishing, 0);
-                let generation = next_generation(&store.store_dir(), &store.header)?;
-                let finished = finish_keys(&mut store.index, &keys)?.seal(
-                    generation,
-                    keys.block().kdf.clone(),
-                    &store.kek,
-                )?;
-                let kek = store.kek.clone();
-                store.commit(finished, kek, CommitRecord::Hash)?;
-                log_event(
-                    LogLevel::Info,
-                    "vault_password_change_finished",
-                    &[("id", vault_id)],
-                );
-                let key_copies = pass_closed(&mut store, job)?;
-                Ok(PasswordChangeFinishResult {
-                    unreadable: unreadable_files(&store.index),
-                    key_copies,
+                        key_copies,
+                    })
                 })
             })
         },
@@ -499,12 +523,14 @@ struct Batch {
 
 impl Batch {
     /// What a seal releases before this batch makes it: the new blobs, a
-    /// tree file's by its id, a held one's by its name in `held/`.
-    fn reserved(&self) -> Vec<String> {
+    /// tree file's by its id, a held one's by its name in `held/`. None has
+    /// a layout yet: one a crash leaves is taken out by its own record.
+    fn reserved(&self) -> Vec<ReleasedBlob> {
         self.tree
             .iter()
             .map(|(_, new_id)| new_id.clone())
             .chain(self.held.iter().map(|(_, new_id)| held_name(new_id)))
+            .map(|name| ReleasedBlob { name, layout: None })
             .collect()
     }
 }
@@ -590,8 +616,9 @@ thread_local! {
 /// Rewrite every file of `plan` onto the write key of `keys`, batch by
 /// batch. The first batch's new blobs are released by a seal under the
 /// store's own pair before any is made; each batch is then sealed under
-/// `keys`' pair, releasing its old blobs and the next batch's new ones.
-/// A stop is taken between chunks. True when a batch was sealed.
+/// `keys`' pair, releasing its old blobs and the next batch's new ones, and
+/// what its take-out left in the waiting folder is erased. A stop is taken
+/// between chunks, and in that erase. True when a batch was sealed.
 fn convert(
     store: &mut ClosedStore,
     keys: &Keyring,
@@ -620,6 +647,7 @@ fn convert(
             return Err(interrupted(error, converted));
         }
         converted = true;
+        store.erase_waiting(Some(job));
         batch = next;
     }
     Ok(converted)
@@ -632,7 +660,7 @@ struct BatchMade {
     /// Each held blob rewritten: its entry before, and its new file.
     held: Vec<(HeldBlob, std::path::PathBuf)>,
     /// The old blobs the batch's seal releases.
-    dropped: Vec<String>,
+    dropped: Vec<ReleasedBlob>,
 }
 
 impl BatchMade {
@@ -671,24 +699,27 @@ fn convert_batch(
         Ok(())
     };
     let packed = convert_files(&dir, keys, &mut store.index, &batch.tree, &on_chunk)?;
-    let records = Records {
+    let mut records = Records {
         keys,
-        index: &store.index,
+        index: &mut store.index,
     };
-    if let Err(error) = packed.mutation.sync_before_index(&records) {
+    if let Err(error) = packed.mutation.sync_before_index(&mut records) {
         packed.mutation.restore_packed_nodes(&mut store.index);
         packed.mutation.discard_created();
         return Err(error);
     }
     let mut made = BatchMade {
-        dropped: packed.mutation.superseded_ids(),
+        dropped: packed.mutation.superseded_entries(),
         tree: packed.mutation,
         held: Vec::new(),
     };
     for (name, new_id) in &batch.held {
         match convert_held(store, keys, name, new_id, &on_chunk) {
             Ok(Some((before, path))) => {
-                made.dropped.push(name.clone());
+                made.dropped.push(ReleasedBlob {
+                    name: name.clone(),
+                    layout: None,
+                });
                 made.held.push((before, path));
             }
             Ok(None) => {}
@@ -734,17 +765,22 @@ fn convert_held(
         Err(error) => return Err(error),
     };
     let save = store.index.saves.saturating_add(1);
-    let flushed = append_record(&copy.path, keys, &copy.node, save, None)
-        .and_then(|()| flush_made_blob(&copy.path));
-    if let Err(error) = flushed {
-        let _ = crate::host_fs::remove_file(&copy.path);
-        return Err(error);
-    }
+    let hide_sizes = store.index.hide_sizes;
+    let flushed = append_record(&copy.path, keys, &copy.node, save, None, hide_sizes)
+        .and_then(|written| flush_made_blob(&copy.path).map(|()| written.filler_at));
+    let filler_at = match flushed {
+        Ok(filler_at) => filler_at,
+        Err(error) => {
+            let _ = crate::host_fs::remove_file(&copy.path);
+            return Err(error);
+        }
+    };
     let size = crate::host_fs::metadata(&copy.path)
         .map(|meta| meta.len())
         .unwrap_or(before.size);
     let mut file = copy.node;
     file.problem = copy.problem.or(node.problem);
+    file.filler_at = filler_at;
     store.index.held[at] = HeldBlob {
         name: held_name(new_id),
         size,
@@ -799,15 +835,8 @@ pub(crate) fn settle_pending(
             let settled = keys
                 .draft()
                 .seal(generation, keys.block().kdf.clone(), &kek)?;
-            let mut store = ClosedStore {
-                vault_dir: vault_dir.to_path_buf(),
-                vault_id: vault_id.to_string(),
-                header,
-                keys,
-                kek: kek.clone(),
-                index,
-                settled: false,
-            };
+            let mut store =
+                ClosedStore::new(vault_dir, vault_id, header, keys, kek.clone(), index, None);
             store.commit(settled, kek, CommitRecord::Rewritten)?;
             record_password_changed(vault_dir, vault_id, None);
             log_event(
@@ -819,15 +848,7 @@ pub(crate) fn settle_pending(
         }
         (PendingSide::Top, Some(index)) if !newly_missing(&store_dir, &index) => {
             let top = keys.clone();
-            let mut store = ClosedStore {
-                vault_dir: vault_dir.to_path_buf(),
-                vault_id: vault_id.to_string(),
-                header,
-                keys,
-                kek,
-                index,
-                settled: false,
-            };
+            let mut store = ClosedStore::new(vault_dir, vault_id, header, keys, kek, index, None);
             // The attempt's key sealed nothing this index names.
             stop_change(&mut store, &top, false)?;
             log_event(
@@ -1128,7 +1149,7 @@ mod tests {
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].file_name, name);
         // It holds the vault as it was, under the old password.
-        let zip = crate::vault::backup_zip_file(&root, "notes", &saved[0].key).unwrap();
+        let zip = crate::vault::backup::locate_backup_zip(&root, "notes", &saved[0].key).unwrap();
         assert!(zip.host_is_file());
         reads_whole(&root, NEW, &files);
     }
@@ -1305,6 +1326,121 @@ mod tests {
         reads_whole(&root, NEW, &files);
     }
 
+    /// The closed vault `notes` of a data folder, holding `files`, whose
+    /// Overwriting mode is `mode` and whose overwrites write zeros, under
+    /// [`OLD`].
+    #[cfg(unix)]
+    fn overwriting_with(
+        mode: crate::vault::DeleteMode,
+        files: &[(String, Vec<u8>)],
+    ) -> (tempfile::TempDir, VaultRoot) {
+        let (tmp, root) = crate::test_support::open_vault_overwriting(mode);
+        for (path, body) in files {
+            crate::test_support::write_with_folders(&root, "notes", &format!("/{path}"), body);
+        }
+        close_vault(&root, "notes").unwrap();
+        (tmp, root)
+    }
+
+    /// True when every byte of the file at `path` is zero.
+    #[cfg(unix)]
+    fn zeroed(path: &Path) -> bool {
+        std::fs::read(path).unwrap().iter().all(|&byte| byte == 0)
+    }
+
+    /// In both modes that overwrite, a change leaves no old blob: each is
+    /// stripped, and in Overwrite everything erased in full, by the change
+    /// itself. What waited is erased, the save of Back up first carries the
+    /// list the vault had, and the list the change writes is that of the
+    /// tree it sealed.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_erases_what_waits_leaves_no_old_blob_and_writes_its_list() {
+        use crate::test_support::{hard_link, waiting_item};
+        use crate::vault::DeleteMode;
+        for mode in [DeleteMode::Keys, DeleteMode::All] {
+            let files = sample_files();
+            let (tmp, root) = overwriting_with(mode, &files);
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let links = tmp.path().join("links");
+            let old: Vec<(PathBuf, PathBuf)> = blobs(&root)
+                .into_iter()
+                .map(|blob| {
+                    let link = hard_link(&blob, &links);
+                    (blob, link)
+                })
+                .collect();
+            assert!(!old.is_empty());
+            let (item, item_seen) = waiting_item(&vault_dir, &links.join("waiting"));
+
+            let result = change(&root, true).unwrap();
+
+            let name = result.backup.expect("a save with room for it");
+            let save = list_backups(&root, "notes")
+                .unwrap()
+                .into_iter()
+                .find(|entry| entry.file_name == name)
+                .unwrap();
+            let zip = crate::vault::backup::locate_backup_zip(&root, "notes", &save.key).unwrap();
+            assert!(
+                crate::vault::zip_io::store_zip_ranges(&zip).is_some(),
+                "{mode:?}: the save holds a list that counts for its index"
+            );
+            assert!(!item.host_exists(), "{mode:?}");
+            assert!(zeroed(&item_seen), "{mode:?}");
+            for (blob, seen) in &old {
+                assert!(!blob.host_exists(), "{mode:?}");
+                let bytes = std::fs::read(seen).unwrap();
+                let wiped = match mode {
+                    DeleteMode::All => &bytes[..],
+                    _ => &bytes[..crate::store::KEY_COPY_LEN as usize],
+                };
+                assert!(wiped.iter().all(|&byte| byte == 0), "{mode:?}");
+            }
+            assert!(!vault_dir.join(crate::paths::ERASING_DIR_NAME).host_exists());
+            let after = open_store(store_of(&root), NEW).unwrap();
+            crate::vault::positions::assert_lists(&store_of(&root), &after.index, true);
+            drop(after);
+            reads_whole(&root, NEW, &files);
+        }
+    }
+
+    /// Finish applies the open's checks too: after a close whose list could
+    /// not be written, every file it does not rewrite joins the rewritten
+    /// list and is `old` in the list it writes. What waited is erased.
+    #[cfg(unix)]
+    #[test]
+    fn finish_erases_what_waits_and_writes_the_list_its_checks_call_for() {
+        use crate::test_support::waiting_item;
+        let files = sample_files();
+        let (tmp, root) = overwriting_with(crate::vault::DeleteMode::Keys, &files);
+        TEST_BATCH_BYTES.with(|bytes| bytes.set(1));
+        let (_, during) = change_stopped_at(&root, FIRST_BATCH_SEALED);
+        TEST_BATCH_BYTES.with(|bytes| bytes.set(BATCH_BYTES));
+        let store = store_of(&root);
+        crate::host_fs::remove_dir_all(&store).unwrap();
+        copy_dir(&during, &store);
+        // The new password settles it forward, unfinished.
+        reads_whole(&root, NEW, &files);
+        crate::host_fs::remove_file(store.join(crate::paths::POSITIONS_FILE_NAME)).unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let (item, item_seen) = waiting_item(&vault_dir, &tmp.path().join("links"));
+
+        finish_password_change(&root, "notes", NEW, &test_job_id()).unwrap();
+
+        assert!(!item.host_exists());
+        assert!(zeroed(&item_seen));
+        let after = open_store(&store, NEW).unwrap();
+        assert!(!after.keys.holds_key_below_since());
+        assert!(
+            !after.index.rewritten.is_empty(),
+            "the files it did not rewrite"
+        );
+        crate::vault::positions::assert_lists(&store, &after.index, true);
+        drop(after);
+        reads_whole(&root, NEW, &files);
+    }
+
     #[test]
     fn a_pending_change_settles_with_the_new_password_and_cancels_with_the_old_before_a_batch() {
         let files = sample_files();
@@ -1359,7 +1495,9 @@ mod tests {
         let file_name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
         // The seed's blob holds a file of the app, which goes when it is set
         // aside; every other blob of the vault stays.
-        let Ok(crate::store::Unlock::Pending(pending)) = crate::store::unlock(&store, NEW) else {
+        let Ok(crate::store::Unlock::Pending(pending)) =
+            crate::store::unlock(&store, NEW, crate::vault::wipe::PreviousCopies::Keep)
+        else {
             panic!("the copy is pending");
         };
         let seed = pending
@@ -1569,11 +1707,17 @@ mod tests {
         let third = plan.next_batch(1000).unwrap();
         assert_eq!(third.tree.len(), 1);
         assert!(plan.next_batch(1000).is_none());
-        // Each new blob is released by its id before it exists.
-        assert_eq!(
-            second.reserved(),
-            vec![second.tree[0].1.clone(), second.tree[1].1.clone()]
-        );
+        // Each new blob is released by its id before it exists, with no
+        // layout yet.
+        let reserved: Vec<ReleasedBlob> = second
+            .tree
+            .iter()
+            .map(|(_, new_id)| ReleasedBlob {
+                name: new_id.clone(),
+                layout: None,
+            })
+            .collect();
+        assert_eq!(second.reserved(), reserved);
     }
 
     /// RF-49: no file of the vault folder holds a file's plaintext at any

@@ -1,4 +1,9 @@
-import type { BackupSectionKind, VaultBackupEntry, VaultBackupListing } from "./types";
+import type {
+  BackupSectionKind,
+  VaultBackupDeleting,
+  VaultBackupEntry,
+  VaultBackupListing,
+} from "./types";
 import type { DeviceRef } from "../device";
 import type { FolderState } from "../folder-lists";
 
@@ -25,6 +30,8 @@ export interface BackupListSection {
   groups: BackupTierGroup[];
   /** Every key of the section, Saves first. */
   keys: string[];
+  /** The zips whose delete started there and did not finish. */
+  deleting: VaultBackupDeleting[];
 }
 
 /** How much of a section is selected, for its select-all box. */
@@ -32,12 +39,16 @@ export type BackupSectionSelection = "none" | "some" | "all";
 
 /**
  * The sections the window shows, in core's order: the data folder, the
- * folder in use, then the others. A folder shows while it holds a backup, or
- * while it cannot be reached, so it can be retried or forgotten.
+ * folder in use, then the others. A folder shows while it holds a backup or
+ * a zip whose delete did not finish, or while it cannot be reached, so it
+ * can be retried or forgotten.
  */
 export function backupListSections(listing: VaultBackupListing): BackupListSection[] {
   return listing.sections
-    .filter((section) => section.entries.length > 0 || section.status !== "ok")
+    .filter(
+      (section) =>
+        section.entries.length > 0 || section.deleting.length > 0 || section.status !== "ok",
+    )
     .map((section) => {
       const groups: BackupTierGroup[] = [];
       for (const saved of [true, false]) {
@@ -54,6 +65,7 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
         status: section.status,
         groups,
         keys: groups.flatMap((group) => group.keys),
+        deleting: section.deleting,
       };
     });
 }

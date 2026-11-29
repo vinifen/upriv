@@ -34,10 +34,7 @@ export function buildCreateVaultResult(
     storage: { ...draft.storage },
     unlocked_folder: { ...draft.unlocked_folder },
     backup: { ...draft.backup },
-    security: {
-      wipe_passes: draft.security.wipe_passes,
-      wipe_pattern: draft.security.wipe_pattern,
-    },
+    security: { ...draft.security },
     auto_close: { ...draft.auto_close },
     file_manager: { ...draft.file_manager },
     seven_zip: { ...draft.seven_zip },

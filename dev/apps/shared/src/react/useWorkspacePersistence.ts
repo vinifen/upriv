@@ -8,7 +8,7 @@ import {
   workspaceSnapshotToHydrate,
   UPRIV_WORKSPACE_PATH,
   workspaceSnapshotFromState,
-  type FileTreeNode,
+  workspaceSnapshotPaths,
   type VaultFileSystemService,
   type VaultWorkspaceAction,
   type VaultWorkspaceState,
@@ -18,26 +18,20 @@ import { scheduleTimeout } from "./schedule";
 interface UseWorkspacePersistenceOptions {
   vaultId: string;
   workspace: VaultWorkspaceState;
-  /**
-   * The explorer's tree once it has loaded (null before). A write checks the
-   * layout against it instead of listing the vault, and checks again when it
-   * changes, so a tab opened before the new tree arrived is still written.
-   */
-  tree: FileTreeNode | null;
   fs: VaultFileSystemService;
   dispatch: (action: VaultWorkspaceAction) => void;
   /** Skip layout writes (import in flight — pending tabs are RAM-only). */
   suspend?: boolean;
 }
 
+/** Write the layout, checked with core (`vault_fs_stat`), unless it is what was last written. */
 async function writeWorkspaceSnapshot(
   fs: VaultFileSystemService,
   vaultId: string,
   state: VaultWorkspaceState,
-  tree: FileTreeNode | null,
   lastWrittenRef: { current: string | null },
 ): Promise<void> {
-  const raw = serializedLayoutSnapshot(state, tree ?? (await fs.getFileTree(vaultId)));
+  const raw = await serializedLayoutSnapshot(fs, vaultId, state);
   if (lastWrittenRef.current === raw) return;
   await fs.setFileContent(vaultId, UPRIV_WORKSPACE_PATH, raw);
   lastWrittenRef.current = raw;
@@ -58,7 +52,6 @@ export const WORKSPACE_WRITE_DELAY_MS = 500;
 export function useWorkspacePersistence({
   vaultId,
   workspace,
-  tree,
   fs,
   dispatch,
   suspend = false,
@@ -67,8 +60,8 @@ export function useWorkspacePersistence({
   const lastWrittenRef = useRef<string | null>(null);
   const [hydrateGen, setHydrateGen] = useState(0);
   /** Bound to this mount’s vault — unmount flush must not use a switched vault’s layout. */
-  const layoutRef = useRef({ vaultId, workspace, tree });
-  layoutRef.current = { vaultId, workspace, tree };
+  const layoutRef = useRef({ vaultId, workspace });
+  layoutRef.current = { vaultId, workspace };
   const dispatchRef = useRef(dispatch);
   dispatchRef.current = dispatch;
   const fsRef = useRef(fs);
@@ -96,9 +89,9 @@ export function useWorkspacePersistence({
           return;
         }
 
-        const tree = await activeFs.getFileTree(vaultId);
+        const kinds = await activeFs.statPaths(vaultId, workspaceSnapshotPaths(parsed));
         if (cancelled) return;
-        const sanitized = sanitizeWorkspaceSnapshot(parsed, tree);
+        const sanitized = sanitizeWorkspaceSnapshot(parsed, kinds);
         const current = workspaceSnapshotFromState(layoutRef.current.workspace);
         const merged = workspaceSnapshotToHydrate(mountSnapshot, current, sanitized);
         // The bytes on disk count as written: a file holding stale, unknown,
@@ -150,13 +143,7 @@ export function useWorkspacePersistence({
     return scheduleTimeout(() => {
       const latest = layoutRef.current;
       if (latest.vaultId !== id) return;
-      void writeWorkspaceSnapshot(
-        fsRef.current,
-        id,
-        latest.workspace,
-        latest.tree,
-        lastWrittenRef,
-      ).catch(() => {
+      void writeWorkspaceSnapshot(fsRef.current, id, latest.workspace, lastWrittenRef).catch(() => {
         /* Persist is best-effort while open. */
       });
     }, WORKSPACE_WRITE_DELAY_MS);
@@ -165,7 +152,7 @@ export function useWorkspacePersistence({
   }, [
     vaultId,
     hydrateGen,
-    tree,
+    workspace.treeRevision,
     workspace.openTabs,
     workspace.activeTabPath,
     workspace.expandedPaths,
@@ -186,13 +173,7 @@ export function useWorkspacePersistence({
       if (!hydratedRef.current) return;
       const latest = layoutRef.current;
       if (latest.vaultId !== id) return;
-      void writeWorkspaceSnapshot(
-        fsRef.current,
-        id,
-        latest.workspace,
-        latest.tree,
-        lastWrittenRef,
-      ).catch(() => {
+      void writeWorkspaceSnapshot(fsRef.current, id, latest.workspace, lastWrittenRef).catch(() => {
         /* Vault may already be closed; layout is flushed before vault_close. */
       });
     };

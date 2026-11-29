@@ -135,10 +135,19 @@ describe("useVaultInfoData", () => {
     await act(async () => unlocked.resolve(folder));
     expect(result.current.snapshot?.unlockedFolder).toEqual(folder);
 
-    await act(async () => diskUsage.resolve({ storeBytes: 2048, heldBytes: 64, filesBytes: 1500 }));
+    expect(result.current.snapshot?.runtime.erasing).toBe("measuring");
+    await act(async () =>
+      diskUsage.resolve({
+        storeBytes: 2048,
+        heldBytes: 64,
+        filesBytes: 1500,
+        erasing: { items: 2, bytes: 300 },
+      }),
+    );
     expect(result.current.snapshot?.runtime.storeBytes).toBe(2048);
     expect(result.current.snapshot?.runtime.heldBytes).toBe(64);
     expect(result.current.snapshot?.runtime.filesBytes).toBe(1500);
+    expect(result.current.snapshot?.runtime.erasing).toEqual({ items: 2, bytes: 300 });
   });
 
   it("reads the key status of an open vault only", async () => {

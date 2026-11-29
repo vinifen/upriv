@@ -36,6 +36,11 @@ export interface CloseVaultOutcome {
   /** The folder the close's zip went to; null when it wrote none. */
   backupFolder: string | null;
   plain: PlainCloseSummary | null;
+  /**
+   * Zips of the vault are recorded outside the data folder once the close is
+   * done, as `vault_list` reads it: the row follows it with no reload.
+   */
+  outsideBackups: boolean;
 }
 
 export const BACKUP_CLOSE_TOAST_MS = 12000;
@@ -61,6 +66,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupReason?: unknown;
     backupFolder?: unknown;
     plain?: unknown;
+    outsideBackups?: unknown;
   };
   const backupFailed = body.backupFailed === true;
   return {
@@ -70,6 +76,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupReason: parseCloseBackupReason(body.backupReason),
     backupFolder: typeof body.backupFolder === "string" ? body.backupFolder : null,
     plain: parsePlainCloseSummary(body.plain),
+    outsideBackups: body.outsideBackups === true,
   };
 }
 

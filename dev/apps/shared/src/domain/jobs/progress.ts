@@ -16,8 +16,11 @@ export const JOB_STEPS = [
   "rewriting_files",
   "finishing",
   "updating_key_copies",
-  "overwriting",
+  "updating_sizes",
+  "overwriting_keys",
+  "overwriting_all",
   "removing",
+  "importing",
 ] as const;
 
 export type JobStep = (typeof JOB_STEPS)[number];

@@ -60,8 +60,12 @@ export async function readDroppedImportPaths(inputPaths: unknown): Promise<Dropp
   return { files: out, truncated, symlinks: [] };
 }
 
-/** Keep in sync with `@upriv/shared` `IMPORT_BLOCKED_LIST_MAX`. */
-const BLOCKED_LIST_MAX = 500;
+/**
+ * How many blocked items a drop names, as `@upriv/shared`
+ * `IMPORT_BLOCKED_LIST_MAX` and core name them: the test reads it from their
+ * shared contract (`vault-create/import-list.json`).
+ */
+export const BLOCKED_LIST_MAX = 1000;
 
 /** Why an item of a drop cannot be imported (`@upriv/shared` `ImportBlockReason`). */
 export type DroppedBlockReason = "permission" | "missing" | "unreadable" | "special" | "link";

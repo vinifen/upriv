@@ -33,6 +33,7 @@ function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
     status: async () => null,
     cancel: vi.fn(async () => undefined),
     skipBackup: async () => false,
+    hurry: async () => false,
   };
 }
 
@@ -89,6 +90,7 @@ describe("useBackupExportJob", () => {
       status: async () => progress,
       cancel: async () => undefined,
       skipBackup: async () => false,
+      hurry: async () => false,
     };
     const on = events();
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
@@ -206,6 +208,7 @@ describe("useBackupExportJob", () => {
       status: async () => (running ? { bytesDone: 0, bytesTotal: 10, stoppable: true } : null),
       cancel: async () => undefined,
       skipBackup: async () => false,
+      hurry: async () => false,
     };
     const on = events();
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));

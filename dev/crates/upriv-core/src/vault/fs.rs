@@ -22,17 +22,20 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession};
 use crate::store::{
-    blobs_need_pack, build_file_tree, child_logical_path, delete_empty_directory, delete_held,
-    delete_logical_path, ensure_folder, file_name, flush_index_parts, from_ui_path,
-    is_export_config, is_plain_internal, is_reserved_logical, mkdir_logical, move_logical_path,
-    mutation_blob_ids, pack_blob_waste, read_logical_file, read_logical_range,
+    blobs_need_pack, child_logical_path, delete_empty_directory, delete_logical_path,
+    ensure_folder, file_name, flush_index_parts, from_ui_path, is_export_config, is_plain_internal,
+    is_reserved_logical, list_folders, mkdir_logical, move_logical_path, mutation_blob_ids,
+    pack_blob_waste, problem_count, problem_files, read_logical_file, read_logical_range,
     read_logical_range_keeping, record_imported_file, relocate_logical_path, relocate_replacing,
-    rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, to_ui_path,
-    truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
-    write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
-    ImportBlob, RecordsDue, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
+    rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, search_tree,
+    stat_paths, to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name,
+    write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
+    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, PathStat, ProblemFile,
+    RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
     INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
+
+use super::release::{release_setting, take_out_released, ReleaseSetting};
 
 fn store_dir(session: &OpenSession) -> std::path::PathBuf {
     session.vault_dir.join(crate::paths::STORE_DIR_NAME)
@@ -44,17 +47,25 @@ fn store_dir(session: &OpenSession) -> std::path::PathBuf {
 /// An error means the previous index is still the one on disk, so the caller
 /// may undo its change and delete the blobs it made. Any `Ok` means the new
 /// index is in place: keep the change. A blob the change dropped goes only
-/// through the released list ([`list_released`]), listed before the seal and
-/// deleted once a seal flushes.
+/// through the released list ([`VaultIndex::list_released`]), listed before
+/// the seal and taken out once a seal flushes ([`take_out`]).
 pub(crate) fn commit(session: &mut OpenSession) -> Result<Sealed> {
-    let sealed = seal_index(session)?;
+    commit_as(session, &Job::untracked())
+}
+
+/// [`commit`], whose take-out runs as `job`: the file manager's delete, whose
+/// Stop ends the take-out's overwrite.
+fn commit_as(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
+    let sealed = seal_index(session, job)?;
     if session.plain.is_some() {
         super::plain::store_changed(&session.vault_dir);
     }
     Ok(sealed)
 }
 
-fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
+/// Seal the index; after a seal that flushed, take out what it released as
+/// `job` ([`take_out`]).
+fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
     let started = Instant::now();
     let layout = stage_pending_layout(session);
     let copied = match sync_staged(session, RecordsDue::Made) {
@@ -68,13 +79,21 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
     // between its two index writes leaves those blobs named or released.
     let mut dropped = copied
         .as_ref()
-        .map(ChunkBlobMutation::superseded_ids)
+        .map(ChunkBlobMutation::superseded_entries)
         .unwrap_or_default();
     if let Some(layout) = &layout {
-        dropped.extend(layout.dropped_ids());
+        dropped.extend(layout.dropped());
     }
     let listed = session.index.list_released(dropped);
-    let sealed = match flush_index_parts(store_dir(session), &session.keys, &mut session.index) {
+    // The vault's setting as `config.toml` says now: what the seal does with
+    // the index files it replaces, and how its take-out lets blobs go.
+    let setting = release_setting(&session.vault_dir);
+    let sealed = match flush_index_parts(
+        store_dir(session),
+        &session.keys,
+        &mut session.index,
+        setting.previous_copies(),
+    ) {
         Ok((_, sealed)) => sealed,
         Err(error) => {
             session.index.unlist_released(&listed);
@@ -93,7 +112,7 @@ fn seal_index(session: &mut OpenSession) -> Result<Sealed> {
     if sealed == Sealed::Flushed {
         // No index on disk names the spans a rewrite left behind any more.
         session.index.clear_unsealed_holes();
-        delete_released(session);
+        take_out(session, setting, job);
     }
     Ok(sealed)
 }
@@ -151,17 +170,26 @@ pub(crate) fn undo_copy(session: &mut OpenSession, copied: Option<ChunkBlobMutat
     }
 }
 
-/// After a seal that flushed: delete the blobs the index lists as released,
-/// by this session or by one that ended before a seal flushed
-/// ([`crate::store::delete_released`]). A seal that does not flush keeps them
-/// listed, so a session that ends first hands them to the next one.
-pub(crate) fn delete_released(session: &mut OpenSession) {
+/// After a seal that flushed: take out the blobs the index lists as released,
+/// by this session or by one that ended before a seal flushed, by `setting`,
+/// as `job` ([`take_out_released`]). The file manager's delete is the one
+/// job whose stop ends it; a close of the vault told to hurry ends any. A
+/// seal that does not flush keeps them listed, so a session that ends first
+/// hands them to the next one.
+pub(crate) fn take_out(session: &mut OpenSession, setting: ReleaseSetting, job: &Job) {
+    if !session.index.has_released_to_take_out() {
+        return;
+    }
     let store = store_dir(session);
-    crate::store::delete_released(&store, &mut session.index);
+    take_out_released(&store, &mut session.index, &session.keys, setting, job);
 }
 
-fn retired_ids(retired: impl IntoIterator<Item = RetiredFileChunks>) -> Vec<String> {
-    retired.into_iter().map(|item| item.file_id).collect()
+/// The released entries of the blobs `retired` holds.
+fn released(retired: impl IntoIterator<Item = RetiredFileChunks>) -> Vec<ReleasedBlob> {
+    retired
+        .into_iter()
+        .map(RetiredFileChunks::released)
+        .collect()
 }
 
 /// The layout the file manager writes at the vault root. A layout file in a
@@ -179,10 +207,10 @@ pub(crate) struct StagedLayout {
 
 impl StagedLayout {
     /// The blobs the seal of this layout drops: the layout's previous blob.
-    pub(crate) fn dropped_ids(&self) -> Vec<String> {
-        let mut ids = self.superseded.superseded_ids();
-        ids.extend(self.retired.iter().map(|retired| retired.file_id.clone()));
-        ids
+    pub(crate) fn dropped(&self) -> Vec<ReleasedBlob> {
+        let mut entries = self.superseded.superseded_entries();
+        entries.extend(released(self.retired.iter().cloned()));
+        entries
     }
 }
 
@@ -219,7 +247,7 @@ pub(crate) fn stage_pending_layout(session: &mut OpenSession) -> Option<StagedLa
 }
 
 /// After a seal (`Some`), the layout is in place, and its previous blob was
-/// listed as released before that seal ([`StagedLayout::dropped_ids`]). After
+/// listed as released before that seal ([`StagedLayout::dropped`]). After
 /// a failed seal (`None`) the layout is held again for the next one; its new
 /// blob is set aside by the next open if no index ever names it.
 pub(crate) fn settle_staged_layout(
@@ -248,14 +276,15 @@ fn commit_or_restore(session: &mut OpenSession, before: VaultIndex) -> Result<()
 /// Seal `session.index` with the `retired` blobs listed as released. A failed
 /// seal restores the previous index, list included, and leaves blobs in
 /// place. After a seal the logical delete has landed and counts as done; the
-/// first seal that flushes deletes the blobs.
-fn commit_then_unlink(
+/// first seal that flushes takes the blobs out, this one as `job`.
+fn commit_releasing(
     session: &mut OpenSession,
     before: VaultIndex,
     retired: Vec<RetiredFileChunks>,
+    job: &Job,
 ) -> Result<()> {
-    session.index.list_released(retired_ids(retired));
-    match commit(session) {
+    session.index.list_released(released(retired));
+    match commit_as(session, job) {
         Ok(_) => Ok(()),
         Err(error) => {
             session.index = before;
@@ -267,7 +296,7 @@ fn commit_then_unlink(
 /// Seal a mutation that wrote blobs, with the blobs it drops listed as
 /// released. A failed seal leaves the previous index on disk, so the change
 /// is undone and its new blobs deleted. Once the new index is in place
-/// nothing it names is ever deleted, flushed or not.
+/// nothing it names is ever taken out, flushed or not.
 ///
 /// Its blobs are flushed with the session's staged ones, so a blob that is
 /// also staged and fails to flush here is copied before the next seal, not
@@ -279,8 +308,8 @@ fn commit_mutation(
     retired: Option<RetiredFileChunks>,
 ) -> Result<()> {
     session.staged_blobs.add(&mutation);
-    let mut dropped = mutation.superseded_ids();
-    dropped.extend(retired_ids(retired));
+    let mut dropped = mutation.superseded_entries();
+    dropped.extend(released(retired));
     session.index.list_released(dropped);
     match commit(session) {
         Ok(sealed) => {
@@ -338,7 +367,7 @@ fn pack_sealed_waste(session: &mut OpenSession, ids: &[String]) {
     match packed.map(|packed| packed.mutation) {
         Ok(packed) if packed.created.is_empty() => {}
         Ok(packed) => {
-            let listed = session.index.list_released(packed.superseded_ids());
+            let listed = session.index.list_released(packed.superseded_entries());
             if seal_packed(session, &packed).is_err() {
                 session.index.unlist_released(&listed);
                 packed.restore_packed_nodes(&mut session.index);
@@ -362,7 +391,7 @@ fn pack_sealed_waste(session: &mut OpenSession, ids: &[String]) {
 
 /// Record and flush the blobs a pack made, then seal the tree that names them.
 fn seal_packed(session: &mut OpenSession, packed: &ChunkBlobMutation) -> Result<Sealed> {
-    packed.sync_before_index(&session.records())?;
+    packed.sync_before_index(&mut session.records())?;
     commit(session)
 }
 
@@ -439,14 +468,146 @@ pub fn fs_preview_fits(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Resul
     Ok(preview_fits(size, mem_available_bytes()))
 }
 
-pub fn fs_list_tree(root: &VaultRoot, vault_id: &str) -> Result<FileTreeNode> {
+/// `vault_fs_list`: the direct children of each folder the explorer shows,
+/// and how many files cannot be read, from one snapshot of the index.
+#[derive(Debug, serde::Serialize)]
+pub struct FsListing {
+    pub revision: u64,
+    pub problems: usize,
+    pub folders: Vec<FolderListing>,
+}
+
+/// `vault_fs_search`: the entries whose name holds the query and the folders
+/// that lead to them; `truncated` when more matched than it names.
+#[derive(Debug, serde::Serialize)]
+pub struct FsSearch {
+    pub revision: u64,
+    pub tree: FileTreeNode,
+    pub truncated: bool,
+}
+
+/// `vault_fs_problems`: every file that cannot be read in full.
+#[derive(Debug, serde::Serialize)]
+pub struct FsProblems {
+    pub revision: u64,
+    pub files: Vec<ProblemFile>,
+}
+
+/// `vault_fs_stat`: whether each path is a file, a folder, or gone.
+#[derive(Debug, serde::Serialize)]
+pub struct FsStat {
+    pub revision: u64,
+    pub entries: Vec<PathStat>,
+}
+
+/// Runs `read` with the plain-text folder's marks of a vault of chosen files,
+/// or none for any other vault.
+fn with_folder_marks<T>(session: &OpenSession, read: impl FnOnce(FolderMarks<'_>) -> T) -> T {
+    match session.plain.as_ref().and_then(super::plain::folder_marks) {
+        Some(in_folder) => read(Some(&in_folder)),
+        None => read(None),
+    }
+}
+
+pub fn fs_list(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<FsListing> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
-        let mut tree = build_file_tree(&session.index, &session.display_name);
-        if let Some(plain) = session.plain.as_ref() {
-            super::plain::mark_tree(plain, &mut tree);
+        let folders = with_folder_marks(session, |marks| {
+            list_folders(&session.index, &session.display_name, ui_paths, marks)
+        });
+        Ok(FsListing {
+            revision: session.tree_revision,
+            problems: problem_count(&session.index),
+            folders,
+        })
+    })
+}
+
+pub fn fs_search(root: &VaultRoot, vault_id: &str, query: &str) -> Result<FsSearch> {
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        let (tree, truncated) = with_folder_marks(session, |marks| {
+            search_tree(&session.index, &session.display_name, query, marks)
+        });
+        Ok(FsSearch {
+            revision: session.tree_revision,
+            tree,
+            truncated,
+        })
+    })
+}
+
+pub fn fs_problems(root: &VaultRoot, vault_id: &str) -> Result<FsProblems> {
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        Ok(FsProblems {
+            revision: session.tree_revision,
+            files: problem_files(&session.index),
+        })
+    })
+}
+
+pub fn fs_stat(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<FsStat> {
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        Ok(FsStat {
+            revision: session.tree_revision,
+            entries: stat_paths(&session.index, ui_paths),
+        })
+    })
+}
+
+/// The whole tree of an open vault, listed folder by folder. Tests only: the
+/// explorer never asks for it.
+#[cfg(test)]
+pub(crate) fn fs_full_tree(root: &VaultRoot, vault_id: &str) -> Result<FileTreeNode> {
+    fn fill(
+        index: &VaultIndex,
+        root_name: &str,
+        marks: FolderMarks<'_>,
+        ui_path: &str,
+    ) -> FileTreeNode {
+        let listing = list_folders(index, root_name, &[ui_path.to_string()], marks)
+            .pop()
+            .expect("one listing");
+        let children = listing.children.map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let path = if ui_path == "/" {
+                        format!("/{}", entry.name)
+                    } else {
+                        format!("{ui_path}/{}", entry.name)
+                    };
+                    if entry.node_type == "folder" {
+                        fill(index, root_name, marks, &path)
+                    } else {
+                        FileTreeNode {
+                            name: entry.name,
+                            node_type: entry.node_type,
+                            children: None,
+                            in_folder: entry.in_folder,
+                            presence: None,
+                            problem: entry.problem,
+                        }
+                    }
+                })
+                .collect()
+        });
+        FileTreeNode {
+            name: listing.name,
+            node_type: "folder",
+            children,
+            in_folder: listing.in_folder,
+            presence: listing.presence,
+            problem: None,
         }
-        Ok(tree)
+    }
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        Ok(with_folder_marks(session, |marks| {
+            fill(&session.index, &session.display_name, marks, "/")
+        }))
     })
 }
 
@@ -907,6 +1068,9 @@ struct PreparedImport {
     size: u64,
     /// Digest of the plaintext read, when the session tracks digests.
     sha256: Option<String>,
+    /// Where the filler starts that the blob's first record, written by the
+    /// import, put before it ([`crate::store::VaultNode::filler_at`]).
+    filler_at: Option<u64>,
 }
 
 impl Drop for PreparedImport {
@@ -997,6 +1161,7 @@ fn seal_into_new_blob(
     let mut mutation = blob.mutation();
     drop(blob);
     let sha256 = hasher.map(crate::store::sha256_hex);
+    let mut filler_at = None;
     if let Ahead::Durable { path } = ahead {
         let node = crate::store::imported_node(
             path,
@@ -1005,8 +1170,15 @@ fn seal_into_new_blob(
             chunks.clone(),
             sha256.clone(),
         );
-        let recorded = crate::store::record_made_blob(store, &keys.keys, &node, keys.next_save);
-        if recorded {
+        let recorded = crate::store::record_made_blob(
+            store,
+            &keys.keys,
+            &node,
+            keys.next_save,
+            keys.hide_sizes,
+        );
+        if let Ok(recorded) = recorded {
+            filler_at = recorded;
             mutation.mark_recorded();
         }
         if let Err(error) = mutation.flush_unnamed() {
@@ -1019,6 +1191,7 @@ fn seal_into_new_blob(
         chunks,
         size,
         sha256,
+        filler_at,
     }))
 }
 
@@ -1026,10 +1199,16 @@ fn seal_into_new_blob(
 /// session lock: a copy of its keyring, wiped when the import ends.
 struct ImportKeys {
     keys: crate::store::Keyring,
-    /// The number of the session's next seal, for a blob's first record.
+    /// The number the session's next seal had when the import took its keys,
+    /// for a blob's first record. Any seal that lands meanwhile (another
+    /// worker's or import's wave, the batch's timer, a flush, any other change
+    /// the session commits) leaves it below the seal that names the blob,
+    /// never above.
     next_save: u64,
     /// The session keeps plaintext digests.
     hash: bool,
+    /// The session hides file sizes: a blob's first record is padded.
+    hide_sizes: bool,
 }
 
 fn session_secrets(dir: &Path) -> Result<ImportKeys> {
@@ -1038,6 +1217,7 @@ fn session_secrets(dir: &Path) -> Result<ImportKeys> {
             keys: session.keys.clone(),
             next_save: session.index.saves.saturating_add(1),
             hash: session.index.writes.track_digests,
+            hide_sizes: session.index.hide_sizes,
         })
     })
 }
@@ -1069,6 +1249,7 @@ fn commit_prepared(
         size,
         chunks,
         prepared.sha256.take(),
+        prepared.filler_at,
     ) {
         Ok(retired) => {
             let committed = commit_mutation(session, before, mutation, retired);
@@ -1132,6 +1313,7 @@ fn publish_prepared(
             prepared.size,
             std::mem::take(&mut prepared.chunks),
             prepared.sha256.take(),
+            prepared.filler_at,
         ) {
             mutation.discard_created();
             return Err(error);
@@ -1168,7 +1350,7 @@ fn stage_import(session: &mut OpenSession) {
 
 /// Staged imports sealed together: a file manager import, or the files and
 /// folders of a vault import. A crash keeps every sealed wave in the index.
-const STAGED_IMPORT_WAVE: u64 = 32;
+pub(super) const STAGED_IMPORT_WAVE: u64 = 32;
 
 /// After a seal, an import's next seal waits this many times as long as that
 /// seal took, so sealing takes at most a tenth of an import's time. Each seal
@@ -1208,14 +1390,17 @@ fn import_timer_due(session: &OpenSession, now: Instant) -> Instant {
 }
 
 /// Seal the open import wave once it is due ([`import_wave_due`]). The rest
-/// stays staged until the batch's timer or [`fs_seal_staged_imports`].
+/// stays staged until the batch's timer or [`fs_seal_staged_imports`]. The
+/// check and the seal hold the session lock together, so an import's workers
+/// that each finish a file at once seal a due wave once.
 pub(crate) fn fs_seal_staged_wave(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let dir = require_open(root, vault_id)?;
-    let due = with_open_session(&dir, |session| Ok(import_wave_due(session, Instant::now())))?;
-    if due {
-        fs_seal_staged_imports(root, vault_id)?;
-    }
-    Ok(())
+    with_open_session(&dir, |session| {
+        if import_wave_due(session, Instant::now()) {
+            commit(session)?;
+        }
+        Ok(())
+    })
 }
 
 /// Flush the blobs staged since the last seal, then write the index once.
@@ -1233,7 +1418,7 @@ pub(crate) fn fs_seal_staged_imports(root: &VaultRoot, vault_id: &str) -> Result
 /// Create `logical` and its missing parents without sealing the index.
 /// [`fs_seal_staged_imports`] seals them with the staged files. `known` holds
 /// folders this batch already ensured, so a deep tree does not rescan the
-/// index for every file.
+/// index for every file or folder it is called for.
 pub(crate) fn fs_ensure_folder_path_staged(
     root: &VaultRoot,
     vault_id: &str,
@@ -1369,6 +1554,7 @@ fn import_os_file_ahead(
             prepared.size,
             std::mem::take(&mut prepared.chunks),
             prepared.sha256.take(),
+            prepared.filler_at,
         ) {
             mutation.discard_created();
             return Err(error);
@@ -1478,20 +1664,35 @@ pub fn fs_write_from_reader(
 /// imports can encrypt at the same time. The lock is taken only to name the
 /// file and stage it for the next seal (see [`stage_import`]). Runs as the job
 /// `job_id`: a stop fails the next read, and the file never enters the index.
+/// A file that cannot be opened or read is `ImportSourceUnreadable`, unless
+/// `source_folder`, the folder it came from (the chosen folder, or the folder
+/// a chosen file sits in), no longer answers either: then the batch's source
+/// is gone (`ImportSourceGone`).
 pub fn fs_import_from_os_path(
     root: &VaultRoot,
     vault_id: &str,
     parent_ui: &str,
     base_name: &str,
     os_path: &Path,
+    source_folder: &Path,
     job_id: &str,
 ) -> Result<(String, u64)> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        let source = validate_import_os_path(root, vault_id, os_path)?;
-        let file = open_import_source(&source)?;
-        let dir = require_open(root, vault_id)?;
-        let parent = logical(parent_ui)?;
-        import_os_file_ahead(&dir, &parent, base_name, &source, job.progress_reader(file))
+        let imported = (|| {
+            let source = validate_import_os_path(root, vault_id, os_path)?;
+            let file = open_import_source(&source)?;
+            let dir = require_open(root, vault_id)?;
+            let parent = logical(parent_ui)?;
+            import_os_file_ahead(&dir, &parent, base_name, &source, job.progress_reader(file))
+        })();
+        match imported {
+            Err(UprivError::ImportSourceUnreadable { reason, .. })
+                if super::os_import::source_gone(source_folder, reason) =>
+            {
+                Err(UprivError::ImportSourceGone)
+            }
+            other => other,
+        }
     })
 }
 
@@ -1693,7 +1894,49 @@ pub fn fs_ensure_folder(
     })
 }
 
-pub fn fs_delete(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
+/// What a delete of an open vault's files did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FsDeleted {
+    /// The tree revision after it.
+    pub revision: u64,
+    /// The person's Stop ended its overwrite: what that had not reached waits
+    /// in the waiting folder for the next normal close.
+    pub stopped: bool,
+}
+
+/// Run `work`, a delete that answers the tree revision, as the file
+/// manager's delete `job_id` ([`JobKind::FileDelete`]), whose Stop ends the
+/// overwrite of what the delete let go of; with no id, as a mount's delete,
+/// which nobody stops. A close of the vault told to hurry ends the overwrite
+/// of either.
+fn as_file_delete(
+    job_id: Option<&str>,
+    vault_id: &str,
+    work: impl FnOnce(&Job) -> Result<u64>,
+) -> Result<FsDeleted> {
+    let delete = |job: &Job| -> Result<FsDeleted> {
+        let revision = work(job)?;
+        Ok(FsDeleted {
+            revision,
+            stopped: job.ends_as_stopped(),
+        })
+    };
+    match job_id {
+        Some(id) => Job::run(id, JobKind::FileDelete, Some(vault_id), delete),
+        None => delete(&Job::untracked()),
+    }
+}
+
+/// Delete the file or folder at `ui_path` of the open vault `vault_id`, as
+/// the job `job_id` when the file manager names one ([`as_file_delete`]). The
+/// delete is sealed first; then what it let go of leaves the disk by the
+/// vault's Overwriting setting.
+pub fn fs_delete(
+    root: &VaultRoot,
+    vault_id: &str,
+    ui_path: &str,
+    job_id: Option<&str>,
+) -> Result<FsDeleted> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     if path.is_empty() {
@@ -1703,12 +1946,14 @@ pub fn fs_delete(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64>
         });
     }
     require_user_visible_logical(&path)?;
-    with_open_session(&dir, |session| {
-        session.dirty = true;
-        let before = session.index.clone();
-        let retired = delete_logical_path(&mut session.index, &path)?;
-        commit_then_unlink(session, before, retired)?;
-        Ok(session.tree_revision)
+    as_file_delete(job_id, vault_id, |job| {
+        with_open_session(&dir, |session| {
+            session.dirty = true;
+            let before = session.index.clone();
+            let retired = delete_logical_path(&mut session.index, &path)?;
+            commit_releasing(session, before, retired, job)?;
+            Ok(session.tree_revision)
+        })
     })
 }
 
@@ -1800,7 +2045,7 @@ pub fn fs_relocate(
                 return Err(error);
             }
         };
-        commit_then_unlink(session, before, retired)?;
+        commit_releasing(session, before, retired, &Job::untracked())?;
         Ok((to_ui_path(&next), session.tree_revision))
     })
 }
@@ -1828,18 +2073,19 @@ pub(super) fn seal_reader(
 }
 
 /// Name `sealed` at `path`, replacing a file there. The replaced blob is
-/// returned; unlink it only after [`seal_staged_sync`] succeeds.
+/// returned, for [`seal_staged_sync`] to list as released.
 pub(super) fn stage_sealed(
     session: &mut OpenSession,
     path: &str,
     mut sealed: SealedFile,
 ) -> Result<Option<RetiredFileChunks>> {
-    let (size, chunks, mutation, sha256) = match sealed.prepared.as_mut() {
+    let (size, chunks, mutation, sha256, filler_at) = match sealed.prepared.as_mut() {
         Some(prepared) => (
             prepared.size,
             std::mem::take(&mut prepared.chunks),
             std::mem::take(&mut prepared.mutation),
             prepared.sha256.take(),
+            prepared.filler_at,
         ),
         None => {
             let empty = session
@@ -1847,7 +2093,13 @@ pub(super) fn stage_sealed(
                 .writes
                 .track_digests
                 .then(|| crate::store::sha256_hex(<sha2::Sha256 as sha2::Digest>::new()));
-            (0, ChunkList::default(), ChunkBlobMutation::default(), empty)
+            (
+                0,
+                ChunkList::default(),
+                ChunkBlobMutation::default(),
+                empty,
+                None,
+            )
         }
     };
     match record_imported_file(
@@ -1857,6 +2109,7 @@ pub(super) fn stage_sealed(
         size,
         chunks,
         sha256,
+        filler_at,
     ) {
         Ok(retired) => {
             session.staged_blobs.add(&mutation);
@@ -1877,8 +2130,8 @@ pub(super) fn stage_mkdir(session: &mut OpenSession, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Drop `path` (and anything under it). Unlink the returned blobs only after
-/// [`seal_staged_sync`] succeeds.
+/// Drop `path` (and anything under it). Returns its blobs, for
+/// [`seal_staged_sync`] to list as released.
 pub(super) fn stage_delete(
     session: &mut OpenSession,
     path: &str,
@@ -1911,8 +2164,8 @@ pub(super) fn seal_staged_sync(
 ) -> Result<()> {
     let listed = session
         .index
-        .list_released(retired_ids(retired.iter().cloned()));
-    if let Err(error) = seal_index(session) {
+        .list_released(released(retired.iter().cloned()));
+    if let Err(error) = seal_index(session, &Job::untracked()) {
         session.index.unlist_released(&listed);
         return Err(error);
     }
@@ -2076,17 +2329,34 @@ pub fn fs_held_restore(
     })
 }
 
-/// Delete the held blobs `names` for good. Returns the tree revision.
-pub fn fs_held_delete(root: &VaultRoot, vault_id: &str, names: &[String]) -> Result<u64> {
+/// Delete the held blobs `names` for good, by the vault's setting as
+/// `config.toml` says now ([`super::release::delete_held`]), as the job
+/// `job_id` when the file manager names one ([`as_file_delete`]).
+pub fn fs_held_delete(
+    root: &VaultRoot,
+    vault_id: &str,
+    names: &[String],
+    job_id: Option<&str>,
+) -> Result<FsDeleted> {
     let dir = require_open(root, vault_id)?;
-    with_open_session(&dir, |session| {
-        let held = session.index.held.len();
-        let deleted = delete_held(&store_dir(session), &mut session.index, names);
-        if session.index.held.len() != held {
-            session.dirty = true;
-            session.tree_revision = session.tree_revision.saturating_add(1);
-        }
-        deleted.map(|()| session.tree_revision)
+    as_file_delete(job_id, vault_id, |job| {
+        with_open_session(&dir, |session| {
+            let held = session.index.held.len();
+            let setting = release_setting(&session.vault_dir);
+            let deleted = super::release::delete_held(
+                &store_dir(session),
+                &mut session.index,
+                &session.keys,
+                names,
+                setting,
+                job,
+            );
+            if session.index.held.len() != held {
+                session.dirty = true;
+                session.tree_revision = session.tree_revision.saturating_add(1);
+            }
+            deleted.map(|()| session.tree_revision)
+        })
     })
 }
 
@@ -2241,7 +2511,7 @@ mode = "encrypted_dir"
             );
         }
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let tree = fs_list_tree(&root, "notes").unwrap();
+        let tree = fs_full_tree(&root, "notes").unwrap();
         assert_eq!(root_file_names(&tree), vec!["README.md".to_string()]);
         assert_eq!(
             fs_read_file(&root, "notes", "/README.md").unwrap(),
@@ -2265,8 +2535,51 @@ mode = "encrypted_dir"
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let tree = fs_list_tree(&root, "notes").unwrap();
+        let tree = fs_full_tree(&root, "notes").unwrap();
         assert!(root_file_names(&tree).is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_listing_holds_one_snapshot_with_the_session_revision() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        fs_mkdir(&root, "notes", "/docs").unwrap();
+        fs_write_file(&root, "notes", "/docs/a.md", b"hi").unwrap();
+        let listed = fs_list(
+            &root,
+            "notes",
+            &["/".into(), "/docs".into(), "/gone".into()],
+        )
+        .unwrap();
+        assert_eq!(listed.revision, fs_tree_revision(&root, "notes").unwrap());
+        assert_eq!(listed.problems, 0);
+        let names = |at: usize| -> Vec<String> {
+            listed.folders[at]
+                .children
+                .iter()
+                .flatten()
+                .map(|entry| entry.name.clone())
+                .collect()
+        };
+        assert_eq!(listed.folders[0].name, "Notes");
+        assert_eq!(names(0), ["docs"]);
+        assert_eq!(names(1), ["a.md"]);
+        assert!(listed.folders[2].children.is_none());
+        let stat = fs_stat(&root, "notes", &["/docs/a.md".into(), "/gone".into()]).unwrap();
+        assert_eq!(stat.entries[0].node_type, Some("file"));
+        assert_eq!(stat.entries[1].node_type, None);
+        let found = fs_search(&root, "notes", "A.M").unwrap();
+        assert!(!found.truncated);
+        assert_eq!(found.tree.children.as_ref().unwrap()[0].name, "docs");
+        assert!(fs_problems(&root, "notes").unwrap().files.is_empty());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -2361,11 +2674,23 @@ mode = "encrypted_dir"
         let err = fs_create_named_file(&root, "notes", "/", "exact.txt").unwrap_err();
         assert!(matches!(err, UprivError::VaultPathExists(_)));
         let unique = fs_create_file(&root, "notes", "/", "exact.txt").unwrap();
-        assert_eq!(unique.0, "/exact-2.txt");
+        assert_eq!(unique.0, "/exact_2.txt");
         fs_mkdir(&root, "notes", "/inbox").unwrap();
         let moved =
             fs_relocate(&root, "notes", "/exact.txt", "/inbox", "renamed.txt", false).unwrap();
         assert_eq!(moved.0, "/inbox/renamed.txt");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_folder_created_beside_a_taken_name_takes_the_next_number_after_an_underscore() {
+        let (_tmp, root) = open_notes();
+        let create = |name: &str| fs_create_folder(&root, "notes", "/", name).unwrap().0;
+        assert_eq!(create("inbox"), "/inbox");
+        assert_eq!(create("inbox"), "/inbox_2");
+        assert_eq!(create("inbox"), "/inbox_3");
+        assert_eq!(create("v1.0"), "/v1.0");
+        assert_eq!(create("v1.0"), "/v1.0_2");
         close_vault(&root, "notes").unwrap();
     }
 
@@ -2657,7 +2982,16 @@ mode = "encrypted_dir"
         // One file the file manager takes from the system.
         let source = tmp.path().join("from-the-system.txt");
         crate::host_fs::write(&source, b"picked in the file manager").unwrap();
-        fs_import_from_os_path(&root, "notes", "/", "picked.txt", &source, &test_job_id()).unwrap();
+        fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "picked.txt",
+            &source,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         fs_flush(&root, "notes").unwrap();
         close_vault(&root, "notes").unwrap();
         assert!(every_file_ends_with_its_record(&root) >= 4);
@@ -2883,12 +3217,15 @@ mode = "encrypted_dir"
     }
 
     /// Import timings on this machine: small files with paced seals, then
-    /// with a seal every wave. Set `UPRIV_IMPORT_REPORT_FILES` for another
-    /// count than 10 000:
+    /// with a seal every wave; then a folder import of small files and one of
+    /// 1 MiB files, one file at a time and with `import_slots()` workers, each
+    /// run twice. Set `UPRIV_IMPORT_REPORT_FILES` for another count than
+    /// 10 000 in the first part. Needs about 400 MiB free in the temp dir:
     /// `cargo test --release -p upriv-core --lib import_cost_report -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn import_cost_report() {
+        use crate::vault::os_import::{ingest_planned, plan_os_path, ChosenName};
         let files = std::env::var("UPRIV_IMPORT_REPORT_FILES")
             .ok()
             .and_then(|count| count.parse().ok())
@@ -2926,6 +3263,30 @@ mode = "encrypted_dir"
             let how = if paced { "paced" } else { "a seal every wave" };
             eprintln!("{files} files, {how}: {elapsed:.1?}, {seals} seals, index {index_kib} KiB");
             close_vault(&root, "notes").unwrap();
+        }
+
+        let slots = crate::vault::import_slots();
+        for (count, size) in [(3_000u64, 16usize), (200, 1024 * 1024)] {
+            let source = tempfile::TempDir::new().unwrap();
+            let body: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            for name in names("f", count) {
+                crate::host_fs::write(source.path().join(name), &body).unwrap();
+            }
+            let planned = plan_os_path(source.path(), ChosenName::Dropped).unwrap();
+            for workers in [1, slots] {
+                for _ in 0..2 {
+                    // Its close writes no backup, which the report would not time.
+                    let (_tmp, root) = vault_root_with(&[]);
+                    let config = crate::test_support::quiet_config("notes", "Notes");
+                    create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+                    open_vault(&root, "notes", b"pass-word-ok").unwrap();
+                    let started = Instant::now();
+                    ingest_planned(&root, "notes", &planned, workers, &Job::untracked()).unwrap();
+                    let elapsed = started.elapsed();
+                    eprintln!("{count} files of {size} bytes, {workers} at once: {elapsed:.1?}");
+                    close_vault(&root, "notes").unwrap();
+                }
+            }
         }
     }
 
@@ -2977,9 +3338,18 @@ mode = "encrypted_dir"
         let data = vec![0xA5u8; size];
         let src = tmp.path().join("payload.bin");
         crate::host_fs::write(&src, &data).unwrap();
-        let (path, _) =
-            fs_import_from_os_path(&root, "notes", "/", "payload.bin", &src, &test_job_id())
-                .unwrap();
+        let import = |name: &str, source: &std::path::Path| {
+            fs_import_from_os_path(
+                &root,
+                "notes",
+                "/",
+                name,
+                source,
+                tmp.path(),
+                &test_job_id(),
+            )
+        };
+        let (path, _) = import("payload.bin", &src).unwrap();
         assert_eq!(path, "/payload.bin");
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
@@ -2994,15 +3364,7 @@ mode = "encrypted_dir"
             Ok(())
         })
         .unwrap();
-        let relative = fs_import_from_os_path(
-            &root,
-            "notes",
-            "/",
-            "nope.bin",
-            std::path::Path::new("payload.bin"),
-            &test_job_id(),
-        )
-        .unwrap_err();
+        let relative = import("nope.bin", std::path::Path::new("payload.bin")).unwrap_err();
         assert!(matches!(
             relative,
             UprivError::ImportSourceUnreadable { .. }
@@ -3010,9 +3372,7 @@ mode = "encrypted_dir"
 
         let bait = store.join("bait.bin");
         crate::host_fs::write(&bait, b"x").unwrap();
-        let from_store =
-            fs_import_from_os_path(&root, "notes", "/", "bait.bin", &bait, &test_job_id())
-                .unwrap_err();
+        let from_store = import("bait.bin", &bait).unwrap_err();
         assert!(matches!(
             from_store,
             UprivError::ImportSourceUnreadable { .. }
@@ -3022,9 +3382,7 @@ mode = "encrypted_dir"
         {
             let link = tmp.path().join("link.bin");
             std::os::unix::fs::symlink(&src, &link).unwrap();
-            let linked =
-                fs_import_from_os_path(&root, "notes", "/", "link.bin", &link, &test_job_id())
-                    .unwrap_err();
+            let linked = import("link.bin", &link).unwrap_err();
             assert!(matches!(
                 linked,
                 UprivError::ImportSourceUnreadable {
@@ -3038,9 +3396,7 @@ mode = "encrypted_dir"
             let store_link = alias.join("into-store");
             std::os::unix::fs::symlink(&store, &store_link).unwrap();
             let via = store_link.join("bait.bin");
-            let via_store =
-                fs_import_from_os_path(&root, "notes", "/", "via.bin", &via, &test_job_id())
-                    .unwrap_err();
+            let via_store = import("via.bin", &via).unwrap_err();
             assert!(matches!(
                 via_store,
                 UprivError::ImportSourceUnreadable { .. }
@@ -3106,19 +3462,35 @@ mode = "encrypted_dir"
         crate::host_fs::write(&right_src, b"beta-file!!").unwrap();
         let (left, right) = std::thread::scope(|scope| {
             let left = scope.spawn(|| {
-                fs_import_from_os_path(&root, "notes", "/", "same.txt", &left_src, &test_job_id())
+                fs_import_from_os_path(
+                    &root,
+                    "notes",
+                    "/",
+                    "same.txt",
+                    &left_src,
+                    tmp.path(),
+                    &test_job_id(),
+                )
             });
             let right = scope.spawn(|| {
-                fs_import_from_os_path(&root, "notes", "/", "same.txt", &right_src, &test_job_id())
+                fs_import_from_os_path(
+                    &root,
+                    "notes",
+                    "/",
+                    "same.txt",
+                    &right_src,
+                    tmp.path(),
+                    &test_job_id(),
+                )
             });
             (left.join().unwrap(), right.join().unwrap())
         });
         let mut paths = [left.unwrap().0, right.unwrap().0];
         paths.sort();
-        assert_eq!(paths, ["/same-2.txt".to_string(), "/same.txt".to_string()]);
+        assert_eq!(paths, ["/same.txt".to_string(), "/same_2.txt".to_string()]);
         let mut bodies = [
             fs_read_file(&root, "notes", "/same.txt").unwrap(),
-            fs_read_file(&root, "notes", "/same-2.txt").unwrap(),
+            fs_read_file(&root, "notes", "/same_2.txt").unwrap(),
         ];
         bodies.sort();
         assert_eq!(bodies, [b"alpha-file".to_vec(), b"beta-file!!".to_vec()]);
@@ -3232,9 +3604,16 @@ mode = "encrypted_dir"
             let src = tmp.path().join(&name);
             let body = format!("body-{index}");
             crate::host_fs::write(&src, &body).unwrap();
-            let (path, _) =
-                fs_import_from_os_path(&root, "notes", "/photos", &name, &src, &test_job_id())
-                    .unwrap();
+            let (path, _) = fs_import_from_os_path(
+                &root,
+                "notes",
+                "/photos",
+                &name,
+                &src,
+                tmp.path(),
+                &test_job_id(),
+            )
+            .unwrap();
             assert_eq!(path, format!("/photos/{name}"));
             let live = fs_read_file(&root, "notes", &path).unwrap();
             assert_eq!(live, body.as_bytes());
@@ -3267,8 +3646,16 @@ mode = "encrypted_dir"
         let (tmp, root) = open_notes();
         let before = fs_tree_revision(&root, "notes").unwrap();
         let src = os_source(tmp.path(), "one.txt", b"one");
-        let (path, revision) =
-            fs_import_from_os_path(&root, "notes", "/", "one.txt", &src, &test_job_id()).unwrap();
+        let (path, revision) = fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "one.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         assert!(revision > before, "the explorer sees the new file");
         assert_eq!(fs_read_file(&root, "notes", &path).unwrap(), b"one");
         // What a crash would keep: the sealed index does not name it yet.
@@ -3293,6 +3680,7 @@ mode = "encrypted_dir"
                 "/",
                 &format!("w{index}.txt"),
                 &src,
+                tmp.path(),
                 &test_job_id(),
             )
             .unwrap();
@@ -3305,6 +3693,7 @@ mode = "encrypted_dir"
             "/",
             &format!("w{last}.txt"),
             &src,
+            tmp.path(),
             &test_job_id(),
         )
         .unwrap();
@@ -3469,7 +3858,7 @@ mode = "encrypted_dir"
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(fs_read_file(&root, "notes", "/c1.txt").is_err());
-        let top = fs_list_tree(&root, "notes")
+        let top = fs_full_tree(&root, "notes")
             .unwrap()
             .children
             .unwrap_or_default();
@@ -3507,9 +3896,16 @@ mode = "encrypted_dir"
         let blobs = blob_count(&root);
         fs_write_staged(&root, "notes", "/empty.txt", &mut &b""[..]).unwrap();
         let src = os_source(tmp.path(), "e.txt", b"");
-        let (picked, _) =
-            fs_import_from_os_path(&root, "notes", "/", "picked.txt", &src, &test_job_id())
-                .unwrap();
+        let (picked, _) = fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "picked.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         assert_eq!(blob_count(&root), blobs, "an empty file has no blob");
         assert_eq!(fs_read_file(&root, "notes", "/empty.txt").unwrap(), b"");
         assert_eq!(fs_read_file(&root, "notes", &picked).unwrap(), b"");
@@ -3533,11 +3929,19 @@ mode = "encrypted_dir"
         let full = os_source(tmp.path(), "a.txt", b"orphan?");
         let empty = os_source(tmp.path(), "e.txt", b"");
         let (docs, _) = fs_ensure_folder(&root, "notes", "/", "docs").unwrap();
-        fs_delete(&root, "notes", &docs).unwrap();
+        fs_delete(&root, "notes", &docs, None).unwrap();
         let blobs = blob_count(&root);
         for src in [&full, &empty] {
-            let err = fs_import_from_os_path(&root, "notes", &docs, "a.txt", src, &test_job_id())
-                .unwrap_err();
+            let err = fs_import_from_os_path(
+                &root,
+                "notes",
+                &docs,
+                "a.txt",
+                src,
+                tmp.path(),
+                &test_job_id(),
+            )
+            .unwrap_err();
             assert!(matches!(err, UprivError::VaultPathNotFound(_)), "{err:?}");
         }
         // The phone streams each document by its path.
@@ -3576,6 +3980,41 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn a_file_gone_with_the_folder_it_came_from_is_the_batch_s_source_gone() {
+        let (tmp, root) = open_notes();
+        let folder = tmp.path().join("Drop");
+        crate::host_fs::create_dir_all(&folder).unwrap();
+        let import = || {
+            fs_import_from_os_path(
+                &root,
+                "notes",
+                "/",
+                "a.txt",
+                &folder.join("a.txt"),
+                &folder,
+                &test_job_id(),
+            )
+        };
+        // A file gone from a folder that still answers is that file's alone.
+        let missing = import().unwrap_err();
+        assert!(
+            matches!(
+                missing,
+                UprivError::ImportSourceUnreadable {
+                    reason: ImportBlockReason::Missing,
+                    ..
+                }
+            ),
+            "{missing:?}"
+        );
+        // With the folder gone too, the batch's source is gone.
+        crate::host_fs::remove_dir_all(&folder).unwrap();
+        let gone = import().unwrap_err();
+        assert!(matches!(gone, UprivError::ImportSourceGone), "{gone:?}");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
     fn a_new_import_folder_is_staged_with_its_files() {
         let (tmp, root) = open_notes();
         let src = os_source(tmp.path(), "a.txt", b"inside");
@@ -3587,7 +4026,16 @@ mode = "encrypted_dir"
             fs_ensure_folder(&root, "notes", "/", "docs").unwrap().0,
             docs
         );
-        fs_import_from_os_path(&root, "notes", &docs, "a.txt", &src, &test_job_id()).unwrap();
+        fs_import_from_os_path(
+            &root,
+            "notes",
+            &docs,
+            "a.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         fs_flush(&root, "notes").unwrap();
         assert!(sealed_index_names(&root, "docs"));
         assert!(sealed_index_names(&root, "docs/a.txt"));
@@ -3598,7 +4046,16 @@ mode = "encrypted_dir"
     fn another_change_or_close_seals_staged_imports() {
         let (tmp, root) = open_notes();
         let src = os_source(tmp.path(), "a.txt", b"staged");
-        fs_import_from_os_path(&root, "notes", "/", "a.txt", &src, &test_job_id()).unwrap();
+        fs_import_from_os_path(
+            &root,
+            "notes",
+            "/",
+            "a.txt",
+            &src,
+            tmp.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         fs_create_folder(&root, "notes", "/", "docs").unwrap();
         assert!(sealed_index_names(&root, "a.txt"));
 
@@ -3771,8 +4228,8 @@ mode = "encrypted_dir"
     }
 
     /// A seal whose index folder does not flush keeps the blob it let go, and
-    /// the index on disk lists it, so a session that ends now hands it on. The
-    /// first seal that flushes deletes it.
+    /// the index on disk lists it, with where its pieces were, so a session
+    /// that ends now hands it on. The first seal that flushes takes it out.
     #[cfg(unix)]
     #[test]
     fn a_blob_an_unflushed_seal_lets_go_is_listed_on_disk_until_a_seal_flushes() {
@@ -3794,7 +4251,13 @@ mode = "encrypted_dir"
             crate::store::open_index_under(&store_dir(session), &session.keys)
         })
         .unwrap();
-        assert_eq!(on_disk.released, [old_id]);
+        let names: Vec<&str> = on_disk
+            .released
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        assert_eq!(names, [old_id.as_str()]);
+        assert!(on_disk.released[0].layout.is_some());
 
         fs_write_file(&root, "notes", "/b.txt", b"flushed").unwrap();
         assert!(!old.host_exists());
@@ -3945,7 +4408,7 @@ mode = "encrypted_dir"
 
     /// The mark the explorer shows on `name` at the root of `notes`.
     fn tree_mark(root: &VaultRoot, name: &str) -> Option<FileProblem> {
-        fs_list_tree(root, "notes")
+        fs_full_tree(root, "notes")
             .unwrap()
             .children
             .unwrap_or_default()
@@ -4033,7 +4496,12 @@ mode = "encrypted_dir"
         let old_id = old_blob.file_stem().unwrap().to_str().unwrap().to_string();
         let released = |root: &VaultRoot| {
             with_open_session(&root.vault_dir("notes").unwrap(), |session| {
-                Ok(session.index.released.clone())
+                Ok(session
+                    .index
+                    .released
+                    .iter()
+                    .map(|entry| entry.name.clone())
+                    .collect::<Vec<String>>())
             })
             .unwrap()
         };
@@ -4058,8 +4526,8 @@ mode = "encrypted_dir"
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
         damage(&blob_of(&root, "b.txt"));
         fs_read_file(&root, "notes", "/b.txt").unwrap_err();
-        fs_delete(&root, "notes", "/b.txt").unwrap();
-        assert!(fs_list_tree(&root, "notes")
+        fs_delete(&root, "notes", "/b.txt", None).unwrap();
+        assert!(fs_full_tree(&root, "notes")
             .unwrap()
             .children
             .unwrap_or_default()
@@ -4215,7 +4683,9 @@ mode = "encrypted_dir"
         assert!(held.host_exists());
 
         let revision = fs_tree_revision(&root, "notes").unwrap();
-        assert!(fs_held_delete(&root, "notes", std::slice::from_ref(&name)).unwrap() > revision);
+        let deleted = fs_held_delete(&root, "notes", std::slice::from_ref(&name), None).unwrap();
+        assert!(deleted.revision > revision);
+        assert!(!deleted.stopped);
         assert!(!held.host_exists());
         assert!(
             !held.parent().unwrap().host_exists(),

@@ -1,5 +1,21 @@
 import type { VaultListItem } from "./types";
 
+/**
+ * `rows` with the row of `vaultId` saying whether zips of it are recorded
+ * outside the data folder, as a close or Back up now answered, so the Delete
+ * vault window's switch follows with no reload of the list. The same array
+ * when the row already says so.
+ */
+export function withOutsideBackups(
+  rows: VaultListItem[],
+  vaultId: string,
+  outsideBackups: boolean,
+): VaultListItem[] {
+  const at = rows.findIndex((row) => row.id === vaultId);
+  if (at < 0 || rows[at]!.outsideBackups === outsideBackups) return rows;
+  return rows.map((row, index) => (index === at ? { ...row, outsideBackups } : row));
+}
+
 /** An idle lock stays visible across a list refresh until the vault is open again. */
 function carryAutoClosed(row: VaultListItem, previous: VaultListItem | undefined): VaultListItem {
   if (!previous?.autoClosed || row.session != null) return row;

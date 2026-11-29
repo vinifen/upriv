@@ -69,7 +69,7 @@ export const nativeCreateVaultService: CreateVaultService = {
     const path = fsPathFromPickerUri(asset.uri).trim();
     let tree;
     try {
-      tree = contentTreeFromPickedFile({ path, uri: asset.uri, fileName });
+      tree = contentTreeFromPickedFile({ path, uri: asset.uri, fileName, size: asset.size ?? 0 });
     } catch (error) {
       void releaseImportCache(path).catch(() => undefined);
       throw error;

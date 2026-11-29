@@ -29,6 +29,7 @@ interface VaultLockButtonProps {
   resumeUnlock?: boolean;
   onLock?: () => void;
   onUnlock?: () => void;
+  /** Stop the row's work, or cancel its waiting delete. */
   onStop?: () => void;
   /** Go on with a delete that did not finish. */
   onContinueDelete?: () => void;
@@ -44,6 +45,10 @@ function roleCopy(
       return armed
         ? { icon: "close", label: "action.confirm_stop", hint: "action.press_again_to_stop" }
         : { icon: "close", label: "action.stop", hint: null };
+    case "cancel":
+      return armed
+        ? { icon: "close", label: "action.confirm_cancel", hint: "action.press_again_to_cancel" }
+        : { icon: "close", label: "action.cancel", hint: null };
     case "stop_final":
       return { icon: "close", label: "action.stop", hint: "action.stop_final" };
     case "stopping":
@@ -63,9 +68,10 @@ function roleCopy(
 
 /**
  * The row's open/close button. While the row's work can stop it is Stop, in
- * the same place, and Continue on a delete that did not finish. A tap goes
- * through the row's arming, so it may wait for a second tap (System
- * settings); armed, it turns red and pulses.
+ * the same place, Cancel while a delete of the vault or of its backups waits,
+ * and Continue on a delete that did not finish. A tap goes through the row's
+ * arming, so it may wait for a second tap (System settings); armed, it turns
+ * red and pulses.
  */
 export function VaultLockButton({
   status,
@@ -99,7 +105,7 @@ export function VaultLockButton({
   const label = t(copy.label);
 
   const run = () => {
-    if (role === "stop") press(() => onStop?.());
+    if (role === "stop" || role === "cancel") press(() => onStop?.());
     else if (role === "lock") press(() => onLock?.());
     else if (role === "unlock") press(() => onUnlock?.());
     else if (role === "continue_delete") press(() => onContinueDelete?.());

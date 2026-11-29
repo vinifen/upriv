@@ -10,6 +10,7 @@ export const vaultStatusColorVar = {
   closing: "--vault-status-closed",
   opening: "--vault-status-closed",
   creating: "--vault-status-closed",
+  importing: "--vault-status-closed",
   queued: "--vault-status-closed",
   exporting: "--vault-status-closed",
   backing_up: "--vault-status-closed",
@@ -17,6 +18,7 @@ export const vaultStatusColorVar = {
   changing_kdf: "--vault-status-closed",
   changing_storage: "--vault-status-closed",
   deleting: "--vault-status-closed",
+  deleting_backups: "--vault-status-closed",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
 /** i18n keys for status labels — maps display status → catalog key. */
@@ -28,6 +30,7 @@ export const vaultStatusI18nKey = {
   closing: "vault.status.closing",
   opening: "vault.status.opening",
   creating: "vault.status.creating",
+  importing: "vault.status.importing",
   queued: "vault.status.queued",
   exporting: "vault.status.exporting",
   backing_up: "vault.status.backing_up",
@@ -35,6 +38,7 @@ export const vaultStatusI18nKey = {
   changing_kdf: "vault.status.changing_kdf",
   changing_storage: "vault.status.changing_storage",
   deleting: "vault.status.deleting",
+  deleting_backups: "vault.status.deleting_backups",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
 /** Why Delete waits (`vaultDeleteHold`): the Delete vault window's line and its toast. */
@@ -51,8 +55,8 @@ export interface VaultStatusRowFlags {
 }
 
 /**
- * Row / badge / Info label. A closing vault in its backup phase says so, a
- * delete that is not running says it did not finish, and a vault in
+ * Row / badge / Info label. A closing vault in its erase or backup phase says
+ * so, a delete that is not running says it did not finish, and a vault in
  * recovery because its import was cut off says that.
  */
 export function vaultStatusLabelKey(
@@ -65,6 +69,9 @@ export function vaultStatusLabelKey(
   if (work?.stop === "stopping") return "vault.status.stopping";
   // A job waiting for its lane has not started: it says so, and counts nothing.
   if (work && work.startedAt === null) return "vault.status.queued";
+  if (status === "closing" && pipeline.erasingVaultIds?.includes(vaultId)) {
+    return "vault.status.erasing";
+  }
   if (status === "closing" && pipeline.backingUpVaultIds?.includes(vaultId)) {
     return "vault.status.backing_up";
   }

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useReducer } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createDefaultWorkspaceState,
   serializeWorkspaceSnapshot,
@@ -10,7 +10,13 @@ import {
   type FileTreeNode,
   type VaultWorkspaceState,
 } from "@upriv/shared";
-import { useExplorerProblems, useExplorerSearch, type VaultHeld } from "@upriv/shared/react";
+import {
+  useExplorerProblems,
+  useExplorerSearch,
+  useExplorerSearchResults,
+  type VaultHeld,
+} from "@upriv/shared/react";
+import { createAsyncVaultFileSystemService, seedVaultFileTree } from "@upriv/shared/testing";
 import { I18nProvider } from "@/i18n";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { FileTreePanel } from "../FileTreePanel";
@@ -25,6 +31,7 @@ const TREE: FileTreeNode = {
   ],
 };
 const NOTHING: ReadonlySet<string> = new Set();
+const FS = createAsyncVaultFileSystemService();
 const NO_HELD: VaultHeld = {
   summary: null,
   open: false,
@@ -42,7 +49,20 @@ function Panel({ workspace: initial }: { workspace: VaultWorkspaceState }) {
   const [workspace, dispatch] = useReducer(vaultWorkspaceReducer, initial);
   latest = workspace;
   const explorerSearch = useExplorerSearch(workspace, dispatch);
-  const explorerProblems = useExplorerProblems(TREE, workspace, dispatch, explorerSearch.show);
+  const explorerProblems = useExplorerProblems(
+    FS,
+    "notes",
+    0,
+    workspace,
+    dispatch,
+    explorerSearch.show,
+  );
+  const searchResults = useExplorerSearchResults(
+    FS,
+    "notes",
+    workspace.explorerSearchQuery,
+    workspace.treeRevision,
+  );
   const fm = {
     vaultId: "notes",
     tree: TREE,
@@ -52,6 +72,9 @@ function Panel({ workspace: initial }: { workspace: VaultWorkspaceState }) {
     dispatch,
     explorerSearch,
     explorerProblems,
+    searchResults,
+    failedFolders: NOTHING,
+    retryFolder: () => undefined,
     held: NO_HELD,
     folderPresence: null,
     pendingImportPaths: NOTHING,
@@ -82,6 +105,7 @@ const field = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Fin
 const row = (name: string) => screen.queryByRole("button", { name });
 
 describe("FileTreePanel search", () => {
+  beforeEach(() => seedVaultFileTree("notes", TREE));
   afterEach(cleanup);
 
   it("starts closed, with the button after the label and apart from the other four", async () => {
@@ -98,7 +122,14 @@ describe("FileTreePanel search", () => {
     function Opener({ workspace: initial }: { workspace: VaultWorkspaceState }) {
       const [workspace, dispatch] = useReducer(vaultWorkspaceReducer, initial);
       const explorerSearch = useExplorerSearch(workspace, dispatch);
-      const explorerProblems = useExplorerProblems(TREE, workspace, dispatch, explorerSearch.show);
+      const explorerProblems = useExplorerProblems(
+        FS,
+        "notes",
+        0,
+        workspace,
+        dispatch,
+        explorerSearch.show,
+      );
       open = explorerSearch.show;
       if (workspace.explorerCollapsed) return null;
       const fm = {
@@ -110,6 +141,15 @@ describe("FileTreePanel search", () => {
         dispatch,
         explorerSearch,
         explorerProblems,
+        searchResults: {
+          tree: null,
+          truncated: false,
+          pending: false,
+          failed: false,
+          retry: () => {},
+        },
+        failedFolders: NOTHING,
+        retryFolder: () => undefined,
         held: NO_HELD,
         folderPresence: null,
         pendingImportPaths: NOTHING,
@@ -147,8 +187,8 @@ describe("FileTreePanel search", () => {
   it("keeps filtering with the bar closed, and the button says so", async () => {
     await renderPanel({ explorerSearchOpen: true });
     fireEvent.change(field()!, { target: { value: "plan" } });
-    await waitFor(() => expect(row("report.md")).toBeNull());
-    expect(row("plan.md")).not.toBeNull();
+    await waitFor(() => expect(row("plan.md")).not.toBeNull());
+    expect(row("report.md")).toBeNull();
 
     fireEvent.click(toggle());
     expect(field()).toBeNull();
@@ -169,8 +209,8 @@ describe("FileTreePanel search", () => {
       }),
     );
     await screen.findByRole("button", TOGGLE_AT_WORK);
+    await waitFor(() => expect(row("plan.md")).not.toBeNull());
     expect(row("report.md")).toBeNull();
-    expect(row("plan.md")).not.toBeNull();
   });
 
   it("shows every row again once the text is cleared", async () => {
@@ -245,7 +285,7 @@ describe("FileTreePanel search", () => {
       explorerSearchQuery: "plan",
       renamingPath: "/report.md",
     });
-    expect(screen.getByDisplayValue("report.md")).not.toBeNull();
+    expect(await screen.findByDisplayValue("report.md")).not.toBeNull();
   });
 
   it("clears on the first Escape and closes on the next", async () => {

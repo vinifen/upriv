@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createExportFolderHold } from "../exportFolderHold";
+import { createPickedFolderHold } from "../pickedFolderHold";
 
 const USB = "content://com.android.externalstorage.documents/tree/USB%3ABackups";
 const SD = "content://com.android.externalstorage.documents/tree/SD%3ACopies";
@@ -8,56 +8,56 @@ function grants() {
   return { hold: vi.fn(), release: vi.fn() };
 }
 
-describe("createExportFolderHold", () => {
+describe("createPickedFolderHold", () => {
   it("holds a picked folder, and keeps a repeat pick without a second hold", () => {
     const access = grants();
-    const field = createExportFolderHold(access);
+    const owner = createPickedFolderHold(access);
 
-    field.pick(USB);
-    field.pick(USB);
+    owner.pick(USB);
+    owner.pick(USB);
     expect(access.hold).toHaveBeenCalledExactlyOnceWith(USB);
     expect(access.release).not.toHaveBeenCalled();
-    expect(field.held()).toBe(USB);
+    expect(owner.held()).toBe(USB);
   });
 
   it("lets the old folder go once another is held", () => {
     const access = grants();
-    const field = createExportFolderHold(access);
+    const owner = createPickedFolderHold(access);
 
-    field.pick(USB);
-    field.pick(SD);
+    owner.pick(USB);
+    owner.pick(SD);
     expect(access.hold).toHaveBeenLastCalledWith(SD);
     expect(access.release).toHaveBeenCalledExactlyOnceWith(USB);
-    expect(field.held()).toBe(SD);
+    expect(owner.held()).toBe(SD);
   });
 
   it("lets a late pick go without touching the held folder", () => {
     const access = grants();
-    const field = createExportFolderHold(access);
+    const owner = createPickedFolderHold(access);
 
-    field.pick(USB);
-    field.drop(SD);
-    field.drop(USB);
+    owner.pick(USB);
+    owner.drop(SD);
+    owner.drop(USB);
     expect(access.release).toHaveBeenCalledExactlyOnceWith(SD);
-    expect(field.held()).toBe(USB);
+    expect(owner.held()).toBe(USB);
   });
 
-  it("lets its folder go once when the field goes away", () => {
+  it("lets its folder go once when the owner is done with it", () => {
     const access = grants();
-    const field = createExportFolderHold(access);
+    const owner = createPickedFolderHold(access);
 
-    field.pick(USB);
-    field.clear();
-    field.clear();
+    owner.pick(USB);
+    owner.clear();
+    owner.clear();
     expect(access.release).toHaveBeenCalledExactlyOnceWith(USB);
-    expect(field.held()).toBeNull();
+    expect(owner.held()).toBeNull();
   });
 
   it("only remembers the folder without storage access", () => {
-    const field = createExportFolderHold(undefined);
-    field.pick(USB);
-    expect(field.held()).toBe(USB);
-    field.clear();
-    expect(field.held()).toBeNull();
+    const owner = createPickedFolderHold(undefined);
+    owner.pick(USB);
+    expect(owner.held()).toBe(USB);
+    owner.clear();
+    expect(owner.held()).toBeNull();
   });
 });

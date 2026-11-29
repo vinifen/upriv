@@ -47,9 +47,7 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
-use crate::store::{
-    from_ui_path, is_reserved_logical, parent_logical, FileTreeNode, VaultPlainFiles,
-};
+use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
 use crate::vault::wipe::WipeOptions;
 
 pub(crate) use dest::plain_destination;
@@ -525,27 +523,10 @@ fn space_needed(total: u64) -> u64 {
     total.saturating_add((total / 50).max(SPACE_MARGIN_MIN))
 }
 
-/// Mark what the folder holds, for the file manager. A whole-vault folder
-/// holds everything, so its tree carries no marks.
-pub(crate) fn mark_tree(plain: &PlainSession, tree: &mut FileTreeNode) {
-    fn mark(plain: &PlainSession, parent: &str, node: &mut FileTreeNode) {
-        let path = if parent.is_empty() {
-            node.name.clone()
-        } else {
-            format!("{parent}/{}", node.name)
-        };
-        node.in_folder = Some(plain.synced.contains_key(&path));
-        for child in node.children.iter_mut().flatten() {
-            mark(plain, &path, child);
-        }
-    }
-    if plain.whole {
-        return;
-    }
-    tree.in_folder = Some(true);
-    for child in tree.children.iter_mut().flatten() {
-        mark(plain, "", child);
-    }
+/// Whether a store path is in the folder now, for a vault of chosen files;
+/// `None` for a whole vault, whose explorer carries no marks.
+pub(crate) fn folder_marks(plain: &PlainSession) -> Option<impl Fn(&str) -> bool + '_> {
+    (!plain.whole).then_some(move |path: &str| plain.synced.contains_key(path))
 }
 
 fn picked(picks: &[String], path: &str) -> bool {

@@ -48,7 +48,9 @@ pub use slug_alloc::display_name_to_vault_id;
 
 pub(crate) use resolve::resolve_user_data_app_home;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::error::{Result, UprivError};
 
@@ -106,6 +108,16 @@ pub const STORE_DIR_NAME: &str = "store";
 /// Backups and store zips leave it out.
 pub const HELD_DIR_NAME: &str = "held";
 
+/// The waiting folder, beside `store/`: `vaults/<id>/erasing/`, blobs the
+/// vault let go of that wait to be overwritten in full. Backups and store
+/// zips leave it out.
+pub const ERASING_DIR_NAME: &str = "erasing";
+
+/// The positions list, in `store/`: where the pieces of each blob of the
+/// tree its last close sealed sit, readable with no password
+/// (`vault::positions`). Backups and store zips carry it.
+pub const POSITIONS_FILE_NAME: &str = "positions.json";
+
 /// Atomically write `bytes` to `path` (temp + `sync_all` + rename + parent fsync).
 /// The destination is never truncated in place, on a storage-access folder
 /// too: a drive pulled mid-write keeps the previous bytes.
@@ -126,7 +138,7 @@ pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 pub(crate) fn sync_file_durable(path: &Path) -> Result<()> {
     let file = open_nofollow(path, NofollowMode::ReadWrite)?;
     #[cfg(test)]
-    if take_one(&FAILED_FILE_FLUSHES) {
+    if take_failed_file_flush() {
         return Err(std::io::Error::other("test: file flush failed").into());
     }
     sync_handle(&file)
@@ -301,6 +313,175 @@ pub(crate) fn write_bytes_atomic_reporting(
     write_bytes_atomic_staged(path, bytes, true)
 }
 
+/// The file a write put new bytes in place of, kept so that what it held does
+/// not stay readable in free space ([`write_bytes_atomic_keeping`]).
+pub(crate) enum Replaced {
+    /// A handle on its bytes, opened before the rename: Unix.
+    Handle(crate::host_fs::File),
+    /// The file itself under another name beside the new one
+    /// (`<name>.old.<pid>.<nonce>`): Windows and storage-access folders.
+    Aside(PathBuf),
+}
+
+/// What an aside file's name adds to the name of the file it replaced.
+pub(crate) const ASIDE_MARK: &str = ".old.";
+
+/// [`write_bytes_atomic_reporting`] that keeps the file the write replaces
+/// ([`Replaced`]) for the caller to erase, with every aside file a crash left
+/// beside `path`.
+///
+/// On Unix the replaced file is opened before the rename, and its handle
+/// comes back only once the folder flush shows the new name on the disk:
+/// before that, a power cut could bring the old name back over bytes already
+/// erased. A folder that does not flush drops the handle, and the error says
+/// so. On Windows and in a storage-access folder no handle is kept across
+/// the rename: the replaced file is renamed aside first, the new one goes
+/// in, and the aside file comes back. An error before the new file is in
+/// renames it back. Neither has a folder flush.
+pub(crate) fn write_bytes_atomic_keeping(
+    path: &Path,
+    bytes: &[u8],
+) -> std::result::Result<Vec<Replaced>, AtomicWriteError> {
+    if !writes_aside(path) {
+        let previous = open_nofollow(path, NofollowMode::ReadWrite).ok();
+        write_bytes_atomic_staged(path, bytes, true)?;
+        return Ok(previous.map(Replaced::Handle).into_iter().collect());
+    }
+    let mut replaced: Vec<Replaced> = asides_left(path).into_iter().map(Replaced::Aside).collect();
+    let aside = aside_path(path);
+    let mut moved = false;
+    write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
+        match crate::host_fs::rename_no_replace(path, &aside) {
+            Ok(()) => {
+                moved = true;
+                known_asides().left.insert(aside.clone());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let placed = place_beside_aside(tmp, path);
+        if placed.is_err() && moved {
+            // The new file is not in: the replaced one goes back. One that
+            // cannot stays aside, for the next save to erase.
+            if crate::host_fs::rename_no_replace(&aside, path).is_ok() {
+                aside_gone(&aside);
+            }
+        }
+        placed
+    })?;
+    if moved {
+        replaced.push(Replaced::Aside(aside));
+    }
+    Ok(replaced)
+}
+
+/// The aside files this run knows of: those it made and has not removed
+/// yet, and the paths whose folder it has looked in for the ones a crash
+/// left. A crash leaves an aside file only in an earlier run, so one listing
+/// per file per run finds every one of those, and each save after it lists
+/// nothing: on a phone each listing is a call through the storage-access
+/// bridge.
+#[derive(Default)]
+struct KnownAsides {
+    left: HashSet<PathBuf>,
+    swept: HashSet<PathBuf>,
+}
+
+fn known_asides() -> std::sync::MutexGuard<'static, KnownAsides> {
+    static KNOWN: LazyLock<Mutex<KnownAsides>> = LazyLock::new(Mutex::default);
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The aside file `aside` is gone: removed once erased, or found missing.
+pub(crate) fn aside_gone(aside: &Path) {
+    known_asides().left.remove(aside);
+}
+
+/// Forget which files this run looked beside, as the next launch starts: a
+/// test puts an aside file there as a crash of an earlier run leaves it.
+#[cfg(all(test, unix))]
+pub(crate) fn new_run() {
+    known_asides().swept.clear();
+}
+
+/// The new file of an aside write goes in, the replaced one being aside.
+fn place_beside_aside(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if take_failed_aside_place() {
+        return Err(std::io::Error::other("test: the new file did not go in"));
+    }
+    crate::host_fs::rename(tmp, path)
+}
+
+/// The replaced file goes aside under another name before the new one goes
+/// in where no handle is kept across the rename: on Windows, and in a
+/// storage-access folder.
+fn writes_aside(path: &Path) -> bool {
+    #[cfg(test)]
+    if ASIDE_WRITES.with(std::cell::Cell::get) {
+        return true;
+    }
+    cfg!(windows) || crate::host_fs::is_bridge_path(path)
+}
+
+/// A new name beside `path` for the file it names, which no other write
+/// takes.
+fn aside_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    path.with_file_name(format!("{name}{ASIDE_MARK}{}.{nonce}", std::process::id()))
+}
+
+/// The aside files of `path` still on the disk before their erase: those
+/// this run made and has not removed, and, at the first save of `path` this
+/// run, those a crash left (regular files beside it whose name starts with
+/// its name and [`ASIDE_MARK`]). A folder that cannot be listed is listed
+/// again at the next save.
+fn asides_left(path: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Vec::new();
+    };
+    let prefix = format!("{}{ASIDE_MARK}", name.to_string_lossy());
+    let named = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with(&prefix);
+    let (mut found, swept) = {
+        let known = known_asides();
+        let found: Vec<PathBuf> = known
+            .left
+            .iter()
+            .filter(|aside| aside.parent() == Some(folder) && aside.file_name().is_some_and(named))
+            .cloned()
+            .collect();
+        (found, known.swept.contains(path))
+    };
+    if swept {
+        return found;
+    }
+    let Ok(entries) = crate::host_fs::read_dir(folder) else {
+        return found;
+    };
+    let listed: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| named(&entry.file_name()))
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.host_is_file()))
+        .map(|entry| entry.path())
+        .collect();
+    let mut known = known_asides();
+    for aside in listed {
+        if !found.contains(&aside) {
+            known.left.insert(aside.clone());
+            found.push(aside);
+        }
+    }
+    known.swept.insert(path.to_path_buf());
+    found
+}
+
 fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> Result<()> {
     write_bytes_atomic_staged(path, bytes, create_parents).map_err(UprivError::from)
 }
@@ -309,6 +490,19 @@ fn write_bytes_atomic_staged(
     path: &Path,
     bytes: &[u8],
     create_parents: bool,
+) -> std::result::Result<(), AtomicWriteError> {
+    write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
+        crate::host_fs::rename(tmp, path)
+    })
+}
+
+/// The atomic write, whose new file goes from its temp file to `path` by
+/// `place`. An error of `place` leaves `path` as it was.
+fn write_bytes_atomic_placing(
+    path: &Path,
+    bytes: &[u8],
+    create_parents: bool,
+    place: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), AtomicWriteError> {
     use std::io::Write;
     if let Some(parent) = path.parent() {
@@ -333,7 +527,7 @@ fn write_bytes_atomic_staged(
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        crate::host_fs::rename(&tmp, path)?;
+        place(&tmp, path)?;
         Ok(())
     })();
     if let Err(error) = placed {
@@ -368,6 +562,42 @@ thread_local! {
     /// can copy the disk as a crash at that moment would leave it.
     static ATOMIC_WRITE_OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
+    /// [`write_bytes_atomic_keeping`] on this thread puts the replaced file
+    /// aside, as Windows and storage-access folders do.
+    static ASIDE_WRITES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Aside writes on this thread still to go through before one fails once
+    /// the replaced file is aside, before the new one goes in: `None` while
+    /// none is to fail.
+    static FAILED_ASIDE_PLACE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Make [`write_bytes_atomic_keeping`] on this thread put the replaced file
+/// aside, as on Windows and in a storage-access folder.
+#[cfg(all(test, unix))]
+pub(crate) fn write_aside(on: bool) {
+    ASIDE_WRITES.with(|aside| aside.set(on));
+}
+
+/// Make the aside write that follows the next `through` on this thread fail
+/// with the replaced file aside and the new one not in yet.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_aside_place_after(through: u32) {
+    FAILED_ASIDE_PLACE.with(|left| left.set(Some(through)));
+}
+
+#[cfg(test)]
+fn take_failed_aside_place() -> bool {
+    FAILED_ASIDE_PLACE.with(|left| match left.get() {
+        Some(0) => {
+            left.set(None);
+            true
+        }
+        Some(through) => {
+            left.set(Some(through - 1));
+            false
+        }
+        None => false,
+    })
 }
 
 /// Call `observer` before and after each atomic write on this thread, until
@@ -411,6 +641,13 @@ pub(crate) fn fail_folder_flushes(count: u32) {
 #[cfg(test)]
 pub(crate) fn fail_file_flushes(count: u32) {
     FAILED_FILE_FLUSHES.with(|left| left.set(count));
+}
+
+/// True when the file flush about to run is one [`fail_file_flushes`] made
+/// fail.
+#[cfg(test)]
+pub(crate) fn take_failed_file_flush() -> bool {
+    take_one(&FAILED_FILE_FLUSHES)
 }
 
 /// Make the next `count` flushes of folders that name staged blobs on this
@@ -646,6 +883,40 @@ mod tests {
     use crate::host_fs::HostFsQuery;
 
     use crate::test_support::{vault_root_with, VaultSpec};
+
+    /// A run finds the aside files of a file a crash left by looking beside it
+    /// once, at its first save; it keeps knowing each one until it is gone,
+    /// and lists the folder again only in the next run.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_looks_beside_a_file_once_for_the_asides_a_crash_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("root.idx.enc");
+        let left = tmp.path().join(format!("root.idx.enc{ASIDE_MARK}1.2"));
+        let twin = tmp.path().join(format!("root.idx.enc.copy{ASIDE_MARK}1.2"));
+        crate::host_fs::write(&left, b"old").unwrap();
+        crate::host_fs::write(&twin, b"old").unwrap();
+
+        assert_eq!(
+            asides_left(&file),
+            [left.as_path()],
+            "the twin's are its own"
+        );
+        assert_eq!(
+            asides_left(&file),
+            [left.as_path()],
+            "still there, still known"
+        );
+        aside_gone(&left);
+        assert!(asides_left(&file).is_empty(), "this run lists it once");
+        assert_eq!(
+            asides_left(&tmp.path().join("root.idx.enc.copy")),
+            [twin],
+            "each file is listed once"
+        );
+        new_run();
+        assert_eq!(asides_left(&file), [left], "the next run looks again");
+    }
 
     #[test]
     fn discovers_minimal_vault_root() {

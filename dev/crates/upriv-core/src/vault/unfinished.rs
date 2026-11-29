@@ -12,9 +12,10 @@
 //!
 //! An import that fills a whole new vault marks it `[importing]` in its own
 //! `config.toml` instead, from the create on, and drops the mark once every
-//! file is in. One a quit or a crash cut off keeps the mark and the files its
-//! seals hold: that vault is in recovery until the person keeps it (an unlock)
-//! or deletes it. Nothing removes it for them.
+//! file is in. One an error after files got in, a quit, or a crash cut off
+//! keeps the mark and the files its seals hold: that vault is in recovery
+//! until the person keeps it (an unlock) or deletes it. Nothing removes it
+//! for them.
 
 use std::path::Path;
 
@@ -473,6 +474,40 @@ mode = "encrypted_dir"
             unlock_behind_the_lock(&root),
             Err(crate::error::UprivError::VaultImportUnfinished)
         ));
+    }
+
+    #[test]
+    fn a_create_still_running_is_creating() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_notes(&root);
+        // What a create or a store copy holds until its vault is whole.
+        record_import(&root, "notes").unwrap();
+        let held = crate::session::PreparingGuard::enter(&root.vault_dir("notes").unwrap());
+        assert_eq!(row(&root).session, Some("creating"));
+        drop(held);
+        assert_eq!(row(&root).session, Some("deleting"));
+    }
+
+    #[test]
+    fn a_new_vault_an_import_fills_is_importing_from_its_unlock_on() {
+        let (_tmp, root) = vault_root_with(&[]);
+        crate::create_vault_as_job(
+            &root,
+            sample_config("notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+            None,
+            true,
+            &test_job_id(),
+        )
+        .unwrap();
+        // The import's unlock holds the marked vault before its session exists.
+        let unlocking = crate::session::PreparingGuard::enter(&root.vault_dir("notes").unwrap());
+        assert_eq!(row(&root).session, Some("importing"));
+        drop(unlocking);
+        crate::vault::open_import_session(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(row(&root).session, Some("importing"));
+        crate::vault::abort_import_vault(&root, "notes").unwrap();
     }
 
     #[test]

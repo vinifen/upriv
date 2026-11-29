@@ -6,7 +6,7 @@ const MOUNTED = "/upriv-saf-tree/k1";
 
 const mocks = vi.hoisted(() => ({
   rpcBackupExport: vi.fn(),
-  withExportFolder: vi.fn(),
+  withPickedFolder: vi.fn(),
 }));
 
 vi.mock("@/lib/rpc", () => ({
@@ -19,8 +19,8 @@ vi.mock("@/lib/rpc", () => ({
   rpcBackupSave: vi.fn(),
 }));
 
-vi.mock("../exportTrees", () => ({
-  nativeExportTrees: { withExportFolder: mocks.withExportFolder },
+vi.mock("../pickedTrees", () => ({
+  nativePickedTrees: { withPickedFolder: mocks.withPickedFolder },
 }));
 
 import { nativeBackupService } from "../backupService";
@@ -28,7 +28,7 @@ import { nativeBackupService } from "../backupService";
 describe("nativeBackupService.exportTo", () => {
   beforeEach(() => {
     mocks.rpcBackupExport.mockReset().mockResolvedValue(WRITTEN);
-    mocks.withExportFolder
+    mocks.withPickedFolder
       .mockReset()
       .mockImplementation((_dir, _job, write: (dir: string) => Promise<unknown>) => write(MOUNTED));
   });
@@ -38,7 +38,7 @@ describe("nativeBackupService.exportTo", () => {
       nativeBackupService.exportTo("notes", ["data/a.zip", "data/saves/b.zip"], PICKED, "job-1"),
     ).resolves.toEqual(WRITTEN);
 
-    expect(mocks.withExportFolder).toHaveBeenCalledWith(PICKED, "job-1", expect.any(Function));
+    expect(mocks.withPickedFolder).toHaveBeenCalledWith(PICKED, "job-1", expect.any(Function));
     expect(mocks.rpcBackupExport).toHaveBeenCalledWith(
       "notes",
       ["data/a.zip", "data/saves/b.zip"],

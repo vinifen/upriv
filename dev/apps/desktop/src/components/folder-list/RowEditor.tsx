@@ -1,16 +1,17 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
 import { settingsControlClass } from "@/components/settings";
 import { Button } from "@/components/ui";
-import { useErrorToast } from "@/hooks/useErrorToast";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
+import { desktopErrorI18nKey } from "@/lib/errorMessages";
 
 /**
  * A row's name and path, edited in place under its text. The path is
  * editable text kept as typed, beside Browse… when this device can pick
- * (`pickFolder`). Another device's rows are text only. A path an open vault
- * holds (`pathHeld`) is read only, with why. Each edit goes to the window's
+ * (`pickFolder`); a pick that fails says why under the path. Another
+ * device's rows are text only. A path an open vault holds (`pathHeld`) is
+ * read only, with why. Each edit goes to the window's
  * draft at once, and the window's own Save, Apply, or Continue writes it;
  * Edit in the row's menu closes the fields again.
  */
@@ -33,7 +34,8 @@ export function RowEditor({
   onPath: (path: string) => void;
 }) {
   const { t } = useTranslation();
-  const { showError } = useErrorToast();
+  /** Why the last pick failed; `null` once a pick answers. */
+  const [pickError, setPickError] = useState<I18nKey | null>(null);
   const nameId = useId();
   const pathId = useId();
   const pathRef = useRef<HTMLInputElement>(null);
@@ -47,11 +49,13 @@ export function RowEditor({
 
   const choose = () => {
     if (!pickFolder) return;
-    void pickFolder(pickStart)
-      .then((picked) => {
+    setPickError(null);
+    void pickFolder(pickStart).then(
+      (picked) => {
         if (picked?.trim()) onPath(picked.trim());
-      })
-      .catch((error: unknown) => showError(error, "error.unexpected"));
+      },
+      (error: unknown) => setPickError(desktopErrorI18nKey(error, "error.unexpected")),
+    );
   };
 
   return (
@@ -90,6 +94,11 @@ export function RowEditor({
             </Button>
           ) : null}
         </div>
+        {pickError ? (
+          <p role="alert" className="text-xs text-on-error-container">
+            {t(pickError)}
+          </p>
+        ) : null}
         {pathHeld ? (
           <p className="text-xs leading-relaxed text-on-surface-variant">{pathHeld}</p>
         ) : null}

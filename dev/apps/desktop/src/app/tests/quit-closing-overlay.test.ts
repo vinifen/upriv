@@ -65,4 +65,21 @@ describe("QuitClosingOverlay", () => {
     expect(screen.getByText("vault.status.closing")).toBeTruthy();
     expect(screen.getByRole("button", { name: "quit.close_now" })).toBeTruthy();
   });
+
+  it("names a vault's erase step, with how long its close has run", () => {
+    render(createElement(QuitClosingOverlay));
+    act(() =>
+      publishQuitClose([
+        { vaultId: "notes", name: "Notes", stage: "erase", startedAt: Date.now() - 5_000 },
+        { vaultId: "photos", name: "Photos", stage: "waiting", startedAt: null },
+      ]),
+    );
+    startQuit();
+    const notes = screen.getByText("Notes").closest("li") as HTMLElement;
+    expect(notes.textContent).toContain("vault.status.erasing");
+    expect(notes.querySelector("[aria-label^='loading.elapsed']")).not.toBeNull();
+    const photos = screen.getByText("Photos").closest("li") as HTMLElement;
+    expect(photos.textContent).toContain("vault.status.queued");
+    expect(photos.querySelector("[aria-label^='loading.elapsed']")).toBeNull();
+  });
 });

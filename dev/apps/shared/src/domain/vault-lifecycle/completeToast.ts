@@ -1,6 +1,11 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
-import type { ImportEnding } from "../vault-create/importBlocked";
+import {
+  importLeftOutCount,
+  importStoppedOutCount,
+  importStoppedOutText,
+  type ImportEnding,
+} from "../vault-create/importBlocked";
 
 /** The toast an open or a close that ran in the background ends with. */
 export function pipelineCompleteText(
@@ -14,21 +19,29 @@ export function pipelineCompleteText(
 }
 
 /**
- * The toast a create ends with. A create the person stopped says the vault
- * keeps what got in; one that left out items it could not import, as the
- * person chose, counts them.
+ * The toast a create ends with. A stop that removed the new vault, because
+ * no file got in, says so. A stop that kept it says the vault keeps what got
+ * in, and counts the files that did not. One that left items out counts them
+ * all: those the walk found, as the person chose, and the files its copy
+ * could not read.
  */
 export function createdVaultText(
   name: string,
   ending: ImportEnding,
   t: (key: I18nKey, params?: I18nParams) => string,
 ): string {
-  if (ending.stopped) return t("toast.pipeline_complete_create_stopped", { name });
-  if (ending.leftOut === 1) return t("toast.pipeline_complete_create_left_out_one", { name });
-  if (ending.leftOut > 1) {
+  if (ending.removed) return t("toast.pipeline_complete_create_removed", { name });
+  if (ending.stopped) {
+    const stopped = t("toast.pipeline_complete_create_stopped", { name });
+    const out = importStoppedOutText(importStoppedOutCount(ending), t);
+    return out ? `${stopped} ${out}` : stopped;
+  }
+  const leftOut = importLeftOutCount(ending);
+  if (leftOut === 1) return t("toast.pipeline_complete_create_left_out_one", { name });
+  if (leftOut > 1) {
     return t("toast.pipeline_complete_create_left_out", {
       name,
-      count: String(ending.leftOut),
+      count: String(leftOut),
     });
   }
   return t("toast.pipeline_complete_create", { name });

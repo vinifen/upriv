@@ -250,7 +250,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   /** The file names its vault (`vaultName` of the probe), as an export's settings do. */
   const named = (
     vaultName: string,
-    draft = picked({ importFileName: "Notes-sevenzip-2.7z", displayName: "Notes-sevenzip-2" }),
+    draft = picked({ importFileName: "Notes-sevenzip_2.7z", displayName: "Notes-sevenzip_2" }),
     existingDisplayNames: readonly string[] = [],
   ) =>
     reduce(openedAt("password", draft), {
@@ -300,7 +300,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     const filled = reduce(named("Carried"), {
       type: "embeddedSettings",
       embedded: embedded(),
-      snapshot: picked({ importFileName: "Notes-sevenzip-2.7z", displayName: "Notes-sevenzip-2" }),
+      snapshot: picked({ importFileName: "Notes-sevenzip_2.7z", displayName: "Notes-sevenzip_2" }),
     });
     const off = reduce(filled, { type: "draftPatched", patch: { importKeepSettings: false } });
     // The name is the file's vault folder, not one of the settings.

@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::logging::{log_event, LogLevel};
-use upriv_core::{cancel_job, job_status, skip_job_backup, JobStatus, JobStop};
+use upriv_core::{cancel_job, hurry_job, job_status, skip_job_backup, JobStatus, JobStop};
 
 use super::{err, map_core_err, ok, RpcResponse};
 
@@ -118,6 +118,26 @@ pub(super) fn skip_backup(params: Value) -> RpcResponse {
                 &[("outcome", if stopping { "stopping" } else { "none" })],
             );
             ok(json!({ "stopping": stopping }))
+        }
+        Err(error) => map_core_err(error),
+    }
+}
+
+/// Delete now for the job: it removes what it has not overwritten yet, with
+/// no overwrite. `hurried: false` when no job runs under that id.
+pub(super) fn hurry(params: Value) -> RpcResponse {
+    let parsed: JobParams = match parse(params) {
+        Ok(parsed) => parsed,
+        Err(response) => return response,
+    };
+    match hurry_job(&parsed.job) {
+        Ok(hurried) => {
+            log_event(
+                LogLevel::Info,
+                "job_hurry",
+                &[("outcome", if hurried { "hurried" } else { "none" })],
+            );
+            ok(json!({ "hurried": hurried }))
         }
         Err(error) => map_core_err(error),
     }

@@ -1,0 +1,400 @@
+/** @vitest-environment jsdom */
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  RpcError,
+  VAULT_ERROR_CODES,
+  buildCreateVaultResult,
+  createDefaultAppSettings,
+  createEmptyCreateVaultDraft,
+  parseImportedInto,
+  resolveVaultListStatus,
+  vaultStatusLabelKey,
+  type ClosePhaseEvents,
+  type ImportBlocked,
+  type ImportEnding,
+  type ImportIntoChoice,
+  type ImportIntoInput,
+  type ImportedInto,
+  type VaultListItem,
+} from "@upriv/shared";
+
+const mocks = vi.hoisted(() => {
+  const vaultService = {
+    canPersistSettings: true,
+    canDeleteVault: true,
+    canExportVault: true,
+    canImportInto: true,
+    listVaults: vi.fn<() => Promise<VaultListItem[]>>(),
+    getSettings: vi.fn(),
+    sweepUnfinished: vi.fn(async () => ({ removedVaults: [] as string[] })),
+    importInto:
+      vi.fn<
+        (
+          vaultId: string,
+          input: ImportIntoInput,
+          job: string,
+          events: ClosePhaseEvents,
+        ) => Promise<ImportedInto>
+      >(),
+  };
+  const jobs = {
+    status: vi.fn(async () => null),
+    cancel: vi.fn(async () => undefined),
+    skipBackup: vi.fn(async () => false),
+    hurry: vi.fn(async () => false),
+  };
+  const lifecycleService = { hurryClose: vi.fn(async () => true) };
+  const backupService = { saveNow: vi.fn() };
+  /** What the list passed the lifecycle hook last, so a test can answer as a close. */
+  const lifecycleOptions: { current: { onOutsideBackups: (id: string, on: boolean) => void } } = {
+    current: { onOutsideBackups: () => {} },
+  };
+  const createHooks: {
+    onComplete: (ending: ImportEnding) => void;
+    onRemoved: () => void;
+    onBlocked: (blocked: ImportBlocked) => void;
+  }[] = [];
+  const lifecycle = {
+    pipelineListStatus: {},
+    pipeline: { closeBackup: null, run: null, isVaultPipelineBusy: () => false },
+    exportJob: null,
+    closeNowAskedAt: new Map<string, number>(),
+    openWithPassword: () => false,
+    stopVaultWork: vi.fn(),
+    hurryRunningClose: vi.fn(),
+    handleVaultDelete: vi.fn(),
+    startCreatePipeline: vi.fn(
+      (_vaultId: string, _run: unknown, hooks: (typeof createHooks)[number]) => {
+        createHooks.push(hooks);
+      },
+    ),
+  };
+  // Every service and hook answer is one object, as the app's are: the list
+  // reads again whenever one of them changes.
+  return {
+    vaultService,
+    jobs,
+    lifecycleService,
+    backupService,
+    lifecycleOptions,
+    lifecycle,
+    createHooks,
+    empty: {},
+    groups: { list: async () => ({ groups: [], invalid: false }) },
+    refresh: { isRefreshing: false, refresh: async () => undefined },
+    fileManager: { openFromVault: () => {}, syncWithVaultList: () => {}, cancelImports: () => {} },
+    quitClose: {
+      rowWork: {},
+      closingVaultIds: [],
+      erasingVaultIds: [],
+      backingUpVaultIds: [],
+      quitStarted: false,
+    },
+    translation: {
+      t: (key: string, params?: Record<string, string>) =>
+        params ? `${key} ${Object.values(params).join(" ")}` : key,
+      locale: "en",
+    },
+    publishRunningWork: vi.fn(),
+    settings: {
+      settings: null as unknown,
+      patchSettings: vi.fn(async () => undefined),
+      showHiddenVaultsSession: false,
+      reportVaultRootIntegrityFailure: vi.fn(),
+      settingsOnDisk: true,
+      vaultRootEpoch: 0,
+    },
+  };
+});
+
+vi.mock("@/platform/services", () => ({
+  useBackupService: () => mocks.backupService,
+  useDataFolderService: () => mocks.empty,
+  useJobService: () => mocks.jobs,
+  useVaultGroupService: () => mocks.groups,
+  useLogService: () => mocks.empty,
+  useVaultLifecycleService: () => mocks.lifecycleService,
+  useVaultSecurityService: () => mocks.empty,
+  useVaultService: () => mocks.vaultService,
+  useVaultRootService: () => mocks.empty,
+}));
+vi.mock("@/features/system/settings", () => ({
+  useAppSettingsContext: () => mocks.settings,
+}));
+vi.mock("@/features/system/refresh", () => ({ useAppRefresh: () => mocks.refresh }));
+vi.mock("@/features/vaults/file-manager", () => ({ useFileManager: () => mocks.fileManager }));
+vi.mock("@/features/vaults/lifecycle", () => ({
+  useVaultLifecycleActions: (options: (typeof mocks.lifecycleOptions)["current"]) => {
+    mocks.lifecycleOptions.current = options;
+    return mocks.lifecycle;
+  },
+}));
+vi.mock("@/i18n", () => ({ useTranslation: () => mocks.translation }));
+vi.mock("@/lib/useDaemonReady", () => ({ useDaemonReady: () => true }));
+vi.mock("@/lib/runningWork", () => ({ publishRunningWork: mocks.publishRunningWork }));
+vi.mock("../useQuitCloseProgress", () => ({ useQuitCloseProgress: () => mocks.quitClose }));
+vi.mock("@upriv/shared/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@upriv/shared/react")>()),
+  useFileManagerSelector: <T>(select: (state: never) => T) =>
+    select({ entries: {}, maximizedVaultId: null } as never),
+}));
+
+import { backupEntry } from "@/lib/tests/backupStubs";
+import { useVaultListScreen } from "../useVaultListScreen";
+
+const NOTES: VaultListItem = {
+  id: "notes",
+  displayName: "Notes",
+  session: null,
+  storageMode: "encrypted_dir",
+  lastAccessedWhen: "just now",
+  lastAccessedAt: "2026-06-01T12:00:00.000Z",
+  note: "",
+};
+
+const CHOICE: ImportIntoChoice = {
+  source: { path: "/home/a/Photos", name: "Photos", kind: "folder" },
+  backup: true,
+};
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((next, fail) => {
+    resolve = next;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+async function renderScreen(rows: VaultListItem[]) {
+  mocks.vaultService.listVaults.mockResolvedValue(rows);
+  const hook = renderHook(() => useVaultListScreen());
+  await waitFor(() => expect(hook.result.current.isReady).toBe(true));
+  return hook;
+}
+
+/** Start the window's import into Notes; the import answers when the test says. */
+async function startImport(hook: Awaited<ReturnType<typeof renderScreen>>) {
+  const answer = deferred<ImportedInto>();
+  let events: ClosePhaseEvents | null = null;
+  mocks.vaultService.importInto.mockImplementationOnce((_id, _input, _job, watch) => {
+    events = watch;
+    return answer.promise;
+  });
+  act(() => hook.result.current.list.onOpenImportInto("notes"));
+  expect(hook.result.current.importInto.vault?.id).toBe("notes");
+  act(() => {
+    expect(hook.result.current.importInto.onImport(NOTES, CHOICE, "secret")).toBe(true);
+  });
+  return { answer, events: () => events! };
+}
+
+beforeEach(() => {
+  mocks.settings.settings = createDefaultAppSettings();
+  mocks.vaultService.listVaults.mockReset();
+  mocks.vaultService.importInto.mockReset();
+  mocks.jobs.cancel.mockClear();
+  mocks.lifecycleService.hurryClose.mockClear();
+  mocks.createHooks.length = 0;
+  mocks.publishRunningWork.mockClear();
+});
+
+describe("useVaultListScreen: a create that did not complete", () => {
+  it("reads the rows from core, so a kept import shows as Import not finished", async () => {
+    const hook = await renderScreen([]);
+    const result = buildCreateVaultResult(
+      { ...createEmptyCreateVaultDraft([]), source: "scratch", displayName: "Trip" },
+      [],
+    );
+    act(() => hook.result.current.createVault.onCreate(result, "secret"));
+    expect(hook.result.current.list.vaults.map((vault) => vault.id)).toEqual(["trip"]);
+
+    const kept: VaultListItem = {
+      ...NOTES,
+      id: "trip",
+      displayName: "Trip",
+      session: "recovery",
+      importUnfinished: true,
+    };
+    mocks.vaultService.listVaults.mockResolvedValue([kept]);
+    act(() => mocks.createHooks[0].onRemoved());
+    await waitFor(() => expect(hook.result.current.list.vaults).toEqual([kept]));
+    const status = resolveVaultListStatus(kept, hook.result.current.list.pipelineListStatus);
+    expect(vaultStatusLabelKey(status, "trip", {}, kept)).toBe("vault.status.import_unfinished");
+  });
+
+  it("names files a stop had already failed to read in a stopped window, and drops the vault when none got in", async () => {
+    const hook = await renderScreen([]);
+    const result = buildCreateVaultResult(
+      { ...createEmptyCreateVaultDraft([]), source: "scratch", displayName: "Trip" },
+      [],
+    );
+    act(() => hook.result.current.createVault.onCreate(result, "secret"));
+    expect(hook.result.current.list.vaults.map((vault) => vault.id)).toEqual(["trip"]);
+
+    act(() =>
+      mocks.createHooks[0].onComplete({
+        leftOut: 0,
+        unreadable: {
+          count: 1,
+          items: [{ path: "a.txt", reason: "permission" }],
+          whole: false,
+        },
+        notReached: 4,
+        stopped: true,
+        removed: true,
+      }),
+    );
+    expect(hook.result.current.list.vaults).toEqual([]);
+    expect(hook.result.current.importBlocked.report).toMatchObject({
+      vaultName: "Trip",
+      stage: "stopped",
+      notReached: 4,
+      removed: true,
+    });
+  });
+});
+
+describe("useVaultListScreen: an import into a vault", () => {
+  it("shows the row importing, as work a quit waits for, until the import ends", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { answer } = await startImport(hook);
+    expect(hook.result.current.importInto.vault).toBeNull();
+    const pipeline = hook.result.current.list.pipelineListStatus;
+    expect(resolveVaultListStatus(NOTES, pipeline)).toBe("importing");
+    expect(pipeline.importIntoVaultIds).toEqual(["notes"]);
+    expect(pipeline.rowWork?.notes?.stop).toBe("ready");
+    expect(mocks.publishRunningWork).toHaveBeenLastCalledWith(
+      expect.objectContaining({ items: [expect.objectContaining({ key: "row:notes" })] }),
+    );
+
+    act(() => hook.result.current.list.onStopWork(NOTES));
+    expect(mocks.jobs.cancel).toHaveBeenCalledWith(expect.any(String), "user");
+
+    const listsBefore = mocks.vaultService.listVaults.mock.calls.length;
+    await act(async () =>
+      answer.resolve(
+        parseImportedInto({
+          name: "Photos",
+          imported: 2,
+          unreadable: { count: 1, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
+        }),
+      ),
+    );
+    expect(resolveVaultListStatus(NOTES, hook.result.current.list.pipelineListStatus)).toBe(
+      "closed",
+    );
+    expect(hook.result.current.toast.toast?.message).toContain("toast.import_into_done");
+    expect(hook.result.current.importBlocked.report).toMatchObject({
+      vaultName: "Notes",
+      stage: "left_out",
+    });
+    expect(mocks.vaultService.listVaults.mock.calls.length).toBeGreaterThan(listsBefore);
+  });
+
+  it("names files a stop had already failed to read in a stopped window", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { answer } = await startImport(hook);
+    await act(async () =>
+      answer.resolve(
+        parseImportedInto({
+          name: "Photos",
+          imported: 1,
+          stopped: true,
+          notReached: 2,
+          unreadable: { count: 1, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
+        }),
+      ),
+    );
+    expect(hook.result.current.toast.toast?.message).toContain("toast.import_into_stopped");
+    expect(hook.result.current.toast.toast?.message).toContain("toast.import_not_in");
+    expect(hook.result.current.importBlocked.report).toMatchObject({
+      vaultName: "Notes",
+      stage: "stopped",
+      notReached: 2,
+      removed: false,
+    });
+  });
+
+  it("opens the window again on a refused password, with what was chosen", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { answer } = await startImport(hook);
+    await act(async () =>
+      answer.reject(new RpcError(VAULT_ERROR_CODES.WRONG_PASSWORD, "wrong password")),
+    );
+    expect(hook.result.current.importInto.vault?.id).toBe("notes");
+    expect(hook.result.current.importInto.retry).toEqual({
+      vaultId: "notes",
+      choice: CHOICE,
+      errorKey: "error.wrong_password",
+    });
+  });
+
+  it("asks about the walk's blocked items, and Import without them runs it again", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { answer } = await startImport(hook);
+    await act(async () =>
+      answer.reject(
+        new RpcError(VAULT_ERROR_CODES.IMPORT_BLOCKED, "blocked", {
+          count: 1,
+          items: [{ path: "Photos/db", reason: "permission" }],
+        }),
+      ),
+    );
+    expect(hook.result.current.importBlocked.report).toMatchObject({ stage: "refused" });
+
+    mocks.vaultService.importInto.mockReturnValueOnce(deferred<ImportedInto>().promise);
+    act(() => hook.result.current.importBlocked.onLeaveOut());
+    expect(hook.result.current.importBlocked.report).toBeNull();
+    expect(mocks.vaultService.importInto).toHaveBeenLastCalledWith(
+      "notes",
+      { password: "secret", source: "/home/a/Photos", leaveOut: true, backup: true },
+      expect.any(String),
+      expect.anything(),
+    );
+  });
+
+  it("shows its close's backup in the Backups window, whose Stop ends that zip", async () => {
+    const hook = await renderScreen([NOTES]);
+    const { events } = await startImport(hook);
+    act(() => events().onBackup({ bytesDone: 2, bytesTotal: 8, stoppable: true }));
+    act(() => hook.result.current.list.onOpenBackups("notes"));
+    expect(hook.result.current.backups.closeBackup).toMatchObject({
+      vaultId: "notes",
+      progress: { bytesDone: 2, bytesTotal: 8 },
+    });
+    act(() => hook.result.current.backups.onStopCloseBackup());
+    await waitFor(() => expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes"));
+    expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("useVaultListScreen: backups outside the data folder", () => {
+  const notes = (hook: Awaited<ReturnType<typeof renderScreen>>) =>
+    hook.result.current.list.vaults.find((vault) => vault.id === "notes");
+
+  it("follows each close's answer on the row, with no reload", async () => {
+    const hook = await renderScreen([NOTES]);
+    const reads = mocks.vaultService.listVaults.mock.calls.length;
+    act(() => mocks.lifecycleOptions.current.onOutsideBackups("notes", true));
+    expect(notes(hook)?.outsideBackups).toBe(true);
+    act(() => mocks.lifecycleOptions.current.onOutsideBackups("notes", false));
+    expect(notes(hook)?.outsideBackups).toBe(false);
+    expect(mocks.vaultService.listVaults.mock.calls.length).toBe(reads);
+  });
+
+  it("follows Back up now's answer on the row", async () => {
+    mocks.backupService.saveNow.mockResolvedValueOnce({
+      backup: backupEntry("20260101000000"),
+      switches: [],
+      outsideBackups: true,
+    });
+    const hook = await renderScreen([NOTES]);
+    act(() => hook.result.current.list.onOpenBackups("notes"));
+    act(() => hook.result.current.backups.onSaveNow());
+    await waitFor(() => expect(notes(hook)?.outsideBackups).toBe(true));
+    expect(mocks.backupService.saveNow).toHaveBeenCalledWith("notes", expect.any(String));
+  });
+});

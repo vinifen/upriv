@@ -143,8 +143,8 @@ const EXPORT_KIND_SUFFIX: Record<VaultExportFormat, string> = {
  * `{name}-upriv.zip`, `{name}-plain-text.zip`, `{name}-sevenzip.7z`. Inside,
  * a folder named like the file holds the vault's folder, which names the
  * vault when it is imported, so the file can be renamed. While that name is
- * taken core adds the next free `number` (`{name}-upriv-2.zip`), the same way
- * (`export_stem`, `NumberedExportName`).
+ * taken core adds the next free `number` after an underscore
+ * (`{name}-upriv_2.zip`), the same way (`export_stem`, `NumberedExportName`).
  */
 export function vaultExportFilename(
   displayName: string,
@@ -152,13 +152,13 @@ export function vaultExportFilename(
   number = 1,
 ): string {
   const stem = `${vaultFolderName(displayName)}-${EXPORT_KIND_SUFFIX[format]}`;
-  const name = number > 1 ? `${stem}-${number}` : stem;
+  const name = number > 1 ? `${stem}_${number}` : stem;
   return format === "seven_zip" ? `${name}.7z` : `${name}.zip`;
 }
 
 /**
  * The name core saved the export under when its own name was already in the
- * folder (`{name}-upriv-2.zip`), or `null` when it kept that name.
+ * folder (`{name}-upriv_2.zip`), or `null` when it kept that name.
  * `writtenPath` is the path the export answered with.
  */
 export function vaultExportSavedAs(
@@ -218,32 +218,32 @@ export type VaultExportPipelineStatus = VaultPipelineListStatus;
 
 /**
  * Single-vault export (`.zip` of `store/`, `.7z`, or plain-text `.zip`). This
- * vault must be closed. Opening, closing, creating, queued, recovery, an open
- * session, a delete that runs or did not finish, and an export, backup, or
- * password or unlock-RAM change already running cannot export. Neither can
- * any vault while the data folder is exported. Other vaults may stay open.
+ * vault must be closed: core lists it with no session (none open, closing,
+ * in recovery, deleting, creating, or importing), and no open, close,
+ * create, import, export, backup, delete, or password, unlock-RAM, or Storage
+ * change of it runs or waits here. Neither can any vault while the data
+ * folder is exported. Other vaults may stay open.
  */
 export function vaultCanExport(
   vault: Pick<VaultRow, "id" | "session">,
   pipeline: VaultExportPipelineStatus = {},
 ): boolean {
   if (pipeline.dataFolderExporting) return false;
-  if (pipeline.openingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.closingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.creatingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.queuedVaultIds?.includes(vault.id)) return false;
-  if (pipeline.exportingVaultIds?.includes(vault.id)) return false;
-  if (pipeline.backupJobVaultIds?.includes(vault.id)) return false;
-  if (pipeline.passwordChangeVaultIds?.includes(vault.id)) return false;
-  if (pipeline.kdfChangeVaultIds?.includes(vault.id)) return false;
-  if (pipeline.storageChangeVaultIds?.includes(vault.id)) return false;
-  if (pipeline.deletingVaultIds?.includes(vault.id)) return false;
-  return (
-    vault.session !== "open" &&
-    vault.session !== "closing" &&
-    vault.session !== "recovery" &&
-    vault.session !== "deleting"
-  );
+  const busy = [
+    pipeline.openingVaultIds,
+    pipeline.closingVaultIds,
+    pipeline.creatingVaultIds,
+    pipeline.importingVaultIds,
+    pipeline.queuedVaultIds,
+    pipeline.exportingVaultIds,
+    pipeline.backupJobVaultIds,
+    pipeline.passwordChangeVaultIds,
+    pipeline.kdfChangeVaultIds,
+    pipeline.storageChangeVaultIds,
+    pipeline.deletingVaultIds,
+  ];
+  if (busy.some((ids) => ids?.includes(vault.id))) return false;
+  return vault.session === null;
 }
 
 /**

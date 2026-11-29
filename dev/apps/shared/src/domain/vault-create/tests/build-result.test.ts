@@ -11,6 +11,8 @@ describe("buildCreateVaultResult", () => {
         security: {
           wipe_passes: 1,
           wipe_pattern: "random",
+          overwrite: "keys",
+          hide_sizes: true,
         },
       }),
       ["existing-id"],
@@ -133,6 +135,8 @@ describe("buildCreateVaultResult", () => {
         security: {
           wipe_passes: 3,
           wipe_pattern: "zeros",
+          overwrite: "all",
+          hide_sizes: false,
         },
         seven_zip: {
           encrypt_file_names: false,
@@ -145,6 +149,8 @@ describe("buildCreateVaultResult", () => {
     );
     expect(result.settings.security.wipe_passes).toBe(3);
     expect(result.settings.security.wipe_pattern).toBe("zeros");
+    expect(result.settings.security.overwrite).toBe("all");
+    expect(result.settings.security.hide_sizes).toBe(false);
     expect(result.settings.seven_zip.compression_level).toBe(9);
     expect(result.settings.seven_zip.solid).toBe(true);
     expect(result.settings.seven_zip.encrypt_file_names).toBe(false);

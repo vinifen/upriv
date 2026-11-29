@@ -13,6 +13,10 @@ import {
   renameNode,
   siblingNames,
   type FileTreeNode,
+  type FolderListings,
+  type PathKinds,
+  type ProblemFileEntry,
+  type TreeSearchResult,
   type VaultFileContent,
   type VaultFileLanguage,
   uniqueFolderName,
@@ -89,6 +93,11 @@ function rememberWorkspaceSnapshot(vaultId: string, session: VaultFileSession): 
   }
 }
 
+/** Test helper — start `vaultId` from this tree, with no file contents. */
+export function seedVaultFileTree(vaultId: string, tree: FileTreeNode): void {
+  sessions.set(vaultId, { tree, contents: {}, languages: {}, revision: 0 });
+}
+
 export function resetVaultFileSession(vaultId: string): void {
   const session = sessions.get(vaultId);
   if (session) rememberWorkspaceSnapshot(vaultId, session);
@@ -125,6 +134,73 @@ export function getVaultTreeRevision(vaultId: string): number {
 
 export function getVaultFileTree(vaultId: string): FileTreeNode {
   return omitInternalVaultNodes(ensureSession(vaultId).tree);
+}
+
+function siblingOrder(a: FileTreeNode, b: FileTreeNode): number {
+  if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
+  const byCase = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  return byCase !== 0 ? byCase : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+/** A listing's child: a folder stays not loaded, unless it holds nothing. */
+function shallow(node: FileTreeNode): FileTreeNode {
+  const { children, ...rest } = node;
+  return node.type === "folder" && children?.length === 0 ? { ...rest, children: [] } : rest;
+}
+
+/** `vault_fs_list` over the in-memory tree: each folder's direct children, none loaded below. */
+export function listVaultFolders(vaultId: string, paths: readonly string[]): FolderListings {
+  const session = ensureSession(vaultId);
+  const tree = getVaultFileTree(vaultId);
+  return {
+    revision: session.revision,
+    problems: listVaultProblems(vaultId).length,
+    folders: paths.map((path) => {
+      const node = findNode(tree, path);
+      const name = path === "/" ? tree.name : fileBaseName(path);
+      return node?.type === "folder"
+        ? { path, name, children: [...(node.children ?? [])].sort(siblingOrder).map(shallow) }
+        : { path, name, children: null };
+    }),
+  };
+}
+
+/** `vault_fs_search` over the in-memory tree, by the rule of `tree-search-cases.json`. */
+export function searchVaultTree(vaultId: string, query: string): TreeSearchResult {
+  const session = ensureSession(vaultId);
+  const tree = getVaultFileTree(vaultId);
+  const needle = query.trim().toLowerCase();
+  const walk = (folder: FileTreeNode): FileTreeNode[] =>
+    [...(folder.children ?? [])].sort(siblingOrder).flatMap((child) => {
+      const under = child.type === "folder" ? walk(child) : [];
+      if (under.length === 0 && !child.name.toLowerCase().includes(needle)) return [];
+      return [child.type === "folder" ? { ...shallow(child), children: under } : shallow(child)];
+    });
+  return {
+    revision: session.revision,
+    tree: { name: tree.name, type: "folder", children: needle ? walk(tree) : [] },
+    truncated: false,
+  };
+}
+
+/** `vault_fs_problems` over the in-memory tree. */
+export function listVaultProblems(vaultId: string): ProblemFileEntry[] {
+  const files: ProblemFileEntry[] = [];
+  const walk = (folder: FileTreeNode, folderPath: string) => {
+    for (const child of [...(folder.children ?? [])].sort(siblingOrder)) {
+      const path = joinPath(folderPath, child.name);
+      if (child.type === "folder") walk(child, path);
+      else if (child.problem) files.push({ path, problem: child.problem });
+    }
+  };
+  walk(getVaultFileTree(vaultId), "/");
+  return files;
+}
+
+/** `vault_fs_stat` over the in-memory tree. */
+export function statVaultPaths(vaultId: string, paths: readonly string[]): PathKinds {
+  const tree = getVaultFileTree(vaultId);
+  return new Map(paths.map((path) => [path, findNode(tree, path)?.type ?? null]));
 }
 
 export function getVaultFileContent(vaultId: string, path: string): VaultFileContent | null {
@@ -411,7 +487,10 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
   return {
     resetSession: resetVaultFileSession,
     getTreeRevision: async (vaultId) => getVaultTreeRevision(vaultId),
-    getFileTree: async (vaultId) => getVaultFileTree(vaultId),
+    listFolders: async (vaultId, paths) => listVaultFolders(vaultId, paths),
+    searchTree: async (vaultId, query) => searchVaultTree(vaultId, query),
+    listProblems: async (vaultId) => listVaultProblems(vaultId),
+    statPaths: async (vaultId, paths) => statVaultPaths(vaultId, paths),
     getFileContent: async (vaultId, path) => getVaultFileContent(vaultId, path),
     isFileEditable: isVaultFileEditable,
     isFileViewable: isVaultFileViewable,
@@ -425,12 +504,14 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
       importVaultFileFromBytes(vaultId, parentPath, fileName, source),
     importFileFromOsPath: async (vaultId, parentPath, fileName) =>
       importVaultFile(vaultId, parentPath, fileName, ""),
+    // The in-memory vault has room for anything.
+    importRoom: async () => null,
     createFolder: async (vaultId, parentPath, baseName) =>
       createVaultFolder(vaultId, parentPath, baseName),
     ensureFolder: async (vaultId, parentPath, folderName) =>
       ensureVaultFolder(vaultId, parentPath, folderName),
     renamePath: async (vaultId, path, newName) => renameVaultPath(vaultId, path, newName),
-    deletePath: async (vaultId, path) => deleteVaultPath(vaultId, path),
+    deletePath: async (vaultId, path) => (deleteVaultPath(vaultId, path) ? "deleted" : "failed"),
     movePath: async (vaultId, fromPath, toFolderPath) =>
       moveVaultPath(vaultId, fromPath, toFolderPath),
     osPath: async () => {
@@ -446,7 +527,7 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     restoreHeld: async (_vaultId: string, names: string[]) => {
       throw new RpcError(VAULT_ERROR_CODES.HELD_NOT_FOUND, `not held: ${names.join(", ")}`);
     },
-    deleteHeld: async () => 0,
+    deleteHeld: async () => ({ revision: 0, stopped: false }),
     previewFits: async () => true,
     languageFromPath: (path: string) => languageFromPath(path),
   };

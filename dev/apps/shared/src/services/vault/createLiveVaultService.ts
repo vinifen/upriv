@@ -1,6 +1,13 @@
 import { RpcError } from "../../domain/core-rpc/errors";
+import { emptyImportList } from "../../domain/vault-create/importBlocked";
+import {
+  IMPORT_CLOSE_PHASE_POLL_MS,
+  waitForClose,
+  type VaultCloseState,
+} from "../../domain/vault-lifecycle/closePhase";
 import type { VaultSettingsConfig } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
+import type { ImportedInto, ImportIntoInput } from "./importInto";
 import { forgetVaultSettings, rememberVaultSettings } from "./vaultSettingsMemory";
 import type {
   CreateVaultInput,
@@ -32,7 +39,6 @@ export interface LiveVaultRpc {
   /** Deep rename via `vault_rename` (display name + optional folder migration). */
   rename?: (vaultId: string, displayName: string) => Promise<VaultRenameResult>;
   deleteVault?: (vaultId: string, input: VaultDeleteInput) => Promise<VaultDeleteOutcome>;
-  hurryDelete?: (vaultId: string) => Promise<boolean>;
   exportVaultToFolder?: (
     vaultId: string,
     request: VaultExportRequest,
@@ -44,13 +50,28 @@ export interface LiveVaultRpc {
   importZip?: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
   import7z?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
   importFilesZip?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
-  /** `leftOut` counts what it left out, as `input.importPackage.leaveOut` asked. */
+  /**
+   * `leftOut` counts the walk's items it left out, as
+   * `input.importPackage.leaveOut` asked, and `unreadable` names the files
+   * its copy could not read.
+   */
   importOsPath?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
+  /** `vault_import_into`: a chosen file or folder into a closed vault. */
+  importInto?: (vaultId: string, input: ImportIntoInput, job: string) => Promise<ImportedInto>;
+  /** `vault_close_phase`, read while an import into a vault runs, for its close's backup. */
+  closePhase?: (vaultId: string) => Promise<VaultCloseState | null>;
 }
 
 /** A create that leaves nothing out and that a stop never keeps. */
 async function whole(made: Promise<VaultListItem>): Promise<CreatedVault> {
-  return { vault: await made, leftOut: 0, stopped: false };
+  return {
+    vault: await made,
+    leftOut: 0,
+    unreadable: emptyImportList(),
+    notReached: 0,
+    stopped: false,
+    removed: false,
+  };
 }
 
 /** Shared live adapter — desktop daemon and native FFI pass their `rpc*` fns. */
@@ -58,10 +79,13 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
   const canPersist = typeof rpc.saveSettings === "function";
   const canDelete = typeof rpc.deleteVault === "function";
   const canExport = typeof rpc.exportVaultToFolder === "function";
+  const canImportInto =
+    typeof rpc.importInto === "function" && typeof rpc.closePhase === "function";
   return {
     canPersistSettings: canPersist,
     canDeleteVault: canDelete,
     canExportVault: canExport,
+    canImportInto,
 
     listVaults: () => rpc.listVaults(),
     async createVault(input, job) {
@@ -82,6 +106,16 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
         return rpc.importOsPath(input, job);
       }
       return whole(rpc.createVault(input, job));
+    },
+    async importInto(vaultId, input, job, events) {
+      const { importInto, closePhase } = rpc;
+      if (!importInto || !closePhase) notImplemented("Import into a vault");
+      return waitForClose(
+        importInto(vaultId, input, job),
+        () => closePhase(vaultId),
+        events,
+        IMPORT_CLOSE_PHASE_POLL_MS,
+      );
     },
     async getSettings(vaultId) {
       const settings = await rpc.getSettings(vaultId);
@@ -118,8 +152,6 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
       forgetVaultSettings(vaultId);
       return outcome;
     },
-
-    hurryDelete: (vaultId) => (rpc.hurryDelete ? rpc.hurryDelete(vaultId) : Promise.resolve(false)),
 
     async exportToFolder(
       vault: VaultRow,

@@ -67,11 +67,16 @@ interface VaultRowProps {
   onUnlock: (vault: VaultListItem) => void;
   onLock: (vault: VaultListItem) => void;
   onCloseNow: (vault: VaultListItem) => void;
-  /** Stop the work the row shows (`pipelineListStatus.rowWork`). */
+  /** Stop the work the row shows (`pipelineListStatus.rowWork`), or cancel its waiting delete. */
   onStopWork: (vault: VaultListItem) => void;
-  /** Continue (`now` false) or Delete now (`now` true) for a vault being deleted. */
+  /**
+   * Continue (`now` false) or Delete now (`now` true): a delete of the vault
+   * that did not finish, or the delete of the vault or of its backups that runs.
+   */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
   onExport: (vault: VaultListItem) => void;
+  /** Import into vault…, from More options. */
+  onOpenImportInto: (vault: VaultListItem) => void;
   onOpenBackups: (vault: VaultListItem) => void;
   onOpenNote: (vault: VaultListItem) => void;
   onOpenVaultInfo: (vault: VaultListItem) => void;
@@ -106,6 +111,7 @@ export function VaultRow({
   onStopWork,
   onDeleteWork,
   onExport,
+  onOpenImportInto,
   onOpenBackups,
   onOpenNote,
   onOpenVaultInfo,
@@ -140,7 +146,7 @@ export function VaultRow({
     if (rowClick === "file_manager") onOpenFileManager(vault);
     else if (rowClick === "resume_unlock") onUnlock(vault);
     // The button's own arming: a second tap may be needed, and a tap just after a role change does nothing.
-    else if (role === "stop") arming.press(() => onStopWork(vault));
+    else if (role === "stop" || role === "cancel") arming.press(() => onStopWork(vault));
     else arming.press(() => onUnlock(vault));
   };
   const rowLabelKey = vaultRowClickLabelKey(role, rowClick);
@@ -205,6 +211,7 @@ export function VaultRow({
       onOpenSettings={onOpenSettings}
       onOpenDelete={onOpenDelete}
       onExportVault={onExport}
+      onOpenImportInto={onOpenImportInto}
       onOpenFileManager={onOpenFileManager}
       onLockVault={onLock}
       onUnlockVault={onUnlock}

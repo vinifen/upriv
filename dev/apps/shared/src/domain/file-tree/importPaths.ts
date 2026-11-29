@@ -12,6 +12,26 @@ export function importPathSegments(relativePath: string): string[] {
   return relativePath.replace(/\\/g, "/").split("/").filter(Boolean);
 }
 
+/**
+ * The folder a dropped or picked file came from, which core asks after when
+ * the file cannot be read, to tell a file gone from the source gone: the
+ * chosen folder itself for a file inside one (`/mnt/usb/Photos` for
+ * `Photos/x/y.jpg`), as core's own import asks after the chosen item, and
+ * the folder a chosen file sits in. A chosen file is never asked after
+ * itself, or every file gone would read as the source gone.
+ */
+export function sourceFolderOf(osPath: string, relativePath: string): string {
+  const separator = osPath.includes("\\") && !osPath.includes("/") ? "\\" : "/";
+  const parts = osPath.split(/[\\/]/);
+  const depth = importPathSegments(relativePath).length;
+  // A path of two or more parts starts with the chosen folder; a file chosen
+  // alone is one part, and its folder is the one it sits in.
+  const above = Math.max(1, depth - 1);
+  const folder = parts.slice(0, Math.max(1, parts.length - above)).join(separator);
+  if (/^[A-Za-z]:$/.test(folder)) return `${folder}\\`;
+  return folder || separator;
+}
+
 export async function resolveImportDestination(
   vaultId: string,
   baseParentPath: string,

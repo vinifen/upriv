@@ -88,11 +88,17 @@ export const CORE_RPC_COMMANDS = {
   VAULT_CHANGE_KDF: "vault_change_kdf",
   /** A job: the closed vault's storage value sealed with its password, then copied to `config.toml`. */
   VAULT_CHANGE_STORAGE: "vault_change_storage",
-  /** A job after each open: every blob's key copy made the header's. Core decides whether any is due. */
-  VAULT_KEY_COPIES_UPDATE: "vault_key_copies_update",
+  /**
+   * A job after each open: every blob in line with the vault, its key copy the
+   * header's and its size rounded or not. Core decides whether any is due.
+   */
+  VAULT_BLOBS_UPDATE: "vault_blobs_update",
   /** A job: the header from the blobs' key copies, the tree from their records and the backups. */
   VAULT_REBUILD: "vault_rebuild",
-  /** Phase of an in-flight `vault_close` (`flush` | `backup` | null). Light; polled while closing. */
+  /**
+   * Phase of an in-flight `vault_close` (`flush` | `erase` | `backup` | null).
+   * Light; polled while closing.
+   */
   VAULT_CLOSE_PHASE: "vault_close_phase",
   VAULT_CLOSE_HURRY: "vault_close_hurry",
   VAULT_CONFIG_GET: "vault_config_get",
@@ -106,10 +112,8 @@ export const CORE_RPC_COMMANDS = {
   VAULT_CONFIG_SAVE: "vault_config_save",
   /** Deep rename: display name + folder/`[vault].id` migration (vault closed). */
   VAULT_RENAME: "vault_rename",
-  /** A job: each key copy overwritten, then the vault's folder removed. */
+  /** A job on the delete lane: the vault's files go with the chosen mode, its folder last. */
   VAULT_DELETE: "vault_delete",
-  /** Delete now for a running delete: the blobs not reached go with no overwrite. */
-  VAULT_DELETE_HURRY: "vault_delete_hurry",
   VAULT_EXPORT: "vault_export",
   VAULT_UNFINISHED_SWEEP: "vault_unfinished_sweep",
   VAULT_EXPORT_CAPABILITIES: "vault_export_capabilities",
@@ -119,8 +123,18 @@ export const CORE_RPC_COMMANDS = {
   VAULT_IMPORT_FILES_ZIP: "vault_import_files_zip",
   /** One OS file, or the children of one OS folder, streamed into a new vault. */
   VAULT_IMPORT_OS_PATH: "vault_import_os_path",
+  /** One OS file or folder streamed into a closed vault, under its own name in its top folder. */
+  VAULT_IMPORT_INTO: "vault_import_into",
+  /**
+   * The room on the data folder's drive for an import whose walk ran outside
+   * core: the file manager's batch, or a phone's picked folder.
+   */
+  IMPORT_ROOM: "import_room",
   VAULT_IMPORT_PROBE: "vault_import_probe",
   VAULT_FS_LIST: "vault_fs_list",
+  VAULT_FS_SEARCH: "vault_fs_search",
+  VAULT_FS_PROBLEMS: "vault_fs_problems",
+  VAULT_FS_STAT: "vault_fs_stat",
   /** Blobs the open vault set aside in `held/`: files to put back, and pieces. */
   VAULT_FS_HELD: "vault_fs_held",
   VAULT_FS_HELD_RESTORE: "vault_fs_held_restore",
@@ -164,6 +178,10 @@ export const CORE_RPC_COMMANDS = {
   BACKUP_RENAME: "backup_rename",
   /** Stop listing a folder of backups that cannot be reached; its files stay. */
   BACKUP_FOLDER_FORGET: "backup_folder_forget",
+  /**
+   * A job on the delete lane: backups of a closed vault go with the chosen
+   * mode. A delete that did not finish goes on with the mode it began with.
+   */
   BACKUP_DELETE: "backup_delete",
   BACKUP_PROMOTE: "backup_promote",
   /** Zip the closed vault straight into `saves/` where its backups go. */
@@ -191,6 +209,11 @@ export const CORE_RPC_COMMANDS = {
    * writes none now.
    */
   JOB_SKIP_BACKUP: "job_skip_backup",
+  /**
+   * Delete now for that job: what it has not overwritten yet goes with no
+   * overwrite. `hurried: false` when no job runs under that id.
+   */
+  JOB_HURRY: "job_hurry",
 } as const;
 
 /**

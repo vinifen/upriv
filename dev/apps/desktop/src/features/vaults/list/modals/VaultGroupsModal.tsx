@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Modal } from "@/components/ui";
+import { Button, Modal, Toast } from "@/components/ui";
 import { AppSettingsGroupsSection } from "@/features/system/settings/appSettingsForm";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useErrorToast } from "@/hooks/useErrorToast";
@@ -41,7 +41,7 @@ export function VaultGroupsModal({
   onDirtyChange,
 }: VaultGroupsModalProps) {
   const { t } = useTranslation();
-  const { showError } = useErrorToast();
+  const { toast, dismiss, showError } = useErrorToast();
   const { settingsOnDisk, reportVaultRootIntegrityFailure } = useAppSettingsContext();
 
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
@@ -265,6 +265,8 @@ export function VaultGroupsModal({
           }}
         />
       </div>
+      {/* A portal: it shows above this window. */}
+      <Toast toast={toast} onDismiss={dismiss} />
     </Modal>
   );
 }

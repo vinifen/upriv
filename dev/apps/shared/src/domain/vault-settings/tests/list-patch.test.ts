@@ -21,6 +21,7 @@ describe("vaultSettingsToListPatch", () => {
         hidden: true,
         password_hint: "  street name  ",
       },
+      security: { overwrite: "all" },
     });
     expect(vaultSettingsToListPatch(config)).toEqual({
       id: config.vault.id,
@@ -29,11 +30,13 @@ describe("vaultSettingsToListPatch", () => {
       note: "Tax stuff",
       hidden: true,
       passwordHint: "street name",
+      overwrite: "all",
     });
     const row = vaultListItemFixture({ id: config.vault.id, storageMode: "encrypted_dir" });
-    expect(applyVaultSettingsListPatch(row, vaultSettingsToListPatch(config)).storageMode).toBe(
-      "encrypted_dir",
-    );
+    const patched = applyVaultSettingsListPatch(row, vaultSettingsToListPatch(config));
+    expect(patched.storageMode).toBe("encrypted_dir");
+    // Delete vault starts on it, and the Backups window names it, with no reload.
+    expect(patched.overwrite).toBe("all");
   });
 
   it("moves the row's mode only through a Storage change", () => {

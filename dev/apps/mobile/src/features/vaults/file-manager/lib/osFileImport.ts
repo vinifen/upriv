@@ -13,7 +13,7 @@ import {
   sanitizeLogicalFileName,
   type VaultBinaryByteSource,
 } from "@upriv/shared";
-import { safReleaseImportTree } from "@/platform/native/safVaultRoot";
+import { checkTree, safReleaseImportTree } from "@/platform/native/safVaultRoot";
 import { safDocumentName } from "./safDocumentName";
 
 export interface MobileImportFile {
@@ -119,6 +119,20 @@ export async function finishMobileImportSession(
   }
   await retryPendingPickerCacheWipes();
   if (releaseSafTree) safReleaseImportTree(releaseSafTree);
+}
+
+/**
+ * Whether a picked folder still answers: its grant holds and its volume is
+ * there. Asked after one of its documents could not be read, to tell a
+ * document gone from the folder gone.
+ */
+export async function pickedFolderAnswers(treeUri: string): Promise<boolean> {
+  try {
+    checkTree(treeUri);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** `file://` / absolute path the native core can `File::open`. Not `content://`. */

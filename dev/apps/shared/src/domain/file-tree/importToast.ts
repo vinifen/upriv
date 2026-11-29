@@ -1,5 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
+import { importStoppedOutText } from "../vault-create/importBlocked";
 
 export type ImportOutcomeToast = {
   primary: I18nKey;
@@ -20,6 +21,21 @@ export function formatImportOutcomeToast(
     message += ` ${tr(extra.key, { count: extra.count })}`;
   }
   return message;
+}
+
+/**
+ * The toast a batch the person stopped ends with: how many files got in, and
+ * how many did not (those the stop kept out and those that could not be
+ * read).
+ */
+export function formatStoppedImportToast(
+  imported: number,
+  notIn: number,
+  tr: (key: I18nKey, params?: I18nParams) => string,
+): string {
+  const stopped = tr("modal.file_manager.toast.import_stopped", { count: String(imported) });
+  const out = importStoppedOutText(notIn, tr);
+  return out ? `${stopped} ${out}` : stopped;
 }
 
 /** Toast parts after an import batch — never treat skipped binaries as imported. */

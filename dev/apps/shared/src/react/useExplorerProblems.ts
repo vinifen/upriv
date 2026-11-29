@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   treeFileProblems,
-  type FileTreeNode,
+  type ProblemFileEntry,
   type TreeFileProblems,
   type VaultWorkspaceAction,
   type VaultWorkspaceState,
 } from "../domain";
+import type { VaultFileSystemService } from "../services";
 import type { ExplorerSearch } from "./useExplorerSearch";
 
 export interface ExplorerProblems {
@@ -19,17 +20,42 @@ export interface ExplorerProblems {
 
 /**
  * The files of one vault that cannot be read in full, and the explorer view
- * that shows only them. Showing it opens the folders that hold them, so they
+ * that shows only them. Core counts them in every listing (`problemCount`);
+ * while any exists, their paths come from `vault_fs_problems`, once per
+ * `revision`. A fetch that fails keeps the last list. Showing it opens the folders that hold them, so they
  * stay easy to find once the view ends, and closes the search bar; opening the
  * search bar ends it. It ends by itself once no file is marked.
  */
 export function useExplorerProblems(
-  tree: FileTreeNode,
-  workspace: Pick<VaultWorkspaceState, "explorerCollapsed" | "explorerSearchOpen">,
+  fs: Pick<VaultFileSystemService, "listProblems">,
+  vaultId: string,
+  problemCount: number,
+  workspace: Pick<VaultWorkspaceState, "explorerCollapsed" | "explorerSearchOpen" | "treeRevision">,
   dispatch: (action: VaultWorkspaceAction) => void,
   showSearch: ExplorerSearch["show"],
 ): ExplorerProblems {
-  const problems = useMemo(() => treeFileProblems(tree), [tree]);
+  const [files, setFiles] = useState<{ vaultId: string; files: ProblemFileEntry[] } | null>(null);
+  const { treeRevision } = workspace;
+  useEffect(() => {
+    if (problemCount === 0) {
+      setFiles(null);
+      return;
+    }
+    let cancelled = false;
+    fs.listProblems(vaultId).then(
+      (next) => {
+        if (!cancelled) setFiles({ vaultId, files: next });
+      },
+      () => {
+        /* The last list stays until a fetch lands. */
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [fs, problemCount, treeRevision, vaultId]);
+  const listed = problemCount > 0 && files?.vaultId === vaultId ? files.files : null;
+  const problems = useMemo(() => (listed ? treeFileProblems(listed) : null), [listed]);
   const [only, setOnly] = useState(false);
   const problemsRef = useRef(problems);
   problemsRef.current = problems;

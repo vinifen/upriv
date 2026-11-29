@@ -1,10 +1,14 @@
 import type {
-  FileTreeNode,
+  FolderListings,
+  PathKinds,
+  ProblemFileEntry,
+  TreeSearchResult,
   HeldItem,
   VaultFileContent,
   VaultFileLanguage,
 } from "../../domain/file-tree";
 import type { OsFolderAnswer } from "../../domain/folder-lists";
+import type { ImportRoomRequest } from "../../domain/vault-create/importRoom";
 
 /** Slice-only byte source so large files never sit in RAM as one buffer. */
 export interface VaultBinaryByteSource {
@@ -20,13 +24,38 @@ export interface FolderRemoval {
 }
 
 /**
+ * What a delete of an open vault's files answered (`vault_fs_delete`,
+ * `vault_fs_held_delete`): the tree revision after it, and whether the Stop
+ * ended the overwrite of what it let go of, which then waits for the next
+ * normal close.
+ */
+export interface FsDeleted {
+  revision: number;
+  stopped: boolean;
+}
+
+/**
+ * How a delete from the file manager ended: `deleted`; `stopped`, gone, with
+ * the rest of its overwrite left for the next normal close; `cancelled`,
+ * stopped before core started it, so nothing went; or `failed`.
+ */
+export type FileDeleteEnd = "deleted" | "stopped" | "cancelled" | "failed";
+
+/**
  * Open-vault workspace file tree. Mutations persist into `store/` via the
  * daemon / FFI. Path-kind helpers stay sync (extension only).
  */
 export interface VaultFileSystemService {
   resetSession(vaultId: string): void;
   getTreeRevision(vaultId: string): Promise<number>;
-  getFileTree(vaultId: string): Promise<FileTreeNode>;
+  /** The direct children of each folder of `paths` (`vault_fs_list`), from one snapshot. */
+  listFolders(vaultId: string, paths: readonly string[]): Promise<FolderListings>;
+  /** The entries whose name holds `query` and the folders that lead to them (`vault_fs_search`). */
+  searchTree(vaultId: string, query: string): Promise<TreeSearchResult>;
+  /** Every file that cannot be read in full (`vault_fs_problems`). */
+  listProblems(vaultId: string): Promise<ProblemFileEntry[]>;
+  /** Whether each path is a file, a folder, or gone (`vault_fs_stat`). */
+  statPaths(vaultId: string, paths: readonly string[]): Promise<PathKinds>;
   getFileContent(vaultId: string, path: string): Promise<VaultFileContent | null>;
   /** Free RAM can hold a preview of this file. */
   previewFits(vaultId: string, path: string): Promise<boolean>;
@@ -50,20 +79,35 @@ export interface VaultFileSystemService {
   /**
    * Daemon/FFI streams `osPath` into `store/` (no renderer/JSON file bytes),
    * as the job `job`. The file is in the sealed index when this resolves; a
-   * stop rejects with `job_cancelled` and leaves nothing of it.
+   * stop rejects with `job_cancelled` and leaves nothing of it. A file that
+   * cannot be read rejects with `import_source_unreadable`, or with
+   * `import_source_gone` when `sourceFolder`, the folder it came from (the
+   * chosen folder, or the folder a chosen file sits in: `sourceFolderOf`),
+   * no longer answers either.
    */
   importFileFromOsPath(
     vaultId: string,
     parentPath: string,
     fileName: string,
     osPath: string,
+    sourceFolder: string,
     job: string,
   ): Promise<string | null>;
+  /**
+   * The room for a batch on the data folder's drive, before its first file:
+   * the largest file the drive holds when one of the files is above it,
+   * otherwise `null`. Files that do not fit reject with `import_space_short`.
+   */
+  importRoom(request: ImportRoomRequest): Promise<number | null>;
   createFolder(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
   ensureFolder(vaultId: string, parentPath: string, folderName: string): Promise<string | null>;
   renamePath(vaultId: string, path: string, newName: string): Promise<string | null>;
-  /** True once `path` is gone, also when it was gone already. */
-  deletePath(vaultId: string, path: string): Promise<boolean>;
+  /**
+   * Delete `path` as the job `job` (`vault_fs_delete`), whose Stop
+   * (`job_cancel`) ends the overwrite of what the delete lets go of. A path
+   * gone already counts as deleted.
+   */
+  deletePath(vaultId: string, path: string, job: string): Promise<FileDeleteEnd>;
   movePath(vaultId: string, fromPath: string, toFolderPath: string): Promise<string | null>;
   /**
    * Where `path` is in the OS: on the unlocked folder of an encrypted vault,
@@ -83,7 +127,11 @@ export interface VaultFileSystemService {
    * and the tree revision.
    */
   restoreHeld(vaultId: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
-  /** Delete these set-aside items for good. Resolves to the tree revision. */
-  deleteHeld(vaultId: string, names: string[]): Promise<number>;
+  /**
+   * Delete these set-aside items for good as the job `job`
+   * (`vault_fs_held_delete`), whose Stop ends the overwrite as `deletePath`'s
+   * does.
+   */
+  deleteHeld(vaultId: string, names: string[], job: string): Promise<FsDeleted>;
   languageFromPath(path: string): VaultFileLanguage;
 }

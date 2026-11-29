@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { findNode } from "../treeUtils";
-import { foldersToExpandOnImport, resolveImportDestination } from "../importPaths";
+import { foldersToExpandOnImport, resolveImportDestination, sourceFolderOf } from "../importPaths";
 import {
   createVaultFile,
   createVaultFolder,
@@ -115,9 +115,9 @@ describe("folder import name policy", () => {
     ]);
 
     expect(skipped).toBe(0);
-    expect(paths).toEqual(["/pack/CON_.txt", "/pack/file_.md", "/pack/file_-2.md"]);
+    expect(paths).toEqual(["/pack/CON_.txt", "/pack/file_.md", "/pack/file__2.md"]);
     expect(getVaultFileContent(VAULT, "/pack/file_.md")?.content).toBe("q");
-    expect(getVaultFileContent(VAULT, "/pack/file_-2.md")?.content).toBe("p");
+    expect(getVaultFileContent(VAULT, "/pack/file__2.md")?.content).toBe("p");
   });
 
   it("does not create empty folders that were never listed as file ancestors", async () => {
@@ -165,5 +165,24 @@ describe("folder import name policy", () => {
 
   it("keeps double spaces when creating a file", () => {
     expect(createVaultFile(VAULT, "/", "My  Notes.md")).toBe("/My  Notes.md");
+  });
+});
+
+describe("sourceFolderOf", () => {
+  it("is the chosen folder for a file inside one", () => {
+    expect(sourceFolderOf("/home/a/Trip/day0/x.jpg", "Trip/day0/x.jpg")).toBe("/home/a/Trip");
+    expect(sourceFolderOf("/mnt/usb/Photos/y.jpg", "Photos/y.jpg")).toBe("/mnt/usb/Photos");
+    expect(sourceFolderOf("C:\\Users\\a\\Trip\\x.jpg", "Trip/x.jpg")).toBe("C:\\Users\\a\\Trip");
+  });
+
+  it("is the folder a file chosen alone sits in", () => {
+    expect(sourceFolderOf("/home/a/x.jpg", "x.jpg")).toBe("/home/a");
+    expect(sourceFolderOf("C:\\Users\\a\\x.jpg", "x.jpg")).toBe("C:\\Users\\a");
+  });
+
+  it("keeps a drive's or the system's root", () => {
+    expect(sourceFolderOf("/x.jpg", "x.jpg")).toBe("/");
+    expect(sourceFolderOf("D:\\x.jpg", "x.jpg")).toBe("D:\\");
+    expect(sourceFolderOf("/Trip/x.jpg", "Trip/x.jpg")).toBe("/Trip");
   });
 });

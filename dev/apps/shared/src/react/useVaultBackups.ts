@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { VaultBackupSection } from "../domain";
 import type { BackupService } from "../services";
 
-/** A vault's backups, one section per folder, and what the Backups window does with them. */
+/**
+ * A vault's backups, one section per folder, and what the Backups window
+ * does with them: list, pin, rename, and forget a folder. Deletes go through
+ * the delete queue the vault list owns (`useDeleteQueue`).
+ */
 export function useVaultBackups(
   backupService: BackupService,
   vaultId: string | null,
   open: boolean,
-  /** Bumped when a list-owned Back up now finishes, so an open modal reloads. */
+  /** Bumped when list-owned work on its backups ends (Back up now, a delete), so an open modal reloads. */
   refreshToken = 0,
 ) {
   const [sections, setSections] = useState<VaultBackupSection[]>([]);
@@ -107,14 +111,6 @@ export function useVaultBackups(
     return keys.length > 0 && keys.every((key) => known.has(key));
   }, []);
 
-  const deleteBackups = useCallback(
-    async (keys: readonly string[]) => {
-      if (!listed(keys)) return;
-      await change((id) => backupService.deleteBackups(id, keys));
-    },
-    [backupService, change, listed],
-  );
-
   /** Promote standard backups to saves one by one, then read the list once. */
   const promoteToSave = useCallback(
     async (keys: readonly string[]) => {
@@ -148,7 +144,6 @@ export function useVaultBackups(
     isLoading,
     isBusy,
     error,
-    deleteBackups,
     promoteToSave,
     renameBackup,
     forgetFolder,

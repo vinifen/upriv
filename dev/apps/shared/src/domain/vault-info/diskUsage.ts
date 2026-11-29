@@ -6,16 +6,35 @@ export interface VaultDiskUsage {
   heldBytes: number;
   /** About what the vault's files hold, as core last recorded it; `null` until it did. */
   filesBytes: number | null;
+  /** In the waiting folder: what the vault let go of, which the next normal close overwrites. */
+  erasing: VaultErasingUsage;
+}
+
+/** What waits in a vault's waiting folder for its overwrite. */
+export interface VaultErasingUsage {
+  items: number;
+  bytes: number;
 }
 
 function isByteCount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-/** A `vault_disk_usage` answer; null when it is not one. */
+/** A `vault_disk_usage` answer; null when it is not one. Counts it lacks read as zero. */
 export function parseVaultDiskUsage(raw: unknown): VaultDiskUsage | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { storeBytes, heldBytes, filesBytes } = raw as Record<string, unknown>;
+  const { storeBytes, heldBytes, filesBytes, erasingItems, erasingBytes } = raw as Record<
+    string,
+    unknown
+  >;
   if (!isByteCount(storeBytes) || !isByteCount(heldBytes)) return null;
-  return { storeBytes, heldBytes, filesBytes: isByteCount(filesBytes) ? filesBytes : null };
+  return {
+    storeBytes,
+    heldBytes,
+    filesBytes: isByteCount(filesBytes) ? filesBytes : null,
+    erasing: {
+      items: isByteCount(erasingItems) ? erasingItems : 0,
+      bytes: isByteCount(erasingBytes) ? erasingBytes : 0,
+    },
+  };
 }

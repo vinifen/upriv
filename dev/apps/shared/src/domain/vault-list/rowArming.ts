@@ -3,10 +3,11 @@ import { isVaultPipelineDisplayBusy, type VaultDisplayStatus, type VaultRowWork 
 
 /**
  * Two-press buttons on a vault row: the first press arms the button (it turns
- * red and pulses), a second press within `ROW_ARM_WINDOW_MS` runs it. Stop
- * asks for the second press while `ui.lifecycle_confirm_stop` is on, Lock
- * while `ui.lifecycle_confirm_lock` is on. Unlock never does: it only opens
- * its password window. Windows never do either.
+ * red and pulses), a second press within `ROW_ARM_WINDOW_MS` runs it. Stop,
+ * and Cancel of a waiting delete, ask for the second press while
+ * `ui.lifecycle_confirm_stop` is on, Lock while `ui.lifecycle_confirm_lock`
+ * is on. Unlock never does: it only opens its password window. Windows never
+ * do either.
  */
 
 /** A second press sooner than this is the same double click, not a confirmation. */
@@ -38,12 +39,13 @@ export interface RowPressInput {
 /**
  * What the open/close button of a vault row does now. Work the row can stop
  * puts Stop in its place: `stop`, then `stop_final` in the step it cannot
- * stop, and `stopping` once asked. `busy` is work without a row Stop (a close,
- * a delete). A delete that did not finish puts Continue there
- * (`continue_delete`).
+ * stop, and `stopping` once asked. A delete waiting in the queue puts Cancel
+ * there (`cancel`), since nothing was touched for it. `busy` is work without
+ * a row Stop (a close, a running delete). A delete that did not finish puts
+ * Continue there (`continue_delete`).
  */
 export type VaultRowButtonRole =
-  "unlock" | "lock" | "busy" | "stop" | "stop_final" | "stopping" | "continue_delete";
+  "unlock" | "lock" | "busy" | "stop" | "cancel" | "stop_final" | "stopping" | "continue_delete";
 
 export function vaultRowButtonRole(
   status: VaultDisplayStatus,
@@ -51,7 +53,10 @@ export function vaultRowButtonRole(
   /** `isVaultDeleteUnfinished`: the row is `deleting` and no delete of it runs. */
   deleteUnfinished = false,
 ): VaultRowButtonRole {
-  if (work?.stop === "ready") return "stop";
+  // A running delete has no row Stop, so a delete row's Stop is a waiting one's.
+  if (work?.stop === "ready") {
+    return status === "deleting" || status === "deleting_backups" ? "cancel" : "stop";
+  }
   if (work?.stop === "final") return "stop_final";
   if (work?.stop === "stopping") return "stopping";
   if (status === "open") return "lock";
@@ -63,8 +68,8 @@ export function vaultRowButtonRole(
 /**
  * What a click on the row itself does. A running or waiting open reopens its
  * password window, and an open vault opens its file manager: a row click
- * never locks. Any other row presses its button when that is Unlock or Stop
- * (through the same arming), and does nothing otherwise.
+ * never locks. Any other row presses its button when that is Unlock, Stop, or
+ * Cancel (through the same arming), and does nothing otherwise.
  */
 export type VaultRowClick = "file_manager" | "resume_unlock" | "button" | null;
 
@@ -74,7 +79,7 @@ export function vaultRowClick(
 ): VaultRowClick {
   if (row.resumeOpen) return "resume_unlock";
   if (row.open) return "file_manager";
-  return role === "stop" || role === "unlock" ? "button" : null;
+  return role === "stop" || role === "cancel" || role === "unlock" ? "button" : null;
 }
 
 /** The accessible name of the row while a click does something (`vaultRowClick`). */
@@ -88,7 +93,11 @@ export function vaultRowClickLabelKey(
     case "resume_unlock":
       return "action.unlock";
     case "button":
-      return role === "stop" ? "action.stop" : "action.unlock";
+      return role === "stop"
+        ? "action.stop"
+        : role === "cancel"
+          ? "action.cancel"
+          : "action.unlock";
     case null:
       return null;
   }
@@ -99,7 +108,7 @@ export function vaultRowButtonTwoStep(
   role: VaultRowButtonRole,
   ui: { lifecycle_confirm_stop: boolean; lifecycle_confirm_lock: boolean },
 ): boolean {
-  if (role === "stop") return ui.lifecycle_confirm_stop;
+  if (role === "stop" || role === "cancel") return ui.lifecycle_confirm_stop;
   if (role === "lock") return ui.lifecycle_confirm_lock;
   return false;
 }

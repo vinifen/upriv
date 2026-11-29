@@ -2,23 +2,24 @@ import {
   createLiveVaultService,
   isContentUri,
   newJobId,
-  parseImportBlocked,
   RpcError,
   type CreateVaultInput,
 } from "@upriv/shared";
 import {
   rpcImportContentUri,
+  rpcImportRoom,
   rpcVaultConfigGet,
   rpcVaultDiskUsage,
   rpcVaultConfigSave,
   rpcVaultCreate,
   rpcVaultDelete,
-  rpcVaultDeleteHurry,
   rpcVaultDiscardImport,
   rpcVaultExportCapabilities,
   rpcVaultExportToFolder,
   rpcVaultImport7z,
+  rpcVaultClosePhase,
   rpcVaultImportFilesZip,
+  rpcVaultImportInto,
   rpcVaultImportOsPath,
   rpcVaultImportZip,
   rpcVaultIngestDirectory,
@@ -32,15 +33,17 @@ import {
   contentTreeClaimedForCreate,
   importContentTree,
   releaseContentJob,
-  rememberContentTree,
+  setContentImportFilling,
   type ContentImportTree,
   type ContentTreeImportIo,
 } from "./contentTreeImport";
 import { releaseImportCache } from "./importCache";
 import { mountDeviceTrees } from "./deviceTrees";
-import { nativeExportTrees } from "./exportTrees";
+import { nativePickedTrees } from "./pickedTrees";
+import { checkTree } from "./safVaultRoot";
 
 const contentIo: ContentTreeImportIo = {
+  importRoom: (request) => rpcImportRoom(request),
   createVault(input, job) {
     return rpcVaultCreate(input, job, true);
   },
@@ -53,26 +56,27 @@ const contentIo: ContentTreeImportIo = {
   addFile(id, logicalPath, uri, job) {
     return rpcImportContentUri(id, logicalPath, uri, job);
   },
-  close(id, stopped) {
-    return rpcVaultFinishImport(id, stopped);
+  async folderAnswers(directoryUri) {
+    try {
+      checkTree(directoryUri);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  filling: setContentImportFilling,
+  close(id, end) {
+    return rpcVaultFinishImport(id, end);
   },
   abort(id) {
     return rpcVaultDiscardImport(id);
   },
 };
 
-/**
- * Run a picked folder's import, then let its listing go. An import refused for
- * items it names keeps the listing as the wizard's pick, so "Import without
- * them" can run it again; closing that window lets it go
- * (`releasePendingImport`).
- */
+/** Run a picked folder's import, then let its listing go. */
 async function finishContentImport<T>(tree: ContentImportTree, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
-  } catch (error) {
-    if (parseImportBlocked(error)?.whole === false) rememberContentTree(tree);
-    throw error;
   } finally {
     releaseContentJob(tree);
     await releaseImportCache(tree.directoryUri).catch(() => undefined);
@@ -87,7 +91,7 @@ async function finishImport<T>(path: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
-/** Native → `upriv-ffi` vault list / create / import / config / rename / delete / export. */
+/** Native → `upriv-ffi` vault list / create / import / import into / config / rename / delete / export. */
 export const nativeVaultService = createLiveVaultService({
   async listVaults() {
     return rpcVaultList();
@@ -113,15 +117,19 @@ export const nativeVaultService = createLiveVaultService({
   async deleteVault(vaultId, input) {
     return rpcVaultDelete(vaultId, input);
   },
-  async hurryDelete(vaultId) {
-    return rpcVaultDeleteHurry(vaultId);
-  },
   // A picked folder is reached at its tree's root, so Rust writes the file straight into it.
   async exportVaultToFolder(vaultId, request, destDir, job) {
-    return nativeExportTrees.withExportFolder(destDir, job, (dir) =>
+    return nativePickedTrees.withPickedFolder(destDir, job, (dir) =>
       rpcVaultExportToFolder(vaultId, request, dir, job),
     );
   },
+  // The picked folder is reached at its tree's root, so core walks and reads
+  // it there, under the name its picker gave.
+  importInto: (vaultId, input, job) =>
+    nativePickedTrees.withPickedFolder(input.source, job, (root) =>
+      rpcVaultImportInto(vaultId, { ...input, source: root }, job),
+    ),
+  closePhase: (vaultId) => rpcVaultClosePhase(vaultId),
   async exportCapabilities() {
     return rpcVaultExportCapabilities();
   },
@@ -132,8 +140,8 @@ export const nativeVaultService = createLiveVaultService({
   async sweepUnfinished() {
     const { folders, removedVaults } = await rpcVaultUnfinishedSweep();
     for (const folder of folders) {
-      await nativeExportTrees
-        .withExportFolder(folder, newJobId(), () => rpcVaultUnfinishedSweep())
+      await nativePickedTrees
+        .withPickedFolder(folder, newJobId(), () => rpcVaultUnfinishedSweep())
         .catch(() => undefined);
     }
     return { removedVaults };

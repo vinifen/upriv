@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { mergeVaultListSnapshot } from "../mergeSnapshot";
+import { mergeVaultListSnapshot, withOutsideBackups } from "../mergeSnapshot";
 import { vaultListItemFixture } from "./fixtures";
+
+describe("withOutsideBackups", () => {
+  const rows = [
+    vaultListItemFixture({ id: "notes", outsideBackups: false }),
+    vaultListItemFixture({ id: "photos", outsideBackups: true }),
+  ];
+
+  it("patches only the row of that vault", () => {
+    const next = withOutsideBackups(rows, "notes", true);
+    expect(next).not.toBe(rows);
+    expect(next[0]?.outsideBackups).toBe(true);
+    expect(next[1]).toBe(rows[1]);
+    expect(withOutsideBackups(rows, "photos", false)[1]?.outsideBackups).toBe(false);
+  });
+
+  it("keeps the same array when the row already says so, or the vault is not listed", () => {
+    expect(withOutsideBackups(rows, "notes", false)).toBe(rows);
+    expect(withOutsideBackups(rows, "photos", true)).toBe(rows);
+    expect(withOutsideBackups(rows, "gone", true)).toBe(rows);
+  });
+});
 
 describe("mergeVaultListSnapshot", () => {
   it("keeps a local open session when the fetch started before we opened", () => {

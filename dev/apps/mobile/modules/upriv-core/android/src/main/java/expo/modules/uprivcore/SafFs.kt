@@ -255,8 +255,12 @@ internal abstract class SafTreeFs(
       ?: return err("not_found", "no such file or directory")
     if (directory && !node.dir) return err("not_a_directory", "not a directory")
     if (!directory && node.dir) return err("is_a_directory", "is a directory")
-    if (node.dir && !recursive && listChildren(context, tree, node).isNotEmpty()) {
-      return err("not_empty", "directory not empty")
+    if (node.dir && !recursive) {
+      // The provider deletes a folder with everything in it, so a folder
+      // whose listing failed is never taken for an empty one.
+      val listed = listChildrenResult(context, tree, node)
+      if (!listed.ok) return err("other", "cannot list directory")
+      if (listed.children.isNotEmpty()) return err("not_empty", "directory not empty")
     }
     if (!deleteTree(context, tree, node, recursive)) return err("other", "cannot delete")
     forget(rel)

@@ -32,8 +32,14 @@ export interface CreateVaultService {
     fileName: string;
     kind?: "file" | "backup";
   }): Promise<ImportZipClassification | null>;
-  /** File picker. Resolves `null` when the user cancels. */
-  selectImportPackageForProbe(): Promise<{ path: string; fileName: string } | null>;
-  /** Folder picker. Absent on platforms that have no directory dialog. */
-  selectImportFolder?(): Promise<{ path: string; fileName: string } | null>;
+  /**
+   * File picker, titled `title` where the system shows a title (desktop).
+   * Resolves `null` when the user cancels.
+   */
+  selectImportPackageForProbe(title?: string): Promise<{ path: string; fileName: string } | null>;
+  /**
+   * Folder picker, titled `title` where the system shows a title. Absent on
+   * platforms that have no directory dialog.
+   */
+  selectImportFolder?(title?: string): Promise<{ path: string; fileName: string } | null>;
 }

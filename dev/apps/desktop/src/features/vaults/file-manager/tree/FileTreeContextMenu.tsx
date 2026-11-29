@@ -1,18 +1,12 @@
 import { ContextMenu, type ContextMenuItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
-import { findNode, getParentPath } from "@upriv/shared";
-import type { FileTreeNode } from "@upriv/shared";
+import { getParentPath } from "@upriv/shared";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 
-interface FileTreeContextMenuProps {
-  fm: FileManagerApi;
-  tree: FileTreeNode;
-}
-
-export function FileTreeContextMenu({ fm, tree }: FileTreeContextMenuProps) {
+export function FileTreeContextMenu({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
   const menu = fm.workspace.contextMenu;
-  const node = menu ? findNode(tree, menu.path) : null;
+  const node = menu ? fm.nodeAt(menu.path) : null;
   if (!menu || !node) return null;
 
   const { path } = menu;

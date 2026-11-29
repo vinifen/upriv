@@ -46,7 +46,12 @@ import {
   PasswordWeaknessNotice,
   Select,
 } from "@/components/ui";
-import { IntegerInput, PolicyRadioOption, SettingsAccordionSection } from "@/components/settings";
+import {
+  IntegerInput,
+  PolicyRadioOption,
+  SettingsAccordionSection,
+  VaultSettingsOverwritingSection,
+} from "@/components/settings";
 import {
   FieldHint,
   FieldLabel,
@@ -664,6 +669,16 @@ function CreateVaultGeneralStep({
             onAutoCloseChange={(patch) =>
               onChange({ auto_close: { ...draft.auto_close, ...patch } })
             }
+          />
+        </SettingsLockedFields>
+      </SettingsAccordionSection>
+
+      <SettingsAccordionSection title={t("modal.settings.section.overwriting")} defaultOpen>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsOverwritingSection
+            config={draft.security}
+            plaintext={draft.storage.mode === "upriv_plain"}
+            onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
           />
         </SettingsLockedFields>
       </SettingsAccordionSection>

@@ -6,6 +6,7 @@ import {
   VAULT_PIPELINE_ERROR_CODES,
   VaultPipelineError,
   createDefaultAppSettings,
+  emptyImportList,
   isMockLifecyclePasswordValid,
   isRpcError,
   isVaultPipelineError,
@@ -149,6 +150,7 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
         device: null,
         status: "ok",
         entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
+        deleting: [],
       },
     ],
   };
@@ -291,6 +293,8 @@ export function createMobileMockServices(): AppServices {
       canPersistSettings: true,
       canDeleteVault: true,
       canExportVault: true,
+      // A mock vault holds no store to stream files into.
+      canImportInto: false,
       async listVaults() {
         return [...listMockVaultSeedRows(), ...extraCreatedVaults].map((v) => {
           const settings = getMockVaultSettings(v.id);
@@ -332,7 +336,17 @@ export function createMobileMockServices(): AppServices {
           importVaultFile(id, "/", VAULT_WELCOME_README_PATH.slice(1), input.welcome.readme);
           setVaultFileContent(id, UPRIV_WORKSPACE_PATH, input.welcome.workspace);
         }
-        return { vault: item, leftOut: 0, stopped: false };
+        return {
+          vault: item,
+          leftOut: 0,
+          unreadable: emptyImportList(),
+          notReached: 0,
+          stopped: false,
+          removed: false,
+        };
+      },
+      async importInto() {
+        throw new RpcError("not_implemented", "mock: import into a vault is not implemented");
       },
       async diskUsage() {
         return null;
@@ -378,9 +392,6 @@ export function createMobileMockServices(): AppServices {
         removeRemappedMockSeedVault(vaultId);
         return { outside: "none" as const, folder: null };
       },
-      async hurryDelete() {
-        return false;
-      },
       // A mock pick is not a real folder: report the file core would write there.
       async exportToFolder(vault, request, destDir) {
         // A `.7z` or a plain-text `.zip` unlocks the vault with its password, as core does.
@@ -407,13 +418,16 @@ export function createMobileMockServices(): AppServices {
 
     vaultGroups: mockGroups.service,
 
-    // Mock exports and saves finish at once: nothing runs to watch or stop.
+    // Mock exports, saves, and deletes finish at once: nothing runs to watch, stop, or hurry.
     jobs: {
       async status() {
         return null;
       },
       async cancel() {},
       async skipBackup() {
+        return false;
+      },
+      async hurry() {
         return false;
       },
     },
@@ -537,11 +551,12 @@ export function createMobileMockServices(): AppServices {
       async listBackups(vaultId) {
         return mockBackupListing(vaultId);
       },
-      async deleteBackups(vaultId, keys) {
+      // A mock backup has no bytes to overwrite: the delete removes it at once, in every mode.
+      async deleteBackups(vaultId, { keys }) {
         const gone = new Set(keys);
-        MOCK_BACKUPS[vaultId] = (MOCK_BACKUPS[vaultId] ?? []).filter(
-          (entry) => !gone.has(entry.key),
-        );
+        const before = MOCK_BACKUPS[vaultId] ?? [];
+        MOCK_BACKUPS[vaultId] = before.filter((entry) => !gone.has(entry.key));
+        return { removed: before.length - MOCK_BACKUPS[vaultId].length, keptFolders: [] };
       },
       async promoteToSave(vaultId, key) {
         MOCK_BACKUPS[vaultId] = (MOCK_BACKUPS[vaultId] ?? []).map((entry) =>
@@ -563,7 +578,7 @@ export function createMobileMockServices(): AppServices {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[-T:]/g, "");
         const entry = mockBackup(vaultId, stamp, 128_000, true);
         MOCK_BACKUPS[vaultId] = [entry, ...(MOCK_BACKUPS[vaultId] ?? [])];
-        return { backup: { ...entry }, switches: [] };
+        return { backup: { ...entry }, switches: [], outsideBackups: false };
       },
       async exportTo(vaultId, keys, destDir) {
         return { path: `${destDir}/${backupExportFilename(keys, vaultId)}`, size: keys.length };

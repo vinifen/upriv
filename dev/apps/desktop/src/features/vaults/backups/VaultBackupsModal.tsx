@@ -13,23 +13,34 @@ import {
   type DropdownMenuItem,
 } from "@/components/ui";
 import {
+  BACKUP_EXPORT_PROGRESS_COPY,
   BACKUP_NAME_MAX_CHARS,
   BACKUP_SAVE_PROGRESS_COPY,
+  DEFAULT_DELETE_MODE,
+  DELETE_MODE_I18N,
   backupDeleteConfirmPhrase,
   backupExportFilename,
   backupExportRowKey,
   backupListSections,
+  deleteModeOverwrites,
   deviceName,
   backupSectionSelection,
   formatBytes,
   fileNameOfPath,
   formatBackupDate,
+  jobStepCopy,
   matchesBackupDeleteConfirmation,
   normalizeBackupName,
+  queuedBackupKeys,
   toggleBackupSection,
+  vaultConfigEditLockedI18nKey,
   type BackupListSection,
   type BackupSectionKind,
   type BackupSectionSelection,
+  type DeleteMode,
+  type QueuedBackupState,
+  type QueuedDelete,
+  type VaultBackupDeleting,
   type VaultBackupEntry,
   type VaultListItem,
 } from "@upriv/shared";
@@ -38,17 +49,20 @@ import { useTranslation } from "@/i18n";
 import { useErrorToast } from "@/hooks/useErrorToast";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useRevealWhen } from "@/hooks/useRevealWhen";
+import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { VaultSettingsSection, settingsControlClass } from "@/components/settings";
 import {
   useOsNames,
   useBackupExportStep,
   useVaultBackups,
   type BackupExportJob,
+  type DeleteQueueView,
   type PasswordChangeBackupStep,
   type VaultBackupJob,
   type VaultCloseBackupWork,
 } from "@upriv/shared/react";
-import { BackupExportFolderStep, BackupExportProgress } from "./BackupExportPanel";
+import { BackupExportFolderStep } from "./BackupExportPanel";
+import { BackupJobProgress } from "./BackupJobProgress";
 
 const backupCheckboxClass =
   "h-4 w-4 shrink-0 rounded border-outline-variant/50 bg-surface-container-high text-accent focus:ring-accent/40";
@@ -70,7 +84,10 @@ interface VaultBackupsModalProps {
   changeBackup: PasswordChangeBackupStep | null;
   /** Stop only that zip: the password change goes on without it. */
   onStopChangeBackup: () => void;
-  /** Bumped when Back up now, a close's backup, or Back up first ends, so the open list reloads. */
+  /**
+   * Bumped when Back up now, a close's backup, Back up first, or a delete of
+   * this vault's backups ends, so the open list reloads.
+   */
   listRefreshToken: number;
   onClose: () => void;
   onCreateVaultFromBackup?: (backup: VaultBackupEntry) => void;
@@ -84,6 +101,21 @@ interface VaultBackupsModalProps {
   onExportBusy: () => void;
   /** Ask the running export to stop (`job_cancel`); core removes its unfinished file. */
   onStopExport: () => void;
+  /** Deleting backups is allowed now (`action.delete_backups`). */
+  deleteAllowed: boolean;
+  /** The delete queue, which the list owns: a delete outlives this window. */
+  deleteQueue: DeleteQueueView;
+  /**
+   * Put a delete of these backups in the queue. Core deletes them in the
+   * vault's Overwriting mode, and a key whose delete did not finish goes on
+   * with the mode it began with; `mode` stands for them in the queue (its
+   * step, and whether Delete now applies). False when the queue refuses it.
+   */
+  onDelete: (keys: readonly string[], mode: DeleteMode, now: boolean) => boolean;
+  /** Take a waiting delete out of the queue. */
+  onCancelDelete: (id: string) => void;
+  /** Delete now for the running delete (`job_hurry`), once its window confirmed it. */
+  onDeleteNow: () => void;
 }
 
 export function VaultBackupsModal({
@@ -105,14 +137,18 @@ export function VaultBackupsModal({
   onExport,
   onExportBusy,
   onStopExport,
+  deleteAllowed,
+  deleteQueue,
+  onDelete,
+  onCancelDelete,
+  onDeleteNow,
 }: VaultBackupsModalProps) {
   const { locale, t } = useTranslation();
-  const { toast, dismiss, showError, errorText } = useErrorToast();
+  const { toast, dismiss, show, showError, errorText } = useErrorToast();
   const backupService = useBackupService();
   const vaultId = vault?.id ?? null;
   const {
     sections: folders,
-    deleteBackups,
     promoteToSave,
     renameBackup,
     forgetFolder,
@@ -131,10 +167,37 @@ export function VaultBackupsModal({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [deleteTargets, setDeleteTargets] = useState<string[] | null>(null);
   const [confirmText, setConfirmText] = useState("");
+  /** Delete now waiting for its window: of the running delete, or of the unfinished ones. */
+  const [deleteNowFor, setDeleteNowFor] = useState<"running" | "unfinished" | null>(null);
   const confirmInputId = useId();
   const confirmRef = useRevealWhen<HTMLDivElement>(deleteTargets !== null);
 
   const rowKeys = useMemo(() => backups.map((entry) => entry.key), [backups]);
+  /** This vault's backups a delete in the queue covers: shown as deleting or queued. */
+  const covered = useMemo(
+    () =>
+      vaultId === null
+        ? new Map<string, QueuedBackupState>()
+        : queuedBackupKeys(vaultId, deleteQueue.running, deleteQueue.waiting),
+    [deleteQueue.running, deleteQueue.waiting, vaultId],
+  );
+  // This vault's backup deletes in the queue, in order: the running one, then those waiting.
+  const runningDelete =
+    deleteQueue.running?.kind === "backups" && deleteQueue.running.vaultId === vaultId
+      ? deleteQueue.running
+      : null;
+  const waitingDeletes = deleteQueue.waiting.filter(
+    (item): item is Extract<QueuedDelete, { kind: "backups" }> =>
+      item.kind === "backups" && item.vaultId === vaultId,
+  );
+  /** Zips whose delete started and did not finish, which no delete in the queue covers. */
+  const unfinished = useMemo(
+    () => folders.flatMap((folder) => folder.deleting).filter((zip) => !covered.has(zip.key)),
+    [covered, folders],
+  );
+  // Continue goes on with each zip's own mode; this one stands for them in the queue.
+  const unfinishedMode: DeleteMode =
+    unfinished.find((zip) => deleteModeOverwrites(zip.mode))?.mode ?? "none";
   const exportStep = useBackupExportStep({
     folder: exportFolder,
     open,
@@ -154,9 +217,10 @@ export function VaultBackupsModal({
   const deleteCount = deleteTargets?.length ?? 0;
   const canConfirmDelete =
     vault !== null &&
+    deleteAllowed &&
     deleteTargets !== null &&
     deleteCount > 0 &&
-    matchesBackupDeleteConfirmation(confirmText, vault.displayName, deleteCount);
+    matchesBackupDeleteConfirmation(confirmText, vault.id, deleteCount);
 
   useEffect(() => {
     if (!open) {
@@ -164,6 +228,7 @@ export function VaultBackupsModal({
       setDeleteTargets(null);
       setConfirmText("");
       setRenaming(null);
+      setDeleteNowFor(null);
     }
   }, [open, vaultId]);
 
@@ -180,6 +245,9 @@ export function VaultBackupsModal({
   }, [rowKeys]);
 
   if (!open || !vault) return null;
+
+  /** The vault's Overwriting setting: what a delete of its backups goes by, named above Delete. */
+  const overwrite = vault.overwrite ?? DEFAULT_DELETE_MODE;
 
   const handleClose = () => {
     setSelected(new Set());
@@ -201,8 +269,9 @@ export function VaultBackupsModal({
     setSelected((current) => toggleBackupSection(current, keys));
   };
 
+  // Each confirmation starts with nothing typed.
   const beginDelete = (keys: string[]) => {
-    if (keys.length === 0) return;
+    if (keys.length === 0 || !deleteAllowed) return;
     setDeleteTargets(keys);
     setConfirmText("");
   };
@@ -212,22 +281,34 @@ export function VaultBackupsModal({
     setConfirmText("");
   };
 
+  /** Put the confirmed backups in the delete queue; the selection lets them go. */
   const handleConfirmDelete = () => {
     if (!deleteTargets || !canConfirmDelete) return;
     const targets = deleteTargets;
-    void deleteBackups(targets)
-      .then(() => {
-        setSelected((current) => {
-          const next = new Set(current);
-          for (const key of targets) next.delete(key);
-          return next;
-        });
-        setDeleteTargets(null);
-        setConfirmText("");
-      })
-      .catch((err: unknown) => {
-        showError(err, "toast.backup_delete_failed");
-      });
+    if (!onDelete(targets, overwrite, false)) {
+      show(t("toast.backup_delete_failed"));
+      return;
+    }
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const key of targets) next.delete(key);
+      return next;
+    });
+    setDeleteTargets(null);
+    setConfirmText("");
+  };
+
+  /** Continue the deletes that did not finish, or Delete now for them (`now`). */
+  const finishUnfinished = (now: boolean) => {
+    if (unfinished.length === 0 || !deleteAllowed) return;
+    const keys = unfinished.map((zip) => zip.key);
+    if (!onDelete(keys, unfinishedMode, now)) show(t("toast.backup_delete_failed"));
+  };
+
+  const confirmDeleteNow = () => {
+    if (deleteNowFor === "running") onDeleteNow();
+    else if (deleteNowFor === "unfinished") finishUnfinished(true);
+    setDeleteNowFor(null);
   };
 
   const handlePromoteToSave = (key: string) => {
@@ -262,10 +343,23 @@ export function VaultBackupsModal({
       count > 1 ? t("modal.backup.export_count", { count: String(count) }) : undefined;
     if (running) {
       return (
-        <BackupExportProgress
-          job={running}
+        <BackupJobProgress
           title={title(running.keys.length)}
-          onStop={onStopExport}
+          label={t("modal.backup.export")}
+          progress={running.progress}
+          startedAt={running.startedAt}
+          copy={BACKUP_EXPORT_PROGRESS_COPY}
+          action={
+            <JobStopButton
+              size="sm"
+              stoppingSince={running.stoppingSince}
+              stoppable={running.progress?.stoppable ?? true}
+              onStop={onStopExport}
+              label={t("modal.backup.export_stop")}
+              stoppingLabel={t("modal.backup.export_stopping")}
+            />
+          }
+          note={t("modal.backup.export_background_note")}
         />
       );
     }
@@ -326,21 +420,79 @@ export function VaultBackupsModal({
           });
         }}
         onExport={() => exportStep.begin(selectedKeys)}
-        deleteDisabled={selectedKeys.some((key) => exportingKeys.has(key))}
+        deleteDisabled={!deleteAllowed || selectedKeys.some((key) => exportingKeys.has(key))}
         onDeleteSelected={() => beginDelete(selectedKeys)}
       />
     ) : null;
-  // The selection's actions and an export of several sit under the list, so
-  // choosing a row never moves the rows.
+  const deletingTitle = (count: number) =>
+    count === 1
+      ? t("modal.backup.deleting_count_one")
+      : t("modal.backup.deleting_count", { count: String(count) });
+  // This vault's backup deletes, in queue order: the running one with its bar
+  // and Delete now while it overwrites, then each waiting one with its Cancel.
+  const deletePanels: { id: string; panel: ReactNode }[] = [
+    ...(runningDelete
+      ? [
+          {
+            id: runningDelete.id,
+            panel: (
+              <BackupJobProgress
+                title={deletingTitle(runningDelete.keys.length)}
+                label={deletingTitle(runningDelete.keys.length)}
+                progress={runningDelete.progress}
+                startedAt={runningDelete.startedAt}
+                copy={jobStepCopy(
+                  runningDelete.progress,
+                  DELETE_MODE_I18N[runningDelete.mode].step,
+                )}
+                action={
+                  deleteQueue.deleteNowOffered ? (
+                    <Button variant="danger" size="sm" onClick={() => setDeleteNowFor("running")}>
+                      {t("action.delete_now")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ),
+          },
+        ]
+      : []),
+    ...waitingDeletes.map((item) => ({
+      id: item.id,
+      panel: (
+        <BackupJobProgress
+          title={deletingTitle(item.keys.length)}
+          label={deletingTitle(item.keys.length)}
+          progress={null}
+          startedAt={null}
+          copy={jobStepCopy(null, DELETE_MODE_I18N[item.mode].step)}
+          action={
+            <Button variant="secondary" size="sm" onClick={() => onCancelDelete(item.id)}>
+              {t("action.cancel")}
+            </Button>
+          }
+          note={t("modal.delete.queued_note")}
+        />
+      ),
+    })),
+  ];
+  // The selection's actions, an export of several, and the deletes sit under
+  // the list, so choosing a row never moves the rows.
   const footer =
-    listExportPanel || selectionBar ? (
+    listExportPanel || deletePanels.length > 0 || selectionBar ? (
       <div className="space-y-3">
         {listExportPanel ? (
           <div className="rounded-xl bg-surface-container px-4 py-3">{listExportPanel}</div>
         ) : null}
+        {deletePanels.map(({ id, panel }) => (
+          <div key={id} className="rounded-xl bg-surface-container px-4 py-3">
+            {panel}
+          </div>
+        ))}
         {selectionBar}
       </div>
     ) : undefined;
+  const deleteLockedKey = vaultConfigEditLockedI18nKey("action.delete_backups");
 
   return (
     <Modal
@@ -410,7 +562,20 @@ export function VaultBackupsModal({
               {running?.hint ? (
                 <p className="text-xs leading-relaxed text-on-surface-variant">{running.hint}</p>
               ) : null}
+              {!deleteAllowed && deleteLockedKey ? (
+                <p className="text-xs text-on-surface-variant">{t(deleteLockedKey)}</p>
+              ) : null}
             </div>
+
+            {unfinished.length > 0 ? (
+              <UnfinishedDeletesNotice
+                count={unfinished.length}
+                deleteNowOffered={deleteModeOverwrites(unfinishedMode)}
+                disabled={!deleteAllowed}
+                onContinue={() => finishUnfinished(false)}
+                onDeleteNow={() => setDeleteNowFor("unfinished")}
+              />
+            ) : null}
 
             {sections.length === 0 ? (
               <p className="rounded-xl bg-surface-container px-4 py-6 text-center text-xs text-on-surface-variant">
@@ -418,72 +583,136 @@ export function VaultBackupsModal({
               </p>
             ) : null}
 
-            {sections.map((section) => (
-              <BackupSection
-                key={section.id}
-                section={section}
-                selection={backupSectionSelection(section.keys, selected)}
-                onToggleSection={selectable ? () => toggleSection(section.keys) : undefined}
-                locale={locale}
-                selected={selected}
-                selectionDisabled={deleteTargets !== null}
-                exportingKeys={exportingKeys}
-                rowExportPanel={rowExportPanel}
-                onToggleSelected={selectable ? toggleSelected : undefined}
-                onExport={(key) => exportStep.begin([key])}
-                onDelete={(key) => beginDelete([key])}
-                onCreateVaultFromBackup={onCreateVaultFromBackup}
-                onPromoteToSave={handlePromoteToSave}
-                renaming={renaming}
-                busy={isBusy}
-                onRenameStart={(key) => setRenaming(key)}
-                onRenameCancel={() => setRenaming(null)}
-                onRename={handleRename}
-                onRetry={() => void resetBackups().catch(() => undefined)}
-                onForget={handleForget}
-              />
-            ))}
+            {sections.map((section) => {
+              // A backup a delete in the queue covers is not chosen again.
+              const choosable = section.keys.filter((key) => !covered.has(key));
+              return (
+                <BackupSection
+                  key={section.id}
+                  section={section}
+                  selection={backupSectionSelection(choosable, selected)}
+                  onToggleSection={
+                    selectable && choosable.length > 0 ? () => toggleSection(choosable) : undefined
+                  }
+                  locale={locale}
+                  selected={selected}
+                  selectionDisabled={deleteTargets !== null}
+                  exportingKeys={exportingKeys}
+                  covered={covered}
+                  deleteAllowed={deleteAllowed}
+                  rowExportPanel={rowExportPanel}
+                  onToggleSelected={selectable ? toggleSelected : undefined}
+                  onExport={(key) => exportStep.begin([key])}
+                  onDelete={(key) => beginDelete([key])}
+                  onCreateVaultFromBackup={onCreateVaultFromBackup}
+                  onPromoteToSave={handlePromoteToSave}
+                  renaming={renaming}
+                  busy={isBusy}
+                  onRenameStart={(key) => setRenaming(key)}
+                  onRenameCancel={() => setRenaming(null)}
+                  onRename={handleRename}
+                  onRetry={() => void resetBackups().catch(() => undefined)}
+                  onForget={handleForget}
+                />
+              );
+            })}
+
+            {/* Under the list, in the scroller, so its buttons stay in reach however tall it is. */}
+            {deleteTargets !== null ? (
+              <div ref={confirmRef} className="space-y-3 rounded-xl bg-surface-container px-4 py-4">
+                <DeleteTargetsSentence targets={deleteTargets} />
+                <p className="text-sm leading-relaxed text-on-surface-variant">
+                  {t("modal.backup.delete_mode_in_use", {
+                    mode: t(DELETE_MODE_I18N[overwrite].title),
+                  })}
+                </p>
+                <label htmlFor={confirmInputId} className="block text-sm text-on-surface-variant">
+                  {t("modal.backup.delete_confirm")}
+                </label>
+                <p className="font-mono text-xs text-on-surface-variant/80">
+                  {backupDeleteConfirmPhrase(vault.id, deleteCount)}
+                </p>
+                <input
+                  id={confirmInputId}
+                  type="text"
+                  value={confirmText}
+                  onChange={(event) => setConfirmText(event.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  className={settingsControlClass}
+                />
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" size="sm" onClick={cancelDelete}>
+                    {t("action.cancel")}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={!canConfirmDelete || isBusy}
+                    onClick={handleConfirmDelete}
+                  >
+                    {t("action.delete")}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </>
       )}
-
-      {deleteTargets !== null ? (
-        <div ref={confirmRef} className="mt-4 space-y-3 rounded-xl bg-surface-container px-4 py-4">
-          <DeleteTargetsSentence targets={deleteTargets} />
-          <p className="text-sm text-on-surface-variant">
-            {deleteCount === 1
-              ? t("modal.backup.delete_confirm_one")
-              : t("modal.backup.delete_confirm", { count: String(deleteCount) })}
-          </p>
-          <p className="font-mono text-xs text-on-surface-variant/80">
-            {backupDeleteConfirmPhrase(vault.displayName, deleteCount)}
-          </p>
-          <input
-            id={confirmInputId}
-            type="text"
-            value={confirmText}
-            onChange={(event) => setConfirmText(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            className={settingsControlClass}
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={cancelDelete}>
-              {t("action.cancel")}
-            </Button>
-            <Button
-              variant="danger"
-              size="sm"
-              disabled={!canConfirmDelete || isBusy}
-              onClick={handleConfirmDelete}
-            >
-              {t("action.delete")}
-            </Button>
-          </div>
-        </div>
-      ) : null}
       <Toast toast={toast} onDismiss={dismiss} />
+      {/* Its own portal, stacked above this window. */}
+      <DeleteNowModal
+        open={deleteNowFor !== null}
+        subject="backups"
+        contextTitle={vault.displayName}
+        onCancel={() => setDeleteNowFor(null)}
+        onConfirm={confirmDeleteNow}
+      />
     </Modal>
+  );
+}
+
+interface UnfinishedDeletesNoticeProps {
+  count: number;
+  /** One of them overwrites, so Delete now can end it early. */
+  deleteNowOffered: boolean;
+  /** Deleting backups is not allowed now. */
+  disabled: boolean;
+  onContinue: () => void;
+  onDeleteNow: () => void;
+}
+
+/**
+ * At the top of the list: zips whose delete started and did not finish.
+ * Continue goes on with each one's mode; Delete now removes what is left with
+ * no overwrite.
+ */
+function UnfinishedDeletesNotice({
+  count,
+  deleteNowOffered,
+  disabled,
+  onContinue,
+  onDeleteNow,
+}: UnfinishedDeletesNoticeProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-vault-recovery/40 bg-surface-container px-4 py-3">
+      <p className="min-w-0 flex-1 text-sm text-on-surface" role="status">
+        {count === 1
+          ? t("modal.backup.unfinished_notice_one")
+          : t("modal.backup.unfinished_notice", { count: String(count) })}
+      </p>
+      <div className="flex shrink-0 gap-2">
+        {deleteNowOffered ? (
+          <Button variant="ghost" size="sm" disabled={disabled} onClick={onDeleteNow}>
+            {t("action.delete_now")}
+          </Button>
+        ) : null}
+        <Button variant="danger" size="sm" disabled={disabled} onClick={onContinue}>
+          {t("action.continue_delete")}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -525,6 +754,10 @@ interface BackupSectionProps {
   selectionDisabled: boolean;
   /** The backups a running export reads: they cannot be moved or deleted until it ends. */
   exportingKeys: ReadonlySet<string>;
+  /** The backups a delete in the queue covers, running or waiting. */
+  covered: ReadonlyMap<string, QueuedBackupState>;
+  /** Deleting backups is allowed now. */
+  deleteAllowed: boolean;
   /** Grows the row: its folder step or its running export. */
   rowExportPanel: (key: string) => ReactNode;
   onToggleSelected?: (key: string) => void;
@@ -552,9 +785,10 @@ const SECTION_TITLE_KEYS: Record<BackupSectionKind, I18nKey> = {
 
 /**
  * Every backup in one folder, as a collapsible card like the settings
- * sections: its Saves, then its Standard backups. Its box selects or clears
- * every backup in the folder. A folder Upriv no longer writes to is greyed;
- * one that cannot be reached shows why, with Retry and Forget.
+ * sections: its Saves, then its Standard backups, then the zips whose delete
+ * started there. Its box selects or clears every backup in the folder that no
+ * delete covers. A folder Upriv no longer writes to is greyed; one that cannot
+ * be reached shows why, with Retry and Forget.
  */
 function BackupSection({
   section,
@@ -564,6 +798,8 @@ function BackupSection({
   selected,
   selectionDisabled,
   exportingKeys,
+  covered,
+  deleteAllowed,
   rowExportPanel,
   onToggleSelected,
   onExport,
@@ -676,6 +912,8 @@ function BackupSection({
                     checked={Boolean(onToggleSelected) && selected.has(key)}
                     selectionDisabled={selectionDisabled}
                     exporting={exportingKeys.has(key)}
+                    queued={covered.get(key) ?? null}
+                    deleteAllowed={deleteAllowed}
                     folderReachable={reachable}
                     exportPanel={rowExportPanel(key)}
                     onToggleSelected={onToggleSelected ? () => onToggleSelected(key) : undefined}
@@ -698,8 +936,69 @@ function BackupSection({
             </ul>
           </div>
         ))}
+        {section.deleting.length > 0 ? (
+          <ul className="space-y-2">
+            {section.deleting.map((zip) => (
+              <BackupDeletingRow
+                key={zip.key}
+                zip={zip}
+                state={covered.get(zip.key) ?? "unfinished"}
+              />
+            ))}
+          </ul>
+        ) : null}
       </div>
     </VaultSettingsSection>
+  );
+}
+
+const DELETING_STATE_I18N: Record<QueuedBackupState | "unfinished", I18nKey> = {
+  running: "vault.status.deleting",
+  waiting: "vault.status.queued",
+  unfinished: "vault.status.delete_unfinished",
+};
+
+/**
+ * A zip whose delete started, set aside under its own name: muted, with no
+ * action of its own. A delete in the queue covers it, or the notice at the
+ * top of the list finishes it.
+ */
+function BackupDeletingRow({
+  zip,
+  state,
+}: {
+  zip: VaultBackupDeleting;
+  state: QueuedBackupState | "unfinished";
+}) {
+  const { t } = useTranslation();
+  return (
+    <li className="flex min-h-14 items-center gap-3 rounded-xl bg-surface-container-high/50 py-3 pl-4 pr-3 opacity-60">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-container-highest text-on-surface-variant">
+        <Icon name="trash" size={18} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p
+          title={zip.fileName}
+          className={[
+            "truncate text-xs text-on-surface sm:text-sm",
+            zip.name ? "font-medium" : "font-mono",
+          ].join(" ")}
+        >
+          {zip.name || zip.fileName}
+        </p>
+        <p className="mt-0.5 text-xs text-on-surface-variant">
+          {t(DELETING_STATE_I18N[state])}
+          {zip.sizeBytes > 0 ? (
+            <>
+              <span aria-hidden className="mx-1.5">
+                ·
+              </span>
+              <span className="font-mono">{formatBytes(zip.sizeBytes)}</span>
+            </>
+          ) : null}
+        </p>
+      </div>
+    </li>
   );
 }
 
@@ -773,6 +1072,10 @@ interface BackupRowProps {
   selectionDisabled: boolean;
   /** A running export reads this backup: it cannot be moved or deleted until it ends. */
   exporting: boolean;
+  /** A delete in the queue covers this backup: it is deleting or waits, and nothing else touches it. */
+  queued: QueuedBackupState | null;
+  /** Deleting backups is allowed now. */
+  deleteAllowed: boolean;
   /** Its folder answers, so Open folder can show the zip there. */
   folderReachable: boolean;
   /** Under the row: this backup's folder step or running export. */
@@ -802,6 +1105,8 @@ function BackupRow({
   checked,
   selectionDisabled,
   exporting,
+  queued,
+  deleteAllowed,
   folderReachable,
   exportPanel,
   onToggleSelected,
@@ -820,7 +1125,8 @@ function BackupRow({
   const checkboxId = useId();
   const title = entry.name || entry.fileName;
   const location = folderReachable ? reveal.locate(entry.path) : null;
-  const held = selectionDisabled || exporting;
+  const deleting = queued !== null;
+  const held = selectionDisabled || exporting || deleting;
   const items: DropdownMenuItem[] = [
     ...(onCreateVaultFromBackup
       ? [
@@ -828,7 +1134,7 @@ function BackupRow({
             id: "create",
             label: t("action.create_vault_from_backup"),
             icon: <Icon name="add" size={16} />,
-            disabled: selectionDisabled,
+            disabled: selectionDisabled || deleting,
             onSelect: onCreateVaultFromBackup,
           },
         ]
@@ -863,7 +1169,7 @@ function BackupRow({
       label: t("action.delete"),
       icon: <Icon name="trash" size={16} />,
       danger: true,
-      disabled: held,
+      disabled: held || !deleteAllowed,
       onSelect: onDelete,
     },
   ];
@@ -882,7 +1188,7 @@ function BackupRow({
       <div
         className={[
           "flex min-h-14 items-center gap-3 py-3 pl-4 pr-2 sm:py-3.5 sm:pl-4 sm:pr-3",
-          selectionDisabled ? "pointer-events-none opacity-60" : "",
+          selectionDisabled ? "pointer-events-none opacity-60" : deleting ? "opacity-60" : "",
         ]
           .filter(Boolean)
           .join(" ")}
@@ -892,8 +1198,8 @@ function BackupRow({
             <input
               id={checkboxId}
               type="checkbox"
-              checked={checked}
-              disabled={selectionDisabled}
+              checked={checked && !deleting}
+              disabled={selectionDisabled || deleting}
               onChange={onToggleSelected}
               className={[backupCheckboxClass, "disabled:opacity-40"].join(" ")}
             />
@@ -936,6 +1242,11 @@ function BackupRow({
                 {t("modal.backup.lower_unlock_ram")}
               </p>
             ) : null}
+            {queued ? (
+              <p className="mt-0.5 text-xs text-on-surface-variant">
+                {t(DELETING_STATE_I18N[queued])}
+              </p>
+            ) : null}
           </label>
         </div>
         <div className="flex shrink-0 items-center justify-end gap-1">
@@ -958,7 +1269,7 @@ function BackupRow({
             <Button
               variant="secondary"
               size="sm"
-              disabled={selectionDisabled || exporting}
+              disabled={held}
               className="h-8 shrink-0 px-2 text-xs sm:px-2.5"
               onClick={onPromoteToSave}
             >

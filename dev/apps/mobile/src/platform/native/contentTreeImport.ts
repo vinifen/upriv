@@ -28,6 +28,32 @@ function notifyListingListeners(): void {
   for (const listener of listingListeners) listener();
 }
 
+/** The new vaults a picked folder's import fills: made, with their files going in. */
+let fillingVaults: readonly string[] = [];
+const fillingListeners = new Set<() => void>();
+
+/**
+ * The new vaults a picked folder's import fills now, which read Importing…;
+ * the same array until one starts or ends, for `useSyncExternalStore`.
+ */
+export function contentImportsFilling(): readonly string[] {
+  return fillingVaults;
+}
+
+export function subscribeContentImportsFilling(listener: () => void): () => void {
+  fillingListeners.add(listener);
+  return () => {
+    fillingListeners.delete(listener);
+  };
+}
+
+/** The import of the new vault `vaultId` fills it (`on`), or ended. */
+export function setContentImportFilling(vaultId: string, on: boolean): void {
+  if (fillingVaults.includes(vaultId) === on) return;
+  fillingVaults = on ? [...fillingVaults, vaultId] : fillingVaults.filter((id) => id !== vaultId);
+  for (const listener of [...fillingListeners]) listener();
+}
+
 /** Error from a folder listing that already finished, keyed by the grant URI. */
 export function importFolderListingError(path: string): unknown | undefined {
   return listingErrors.get(path.trim());

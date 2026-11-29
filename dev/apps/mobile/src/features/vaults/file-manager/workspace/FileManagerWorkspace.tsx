@@ -73,7 +73,6 @@ function OpenFileManagerWorkspace({
   useWorkspacePersistence({
     vaultId,
     workspace: entry.workspace,
-    tree: fm.treeStatus === "ready" ? fm.tree : null,
     fs,
     dispatch,
     suspend: fm.importBusy,

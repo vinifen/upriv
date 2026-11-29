@@ -1,11 +1,36 @@
-import type { VaultBackupEntry, VaultBackupListing, VaultBackupSaved } from "../../domain/backups";
+import type {
+  BackupDeleteOutcome,
+  VaultBackupEntry,
+  VaultBackupListing,
+  VaultBackupSaved,
+} from "../../domain/backups";
 import type { VaultPathWriteResult } from "./pathWriteResult";
+
+/**
+ * A delete of backups (`backup_delete`), run as a job. The zips whose delete
+ * starts now go by the vault's Overwriting setting, which core reads; a
+ * Continue goes on with the mode it began with.
+ */
+export interface BackupDeleteInput {
+  keys: readonly string[];
+  /** Delete now from the start: what is not overwritten yet goes with no overwrite. */
+  now: boolean;
+  /** The job the delete runs as (`newJobId`). */
+  job: string;
+}
 
 /** A vault's backups, by key: `<folder>/[saves/]<file>`, never a path. */
 export interface BackupService {
   /** One section per folder, each checked with its own limit. */
   listBackups(vaultId: string): Promise<VaultBackupListing>;
-  deleteBackups(vaultId: string, keys: readonly string[]): Promise<void>;
+  /**
+   * Delete backups of a closed vault, or one in recovery, as the job
+   * `input.job` (`backup_delete`, on the delete lane). Each zip is recorded
+   * and set aside before it is overwritten, so one a crash or a quit cut off
+   * lists as not fully deleted until Continue or Delete now finishes it. A
+   * quit stops it where it is (`job_cancelled`).
+   */
+  deleteBackups(vaultId: string, input: BackupDeleteInput): Promise<BackupDeleteOutcome>;
   promoteToSave(vaultId: string, key: string): Promise<void>;
   /** Name a backup, which pins it, or take its name away (`""`). Returns it as it is now. */
   renameBackup(vaultId: string, key: string, name: string): Promise<VaultBackupEntry>;

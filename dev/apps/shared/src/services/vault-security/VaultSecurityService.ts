@@ -1,5 +1,5 @@
 import type {
-  KeyCopies,
+  BlobsUpdate,
   PasswordChangeFinishResult,
   PasswordChangeResult,
   UnlockRamChangeResult,
@@ -83,11 +83,12 @@ export interface VaultSecurityService {
    */
   changeStorage(vaultId: string, input: ChangeVaultStorageInput): Promise<StorageChangeResult>;
   /**
-   * The job after each open (`vault_key_copies_update`): every file's key copy
-   * made the header's, when one is behind. Answers `done` at once when nothing
-   * is due.
+   * The job after each open (`vault_blobs_update`): every file's key copy made
+   * the header's, when one is behind, then every blob's size rounded or not as
+   * the vault's Hide file sizes says. Each part answers `done` at once when
+   * nothing of it is due.
    */
-  updateKeyCopies(vaultId: string, job: string): Promise<KeyCopies>;
+  updateBlobs(vaultId: string, job: string): Promise<BlobsUpdate>;
   /**
    * Where an open vault's keys stand (`vault_key_status`), read from its
    * session in RAM; null while it has no open session.

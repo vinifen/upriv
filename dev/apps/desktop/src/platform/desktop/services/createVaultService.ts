@@ -3,15 +3,15 @@ import { rpcPickDirectory, rpcPickFile, rpcVaultImportProbe } from "@/lib/rpc";
 
 /** Desktop create-vault import picker + archive probe. */
 export const desktopCreateVaultService: CreateVaultService = {
-  async selectImportPackageForProbe() {
-    const path = await rpcPickFile({ title: "Import a file" });
+  async selectImportPackageForProbe(title) {
+    const path = await rpcPickFile({ title });
     if (!path) return null;
     const fileName = path.split(/[/\\]/).pop() ?? path;
     return { path, fileName };
   },
 
-  async selectImportFolder() {
-    const path = await rpcPickDirectory(null, "Import a folder");
+  async selectImportFolder(title) {
+    const path = await rpcPickDirectory(null, title);
     if (!path) return null;
     const fileName = path.split(/[/\\]/).pop() ?? path;
     return { path, fileName };

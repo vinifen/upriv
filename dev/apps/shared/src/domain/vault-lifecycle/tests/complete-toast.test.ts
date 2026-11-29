@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { I18nParams } from "../../../i18n/types";
+import { emptyImportList } from "../../vault-create/importBlocked";
 import {
   createdVaultText,
   pipelineCompleteText,
@@ -9,22 +10,41 @@ import {
 const t = (key: string, params?: I18nParams) =>
   params ? `${key} ${Object.values(params).join(" ")}` : key;
 
-const leftOut = (count: number) => ({ leftOut: count, stopped: false });
+/** A create that left `walk` items out as the person chose, and `unread` files its copy could not read. */
+const leftOut = (walk: number, unread = 0) => ({
+  leftOut: walk,
+  unreadable: { ...emptyImportList(), count: unread },
+  notReached: 0,
+  stopped: false,
+  removed: false,
+});
 
 describe("createdVaultText", () => {
-  it("says a create is ready, and counts what it left out", () => {
+  it("says a create is ready, and counts everything it left out", () => {
     expect(createdVaultText("Work", leftOut(0), t)).toBe("toast.pipeline_complete_create Work");
-    expect(createdVaultText("Work", leftOut(1), t)).toBe(
+    expect(createdVaultText("Work", leftOut(0, 1), t)).toBe(
       "toast.pipeline_complete_create_left_out_one Work",
     );
-    expect(createdVaultText("Work", leftOut(3), t)).toBe(
+    expect(createdVaultText("Work", leftOut(2, 1), t)).toBe(
       "toast.pipeline_complete_create_left_out Work 3",
     );
   });
 
-  it("says a stopped create keeps what got in, whatever it left out", () => {
-    expect(createdVaultText("Work", { leftOut: 2, stopped: true }, t)).toBe(
+  it("says a stopped create keeps what got in, and counts the files that did not", () => {
+    expect(createdVaultText("Work", { ...leftOut(2), stopped: true }, t)).toBe(
       "toast.pipeline_complete_create_stopped Work",
+    );
+    expect(createdVaultText("Work", { ...leftOut(2, 1), notReached: 3, stopped: true }, t)).toBe(
+      "toast.pipeline_complete_create_stopped Work toast.import_not_in 4",
+    );
+    expect(createdVaultText("Work", { ...leftOut(0, 1), stopped: true }, t)).toBe(
+      "toast.pipeline_complete_create_stopped Work toast.import_not_in_one",
+    );
+  });
+
+  it("says a stop that removed the new vault, because no file got in", () => {
+    expect(createdVaultText("Work", { ...leftOut(1), stopped: true, removed: true }, t)).toBe(
+      "toast.pipeline_complete_create_removed Work",
     );
   });
 });

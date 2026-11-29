@@ -1,12 +1,15 @@
+import { DEFAULT_DELETE_MODE, deleteModeOverwrites, type DeleteMode } from "../delete-mode";
 import type { PlainRecord } from "../vault-plain/types";
 /**
  * What `vault_list` says of a vault beside closed: open, closing, in
  * recovery (a pending password change included), being deleted (a delete
- * started, and `config.toml` holds `[deleting]`, or an import never finished
- * it and the launch sweep removes it), or importing (an import still fills
- * it, also one this window did not start, as after a reload).
+ * started, and `config.toml` holds `[deleting]`, or a create or store copy
+ * never finished it and the launch sweep removes it), creating (a create or
+ * a store copy still makes it), or importing (an import fills it: one that
+ * made it, from its unlock on, or one into the vault as it is). Either of the
+ * last two may be work this window did not start, as after a reload.
  */
-export type VaultSession = "open" | "closing" | "recovery" | "deleting" | "importing";
+export type VaultSession = "open" | "closing" | "recovery" | "deleting" | "creating" | "importing";
 
 /** Where a vault's password change stands, as its header says in the clear. */
 export type PasswordChangeState = "none" | "pending" | "unfinished";
@@ -37,10 +40,14 @@ export function storageModeIsPlaintext(mode: StorageMode): boolean {
  * `creating` / `opening` / `closing` / `queued` are list/runtime badges (row +
  * unlock/lock modal hints), not a full-screen pipeline overlay.
  * `queued` = FIFO job waiting; active job uses opening/closing/creating.
- * `exporting` / `backing_up` / `changing_password` / `changing_kdf` / `changing_storage` are
- * closed-vault work.
+ * `importing` is an import filling the vault: the one that made it, once
+ * the create is done, or one into the vault as it is. The vault never reads
+ * as open meanwhile.
+ * `exporting` / `backing_up` / `changing_password` / `changing_kdf` / `changing_storage` /
+ * `importing` / `deleting_backups` are closed-vault work.
  * `recovering` is Remove the folder wiping a leftover plain-text folder.
- * `deleting` is a delete running, or one that did not finish.
+ * `deleting` is a delete of the vault running or waiting, or one that did
+ * not finish; `deleting_backups` is a delete of its backups running or waiting.
  * The row names that work and open stays refused until it finishes.
  */
 export type VaultDisplayStatus =
@@ -51,13 +58,15 @@ export type VaultDisplayStatus =
   | "closing"
   | "opening"
   | "creating"
+  | "importing"
   | "queued"
   | "exporting"
   | "backing_up"
   | "changing_password"
   | "changing_kdf"
   | "changing_storage"
-  | "deleting";
+  | "deleting"
+  | "deleting_backups";
 
 /**
  * In-flight or queued open / close / create (renderer FIFO, not `vault_list`).
@@ -70,10 +79,26 @@ export type VaultPipelineListStatus = {
   openingVaultIds?: readonly string[];
   closingVaultIds?: readonly string[];
   creatingVaultIds?: readonly string[];
+  /**
+   * An import fills the vault: a create whose job reports its importing step,
+   * or a running import into a vault. Displays `importing`, ahead of
+   * `creating`, so a create that imports reads Creating…, then Importing….
+   */
+  importingVaultIds?: readonly string[];
+  /**
+   * The vault a running import into a vault fills, in `importingVaultIds`
+   * too: More options keeps Import into vault…, whose window shows it.
+   */
+  importIntoVaultIds?: readonly string[];
   /** Waiting open and close jobs — display as `queued` until they start. */
   queuedVaultIds?: readonly string[];
   /** Waiting open jobs. Absent means every `queued` row can resume unlock. */
   queuedOpenVaultIds?: readonly string[];
+  /**
+   * Active close that core reports is overwriting what the vault let go of.
+   * Still displays `closing`.
+   */
+  erasingVaultIds?: readonly string[];
   /** Active close that core reports is writing the close backup. Still displays `closing`. */
   backingUpVaultIds?: readonly string[];
   /** Running or waiting closes already told to finish the Close now way. */
@@ -104,9 +129,19 @@ export type VaultPipelineListStatus = {
   kdfChangeVaultIds?: readonly string[];
   /** Closed vault whose Storage change is in flight. */
   storageChangeVaultIds?: readonly string[];
-  /** Vault whose delete runs in this window. Displays `deleting`. */
+  /** Vault whose delete runs or waits in the delete queue. Displays `deleting`. */
   deletingVaultIds?: readonly string[];
-  /** A running delete already told to finish the Delete now way. */
+  /**
+   * Vault whose backups a delete in the queue deletes, running or waiting.
+   * Displays `deleting_backups`.
+   */
+  deletingBackupsVaultIds?: readonly string[];
+  /**
+   * The running delete's vault, while its mode overwrites and Delete now was
+   * not asked: Delete now is offered.
+   */
+  overwritingDeleteVaultIds?: readonly string[];
+  /** The running delete's vault once Delete now was asked. */
   deleteNowVaultIds?: readonly string[];
   /**
    * The work behind each busy status, by vault id: its clock and what the
@@ -165,6 +200,7 @@ export function isVaultPipelineDisplayBusy(status: VaultDisplayStatus): boolean 
     status === "opening" ||
     status === "closing" ||
     status === "creating" ||
+    status === "importing" ||
     status === "queued" ||
     status === "exporting" ||
     status === "backing_up" ||
@@ -172,7 +208,8 @@ export function isVaultPipelineDisplayBusy(status: VaultDisplayStatus): boolean 
     status === "changing_password" ||
     status === "changing_kdf" ||
     status === "changing_storage" ||
-    status === "deleting"
+    status === "deleting" ||
+    status === "deleting_backups"
   );
 }
 
@@ -211,15 +248,27 @@ export function vaultCloseNowOffered(
 }
 
 /**
- * Delete now in More options: while a delete runs or waits, and on one that
- * did not finish, until it was told once.
+ * Delete now in More options: while a delete of the vault or of its backups
+ * runs and overwrites, until it was asked once; and on a delete of the
+ * vault that did not finish, while the mode it goes on with overwrites. A
+ * waiting delete and a `none` delete have nothing to end early.
  */
 export function vaultDeleteNowOffered(
+  row: VaultRow,
   status: VaultDisplayStatus,
-  vaultId: string,
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
-  return status === "deleting" && !pipeline.deleteNowVaultIds?.includes(vaultId);
+  if (
+    (status === "deleting" || status === "deleting_backups") &&
+    pipeline.overwritingDeleteVaultIds?.includes(row.id)
+  ) {
+    return true;
+  }
+  return (
+    status === "deleting" &&
+    isVaultDeleteUnfinished(row, pipeline) &&
+    deleteModeOverwrites(row.deleteMode ?? DEFAULT_DELETE_MODE)
+  );
 }
 
 /** Waiting close. The session is still open until that job starts. */
@@ -252,6 +301,12 @@ export interface VaultRow {
   /** Backups of this vault are recorded in folders outside the data folder. */
   outsideBackups?: boolean;
   /**
+   * The vault's Overwriting setting (`[security] overwrite`): the mode the
+   * Delete vault window starts on, and the one the Backups window's delete
+   * goes by. Absent reads as `keys`, as core reads a stored one.
+   */
+  overwrite?: DeleteMode;
+  /**
    * The plain-text folders of this vault on record: a leftover to remove, or
    * a folder this device cannot reach, which keeps the vault from opening.
    */
@@ -262,9 +317,12 @@ export interface VaultRow {
   passwordChange?: PasswordChangeState;
   /** The row is `deleting` and no delete of it runs: Continue goes on with it. */
   deleteUnfinished?: boolean;
+  /** The mode a delete that started goes on with, while `[deleting]` holds one. */
+  deleteMode?: DeleteMode;
   /**
-   * The row is `recovery` because a quit or a crash cut off the import that
-   * filled it: an unlock keeps the files it got in, or the vault is deleted.
+   * The row is `recovery` because an error after files got in, a quit, or a
+   * crash cut off the import that filled it: an unlock keeps the files it got
+   * in, or the vault is deleted.
    */
   importUnfinished?: boolean;
 }
@@ -274,7 +332,8 @@ export interface VaultRow {
  * UI "Closed" labels must use `resolveVaultListStatus` / `isVaultListClosed`.
  */
 export function resolveVaultDisplayStatus(row: VaultRow): VaultDisplayStatus {
-  if (row.session === "importing") return "creating";
+  if (row.session === "creating") return "creating";
+  if (row.session === "importing") return "importing";
   if (row.session === "deleting") return "deleting";
   if (row.session === "recovery") return "recovery";
   if (row.session === "closing") return "closing";
@@ -354,6 +413,7 @@ export function resolveVaultListStatus(
   row: VaultRow,
   pipeline: VaultPipelineListStatus = {},
 ): VaultDisplayStatus {
+  if (pipeline.importingVaultIds?.includes(row.id)) return "importing";
   if (pipeline.creatingVaultIds?.includes(row.id)) return "creating";
   if (pipeline.openingVaultIds?.includes(row.id)) return "opening";
   if (pipeline.closingVaultIds?.includes(row.id)) return "closing";
@@ -367,6 +427,7 @@ export function resolveVaultListStatus(
   if (pipeline.kdfChangeVaultIds?.includes(row.id)) return "changing_kdf";
   if (pipeline.storageChangeVaultIds?.includes(row.id)) return "changing_storage";
   if (pipeline.deletingVaultIds?.includes(row.id)) return "deleting";
+  if (pipeline.deletingBackupsVaultIds?.includes(row.id)) return "deleting_backups";
   return resolveVaultDisplayStatus(row);
 }
 
@@ -376,13 +437,15 @@ export function isVaultDisplayStatusQuiet(status: VaultDisplayStatus): boolean {
     status !== "open" &&
     status !== "opening" &&
     status !== "closing" &&
+    status !== "importing" &&
     status !== "exporting" &&
     status !== "backing_up" &&
     status !== "recovering" &&
     status !== "changing_password" &&
     status !== "changing_kdf" &&
     status !== "changing_storage" &&
-    status !== "deleting"
+    status !== "deleting" &&
+    status !== "deleting_backups"
   );
 }
 

@@ -12,6 +12,7 @@ function jobs(byId: Record<string, JobProgress | null>): JobService & {
     status: vi.fn(async (job: string) => byId[job] ?? null),
     cancel: vi.fn(async () => undefined),
     skipBackup: async () => false,
+    hurry: async () => false,
   };
 }
 

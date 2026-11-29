@@ -3,7 +3,9 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import importList from "../../../shared/src/domain/vault-create/import-list.json";
 import {
+  BLOCKED_LIST_MAX,
   classifyDroppedPath,
   readDroppedPathRange,
   statDroppedImportPaths,
@@ -142,18 +144,23 @@ describe("statDroppedImportPaths", () => {
     },
   );
 
+  it("names as many blocked items as the rest of Upriv", () => {
+    expect(BLOCKED_LIST_MAX).toBe(importList.lineLimit);
+  });
+
   it.runIf(asOwner)("counts every blocked item and names only the first ones", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "upriv-drop-"));
+    const total = importList.lineLimit + 2;
     try {
-      for (let index = 0; index < 502; index += 1) {
+      for (let index = 0; index < total; index += 1) {
         const file = path.join(dir, `locked-${index}`);
         await fs.writeFile(file, "no");
         await fs.chmod(file, 0o000);
       }
       const result = await statDroppedImportPaths([dir]);
       expect(result.files).toEqual([]);
-      expect(result.blockedCount).toBe(502);
-      expect(result.blocked).toHaveLength(500);
+      expect(result.blockedCount).toBe(total);
+      expect(result.blocked).toHaveLength(importList.lineLimit);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

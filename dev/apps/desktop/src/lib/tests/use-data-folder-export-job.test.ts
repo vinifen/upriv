@@ -45,6 +45,7 @@ function jobs(progress: JobProgress | null = null): JobService & {
     status: vi.fn(async () => progress),
     cancel: vi.fn(async () => undefined),
     skipBackup: async () => false,
+    hurry: async () => false,
   };
 }
 

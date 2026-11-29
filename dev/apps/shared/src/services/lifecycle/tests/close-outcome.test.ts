@@ -15,6 +15,7 @@ describe("parseCloseVaultOutcome", () => {
         backupReason: "moved",
         backupFolder: "/mnt/usb/upriv-notes-backups",
         plain: null,
+        outsideBackups: true,
       }),
     ).toEqual({
       backupFailed: false,
@@ -23,6 +24,7 @@ describe("parseCloseVaultOutcome", () => {
       backupReason: "moved",
       backupFolder: "/mnt/usb/upriv-notes-backups",
       plain: null,
+      outsideBackups: true,
     });
   });
 
@@ -47,6 +49,7 @@ describe("parseCloseVaultOutcome", () => {
         backupReason: null,
         backupFolder: null,
         plain: null,
+        outsideBackups: false,
       });
     }
   });

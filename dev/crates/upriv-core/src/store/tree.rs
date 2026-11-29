@@ -2,13 +2,10 @@
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde::Serialize;
-
 use super::chunk::{validate_logical_path, RetiredFileChunks, SEED_LOGICAL_PATH};
-use super::index::{FileProblem, VaultIndex, VaultNode};
+use super::index::{VaultIndex, VaultNode};
 use crate::error::{Result, UprivError};
 
 /// Hidden from the explorer; still a real logical file in `store/`.
@@ -56,22 +53,6 @@ pub fn is_skipped_on_import(path: &str) -> bool {
 
 /// Windows component limit; matches `@upriv/shared` `LOGICAL_FILE_NAME_MAX_LENGTH`.
 pub const LOGICAL_NAME_MAX: usize = 255;
-
-/// Wire DTO matching `@upriv/shared` `FileTreeNode`.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct FileTreeNode {
-    pub name: String,
-    #[serde(rename = "type")]
-    pub node_type: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub children: Option<Vec<FileTreeNode>>,
-    /// In the plaintext folder right now. Only a vault of chosen files sets it.
-    #[serde(rename = "inFolder", skip_serializing_if = "Option::is_none")]
-    pub in_folder: Option<bool>,
-    /// What keeps this file from being read in full. Files only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub problem: Option<FileProblem>,
-}
 
 /// UI paths are `/notes/a.txt`. Core index paths are `notes/a.txt`. Root is `""` / `"/"`.
 pub fn from_ui_path(path: &str) -> Result<String> {
@@ -133,6 +114,9 @@ fn name_taken(index: &VaultIndex, parent: &str, base: &str) -> bool {
     }
 }
 
+/// `base`, or the first of `base_2`, `base_3`, … that `existing` does not
+/// hold. A file's number goes before its extension (`photo_2.jpg`), a
+/// folder's after its whole name (`Photos_2`).
 fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String {
     if !existing.iter().any(|n| n == base) {
         return base.to_string();
@@ -140,7 +124,7 @@ fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String 
     if folder {
         let mut index = 2;
         loop {
-            let candidate = format!("{base} {index}");
+            let candidate = format!("{base}_{index}");
             if !existing.iter().any(|n| n == &candidate) {
                 return candidate;
             }
@@ -153,7 +137,7 @@ fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String 
     };
     let mut index = 2;
     loop {
-        let candidate = format!("{stem}-{index}{ext}");
+        let candidate = format!("{stem}_{index}{ext}");
         if !existing.iter().any(|n| n == &candidate) {
             return candidate;
         }
@@ -260,7 +244,7 @@ fn path_occupied(index: &VaultIndex, path: &str) -> bool {
 }
 
 /// Drop `logical_path` and everything under it from the index. Chunk blobs stay
-/// on disk until the caller seals the index and then unlinks them.
+/// on disk, and the seal that drops them lists them as released.
 pub fn delete_logical_path(
     index: &mut VaultIndex,
     logical_path: &str,
@@ -272,10 +256,7 @@ pub fn delete_logical_path(
     let retired = index
         .remove_tree(logical_path)
         .iter()
-        .filter_map(|node| node.as_file())
-        .map(|(file_id, _, _)| RetiredFileChunks {
-            file_id: file_id.to_string(),
-        })
+        .filter_map(RetiredFileChunks::of)
         .collect();
     Ok(retired)
 }
@@ -370,8 +351,8 @@ pub fn relocate_logical_path(
 
 /// Like [`relocate_logical_path`], but replaces an existing file or empty
 /// directory at the destination. A destination that still has children fails
-/// with `directory not empty`. Returns chunk blobs the caller unlinks only
-/// after the index seal succeeds.
+/// with `directory not empty`. Returns the replaced file's blob, which the
+/// seal that drops it lists as released.
 pub fn relocate_replacing(
     index: &mut VaultIndex,
     from: &str,
@@ -408,10 +389,7 @@ pub fn relocate_replacing(
                 detail: "destination is a file".into(),
             });
         }
-        let chunks = node.as_file().map(|(file_id, _, _)| RetiredFileChunks {
-            file_id: file_id.to_string(),
-        });
-        Some(chunks)
+        Some(RetiredFileChunks::of(node))
     } else {
         None
     };
@@ -424,61 +402,6 @@ pub fn relocate_replacing(
         retired.push(chunks);
     }
     Ok((path, retired))
-}
-
-pub fn build_file_tree(index: &VaultIndex, root_name: &str) -> FileTreeNode {
-    #[derive(Default)]
-    struct Acc {
-        files: BTreeMap<String, Option<FileProblem>>,
-        dirs: BTreeMap<String, Acc>,
-    }
-    let mut root = Acc::default();
-    let mut paths: Vec<&VaultNode> = index.nodes().iter().collect();
-    paths.sort_by(|a, b| a.path.cmp(&b.path));
-    for node in paths {
-        if is_reserved_logical(&node.path) {
-            continue;
-        }
-        let mut cur = &mut root;
-        let parts: Vec<&str> = node.path.split('/').collect();
-        for (i, part) in parts.iter().enumerate() {
-            let last = i + 1 == parts.len();
-            if last && !node.is_dir() {
-                cur.files.insert((*part).to_string(), node.problem);
-            } else {
-                cur = cur.dirs.entry((*part).to_string()).or_default();
-            }
-        }
-    }
-    fn into_node(name: String, acc: Acc) -> FileTreeNode {
-        let mut children: Vec<FileTreeNode> = acc
-            .dirs
-            .into_iter()
-            .map(|(name, child)| into_node(name, child))
-            .collect();
-        for (name, problem) in acc.files {
-            children.push(FileTreeNode {
-                name,
-                node_type: "file",
-                children: None,
-                in_folder: None,
-                problem,
-            });
-        }
-        children.sort_by(|a, b| match (a.node_type, b.node_type) {
-            ("folder", "file") => std::cmp::Ordering::Less,
-            ("file", "folder") => std::cmp::Ordering::Greater,
-            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        });
-        FileTreeNode {
-            name,
-            node_type: "folder",
-            children: Some(children),
-            in_folder: None,
-            problem: None,
-        }
-    }
-    into_node(root_name.to_string(), root)
 }
 
 #[cfg(test)]
@@ -527,10 +450,10 @@ mod tests {
         delete_logical_path(&mut opened.index, "docs").unwrap();
         assert!(opened.index.find("docs").is_none());
         assert!(opened.index.find("inbox/c.txt").is_some());
-        let tree = build_file_tree(&opened.index, "vault");
-        assert_eq!(tree.node_type, "folder");
-        let names: Vec<_> = tree
+        let listed = crate::store::list_folders(&opened.index, "vault", &["/".into()], None);
+        let names: Vec<_> = listed[0]
             .children
+            .as_ref()
             .unwrap()
             .iter()
             .map(|c| c.name.clone())
@@ -544,6 +467,39 @@ mod tests {
         assert_eq!(from_ui_path("/a/b").unwrap(), "a/b");
         assert_eq!(to_ui_path("a/b"), "/a/b");
         assert!(from_ui_path("..").is_err());
+    }
+
+    #[test]
+    fn a_taken_name_takes_the_next_number_after_an_underscore() {
+        let taken = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            unique_with_pattern(&taken(&["notes.md"]), "photo.jpg", false),
+            "photo.jpg"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["photo.jpg"]), "photo.jpg", false),
+            "photo_2.jpg"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["photo.jpg", "photo_2.jpg"]), "photo.jpg", false),
+            "photo_3.jpg"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["archive.tar.gz"]), "archive.tar.gz", false),
+            "archive.tar_2.gz"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&[".env"]), ".env", false),
+            ".env_2"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["Photos"]), "Photos", true),
+            "Photos_2"
+        );
+        assert_eq!(
+            unique_with_pattern(&taken(&["v1.0", "v1.0_2"]), "v1.0", true),
+            "v1.0_3"
+        );
     }
 
     #[test]

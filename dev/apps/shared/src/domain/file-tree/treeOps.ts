@@ -4,11 +4,7 @@ import { fileBaseName, findNode, joinPath } from "./treeUtils";
 export { findNode } from "./treeUtils";
 
 function cloneFileTreeNode(node: FileTreeNode): FileTreeNode {
-  return {
-    name: node.name,
-    type: node.type,
-    ...(node.children ? { children: node.children.map(cloneFileTreeNode) } : {}),
-  };
+  return node.children ? { ...node, children: node.children.map(cloneFileTreeNode) } : { ...node };
 }
 
 export function getParentPath(path: string): string {
@@ -39,6 +35,11 @@ export function isDescendantPath(ancestor: string, candidate: string): boolean {
   return candidate === ancestor || candidate.startsWith(`${ancestor}/`);
 }
 
+/**
+ * `base`, or the first of `stem_2.ext`, `stem_3.ext`, … that `existing` does
+ * not hold: the number goes before the extension (`photo_2.jpg`), as core's
+ * `unique_file_name`.
+ */
 export function uniqueName(existing: string[], base: string): string {
   if (!existing.includes(base)) return base;
   const dot = base.lastIndexOf(".");
@@ -46,17 +47,25 @@ export function uniqueName(existing: string[], base: string): string {
   const stem = hasExt ? base.slice(0, dot) : base;
   const ext = hasExt ? base.slice(dot) : "";
   let index = 2;
-  while (existing.includes(`${stem}-${index}${ext}`)) index += 1;
-  return `${stem}-${index}${ext}`;
+  while (existing.includes(`${stem}_${index}${ext}`)) index += 1;
+  return `${stem}_${index}${ext}`;
 }
 
+/**
+ * `base`, or the first of `base_2`, `base_3`, … that `existing` does not
+ * hold (`Photos_2`), as core's `unique_folder_name`.
+ */
 export function uniqueFolderName(existing: string[], base: string): string {
   if (!existing.includes(base)) return base;
   let index = 2;
-  while (existing.includes(`${base} ${index}`)) index += 1;
-  return `${base} ${index}`;
+  while (existing.includes(`${base}_${index}`)) index += 1;
+  return `${base}_${index}`;
 }
 
+/**
+ * `root` with `child` added under `parentPath`. A folder core has not listed
+ * (no `children`) gets nothing: its listing will hold what is really there.
+ */
 export function addChild(
   root: FileTreeNode,
   parentPath: string,
@@ -64,8 +73,8 @@ export function addChild(
 ): FileTreeNode {
   const next = cloneFileTreeNode(root);
   const parent = findNode(next, parentPath);
-  if (!parent || parent.type !== "folder") return root;
-  parent.children = [...(parent.children ?? []), child];
+  if (!parent || parent.type !== "folder" || !parent.children) return root;
+  parent.children = [...parent.children, child];
   return next;
 }
 

@@ -128,7 +128,7 @@ pub fn save_vault_config_checked(
         let mut stored = after.clone();
         stored.security.password_changed_at = before.security.password_changed_at.clone();
         stored.storage = before.storage;
-        stored.deleting = before.deleting.clone();
+        stored.deleting = before.deleting;
         stored.importing = before.importing.clone();
         let leaving = apply_vault_lists(root, &before, &mut stored, lists)?;
         crate::config::save_vault_config(vault_dir, &stored)?;

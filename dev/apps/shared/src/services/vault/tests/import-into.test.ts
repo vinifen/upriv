@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import type { I18nKey } from "../../../i18n/catalog";
+import type { I18nParams } from "../../../i18n/types";
+import { importedIntoText, parseImportedInto } from "../importInto";
+
+/** A translation that shows the key and its parameters, so a test reads what was said. */
+function t(key: I18nKey, params?: I18nParams): string {
+  return params ? `${key}${JSON.stringify(params)}` : key;
+}
+
+const nameOf = (vaultId: string) => vaultId.toUpperCase();
+
+describe("parseImportedInto", () => {
+  it("reads where it landed, what came in, what was left out, and its close", () => {
+    const result = parseImportedInto({
+      name: "Photos_2",
+      imported: 12,
+      leftOut: 1,
+      unreadable: { count: 2, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
+      stopped: false,
+      storageReset: "saved",
+      close: { backupFailed: true, backupFailure: "disk_full" },
+    });
+    expect(result).toMatchObject({
+      name: "Photos_2",
+      imported: 12,
+      leftOut: 1,
+      unreadable: { count: 2, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
+      stopped: false,
+      storageReset: "saved",
+      close: { backupFailed: true, backupFailure: "disk_full", backupSwitches: [] },
+    });
+  });
+
+  it("reads anything missing or odd as nothing to report", () => {
+    expect(parseImportedInto({ name: 3, imported: -4, storageReset: "maybe" })).toMatchObject({
+      name: "",
+      imported: 0,
+      leftOut: 0,
+      unreadable: { count: 0, items: [] },
+      stopped: false,
+      storageReset: null,
+      close: { backupFailed: false, backupSwitches: [] },
+    });
+    expect(parseImportedInto(null).imported).toBe(0);
+  });
+});
+
+describe("importedIntoText", () => {
+  const whole = parseImportedInto({ name: "Photos", imported: 3 });
+
+  it("names where it landed and how many files came in", () => {
+    expect(importedIntoText(whole, "Notes", t, nameOf)).toBe(
+      'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"}',
+    );
+    expect(importedIntoText({ ...whole, imported: 1 }, "Notes", t, nameOf)).toBe(
+      'toast.import_into_done_one{"name":"Notes","landed":"Photos"}',
+    );
+  });
+
+  it("counts every item left out, the walk's and the copy's", () => {
+    const leftOut = parseImportedInto({
+      name: "Photos",
+      imported: 3,
+      leftOut: 1,
+      unreadable: { count: 2, items: [] },
+    });
+    expect(importedIntoText(leftOut, "Notes", t, nameOf)).toContain(
+      'toast.import_into_left_out{"count":"3"}',
+    );
+  });
+
+  it("says a stop kept what got in, or that nothing did", () => {
+    const stopped = parseImportedInto({ name: "Photos", imported: 2, stopped: true });
+    expect(importedIntoText(stopped, "Notes", t, nameOf)).toBe(
+      'toast.import_into_stopped{"name":"Notes","landed":"Photos"}',
+    );
+    expect(importedIntoText({ ...stopped, imported: 0 }, "Notes", t, nameOf)).toBe(
+      'toast.import_into_stopped_nothing{"name":"Notes"}',
+    );
+  });
+
+  it("counts the files a stop kept out and those it failed to read", () => {
+    const stopped = parseImportedInto({
+      name: "Photos",
+      imported: 2,
+      stopped: true,
+      notReached: 6,
+      unreadable: { count: 1, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
+    });
+    expect(stopped.notReached).toBe(6);
+    expect(importedIntoText(stopped, "Notes", t, nameOf)).toBe(
+      'toast.import_into_stopped{"name":"Notes","landed":"Photos"} toast.import_not_in{"count":"7"}',
+    );
+  });
+
+  it("adds what its close and its unlock add", () => {
+    const failed = parseImportedInto({
+      name: "Photos",
+      imported: 3,
+      storageReset: "unsaved",
+      close: { backupFailed: true, backupFailure: "permission" },
+    });
+    const text = importedIntoText(failed, "Notes", t, nameOf);
+    expect(text).toContain('toast.backup_on_close_failed.permission{"name":"Notes"}');
+    expect(text).toContain("toast.import_into_storage_reset.unsaved");
+  });
+});

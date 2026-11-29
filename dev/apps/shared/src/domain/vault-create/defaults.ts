@@ -1,3 +1,4 @@
+import { DEFAULT_DELETE_MODE } from "../delete-mode";
 import { DEFAULT_KDF_UNLOCK_PRESET, DEFAULT_SEVEN_ZIP } from "../vault-settings";
 import type { CreateVaultDraft } from "./types";
 
@@ -53,6 +54,8 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     security: {
       wipe_passes: 1,
       wipe_pattern: "random",
+      overwrite: DEFAULT_DELETE_MODE,
+      hide_sizes: true,
     },
     seven_zip: { ...DEFAULT_SEVEN_ZIP },
     file_manager: { confirm_delete: true },

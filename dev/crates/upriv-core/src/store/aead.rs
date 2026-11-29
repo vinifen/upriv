@@ -21,6 +21,8 @@ pub const XCHACHA_NONCE_LEN: usize = 24;
 /// Poly1305 tag appended by XChaCha20-Poly1305.
 pub const XCHACHA_TAG_LEN: usize = 16;
 pub const AES_SIV_NONCE_LEN: usize = 16;
+/// The synthetic IV AES-SIV puts before the ciphertext.
+pub const AES_SIV_TAG_LEN: usize = 16;
 
 const HKDF_CONTENT_INFO: &[u8] = b"upriv-content-key-v1";
 const HKDF_INDEX_INFO: &[u8] = b"upriv-index-key-v1";

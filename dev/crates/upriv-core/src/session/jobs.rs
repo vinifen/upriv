@@ -1,7 +1,8 @@
 //! Long work a person can stop: opening, creating, importing, the password and
-//! unlock-RAM change, the pass that updates key copies, the rebuild, exports,
-//! backups, file imports, the copy of a data folder, the removal of a leftover
-//! folder, and the delete of a vault.
+//! unlock-RAM change, the pass that brings every blob in line after an open,
+//! the rebuild, exports, backups, file imports, the file manager's deletes,
+//! the copy of a data folder, the removal of a leftover folder, and the
+//! delete of a vault or of its backups.
 //!
 //! The UI names each job with an id it sends with the request, then asks
 //! `job_status` and `job_cancel` by that id. A stop can arrive while the
@@ -13,8 +14,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::error::{Result, UprivError};
@@ -40,6 +42,11 @@ pub(crate) enum JobKind {
     ImportProbe,
     /// One file streamed into an open vault.
     FileImport,
+    /// A delete from an open vault's file manager, of files and folders or
+    /// of Set-aside data for good. The delete itself is sealed first; a stop
+    /// ends its overwrite, and what that had not reached waits in the waiting
+    /// folder for the next normal close.
+    FileDelete,
     /// The password change of a closed vault: a new key, every file rewritten.
     PasswordChange,
     /// The files an unfinished password change left on earlier keys, rewritten.
@@ -49,12 +56,15 @@ pub(crate) enum JobKind {
     /// The Storage change of a closed vault: its storage value sealed in the
     /// index, then copied into `config.toml`.
     StorageChange,
-    /// The pass that makes an open vault's key copies the header's.
-    KeyCopies,
+    /// The pass after an open that brings every blob in line with the vault:
+    /// its key copy the header's, its size rounded or not as the vault says.
+    BlobsUpdate,
     /// A closed vault's header and tree, built again from its blobs.
     Rebuild,
-    /// The delete of a vault: each key copy overwritten, then the folder.
+    /// The delete of a vault, with the mode the person chose.
     VaultDelete,
+    /// The delete of a closed vault's backups, by its Overwriting setting.
+    BackupDelete,
     VaultExport,
     BackupSave,
     BackupExport,
@@ -78,13 +88,15 @@ impl JobKind {
             Self::VaultImport => "vault_import",
             Self::ImportProbe => "import_probe",
             Self::FileImport => "file_import",
+            Self::FileDelete => "file_delete",
             Self::PasswordChange => "password_change",
             Self::PasswordChangeFinish => "password_change_finish",
             Self::UnlockRamChange => "unlock_ram_change",
             Self::StorageChange => "storage_change",
-            Self::KeyCopies => "key_copies",
+            Self::BlobsUpdate => "blobs_update",
             Self::Rebuild => "rebuild",
             Self::VaultDelete => "vault_delete",
+            Self::BackupDelete => "backup_delete",
             Self::VaultExport => "vault_export",
             Self::BackupSave => "backup_save",
             Self::BackupExport => "backup_export",
@@ -121,21 +133,31 @@ pub enum JobStep {
     Finishing,
     /// Each blob's key copy made the header's ([`crate::store::pass_one`]).
     UpdatingKeyCopies,
-    /// A deleted vault's key copies overwritten.
-    Overwriting,
-    /// A deleted vault's files removed.
+    /// Each blob padded, or its filler taken out, as the vault's Hide file
+    /// sizes setting says.
+    UpdatingSizes,
+    /// A delete overwrites what lets a password open the files (`keys`).
+    OverwritingKeys,
+    /// A delete overwrites every byte of the files (`all`).
+    OverwritingAll,
+    /// A delete removes files with no overwrite: `none`, or after Delete now.
     Removing,
+    /// The import that made a new vault fills it: the create is done.
+    Importing,
 }
 
 impl JobStep {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 10] = [
         Self::Unlocking,
         Self::BackingUp,
         Self::RewritingFiles,
         Self::Finishing,
         Self::UpdatingKeyCopies,
-        Self::Overwriting,
+        Self::UpdatingSizes,
+        Self::OverwritingKeys,
+        Self::OverwritingAll,
         Self::Removing,
+        Self::Importing,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -145,8 +167,11 @@ impl JobStep {
             Self::RewritingFiles => "rewriting_files",
             Self::Finishing => "finishing",
             Self::UpdatingKeyCopies => "updating_key_copies",
-            Self::Overwriting => "overwriting",
+            Self::UpdatingSizes => "updating_sizes",
+            Self::OverwritingKeys => "overwriting_keys",
+            Self::OverwritingAll => "overwriting_all",
             Self::Removing => "removing",
+            Self::Importing => "importing",
         }
     }
 
@@ -187,6 +212,12 @@ struct JobState {
     backup_open: AtomicBool,
     /// [`skip_job_backup`] stopped that backup: it ends, and the job goes on.
     backup_skip: AtomicBool,
+    /// Delete now ([`hurry_job`]): the job removes what it has not
+    /// overwritten yet, with no overwrite.
+    hurry: AtomicBool,
+    /// The vault folder whose close this job follows
+    /// ([`Job::follow_close_of`]).
+    close_of: OnceLock<PathBuf>,
     /// The person's stop ended the job, which answers with what it kept
     /// ([`Job::end_as_stopped`]).
     ends_as_stopped: AtomicBool,
@@ -202,6 +233,8 @@ impl JobState {
             step: AtomicU8::new(0),
             backup_open: AtomicBool::new(false),
             backup_skip: AtomicBool::new(false),
+            hurry: AtomicBool::new(false),
+            close_of: OnceLock::new(),
             ends_as_stopped: AtomicBool::new(false),
         }
     }
@@ -324,7 +357,8 @@ impl Job {
         jobs.quitting || jobs.stopped_early.iter().any(|early| early == id)
     }
 
-    /// Work nobody watches or stops: the wipe a vault delete runs.
+    /// Work nobody watches or stops: an open with no job id, the delete of a
+    /// vault an import could not finish, the move back of a data folder.
     pub(crate) fn untracked() -> Self {
         Self {
             listed: None,
@@ -361,7 +395,8 @@ impl Job {
     }
 
     /// The job is in `step` now, still counting the work it measured before:
-    /// a delete that goes on with Delete now.
+    /// a delete whose next file is in another mode, or goes on with Delete
+    /// now.
     pub(crate) fn set_step(&self, step: JobStep) {
         self.state.step.store(step.slot(), Ordering::Relaxed);
     }
@@ -376,6 +411,38 @@ impl Job {
 
     pub(crate) fn is_stopped(&self) -> bool {
         self.state.stop.load(Ordering::Relaxed)
+    }
+
+    /// Delete now was asked ([`hurry_job`], or [`Job::hurry`]), or a close of
+    /// the vault this job follows was told to hurry ([`Job::follow_close_of`]):
+    /// what the job has not overwritten yet goes with no overwrite.
+    pub(crate) fn hurried(&self) -> bool {
+        if self.state.hurry.load(Ordering::Relaxed) {
+            return true;
+        }
+        let hurried = self
+            .state
+            .close_of
+            .get()
+            .is_some_and(|vault_dir| super::is_close_hurried_at(vault_dir));
+        if hurried {
+            self.state.hurry.store(true, Ordering::Relaxed);
+        }
+        hurried
+    }
+
+    /// Follow the close of the vault at `vault_dir`: once a close of it is
+    /// told to finish the Close now way, this job is hurried too. For work an
+    /// open vault runs that its close waits for, such as the take-out of a
+    /// delete.
+    pub(crate) fn follow_close_of(&self, vault_dir: &Path) {
+        let _ = self.state.close_of.set(vault_dir.to_path_buf());
+    }
+
+    /// Delete now from the start: a delete the person asks to finish that
+    /// way.
+    pub(crate) fn hurry(&self) {
+        self.state.hurry.store(true, Ordering::Relaxed);
     }
 
     /// Run `write`, the backup this job writes before its change, which the
@@ -410,7 +477,8 @@ impl Job {
         self.state.ends_as_stopped.store(true, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
+    /// The person's stop ended this job ([`Job::end_as_stopped`]), which
+    /// answers so.
     pub(crate) fn ends_as_stopped(&self) -> bool {
         self.state.ends_as_stopped.load(Ordering::Relaxed)
     }
@@ -784,6 +852,25 @@ fn skip_backup_in(registry: Registry, id: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Delete now for the job `id`: from its next check it removes what it has
+/// not overwritten yet, with no overwrite ([`Job::hurried`]). `false` when no
+/// job runs under that id. A malformed id is [`UprivError::JobIdInvalid`].
+pub fn hurry_job(id: &str) -> Result<bool> {
+    hurry_in(&JOBS, id)
+}
+
+fn hurry_in(registry: Registry, id: &str) -> Result<bool> {
+    if !is_valid_job_id(id) {
+        return Err(UprivError::JobIdInvalid);
+    }
+    let jobs = lock(registry);
+    let Some(state) = jobs.running.get(id) else {
+        return Ok(false);
+    };
+    state.hurry.store(true, Ordering::Relaxed);
+    Ok(true)
+}
+
 fn stop_all_in(registry: Registry) -> usize {
     let mut jobs = lock(registry);
     jobs.quitting = true;
@@ -1078,6 +1165,28 @@ mod tests {
         assert!(!skip_backup_in(registry, "changing").unwrap());
         let ((), next) = job.backup_step(|| ());
         assert!(!next);
+    }
+
+    #[test]
+    fn delete_now_reaches_the_running_job_and_does_not_stop_it() {
+        let registry = registry();
+        assert!(!hurry_in(registry, "deleting").unwrap(), "no job runs yet");
+        assert!(matches!(
+            hurry_in(registry, "../bad"),
+            Err(UprivError::JobIdInvalid)
+        ));
+        let job = Job::start_in(registry, "deleting").unwrap();
+        assert!(!job.hurried());
+        assert!(hurry_in(registry, "deleting").unwrap());
+        assert!(job.hurried());
+        job.ensure_running().unwrap();
+        assert!(!hurry_in(registry, "unknown").unwrap());
+        drop(job);
+        assert!(!hurry_in(registry, "deleting").unwrap(), "the job ended");
+
+        let asked = Job::start_in(registry, "asked").unwrap();
+        asked.hurry();
+        assert!(asked.hurried());
     }
 
     #[test]

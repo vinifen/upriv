@@ -1,8 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { searchTreeRows } from "../searchTree";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createAsyncVaultFileSystemService,
+  resetVaultFileSession,
+  seedVaultFileTree,
+} from "../../../testing/fileSystem";
+import { addChild, getParentPath } from "../treeOps";
+import { searchResultRows } from "../searchTree";
+import { joinPath } from "../treeUtils";
 import type { FileTreeNode } from "../types";
+import searchCases from "../tree-search-cases.json";
 
-const root: FileTreeNode = {
+/** Core's answer for "report": the matches and the folders that lead to them. */
+const answer: FileTreeNode = {
   name: "Notes",
   type: "folder",
   children: [
@@ -11,54 +20,96 @@ const root: FileTreeNode = {
       type: "folder",
       children: [
         { name: "Report.md", type: "file" },
-        { name: "plan.txt", type: "file" },
+        { name: "report-2.md", type: "file" },
       ],
     },
     { name: "report-old.txt", type: "file" },
-    { name: "photos", type: "folder", children: [{ name: "cat.png", type: "file" }] },
   ],
 };
 
-const paths = (query: string) => searchTreeRows(root, query).map((row) => row.path);
-
-describe("searchTreeRows", () => {
-  it("finds names in any case, under the folders that lead to them", () => {
-    expect(paths("report")).toEqual(["/docs", "/docs/Report.md", "/report-old.txt"]);
-  });
-
-  it("keeps each row at its depth", () => {
-    const depths = searchTreeRows(root, "cat").map((row) => row.depth);
-    expect(depths).toEqual([0, 1]);
-  });
-
-  it("finds a folder by name without pulling in what is under it", () => {
-    expect(paths("photos")).toEqual(["/photos"]);
-  });
-
-  it("ignores spaces around the query and finds nothing for an empty one", () => {
-    expect(paths("  plan  ")).toEqual(["/docs", "/docs/plan.txt"]);
-    expect(paths("   ")).toEqual([]);
-  });
-
-  it("keeps the entry being renamed, under its folders, whatever its name", () => {
-    const rows = searchTreeRows(root, "zebra", { renamingPath: "/docs/plan.txt" });
-    expect(rows.map((row) => row.path)).toEqual(["/docs", "/docs/plan.txt"]);
+describe("searchResultRows", () => {
+  it("lays out every entry of core's answer, depth first", () => {
+    const rows = searchResultRows(answer);
+    expect(rows.map((row) => [row.path, row.depth])).toEqual([
+      ["/docs", 0],
+      ["/docs/Report.md", 1],
+      ["/docs/report-2.md", 1],
+      ["/report-old.txt", 0],
+    ]);
   });
 
   it("leaves out what sits under a collapsed folder and keeps the folder", () => {
-    const rows = searchTreeRows(root, "report", { collapsed: new Set(["/docs"]) });
+    const rows = searchResultRows(answer, { collapsed: new Set(["/docs"]) });
     expect(rows.map((row) => row.path)).toEqual(["/docs", "/report-old.txt"]);
   });
 
   it("keeps the entry being renamed inside a collapsed folder", () => {
-    const rows = searchTreeRows(root, "report", {
+    const rows = searchResultRows(answer, {
       renamingPath: "/docs/Report.md",
       collapsed: new Set(["/docs"]),
     });
-    expect(rows.map((row) => row.path)).toEqual(["/docs", "/docs/Report.md", "/report-old.txt"]);
+    expect(rows.map((row) => row.path)).toEqual([
+      "/docs",
+      "/docs/Report.md",
+      "/docs/report-2.md",
+      "/report-old.txt",
+    ]);
   });
 
-  it("finds nothing for a name no file has", () => {
-    expect(paths("zebra")).toEqual([]);
+  it("has no rows for an answer with no matches", () => {
+    expect(searchResultRows({ name: "Notes", type: "folder", children: [] })).toEqual([]);
   });
+});
+
+interface SearchCase {
+  name: string;
+  folders: string[];
+  files: string[];
+  query: string;
+  paths: string[];
+}
+
+const VAULT = "search-contract";
+
+function treeOf(folders: string[], files: string[]): FileTreeNode {
+  let tree: FileTreeNode = { name: "Vault", type: "folder", children: [] };
+  for (const path of folders) {
+    const ui = `/${path}`;
+    tree = addChild(tree, getParentPath(ui), {
+      name: ui.slice(ui.lastIndexOf("/") + 1),
+      type: "folder",
+      children: [],
+    });
+  }
+  for (const path of files) {
+    const ui = `/${path}`;
+    tree = addChild(tree, getParentPath(ui), {
+      name: ui.slice(ui.lastIndexOf("/") + 1),
+      type: "file",
+    });
+  }
+  return tree;
+}
+
+describe("the in-memory search", () => {
+  afterEach(() => resetVaultFileSession(VAULT));
+
+  it.each((searchCases as SearchCase[]).map((c) => [c.name, c] as const))(
+    "follows the shared contract: %s",
+    async (_name, searchCase) => {
+      const fs = createAsyncVaultFileSystemService();
+      seedVaultFileTree(VAULT, treeOf(searchCase.folders, searchCase.files));
+      const result = await fs.searchTree(VAULT, searchCase.query);
+      const paths: string[] = [];
+      const walk = (node: FileTreeNode, base: string) => {
+        for (const child of node.children ?? []) {
+          const path = joinPath(base, child.name);
+          paths.push(path);
+          walk(child, path);
+        }
+      };
+      walk(result.tree, "/");
+      expect(paths).toEqual(searchCase.paths);
+    },
+  );
 });

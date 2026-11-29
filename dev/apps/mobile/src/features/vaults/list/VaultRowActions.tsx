@@ -8,6 +8,7 @@ import {
   vaultCloseNowOffered,
   vaultDeleteNowOffered,
   vaultExportMenuShown,
+  vaultImportIntoMenuShown,
   VAULT_SETTINGS_MENU_ICON,
   VAULT_SETTINGS_MENU_I18N,
   vaultRowControls,
@@ -52,11 +53,16 @@ interface VaultRowActionsProps {
   /** The Delete vault window, the last entry of the Settings menu. */
   onOpenDelete: (vault: VaultListItem) => void;
   onExportVault: (vault: VaultListItem) => void;
+  /** Import into vault…: its window, or the import into it that runs. */
+  onOpenImportInto: (vault: VaultListItem) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   onLockVault: (vault: VaultListItem) => void;
   onUnlockVault: (vault: VaultListItem) => void;
   onCloseNow: (vault: VaultListItem) => void;
-  /** Continue (`now` false) or Delete now (`now` true) for a vault being deleted. */
+  /**
+   * Continue (`now` false) or Delete now (`now` true): a delete of the vault
+   * that did not finish, or the delete of the vault or of its backups that runs.
+   */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
   /** Block cards: stack ⋯ / settings to the right of the title. */
   layout?: "row" | "column";
@@ -74,6 +80,7 @@ export function VaultRowActions({
   onOpenSettings,
   onOpenDelete,
   onExportVault,
+  onOpenImportInto,
   onOpenFileManager,
   onLockVault,
   onUnlockVault,
@@ -115,9 +122,11 @@ export function VaultRowActions({
       });
   }, [fs, recheckOsFolder, show, t, vault.id]);
   const canExport = vaultService.canExportVault && vaultExportMenuShown(vault, pipelineListStatus);
+  const canImportInto =
+    vaultService.canImportInto && vaultImportIntoMenuShown(vault, pipelineListStatus);
   const controls = vaultRowControls(vault, pipelineListStatus);
   const closeNowOffered = vaultCloseNowOffered(listStatus, vault.id, pipelineListStatus);
-  const deleteNowOffered = vaultDeleteNowOffered(listStatus, vault.id, pipelineListStatus);
+  const deleteNowOffered = vaultDeleteNowOffered(vault, listStatus, pipelineListStatus);
 
   const stacked = layout === "column";
   const iconStyle = stacked ? columnIconStyle : rowIconStyle;
@@ -184,6 +193,14 @@ export function VaultRowActions({
               label={t("action.export_vault")}
               disabled={controls.moreMenuBlocked}
               onPress={() => onExportVault(vault)}
+            />
+          ) : null}
+          {canImportInto ? (
+            <MenuActionItem
+              icon="add"
+              label={t("action.import_into")}
+              disabled={controls.moreMenuBlocked}
+              onPress={() => onOpenImportInto(vault)}
             />
           ) : null}
           <MenuActionItem

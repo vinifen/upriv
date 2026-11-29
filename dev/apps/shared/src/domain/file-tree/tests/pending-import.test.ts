@@ -56,7 +56,7 @@ describe("pendingEntriesFromRelativePaths", () => {
       children: [{ name: "notes.txt", type: "file" }],
     };
     const pending = pendingEntriesFromRelativePaths("/", ["notes.txt", "notes.txt"], 1, live);
-    expect(pending.map((entry) => entry.path)).toEqual(["/notes-2.txt", "/notes-3.txt"]);
+    expect(pending.map((entry) => entry.path)).toEqual(["/notes_2.txt", "/notes_3.txt"]);
     expect(pending.some((entry) => entry.path === "/notes.txt")).toBe(false);
   });
 });

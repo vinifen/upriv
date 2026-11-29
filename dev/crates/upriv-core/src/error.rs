@@ -176,11 +176,20 @@ pub enum UprivError {
     #[error("this vault is being deleted")]
     VaultDeleting,
 
-    /// An import has not finished this vault: it is still being filled, or a
-    /// quit or a crash stopped it and the launch sweep removes the vault.
-    /// Refused before any lock, so an unlock never waits behind that removal.
+    /// An import has not finished this vault: one still fills it, a create or
+    /// a store copy that a quit or a crash cut off waits for the launch sweep
+    /// to remove it, or an import cut off left its `[importing]` mark, which
+    /// only the person's unlock drops. Refused before any lock, so an unlock
+    /// never waits behind that work.
     #[error("this vault's import has not finished")]
     VaultImportUnfinished,
+
+    /// The discard of an import that has not finished (`vault_discard_import`)
+    /// named a vault no import is filling: its `config.toml` holds no
+    /// `[importing]`, and no create of it is recorded as unfinished. It is
+    /// left as it is.
+    #[error("no import is filling this vault")]
+    VaultNotImporting,
 
     /// `runtime/<id>.lock` is held by a live process (this host or another).
     #[error("vault locked: {0}")]
@@ -206,18 +215,29 @@ pub enum UprivError {
         reason: ImportBlockReason,
     },
 
-    /// Items of the file or folder chosen for a new vault cannot be imported,
-    /// so nothing was. Every one is counted; the first
-    /// `IMPORT_BLOCKED_LIST_MAX` (`vault/os_import.rs`) are named by their
-    /// path from the chosen item, its own name first. `whole` when the chosen
-    /// item itself is one, so nothing could be imported without them. Wire
-    /// `details`, never the log.
+    /// The walk of the chosen file or folder found items that cannot be
+    /// imported, so nothing was: no vault made, none unlocked. Every one is
+    /// counted; the first `IMPORT_BLOCKED_LIST_MAX` (`vault/os_import.rs`)
+    /// are named by their path from the chosen item, its own name first.
+    /// `whole` when the chosen item itself is one, so nothing could be
+    /// imported without them. Wire `details`, never the log.
     #[error("{count} items of the chosen file or folder cannot be imported")]
     ImportBlocked {
         count: usize,
         items: Vec<ImportBlockedItem>,
         whole: bool,
     },
+
+    /// The data folder's drive cannot hold what an import would put in the
+    /// vault, checked before anything is written.
+    #[error("the import needs {needed} bytes free, {available} free")]
+    ImportSpaceShort { needed: u64, available: u64 },
+
+    /// The chosen file or folder stopped answering while its files were
+    /// copied: its drive was removed, or its network share or storage-access
+    /// tree went away. The import ends there, and what got in stays.
+    #[error("the chosen file or folder no longer answers")]
+    ImportSourceGone,
 
     /// This vault must be closed first (export, a password or unlock-RAM
     /// change, Finish, or a rebuild).
@@ -266,9 +286,10 @@ pub enum UprivError {
     #[error("the data folder is being exported")]
     DataFolderExportBusy,
 
-    /// A backup export is reading this backup. Delete and pin wait until it ends.
-    #[error("this backup is being exported")]
-    BackupExporting,
+    /// A copy is reading this backup (a backup export, a create from a
+    /// backup). Delete and pin wait until it ends.
+    #[error("this backup is being copied")]
+    BackupInUse,
 
     /// The chosen folder's drive does not have room for the data-folder zip.
     #[error("data folder export needs {needed} bytes, {available} free")]
@@ -382,12 +403,16 @@ pub enum PlainDestinationReason {
     PrivateStorage,
 }
 
-/// One item that keeps a chosen file or folder from becoming a vault.
+/// One line of an import's list: an item the walk found that cannot be
+/// imported, or a file a copy left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportBlockedItem {
     /// From the chosen item, its own name first, `/` between names.
     pub path: String,
     pub reason: ImportBlockReason,
+    /// A folder none of whose files a copy got in: how many it held. Its
+    /// reason is the one most of them failed with. `None` on every other line.
+    pub files: Option<usize>,
 }
 
 /// Why an item cannot be imported. Wire `details.items[].reason`.
@@ -405,6 +430,8 @@ pub enum ImportBlockReason {
     Name,
     /// The chosen item is a link. Links inside a chosen folder are skipped.
     Link,
+    /// Larger than the data folder's drive can hold as one file (FAT32).
+    TooLarge,
 }
 
 impl ImportBlockReason {
@@ -416,6 +443,7 @@ impl ImportBlockReason {
             Self::Special => "special",
             Self::Name => "name",
             Self::Link => "link",
+            Self::TooLarge => "too_large",
         }
     }
 }

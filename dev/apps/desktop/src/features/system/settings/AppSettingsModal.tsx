@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Modal } from "@/components/ui";
+import { Button, Modal, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { VaultSettingsSection } from "@/components/settings";
 import { useErrorToast } from "@/hooks/useErrorToast";
@@ -78,7 +78,7 @@ export function AppSettingsModal({
   vaultName = (vaultId) => vaultId,
 }: AppSettingsModalProps) {
   const { t } = useTranslation();
-  const { showError } = useErrorToast();
+  const { toast, dismiss, showError } = useErrorToast();
   const openRef = useRef(open);
   openRef.current = open;
   const vaultRootService = useVaultRootService();
@@ -481,6 +481,8 @@ export function AppSettingsModal({
           </VaultSettingsSection>
         ))}
       </div>
+      {/* A portal: it shows above this window. */}
+      <Toast toast={toast} onDismiss={dismiss} />
     </Modal>
   );
 }

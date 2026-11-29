@@ -57,6 +57,7 @@ interface ReadParts {
   storeBytes: VaultRuntimeStats["storeBytes"];
   heldBytes: VaultRuntimeStats["heldBytes"];
   filesBytes: VaultRuntimeStats["filesBytes"];
+  erasing: VaultRuntimeStats["erasing"];
 }
 
 function nothingRead(vaultId: string): ReadParts {
@@ -70,13 +71,14 @@ function nothingRead(vaultId: string): ReadParts {
     storeBytes: "measuring",
     heldBytes: "measuring",
     filesBytes: "measuring",
+    erasing: "measuring",
   };
 }
 
 /** Core does not report these session counters — Info shows an em dash, not a guess. */
 const UNAVAILABLE_RUNTIME_STATS: Omit<
   VaultRuntimeStats,
-  "storeBytes" | "heldBytes" | "filesBytes"
+  "storeBytes" | "heldBytes" | "filesBytes" | "erasing"
 > = {
   openCount: null,
   lastOpenedAt: null,
@@ -159,6 +161,7 @@ export function useVaultInfoData({
           storeBytes: usage?.storeBytes ?? null,
           heldBytes: usage?.heldBytes ?? null,
           filesBytes: usage?.filesBytes ?? null,
+          erasing: usage?.erasing ?? null,
         }),
       );
     void vaultService.getSettings(current.id).then(
@@ -230,6 +233,7 @@ export function useVaultInfoData({
         storeBytes: landed.storeBytes,
         heldBytes: landed.heldBytes,
         filesBytes: landed.filesBytes,
+        erasing: landed.erasing,
       },
       passwordInSession: lifecycleService.hasPasswordInSession(vault.id),
       unlockedFolder: landed.unlockedFolder,

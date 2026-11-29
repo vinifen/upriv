@@ -405,7 +405,9 @@ impl<R: Read> Read for BudgetReader<R> {
 
 /// Stage every entry and return the carried layout when `keep_workspace` asks
 /// for it. A full wave seals the index, and the tail is sealed once at the end.
-/// A returned error, or a stop of `job`, still abandons the new vault.
+/// A returned error or a stop of `job` ends the fill, and [`fill_new_vault`]
+/// settles the new vault: it keeps the files that got in, and deletes it only
+/// when none did.
 fn ingest_planned<R: Read + Seek>(
     root: &VaultRoot,
     vault_id: &str,
@@ -704,9 +706,9 @@ mod tests {
     #[test]
     fn a_plain_text_export_is_named_after_its_vault_folder() {
         let exported = [
-            meta(0, "Notes-plain-text-2/", true, 0),
-            meta(1, "Notes-plain-text-2/My notes/", true, 0),
-            meta(2, "Notes-plain-text-2/My notes/docs/hi.txt", false, 5),
+            meta(0, "Notes-plain-text_2/", true, 0),
+            meta(1, "Notes-plain-text_2/My notes/", true, 0),
+            meta(2, "Notes-plain-text_2/My notes/docs/hi.txt", false, 5),
         ];
         assert_eq!(
             plain_text_package(&exported, true).map(|package| package.vault),
@@ -871,7 +873,7 @@ mode = "encrypted_dir"
         assert_eq!(body, b"hello-files");
         let named = crate::vault::fs::fs_read_file(&root, "notes", "/config.toml").unwrap();
         assert_eq!(named, b"user-config");
-        let listed = crate::vault::fs::fs_list_tree(&root, "notes").unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(!json.contains("_hi.txt"), "{json}");
         assert!(!json.contains("MACOSX"), "{json}");
@@ -917,7 +919,7 @@ mode = "encrypted_dir"
             crate::vault::fs::fs_read_file(&root, "notes", "/index.js").unwrap(),
             b"console.log(1)"
         );
-        let json = serde_json::to_string(&crate::vault::fs::fs_list_tree(&root, "notes").unwrap())
+        let json = serde_json::to_string(&crate::vault::fs::fs_full_tree(&root, "notes").unwrap())
             .unwrap();
         assert!(!json.contains("tsc"), "{json}");
         assert!(!json.contains("escape"), "{json}");
@@ -975,7 +977,7 @@ mode = "encrypted_dir"
         )
         .unwrap();
         crate::open_vault(&root, "own", b"pass-word-ok").unwrap();
-        let listed = crate::vault::fs::fs_list_tree(&root, "own").unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, "own").unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(!json.contains("README.md"), "{json}");
         assert_eq!(

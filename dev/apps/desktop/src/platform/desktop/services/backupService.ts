@@ -12,7 +12,7 @@ import {
 /** Desktop → daemon `backup_*`. */
 export const desktopBackupService: BackupService = {
   listBackups: (vaultId) => rpcBackupList(vaultId),
-  deleteBackups: (vaultId, keys) => rpcBackupDelete(vaultId, keys),
+  deleteBackups: (vaultId, input) => rpcBackupDelete(vaultId, input),
   promoteToSave: (vaultId, key) => rpcBackupPromote(vaultId, key),
   renameBackup: (vaultId, key, name) => rpcBackupRename(vaultId, key, name),
   forgetFolder: (vaultId, folder) => rpcBackupFolderForget(vaultId, folder),

@@ -40,7 +40,12 @@ const CHANGE = {
 };
 
 function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
-  return { status: async () => null, cancel: vi.fn(async () => undefined), skipBackup: vi.fn() };
+  return {
+    status: async () => null,
+    cancel: vi.fn(async () => undefined),
+    skipBackup: vi.fn(),
+    hurry: vi.fn(),
+  };
 }
 
 /** A security service whose other calls are never asked for here. */
@@ -50,7 +55,7 @@ function security(change: Partial<VaultSecurityService>): VaultSecurityService {
     finishPasswordChange: vi.fn(),
     changeKdfPreset: vi.fn(),
     changeStorage: vi.fn(),
-    updateKeyCopies: vi.fn(),
+    updateBlobs: vi.fn(),
     keyStatus: vi.fn(),
     rebuildIndex: vi.fn(),
     ...change,
@@ -185,6 +190,7 @@ describe("usePasswordChangeJob", () => {
       status: vi.fn(async () => ({ bytesDone: 1, bytesTotal: 4, stoppable: true, step })),
       cancel: vi.fn(async () => undefined),
       skipBackup: vi.fn(async () => skipped),
+      hurry: vi.fn(async () => false),
     } satisfies JobService;
     const change = security({
       changePassword: vi.fn(() => new Promise<PasswordChangeResult>(() => undefined)),

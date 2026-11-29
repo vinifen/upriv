@@ -13,10 +13,11 @@
 //!   where it is and logged;
 //! - a blob the index lists as released ([`VaultIndex::released`]) stays in
 //!   `data/` or `held/`: one a seal let go of, which the first seal that
-//!   flushes deletes ([`delete_released`]). When the walk marks a file missing for the first time,
-//!   the index may be older than the blobs, so the released blobs are set
-//!   aside like any other unnamed blob, taken off the list, and none is
-//!   deleted. A file already marked missing before does not count;
+//!   flushes takes out (`vault::release`). When the walk marks a file missing
+//!   for the first time, the index may be older than the blobs, so the
+//!   released blobs are set aside like any other unnamed blob, taken off the
+//!   list, and none is deleted. A file already marked missing before does not
+//!   count;
 //! - a held blob the tree names again goes back to `data/`.
 //!
 //! A blob set aside whose key copy is behind the header turns the pass on
@@ -28,9 +29,10 @@
 //! the recovery record the blob carries ([`super::record`]), then each backup
 //! zip, newest first. The first file naming its id whose first chunk opens
 //! from it is the file it holds. A blob that holds an internal file of the
-//! app is deleted. Chunk AAD binds a version only an index or a record holds,
-//! so a blob none of them names cannot be read: it stays an unnamed piece
-//! until the person deletes it.
+//! app is listed as released by its name in `held/`, so the seal the walk
+//! asks for takes it out. Chunk AAD binds a version only an index or a record
+//! holds, so a blob none of them names cannot be read: it stays an unnamed
+//! piece until the person deletes it.
 //! Backups and store zips copy `store/` only, so they leave `held/` out. The
 //! folder is removed once nothing is in it ([`remove_empty_held`]).
 
@@ -45,8 +47,8 @@ use uuid::Uuid;
 use super::chunk::{blob_path, first_chunk_opens, StagedBlobs, BLOB_FILE_SUFFIX};
 use super::header::{parse_header_bytes, VaultHeader, HEADER_DIR_NAME, HEADER_FILE_NAME};
 use super::index::{
-    open_sealed_index, FileProblem, HeldBlob, IndexPair, VaultIndex, VaultNode, DATA_DIR_NAME,
-    INDEX_DIR_NAME, INDEX_FILE_NAME,
+    open_sealed_index, FileProblem, HeldBlob, IndexPair, ReleasedBlob, VaultIndex, VaultNode,
+    DATA_DIR_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
 use super::key_copy::read_prefix;
 use super::keys::Keyring;
@@ -96,12 +98,13 @@ pub(crate) fn settle_held(
     index.held.retain(|entry| held_files.contains(&entry.name));
     let dropped = index.held.len() != recorded || walked;
     // A held file the index released is a copy a password change made before
-    // its seal landed: like a released blob of `data/`, it stays where it is
-    // for the first seal that flushes to delete.
+    // its seal landed, or the app's own file: like a released blob of
+    // `data/`, it stays where it is for the first seal that flushes to take
+    // out.
     let mut unknown: Vec<&String> = held_files
         .iter()
         .filter(|name| !index.held.iter().any(|entry| &entry.name == *name))
-        .filter(|name| !index.released.contains(*name))
+        .filter(|name| !index.released.iter().any(|entry| &entry.name == *name))
         .collect();
     let changed = if unknown.is_empty() {
         dropped
@@ -201,6 +204,7 @@ fn list_held(held: &Path) -> Option<HashSet<String>> {
 
 /// Every held blob of the store at `store_dir`, by its path in `held/`
 /// ([`list_held`]). Empty when `held/` is not there or cannot be listed.
+#[cfg(test)]
 pub(crate) fn held_blob_paths(store_dir: &Path) -> Vec<PathBuf> {
     let held = held_dir(store_dir);
     let mut names: Vec<String> = list_held(&held).unwrap_or_default().into_iter().collect();
@@ -303,7 +307,7 @@ fn walk_data(
     let released: HashSet<Uuid> = index
         .released
         .iter()
-        .filter_map(|file_id| Uuid::parse_str(file_id).ok())
+        .filter_map(|entry| Uuid::parse_str(&entry.name).ok())
         .collect();
     let referenced: HashSet<Uuid> = index
         .nodes()
@@ -648,7 +652,9 @@ pub(super) fn name_from_backups(
 
 /// Record each of the `unknown` held files in `index`, with the file it holds
 /// when a source names it: the record the blob carries, then each backup zip.
-/// Returns how many were recorded, and how many of those hold a file.
+/// One that holds an internal file of the app is listed as released instead.
+/// Returns how many were recorded or released, and how many of the recorded
+/// hold a file.
 fn name_held(
     held: &Path,
     keys: &Keyring,
@@ -678,6 +684,7 @@ fn name_held(
     }
     let now = crate::time::unix_millis();
     let recorded = index.held.len();
+    let mut released = 0;
     let mut named = 0;
     for Unknown {
         name, path, file, ..
@@ -688,8 +695,10 @@ fn name_held(
             .as_ref()
             .is_some_and(|file| is_reserved_logical(&file.path))
         {
-            // The app's own file, such as the file-manager layout.
-            let _ = crate::host_fs::remove_file(&path);
+            // The app's own file, such as the file-manager layout: nobody
+            // reviews it, so the seal this walk asks for takes it out.
+            index.list_released([ReleasedBlob { name, layout: None }]);
+            released += 1;
             continue;
         }
         // A folder or a link in `held/` is not a held blob.
@@ -711,7 +720,7 @@ fn name_held(
             file,
         });
     }
-    (index.held.len() - recorded, named)
+    (index.held.len() - recorded + released, named)
 }
 
 /// The header a backup zip carries, readable with no password: its content
@@ -884,81 +893,6 @@ fn restore_parent(index: &mut VaultIndex, path: &str) -> Result<String> {
     Ok(parent.to_string())
 }
 
-/// After a seal of `index` that flushed: delete what it lists as released
-/// ([`VaultIndex::take_released`]), a blob of `data/` by its file id, one of
-/// `held/` by its name. Returns how many could not be deleted: each stays as
-/// ciphertext no index names, and the next unlock sets it aside.
-pub(crate) fn delete_released(store_dir: &Path, index: &mut VaultIndex) -> usize {
-    let held = held_dir(store_dir);
-    let mut failed = 0;
-    let mut touched_held = false;
-    for entry in index.take_released() {
-        let path = if held_blob_id(&entry).is_some() {
-            touched_held = true;
-            Ok(held.join(&entry))
-        } else {
-            blob_path(store_dir, &entry)
-        };
-        let removed =
-            path.map_err(|_| ())
-                .and_then(|path| match crate::host_fs::remove_file(&path) {
-                    Ok(()) => Ok(()),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                    Err(_) => Err(()),
-                });
-        if removed.is_err() {
-            failed += 1;
-        }
-    }
-    if touched_held {
-        remove_empty_held(store_dir);
-    }
-    if failed > 0 {
-        let count = failed.to_string();
-        log_event(
-            LogLevel::Warn,
-            "vault_fs_leftover_blobs",
-            &[
-                ("id", vault_id_of(store_dir).as_str()),
-                ("count", count.as_str()),
-            ],
-        );
-    }
-    failed
-}
-
-/// Take the held files `names` out of `index` and delete them from `held/`.
-/// A name that is not held is skipped. A file that cannot be deleted keeps its
-/// record. Nothing needs a seal: a record whose file is gone is dropped by the
-/// next unlock.
-pub(crate) fn delete_held(
-    store_dir: &Path,
-    index: &mut VaultIndex,
-    names: &[String],
-) -> Result<()> {
-    let held = held_dir(store_dir);
-    let mut failed: Option<std::io::Error> = None;
-    for name in names {
-        let Some(at) = index.held.iter().position(|entry| &entry.name == name) else {
-            continue;
-        };
-        match crate::host_fs::remove_file(held.join(name)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                failed.get_or_insert(error);
-                continue;
-            }
-        }
-        index.held.remove(at);
-    }
-    remove_empty_held(store_dir);
-    match failed {
-        Some(error) => Err(error.into()),
-        None => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,7 +963,7 @@ mod tests {
                 b"second",
             )
             .unwrap();
-            made.sync_before_index(&opened.records()).unwrap();
+            made.sync_before_index(&mut opened.records()).unwrap();
             self.blob_of(&opened, "docs/b.txt")
         }
 
@@ -1090,9 +1024,9 @@ mod tests {
         store.write(&mut opened, "docs/b.txt", b"newer");
 
         let restored = restore_held(&store.dir, &mut opened.index, &[name]).unwrap();
-        assert_eq!(restored[0].path, "docs/b-2.txt");
+        assert_eq!(restored[0].path, "docs/b_2.txt");
         assert_eq!(store.read(&opened, "docs/b.txt"), b"newer");
-        assert_eq!(store.read(&opened, "docs/b-2.txt"), b"second");
+        assert_eq!(store.read(&opened, "docs/b_2.txt"), b"second");
     }
 
     #[test]
@@ -1227,14 +1161,13 @@ mod tests {
         // Their key copies do not read, so the pass is due.
         assert!(opened.index.key_copies_due);
 
-        // A piece cannot be put back; deleting it removes it for good.
+        // A piece cannot be put back: only the person deletes it.
         let name = opened.index.held[0].name.clone();
         let names = std::slice::from_ref(&name);
         let err = restore_held(&store.dir, &mut opened.index, names).unwrap_err();
         assert!(matches!(err, UprivError::VaultHeldNotFound(_)), "{err:?}");
-        delete_held(&store.dir, &mut opened.index, names).unwrap();
-        assert_eq!(opened.index.held.len(), 2);
-        assert!(!store.held().join(&name).host_exists());
+        assert_eq!(opened.index.held.len(), 3);
+        assert!(store.held().join(&name).host_exists());
     }
 
     #[cfg(unix)]
@@ -1320,13 +1253,17 @@ mod tests {
         store.write(&mut opened, "a.txt", b"second");
         assert!(old.host_exists(), "a store-level write leaves the old blob");
         let old_id = old.file_stem().unwrap().to_str().unwrap().to_string();
-        opened.index.released.push(old_id.clone());
+        let entry = ReleasedBlob {
+            name: old_id,
+            layout: None,
+        };
+        opened.index.released.push(entry.clone());
         flush_index(&store.dir, &mut opened).unwrap();
 
         let opened = store.settle(Vec::new());
         assert!(old.host_exists());
         assert!(opened.index.held.is_empty());
-        assert_eq!(opened.index.released, [old_id]);
+        assert_eq!(opened.index.released, [entry]);
         assert!(!store.held().host_exists());
     }
 
@@ -1346,13 +1283,16 @@ mod tests {
             b"only",
         )
         .unwrap();
-        made.sync_before_index(&opened.records()).unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
         let only = store.blob_of(&opened, "a.txt");
         let id = only.file_stem().unwrap().to_str().unwrap().to_string();
         // An index that releases the blob holding a file's only copy, while
         // another file's blob is gone.
         opened.index.remove("a.txt");
-        opened.index.released.push(id);
+        opened.index.released.push(ReleasedBlob {
+            name: id,
+            layout: None,
+        });
         flush_index(&store.dir, &mut opened).unwrap();
         crate::host_fs::remove_file(store.blob_of(&opened, "gone.txt")).unwrap();
 
@@ -1461,7 +1401,9 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(held.name, format!("{id}.2{BLOB_FILE_SUFFIX}"));
-        delete_held(&store.dir, &mut opened.index, &[first]).unwrap();
+        // The stray file goes, as the person's delete takes it.
+        crate::host_fs::remove_file(store.held().join(&first)).unwrap();
+        opened.index.held.retain(|entry| entry.name != first);
         flush_index(&store.dir, &mut opened).unwrap();
         // A restore moved it into `data/`, and its seal never came.
         let mut restoring = opened.index.clone();
@@ -1474,8 +1416,10 @@ mod tests {
         assert!(store.held().join(&held.name).host_exists());
     }
 
+    /// Nobody reviews the app's own file: the walk lists it as released by
+    /// its name in `held/`, and asks for the seal that takes it out.
     #[test]
-    fn a_held_blob_of_an_internal_file_is_deleted() {
+    fn a_held_blob_of_an_internal_file_is_listed_as_released() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "a.txt", b"first");
@@ -1488,14 +1432,31 @@ mod tests {
             b"{}",
         )
         .unwrap();
-        made.sync_before_index(&opened.records()).unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
         let layout = store.blob_of(&opened, INTERNAL_WORKSPACE_FILE);
+        let name = layout.file_name().unwrap().to_str().unwrap().to_string();
         store.put_index(&previous);
 
-        let opened = store.settle(Vec::new());
+        let mut opened = store.open();
+        let changed = settle_held(&store.dir, &opened.keys, &mut opened.index, &Vec::new);
+        assert!(changed, "the walk asks for a seal");
         assert!(!layout.host_exists());
         assert!(opened.index.held.is_empty());
-        assert!(list_held(&store.held()).unwrap().is_empty());
+        assert_eq!(
+            opened.index.released,
+            [ReleasedBlob {
+                name: name.clone(),
+                layout: None,
+            }]
+        );
+        assert!(store.held().join(&name).host_exists());
+
+        // The next unlock before that seal leaves it listed, and records
+        // nothing to review.
+        flush_index(&store.dir, &mut opened).unwrap();
+        let opened = store.settle(Vec::new());
+        assert!(opened.index.held.is_empty());
+        assert_eq!(opened.index.released.len(), 1);
     }
 
     #[test]

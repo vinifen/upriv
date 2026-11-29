@@ -1,6 +1,6 @@
 import type { DataFolderService } from "@upriv/shared";
 import { rpcDataFolderExport } from "@/lib/rpc";
-import { nativeExportTrees } from "./exportTrees";
+import { nativePickedTrees } from "./pickedTrees";
 
 /**
  * Export data folder on the phone: Native → `upriv-ffi` `data_folder_export`.
@@ -9,7 +9,7 @@ import { nativeExportTrees } from "./exportTrees";
  */
 export const nativeDataFolderService: DataFolderService = {
   exportTo: (destDir, name, includeBackups, job) =>
-    nativeExportTrees.withExportFolder(destDir, job, (dir) =>
+    nativePickedTrees.withPickedFolder(destDir, job, (dir) =>
       rpcDataFolderExport(dir, name, includeBackups, job),
     ),
 };

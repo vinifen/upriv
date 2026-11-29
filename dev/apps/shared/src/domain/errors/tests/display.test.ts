@@ -23,9 +23,7 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("vault_deleting", "deleting"))).toBe(
       "error.vault_deleting",
     );
-    expect(errorDisplayI18nKey(new RpcError("backup_exporting", "held"))).toBe(
-      "error.backup_exporting",
-    );
+    expect(errorDisplayI18nKey(new RpcError("backup_in_use", "held"))).toBe("error.backup_in_use");
     expect(errorDisplayI18nKey(new RpcError("vault_mount_filesystem", "exfat"))).toBe(
       "error.vault_mount_filesystem",
     );

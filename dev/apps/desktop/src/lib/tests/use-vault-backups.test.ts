@@ -46,11 +46,11 @@ describe("useVaultBackups", () => {
     });
   });
 
-  it("clears isBusy when the modal closes during deleteBackups", async () => {
+  it("clears isBusy when the modal closes during a pin", async () => {
     const hang = deferred<void>();
     const backupService = serviceWith({
       listBackups: async () => listing([entry("s1")]),
-      deleteBackups: () => hang.promise,
+      promoteToSave: () => hang.promise,
     });
 
     const { result, rerender } = renderHook(
@@ -63,9 +63,9 @@ describe("useVaultBackups", () => {
       expect(stamps(result.current.sections)).toEqual(["s1"]);
     });
 
-    let deleteDone: Promise<void> | undefined;
+    let pinDone: Promise<void> | undefined;
     act(() => {
-      deleteDone = result.current.deleteBackups([entry("s1").key]);
+      pinDone = result.current.promoteToSave([entry("s1").key]);
     });
     expect(result.current.isBusy).toBe(true);
 
@@ -74,7 +74,7 @@ describe("useVaultBackups", () => {
 
     await act(async () => {
       hang.resolve();
-      await deleteDone;
+      await pinDone;
     });
     expect(result.current.isBusy).toBe(false);
   });

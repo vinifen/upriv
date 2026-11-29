@@ -10,6 +10,8 @@ interface PathFieldProps {
   disabled?: boolean;
   placeholder?: string;
   id?: string;
+  /** The field's name for a screen reader where no `<label>` names it by `id`. */
+  label?: string;
   invalid?: boolean;
   className?: string;
 }
@@ -28,6 +30,7 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
     disabled = false,
     placeholder,
     id,
+    label,
     invalid = false,
     className = "",
   },
@@ -55,6 +58,7 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
         readOnly={locked}
         disabled={disabled}
         placeholder={placeholder}
+        aria-label={label}
         aria-invalid={invalid ? true : undefined}
         onChange={onChange ? (event) => onChange(event.target.value) : undefined}
         className={[

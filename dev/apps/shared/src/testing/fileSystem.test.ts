@@ -30,7 +30,7 @@ describe("mock vault fileSystem", () => {
     const a = createVaultFile(VAULT, "/", "scratch.md");
     const b = createVaultFile(VAULT, "/", "scratch.md");
     expect(a).toBe("/scratch.md");
-    expect(b).toBe("/scratch-2.md");
+    expect(b).toBe("/scratch_2.md");
 
     const folder = createVaultFolder(VAULT, "/", "Notes");
     expect(folder).toBe("/Notes");

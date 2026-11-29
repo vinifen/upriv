@@ -6,6 +6,7 @@ use crate::folder_list::backup::VaultBackupChoice;
 use crate::folder_list::unlocked::VaultUnlockedFolder;
 use crate::folder_list::DeviceGroups;
 use crate::store::{VaultStorage, VaultStorageMode};
+use crate::vault::DeleteMode;
 
 /// `[backup] mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -89,7 +90,8 @@ impl Default for VaultBackupSection {
     }
 }
 
-/// `[security]`. Wipe settings for a plain-text vault's folder.
+/// `[security]`. How the vault's files leave the disk: the wipe of a
+/// plain-text vault's folder, and what an open vault lets go of.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultSecuritySection {
@@ -97,6 +99,18 @@ pub struct VaultSecuritySection {
     pub wipe_passes: u32,
     #[serde(default)]
     pub wipe_pattern: VaultWipePattern,
+    /// Overwriting: how a blob the open vault lets go of leaves the disk (a
+    /// deleted or replaced file, the old blob a compaction replaces, Set-aside
+    /// data deleted for good), read each time one goes. Absent or unknown
+    /// reads as `keys`.
+    #[serde(default, deserialize_with = "crate::store::known_or_default")]
+    pub overwrite: DeleteMode,
+    /// Hide file sizes: every blob, record, and index file of the vault is
+    /// rounded to a Padmé length, so no file's exact size shows. Read when
+    /// the vault opens, or a job on the closed vault starts. Absent reads as
+    /// on.
+    #[serde(default = "default_true")]
+    pub hide_sizes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_changed_at: Option<String>,
 }
@@ -106,6 +120,8 @@ impl Default for VaultSecuritySection {
         Self {
             wipe_passes: 1,
             wipe_pattern: VaultWipePattern::Random,
+            overwrite: DeleteMode::default(),
+            hide_sizes: true,
             password_changed_at: None,
         }
     }
@@ -242,19 +258,24 @@ pub struct VaultConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleting: Option<VaultDeletingSection>,
     /// Present while an import fills the vault. The create of an import
-    /// writes it and the import removes it once every file is in, so one a
-    /// quit or a crash cut off keeps it: the vault is in recovery until the
-    /// person keeps what got in (an unlock) or deletes it.
+    /// writes it and the import removes it once every file is in, so one an
+    /// error after files got in, a quit, or a crash cut off keeps it: the
+    /// vault is in recovery until the person keeps what got in (an unlock)
+    /// or deletes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub importing: Option<VaultImportingSection>,
 }
 
-/// `[deleting]`: a delete of this vault started (`vault_delete`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `[deleting]`: a delete of this vault started (`vault_delete`), with the
+/// choice it goes on with until it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultDeletingSection {
     /// The backups outside the data folder go too.
     pub outside_backups: bool,
+    /// How the files go. Absent or unknown reads as `keys`.
+    #[serde(default, deserialize_with = "crate::store::known_or_default")]
+    pub mode: DeleteMode,
 }
 
 /// `[importing]`: an import fills this vault and has not finished.

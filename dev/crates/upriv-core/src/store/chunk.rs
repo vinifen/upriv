@@ -4,12 +4,14 @@
 //! `store/data/<hh>/<file_id>.blob`. It starts with the key copy
 //! ([`super::key_copy`]), then holds the file's chunks, each
 //! `nonce(24) || ciphertext || tag(16)`, then its recovery records
-//! ([`super::record`]). The sealed index stores each chunk's byte offset,
-//! version, and key. A rewrite writes the new ciphertext into a free span when
-//! one fits, otherwise it appends. The previous generation stays until the
-//! index that names the new offset is sealed. Dead spans are packed after that
-//! seal when they are large, and again on close when the waste is worth a
-//! copy. Logical paths live only in the sealed index.
+//! ([`super::record`]), the newest one after random filler when the vault
+//! hides its sizes. The sealed index stores each chunk's byte offset,
+//! version, and key. A rewrite writes the new ciphertext into a free span
+//! when one fits, a padded blob's filler included, otherwise it appends. The
+//! previous generation stays until the index that names the new offset is
+//! sealed. Dead spans are packed after that seal when they are large, and
+//! again on close when the waste is worth a copy. Logical paths live only in
+//! the sealed index.
 //!
 //! A read opens each chunk with the key its index entry names; a write seals
 //! with the keyring's write key.
@@ -29,12 +31,12 @@ use super::aead::{
 };
 use super::header::{chunk_aad, CHUNK_SIZE};
 use super::index::{
-    sha256_hex, ChunkList, ChunkVersion, DeadBlobSpan, FileProblem, SessionWrites, VaultIndex,
-    VaultNode, DATA_DIR_NAME,
+    sha256_hex, BlobLayout, ChunkList, ChunkVersion, DeadBlobSpan, FileProblem, ReleasedBlob,
+    SessionWrites, VaultIndex, VaultNode, DATA_DIR_NAME,
 };
 use super::key_copy::{write_key_copy, KEY_COPY_LEN};
 use super::keys::{KeyId, Keyring};
-use super::record::Records;
+use super::record::{newest_record, NewestRecord, Records};
 use crate::error::{Result, UprivError};
 
 pub const BLOB_FILE_SUFFIX: &str = ".blob";
@@ -201,7 +203,7 @@ impl OpenBlob {
         let mut file = crate::paths::open_nofollow(&path, crate::paths::NofollowMode::ReadWrite)
             .map_err(|error| blob_open_error(logical_path, error))?;
         let position = file.metadata()?.len();
-        let record = super::record::newest_record_span(&mut file, position);
+        let record = newest_record(&mut file, position).map(NewestRecord::span);
         Ok(Self {
             file,
             path,
@@ -225,13 +227,11 @@ impl OpenBlob {
         Ok(offset)
     }
 
-    /// Write `bytes` into a free span of `slot` bytes, or append one.
-    ///
-    /// The span currently named by the sealed index is passed in `occupied`
-    /// and is not overwritten. A crash before the index flush still decrypts
-    /// that generation. `slot` is one full chunk of ciphertext so the next
-    /// rewrite of the same size can reuse the span this call abandons.
-    fn place_reserved(&mut self, bytes: &[u8], slot: u64, occupied: &[(u64, u64)]) -> Result<u64> {
+    /// Write `bytes` at `offset`, the start of a free slot of `slot` bytes
+    /// ([`SlotCursor`]). A slot that reaches past the blob's end is reserved
+    /// whole, so the blob ends on its grid and the next rewrite of the same
+    /// size can reuse the span this one abandons.
+    fn place_at(&mut self, bytes: &[u8], offset: u64, slot: u64) -> Result<u64> {
         let need = bytes.len() as u64;
         if need == 0 || need > slot {
             return Err(UprivError::VaultStoreInvalid {
@@ -239,11 +239,10 @@ impl OpenBlob {
                 detail: "chunk ciphertext does not fit its slot".into(),
             });
         }
-        let offset = first_fit(self.position, slot, occupied);
         self.file.seek(SeekFrom::Start(offset))?;
         self.file.write_all(bytes)?;
         let reserve_end = offset.saturating_add(slot);
-        if reserve_end > self.position && !overlaps_occupied(offset, slot, occupied) {
+        if reserve_end > self.position {
             self.file.set_len(reserve_end)?;
             // A storage-access fd often rejects the preallocation and still
             // keeps the bytes just written. Do not treat that as a longer file.
@@ -256,8 +255,6 @@ impl OpenBlob {
             } else {
                 self.position.max(offset.saturating_add(need))
             };
-        } else if offset.saturating_add(need) > self.position {
-            self.position = offset + need;
         }
         Ok(offset)
     }
@@ -311,34 +308,51 @@ fn open_blob(
     }
 }
 
-/// The first offset at or after the key copy where `need` bytes fit between
-/// the `occupied` spans, or the end of the file.
-fn first_fit(file_len: u64, need: u64, occupied: &[(u64, u64)]) -> u64 {
-    let mut spans: Vec<(u64, u64)> = occupied
-        .iter()
-        .copied()
-        .filter(|(_, len)| *len > 0)
-        .collect();
-    spans.sort_unstable_by_key(|(off, _)| *off);
-    let mut cursor = KEY_COPY_LEN;
-    for (off, len) in spans {
-        if off > cursor && off - cursor >= need {
-            return cursor;
-        }
-        let end = off.saturating_add(len);
-        if end > cursor {
-            cursor = end;
+/// The free slots of one blob, in offset order: each gap between `occupied`
+/// spans that holds a whole slot, from the key copy's end on, then past them
+/// all. Every answer is on the blob's grid: the key copy's end, the end of an
+/// occupied span (a piece's reserved slot, or the newest record), or a whole
+/// number of slots after one. So a piece starts at `4096 + i × slot`, or at a
+/// record's end `+ i × slot`, and never inside another piece's slot. The
+/// spans are sorted once, and the cursor only moves forward, so a write that
+/// places many pieces costs one sort.
+struct SlotCursor {
+    spans: Vec<(u64, u64)>,
+    next: usize,
+    at: u64,
+    slot: u64,
+}
+
+impl SlotCursor {
+    fn new(mut occupied: Vec<(u64, u64)>, slot: u64) -> Self {
+        occupied.retain(|(_, len)| *len > 0);
+        occupied.sort_unstable_by_key(|(off, _)| *off);
+        Self {
+            spans: occupied,
+            next: 0,
+            at: KEY_COPY_LEN,
+            slot,
         }
     }
-    if file_len > cursor && file_len - cursor >= need {
-        return cursor;
+
+    /// The next free slot, which the cursor then moves past.
+    fn take(&mut self) -> u64 {
+        while let Some(&(off, len)) = self.spans.get(self.next) {
+            if off >= self.at.saturating_add(self.slot) {
+                break;
+            }
+            self.at = self.at.max(off.saturating_add(len));
+            self.next += 1;
+        }
+        let at = self.at;
+        self.at = at.saturating_add(self.slot);
+        at
     }
-    file_len.max(cursor)
 }
 
 /// Spans abandoned by an earlier write in this process that the sealed index
-/// might still name. A later write in the same unsealed sequence must not
-/// reuse them.
+/// might still name, each a whole slot. A later write in the same unsealed
+/// sequence must not reuse them.
 fn protect_unsealed(index: &VaultIndex, file_id: &str, occupied: &mut Vec<(u64, u64)>) {
     for dead in &index.dead_until_seal {
         if dead.file_id == file_id && dead.len > 0 {
@@ -347,23 +361,11 @@ fn protect_unsealed(index: &VaultIndex, file_id: &str, occupied: &mut Vec<(u64, 
     }
 }
 
-fn overlaps_occupied(offset: u64, len: u64, occupied: &[(u64, u64)]) -> bool {
-    let end = offset.saturating_add(len);
-    occupied.iter().any(|(off, span)| {
-        let span_end = off.saturating_add(*span);
-        offset < span_end && end > *off
-    })
-}
-
-/// Live ciphertext of the chunks at `offsets`, each `plain_lens` long, extended
-/// to one full-chunk slot when the following bytes are padding this chunk
-/// reserved rather than the next chunk.
-fn occupied_spans(
-    offsets: &[u64],
-    plain_lens: &[u32],
-    file_len: u64,
-    slot: u64,
-) -> Vec<(u64, u64)> {
+/// Live ciphertext of the chunks at `offsets`, each `plain_lens` long, as the
+/// slots they keep: a whole slot, unless the next chunk starts sooner. The
+/// last chunk always keeps a whole slot, so the next piece starts on its grid
+/// even where the blob ends sooner.
+fn occupied_spans(offsets: &[u64], plain_lens: &[u32], slot: u64) -> Vec<(u64, u64)> {
     let mut items: Vec<(u64, u64)> = offsets
         .iter()
         .zip(plain_lens)
@@ -373,21 +375,389 @@ fn occupied_spans(
     let mut spans = Vec::with_capacity(items.len());
     for index in 0..items.len() {
         let (off, cipher) = items[index];
-        let next = items
-            .get(index + 1)
-            .map(|(next_off, _)| *next_off)
-            .unwrap_or(file_len);
-        let room = next.saturating_sub(off);
-        let len = if room >= slot { slot } else { cipher };
+        let len = match items.get(index + 1) {
+            Some((next, _)) if next.saturating_sub(off) < slot => cipher,
+            _ => slot,
+        };
         spans.push((off, len));
     }
     spans
 }
 
-/// Previous generation left on disk until the sealed index names the new `file_id`.
+/// The blob of a file that left the tree or was replaced, and where its
+/// pieces were then. The seal that drops it lists it as released.
 #[derive(Debug, Clone)]
 pub struct RetiredFileChunks {
     pub file_id: String,
+    pub layout: BlobLayout,
+}
+
+impl RetiredFileChunks {
+    /// The blob of the file `node`; `None` for a folder.
+    pub(crate) fn of(node: &VaultNode) -> Option<Self> {
+        let (file_id, _, _) = node.as_file()?;
+        Some(Self {
+            file_id: file_id.to_string(),
+            layout: chunk_layout(node)?,
+        })
+    }
+
+    /// The entry the seal that drops this blob lists.
+    pub(crate) fn released(self) -> ReleasedBlob {
+        ReleasedBlob {
+            name: self.file_id,
+            layout: Some(self.layout),
+        }
+    }
+}
+
+/// Bytes of the block that holds a piece's nonce, which a strip overwrites
+/// whole so the disk need not read it first.
+const STRIP_BLOCK: u64 = 4096;
+
+/// The [`BlobLayout`] of a file node: its size, its chunk offsets as runs,
+/// and where its filler starts. `None` for a folder.
+pub(crate) fn chunk_layout(node: &VaultNode) -> Option<BlobLayout> {
+    let (_, size, _) = node.as_file()?;
+    let spacing = cipher_len(CHUNK_SIZE) as u64;
+    let mut runs: Vec<(u64, u32)> = Vec::new();
+    for &offset in node.chunk_offsets()? {
+        match runs.last_mut() {
+            Some((start, count))
+                if u64::from(*count)
+                    .checked_mul(spacing)
+                    .and_then(|run| start.checked_add(run))
+                    == Some(offset)
+                    && *count < u32::MAX =>
+            {
+                *count += 1;
+            }
+            _ => runs.push((offset, 1)),
+        }
+    }
+    Some(BlobLayout {
+        size,
+        runs,
+        filler_at: node.filler_at,
+    })
+}
+
+/// The chunk offsets `layout` holds, in chunk order. `None` when its runs do
+/// not give exactly one offset per chunk of its size.
+fn layout_offsets(layout: &BlobLayout) -> Option<Vec<u64>> {
+    let spacing = cipher_len(CHUNK_SIZE) as u64;
+    let count = chunk_count(layout.size, CHUNK_SIZE) as usize;
+    let mut offsets = Vec::new();
+    for &(start, pieces) in &layout.runs {
+        if pieces == 0 {
+            return None;
+        }
+        for step in 0..u64::from(pieces) {
+            if offsets.len() == count {
+                return None;
+            }
+            offsets.push(start.checked_add(step.checked_mul(spacing)?)?);
+        }
+    }
+    (offsets.len() == count).then_some(offsets)
+}
+
+/// What a strip overwrites in a blob `blob_len` bytes long whose live pieces
+/// `layout` gives: its key copy, the 4096-byte blocks that hold each piece's
+/// nonce, and every byte from the key copy's end to the blob's end that no
+/// piece covers (old pieces, records, old filler, the tail). The filler
+/// before its newest record, `newest` as its last footer gives it, holds
+/// nothing and is left out ([`NewestRecord::filler`]), except the block at
+/// the start of each slot of the last live piece's grid that lies in it
+/// ([`filler_slot_blocks`]). Sorted, merged, and clipped to the blob. `None`
+/// when the layout does not hold one piece per chunk, or its pieces overlap
+/// or start inside the key copy: then only the whole overwrite is sure.
+pub(crate) fn layout_ranges(
+    layout: &BlobLayout,
+    blob_len: u64,
+    newest: Option<NewestRecord>,
+) -> Option<Vec<(u64, u64)>> {
+    let offsets = layout_offsets(layout)?;
+    let mut pieces: Vec<(u64, u64)> = offsets
+        .iter()
+        .enumerate()
+        .map(|(at, &offset)| {
+            let plain = chunk_plain_len(layout.size, at as u32, CHUNK_SIZE);
+            (offset, cipher_len(plain) as u64)
+        })
+        .collect();
+    pieces.sort_unstable();
+    let mut ranges = vec![(0, KEY_COPY_LEN)];
+    let mut cursor = KEY_COPY_LEN;
+    for &(offset, len) in &pieces {
+        if offset < cursor {
+            return None;
+        }
+        if offset > cursor {
+            ranges.push((cursor, offset - cursor));
+        }
+        ranges.push(nonce_blocks(offset)?);
+        cursor = offset.checked_add(len)?;
+    }
+    let filler = newest
+        .and_then(|newest| newest.filler(layout.filler_at))
+        .filter(|&(start, _)| start >= cursor);
+    match (filler, pieces.last()) {
+        (Some((start, end)), Some(&(last, _))) => {
+            ranges.push((cursor, start - cursor));
+            ranges.extend(filler_slot_blocks(last, (start, end)));
+            ranges.push((end, blob_len.saturating_sub(end)));
+        }
+        _ => ranges.push((cursor, blob_len.saturating_sub(cursor))),
+    }
+    Some(merge_ranges(ranges, blob_len))
+}
+
+/// The 4096-byte blocks at the start of each slot of the grid of the live
+/// piece at `last`, the last one before the filler `[start, end)`, that
+/// starts in that filler. The filler holds no piece, but every piece starts
+/// on its blob's grid ([`SlotCursor`]), so a piece a session placed there
+/// before a crash ended it, which no sealed index names, has its nonce in
+/// one of these blocks.
+fn filler_slot_blocks(last: u64, (start, end): (u64, u64)) -> Vec<(u64, u64)> {
+    let spacing = cipher_len(CHUNK_SIZE) as u64;
+    let mut blocks = Vec::new();
+    let mut slot = start
+        .checked_sub(last)
+        .and_then(|gap| gap.div_ceil(spacing).checked_mul(spacing))
+        .and_then(|reach| last.checked_add(reach));
+    while let Some(at) = slot.filter(|at| *at < end) {
+        blocks.extend(nonce_blocks(at));
+        slot = at.checked_add(spacing);
+    }
+    blocks
+}
+
+/// What a strip reaches in a blob `blob_len` bytes long that no sealed
+/// layout describes: a held blob, or one a password change released before
+/// it made it. The ranges of its newest record's layout, `record`, when one
+/// reads ([`layout_ranges`], with `newest` as the blob's last footer gives
+/// it), and the block of every slot of its grid from the key copy's end,
+/// where a blob written in one go keeps its pieces. A piece placed after
+/// that record inside an old piece's body may keep its nonce, so such a blob
+/// waits for an overwrite of every byte as well.
+pub(crate) fn recorded_ranges(
+    record: Option<&BlobLayout>,
+    blob_len: u64,
+    newest: Option<NewestRecord>,
+) -> Vec<(u64, u64)> {
+    let mut ranges = record
+        .and_then(|layout| layout_ranges(layout, blob_len, newest))
+        .unwrap_or_else(|| vec![(0, KEY_COPY_LEN)]);
+    let spacing = cipher_len(CHUNK_SIZE) as u64;
+    let mut slot = KEY_COPY_LEN;
+    while slot < blob_len {
+        match nonce_blocks(slot) {
+            Some(blocks) => ranges.push(blocks),
+            None => break,
+        }
+        slot = slot.saturating_add(spacing);
+    }
+    merge_ranges(ranges, blob_len)
+}
+
+/// Where each run of slots of the blob of the file `node` starts, in offset
+/// order, for the positions list (`vault::positions`): its first live piece,
+/// then each live piece that is not on the grid of the run before it. Every
+/// piece starts on its blob's grid ([`SlotCursor`]), so every live piece is a
+/// run's start or the start of one of its slots. Starts only: no count, no
+/// length. `None` for a folder.
+pub(crate) fn slot_runs(node: &VaultNode) -> Option<Vec<u64>> {
+    let spacing = cipher_len(CHUNK_SIZE) as u64;
+    let mut offsets = node.chunk_offsets()?.to_vec();
+    offsets.sort_unstable();
+    let mut runs: Vec<u64> = Vec::new();
+    for offset in offsets {
+        match runs.last() {
+            Some(&start) if (offset - start) % spacing == 0 => {}
+            _ => runs.push(offset),
+        }
+    }
+    Some(runs)
+}
+
+/// What a delete with no key overwrites in a blob `blob_len` bytes long by
+/// the slot rule, from where its runs start (`starts`, from the positions
+/// list) and its records (`records`, newest first, as its footers give them:
+/// [`super::record::record_chain`]): its key copy, the 4096-byte block or
+/// blocks at the start of every slot of every run, every record, and every
+/// byte between the key copy and the first run. A run's slots reach where
+/// the next run starts, and the last run's reach the newest record's start,
+/// so no run tells where a file's data ends. Sorted, merged, and clipped to
+/// the blob. `None` when the starts do not fit the blob (none, out of order,
+/// inside the key copy, or past the newest record's start) or no record is
+/// given: then only the whole overwrite is sure.
+pub(crate) fn slot_ranges(
+    starts: &[u64],
+    records: &[(u64, u64)],
+    blob_len: u64,
+) -> Option<Vec<(u64, u64)>> {
+    let (&first, &last) = (starts.first()?, starts.last()?);
+    let &(newest_record_start, _) = records.first()?;
+    let fits = first >= KEY_COPY_LEN
+        && last < newest_record_start
+        && starts.windows(2).all(|pair| pair[0] < pair[1]);
+    if !fits {
+        return None;
+    }
+    let spacing = cipher_len(CHUNK_SIZE) as u64;
+    let mut ranges = vec![(0, KEY_COPY_LEN), (KEY_COPY_LEN, first - KEY_COPY_LEN)];
+    let ends = starts
+        .iter()
+        .skip(1)
+        .copied()
+        .chain(std::iter::once(newest_record_start));
+    for (&start, end) in starts.iter().zip(ends) {
+        let mut slot = start;
+        while slot < end {
+            ranges.push(nonce_blocks(slot)?);
+            slot = slot.checked_add(spacing)?;
+        }
+    }
+    ranges.extend_from_slice(records);
+    Some(merge_ranges(ranges, blob_len))
+}
+
+/// A live blob, and the `(offset, len)` ranges of it no live piece or newest
+/// record covers.
+pub(crate) type BlobSpans = (PathBuf, Vec<(u64, u64)>);
+
+/// What a normal close overwrites inside the blobs of the rewritten list
+/// ([`VaultIndex::rewritten`]), from the index it just sealed: in each, every
+/// byte between the key copy and the newest record that no live piece covers,
+/// but of the filler before that record only the block at the start of each
+/// slot in it ([`filler_slot_blocks`]).
+#[derive(Debug, Default)]
+pub(crate) struct DeadSpans {
+    /// Each blob with dead bytes.
+    pub blobs: Vec<BlobSpans>,
+    /// Every listed blob was measured. One that does not end with a record,
+    /// or does not read, keeps its spans for a later close.
+    pub complete: bool,
+}
+
+/// The dead spans of every blob `index` lists as rewritten ([`DeadSpans`]).
+/// Each blob ends with its newest record, which the seal of a close writes
+/// ([`StagedBlobs::stage_unrecorded`]). A blob that is gone has none.
+pub(crate) fn dead_spans(store_dir: &Path, index: &VaultIndex) -> DeadSpans {
+    let mut spans = DeadSpans {
+        blobs: Vec::new(),
+        complete: true,
+    };
+    for node in index.nodes() {
+        let Some((file_id, size, _)) = node.as_file() else {
+            continue;
+        };
+        if size == 0 || !index.rewritten.contains(file_id) {
+            continue;
+        }
+        match blob_dead_spans(store_dir, node, file_id) {
+            Ok(Some((blob, ranges))) if !ranges.is_empty() => spans.blobs.push((blob, ranges)),
+            Ok(_) => {}
+            Err(_) => spans.complete = false,
+        }
+    }
+    spans
+}
+
+/// The dead spans of the blob of the file `node`: `None` when it is gone. An
+/// error when it does not read, does not end with a record, or holds pieces
+/// that overlap, start inside the key copy, or reach past that record. The
+/// blocks of the filler's slots are cut at its ends, so no live byte and
+/// not the newest record is touched.
+fn blob_dead_spans(store_dir: &Path, node: &VaultNode, file_id: &str) -> Result<Option<BlobSpans>> {
+    let blob = blob_path(store_dir, file_id)?;
+    let mut file = match crate::paths::open_nofollow(&blob, crate::paths::NofollowMode::Read) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let len = file.metadata()?.len();
+    let invalid = |detail: &str| UprivError::VaultStoreInvalid {
+        path: PathBuf::from(&node.path),
+        detail: detail.into(),
+    };
+    let newest = newest_record(&mut file, len)
+        .ok_or_else(|| invalid("a rewritten blob does not end with a record"))?;
+    let record_start = newest.start;
+    let layout = chunk_layout(node).ok_or_else(|| invalid("a folder has no blob"))?;
+    let offsets = layout_offsets(&layout).ok_or_else(|| invalid("bad chunk list"))?;
+    let mut pieces: Vec<(u64, u64)> = offsets
+        .iter()
+        .enumerate()
+        .map(|(at, &offset)| {
+            let plain = chunk_plain_len(layout.size, at as u32, CHUNK_SIZE);
+            (offset, cipher_len(plain) as u64)
+        })
+        .collect();
+    pieces.sort_unstable();
+    let mut ranges = Vec::new();
+    let mut cursor = KEY_COPY_LEN;
+    for &(offset, piece) in &pieces {
+        let end = offset
+            .checked_add(piece)
+            .filter(|end| offset >= cursor && *end <= record_start)
+            .ok_or_else(|| invalid("a live piece lies over another or past the record"))?;
+        if offset > cursor {
+            ranges.push((cursor, offset - cursor));
+        }
+        cursor = end;
+    }
+    let filler = newest
+        .filler(node.filler_at)
+        .filter(|&(start, _)| start >= cursor);
+    match (filler, pieces.last()) {
+        (Some((start, end)), Some(&(last, _))) => {
+            ranges.push((cursor, start - cursor));
+            ranges.extend(filler_slot_blocks(last, (start, end)).into_iter().map(
+                |(block, len)| {
+                    let from = block.max(start);
+                    (from, (block + len).min(end) - from)
+                },
+            ));
+        }
+        _ => ranges.push((cursor, record_start.saturating_sub(cursor))),
+    }
+    Ok(Some((blob, merge_ranges(ranges, record_start))))
+}
+
+/// The 4096-byte blocks that hold the nonce of a piece at `offset`, as
+/// `(start, len)`: one block, or two when the nonce crosses a block's end.
+fn nonce_blocks(offset: u64) -> Option<(u64, u64)> {
+    let start = offset - offset % STRIP_BLOCK;
+    let end = offset
+        .checked_add(XCHACHA_NONCE_LEN as u64)?
+        .div_ceil(STRIP_BLOCK)
+        .checked_mul(STRIP_BLOCK)?;
+    Some((start, end - start))
+}
+
+/// `ranges` sorted, joined where they touch or overlap, and clipped to
+/// `[0, len)`.
+fn merge_ranges(mut ranges: Vec<(u64, u64)>, len: u64) -> Vec<(u64, u64)> {
+    ranges.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+    for (start, range) in ranges {
+        if start >= len {
+            break;
+        }
+        if range == 0 {
+            continue;
+        }
+        let end = start.saturating_add(range).min(len);
+        match merged.last_mut() {
+            Some((last_start, last_len)) if start <= *last_start + *last_len => {
+                *last_len = (*last_len).max(end - *last_start);
+            }
+            _ => merged.push((start, end - start)),
+        }
+    }
+    merged
 }
 
 /// One logical file put back when a pack seal does not land.
@@ -397,6 +767,7 @@ struct PackNodeRollback {
     file_id: String,
     chunks: ChunkList,
     content_digest: Option<super::index::ContentDigest>,
+    filler_at: Option<u64>,
 }
 
 /// Blobs created by a mutation, plus objects the sealed index no longer names.
@@ -407,7 +778,9 @@ pub struct ChunkBlobMutation {
     pub created: Vec<PathBuf>,
     /// Appends to roll back when the index is not sealed. `(path, length before this write)`.
     pub truncate_to: Vec<(PathBuf, u64)>,
-    pub superseded: Vec<PathBuf>,
+    /// Blobs no file names after this write, each with where its pieces
+    /// were before it.
+    pub superseded: Vec<(PathBuf, BlobLayout)>,
     /// Blobs whose file lost chunks with none written: nothing to flush, but
     /// their newest record no longer matches, so the close writes one
     /// ([`StagedBlobs`]).
@@ -448,10 +821,11 @@ impl ChunkBlobMutation {
             let packed_id = node.as_file().map(|(file_id, _, _)| file_id.to_string());
             node.set_storage(item.file_id.clone(), item.chunks.clone());
             node.content_digest = item.content_digest.clone();
+            node.filler_at = item.filler_at;
             if let Some(packed_id) = packed_id {
                 index.writes.moved_blob(&packed_id, &item.file_id);
                 // The old blob still holds its dead bytes.
-                index.writes.rewritten_blobs.insert(item.file_id.clone());
+                index.note_rewritten(&item.file_id);
             }
         }
     }
@@ -482,13 +856,17 @@ impl ChunkBlobMutation {
         }
     }
 
-    /// The file ids of the blobs the new index no longer names. The caller lets
-    /// them go once that index is sealed.
-    pub(crate) fn superseded_ids(&self) -> Vec<String> {
+    /// The blobs the new index no longer names, each with where its pieces
+    /// were, as the seal that names this write's blobs lists them.
+    pub(crate) fn superseded_entries(&self) -> Vec<ReleasedBlob> {
         self.superseded
             .iter()
-            .filter_map(|path| blob_file_id(path))
-            .map(str::to_string)
+            .filter_map(|(path, layout)| {
+                Some(ReleasedBlob {
+                    name: blob_file_id(path)?.to_string(),
+                    layout: Some(layout.clone()),
+                })
+            })
             .collect()
     }
 
@@ -497,7 +875,7 @@ impl ChunkBlobMutation {
     /// index in `records`. Only for a write that made all its blobs: a flush
     /// that fails here is not remembered, so the caller deletes them. A write
     /// that grew a blob is flushed with the session's staged blobs instead.
-    pub(crate) fn sync_before_index(&self, records: &Records<'_>) -> Result<()> {
+    pub(crate) fn sync_before_index(&self, records: &mut Records<'_>) -> Result<()> {
         debug_assert!(
             self.truncate_to.is_empty() && self.trimmed.is_empty(),
             "a grown blob is staged"
@@ -553,7 +931,9 @@ pub(crate) enum RecordsDue {
 /// Before that flush it appends the recovery records the seal owes
 /// ([`super::record`]): one to each blob made since the last seal that its
 /// import did not record already, and, at a close, one to each blob written
-/// or trimmed since its last record. While a pass is due
+/// or trimmed since its last record. In a vault that hides its sizes, a
+/// close puts that record in place of the old one when it fits
+/// ([`super::record::swap_records`]). While a pass is due
 /// ([`VaultIndex::key_copies_due`]), it also writes the header's key copy
 /// into each existing blob it flushes, with that flush; a blob made since
 /// the last seal has it already. It reads none.
@@ -582,6 +962,8 @@ pub(crate) struct StagedBlobs {
     failed: HashSet<PathBuf>,
     /// A copy of the failed blobs could not be flushed either.
     copy_failed: bool,
+    /// Blobs the last sync owed a record whose record could not be written.
+    unrecorded: Vec<PathBuf>,
 }
 
 impl StagedBlobs {
@@ -606,6 +988,38 @@ impl StagedBlobs {
         for path in &mutation.trimmed {
             if !self.failed.contains(path) {
                 self.note_behind(path);
+            }
+        }
+    }
+
+    /// Stage behind its record every blob `index` lists as rewritten whose
+    /// last bytes are not a record, so the seal of a close ends each with one
+    /// ([`RecordsDue::All`]): its dead spans end where its newest record
+    /// starts ([`dead_spans`]). A blob this session staged already is not
+    /// read again, and one that does not read is left to that close's spans.
+    pub(crate) fn stage_unrecorded(&mut self, store_dir: &Path, index: &VaultIndex) {
+        for node in index.nodes() {
+            let Some((file_id, size, _)) = node.as_file() else {
+                continue;
+            };
+            if size == 0 || !index.rewritten.contains(file_id) {
+                continue;
+            }
+            let Ok(path) = blob_path(store_dir, file_id) else {
+                continue;
+            };
+            if self.behind.contains(&path) || self.made.contains(&path) {
+                continue;
+            }
+            let ends_with_record =
+                crate::paths::open_nofollow(&path, crate::paths::NofollowMode::Read).and_then(
+                    |mut file| {
+                        let len = file.metadata()?.len();
+                        Ok(newest_record(&mut file, len).is_some())
+                    },
+                );
+            if matches!(ends_with_record, Ok(false)) {
+                self.behind.insert(path);
             }
         }
     }
@@ -652,6 +1066,15 @@ impl StagedBlobs {
         self.copy_failed
     }
 
+    /// The file ids of the blobs whose record the last sync could not write.
+    pub(crate) fn unrecorded_ids(&self) -> Vec<String> {
+        self.unrecorded
+            .iter()
+            .filter_map(|path| blob_file_id(path))
+            .map(str::to_string)
+            .collect()
+    }
+
     /// After a seal: everything staged is on disk or was copied. The blobs
     /// behind their records stay for the close, except the failed ones, whose
     /// files the seal moved to copies.
@@ -663,13 +1086,15 @@ impl StagedBlobs {
         self.made.clear();
         self.holders.clear();
         self.copy_failed = false;
+        self.unrecorded.clear();
     }
 
-    /// The pass wrote the key copy of the blob at `path`
-    /// ([`super::pass`]): flush it now, through this set, so a failed flush
-    /// marks it like any other ([`Self::failed_ids`]). The flush also covers
-    /// any chunk a write staged in that blob.
-    pub(crate) fn flush_key_copy(&mut self, path: &Path) -> Result<()> {
+    /// The pass after an open or inside a change wrote to the blob at `path`
+    /// (its key copy, [`super::pass`], or its size): flush it now, through
+    /// this set, so a failed flush marks it like any other
+    /// ([`Self::failed_ids`]). The flush also covers any chunk a write staged
+    /// in that blob. A blob whose flush failed before is not flushed again.
+    pub(crate) fn flush_now(&mut self, path: &Path) -> Result<()> {
         if self.failed.contains(path) {
             return Ok(());
         }
@@ -686,31 +1111,65 @@ impl StagedBlobs {
         }
     }
 
+    /// The blob at `path` is one whose flush failed: the next seal copies
+    /// its files.
+    pub(crate) fn has_failed(&self, path: &Path) -> bool {
+        self.failed.contains(path)
+    }
+
     /// Append the records `due` ([`super::record::append_records`]), from the
     /// tree in `records`, which the caller seals next, and the key copies a
-    /// due pass owes; then [`Self::flush`].
-    pub(crate) fn sync(&mut self, records: &Records<'_>, due: RecordsDue) -> Result<()> {
+    /// due pass owes; then [`Self::flush`]. A close of a vault that hides its
+    /// sizes first swaps the records of the blobs behind theirs
+    /// ([`super::record::swap_records`]); one whose swap did not reach the
+    /// disk counts as failed, and the sync fails once the rest is flushed.
+    pub(crate) fn sync(&mut self, records: &mut Records<'_>, due: RecordsDue) -> Result<()> {
         let mut owed: Vec<PathBuf> = self
             .made
             .drain()
             .filter(|path| !self.failed.contains(path))
             .collect();
+        let mut unrecorded = Vec::new();
+        let mut swap_failed = false;
         if due == RecordsDue::All {
-            owed.extend(
-                self.behind
-                    .drain()
-                    .filter(|path| !self.failed.contains(path)),
-            );
+            let behind: Vec<PathBuf> = self
+                .behind
+                .drain()
+                .filter(|path| !self.failed.contains(path))
+                .collect();
+            if records.index.hide_sizes {
+                let swapped = super::record::swap_records(records, behind);
+                for path in swapped.swapped {
+                    self.written.insert(path);
+                }
+                swap_failed = !swapped.failed.is_empty();
+                for path in swapped.failed {
+                    self.written.remove(&path);
+                    self.failed.insert(path);
+                }
+                unrecorded = swapped.unrecorded;
+                owed.extend(swapped.to_append);
+            } else {
+                owed.extend(behind);
+            }
         }
-        for path in super::record::append_records(records, &owed) {
+        let appended = super::record::append_records(records, &owed);
+        for path in appended.recorded {
             if !self.written.contains(&path) {
                 self.written.insert(path);
             }
         }
+        unrecorded.extend(appended.failed);
+        self.unrecorded = unrecorded;
         if records.index.key_copies_due {
             self.write_key_copies(records.keys);
         }
-        self.flush()
+        let flushed = self.flush();
+        if swap_failed {
+            flushed?;
+            return Err(std::io::Error::other("a record swap did not reach the disk").into());
+        }
+        flushed
     }
 
     /// Write the header's key copy into each grown blob this sync flushes. A
@@ -832,8 +1291,9 @@ fn flush_present(flushed: Result<()>) -> Result<()> {
 
 /// Encrypt `plaintext` into `store/data/` and record it in `index` (caller seals the index).
 ///
-/// Does **not** delete the previous `file_id` blobs. Call [`remove_file_chunks`] after
-/// a successful index flush so a crash still decrypts the old generation.
+/// The file's previous blob stays on disk and is returned
+/// ([`RetiredFileChunks`]): the seal that names the new one lists it as
+/// released, so a crash before that seal still decrypts the old generation.
 pub fn write_logical_file(
     store_dir: impl AsRef<Path>,
     keys: &Keyring,
@@ -851,16 +1311,9 @@ pub fn write_logical_file(
             });
         }
     }
-    let previous = index.find(logical_path).and_then(|node| {
-        node.as_file().map(|(file_id, _, _)| {
-            (
-                RetiredFileChunks {
-                    file_id: file_id.to_string(),
-                },
-                node.created_at,
-            )
-        })
-    });
+    let previous = index
+        .find(logical_path)
+        .and_then(|node| Some((RetiredFileChunks::of(node)?, node.created_at)));
     let created_at = previous.as_ref().map(|(_, created_at)| *created_at);
 
     let file_id = Uuid::new_v4().to_string();
@@ -1275,7 +1728,9 @@ impl ImportBlob {
 }
 
 /// Record a file whose chunks are already in its blob. `content_sha256` is the
-/// digest of the plaintext the sealer read, when it hashed it.
+/// digest of the plaintext the sealer read, when it hashed it, and
+/// `filler_at` where the filler starts that the import wrote before the
+/// blob's first record.
 pub(crate) fn record_imported_file(
     index: &mut VaultIndex,
     logical_path: &str,
@@ -1283,6 +1738,7 @@ pub(crate) fn record_imported_file(
     file_size: u64,
     chunks: ChunkList,
     content_sha256: Option<String>,
+    filler_at: Option<u64>,
 ) -> Result<Option<RetiredFileChunks>> {
     validate_logical_path(logical_path)?;
     // A folder deleted while an import ran must not leave its files without it.
@@ -1290,18 +1746,13 @@ pub(crate) fn record_imported_file(
     let previous = match index.find(logical_path) {
         None => None,
         Some(node) => {
-            let Some((old_id, _, _)) = node.as_file() else {
+            let Some(retired) = RetiredFileChunks::of(node) else {
                 return Err(UprivError::VaultStoreInvalid {
                     path: PathBuf::from(logical_path),
                     detail: "logical path is a directory".into(),
                 });
             };
-            Some((
-                RetiredFileChunks {
-                    file_id: old_id.to_string(),
-                },
-                node.created_at,
-            ))
+            Some((retired, node.created_at))
         }
     };
     let created_at = previous.as_ref().map(|(_, created_at)| *created_at);
@@ -1309,6 +1760,7 @@ pub(crate) fn record_imported_file(
         index.writes.forget_stream(&retired.file_id);
     }
     let mut node = imported_node(logical_path, file_id, file_size, chunks, content_sha256);
+    node.filler_at = filler_at;
     if let Some(created_at) = created_at {
         node.created_at = created_at;
     }
@@ -1347,20 +1799,29 @@ fn append_chunk(
     Ok((version, keys.write_id(), offset))
 }
 
-/// Seal one chunk with the write key and place it in a free span: its
-/// version, key, and offset.
+/// Seal one chunk with the write key and place it in the free slot at `at`
+/// ([`SlotCursor`]): its version, key, and offset.
 fn place_chunk(
     blob: &mut OpenBlob,
     keys: &Keyring,
     file_id: &str,
     chunk_index: u32,
     plaintext: &[u8],
-    occupied: &[(u64, u64)],
+    at: u64,
 ) -> Result<(ChunkVersion, KeyId, u64)> {
     let (version, bytes) = seal_chunk(keys, file_id, chunk_index, plaintext)?;
     let slot = cipher_len(CHUNK_SIZE) as u64;
-    let offset = blob.place_reserved(&bytes, slot, occupied)?;
+    let offset = blob.place_at(&bytes, at, slot)?;
     Ok((version, keys.write_id(), offset))
+}
+
+/// Where a blob's filler starts ([`VaultNode::filler_at`]) once a piece is
+/// placed at `offset`: past that piece's slot when the slot reaches into it,
+/// so the filler never holds a piece. A piece placed past the newest record
+/// takes it past that record, and the blob has no filler to keep.
+fn filler_after(filler_at: Option<u64>, offset: u64) -> Option<u64> {
+    let slot = cipher_len(CHUNK_SIZE) as u64;
+    filler_at.map(|at| at.max(offset.saturating_add(slot)))
 }
 
 /// Decrypt `[offset, offset+len)` of a logical file. `len == 0` is an empty
@@ -1473,7 +1934,7 @@ pub fn write_logical_range(
     }
     let store_dir = store_dir.as_ref();
     let chunk_size = CHUNK_SIZE;
-    let (file_id, old_size, old_chunks, created_at) = {
+    let (file_id, old_size, old_chunks, created_at, mut filler_at) = {
         let node = index.find(logical_path).expect("checked");
         let (Some((file_id, size, _)), Some(chunks)) = (node.as_file(), node.chunks()) else {
             return Err(UprivError::VaultStoreInvalid {
@@ -1481,7 +1942,13 @@ pub fn write_logical_range(
                 detail: "logical path is a directory".into(),
             });
         };
-        (file_id.to_string(), size, chunks, node.created_at)
+        (
+            file_id.to_string(),
+            size,
+            chunks,
+            node.created_at,
+            node.filler_at,
+        )
     };
     let write_end = offset.saturating_add(data.len() as u64);
     let new_size = old_size.max(write_end);
@@ -1511,9 +1978,16 @@ pub fn write_logical_range(
                 &mut index.writes,
                 keys,
             )?;
+            if blob.created {
+                // A new blob has no filler until its record writes one.
+                filler_at = None;
+            }
             let first = (union_start / u64::from(chunk_size)) as u32;
             let last = ((union_end - 1) / u64::from(chunk_size)) as u32;
             let mut abandoned: Vec<(u64, u64)> = Vec::new();
+            // The slots the new chunks of a blob that was there before go
+            // to, found once the rewrites of this write are placed.
+            let mut appends: Option<SlotCursor> = None;
             let appended = (|| -> Result<()> {
                 for chunk_index in first..=last {
                     let at = chunk_index as usize;
@@ -1548,22 +2022,40 @@ pub fn write_logical_range(
                     }
                     if existing {
                         // Placed beside the bytes the sealed index still names.
-                        abandoned.push((chunks.offsets[at], cipher_len(plain_lens[at]) as u64));
-                        let mut occupied =
-                            occupied_spans(&chunks.offsets, &plain_lens, blob.position, slot);
+                        abandoned.push((chunks.offsets[at], slot));
+                        let mut occupied = occupied_spans(&chunks.offsets, &plain_lens, slot);
                         occupied.extend(abandoned.iter().copied());
                         protect_unsealed(index, &file_id, &mut occupied);
                         blob.protect_record(&mut occupied);
+                        let free = SlotCursor::new(occupied, slot).take();
                         let (version, key, chunk_offset) =
-                            place_chunk(&mut blob, keys, &file_id, chunk_index, &buf, &occupied)?;
+                            place_chunk(&mut blob, keys, &file_id, chunk_index, &buf, free)?;
+                        filler_at = filler_after(filler_at, chunk_offset);
                         chunks.versions[at] = version;
                         chunks.keys[at] = key;
                         chunks.offsets[at] = chunk_offset;
                         plain_lens[at] = this_len as u32;
-                    } else {
+                    } else if blob.created {
+                        // A blob this write made: its chunks follow one
+                        // another from the key copy on.
                         debug_assert_eq!(chunks.len(), at, "new chunks are written in order");
                         let (version, key, chunk_offset) =
                             append_chunk(&mut blob, keys, &file_id, chunk_index, &buf)?;
+                        chunks.push(version, key, chunk_offset);
+                        plain_lens.push(this_len as u32);
+                    } else {
+                        debug_assert_eq!(chunks.len(), at, "new chunks are written in order");
+                        let cursor = appends.get_or_insert_with(|| {
+                            let mut occupied = occupied_spans(&chunks.offsets, &plain_lens, slot);
+                            occupied.extend(abandoned.iter().copied());
+                            protect_unsealed(index, &file_id, &mut occupied);
+                            blob.protect_record(&mut occupied);
+                            SlotCursor::new(occupied, slot)
+                        });
+                        let free = cursor.take();
+                        let (version, key, chunk_offset) =
+                            place_chunk(&mut blob, keys, &file_id, chunk_index, &buf, free)?;
+                        filler_at = filler_after(filler_at, chunk_offset);
                         chunks.push(version, key, chunk_offset);
                         plain_lens.push(this_len as u32);
                     }
@@ -1573,7 +2065,7 @@ pub fn write_logical_range(
             mutation = blob.mutation();
             appended?;
             if !abandoned.is_empty() {
-                index.writes.rewritten_blobs.insert(file_id.clone());
+                index.note_rewritten(&file_id);
             }
             for (offset, len) in abandoned {
                 index.dead_until_seal.push(DeadBlobSpan {
@@ -1622,6 +2114,7 @@ pub fn write_logical_range(
             chunk_keys: chunks.keys,
             chunk_offsets: chunks.offsets,
         };
+        node.filler_at = filler_at;
         if changed {
             node.content_digest = None;
         }
@@ -1746,13 +2239,15 @@ pub fn truncate_logical_file(
     let mut mutation = write_logical_range(store_dir, keys, index, logical_path, new_size, b"")?;
     // Range write does not shrink; trim the node and extra chunks explicitly.
     let chunk_size = CHUNK_SIZE;
-    let (file_id, chunks, created_at) = {
+    let slot = cipher_len(chunk_size) as u64;
+    let (file_id, chunks, created_at, mut filler_at) = {
         let node = index.find(logical_path).expect("exists");
         let (file_id, _, _) = node.as_file().expect("file");
         (
             file_id.to_string(),
             node.chunks().expect("file"),
             node.created_at,
+            node.filler_at,
         )
     };
     let new_count = chunk_count(new_size, chunk_size);
@@ -1788,7 +2283,6 @@ pub fn truncate_logical_file(
                         },
                     )?);
                     buf.truncate(last_len as usize);
-                    let slot = cipher_len(chunk_size) as u64;
                     let plain_lens: Vec<u32> = (0..chunks.len() as u32)
                         .map(|index| {
                             if index == last {
@@ -1798,12 +2292,13 @@ pub fn truncate_logical_file(
                             }
                         })
                         .collect();
-                    let mut occupied =
-                        occupied_spans(&chunks.offsets, &plain_lens, blob.position, slot);
+                    let mut occupied = occupied_spans(&chunks.offsets, &plain_lens, slot);
                     protect_unsealed(index, &file_id, &mut occupied);
                     blob.protect_record(&mut occupied);
+                    let free = SlotCursor::new(occupied, slot).take();
                     let (version, key, chunk_offset) =
-                        place_chunk(&mut blob, keys, &file_id, last, &buf, &occupied)?;
+                        place_chunk(&mut blob, keys, &file_id, last, &buf, free)?;
+                    filler_at = filler_after(filler_at, chunk_offset);
                     chunks.versions[at] = version;
                     chunks.keys[at] = key;
                     chunks.offsets[at] = chunk_offset;
@@ -1814,14 +2309,15 @@ pub fn truncate_logical_file(
                 index.dead_until_seal.push(DeadBlobSpan {
                     file_id: file_id.clone(),
                     offset: previous_offset,
-                    len: cipher_len(old_last_len) as u64,
+                    len: slot,
                 });
             }
         } else if new_count == 0 {
-            if let Ok(path) = blob_path(store_dir, &file_id) {
+            let layout = before.find(logical_path).and_then(chunk_layout);
+            if let (Ok(path), Some(layout)) = (blob_path(store_dir, &file_id), layout) {
                 if let Ok(meta) = crate::host_fs::symlink_metadata(&path) {
                     if meta.host_is_file() || meta.file_type().is_symlink() {
-                        mutation.superseded.push(path);
+                        mutation.superseded.push((path, layout));
                     }
                 }
             }
@@ -1833,12 +2329,21 @@ pub fn truncate_logical_file(
         *index = before;
         return Err(error);
     }
+    // The sealed index may still name the dropped chunks: no write before the
+    // next seal lands on them.
+    for &offset in &chunks.offsets[new_count as usize..] {
+        index.dead_until_seal.push(DeadBlobSpan {
+            file_id: file_id.clone(),
+            offset,
+            len: slot,
+        });
+    }
     chunks.versions.truncate(new_count as usize);
     chunks.keys.truncate(new_count as usize);
     chunks.offsets.truncate(new_count as usize);
     // The dropped chunks stay in the blob until a pack. Empty, it is superseded.
     if new_count > 0 {
-        index.writes.rewritten_blobs.insert(file_id.clone());
+        index.note_rewritten(&file_id);
         if let Ok(path) = blob_path(store_dir, &file_id) {
             mutation.trimmed.push(path);
         }
@@ -1860,9 +2365,11 @@ pub fn truncate_logical_file(
             chunk_offsets: chunks.offsets,
         };
         node.content_digest = None;
+        node.filler_at = filler_at;
         if new_size == 0 {
-            // No data left to be missing or damaged.
+            // No data left to be missing or damaged, and no blob of its own.
             node.problem = None;
+            node.filler_at = None;
         }
         if let Some(hasher) = &empty {
             node.bind_digest(sha256_hex(hasher.clone()));
@@ -1917,7 +2424,10 @@ struct BlobMeasure {
 
 /// The live part of `node`'s blob, its key copy and its chunks, and the rest
 /// of its bytes. Its newest recovery record is neither: every blob carries
-/// one, so it never counts as waste, and the older records do.
+/// one, so it never counts as waste, and the older records do. Nor is the
+/// filler before that record ([`NewestRecord::filler`]), which rounds the
+/// blob's size and is where its next pieces go: counted as waste, it would
+/// have a large padded file packed after every write.
 fn measure_blob(
     store_dir: &Path,
     node: &VaultNode,
@@ -1939,15 +2449,22 @@ fn measure_blob(
     let mut file = crate::paths::open_nofollow(&path, crate::paths::NofollowMode::Read)
         .map_err(|error| blob_open_error(&node.path, error))?;
     let len = file.metadata()?.len();
-    let record = super::record::newest_record_span(&mut file, len)
-        .or_else(|| writes.records.get(file_id).copied())
-        .map_or(0, |(_, record_len)| record_len);
+    let kept = match newest_record(&mut file, len) {
+        Some(newest) => {
+            let filler = newest.filler(node.filler_at);
+            newest.len + filler.map_or(0, |(start, end)| end - start)
+        }
+        None => writes
+            .records
+            .get(file_id)
+            .map_or(0, |(_, record_len)| *record_len),
+    };
     let mut live = KEY_COPY_LEN;
     for index in 0..count {
         live = live.saturating_add(cipher_len(chunk_plain_len(size, index, CHUNK_SIZE)) as u64);
     }
     Ok(Some(BlobMeasure {
-        dead: len.saturating_sub(live).saturating_sub(record),
+        dead: len.saturating_sub(live).saturating_sub(kept),
         live,
     }))
 }
@@ -1992,6 +2509,8 @@ struct PackedBlob {
     new_chunks: ChunkList,
     new_path: PathBuf,
     old_path: PathBuf,
+    /// Where the file's pieces lie in the old blob.
+    old_layout: BlobLayout,
     /// What kept the copy from reading every chunk
     /// ([`BlobPackMode::copies_all`]).
     problem: Option<FileProblem>,
@@ -2133,6 +2652,7 @@ fn pack_blobs(
                     file_id: file_id.to_string(),
                     chunks,
                     content_digest: node.content_digest.clone(),
+                    filler_at: node.filler_at,
                 });
                 moved = Some((file_id.to_string(), item.new_file_id.clone()));
             }
@@ -2145,7 +2665,7 @@ fn pack_blobs(
             index.writes.moved_blob(&from, &to);
         }
         mutation.created.push(item.new_path);
-        mutation.superseded.push(item.old_path);
+        mutation.superseded.push((item.old_path, item.old_layout));
     }
     Ok(PackedWaste { mutation, marked })
 }
@@ -2172,7 +2692,11 @@ fn repack_live_blob(
     mode: BlobPackMode,
     on_chunk: &dyn Fn(u64) -> Result<()>,
 ) -> Result<PackedBlob> {
-    let size = node.as_file().map_or(0, |(_, size, _)| size);
+    let old_layout = chunk_layout(node).ok_or_else(|| UprivError::VaultStoreInvalid {
+        path: PathBuf::from(&node.path),
+        detail: "a folder has no blob to pack".into(),
+    })?;
+    let size = old_layout.size;
     let count = chunk_count(size, CHUNK_SIZE);
     let reading = if mode.copies_all() {
         Unreadable::Keep
@@ -2223,6 +2747,7 @@ fn repack_live_blob(
         new_chunks,
         new_path,
         old_path: from,
+        old_layout,
         problem: src.problem,
     })
 }
@@ -2294,7 +2819,7 @@ pub(crate) fn mutation_blob_ids(mutation: &ChunkBlobMutation) -> Vec<String> {
 }
 
 /// The file id a blob path names (`<file_id>.blob`).
-pub(super) fn blob_file_id(path: &Path) -> Option<&str> {
+pub(crate) fn blob_file_id(path: &Path) -> Option<&str> {
     let id = path.file_name()?.to_str()?.strip_suffix(BLOB_FILE_SUFFIX)?;
     Uuid::parse_str(id).is_ok().then_some(id)
 }
@@ -2372,7 +2897,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
         create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
-        let opened = crate::store::open_store(&dir, PW).unwrap();
+        let mut opened = crate::store::open_store(&dir, PW).unwrap();
         let data = dir.join(DATA_DIR_NAME);
         let (aa, bb) = (data.join("aa"), data.join("bb"));
 
@@ -2383,7 +2908,9 @@ mod tests {
         let mut folders = staged.folders();
         folders.sort();
         assert_eq!(folders, vec![data.as_path(), aa.as_path(), bb.as_path()]);
-        staged.sync(&opened.records(), RecordsDue::Made).unwrap();
+        staged
+            .sync(&mut opened.records(), RecordsDue::Made)
+            .unwrap();
 
         // Whoever made the shard folder, `data/` is flushed with it again.
         staged.clear();
@@ -2395,7 +2922,9 @@ mod tests {
         let mut folders = staged.folders();
         folders.sort();
         assert_eq!(folders, vec![data.as_path(), aa.as_path()]);
-        staged.sync(&opened.records(), RecordsDue::Made).unwrap();
+        staged
+            .sync(&mut opened.records(), RecordsDue::Made)
+            .unwrap();
     }
 
     #[test]
@@ -2403,7 +2932,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
         create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
-        let opened = crate::store::open_store(&dir, PW).unwrap();
+        let mut opened = crate::store::open_store(&dir, PW).unwrap();
         let grown = blob_path(&dir, IN_AA).unwrap();
         new_blob(&dir, IN_AA, &opened.keys);
         let gone = new_blob(&dir, IN_BB, &opened.keys);
@@ -2416,7 +2945,7 @@ mod tests {
         assert!(staged.folders().is_empty());
         staged.add(&gone);
         crate::host_fs::remove_file(&gone.created[0]).unwrap();
-        staged.sync(&opened.records(), RecordsDue::All).unwrap();
+        staged.sync(&mut opened.records(), RecordsDue::All).unwrap();
     }
 
     fn file_chunk_meta(
@@ -2835,11 +3364,10 @@ mod tests {
     }
 
     /// Where the newest record of the blob at `path` sits, and its bytes.
-    fn newest_record(path: &Path) -> ((u64, u64), Vec<u8>) {
+    fn newest_record_of(path: &Path) -> ((u64, u64), Vec<u8>) {
         let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).unwrap();
         let len = file.metadata().unwrap().len();
-        let (start, record_len) =
-            super::super::record::newest_record_span(&mut file, len).expect("a record");
+        let (start, record_len) = newest_record(&mut file, len).expect("a record").span();
         let bytes = crate::host_fs::read(path).unwrap();
         let record = bytes[start as usize..(start + record_len) as usize].to_vec();
         ((start, record_len), record)
@@ -2855,28 +3383,36 @@ mod tests {
     ) -> (PathBuf, String) {
         let (_, made) =
             write_logical_file(dir, &opened.keys, &mut opened.index, path, body).unwrap();
-        made.sync_before_index(&opened.records()).unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
         flush_index(dir, opened).unwrap();
         let file_id = opened.index.find(path).unwrap().as_file().unwrap().0;
         (blob_path(dir, file_id).unwrap(), file_id.to_string())
     }
 
-    /// A slot goes in the first gap that holds it, from the end of the key
-    /// copy on, and never over a span placement keeps off: with the newest
-    /// record among them, a record as large as a slot is never overwritten.
+    /// A slot goes in the first gap that holds it whole, from the end of the
+    /// key copy on, and never over a span placement keeps off: with the
+    /// newest record among them, a record as large as a slot is never
+    /// overwritten. Each slot taken starts the next one.
     #[test]
     fn chunk_placement_keeps_off_the_key_copy_and_the_newest_record() {
         let slot = 500;
         let chunk = (KEY_COPY_LEN, 100);
         let record = (KEY_COPY_LEN + 100, 1000);
         let end = KEY_COPY_LEN + 1100;
+        let take = |occupied: Vec<(u64, u64)>| SlotCursor::new(occupied, slot).take();
         // The record's bytes are a gap that holds the slot.
-        assert_eq!(first_fit(end, slot, &[chunk]), KEY_COPY_LEN + 100);
-        // Kept off, the slot goes after them.
-        assert_eq!(first_fit(end, slot, &[chunk, record]), end);
+        assert_eq!(take(vec![chunk]), KEY_COPY_LEN + 100);
+        // Kept off, the slot goes after them, in whatever order they come.
+        assert_eq!(take(vec![record, chunk]), end);
+        // A gap shorter than a slot is skipped.
+        assert_eq!(
+            take(vec![chunk, (KEY_COPY_LEN + 400, 10)]),
+            KEY_COPY_LEN + 410
+        );
         // Nothing before the key copy's end is a gap.
-        assert_eq!(first_fit(KEY_COPY_LEN, slot, &[]), KEY_COPY_LEN);
-        assert_eq!(first_fit(0, slot, &[]), KEY_COPY_LEN);
+        let mut cursor = SlotCursor::new(Vec::new(), slot);
+        assert_eq!(cursor.take(), KEY_COPY_LEN);
+        assert_eq!(cursor.take(), KEY_COPY_LEN + slot);
     }
 
     /// A blob grown after its newest record keeps that record where it is,
@@ -2889,7 +3425,7 @@ mod tests {
         let mut opened = open_store(&dir, PW).unwrap();
         let body = vec![5u8; CHUNK_SIZE as usize];
         let (blob, file_id) = write_recorded(&dir, &mut opened, "f.bin", &body);
-        let (span, before) = newest_record(&blob);
+        let (span, before) = newest_record_of(&blob);
         write_logical_range(
             &dir,
             &opened.keys,
@@ -2922,7 +3458,7 @@ mod tests {
 
         // The record a close writes leaves the first one as waste.
         let node = opened.index.find("note.txt").unwrap().clone();
-        super::super::record::append_record(&blob, &opened.keys, &node, 9, None).unwrap();
+        super::super::record::append_record(&blob, &opened.keys, &node, 9, None, false).unwrap();
         assert!(need_pack(&opened));
 
         // Packing copies the chunks to a new blob, which gets one record.
@@ -2935,13 +3471,12 @@ mod tests {
         )
         .unwrap()
         .mutation;
-        packed.sync_before_index(&opened.records()).unwrap();
-        opened.index.list_released(packed.superseded_ids());
+        packed.sync_before_index(&mut opened.records()).unwrap();
+        opened.index.list_released(packed.superseded_entries());
         flush_index(&dir, &mut opened).unwrap();
-        crate::store::delete_released(&dir, &mut opened.index);
         assert!(!need_pack(&opened));
         let file_id = opened.index.find("note.txt").unwrap().as_file().unwrap().0;
-        let (span, _) = newest_record(&blob_path(&dir, file_id).unwrap());
+        let (span, _) = newest_record_of(&blob_path(&dir, file_id).unwrap());
         assert_eq!(span.0, KEY_COPY_LEN + cipher_len(12) as u64);
     }
 
@@ -3071,6 +3606,541 @@ mod tests {
     }
 
     #[test]
+    fn a_nonce_lies_in_one_block_or_two_when_it_crosses_a_block_end() {
+        assert_eq!(nonce_blocks(4096), Some((4096, 4096)));
+        assert_eq!(nonce_blocks(4096 + 4072), Some((4096, 4096)));
+        assert_eq!(nonce_blocks(4096 + 4073), Some((4096, 8192)));
+        assert_eq!(nonce_blocks(u64::MAX - 10), None);
+    }
+
+    /// A strip of a sealed layout: the key copy, the block of each piece's
+    /// nonce, every gap between pieces, and the tail, merged and cut to the
+    /// blob.
+    #[test]
+    fn a_layout_strip_covers_the_key_copy_each_nonce_every_gap_and_the_tail() {
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let second = KEY_COPY_LEN + spacing;
+        let third = 600_000;
+        let layout = BlobLayout {
+            size: 3 * u64::from(CHUNK_SIZE),
+            runs: vec![(KEY_COPY_LEN, 2), (third, 1)],
+            filler_at: None,
+        };
+        let block = |offset: u64| offset / 4096 * 4096;
+        let gap = second + spacing;
+        assert_eq!(
+            layout_ranges(&layout, 900_000, None),
+            Some(vec![
+                // The key copy and the first nonce's block join.
+                (0, 2 * KEY_COPY_LEN),
+                (block(second), 4096),
+                // The gap before the third piece joins its nonce's block.
+                (gap, block(third) + 4096 - gap),
+                (third + spacing, 900_000 - third - spacing),
+            ])
+        );
+        // A blob shorter than its layout is cut where it ends.
+        assert_eq!(
+            layout_ranges(&layout, 500_000, None),
+            Some(vec![(0, 2 * KEY_COPY_LEN), (block(second), 4096)])
+        );
+    }
+
+    #[test]
+    fn a_layout_whose_pieces_do_not_fit_its_chunks_gives_no_strip() {
+        let size = 3 * u64::from(CHUNK_SIZE);
+        let bad = [
+            // Two pieces over each other.
+            vec![(KEY_COPY_LEN, 1), (KEY_COPY_LEN + 10, 2)],
+            // One piece too few, one too many.
+            vec![(KEY_COPY_LEN, 2)],
+            vec![(KEY_COPY_LEN, 4)],
+            // A piece inside the key copy.
+            vec![(100, 3)],
+            // A run of no pieces.
+            vec![(KEY_COPY_LEN, 0), (KEY_COPY_LEN, 3)],
+        ];
+        for runs in bad {
+            let layout = BlobLayout {
+                size,
+                runs: runs.clone(),
+                filler_at: None,
+            };
+            assert_eq!(layout_ranges(&layout, 1 << 20, None), None, "{runs:?}");
+        }
+    }
+
+    /// A blob no sealed layout describes loses its key copy and the block of
+    /// every slot of its grid, besides what its record's layout gives.
+    #[test]
+    fn a_blob_with_no_sealed_layout_loses_the_block_of_every_grid_slot() {
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let len = KEY_COPY_LEN + 2 * spacing + 10;
+        let block = |offset: u64| offset / 4096 * 4096;
+        let last = KEY_COPY_LEN + 2 * spacing;
+        assert_eq!(
+            recorded_ranges(None, len, None),
+            vec![
+                (0, 2 * KEY_COPY_LEN),
+                (block(KEY_COPY_LEN + spacing), 4096),
+                (block(last), len - block(last)),
+            ]
+        );
+        // A record's layout adds its gaps and its tail.
+        let record = BlobLayout {
+            size: 100,
+            runs: vec![(KEY_COPY_LEN + spacing, 1)],
+            filler_at: None,
+        };
+        assert_eq!(
+            recorded_ranges(Some(&record), len, None),
+            vec![(0, len)],
+            "no live piece of that record covers the first slot"
+        );
+    }
+
+    /// A file of `size` bytes whose chunks lie at `offsets`, in chunk order.
+    fn file_at(size: u64, offsets: &[u64]) -> VaultNode {
+        let mut chunks = ChunkList::default();
+        for &offset in offsets {
+            chunks.push(ChunkVersion::from_bytes([0; 8]), KeyId::new(1), offset);
+        }
+        VaultNode::file("a.bin", Uuid::new_v4().to_string(), size, chunks)
+    }
+
+    /// The runs of a blob are where its live pieces start a grid of their
+    /// own: one for a blob written in one go, one more for each piece an edit
+    /// placed off the grid of the run before it, whatever the chunk order.
+    #[test]
+    fn a_run_starts_at_the_first_piece_and_at_each_piece_off_the_grid_before_it() {
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let size = 3 * u64::from(CHUNK_SIZE);
+        let slot = |at: u64| KEY_COPY_LEN + at * spacing;
+        let one_go = file_at(size, &[slot(0), slot(1), slot(2)]);
+        assert_eq!(slot_runs(&one_go), Some(vec![KEY_COPY_LEN]));
+        // The first piece rewritten after a record that ends off the grid.
+        let off_grid = slot(3) + 500;
+        let edited = file_at(size, &[off_grid, slot(1), slot(2)]);
+        assert_eq!(slot_runs(&edited), Some(vec![slot(1), off_grid]));
+        // Rewritten on the grid, in a later slot: still one run.
+        let on_grid = file_at(size, &[slot(4), slot(1), slot(2)]);
+        assert_eq!(slot_runs(&on_grid), Some(vec![slot(1)]));
+        assert_eq!(slot_runs(&VaultNode::dir("folder")), None);
+    }
+
+    /// The slot rule overwrites the key copy, every byte before the first
+    /// run, the block at the start of every slot of each run up to the next
+    /// run's start, and of the last run up to the newest record's start, and
+    /// every record: the bodies of the pieces stay.
+    #[test]
+    fn the_slot_rule_covers_the_key_copy_each_slot_start_and_every_record() {
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let first = KEY_COPY_LEN + spacing;
+        let older = (KEY_COPY_LEN + 3 * spacing, 500);
+        let second = older.0 + older.1;
+        let newest = (second + spacing, 300);
+        let len = newest.0 + newest.1;
+        let mut expected = vec![(0, first), older, newest];
+        for slot in [first, first + spacing, first + 2 * spacing, second] {
+            expected.push(nonce_blocks(slot).unwrap());
+        }
+        let ranges = slot_ranges(&[first, second], &[newest, older], len).unwrap();
+        assert_eq!(ranges, merge_ranges(expected, len));
+        let covered = |at: u64| {
+            ranges
+                .iter()
+                .any(|&(start, range)| start <= at && at < start + range)
+        };
+        for body in [first + 8192, first + spacing + 8192, second + 8192] {
+            assert!(!covered(body), "{body}");
+        }
+    }
+
+    /// Runs that do not fit the blob give no ranges: only the whole
+    /// overwrite is sure.
+    #[test]
+    fn runs_that_do_not_fit_the_blob_give_no_slot_ranges() {
+        let records = [(10_000, 200)];
+        for starts in [vec![], vec![8192, 4096], vec![100], vec![4096, 10_000]] {
+            assert_eq!(slot_ranges(&starts, &records, 10_200), None, "{starts:?}");
+        }
+        assert_eq!(slot_ranges(&[4096], &[], 10_200), None);
+    }
+
+    /// One full piece at the key copy's end, then a filler from 528,400 on,
+    /// past the piece's first slot, to the newest record, 100 sealed bytes
+    /// and their footer at `RECORD_AT`. The filler holds four slots of the
+    /// piece's grid: at 528,464 (in the block its start shares), 790,648,
+    /// 1,052,832, and 1,315,016 (in the block the record starts in).
+    const FILLER_AT: u64 = 528_400;
+    const RECORD_AT: u64 = FILLER_AT + 3 * (CHUNK_SIZE as u64 + 40) + 1_000;
+
+    /// The bytes of that blob, its record linked to one ending at
+    /// `prev_end`, and its newest record as its footer gives it.
+    fn padded_blob(prev_end: u64) -> (Vec<u8>, NewestRecord) {
+        let mut bytes = vec![0u8; RECORD_AT as usize];
+        bytes.extend(super::super::record::fake_record(1, 100, prev_end));
+        let len = bytes.len() as u64;
+        let newest = newest_record(&mut std::io::Cursor::new(&bytes), len).unwrap();
+        (bytes, newest)
+    }
+
+    /// Its layout: the one piece, and the filler's start.
+    fn padded_layout() -> BlobLayout {
+        BlobLayout {
+            size: u64::from(CHUNK_SIZE),
+            runs: vec![(KEY_COPY_LEN, 1)],
+            filler_at: Some(FILLER_AT),
+        }
+    }
+
+    /// The 4096-byte block or blocks that hold the nonce of the slot at
+    /// `slot`.
+    fn slot_block(slot: u64) -> (u64, u64) {
+        nonce_blocks(slot).unwrap()
+    }
+
+    /// A strip leaves the filler before the newest record out, but for the
+    /// whole block at each of its slots, and the slot rule counts its slots
+    /// with the last run's. A footer that links past the filler's start, or
+    /// none at all, leaves nothing out.
+    #[test]
+    fn a_strip_leaves_the_filler_out_but_the_block_of_each_of_its_slots() {
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let piece_end = KEY_COPY_LEN + spacing;
+        let (bytes, newest) = padded_blob(0);
+        let len = bytes.len() as u64;
+        let slots = [528_464, 790_648, 1_052_832, 1_315_016];
+        let mut expected = vec![
+            (0, KEY_COPY_LEN),
+            slot_block(KEY_COPY_LEN),
+            (piece_end, FILLER_AT - piece_end),
+            (RECORD_AT, len - RECORD_AT),
+        ];
+        expected.extend(slots.map(slot_block));
+        let ranges = layout_ranges(&padded_layout(), len, Some(newest)).unwrap();
+        assert_eq!(ranges, merge_ranges(expected, len));
+        let covered = |ranges: &[(u64, u64)], at: u64| {
+            ranges
+                .iter()
+                .any(|&(start, range)| start <= at && at < start + range)
+        };
+        for filler in [600_000, 900_000, 1_200_000] {
+            assert!(!covered(&ranges, filler), "{filler}");
+        }
+
+        let whole_tail = merge_ranges(
+            vec![
+                (0, KEY_COPY_LEN),
+                slot_block(KEY_COPY_LEN),
+                (piece_end, len - piece_end),
+            ],
+            len,
+        );
+        let (_, stale) = padded_blob(600_000);
+        assert_eq!(
+            layout_ranges(&padded_layout(), len, Some(stale)),
+            Some(whole_tail.clone())
+        );
+        assert_eq!(layout_ranges(&padded_layout(), len, None), Some(whole_tail));
+
+        let records = [newest.span()];
+        let by_slots = slot_ranges(&[KEY_COPY_LEN], &records, len).unwrap();
+        for slot in slots {
+            assert!(covered(&by_slots, slot), "the slot rule counts {slot}");
+        }
+    }
+
+    /// The dead spans of a padded blob leave its filler out but for the block
+    /// at each of its slots, cut to the filler, so the live piece before it
+    /// and the newest record after it stay whole.
+    #[test]
+    fn the_dead_spans_of_a_padded_blob_keep_to_its_filler() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let piece_end = KEY_COPY_LEN + spacing;
+        let mut node = file_at(u64::from(CHUNK_SIZE), &[KEY_COPY_LEN]);
+        node.filler_at = Some(FILLER_AT);
+        let file_id = node.as_file().unwrap().0.to_string();
+        let blob = blob_path(&dir, &file_id).unwrap();
+        crate::host_fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        let mut index = VaultIndex::empty();
+        index.push(node);
+        index.rewritten.insert(file_id);
+        let spans_of = |bytes: &[u8]| {
+            crate::host_fs::write(&blob, bytes).unwrap();
+            let spans = dead_spans(&dir, &index);
+            assert!(spans.complete);
+            spans
+                .blobs
+                .into_iter()
+                .map(|(_, ranges)| ranges)
+                .collect::<Vec<_>>()
+        };
+        let (padded, _) = padded_blob(0);
+        assert_eq!(
+            spans_of(&padded),
+            [vec![
+                (piece_end, 532_480 - piece_end),
+                (790_528, 4096),
+                (1_052_672, 4096),
+                (1_314_816, RECORD_AT - 1_314_816),
+            ]]
+        );
+        let (stale, _) = padded_blob(600_000);
+        assert_eq!(spans_of(&stale), [vec![(piece_end, RECORD_AT - piece_end)]]);
+    }
+
+    /// A one-piece file, sealed with its record, then given a filler of
+    /// `slots` slots and a record after it, as a padded blob is: `filler_at`
+    /// is where the first record ended.
+    fn with_filler(dir: &Path, opened: &mut crate::store::OpenedStore, slots: u64) -> PathBuf {
+        let (blob, _) = write_recorded(dir, opened, "a.bin", &vec![5u8; CHUNK_SIZE as usize]);
+        let start = crate::host_fs::metadata(&blob).unwrap().len();
+        let mut bytes = crate::host_fs::read(&blob).unwrap();
+        bytes.resize((start + slots * cipher_len(CHUNK_SIZE) as u64) as usize, 0);
+        crate::host_fs::write(&blob, &bytes).unwrap();
+        let node = opened.index.find_mut("a.bin").unwrap();
+        node.filler_at = Some(start);
+        let node = node.clone();
+        super::super::record::append_record(&blob, &opened.keys, &node, 2, None, false).unwrap();
+        blob
+    }
+
+    /// The filler before a blob's newest record is neither live nor waste,
+    /// so a large one never has its file packed; taken for waste, it would.
+    #[test]
+    fn a_padded_blobs_filler_is_not_waste() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        with_filler(&dir, &mut opened, 40);
+        let need_pack =
+            |index: &VaultIndex| blobs_need_pack(&dir, index, BlobPackMode::SessionWaste, None);
+        assert!(!need_pack(&opened.index));
+        opened.index.find_mut("a.bin").unwrap().filler_at = None;
+        assert!(need_pack(&opened.index));
+    }
+
+    /// A piece placed where the filler starts moves that start past the
+    /// piece's slot, so the filler never holds a piece, and the blob does not
+    /// grow while the filler has room for the piece.
+    #[test]
+    fn a_piece_placed_in_the_filler_moves_its_start_and_the_blob_keeps_its_length() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        let blob = with_filler(&dir, &mut opened, 3);
+        let len = crate::host_fs::metadata(&blob).unwrap().len();
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let slot = KEY_COPY_LEN + spacing;
+        for (at, edit) in [(slot, b"first"), (slot + spacing, b"again")] {
+            write_logical_range(&dir, &opened.keys, &mut opened.index, "a.bin", 0, edit).unwrap();
+            let node = opened.index.find("a.bin").unwrap();
+            assert_eq!(node.chunk_offsets().unwrap(), [at]);
+            assert_eq!(node.filler_at, Some(at + spacing));
+            assert_eq!(crate::host_fs::metadata(&blob).unwrap().len(), len);
+            let got = read_logical_range(&dir, &opened.keys, &opened.index, "a.bin", 0, 5).unwrap();
+            assert_eq!(got, edit);
+        }
+    }
+
+    /// A truncate before a seal leaves the pieces it dropped to the index on
+    /// disk, which still names them: a write before the next seal places its
+    /// pieces elsewhere, and that index still reads its file.
+    #[test]
+    fn a_write_after_a_truncate_keeps_off_the_pieces_the_sealed_index_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        let chunk = u64::from(CHUNK_SIZE);
+        let slot = cipher_len(CHUNK_SIZE) as u64;
+        let body: Vec<u8> = (0..3 * chunk).map(|at| (at % 241) as u8).collect();
+        write_logical_file(&dir, &opened.keys, &mut opened.index, "a.bin", &body).unwrap();
+        flush_index(&dir, &mut opened).unwrap();
+        let sealed = opened.index.find("a.bin").unwrap().clone();
+        let sealed_offsets = sealed.chunk_offsets().unwrap().to_vec();
+
+        truncate_logical_file(&dir, &opened.keys, &mut opened.index, "a.bin", chunk + 5).unwrap();
+        write_logical_range(
+            &dir,
+            &opened.keys,
+            &mut opened.index,
+            "a.bin",
+            chunk + 5,
+            &vec![7u8; 2 * chunk as usize],
+        )
+        .unwrap();
+        let now = opened.index.find("a.bin").unwrap().clone();
+        for &offset in &now.chunk_offsets().unwrap()[1..] {
+            for &old in &sealed_offsets {
+                assert!(
+                    offset + slot <= old || offset >= old + slot,
+                    "a piece at {offset} lands on the sealed one at {old}"
+                );
+            }
+        }
+        let on_disk = crate::store::open_index_under(&dir, &opened.keys).unwrap();
+        assert_eq!(
+            read_logical_file(&dir, &opened.keys, &on_disk, "a.bin").unwrap(),
+            body
+        );
+        let mut expected = body[..(chunk + 5) as usize].to_vec();
+        expected.extend(vec![7u8; 2 * chunk as usize]);
+        assert_eq!(
+            read_logical_file(&dir, &opened.keys, &opened.index, "a.bin").unwrap(),
+            expected
+        );
+    }
+
+    /// Every piece starts on its blob's grid: the key copy's end or the end
+    /// of one of its records, plus a whole number of full pieces, and no
+    /// piece lies in a padded blob's filler. Whatever range writes, appends,
+    /// truncates, whole rewrites, records, and seals come, in whatever order,
+    /// with sizes shown or hidden, each file reads as written, and the index
+    /// on disk still reads each file as its last seal left it.
+    #[test]
+    fn every_piece_starts_on_its_grid_whatever_writes_and_seals_come() {
+        for hide_sizes in [false, true] {
+            pieces_stay_on_their_grid(hide_sizes);
+        }
+    }
+
+    fn pieces_stay_on_their_grid(hide_sizes: bool) {
+        use rand::rngs::StdRng;
+        use rand::{Rng, SeedableRng};
+        use std::collections::HashMap;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        opened.index.hide_sizes = hide_sizes;
+        let chunk = u64::from(CHUNK_SIZE);
+        let spacing = cipher_len(CHUNK_SIZE) as u64;
+        let paths = ["a.bin", "b.bin"];
+        let mut rng = StdRng::seed_from_u64(0x6e1d);
+        let mut files: HashMap<&str, Vec<u8>> = HashMap::new();
+        let mut sealed: HashMap<&str, Vec<u8>> = HashMap::new();
+        // Where each blob's records end, by file id.
+        let mut record_ends: HashMap<String, Vec<u64>> = HashMap::new();
+        let blob_of = |opened: &crate::store::OpenedStore, path: &str| {
+            let (file_id, _, _) = opened.index.find(path).unwrap().as_file().unwrap();
+            (file_id.to_string(), blob_path(&dir, file_id).unwrap())
+        };
+        let note_record = |opened: &crate::store::OpenedStore,
+                           path: &str,
+                           ends: &mut HashMap<String, Vec<u64>>| {
+            let (file_id, blob) = blob_of(opened, path);
+            let len = crate::host_fs::symlink_metadata(&blob).unwrap().len();
+            ends.entry(file_id).or_default().push(len);
+        };
+        for path in paths {
+            let bytes = vec![1u8; (chunk + 77) as usize];
+            let (_, made) =
+                write_logical_file(&dir, &opened.keys, &mut opened.index, path, &bytes).unwrap();
+            made.sync_before_index(&mut opened.records()).unwrap();
+            note_record(&opened, path, &mut record_ends);
+            files.insert(path, bytes);
+        }
+        flush_index(&dir, &mut opened).unwrap();
+        sealed.clone_from(&files);
+
+        for step in 0..200u32 {
+            let path = paths[rng.gen_range(0..paths.len())];
+            let size = files[path].len() as u64;
+            let fill = (step % 250) as u8 + 2;
+            match rng.gen_range(0..8) {
+                0 => {
+                    let bytes = vec![fill; rng.gen_range(1..3 * chunk) as usize];
+                    let (_, made) =
+                        write_logical_file(&dir, &opened.keys, &mut opened.index, path, &bytes)
+                            .unwrap();
+                    made.sync_before_index(&mut opened.records()).unwrap();
+                    note_record(&opened, path, &mut record_ends);
+                    files.insert(path, bytes);
+                }
+                1..=3 => {
+                    let offset = rng.gen_range(0..=size);
+                    let len = rng.gen_range(1..chunk + chunk / 2);
+                    let bytes = vec![fill; len as usize];
+                    write_logical_range(
+                        &dir,
+                        &opened.keys,
+                        &mut opened.index,
+                        path,
+                        offset,
+                        &bytes,
+                    )
+                    .unwrap();
+                    let model = files.get_mut(path).unwrap();
+                    let end = (offset + len) as usize;
+                    if model.len() < end {
+                        model.resize(end, 0);
+                    }
+                    model[offset as usize..end].copy_from_slice(&bytes);
+                }
+                4 => {
+                    let to = rng.gen_range(0..=size);
+                    truncate_logical_file(&dir, &opened.keys, &mut opened.index, path, to).unwrap();
+                    files.get_mut(path).unwrap().truncate(to as usize);
+                }
+                5 if size > 0 => {
+                    // A record, as a close writes one.
+                    let (_, blob) = blob_of(&opened, path);
+                    let appended = super::super::record::append_records(
+                        &mut opened.records(),
+                        std::slice::from_ref(&blob),
+                    );
+                    assert_eq!(appended.recorded, [blob]);
+                    note_record(&opened, path, &mut record_ends);
+                }
+                _ => {
+                    flush_index(&dir, &mut opened).unwrap();
+                    sealed.clone_from(&files);
+                }
+            }
+            for path in paths {
+                let node = opened.index.find(path).unwrap();
+                let (file_id, _, _) = node.as_file().unwrap();
+                let origins: Vec<u64> = std::iter::once(KEY_COPY_LEN)
+                    .chain(record_ends.get(file_id).into_iter().flatten().copied())
+                    .collect();
+                let (_, size, _) = node.as_file().unwrap();
+                for (at, &offset) in node.chunk_offsets().unwrap().iter().enumerate() {
+                    assert!(
+                        origins
+                            .iter()
+                            .any(|&origin| offset >= origin && (offset - origin) % spacing == 0),
+                        "step {step}: {path} has a piece at {offset}, off its grid {origins:?}"
+                    );
+                    let piece = cipher_len(chunk_plain_len(size, at as u32, CHUNK_SIZE)) as u64;
+                    assert!(
+                        node.filler_at
+                            .is_none_or(|filler_at| offset + piece <= filler_at),
+                        "step {step}: {path} has a piece at {offset} in its filler"
+                    );
+                }
+                assert!(hide_sizes || node.filler_at.is_none(), "step {step}");
+            }
+            if step % 20 == 19 {
+                let on_disk = crate::store::open_index_under(&dir, &opened.keys).unwrap();
+                for path in paths {
+                    let read = |index: &VaultIndex| {
+                        read_logical_file(&dir, &opened.keys, index, path).unwrap()
+                    };
+                    assert_eq!(read(&opened.index), files[path], "step {step}: {path}");
+                    assert_eq!(read(&on_disk), sealed[path], "step {step}: sealed {path}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pack_drops_dead_ciphertext() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
@@ -3094,6 +4164,7 @@ mod tests {
             b"generation-two",
         )
         .unwrap();
+        let old = opened.index.find("notes.txt").unwrap().clone();
         let packed = pack_blob_waste(
             &dir,
             &opened.keys,
@@ -3104,17 +4175,24 @@ mod tests {
         .unwrap()
         .mutation;
         assert!(!packed.created.is_empty(), "dead ciphertext must be packed");
-        packed.sync_before_index(&opened.records()).unwrap();
-        opened.index.list_released(packed.superseded_ids());
+        packed.sync_before_index(&mut opened.records()).unwrap();
+        let released = packed.superseded_entries();
+        assert_eq!(
+            released,
+            [ReleasedBlob {
+                name: old.as_file().unwrap().0.to_string(),
+                layout: chunk_layout(&old),
+            }],
+            "the old blob, with where its pieces were"
+        );
+        opened.index.list_released(released);
         flush_index(&dir, &mut opened).unwrap();
-        crate::store::delete_released(&dir, &mut opened.index);
         let file_id = opened.index.find("notes.txt").unwrap().as_file().unwrap().0;
         let path = blob_path(&dir, file_id).unwrap();
         let mut blob =
             crate::paths::open_nofollow(&path, crate::paths::NofollowMode::Read).unwrap();
         let len = blob.metadata().unwrap().len();
-        let (record_start, record_len) =
-            super::super::record::newest_record_span(&mut blob, len).expect("its record");
+        let (record_start, record_len) = newest_record(&mut blob, len).expect("its record").span();
         // The key copy, the live chunk, then its record: no dead ciphertext.
         assert_eq!(
             record_start,

@@ -1,6 +1,5 @@
 import {
   memo,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -9,9 +8,10 @@ import {
   type DragEvent,
   type MouseEvent,
   type Ref,
+  type RefObject,
 } from "react";
 import { Icon } from "@/components/icons";
-import { Button } from "@/components/ui";
+import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   getParentPath,
@@ -20,28 +20,35 @@ import {
   isImportWalkPlaceholderPath,
   liveFileNameError,
   fileNameErrorI18nKey,
+  ensureNodeAtPath,
   fileProblemMark,
   fileProblemRows,
+  findNode,
   formatBytes,
   FILE_MANAGER_LONG_PRESS_MS,
   FILE_MANAGER_LONG_PRESS_MOVE_PX,
   FILE_PROBLEM_MARK_I18N_KEYS,
   LOGICAL_FILE_NAME_MAX_LENGTH,
+  isTreeStatusRow,
+  nodeRows,
   renameBasenameSelection,
-  searchTreeRows,
+  searchResultRows,
   sessionPathKind,
   visibleTreeRows,
+  EXPLORER_SEARCH_MATCH_LIMIT,
+  type ExplorerRow,
   type FileProblemMark,
   type FolderPresence,
   type SessionPathKind,
   type VaultWorkspaceAction,
 } from "@upriv/shared";
-import { useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
+import { useElapsed, useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 import { ExplorerActions, ExplorerToolButton } from "./ExplorerActions";
 import { ExplorerSearch } from "./ExplorerSearch";
 import { treeDropZoneEdges, type TreeDropZoneEdge } from "./treeDropZone";
+import { useRowWindow } from "./useRowWindow";
 
 interface FileTreePanelProps {
   fm: FileManagerApi;
@@ -269,6 +276,7 @@ const FileTreeRow = memo(function FileTreeRow({
 
   return (
     <div
+      data-tree-row=""
       role={isRenaming ? undefined : "button"}
       tabIndex={isRenaming ? -1 : 0}
       draggable={!isRoot && !isRenaming && !isPending && !isQueueSlot}
@@ -458,6 +466,39 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
   );
 }
 
+/**
+ * The file manager's deletes, Set-aside data's Delete for good too, once they
+ * run past one second: Deleting files…, how long core has run them (Queued
+ * while they wait for their lane), and Stop, which ends their overwrite and
+ * leaves the rest for the next normal close.
+ */
+function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
+  const { t } = useTranslation();
+  const work = fm.deleteWork;
+  const asked = useElapsed(work?.requestedAt ?? null);
+  if (!work || !asked?.visible) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
+    >
+      <Icon name="trash" size={11} className="shrink-0" aria-hidden />
+      <span className="min-w-0 flex-1">{t("modal.file_manager.deleting")}</span>
+      {work.startedAt === null ? (
+        <span className="shrink-0">{t("vault.status.queued")}</span>
+      ) : (
+        <ElapsedTime startedAt={work.startedAt} layout="inline" />
+      )}
+      <JobStopButton
+        stoppingSince={work.stoppingSince}
+        stoppable={work.stoppable}
+        onStop={fm.stopDeletes}
+        size="sm"
+      />
+    </div>
+  );
+}
+
 /** Data the vault set aside, and the way to the window that reviews it. */
 function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
@@ -539,13 +580,77 @@ function FileTreeSkeleton({ label }: { label: string }) {
 }
 
 /**
- * Every visible row, flat and depth first. A row draws again only when its own
- * marks change: typing, a divider drag, or opening another file leave the rest.
- * A search shows its matches with the folders that lead to them, open. Those
- * folders collapse for that search only; the saved ones stay as they are.
- * Showing only the files that cannot be read takes the place of a search.
+ * The row under an expanded folder core has not listed yet: a one-row
+ * skeleton, at once and as tall as a row, so the rows that land take its place
+ * without moving anything; or why the listing failed, with Retry.
  */
-function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
+function FolderStatusRow({
+  path,
+  depth,
+  status,
+  onRetry,
+}: {
+  path: string;
+  depth: number;
+  status: "loading" | "failed";
+  onRetry: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  if (status === "loading") {
+    return (
+      <div
+        data-tree-row=""
+        role="status"
+        aria-label={t("modal.file_manager.explorer.loading")}
+        className="grid animate-pulse items-center gap-x-0.5 py-1 text-xs motion-reduce:animate-none"
+        style={{
+          gridTemplateColumns: ROW_GRID,
+          paddingLeft: `${depth * DEPTH_INDENT_PX + 2}px`,
+        }}
+      >
+        <span aria-hidden />
+        <span aria-hidden className="size-3.5 rounded-sm bg-on-surface-variant/20" />
+        <span aria-hidden className="flex h-4 items-center">
+          <span className="h-2.5 w-24 rounded bg-on-surface-variant/20" />
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      data-tree-row=""
+      role="alert"
+      className="flex min-w-0 items-center gap-2 py-1 text-xs text-on-surface-variant"
+      style={{ paddingLeft: `${depth * DEPTH_INDENT_PX + 2 + 28}px` }}
+    >
+      <span className="min-w-0 truncate">
+        {t("modal.file_manager.explorer.folder_load_failed")}
+      </span>
+      <Button variant="ghost" size="sm" onClick={() => onRetry(path)}>
+        {t("action.retry")}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Every visible row, flat and depth first, drawn only where the explorer's
+ * view is (`useRowWindow`): the rest is room, so a folder of any size draws a
+ * screen of rows. A row draws again only when its own marks change: typing, a
+ * divider drag, or opening another file leave the rest. A search shows core's
+ * matches with the folders that lead to them, open. Those folders collapse for
+ * that search only; the saved ones stay as they are. Showing only the files
+ * that cannot be read takes the place of a search.
+ */
+function FileTreeRows({
+  fm,
+  search,
+  scrollRef,
+}: {
+  fm: FileManagerApi;
+  search: string;
+  scrollRef: RefObject<HTMLElement | null>;
+}) {
   const { t } = useTranslation();
   const {
     displayTree,
@@ -554,6 +659,8 @@ function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
     pendingImportPaths,
     processingImportPaths,
     explorerProblems,
+    searchResults,
+    failedFolders,
   } = fm;
   const problems = explorerProblems.problems;
   const problemsOnly = explorerProblems.only && problems !== null;
@@ -583,23 +690,35 @@ function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
       target: fmRef.current.workspace.dropTargetPath,
     }),
   }));
+  const [retryFolder] = useState(() => (path: string) => fmRef.current.retryFolder(path));
 
-  const rows = useMemo(
+  // A new file is named in its own row, so it stays in the results whatever its name.
+  const searchTree = useMemo(() => {
+    const answer = searchResults.tree;
+    const renaming = workspace.renamingPath;
+    if (!answer || !renaming) return answer;
+    return ensureNodeAtPath(answer, renaming, findNode(displayTree, renaming)?.type ?? "file");
+  }, [displayTree, searchResults.tree, workspace.renamingPath]);
+
+  const rows = useMemo<ExplorerRow[]>(
     () =>
       problemsOnly && problems
-        ? fileProblemRows(displayTree, problems, workspace.expandedPaths)
+        ? fileProblemRows(displayTree.name, problems, workspace.expandedPaths)
         : searching
-          ? searchTreeRows(displayTree, search, {
-              renamingPath: workspace.renamingPath,
-              collapsed: searchCollapsed,
-            })
-          : visibleTreeRows(displayTree, workspace.expandedPaths),
+          ? searchTree
+            ? searchResultRows(searchTree, {
+                renamingPath: workspace.renamingPath,
+                collapsed: searchCollapsed,
+              })
+            : []
+          : visibleTreeRows(displayTree, workspace.expandedPaths, failedFolders),
     [
       displayTree,
+      failedFolders,
       problems,
       problemsOnly,
-      search,
       searchCollapsed,
+      searchTree,
       searching,
       workspace.expandedPaths,
       workspace.renamingPath,
@@ -608,9 +727,10 @@ function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
   const expanded = useMemo(() => new Set(workspace.expandedPaths), [workspace.expandedPaths]);
   const dirty = useMemo(() => new Set(workspace.dirtyPaths), [workspace.dirtyPaths]);
   const dropZones = useMemo(
-    () => treeDropZoneEdges(rows, workspace.dropTargetPath),
+    () => treeDropZoneEdges(nodeRows(rows), workspace.dropTargetPath),
     [rows, workspace.dropTargetPath],
   );
+  const { start, end, before, after } = useRowWindow(scrollRef, rows.length);
   const {
     activeTabPath,
     renamingPath,
@@ -619,6 +739,10 @@ function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
     sessionModifiedPaths,
     dirtyPaths,
   } = workspace;
+  const searchWaiting = searching && !searchTree;
+  const searchFailed = searchResults.failed;
+  const searchTruncated = searching && searchResults.truncated;
+  const retrySearch = searchResults.retry;
 
   // The same elements while nothing a row shows changed, so React skips them all.
   return useMemo(() => {
@@ -647,6 +771,20 @@ function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
         actions,
       };
     };
+    if (searchWaiting) {
+      return searchFailed ? (
+        <div role="alert" className="flex flex-col items-start gap-2 px-3 py-2">
+          <p className="text-xs text-on-surface-variant">
+            {t("modal.file_manager.explorer.search_failed")}
+          </p>
+          <Button variant="ghost" size="sm" onClick={retrySearch}>
+            {t("action.retry")}
+          </Button>
+        </div>
+      ) : (
+        <SearchWaiting label={t("modal.file_manager.explorer.loading")} />
+      );
+    }
     if (rows.length === 0 && searching) {
       return (
         <p role="status" className="px-3 py-2 text-xs text-on-surface-variant">
@@ -658,33 +796,73 @@ function FileTreeRows({ fm, search }: { fm: FileManagerApi; search: string }) {
       // An empty vault shows its root folder.
       return <FileTreeRow {...rowProps("/", displayTree.name, displayTree.type === "folder", 0)} />;
     }
-    return rows.map((row) => (
-      <FileTreeRow
-        key={row.path}
-        {...rowProps(row.path, row.node.name, row.node.type === "folder", row.depth)}
-      />
-    ));
+    return (
+      <>
+        {before > 0 ? <div aria-hidden style={{ height: `${before}px` }} /> : null}
+        {rows
+          .slice(start, end)
+          .map((row) =>
+            isTreeStatusRow(row) ? (
+              <FolderStatusRow
+                key={`status:${row.path}`}
+                path={row.path}
+                depth={row.depth}
+                status={row.status}
+                onRetry={retryFolder}
+              />
+            ) : (
+              <FileTreeRow
+                key={row.path}
+                {...rowProps(row.path, row.node.name, row.node.type === "folder", row.depth)}
+              />
+            ),
+          )}
+        {after > 0 ? <div aria-hidden style={{ height: `${after}px` }} /> : null}
+        {searchTruncated ? (
+          <p role="status" className="px-3 py-2 text-xs text-on-surface-variant">
+            {t("modal.file_manager.explorer.search_truncated", {
+              count: String(EXPLORER_SEARCH_MATCH_LIMIT),
+            })}
+          </p>
+        ) : null}
+      </>
+    );
   }, [
     actions,
     activeTabPath,
+    after,
+    before,
     dirty,
     dirtyPaths,
     displayTree,
     dragSourcePath,
     dropZones,
+    end,
     expanded,
     folderPresence,
     pendingImportPaths,
     problems,
     processingImportPaths,
     renamingPath,
+    retryFolder,
+    retrySearch,
     rows,
     searchCollapsed,
+    searchFailed,
+    searchTruncated,
+    searchWaiting,
     searching,
     sessionCreatedPaths,
     sessionModifiedPaths,
+    start,
     t,
   ]);
+}
+
+/** A search on its way to core: the loading skeleton, once it takes longer than a moment. */
+function SearchWaiting({ label }: { label: string }) {
+  const { visible } = useOperationLimit(true);
+  return visible ? <FileTreeSkeleton label={label} /> : null;
 }
 
 /** Icon + "Explorer" hide the explorer; the icon alone (in the tab bar) shows it again. */
@@ -731,8 +909,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
   const treeLoading = useOperationLimit(fm.treeStatus === "loading");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const { explorerSearchOpen: searchOpen, explorerSearchQuery: search } = fm.workspace;
-  // A large vault filters behind the typing, not in its way.
-  const deferredSearch = useDeferredValue(search);
+  const rowsScrollRef = useRef<HTMLElement>(null);
   const searchAtWork = !searchOpen && search.trim().length > 0;
   const { focusRef: searchFocusRef, focusTick: searchFocusTick } = fm.explorerSearch;
   // Also on mount: the empty editor's Find files shows a hidden explorer with its bar open.
@@ -842,9 +1019,11 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
           {t("modal.file_manager.explorer.folder_empty")}
         </p>
       ) : null}
+      <FileDeletesBar fm={fm} />
       <FileProblemsBar fm={fm} />
       <HeldFilesBar fm={fm} />
       <nav
+        ref={rowsScrollRef}
         className={[
           "min-h-0 flex-1 overflow-y-auto overscroll-y-contain pb-1.5 pt-0",
           rootDropActive ? "ring-1 ring-inset ring-[var(--accent)]" : "",
@@ -870,7 +1049,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
             </Button>
           </div>
         ) : (
-          <FileTreeRows fm={fm} search={deferredSearch} />
+          <FileTreeRows fm={fm} search={search} scrollRef={rowsScrollRef} />
         )}
       </nav>
     </aside>

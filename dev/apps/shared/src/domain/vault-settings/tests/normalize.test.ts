@@ -20,10 +20,38 @@ describe("normalizeVaultSettingsConfig", () => {
     const normalized = normalizeVaultSettingsConfig(raw);
     expect(normalized.vault.display_name).toBe("Demo Vault");
   });
+
+  it("reads a missing or unknown overwriting mode as keys, and Hide file sizes as on unless off", () => {
+    const raw = vaultSettingsFixture();
+    const bare = {
+      ...raw,
+      security: { wipe_passes: 1, wipe_pattern: "random" },
+    } as unknown as typeof raw;
+    expect(normalizeVaultSettingsConfig(bare).security).toMatchObject({
+      overwrite: "keys",
+      hide_sizes: true,
+    });
+    const unknown = {
+      ...raw,
+      security: { ...raw.security, overwrite: "shred" },
+    } as unknown as typeof raw;
+    expect(normalizeVaultSettingsConfig(unknown).security.overwrite).toBe("keys");
+    const chosen = { ...raw, security: { ...raw.security, overwrite: "none", hide_sizes: false } };
+    expect(normalizeVaultSettingsConfig(chosen as typeof raw).security).toMatchObject({
+      overwrite: "none",
+      hide_sizes: false,
+    });
+  });
 });
 
 describe("VAULT_SETTINGS_SECTIONS", () => {
-  it("lists the preference sections, with the storage value on a screen of its own", () => {
-    expect(VAULT_SETTINGS_SECTIONS).toEqual(["vault", "unlocked_folder", "backup", "auto_close"]);
+  it("lists the preference sections, Overwriting last, with the storage value on a screen of its own", () => {
+    expect(VAULT_SETTINGS_SECTIONS).toEqual([
+      "vault",
+      "unlocked_folder",
+      "backup",
+      "auto_close",
+      "overwriting",
+    ]);
   });
 });

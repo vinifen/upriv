@@ -72,6 +72,14 @@ export {
   type StorageChangeOutcome,
   type StorageChangeTarget,
 } from "./useStorageChangeJob";
+export { useImportIntoBackup } from "./useImportIntoBackup";
+export {
+  useImportIntoJob,
+  type ImportIntoCloseBackup,
+  type ImportIntoJob,
+  type ImportIntoJobEvents,
+  type ImportIntoTarget,
+} from "./useImportIntoJob";
 export { useUnlockedDestination, type UnlockedDestinationState } from "./useUnlockedDestination";
 export {
   useVaultChangeScreens,
@@ -85,13 +93,15 @@ export {
   type VaultChangeScreen,
   type VaultChangeScreens,
 } from "./useVaultChangeScreens";
-export { useKeyCopiesAfterOpen } from "./useKeyCopiesAfterOpen";
+export { useBlobsUpdateAfterOpen } from "./useBlobsUpdateAfterOpen";
+export { useFileDeleteJobs, type FileDeleteRun, type FileDeleteWork } from "./useFileDeleteJobs";
 export {
-  useVaultDeleteJob,
-  type VaultDeleteJob,
-  type VaultDeleteJobEvents,
-  type VaultDeleteTarget,
-} from "./useVaultDeleteJob";
+  useDeleteQueue,
+  type DeleteDone,
+  type DeleteQueueEvents,
+  type DeleteQueueOptions,
+  type DeleteQueueView,
+} from "./useDeleteQueue";
 export {
   useVaultExportJob,
   type VaultExportJobEvents,
@@ -101,6 +111,7 @@ export { useFolderFallback } from "./useFolderFallback";
 export { useSearchCollapsedFolders } from "./useSearchCollapsedFolders";
 export { useTreeFolderPresence } from "./useTreeFolderPresence";
 export { useVaultFileTree } from "./useVaultFileTree";
+export { useExplorerSearchResults, type ExplorerSearchResults } from "./useExplorerSearchResults";
 export { useOpenTabContents } from "./useOpenTabContents";
 export { useValueAfterPaint } from "./useValueAfterPaint";
 export { useDataFolderPath } from "./useDataFolderPath";

@@ -1,17 +1,23 @@
 import {
+  isJobCancelled,
   isRpcError,
   imageDataUrlFromBase64,
   isInternalVaultPath,
-  parseFileTreeNode,
+  parseFolderListings,
+  parsePathKinds,
+  parseProblemFiles,
+  parseTreeSearchResult,
   parseHeldItems,
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
   type OsFolderAnswer,
+  type ImportRoomRequest,
   type VaultFileContent,
   type VaultFileLanguage,
 } from "../../domain";
 import type {
   FolderRemoval,
+  FsDeleted,
   VaultBinaryByteSource,
   VaultFileSystemService,
 } from "./VaultFileSystemService";
@@ -32,7 +38,10 @@ export class FilePreviewTooLargeError extends Error {
 }
 
 export interface LiveVaultFileSystemRpc {
-  list(id: string): Promise<{ tree: unknown; revision: number }>;
+  list(id: string, paths: readonly string[]): Promise<unknown>;
+  search(id: string, query: string): Promise<unknown>;
+  problems(id: string): Promise<unknown>;
+  stat(id: string, paths: readonly string[]): Promise<unknown>;
   revision(id: string): Promise<number>;
   previewFits(id: string, path: string): Promise<{ fits: boolean }>;
   read(id: string, path: string): Promise<{ contentB64: string }>;
@@ -44,8 +53,10 @@ export interface LiveVaultFileSystemRpc {
     parentPath: string,
     name: string,
     osPath: string,
+    sourceFolder: string,
     job: string,
   ): Promise<{ path: string; revision: number }>;
+  importRoom(request: ImportRoomRequest): Promise<number | null>;
   truncate(id: string, path: string, size: number): Promise<number>;
   createFile(
     id: string,
@@ -62,7 +73,8 @@ export interface LiveVaultFileSystemRpc {
     parentPath: string,
     name: string,
   ): Promise<{ path: string; revision: number }>;
-  delete(id: string, path: string): Promise<number>;
+  /** `job` names the file manager's delete, so its Stop reaches it; a discard names none. */
+  delete(id: string, path: string, job?: string): Promise<FsDeleted>;
   rename(id: string, path: string, newName: string): Promise<{ path: string; revision: number }>;
   move(
     id: string,
@@ -76,7 +88,7 @@ export interface LiveVaultFileSystemRpc {
   /** The raw `vault_fs_held` answer. */
   held(id: string): Promise<unknown>;
   heldRestore(id: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
-  heldDelete(id: string, names: string[]): Promise<number>;
+  heldDelete(id: string, names: string[], job: string): Promise<FsDeleted>;
 }
 
 function b64ToBytes(b64: string): Uint8Array {
@@ -251,9 +263,20 @@ export function createLiveVaultFileSystemService(
       return rpc.revision(vaultId);
     },
 
-    async getFileTree(vaultId) {
-      const listed = await rpc.list(vaultId);
-      return parseFileTreeNode(listed.tree);
+    async listFolders(vaultId, paths) {
+      return parseFolderListings(await rpc.list(vaultId, paths));
+    },
+
+    async searchTree(vaultId, query) {
+      return parseTreeSearchResult(await rpc.search(vaultId, query));
+    },
+
+    async listProblems(vaultId) {
+      return parseProblemFiles(await rpc.problems(vaultId)).files;
+    },
+
+    async statPaths(vaultId, paths) {
+      return parsePathKinds(await rpc.stat(vaultId, paths));
     },
 
     async getFileContent(vaultId, path) {
@@ -328,10 +351,19 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async importFileFromOsPath(vaultId, parentPath, fileName, osPath, job) {
-      const created = await rpc.importOsFile(vaultId, parentPath, fileName, osPath, job);
+    async importFileFromOsPath(vaultId, parentPath, fileName, osPath, sourceFolder, job) {
+      const created = await rpc.importOsFile(
+        vaultId,
+        parentPath,
+        fileName,
+        osPath,
+        sourceFolder,
+        job,
+      );
       return created.path;
     },
+
+    importRoom: (request) => rpc.importRoom(request),
 
     async createFolder(vaultId, parentPath, baseName) {
       try {
@@ -356,13 +388,16 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async deletePath(vaultId, path) {
+    async deletePath(vaultId, path, job) {
       try {
-        await rpc.delete(vaultId, path);
-        return true;
+        const deleted = await rpc.delete(vaultId, path, job);
+        return deleted.stopped ? "stopped" : "deleted";
       } catch (error) {
+        if (isJobCancelled(error)) return "cancelled";
         // Already gone: the import never created it, or another delete won.
-        return isRpcError(error) && error.code === VAULT_ERROR_CODES.PATH_NOT_FOUND;
+        return isRpcError(error) && error.code === VAULT_ERROR_CODES.PATH_NOT_FOUND
+          ? "deleted"
+          : "failed";
       }
     },
 
@@ -392,7 +427,7 @@ export function createLiveVaultFileSystemService(
 
     restoreHeld: (vaultId, names) => rpc.heldRestore(vaultId, names),
 
-    deleteHeld: (vaultId, names) => rpc.heldDelete(vaultId, names),
+    deleteHeld: (vaultId, names, job) => rpc.heldDelete(vaultId, names, job),
 
     languageFromPath(path): VaultFileLanguage {
       return vaultFileLanguageFromPath(path);

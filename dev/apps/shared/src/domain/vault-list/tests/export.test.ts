@@ -65,12 +65,12 @@ describe("vaultExportToast", () => {
   it("adds the files kept with zeros and stays longer", () => {
     const toast = vaultExportToast(
       target,
-      { path: "/out/My notes-sevenzip-2.7z", size: 1, unreadable: ["/docs/gone.pdf"] },
+      { path: "/out/My notes-sevenzip_2.7z", size: 1, unreadable: ["/docs/gone.pdf"] },
       tr,
     );
     expect(toast.message).toBe(
       "vault.export.success_numbered(filename=My notes-sevenzip.7z,name=My notes," +
-        "saved=My notes-sevenzip-2.7z) vault.export.kept_unreadable(count=1,names=gone.pdf)",
+        "saved=My notes-sevenzip_2.7z) vault.export.kept_unreadable(count=1,names=gone.pdf)",
     );
     expect(toast.durationMs).toBe(VAULT_EXPORT_UNREADABLE_TOAST_MS);
   });
@@ -126,9 +126,10 @@ describe("vaultExportFilename", () => {
 
   it("adds the number core gives a taken name", () => {
     expect(vaultExportFilename("My notes", "store_zip", 1)).toBe("My notes-upriv.zip");
-    expect(vaultExportFilename("My notes", "store_zip", 2)).toBe("My notes-upriv-2.zip");
-    expect(vaultExportFilename("My notes", "plain_zip", 2)).toBe("My notes-plain-text-2.zip");
-    expect(vaultExportFilename("My notes", "seven_zip", 12)).toBe("My notes-sevenzip-12.7z");
+    expect(vaultExportFilename("My notes", "store_zip", 2)).toBe("My notes-upriv_2.zip");
+    expect(vaultExportFilename("My notes", "plain_zip", 2)).toBe("My notes-plain-text_2.zip");
+    expect(vaultExportFilename("My notes", "seven_zip", 12)).toBe("My notes-sevenzip_12.7z");
+    expect(vaultExportFilename("Notes_2", "store_zip", 2)).toBe("Notes_2-upriv_2.zip");
   });
 });
 
@@ -141,16 +142,16 @@ describe("vaultExportSavedAs", () => {
   });
 
   it("names the numbered file core saved instead", () => {
-    expect(vaultExportSavedAs("My notes", "store_zip", "/media/usb/My notes-upriv-2.zip")).toBe(
-      "My notes-upriv-2.zip",
+    expect(vaultExportSavedAs("My notes", "store_zip", "/media/usb/My notes-upriv_2.zip")).toBe(
+      "My notes-upriv_2.zip",
     );
     expect(
       vaultExportSavedAs(
         "My notes",
         "seven_zip",
-        "/upriv-saf-tree/0f1e2d3c4b5a69788796a5b4c3d2e1f0/My notes-sevenzip-3.7z",
+        "/upriv-saf-tree/0f1e2d3c4b5a69788796a5b4c3d2e1f0/My notes-sevenzip_3.7z",
       ),
-    ).toBe("My notes-sevenzip-3.7z");
+    ).toBe("My notes-sevenzip_3.7z");
   });
 
   it("replaces illegal path characters instead of dropping the name", () => {
@@ -216,6 +217,14 @@ describe("vaultCanExport", () => {
     const vault = vaultListItemFixture({ id: "a", session: null });
     expect(vaultCanExport(vault, { deletingVaultIds: ["a"] })).toBe(false);
     expect(vaultCanExport(vault, { deletingVaultIds: ["other"] })).toBe(true);
+  });
+
+  it("blocks a vault a create makes or an import fills, here or in core", () => {
+    expect(vaultCanExport(vaultListItemFixture({ session: "creating" }))).toBe(false);
+    expect(vaultCanExport(vaultListItemFixture({ session: "importing" }))).toBe(false);
+    const vault = vaultListItemFixture({ id: "a", session: null });
+    expect(vaultCanExport(vault, { importingVaultIds: ["a"] })).toBe(false);
+    expect(vaultCanExport(vault, { importingVaultIds: ["other"] })).toBe(true);
   });
 
   it("blocks in-flight opening, closing, creating, and queued pipelines", () => {

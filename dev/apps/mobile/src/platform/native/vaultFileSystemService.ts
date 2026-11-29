@@ -7,8 +7,12 @@ import {
   rpcVaultFsHeld,
   rpcVaultFsHeldDelete,
   rpcVaultFsHeldRestore,
+  rpcImportRoom,
   rpcVaultFsImportOsFile,
   rpcVaultFsList,
+  rpcVaultFsProblems,
+  rpcVaultFsSearch,
+  rpcVaultFsStat,
   rpcVaultFsMove,
   rpcVaultFsOsPath,
   rpcVaultFsPreviewFits,
@@ -25,19 +29,23 @@ import {
 
 /** Native → `upriv-ffi` `vault_fs_*`. */
 export const nativeVaultFileSystemService = createLiveVaultFileSystemService({
-  list: (id) => rpcVaultFsList(id),
+  list: (id, paths) => rpcVaultFsList(id, paths),
+  search: (id, query) => rpcVaultFsSearch(id, query),
+  problems: (id) => rpcVaultFsProblems(id),
+  stat: (id, paths) => rpcVaultFsStat(id, paths),
   revision: (id) => rpcVaultFsRevision(id),
   read: (id, path) => rpcVaultFsRead(id, path),
   readRange: (id, path, offset, len) => rpcVaultFsReadRange(id, path, offset, len),
   write: (id, path, contentB64) => rpcVaultFsWrite(id, path, contentB64),
   writeRange: (id, path, offset, contentB64) => rpcVaultFsWriteRange(id, path, offset, contentB64),
-  importOsFile: (id, parentPath, name, osPath, job) =>
-    rpcVaultFsImportOsFile(id, parentPath, name, osPath, job),
+  importOsFile: (id, parentPath, name, osPath, sourceFolder, job) =>
+    rpcVaultFsImportOsFile(id, parentPath, name, osPath, sourceFolder, job),
+  importRoom: (request) => rpcImportRoom(request),
   truncate: (id, path, size) => rpcVaultFsTruncate(id, path, size),
   createFile: (id, parentPath, name) => rpcVaultFsCreateFile(id, parentPath, name),
   createFolder: (id, parentPath, name) => rpcVaultFsCreateFolder(id, parentPath, name),
   ensureFolder: (id, parentPath, name) => rpcVaultFsEnsureFolder(id, parentPath, name),
-  delete: (id, path) => rpcVaultFsDelete(id, path),
+  delete: (id, path, job) => rpcVaultFsDelete(id, path, job),
   rename: (id, path, newName) => rpcVaultFsRename(id, path, newName),
   move: (id, fromPath, toFolderPath) => rpcVaultFsMove(id, fromPath, toFolderPath),
   osPath: (id, path) => rpcVaultFsOsPath(id, path),
@@ -46,5 +54,5 @@ export const nativeVaultFileSystemService = createLiveVaultFileSystemService({
   plainUnsend: (id, paths) => rpcVaultPlainUnsend(id, paths),
   held: (id) => rpcVaultFsHeld(id),
   heldRestore: (id, names) => rpcVaultFsHeldRestore(id, names),
-  heldDelete: (id, names) => rpcVaultFsHeldDelete(id, names),
+  heldDelete: (id, names, job) => rpcVaultFsHeldDelete(id, names, job),
 });

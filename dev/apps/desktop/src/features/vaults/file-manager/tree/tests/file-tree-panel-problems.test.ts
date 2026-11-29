@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, useReducer } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,8 +10,16 @@ import {
   type HeldSummary,
   type VaultWorkspaceState,
 } from "@upriv/shared";
-import { useExplorerProblems, useExplorerSearch, type VaultHeld } from "@upriv/shared/react";
+import {
+  useExplorerProblems,
+  useExplorerSearch,
+  useExplorerSearchResults,
+  type FileDeleteWork,
+  type VaultHeld,
+} from "@upriv/shared/react";
+import { createAsyncVaultFileSystemService, seedVaultFileTree } from "@upriv/shared/testing";
 import { I18nProvider } from "@/i18n";
+import { pressStop } from "@/lib/tests/pressStop";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { FileTreePanel } from "../FileTreePanel";
 
@@ -37,6 +45,13 @@ const HEALTHY: FileTreeNode = {
   children: [{ name: "plan.md", type: "file" }],
 };
 const NOTHING: ReadonlySet<string> = new Set();
+const FS = createAsyncVaultFileSystemService();
+
+/** How many files of `tree` core would count as unreadable. */
+function problemCount(node: FileTreeNode): number {
+  if (node.type === "file") return node.problem ? 1 : 0;
+  return (node.children ?? []).reduce((sum, child) => sum + problemCount(child), 0);
+}
 
 let latest = createDefaultWorkspaceState();
 
@@ -51,19 +66,41 @@ function heldWith(summary: HeldSummary | null, show = vi.fn()): VaultHeld {
   };
 }
 
+interface Deletes {
+  work: FileDeleteWork | null;
+  stop: () => void;
+}
+
+const NO_DELETES: Deletes = { work: null, stop: () => {} };
+
 function Panel({
   tree,
   held,
+  deletes,
   workspace: initial,
 }: {
   tree: FileTreeNode;
   held: VaultHeld;
+  deletes: Deletes;
   workspace: VaultWorkspaceState;
 }) {
   const [workspace, dispatch] = useReducer(vaultWorkspaceReducer, initial);
   latest = workspace;
   const explorerSearch = useExplorerSearch(workspace, dispatch);
-  const explorerProblems = useExplorerProblems(tree, workspace, dispatch, explorerSearch.show);
+  const explorerProblems = useExplorerProblems(
+    FS,
+    "notes",
+    problemCount(tree),
+    workspace,
+    dispatch,
+    explorerSearch.show,
+  );
+  const searchResults = useExplorerSearchResults(
+    FS,
+    "notes",
+    workspace.explorerSearchQuery,
+    workspace.treeRevision,
+  );
   const fm = {
     vaultId: "notes",
     tree,
@@ -73,7 +110,12 @@ function Panel({
     dispatch,
     explorerSearch,
     explorerProblems,
+    searchResults,
+    failedFolders: NOTHING,
+    retryFolder: () => undefined,
     held,
+    deleteWork: deletes.work,
+    stopDeletes: deletes.stop,
     folderPresence: null,
     pendingImportPaths: NOTHING,
     processingImportPaths: NOTHING,
@@ -81,11 +123,21 @@ function Panel({
   return createElement(FileTreePanel, { fm, splitPercent: 30, layout: "row" });
 }
 
-async function renderPanel(tree: FileTreeNode, held: VaultHeld = heldWith(null)) {
+async function renderPanel(
+  tree: FileTreeNode,
+  held: VaultHeld = heldWith(null),
+  deletes: Deletes = NO_DELETES,
+) {
+  seedVaultFileTree("notes", tree);
   render(
     createElement(I18nProvider, {
       locale: "en",
-      children: createElement(Panel, { tree, held, workspace: createDefaultWorkspaceState() }),
+      children: createElement(Panel, {
+        tree,
+        held,
+        deletes,
+        workspace: createDefaultWorkspaceState(),
+      }),
     }),
   );
   await screen.findByRole("button", { name: "Find files and folders" });
@@ -105,14 +157,14 @@ describe("FileTreePanel files that cannot be read", () => {
 
   it("counts them and marks each file and the folder above it", async () => {
     await renderPanel(BROKEN);
-    expect(screen.getByRole("status").textContent).toContain("2 file(s) can't be read.");
+    expect((await screen.findByRole("status")).textContent).toContain("2 file(s) can't be read.");
     expect(screen.getByRole("img", { name: "Damaged" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Holds files that can't be read" })).toBeTruthy();
   });
 
   it("shows only them, opening their folders, and every file again after", async () => {
     await renderPanel(BROKEN);
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
     await waitFor(() => expect(row("gone.pdf")).not.toBeNull());
     expect(row("bad.bin")).not.toBeNull();
     expect(row("docs")).not.toBeNull();
@@ -129,7 +181,7 @@ describe("FileTreePanel files that cannot be read", () => {
 
   it("ends when the search bar opens", async () => {
     await renderPanel(BROKEN);
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
     await waitFor(() => expect(row("plan.md")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Find files and folders" }));
     await waitFor(() => expect(row("plan.md")).not.toBeNull());
@@ -170,5 +222,59 @@ describe("FileTreePanel set-aside data", () => {
     expect(screen.getByRole("status").textContent).toContain(
       "2.0 KB of data that can't be read was set aside.",
     );
+  });
+});
+
+describe("FileTreePanel deletes", () => {
+  afterEach(cleanup);
+
+  const work = (patch: Partial<FileDeleteWork> = {}): FileDeleteWork => ({
+    requestedAt: Date.now() - 3_000,
+    startedAt: Date.now() - 2_000,
+    stoppable: true,
+    stoppingSince: null,
+    ...patch,
+  });
+
+  it("shows nothing for a delete that has run less than a second", async () => {
+    await renderPanel(HEALTHY, heldWith(null), {
+      work: work({ requestedAt: Date.now(), startedAt: Date.now() }),
+      stop: vi.fn(),
+    });
+    expect(screen.queryByText("Deleting files…")).toBeNull();
+  });
+
+  it("says Deleting files… with how long it has run, and its Stop stops the deletes", async () => {
+    const stop = vi.fn();
+    await renderPanel(HEALTHY, heldWith(null), { work: work(), stop });
+    const line = screen.getByRole("status");
+    expect(line.textContent).toContain("Deleting files…");
+    expect(within(line).getByLabelText(/^Running for/)).toBeTruthy();
+    pressStop(within(line).getByRole("button", { name: "Stop" }));
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("says Queued while the delete waits for its lane, and Stopping… once asked", async () => {
+    await renderPanel(HEALTHY, heldWith(null), {
+      work: work({ startedAt: null }),
+      stop: vi.fn(),
+    });
+    expect(screen.getByRole("status").textContent).toContain("Queued…");
+    expect(screen.queryByLabelText(/^Running for/)).toBeNull();
+    cleanup();
+
+    await renderPanel(HEALTHY, heldWith(null), {
+      work: work({ stoppingSince: Date.now() }),
+      stop: vi.fn(),
+    });
+    const stopping = screen.getByRole("button", { name: "Stopping…" }) as HTMLButtonElement;
+    expect(stopping.disabled).toBe(true);
+  });
+
+  it("disables Stop in the delete's last step", async () => {
+    await renderPanel(HEALTHY, heldWith(null), { work: work({ stoppable: false }), stop: vi.fn() });
+    const button = screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("It can't stop now: it is finishing.");
   });
 });

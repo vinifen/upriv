@@ -7,12 +7,13 @@
 //! holding one folder named after the vault's id. An import names the vault
 //! from the settings the file carries, so the file can be renamed. It never
 //! replaces a file already using that name: it takes the next free number
-//! instead (`{display_name}-upriv-2.zip`, with the package folder named the
+//! instead (`{display_name}-upriv_2.zip`, with the package folder named the
 //! same) and logs `vault_export_numbered`. Each
 //! export runs as a job the UI can stop by its id (`job_cancel`); a stopped or
 //! failed export removes the file it was writing, overwriting a plain-text one
 //! first, and returns the error ([`UprivError::JobCancelled`] for a stop).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::load_vault_config;
@@ -48,7 +49,22 @@ use super::seven_zip_pack::{
 use super::wipe::WipeOptions;
 use super::zip_io::{zip_store_with_config_to_path, PacedFile, StoreEnvelope};
 
-fn closed_vault_paths(root: &VaultRoot, vault_id: &str) -> Result<(PathBuf, PathBuf)> {
+/// What closed-vault work touches, which decides what it refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClosedVaultUse {
+    /// It reads the store (an export, Back up now), so a pending password
+    /// change refuses it.
+    Store,
+    /// It changes only the vault's backups (their delete): a vault in
+    /// recovery may, as it may be deleted.
+    Backups,
+}
+
+fn closed_vault_paths(
+    root: &VaultRoot,
+    vault_id: &str,
+    touches: ClosedVaultUse,
+) -> Result<(PathBuf, PathBuf)> {
     let vault_dir = root.vault_dir(vault_id)?;
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
@@ -56,7 +72,7 @@ fn closed_vault_paths(root: &VaultRoot, vault_id: &str) -> Result<(PathBuf, Path
     if load_vault_config(&vault_dir)?.deleting.is_some() {
         return Err(UprivError::VaultDeleting);
     }
-    if super::closed_store::change_pending(&vault_dir) {
+    if touches == ClosedVaultUse::Store && super::closed_store::change_pending(&vault_dir) {
         return Err(UprivError::PasswordChangeInterrupted);
     }
     ensure_vault_session_closed(&vault_dir)?;
@@ -65,16 +81,20 @@ fn closed_vault_paths(root: &VaultRoot, vault_id: &str) -> Result<(PathBuf, Path
     Ok((vault_dir, store))
 }
 
-/// Closed vault plus the exclusive hold that refuses open until the export
-/// or save that took it returns.
+/// Closed vault plus the exclusive hold that refuses open until the export,
+/// save, or backup delete that took it returns.
 pub(super) struct ClosedVaultHold {
     pub(super) vault_dir: PathBuf,
     pub(super) store: PathBuf,
     _preparing: PreparingGuard,
 }
 
-pub(super) fn hold_closed_vault(root: &VaultRoot, vault_id: &str) -> Result<ClosedVaultHold> {
-    let (vault_dir, store) = closed_vault_paths(root, vault_id)?;
+pub(super) fn hold_closed_vault(
+    root: &VaultRoot,
+    vault_id: &str,
+    touches: ClosedVaultUse,
+) -> Result<ClosedVaultHold> {
+    let (vault_dir, store) = closed_vault_paths(root, vault_id, touches)?;
     let preparing = PreparingGuard::enter_exclusive(&vault_dir)?;
     Ok(ClosedVaultHold {
         vault_dir,
@@ -138,7 +158,7 @@ pub fn export_store_zip(
 ) -> Result<ExportedFile> {
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
         let plan = export_target(root, vault_id, dest_dir, PackageKind::Store)?;
-        let hold = hold_closed_vault(root, vault_id)?;
+        let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
         plan.target.write(
             root,
             job,
@@ -154,6 +174,7 @@ pub fn export_store_zip(
                         &settings,
                         &utc_filename_stamp(),
                         partial,
+                        &HashSet::new(),
                         job,
                     )
                 })
@@ -261,7 +282,7 @@ fn with_logical_store<T>(
     password: &[u8],
     f: impl FnOnce(&Path, LogicalSource<'_>, &VaultIndex) -> Result<T>,
 ) -> Result<T> {
-    let hold = hold_closed_vault(root, vault_id)?;
+    let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
     with_held_vault(&hold, || {
         let opened = unlock_closed_store(&hold.vault_dir, password, || {
             open_store(&hold.store, password)
@@ -413,7 +434,7 @@ mod tests {
     use crate::vault::config_folder::ImportExtras;
     use crate::vault::create::create_vault;
     use crate::vault::files_zip::{import_logical_files_zip, probe_import_zip_bytes};
-    use crate::vault::fs::{fs_list_tree, fs_mkdir, fs_write_file};
+    use crate::vault::fs::{fs_full_tree, fs_mkdir, fs_write_file};
     use crate::vault::open_close::{close_vault, open_vault};
     use crate::vault::seven_zip::{import_logical_seven_zip, probe_logical_seven_zip};
     use crate::vault::VaultWelcome;
@@ -516,7 +537,7 @@ mod tests {
         // An id with spaces around it names the same vault folder.
         let padded = export_store_zip(&root, " notes ", out.path(), &test_job_id()).unwrap();
         let members = zip_members(&padded.path);
-        assert_eq!(members[1], "My notes-upriv-2/notes/");
+        assert_eq!(members[1], "My notes-upriv_2/notes/");
         crate::host_fs::remove_file(&padded.path).unwrap();
         let plain = export_plain_zip(
             &root,
@@ -553,7 +574,7 @@ mod tests {
         let older = out.path().join("My notes-upriv.zip");
         crate::host_fs::write(&older, b"older export").unwrap();
         let zip = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
-        assert_eq!(zip.path, out.path().join("My notes-upriv-2.zip"));
+        assert_eq!(zip.path, out.path().join("My notes-upriv_2.zip"));
         assert_eq!(zip.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older export");
         // The package folder is named like the file; the vault folder is the
@@ -561,9 +582,9 @@ mod tests {
         let members = zip_members(&zip.path);
         assert_eq!(
             members[..2],
-            ["My notes-upriv-2/", "My notes-upriv-2/notes/"]
+            ["My notes-upriv_2/", "My notes-upriv_2/notes/"]
         );
-        assert!(members.contains(&"My notes-upriv-2/notes/store/header/vault.header".into()));
+        assert!(members.contains(&"My notes-upriv_2/notes/store/header/vault.header".into()));
 
         // A .7z still being written under the name holds it too.
         let writing = out.path().join("My notes-sevenzip.7z.upriv-part");
@@ -578,15 +599,15 @@ mod tests {
             &test_job_id(),
         )
         .unwrap();
-        assert_eq!(seven.path, out.path().join("My notes-sevenzip-2.7z"));
+        assert_eq!(seven.path, out.path().join("My notes-sevenzip_2.7z"));
         assert_eq!(crate::host_fs::read(&writing).unwrap(), b"another export");
         assert_eq!(
             entry_names(out.path()),
             [
-                "My notes-sevenzip-2.7z",
                 "My notes-sevenzip.7z.upriv-part",
-                "My notes-upriv-2.zip",
-                "My notes-upriv.zip"
+                "My notes-sevenzip_2.7z",
+                "My notes-upriv.zip",
+                "My notes-upriv_2.zip"
             ]
         );
     }
@@ -888,7 +909,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let listed = crate::vault::fs::fs_list_tree(&root, &imported).unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, &imported).unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(json.contains("hi.txt"), "{json}");
         assert!(!json.contains(SEED_LOGICAL_PATH), "{json}");
@@ -927,7 +948,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let listed = fs_list_tree(&root, &imported).unwrap();
+        let listed = fs_full_tree(&root, &imported).unwrap();
         assert!(listed.children.unwrap().is_empty());
         close_vault(&root, &imported).unwrap();
     }
@@ -969,7 +990,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let names: Vec<String> = fs_list_tree(&root, &imported)
+        let names: Vec<String> = fs_full_tree(&root, &imported)
             .unwrap()
             .children
             .unwrap_or_default()
@@ -1017,7 +1038,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let json = serde_json::to_string(&fs_list_tree(&root, &imported).unwrap()).unwrap();
+        let json = serde_json::to_string(&fs_full_tree(&root, &imported).unwrap()).unwrap();
         for name in ["empty", "only", "inner", "blank", "hi.txt"] {
             assert!(json.contains(name), "{json}");
         }
@@ -1043,7 +1064,7 @@ mode = "encrypted_dir"
 
     /// Top-level names the file manager shows in an open vault.
     fn root_names(root: &VaultRoot, id: &str) -> Vec<String> {
-        let mut names: Vec<String> = fs_list_tree(root, id)
+        let mut names: Vec<String> = fs_full_tree(root, id)
             .unwrap()
             .children
             .unwrap_or_default()
@@ -1145,9 +1166,9 @@ mode = "encrypted_dir"
         let first = export();
         assert_eq!(first.path, out.path().join("My notes-plain-text.zip"));
         let second = export();
-        assert_eq!(second.path, out.path().join("My notes-plain-text-2.zip"));
+        assert_eq!(second.path, out.path().join("My notes-plain-text_2.zip"));
         let package = zip_package(&crate::host_fs::read(&second.path).unwrap());
-        assert_eq!(package, Package::new("My notes-plain-text-2", "notes"));
+        assert_eq!(package, Package::new("My notes-plain-text_2", "notes"));
         // The encrypted export has a name of its own.
         let encrypted = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
         assert_eq!(encrypted.path, out.path().join("My notes-upriv.zip"));

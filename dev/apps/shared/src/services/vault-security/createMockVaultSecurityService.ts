@@ -8,7 +8,7 @@ import type { VaultSecurityService } from "./VaultSecurityService";
 /**
  * Expo Go only. Reports success without rewriting `store/`. Live desktop and
  * native factories call `vault_change_password`, `vault_password_change_finish`,
- * `vault_change_kdf`, `vault_change_storage`, `vault_key_copies_update`,
+ * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
  * `vault_key_status`, and `vault_rebuild`. A mock
  * vault's header and index always open, so a rebuild is refused.
  */
@@ -73,8 +73,8 @@ export function createMockVaultSecurityService(
       hooks?.onStorageChanged?.(vaultId, input.storage);
       return { storage: input.storage };
     },
-    async updateKeyCopies() {
-      return "done";
+    async updateBlobs() {
+      return { keyCopies: "done", sizes: "done" };
     },
     async keyStatus() {
       return null;

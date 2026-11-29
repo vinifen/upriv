@@ -5,6 +5,7 @@
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod backup;
+mod backup_delete;
 mod backup_folder;
 mod closed_store;
 mod config_folder;
@@ -13,6 +14,7 @@ mod data_folder;
 mod data_folder_export;
 mod delete;
 mod embedded_settings;
+mod erase;
 mod export;
 mod export_folder;
 mod files_zip;
@@ -20,6 +22,7 @@ mod folder_status;
 pub(crate) mod fs;
 mod header_commit;
 mod import;
+mod import_into;
 mod import_job;
 mod import_slots;
 mod key_pass;
@@ -32,7 +35,9 @@ mod password_change;
 mod persistence;
 mod plain;
 mod plain_zip;
+mod positions;
 mod rebuild;
+mod release;
 mod rename;
 mod seven_zip;
 mod seven_zip_pack;
@@ -59,10 +64,11 @@ use crate::store::{
 
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
-    backup_listing, backup_zip_file, delete_backups, export_backups, forget_backup_folder,
-    list_backups, promote_backup_save, rename_backup, save_backup_now, BackupEntry, BackupListing,
-    BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
+    backup_listing, export_backups, forget_backup_folder, list_backups, promote_backup_save,
+    rename_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing, BackupSection,
+    BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
+pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub use config_folder::{ExportInclude, ImportExtras};
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
@@ -72,8 +78,9 @@ pub use data_folder::{
     DataFolderView,
 };
 pub use data_folder_export::{export_data_folder, DataFolderExport};
-pub use delete::{delete_vault, hurry_delete, OutsideBackups, VaultDeleteOutcome};
+pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
 pub use embedded_settings::EmbeddedVaultSettings;
+pub use erase::DeleteMode;
 pub use export::{export_logical_seven_zip, export_plain_zip, export_store_zip};
 pub use export_folder::ExportedFile;
 pub use files_zip::{
@@ -83,18 +90,20 @@ pub use files_zip::{
 pub use folder_status::{device_trees, folder_status, FolderDetails, FolderStatus, StatusList};
 pub use fs::{
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_held_delete, fs_held_list,
-    fs_held_restore, fs_import_from_os_path, fs_list_tree, fs_mkdir, fs_move, fs_os_path,
-    fs_preview_fits, fs_read_file, fs_read_range, fs_rename, fs_tree_revision, fs_truncate,
-    fs_write_file, fs_write_from_reader, fs_write_range, HeldFile, HeldItem, OsFolder,
+    fs_held_restore, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
+    fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat,
+    fs_tree_revision, fs_truncate, fs_write_file, fs_write_from_reader, fs_write_range, FsDeleted,
+    FsListing, FsProblems, FsSearch, FsStat, HeldFile, HeldItem, OsFolder,
 };
 pub use import::{
     import_store_from_archive_path, import_store_zip, parse_backup_import_path,
     read_import_archive_bytes, read_import_zip_bytes_settings, read_import_zip_settings,
     StoreZipSettings,
 };
+pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
 pub use import_slots::{import_slots, import_slots_for};
-pub use key_pass::{update_key_copies, vault_key_status, KeyCopies, KeyStatus};
+pub use key_pass::{update_blobs, vault_key_status, BlobsUpdate, KeyCopies, KeyStatus, Sizes};
 pub use lost_sessions::{data_folder_entered, end_lost_sessions, leave_lost_data_folder};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,
@@ -102,8 +111,9 @@ pub use open_close::{
     CloseBackupReason, CloseState, CloseVaultOutcome, StorageReset, VaultOpened,
 };
 pub use os_import::{
-    abort_import_vault, finish_import_session, import_logical_os_path, ingest_import_directory,
-    ingest_import_reader, open_import_session, BlockedItems,
+    abort_import_vault, finish_import_session, import_logical_os_path, import_room,
+    ingest_import_directory, ingest_import_reader, open_import_session, BlockedItems,
+    ImportUnreadable,
 };
 pub use partial::{hurry_partial_wipes, wait_for_partial_wipes};
 pub use password_change::{
@@ -156,8 +166,9 @@ pub struct VaultListItem {
     /// Beside closed: `open`, `recovery` (also a vault whose import a quit
     /// or a crash cut off: `import_unfinished`), `deleting` (a delete
     /// started, or a vault whose create or store copy was cut off, which the
-    /// launch sweep removes), or `importing` (a create or an import still
-    /// makes or fills it).
+    /// launch sweep removes), `creating` (a create or a store copy still
+    /// makes it), or `importing` (an import fills it: one that made it, from
+    /// its unlock on, or one into the vault as it is).
     pub session: Option<&'static str>,
     pub storage_mode: VaultStorageMode,
     pub order: i64,
@@ -176,8 +187,12 @@ pub struct VaultListItem {
     /// The row is `deleting` and no delete of it runs in this process: one
     /// that a quit or a crash stopped, which Continue goes on with.
     pub delete_unfinished: bool,
-    /// The row is `recovery` because a quit or a crash cut off the import
-    /// that filled it: an unlock keeps the files it got in.
+    /// The mode a delete that started goes on with, while `[deleting]` is in
+    /// its `config.toml`.
+    pub delete_mode: Option<DeleteMode>,
+    /// The row is `recovery` because an error after files got in, a quit, or
+    /// a crash cut off the import that filled it: an unlock keeps the files
+    /// it got in.
     pub import_unfinished: bool,
     /// A plaintext folder from an earlier session waits to be removed. Its
     /// folder path, mode, and name are locked until then.
@@ -188,6 +203,10 @@ pub struct VaultListItem {
     /// Zips of this vault are recorded in folders outside the data folder.
     /// Read from the vault's own files, with no drive access.
     pub outside_backups: bool,
+    /// The vault's Overwriting setting (`[security] overwrite`): the mode
+    /// the Delete vault window starts on, and the one the Backups window's
+    /// delete goes by.
+    pub overwrite: DeleteMode,
 }
 
 /// One vault under a vault-root (scan row before session/header enrichment).
@@ -369,14 +388,18 @@ fn list_item_from_entry(
     // copy makes is recorded, and a cut-off one, with nothing to keep, is
     // removed by the launch sweep. One an import fills is marked
     // `[importing]`, and a cut-off one is in recovery: the person keeps what
-    // got in or deletes it. While either runs, the row is `importing`.
+    // got in or deletes it. While a create or a copy runs the row is
+    // `creating`; while an import's session holds any vault (one it fills,
+    // closed to the person meanwhile), or a marked vault is held, it is
+    // `importing`. Neither is ever `open`.
     let making = listed.imports.contains(&entry.id);
     let filling = entry.config.importing.is_some();
-    let running =
-        (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
+    let held = (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
     let deleting = entry.config.deleting.is_some();
-    let session = if running {
+    let session = if crate::session::is_vault_ingest_at(&entry.vault_dir) {
         Some("importing")
+    } else if held {
+        Some(if making { "creating" } else { "importing" })
     } else if making {
         Some("deleting")
     } else if is_vault_open_at(&entry.vault_dir) {
@@ -408,7 +431,6 @@ fn list_item_from_entry(
     let plain_leftover = plain_records
         .iter()
         .any(|record| record.state == PlainRecordState::Leftover);
-    // Almost no vault has any, so the settings are read only for one that does.
     let outside_backups = saved
         .as_ref()
         .is_some_and(VaultPersistence::has_outside_backups);
@@ -426,10 +448,12 @@ fn list_item_from_entry(
         key_count: header.map_or(0, |probe| probe.keys),
         password_change,
         delete_unfinished: deleting && !making && !is_vault_closing_at(&entry.vault_dir),
+        delete_mode: entry.config.deleting.map(|deleting| deleting.mode),
         import_unfinished,
         plain_leftover,
         plain_records,
         outside_backups,
+        overwrite: entry.config.security.overwrite,
     }
 }
 
@@ -450,9 +474,10 @@ pub fn list_vaults(root: &VaultRoot) -> Result<Vec<VaultListItem>> {
         .collect())
 }
 
-/// What a vault takes on disk, in bytes of regular files: its `store/`, and
-/// the blobs it set aside in `held/` (none when that folder is absent; other
-/// files left there are not the vault's).
+/// What a vault takes on disk, in bytes of regular files: its `store/`, the
+/// blobs it set aside in `held/`, and what waits in its waiting folder for
+/// an overwrite (none when a folder is absent; other files left there are
+/// not the vault's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VaultDiskUsage {
     pub store_bytes: u64,
@@ -460,6 +485,10 @@ pub struct VaultDiskUsage {
     /// About what the vault's files hold, as its last close, create, or
     /// rebuild recorded it. `None` until one did.
     pub files_bytes: Option<u64>,
+    /// Items of the waiting folder, which the next normal close overwrites.
+    pub erasing_items: u64,
+    /// The bytes those items take.
+    pub erasing_bytes: u64,
 }
 
 /// [`VaultDiskUsage`] of a vault. Directory entries and symlink targets are
@@ -477,6 +506,7 @@ pub fn vault_disk_usage(root: &VaultRoot, vault_id: &str) -> Result<VaultDiskUsa
             detail: "store directory is missing".into(),
         });
     }
+    let erasing = crate::store::erasing_usage(&store)?;
     Ok(VaultDiskUsage {
         store_bytes: sum_regular_file_bytes(&store)?,
         held_bytes: crate::store::held_disk_bytes(&store)?,
@@ -484,6 +514,8 @@ pub fn vault_disk_usage(root: &VaultRoot, vault_id: &str) -> Result<VaultDiskUsa
             .ok()
             .flatten()
             .and_then(|persistence| persistence.files_bytes),
+        erasing_items: erasing.items,
+        erasing_bytes: erasing.bytes,
     })
 }
 
@@ -601,6 +633,8 @@ mod tests {
                 store_bytes: 10 + 25 + 4,
                 held_bytes: 0,
                 files_bytes: None,
+                erasing_items: 0,
+                erasing_bytes: 0,
             }
         );
         let held = root
@@ -625,6 +659,36 @@ mod tests {
             vault_disk_usage(&root, "notes").unwrap().held_bytes,
             64 + 16
         );
+    }
+
+    #[test]
+    fn disk_usage_counts_the_items_waiting_to_be_erased() {
+        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(vault_dir.join(crate::paths::STORE_DIR_NAME)).unwrap();
+        let waiting = vault_dir.join(crate::paths::ERASING_DIR_NAME);
+        crate::host_fs::create_dir_all(&waiting).unwrap();
+        crate::host_fs::write(
+            waiting.join("00000000-0000-4000-8000-000000000001.blob"),
+            vec![1u8; 300],
+        )
+        .unwrap();
+        crate::host_fs::write(
+            waiting.join("00000000-0000-4000-8000-000000000001.2.blob"),
+            vec![1u8; 20],
+        )
+        .unwrap();
+        // Only items count: no other name, and no link.
+        crate::host_fs::write(waiting.join(".DS_Store"), vec![2u8; 6_000]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            "/etc/passwd",
+            waiting.join("00000000-0000-4000-8000-000000000002.blob"),
+        )
+        .unwrap();
+        let usage = vault_disk_usage(&root, "notes").unwrap();
+        assert_eq!((usage.erasing_items, usage.erasing_bytes), (2, 300 + 20));
+        assert_eq!(usage.store_bytes, 0, "the waiting folder is not in store/");
     }
 
     #[test]

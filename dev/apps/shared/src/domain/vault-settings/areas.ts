@@ -105,20 +105,24 @@ const MORE_MENU_BLOCKED = new Set<VaultDisplayStatus>(["opening", "creating", "q
 const SETTINGS_GEAR_BLOCKED = new Set<VaultDisplayStatus>([
   "opening",
   "creating",
+  "importing",
   "queued",
   "closing",
   "exporting",
   "backing_up",
   "recovering",
+  "deleting_backups",
 ]);
 
 /**
- * `vault_config_save` returns `vault_busy` while export, a backup, or a
- * password, unlock-RAM, or Storage change holds the vault, and
- * `vault_deleting` once a delete began. Removing a leftover folder ends with
- * the folder gone, so its folder waits too.
+ * `vault_config_save` returns `vault_busy` while export, a backup, a delete
+ * of its backups, or a password, unlock-RAM, or Storage change holds the
+ * vault, and `vault_deleting` once a delete of the vault began. Removing a
+ * leftover folder ends with the folder gone, so its folder waits too. An
+ * import that fills the vault holds its settings until it ends.
  */
 const CONFIG_WRITE_BLOCKED = new Set<VaultDisplayStatus>([
+  "importing",
   "exporting",
   "backing_up",
   "recovering",
@@ -126,6 +130,7 @@ const CONFIG_WRITE_BLOCKED = new Set<VaultDisplayStatus>([
   "changing_kdf",
   "changing_storage",
   "deleting",
+  "deleting_backups",
 ]);
 
 export function vaultRowControls(

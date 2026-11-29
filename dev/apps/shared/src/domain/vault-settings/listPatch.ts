@@ -4,7 +4,10 @@ import type { VaultListItem } from "../vault-list/types";
 import type { KdfUnlockPreset } from "./kdf";
 import type { VaultSettingsConfig, VaultSettingsListPatch } from "./types";
 
-/** List fields synced from `[vault]` on save (`vault_config_save` / `vault_rename`). */
+/**
+ * List fields synced on save (`vault_config_save` / `vault_rename`): `[vault]`
+ * and the Overwriting mode.
+ */
 export function vaultSettingsToListPatch(config: VaultSettingsConfig): VaultSettingsListPatch {
   const passwordHint = config.vault.password_hint.trim();
   return {
@@ -14,6 +17,7 @@ export function vaultSettingsToListPatch(config: VaultSettingsConfig): VaultSett
     note: config.vault.note,
     hidden: config.vault.hidden,
     passwordHint: passwordHint || undefined,
+    overwrite: config.security.overwrite,
   };
 }
 
@@ -64,6 +68,7 @@ export function applyVaultSettingsListPatch(
     note: patch.note,
     hidden: patch.hidden,
     passwordHint: patch.passwordHint,
+    overwrite: patch.overwrite,
     unlockPreset: patch.unlockPreset ?? vault.unlockPreset,
   };
 }

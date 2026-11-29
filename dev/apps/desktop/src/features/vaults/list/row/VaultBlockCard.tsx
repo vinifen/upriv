@@ -51,12 +51,17 @@ interface VaultBlockCardProps {
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
+  onOpenImportInto: (vaultId: string) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   onLockVault: (vault: VaultListItem) => void;
   onUnlockVault: (vault: VaultListItem) => void;
   onCloseNow: (vault: VaultListItem) => void;
+  /** Stop the work the card shows, or cancel its waiting delete. */
   onStopWork: (vault: VaultListItem) => void;
-  /** Continue (`now` false) or Delete now (`now` true) for a vault being deleted. */
+  /**
+   * Continue (`now` false) or Delete now (`now` true): a delete of the vault
+   * that did not finish, or the delete of the vault or of its backups that runs.
+   */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
@@ -81,6 +86,7 @@ export function VaultBlockCard({
   onOpenSettings,
   onOpenDelete,
   onExportVault,
+  onOpenImportInto,
   onOpenFileManager,
   onLockVault,
   onUnlockVault,
@@ -108,7 +114,7 @@ export function VaultBlockCard({
     if (cardClick === "file_manager") onOpenFileManager(vault);
     else if (cardClick === "resume_unlock") onUnlockVault(vault);
     // The button's own arming: a second press may be needed, and a press just after a role change does nothing.
-    else if (role === "stop") arming.press(() => onStopWork(vault));
+    else if (role === "stop" || role === "cancel") arming.press(() => onStopWork(vault));
     else arming.press(() => onUnlockVault(vault));
   };
   const cardLabelKey = vaultRowClickLabelKey(role, cardClick);
@@ -205,6 +211,7 @@ export function VaultBlockCard({
             onOpenSettings={onOpenSettings}
             onOpenDelete={onOpenDelete}
             onExportVault={onExportVault}
+            onOpenImportInto={onOpenImportInto}
             onOpenFileManager={onOpenFileManager}
             onCloseNow={onCloseNow}
             onDeleteWork={onDeleteWork}

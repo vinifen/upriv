@@ -3,12 +3,12 @@ import type { BackupService } from "./backup/BackupService";
 import type { CreateVaultService } from "./vault-create/CreateVaultService";
 import type { DataFolderService } from "./data-folder/DataFolderService";
 import type { DeviceService } from "./device/DeviceService";
-import type { ExportFolderGrants } from "./export-folders/ExportFolderGrants";
 import type { FolderListService } from "./folder-lists/FolderListService";
 import type { JobService } from "./jobs/JobService";
 import type { VaultFileSystemService } from "./filesystem/VaultFileSystemService";
 import type { VaultLifecycleService } from "./lifecycle/VaultLifecycleService";
 import type { LogService } from "./logs/LogService";
+import type { PickedFolderGrants } from "./picked-folders/PickedFolderGrants";
 import type { VaultService } from "./vault/VaultService";
 import type { VaultGroupService } from "./vault-groups/VaultGroupService";
 import type { VaultRootService } from "./vault-root/VaultRootService";
@@ -36,10 +36,11 @@ export interface AppServices {
    */
   dataFolder?: DataFolderService;
   /**
-   * Grants behind folders picked for an export. Only the Android native build:
-   * a desktop folder is a path, and the mocks pick no real folder.
+   * Grants behind folders picked for an export or an import into a vault.
+   * Only the Android native build: a desktop folder is a path, and the mocks
+   * pick no real folder.
    */
-  exportFolderGrants?: ExportFolderGrants;
+  pickedFolderGrants?: PickedFolderGrants;
   /** Progress and stop of vault exports, Back up now, and the data-folder export. */
   jobs: JobService;
   logs: LogService;

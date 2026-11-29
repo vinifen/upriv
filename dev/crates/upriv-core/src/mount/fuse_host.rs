@@ -469,8 +469,9 @@ unsafe extern "C" fn host_delete(
     vault_id: *const c_char,
     logical: *const c_char,
 ) -> i32 {
+    // The system's own delete window is all that shows: no job to stop.
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
-        vfs::fs_delete(root, vault_id, &to_ui_path(logical)).map(|_| ())
+        vfs::fs_delete(root, vault_id, &to_ui_path(logical), None).map(|_| ())
     })
 }
 

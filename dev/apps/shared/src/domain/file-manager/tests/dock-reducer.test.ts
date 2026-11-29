@@ -8,7 +8,7 @@ import {
 } from "../dockReducer";
 import { persistWorkspaceSnapshot, UPRIV_WORKSPACE_PATH } from "../workspaceSnapshot";
 import { createDefaultWorkspaceState } from "../workspaceTypes";
-import type { FileTreeNode } from "../../file-tree";
+import { findNode, type FileTreeNode } from "../../file-tree";
 
 const openNotes = vaultRowFixture({
   id: "notes",
@@ -172,7 +172,8 @@ describe("persistWorkspaceSnapshot", () => {
 
     await persistWorkspaceSnapshot(
       {
-        getFileTree: () => tree,
+        statPaths: async (_vaultId, paths) =>
+          new Map(paths.map((path) => [path, findNode(tree, path)?.type ?? null])),
         setFileContent: (_vaultId, path, content) => {
           written[path] = content;
           return 1;

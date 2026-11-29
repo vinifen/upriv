@@ -873,7 +873,18 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
                 match stat_bridge(bridge.as_ref(), &acc)?.kind {
                     NodeKind::Dir => {}
                     NodeKind::Missing => {
-                        bridge_call(bridge.as_ref(), "mkdir", serde_json::json!({ "rel": acc }))?;
+                        // Several import workers make folders at once: one
+                        // another made since the stat is as good as made here.
+                        let made = bridge_call(
+                            bridge.as_ref(),
+                            "mkdir",
+                            serde_json::json!({ "rel": acc }),
+                        );
+                        if let Err(error) = made {
+                            if stat_bridge(bridge.as_ref(), &acc)?.kind != NodeKind::Dir {
+                                return Err(error);
+                            }
+                        }
                     }
                     NodeKind::File => {
                         return Err(io::Error::new(
@@ -1684,6 +1695,12 @@ impl File {
         self.inner.metadata()
     }
 
+    /// The file itself, for a call that takes several local files at once;
+    /// `None` for one opened through the storage-access bridge.
+    pub(crate) fn as_local(&self) -> Option<&std::fs::File> {
+        (!self.bridge).then_some(&self.inner)
+    }
+
     pub fn set_len(&self, size: u64) -> io::Result<()> {
         self.inner.set_len(size).or_else(|error| {
             if self.bridge && bridge_truncate_unsupported(&error) {
@@ -2106,6 +2123,51 @@ mod tests {
     impl Drop for Mounted {
         fn drop(&mut self) {
             unmount();
+        }
+    }
+
+    /// A bridge whose `mkdir` finds the folder another worker made since its
+    /// stat said missing, or whose `mkdir` fails outright.
+    struct RacingMkdir {
+        inner: TempBridge,
+        fails: bool,
+    }
+
+    impl SafBridge for RacingMkdir {
+        fn dispatch(&self, op: &str, payload: &str) -> std::io::Result<String> {
+            if op == "mkdir" {
+                if self.fails {
+                    return Ok(
+                        serde_json::json!({ "ok": false, "err": "denied", "message": "denied" })
+                            .to_string(),
+                    );
+                }
+                let value: serde_json::Value = serde_json::from_str(payload).unwrap();
+                let rel = value["rel"].as_str().unwrap();
+                std::fs::create_dir(self.inner.path(rel)).unwrap();
+            }
+            self.inner.dispatch(op, payload)
+        }
+    }
+
+    #[test]
+    fn making_folders_takes_one_another_worker_made_and_reports_a_real_failure() {
+        let _guard = TEST_MOUNT.lock().unwrap();
+        for fails in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            mount_bridge(Arc::new(RacingMkdir {
+                inner: TempBridge::new(dir.path()),
+                fails,
+            }));
+            let made = super::create_dir_all(Path::new(SAF_VAULT_ROOT).join("store/data/ab"));
+            unmount();
+            if fails {
+                assert!(made.is_err(), "a folder that is not there is not made");
+                assert!(!dir.path().join("store").exists());
+            } else {
+                made.unwrap();
+                assert!(dir.path().join("store/data/ab").is_dir());
+            }
         }
     }
 

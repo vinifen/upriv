@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { nativeProcessorCount } from "upriv-core";
 import {
+  applyFolderListings,
   joinPath,
   editorFileProblem,
   fileBaseName,
@@ -9,13 +10,18 @@ import {
   treeMarkBehindRead,
   findNode,
   formatImportOutcomeToast,
+  formatStoppedImportToast,
+  leftOutReport,
   importLogicalFiles,
   importFileSlots,
+  filesTooLarge,
+  importSpaceShortText,
+  sourceFolderOf,
+  withTooLarge,
   getParentPath,
   isInternalVaultPath,
   isInternalVaultFileName,
   resolveUnsavedPrompt,
-  siblingNames,
   validateFileName,
   persistLogicalFileName,
   LOGICAL_FILE_NAME_MAX_LENGTH,
@@ -24,6 +30,7 @@ import {
   dropResolvedPending,
   dropSessionPending,
   foldersToExpandForImportBatch,
+  importPlanFolders,
   rememberLandedImportPaths,
   hasUnsavedWorkspaceChanges,
   MAX_DIRTY_DRAFT_SAVE_PASSES,
@@ -47,6 +54,7 @@ import {
   releaseLandedImportPaths,
   type ActiveImportWrite,
   type FileManagerEntry,
+  type FileTreeNode,
   type FileNameErrorCode,
   type FileProblem,
   type ImportBlockedReport,
@@ -57,6 +65,7 @@ import {
 import {
   useExplorerProblems,
   useExplorerSearch,
+  useFileDeleteJobs,
   useFolderFallback,
   useOpenTabContents,
   useOsFolderReady,
@@ -64,6 +73,7 @@ import {
   useTreeFolderPresence,
   useVaultFileTree,
   useVaultHeld,
+  useExplorerSearchResults,
 } from "@upriv/shared/react";
 import { useJobService, useVaultFileSystemService, useVaultService } from "@/platform/services";
 import { rpcImportContentUri } from "@/lib/rpc";
@@ -76,6 +86,7 @@ import {
   FolderPickerUnavailableError,
   listGrantedImportFolder,
   nativeOsPathFromImportUri,
+  pickedFolderAnswers,
   pickImportFolderGrant,
   uriByteSource,
   type MobileImportFile,
@@ -112,7 +123,17 @@ export function useVaultFileManager({
     setTree,
     status: treeStatus,
     retry: retryTree,
-  } = useVaultFileTree(fs, vaultId, workspace.treeRevision);
+    failedFolders,
+    retryFolder,
+    reload: relistTree,
+    problemCount,
+  } = useVaultFileTree(fs, vaultId, workspace.treeRevision, workspace.expandedPaths);
+  const searchResults = useExplorerSearchResults(
+    fs,
+    vaultId,
+    workspace.explorerSearchQuery,
+    workspace.treeRevision,
+  );
   const treeRef = useRef(tree);
   treeRef.current = tree;
   const workspaceRef = useRef(workspace);
@@ -172,6 +193,15 @@ export function useVaultFileManager({
   );
   const displayTreeRef = useRef(displayTree);
   displayTreeRef.current = displayTree;
+  const searchTreeRef = useRef(searchResults.tree);
+  searchTreeRef.current = searchResults.tree;
+  /** The node at `path` among what the explorer shows: the loaded tree, or the search results. */
+  const nodeAt = useCallback(
+    (path: string): FileTreeNode | null =>
+      findNode(displayTreeRef.current, path) ??
+      (searchTreeRef.current ? findNode(searchTreeRef.current, path) : null),
+    [],
+  );
 
   useEffect(() => {
     setImportInFlight(vaultId, importBusy);
@@ -195,23 +225,35 @@ export function useVaultFileManager({
     treeMutated(await fs.getTreeRevision(vaultId));
   }, [fs, treeMutated, vaultId]);
 
-  /** Show the tree core holds now. */
+  /** Show the tree core holds now: every shown folder listed again. */
   const reloadTree = useCallback(async () => {
-    try {
-      const nextTree = await fs.getFileTree(vaultId);
-      const revision = await fs.getTreeRevision(vaultId);
-      setTree(nextTree);
-      dispatch({ type: "tree_mutated", revision });
-    } catch {
-      try {
-        await syncTree();
-      } catch {
-        /* The caller still drops its placeholders. */
-      }
+    const answer = await relistTree();
+    if (answer) {
+      dispatch({ type: "tree_mutated", revision: answer.revision });
+      return;
     }
-  }, [dispatch, fs, setTree, syncTree, vaultId]);
+    try {
+      await syncTree();
+    } catch {
+      /* The caller still drops its placeholders. */
+    }
+  }, [dispatch, relistTree, syncTree]);
 
-  const folderPresence = useTreeFolderPresence(tree, syncTree);
+  /** What an import plans its names against: the loaded tree and every folder it may land in. */
+  const importPlanTree = useCallback(
+    async (parentPath: string, relativePaths: readonly string[]): Promise<FileTreeNode> => {
+      try {
+        const listed = await fs.listFolders(vaultId, importPlanFolders(parentPath, relativePaths));
+        return applyFolderListings(treeRef.current, listed.folders);
+      } catch {
+        // The plan only names rows before core does; core's names win when they differ.
+        return treeRef.current;
+      }
+    },
+    [fs, vaultId],
+  );
+
+  const folderPresence = useTreeFolderPresence(tree, syncTree, searchResults.tree);
 
   const { toast, show: showToast, dismiss: dismissToast } = useToast(2800);
 
@@ -395,16 +437,30 @@ export function useVaultFileManager({
   const unsavedSaveGenRef = useRef(0);
 
   const explorerSearch = useExplorerSearch(workspace, dispatch);
-  const explorerProblems = useExplorerProblems(tree, workspace, dispatch, explorerSearch.show);
+  const explorerProblems = useExplorerProblems(
+    fs,
+    vaultId,
+    problemCount,
+    workspace,
+    dispatch,
+    explorerSearch.show,
+  );
   const showHeldError = useCallback(
     (error: unknown) => showToast(t(mobileErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
   );
-  const held = useVaultHeld(fs, vaultId, {
-    mutated: treeMutated,
-    synced: syncTree,
-    failed: showHeldError,
-  });
+  const { run: runDelete, work: deleteWork, stop: stopDeletes } = useFileDeleteJobs(jobs);
+  /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
+  const deleteStopped = useCallback(
+    () => showToast(t("modal.file_manager.toast.delete_stopped")),
+    [showToast, t],
+  );
+  const held = useVaultHeld(
+    fs,
+    vaultId,
+    { mutated: treeMutated, synced: syncTree, failed: showHeldError, stopped: deleteStopped },
+    runDelete,
+  );
 
   /** Why the editor cannot show `path` (`editorFileProblem`). */
   const fileProblem = useCallback(
@@ -509,8 +565,12 @@ export function useVaultFileManager({
   const [leftOutReports, setLeftOutReports] = useState<ImportBlockedReport[]>([]);
 
   const revealImportNames = useCallback(
-    (sessionId: number, parentPath: string, relativePaths: readonly string[]) => {
-      const planTree = treeRef.current;
+    (
+      sessionId: number,
+      parentPath: string,
+      relativePaths: readonly string[],
+      planTree: FileTreeNode = treeRef.current,
+    ) => {
       setPendingImports((prev) =>
         replaceSessionPending(
           prev,
@@ -535,22 +595,38 @@ export function useVaultFileManager({
       const prepared = preparedSession != null;
       const sessionId = preparedSession ?? beginImportSession();
       const signal = importAbortRef.current.signal;
-      const relativePaths = files.map((file) => file.relativePath);
       importPeekRef.current = null;
       try {
-        if (!prepared && files.length > IMPORT_EXPLORER_SKELETON_FILES) {
+        // The room on the data folder's drive, before the first file. A
+        // phone asks nothing before a batch, so a file the drive cannot hold
+        // is left out and named at the end with the rest.
+        let tooLarge: MobileImportFile[];
+        try {
+          tooLarge =
+            files.length > 0 ? await filesTooLarge(files, (file) => file.size, fs.importRoom) : [];
+        } catch (error) {
+          clearImportSession(sessionId);
+          showToast(
+            importSpaceShortText(error, t) ?? t(mobileErrorI18nKey(error, "error.unexpected")),
+          );
+          return;
+        }
+        const fitted = files.filter((file) => !tooLarge.includes(file));
+        const relativePaths = fitted.map((file) => file.relativePath);
+        if (!prepared && fitted.length > IMPORT_EXPLORER_SKELETON_FILES) {
           setPendingImports((prev) =>
             replaceSessionPending(prev, sessionId, walkPlaceholderEntries(parentPath, sessionId)),
           );
           dispatch({ type: "expand_folder", path: parentPath });
           await yieldToPaint();
         }
-        revealImportNames(sessionId, parentPath, relativePaths);
+        const planTree = await importPlanTree(parentPath, relativePaths);
+        revealImportNames(sessionId, parentPath, relativePaths, planTree);
         await yieldToPaint();
-        const planTree = treeRef.current;
         const plannedByRelative = plannedImportPathMap(parentPath, relativePaths, planTree);
-        const skeleton = files.length > IMPORT_EXPLORER_SKELETON_FILES;
-        const result = await importLogicalFiles(files, {
+        const skeleton = fitted.length > IMPORT_EXPLORER_SKELETON_FILES;
+        const pickedFolder = options?.releaseSafTree;
+        const result = await importLogicalFiles(fitted, {
           vaultId,
           parentPath,
           skippedUnsupported: options?.skippedUnsupported,
@@ -559,6 +635,7 @@ export function useVaultFileManager({
           importFile: fs.importFile,
           signal,
           importSlots: importFileSlots(nativeProcessorCount(), true),
+          sourceAnswers: pickedFolder ? () => pickedFolderAnswers(pickedFolder) : undefined,
           importBinaryFile: async (id, parent, name, file) => {
             if (Platform.OS === "android" && file.uri.startsWith("content:")) {
               const target = joinPath(parent, name);
@@ -569,7 +646,16 @@ export function useVaultFileManager({
             }
             const osPath = nativeOsPathFromImportUri(file.cacheUri ?? file.uri);
             if (osPath) {
-              return withImportJob((job) => fs.importFileFromOsPath(id, parent, name, osPath, job));
+              return withImportJob((job) =>
+                fs.importFileFromOsPath(
+                  id,
+                  parent,
+                  name,
+                  osPath,
+                  sourceFolderOf(osPath, file.relativePath),
+                  job,
+                ),
+              );
             }
             const source = await uriByteSource(file);
             return fs.importFileFromBytes(id, parent, name, source);
@@ -608,34 +694,50 @@ export function useVaultFileManager({
           },
         });
 
-        if (signal.aborted && result.importedPaths.length === 0) {
+        const stopped = signal.aborted;
+        const leftOut = withTooLarge(
+          result.leftOut.count > 0 ? result.leftOut : null,
+          tooLarge.map((file) => file.relativePath),
+          fitted.length,
+        );
+        // A batch the person stopped reads as stopped, with the count of the
+        // files it kept out.
+        const report = leftOut
+          ? leftOutReport(entry.displayName, {
+              unreadable: leftOut,
+              notReached: result.notReached,
+              stopped,
+              removed: false,
+            })
+          : null;
+        if (report) setLeftOutReports((prev) => [...prev, report]);
+        if (stopped && result.importedPaths.length === 0) {
           clearImportSession(sessionId);
           return;
         }
 
-        if (!signal.aborted && options?.openFirstViewable && !importPeekRef.current) {
+        if (!stopped && options?.openFirstViewable && !importPeekRef.current) {
           const toOpen = result.importedPaths.find((path) => fs.isFileViewable(vaultId, path));
           if (toOpen) dispatch({ type: "open_file", path: toOpen });
         }
-
-        if (result.leftOut.count > 0) {
-          const report: ImportBlockedReport = {
-            vaultName: entry.displayName,
-            blocked: result.leftOut,
-            stage: "left_out",
-          };
-          setLeftOutReports((prev) => [...prev, report]);
-        }
-        const message = formatImportOutcomeToast(
-          result.importedPaths.length,
-          result.skippedInvalid,
-          result.skippedUnsupported,
-          (key, vars) => t(key, vars),
-        );
+        const message = stopped
+          ? formatStoppedImportToast(
+              result.importedPaths.length,
+              result.notReached + (leftOut?.count ?? 0),
+              (key, vars) => t(key, vars),
+            )
+          : formatImportOutcomeToast(
+              result.importedPaths.length,
+              result.skippedInvalid,
+              result.skippedUnsupported,
+              (key, vars) => t(key, vars),
+            );
         if (result.writeFailureName) {
           showToast(
             t("modal.file_manager.toast.import_write_failed", { name: result.writeFailureName }),
           );
+        } else if (result.sourceGone) {
+          showToast(t("error.import_source_gone"));
         } else if (options?.releaseSafTree) {
           const note = t("vault.create.option.import_folder_dot_note");
           showToast(message ? `${message} ${note}` : note);
@@ -677,6 +779,7 @@ export function useVaultFileManager({
       endImportSession,
       entry.displayName,
       fs,
+      importPlanTree,
       reloadTree,
       revealImportNames,
       setTree,
@@ -825,9 +928,10 @@ export function useVaultFileManager({
         return;
       }
       void (async () => {
-        const siblings = siblingNames(await fs.getFileTree(vaultId), getParentPath(path)).filter(
-          (n) => n !== fileBaseName(path),
-        );
+        const listed = await fs.listFolders(vaultId, [getParentPath(path)]);
+        const siblings = (listed.folders[0]?.children ?? [])
+          .map((child) => child.name)
+          .filter((n) => n !== fileBaseName(path));
         if (siblings.includes(name)) {
           showToast(nameErrorMessage("duplicate"));
           dispatch({ type: "cancel_rename" });
@@ -864,31 +968,38 @@ export function useVaultFileManager({
 
   /**
    * Take `path` off the tree at once, with any import still on its way into
-   * it, while core deletes it. Its tabs close once core confirms, so a failed
-   * delete keeps their edits; it says so and shows the tree core holds.
+   * it, while core deletes it as one of the file manager's delete jobs. Its
+   * tabs close once core confirms, so a failed delete keeps their edits; it
+   * says so and shows the tree core holds. A Stop before core started it
+   * leaves the path where it was; a Stop after keeps the delete.
    */
   const deleteNow = useCallback(
     (path: string, name: string) => {
       setTree((prev) => removeNode(prev, path));
       setPendingImports((prev) => dropPendingUnder(prev, path));
       setActiveImportWrites((prev) => dropActiveImportWritesUnder(prev, path));
-      void fs.deletePath(vaultId, path).then(async (deleted) => {
-        if (!deleted) {
+      void runDelete((job) => fs.deletePath(vaultId, path, job)).then(async (ended) => {
+        if (ended === "failed") {
           showToast(t("modal.file_manager.toast.delete_failed", { name }));
           await reloadTree();
           return;
         }
+        if (ended === "cancelled") {
+          await reloadTree();
+          return;
+        }
+        if (ended === "stopped") deleteStopped();
         dispatch({ type: "remove_paths", paths: [path] });
         await syncTree().catch(() => undefined);
       });
     },
-    [dispatch, fs, reloadTree, setTree, showToast, syncTree, t, vaultId],
+    [deleteStopped, dispatch, fs, reloadTree, runDelete, setTree, showToast, syncTree, t, vaultId],
   );
 
   const requestDelete = useCallback(
     (path: string) => {
       if (path === "/" || isImportWalkPlaceholderPath(path) || isImportQueueSlotPath(path)) return;
-      const node = findNode(displayTreeRef.current, path);
+      const node = nodeAt(path);
       if (!node) return;
       // A settings read that fails still asks: deleting is permanent.
       void vaultService
@@ -908,7 +1019,7 @@ export function useVaultFileManager({
           });
         });
     },
-    [deleteNow, dispatch, vaultId, vaultService],
+    [deleteNow, dispatch, nodeAt, vaultId, vaultService],
   );
 
   /** "Don't ask again" is saved in this vault's settings, where it can be turned back on. */
@@ -1056,6 +1167,12 @@ export function useVaultFileManager({
     displayTree,
     treeStatus,
     retryTree,
+    /** Expanded folders whose listing failed; each shows Retry (`retryFolder`). */
+    failedFolders,
+    retryFolder,
+    /** Core's answer for the explorer search, while the query is not blank. */
+    searchResults,
+    nodeAt,
     workspace,
     getEditorContent,
     fileLoadError,
@@ -1094,6 +1211,9 @@ export function useVaultFileManager({
     requestDelete,
     confirmDelete,
     stopAskingBeforeDelete,
+    /** The deletes in flight (Set-aside data's Delete for good too), for the Deleting files… line. */
+    deleteWork,
+    stopDeletes,
     toast,
     osFolderAvailable,
     openInSystemFileManager,

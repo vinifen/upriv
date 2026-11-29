@@ -13,6 +13,15 @@ export type BackupSkip = "off" | "no_room" | "failed" | "stopped";
 /** Where the key copies of a vault's files stand once a pass ends. */
 export type KeyCopies = "done" | "waiting";
 
+/** Where the blobs' sizes stand once the pass after an open ends: rounded, or not, as the vault says. */
+export type Sizes = "done" | "waiting";
+
+/** What the pass after an open left (`vault_blobs_update`). */
+export interface BlobsUpdate {
+  keyCopies: KeyCopies;
+  sizes: Sizes;
+}
+
 /** What a password change did (`vault_change_password`). */
 export interface PasswordChangeResult {
   /** The save written before the change, by its file name. */
@@ -59,6 +68,10 @@ function parseKeyCopies(raw: unknown): KeyCopies {
   return raw === "waiting" ? "waiting" : "done";
 }
 
+function parseSizes(raw: unknown): Sizes {
+  return raw === "waiting" ? "waiting" : "done";
+}
+
 function body(raw: unknown): Record<string, unknown> {
   return typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
 }
@@ -86,9 +99,10 @@ export function parseUnlockRamChangeResult(raw: unknown): UnlockRamChangeResult 
   return { keyCopies: parseKeyCopies(body(raw).keyCopies) };
 }
 
-/** `vault_key_copies_update`: `{ keyCopies }`. */
-export function parseKeyCopiesUpdate(raw: unknown): KeyCopies {
-  return parseKeyCopies(body(raw).keyCopies);
+/** `vault_blobs_update`: `{ keyCopies, sizes }`. */
+export function parseBlobsUpdate(raw: unknown): BlobsUpdate {
+  const record = body(raw);
+  return { keyCopies: parseKeyCopies(record.keyCopies), sizes: parseSizes(record.sizes) };
 }
 
 /** `vault_key_status`: null while the vault has no open session. */

@@ -7,6 +7,7 @@ import {
   vaultRowButtonRole,
   vaultRowButtonTwoStep,
   vaultRowClick,
+  vaultRowClickLabelKey,
 } from "../rowArming";
 
 const work = { startedAt: 1, timed: true, stoppingSince: null } as const;
@@ -27,7 +28,17 @@ describe("vaultRowButtonRole", () => {
 
   it("is busy while a delete runs, and Continue once one did not finish", () => {
     expect(vaultRowButtonRole("deleting", null)).toBe("busy");
+    expect(vaultRowButtonRole("deleting", { ...work, stop: null })).toBe("busy");
+    expect(vaultRowButtonRole("deleting_backups", { ...work, stop: null })).toBe("busy");
     expect(vaultRowButtonRole("deleting", null, true)).toBe("continue_delete");
+  });
+
+  it("is Cancel while a delete of the vault or of its backups waits", () => {
+    const waiting = { startedAt: null, timed: true, stop: "ready", stoppingSince: null } as const;
+    expect(vaultRowButtonRole("deleting", waiting)).toBe("cancel");
+    expect(vaultRowButtonRole("deleting_backups", waiting)).toBe("cancel");
+    // A queued job of another kind keeps its Stop.
+    expect(vaultRowButtonRole("changing_password", waiting)).toBe("stop");
   });
 
   it("never runs Continue from a row click", () => {
@@ -46,9 +57,16 @@ describe("vaultRowClick", () => {
     expect(vaultRowClick("lock", { ...row, open: true })).toBe("file_manager");
   });
 
-  it("presses Unlock or Stop on any other row", () => {
+  it("presses Unlock, Stop, or Cancel on any other row", () => {
     expect(vaultRowClick("unlock", row)).toBe("button");
     expect(vaultRowClick("stop", row)).toBe("button");
+    expect(vaultRowClick("cancel", row)).toBe("button");
+  });
+
+  it("names the row after the button it presses", () => {
+    expect(vaultRowClickLabelKey("stop", "button")).toBe("action.stop");
+    expect(vaultRowClickLabelKey("cancel", "button")).toBe("action.cancel");
+    expect(vaultRowClickLabelKey("unlock", "button")).toBe("action.unlock");
   });
 
   it("does nothing for a button that does nothing", () => {
@@ -66,6 +84,11 @@ describe("vaultRowButtonTwoStep", () => {
     expect(vaultRowButtonTwoStep("lock", ui)).toBe(false);
     expect(vaultRowButtonTwoStep("lock", { ...ui, lifecycle_confirm_lock: true })).toBe(true);
     expect(vaultRowButtonTwoStep("stop", { ...ui, lifecycle_confirm_stop: false })).toBe(false);
+  });
+
+  it("arms Cancel of a waiting delete with the Stop switch", () => {
+    expect(vaultRowButtonTwoStep("cancel", ui)).toBe(true);
+    expect(vaultRowButtonTwoStep("cancel", { ...ui, lifecycle_confirm_stop: false })).toBe(false);
   });
 
   it("never asks twice for Unlock, which only opens its password window", () => {

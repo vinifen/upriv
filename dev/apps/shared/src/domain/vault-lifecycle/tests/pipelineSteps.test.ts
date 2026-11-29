@@ -8,6 +8,7 @@ import {
 import {
   CLOSING_BACKUP_STEP,
   CLOSING_DONE_STEP,
+  CLOSING_ERASE_STEP,
   CLOSING_PIPELINE_STEP_KEYS,
   OPENING_PIPELINE_STEP_KEYS,
   lifecycleBusyLabelKey,
@@ -30,6 +31,7 @@ describe("lifecycleBusyLabelKey", () => {
   it("advances through later unlock and close steps", () => {
     expect(lifecycleBusyLabelKey("unlock", 1)).toBe("unlock.step.open_session");
     expect(lifecycleBusyLabelKey("close", 0)).toBe("close.step.flush");
+    expect(lifecycleBusyLabelKey("close", CLOSING_ERASE_STEP)).toBe("close.step.erase");
     expect(lifecycleBusyLabelKey("close", CLOSING_BACKUP_STEP)).toBe("close.step.backup");
     expect(lifecycleBusyLabelKey("close", CLOSING_DONE_STEP)).toBe("close.step.done");
   });

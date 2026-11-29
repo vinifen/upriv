@@ -3,15 +3,16 @@ export type {
   AppSettingsSaved,
   AppSettingsService,
 } from "./app-settings/AppSettingsService";
-export type { BackupService } from "./backup/BackupService";
+export type { BackupDeleteInput, BackupService } from "./backup/BackupService";
 export type { CreateVaultService } from "./vault-create/CreateVaultService";
 export type { DataFolderService } from "./data-folder/DataFolderService";
 export type { DeviceService } from "./device/DeviceService";
-export type { ExportFolderGrants } from "./export-folders/ExportFolderGrants";
 export type { FolderListService, FolderStatusList } from "./folder-lists/FolderListService";
 export type { JobService, JobStopBy } from "./jobs/JobService";
 export type {
+  FileDeleteEnd,
   FolderRemoval,
+  FsDeleted,
   VaultFileSystemService,
   VaultBinaryByteSource,
 } from "./filesystem/VaultFileSystemService";
@@ -29,6 +30,7 @@ export {
   parseCloseVaultOutcome,
 } from "./lifecycle/VaultLifecycleService";
 export type { LogService } from "./logs/LogService";
+export type { PickedFolderGrants } from "./picked-folders/PickedFolderGrants";
 export type {
   CreateVaultInput,
   CreatedVault,
@@ -38,6 +40,12 @@ export type {
   VaultService,
 } from "./vault/VaultService";
 export { parseVaultRenameResult } from "./vault/parseRename";
+export {
+  importedIntoText,
+  parseImportedInto,
+  type ImportedInto,
+  type ImportIntoInput,
+} from "./vault/importInto";
 export { createLiveVaultService } from "./vault/createLiveVaultService";
 export {
   forgetVaultSettings,

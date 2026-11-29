@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { FileTreeNode } from "../../file-tree";
+import { joinPath, type FileTreeNode, type PathKinds } from "../../file-tree";
 import {
   omitInternalVaultNodes,
   parseWorkspaceSnapshot,
@@ -9,6 +9,7 @@ import {
   workspaceSnapshotToHydrate,
   UPRIV_WORKSPACE_PATH,
   workspaceSnapshotFromState,
+  workspaceSnapshotPaths,
 } from "../workspaceSnapshot";
 import { createDefaultWorkspaceState } from "../workspaceTypes";
 
@@ -26,6 +27,20 @@ const tree: FileTreeNode = {
     { name: ".upriv-workspace.json", type: "file" },
   ],
 };
+
+/** What core's `vault_fs_stat` answers for every path of `root`. */
+function kindsOf(root: FileTreeNode): PathKinds {
+  const kinds = new Map<string, FileTreeNode["type"]>();
+  const walk = (folder: FileTreeNode, folderPath: string) => {
+    for (const child of folder.children ?? []) {
+      const path = joinPath(folderPath, child.name);
+      kinds.set(path, child.type);
+      walk(child, path);
+    }
+  };
+  walk(root, "/");
+  return kinds;
+}
 
 describe("workspaceSnapshot", () => {
   it("parses and serializes v1", () => {
@@ -110,7 +125,7 @@ describe("workspaceSnapshot", () => {
         explorerSearchOpen: true,
         explorerSearchQuery: "nested",
       },
-      tree,
+      kindsOf(tree),
     );
     expect(sanitized.openTabs).toEqual(["/a.md", "/notes/nested.md"]);
     expect(sanitized.activeTabPath).toBe("/notes/nested.md");
@@ -119,6 +134,22 @@ describe("workspaceSnapshot", () => {
     expect(sanitized.explorerCollapsed).toBe(true);
     expect(sanitized.explorerSearchOpen).toBe(true);
     expect(sanitized.explorerSearchQuery).toBe("nested");
+  });
+
+  it("names every path a layout holds, for core to check", () => {
+    expect(
+      workspaceSnapshotPaths({
+        format_version: 1,
+        openTabs: ["/a.md", UPRIV_WORKSPACE_PATH],
+        activeTabPath: "/a.md",
+        expandedPaths: ["/", "/notes"],
+        selectedPath: "/notes/b.md",
+        explorerCollapsed: false,
+        explorerSearchOpen: false,
+        explorerSearchQuery: "",
+        files: { "/c.md": { wordWrap: false } },
+      }).sort(),
+    ).toEqual(["/a.md", "/c.md", "/notes", "/notes/b.md"]);
   });
 
   it("omits internal file from explorer tree", () => {
@@ -271,7 +302,7 @@ describe("workspaceSnapshot", () => {
       ],
     };
 
-    const sanitized = sanitizeWorkspaceSnapshot(parsed!, tree);
+    const sanitized = sanitizeWorkspaceSnapshot(parsed!, kindsOf(tree));
     expect(sanitized.files?.["/notes/a.md"]).toBeDefined();
     expect(sanitized.files?.["/notes/a.md"]?.searchQuery).toBe("password123");
     expect(sanitized.files?.["/deleted.md"]).toBeUndefined();

@@ -7,7 +7,7 @@ use crate::error::{Result, UprivError};
 use crate::paths::VaultRoot;
 use crate::store::INTERNAL_WORKSPACE_FILE;
 
-use super::fs::{fs_list_tree, fs_seal_staged_imports, fs_write_file};
+use super::fs::{fs_list, fs_seal_staged_imports, fs_write_file};
 
 /// Logical path of the welcome note at the vault root.
 pub const WELCOME_README_LOGICAL_PATH: &str = "README.md";
@@ -52,10 +52,11 @@ pub(crate) fn seal_welcome_if_absent(
 ) -> Result<bool> {
     let files = welcome.files()?;
     fs_seal_staged_imports(root, vault_id)?;
-    let tree = fs_list_tree(root, vault_id)?;
-    let has_readme = tree
-        .children
+    let listed = fs_list(root, vault_id, &["/".to_string()])?;
+    let has_readme = listed
+        .folders
         .iter()
+        .filter_map(|folder| folder.children.as_ref())
         .flatten()
         .any(|child| child.name.eq_ignore_ascii_case(WELCOME_README_LOGICAL_PATH));
     if has_readme {

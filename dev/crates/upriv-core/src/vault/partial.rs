@@ -301,14 +301,8 @@ mod tests {
         let still_there = partial.host_exists();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         // Root removes it anyway; anyone else keeps the file and gets a warning line.
-        if !running_as_root() {
+        if !crate::test_support::running_as_root() {
             assert!(still_there);
         }
-    }
-
-    #[cfg(unix)]
-    fn running_as_root() -> bool {
-        // SAFETY: `geteuid` has no preconditions.
-        unsafe { libc::geteuid() == 0 }
     }
 }

@@ -9,8 +9,9 @@
 //!
 //! 1. The cost the header already has is refused from the header alone,
 //!    before any unlock. A pending password change refuses it; an unfinished
-//!    one allows it. The password unlocks, and blobs no file names are set
-//!    aside.
+//!    one allows it. The password unlocks, and the open's checks apply. The
+//!    positions list goes, blobs no file names are set aside, and what waits
+//!    in the waiting folder is erased.
 //! 2. The header: new salt and cost, the same keys and `since`, a new
 //!    generation, sealed under the new KEK; the index sealed under that
 //!    block's pair with the pass due. The four writes commit it
@@ -18,6 +19,8 @@
 //! 3. The pass makes every blob's key copy the new header's
 //!    ([`super::key_pass`]), counted from zero so it can be stopped. A stop
 //!    there is not a cancel: the job after the next open finishes it.
+//! 4. What waits is erased to its end. The positions list is written once
+//!    the job ends ([`super::closed_store::ClosedStore::changing`]).
 //!
 //! It writes no backup. No state of it can lock anyone out: the password
 //! does not change, and a blob with the earlier key copy and one with the
@@ -72,21 +75,25 @@ pub fn change_vault_kdf(
                 return Err(UprivError::UnlockRamUnchanged);
             }
             job.ensure_running()?;
-            store.settle()?;
-            let kdf = HeaderKdf::fresh(preset);
-            let kek = with_unlock_lock(|| kdf.derive_kek(password))?;
-            job.final_step()?;
-            job.begin(JobStep::Finishing, 0);
-            let generation = next_generation(&store.store_dir(), &store.header)?;
-            let keys = store.keys.draft().seal(generation, kdf, &kek)?;
-            store.commit(keys, kek, CommitRecord::Rewritten)?;
-            log_event(
-                LogLevel::Info,
-                "vault_unlock_ram_changed",
-                &[("id", vault_id)],
-            );
-            let key_copies = pass_closed(&mut store, job)?;
-            Ok(UnlockRamChangeResult { key_copies })
+            store.changing(|store| {
+                store.settle()?;
+                store.erase_waiting(Some(job));
+                let kdf = HeaderKdf::fresh(preset);
+                let kek = with_unlock_lock(|| kdf.derive_kek(password))?;
+                job.final_step()?;
+                job.begin(JobStep::Finishing, 0);
+                let generation = next_generation(&store.store_dir(), &store.header)?;
+                let keys = store.keys.draft().seal(generation, kdf, &kek)?;
+                store.commit(keys, kek, CommitRecord::Rewritten)?;
+                log_event(
+                    LogLevel::Info,
+                    "vault_unlock_ram_changed",
+                    &[("id", vault_id)],
+                );
+                let key_copies = pass_closed(store, job)?;
+                store.erase_waiting(None);
+                Ok(UnlockRamChangeResult { key_copies })
+            })
         })
     })
 }
@@ -98,7 +105,7 @@ mod tests {
     use crate::test_support::{dir_bytes, quiet_config, test_job_id, vault_root_with};
     use crate::vault::closed_store::{steady, unlock_counted};
     use crate::vault::{
-        close_vault, create_vault, fs_read_file, fs_write_file, open_vault, update_key_copies,
+        close_vault, create_vault, fs_read_file, fs_write_file, open_vault, update_blobs,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -160,6 +167,42 @@ mod tests {
         close_vault(&root, "notes").unwrap();
     }
 
+    /// The change applies the open's checks: after a close whose positions
+    /// list could not be written, a mode that overwrites notes every file
+    /// rewritten, and the list the change writes marks each one `old`; Don't
+    /// overwrite notes none. What waited is erased in full in both.
+    #[cfg(unix)]
+    #[test]
+    fn the_change_applies_the_opens_checks_erases_what_waits_and_writes_the_list() {
+        use crate::test_support::{open_vault_overwriting, waiting_item};
+        use crate::vault::DeleteMode;
+        for mode in [DeleteMode::Keys, DeleteMode::None] {
+            let (tmp, root) = open_vault_overwriting(mode);
+            fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
+            fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
+            close_vault(&root, "notes").unwrap();
+            let store = root.vault_store_dir("notes").unwrap();
+            crate::host_fs::remove_file(store.join(crate::paths::POSITIONS_FILE_NAME)).unwrap();
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let (item, seen) = waiting_item(&vault_dir, &tmp.path().join("links"));
+
+            change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id()).unwrap();
+
+            assert!(!item.exists(), "{mode:?}");
+            assert!(
+                std::fs::read(&seen).unwrap().iter().all(|&byte| byte == 0),
+                "{mode:?}"
+            );
+            let after = open_store(&store, PW).unwrap();
+            assert_eq!(
+                after.index.rewritten.is_empty(),
+                !mode.overwrites(),
+                "{mode:?}"
+            );
+            crate::vault::positions::assert_lists(&store, &after.index, mode.overwrites());
+        }
+    }
+
     #[test]
     fn the_cost_the_header_has_is_refused_before_any_unlock() {
         let (_tmp, root) = notes();
@@ -196,7 +239,7 @@ mod tests {
         }
         let mut opened = open_store(&store, PW).unwrap();
         opened.index.key_copies_due = true;
-        crate::store::flush_index_parts(&store, &opened.keys, &mut opened.index).unwrap();
+        crate::store::flush_index(&store, &mut opened).unwrap();
         let header = opened.header;
         for blob in blobs(&root) {
             let copy = read_key_copy(&blob).unwrap();
@@ -206,11 +249,13 @@ mod tests {
         }
 
         open_vault(&root, "notes", PW).unwrap();
-        let done = update_key_copies(&root, "notes", &test_job_id()).unwrap();
-        assert_eq!(done, KeyCopies::Done);
+        let done = update_blobs(&root, "notes", &test_job_id()).unwrap();
+        assert_eq!(done.key_copies, KeyCopies::Done);
         // Nothing left: the next call answers at once.
         assert_eq!(
-            update_key_copies(&root, "notes", &test_job_id()).unwrap(),
+            update_blobs(&root, "notes", &test_job_id())
+                .unwrap()
+                .key_copies,
             KeyCopies::Done
         );
         close_vault(&root, "notes").unwrap();

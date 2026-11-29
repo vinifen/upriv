@@ -77,7 +77,7 @@ export {
   rollbackPendingCreateGroupEffect,
 } from "./pendingCreate";
 export type { PendingCreateGroupEffect } from "./pendingCreate";
-export { mergeVaultListSnapshot } from "./mergeSnapshot";
+export { mergeVaultListSnapshot, withOutsideBackups } from "./mergeSnapshot";
 export {
   draggingGroupedVaultSourceGroupId,
   groupedVaultDragKey,

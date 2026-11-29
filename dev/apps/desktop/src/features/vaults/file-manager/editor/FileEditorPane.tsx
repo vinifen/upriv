@@ -529,7 +529,7 @@ function ViewerDropZone({ fm, children }: { fm: FileManagerApi; children: ReactN
     if (
       beginOsFileImport(
         event,
-        osFileImportParentPath(fm.tree, fm.workspace),
+        osFileImportParentPath(fm.nodeAt, fm.workspace),
         fm.importOsDrop,
         fm.showError,
         { openFirstViewable: true },

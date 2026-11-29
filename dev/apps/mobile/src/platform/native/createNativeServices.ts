@@ -29,10 +29,10 @@ import { nativeBackupService } from "./backupService";
 import { nativeDataFolderService } from "./dataFolderService";
 import { nativeDeviceService } from "./deviceService";
 import { mountDeviceTrees } from "./deviceTrees";
-import { nativeExportTrees } from "./exportTrees";
 import { nativeFolderListService } from "./folderListService";
 import { nativeJobService } from "./jobService";
 import { nativeCreateVaultService } from "./createVaultService";
+import { nativePickedTrees } from "./pickedTrees";
 import { nativeVaultSecurityService } from "./vaultSecurityService";
 import {
   mountDefaultDataFolder,
@@ -180,8 +180,9 @@ function createNativeVaultRootService(): VaultRootService {
 /**
  * Native adapters → in-process `upriv-ffi` (same split as desktop
  * `createDesktopServices`). The data folder the list selects is mounted at
- * `/upriv-saf-root`; every other picked folder (a row, an export's folder) is
- * reached at its tree's root. Expo Go never reaches this factory.
+ * `/upriv-saf-root`; every other picked folder (a row, an export's folder,
+ * the folder an import into a vault reads) is reached at its tree's root.
+ * Expo Go never reaches this factory.
  */
 export function createNativeServices(): AppServices {
   return {
@@ -196,7 +197,7 @@ export function createNativeServices(): AppServices {
     filesystem: nativeVaultFileSystemService,
     backups: nativeBackupService,
     dataFolder: nativeDataFolderService,
-    exportFolderGrants: nativeExportTrees,
+    pickedFolderGrants: nativePickedTrees,
     jobs: nativeJobService,
     createVault: nativeCreateVaultService,
     vaultSecurity: nativeVaultSecurityService,

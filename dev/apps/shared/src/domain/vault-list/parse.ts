@@ -1,4 +1,5 @@
 import { RpcError } from "../core-rpc/errors";
+import { parseDeleteMode } from "../delete-mode";
 import { normalizeStoredName } from "../format/storedName";
 import { parseKdfUnlockPreset, type KdfUnlockPreset } from "../vault-settings/kdf";
 import {
@@ -33,6 +34,7 @@ function parseSession(raw: unknown): VaultSession | null {
     raw === "closing" ||
     raw === "recovery" ||
     raw === "deleting" ||
+    raw === "creating" ||
     raw === "importing"
   ) {
     return raw;
@@ -83,10 +85,12 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     unlockPreset: parseUnlockPreset(r.unlockPreset),
     plainLeftover: r.plainLeftover === true,
     outsideBackups: r.outsideBackups === true,
+    overwrite: parseDeleteMode(r.overwrite),
     plainRecords: parsePlainRecords(r.plainRecords),
     keyCount: typeof r.keyCount === "number" ? r.keyCount : undefined,
     passwordChange: parsePasswordChange(r.passwordChange),
     deleteUnfinished: r.deleteUnfinished === true,
+    deleteMode: r.deleteMode == null ? undefined : parseDeleteMode(r.deleteMode),
     importUnfinished: r.importUnfinished === true,
   };
 }

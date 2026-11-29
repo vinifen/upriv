@@ -1,6 +1,7 @@
 import {
   CLOSING_BACKUP_STEP,
   CLOSING_DONE_STEP,
+  CLOSING_ERASE_STEP,
   CLOSING_FLUSH_STEP,
   LIVE_CLOSING_PIPELINE_STEP_COUNT,
   LIVE_OPENING_PIPELINE_STEP_COUNT,
@@ -53,7 +54,10 @@ export const desktopVaultLifecycleService: VaultLifecycleService = {
     const outcome = await waitForClose(
       rpcVaultClose(vaultId, reason),
       () => rpcVaultClosePhase(vaultId),
-      { onBackup: (progress) => onStep(CLOSING_BACKUP_STEP, progress) },
+      {
+        onErase: () => onStep(CLOSING_ERASE_STEP),
+        onBackup: (progress) => onStep(CLOSING_BACKUP_STEP, progress),
+      },
     );
     onStep(CLOSING_DONE_STEP);
     return outcome;

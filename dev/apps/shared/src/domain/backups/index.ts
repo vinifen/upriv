@@ -1,11 +1,18 @@
 export type {
+  BackupDeleteOutcome,
   BackupSectionKind,
+  VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupListing,
   VaultBackupSaved,
   VaultBackupSection,
 } from "./types";
-export { parseBackupEntry, parseBackupListing, parseBackupSaved } from "./parse";
+export {
+  parseBackupDeleteOutcome,
+  parseBackupEntry,
+  parseBackupListing,
+  parseBackupSaved,
+} from "./parse";
 export {
   backupListSections,
   backupSectionSelection,

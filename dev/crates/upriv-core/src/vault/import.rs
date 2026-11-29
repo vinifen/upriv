@@ -14,7 +14,7 @@ use crate::paths::{display_name_to_vault_id, VaultRoot};
 use crate::session::{with_vault_dir_lock, Job, JobKind};
 use crate::store::{content_hash_hex, load_header, VaultStorage, INDEX_DIR_NAME};
 
-use super::backup::{backup_zip_file, copy_ciphertext_tree, split_backup_locator};
+use super::backup::{copy_ciphertext_tree, hold_backup_zip, split_backup_locator};
 use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
 use super::embedded_settings::{parse_embedded_settings, EmbeddedVaultSettings};
 use super::package::imported_vault_name;
@@ -256,14 +256,16 @@ fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
 /// Public settings and the vault's name inside a store zip or a backup
 /// locator. A missing `config.toml` is no settings.
 pub fn read_import_zip_settings(root: &VaultRoot, archive_path: &str) -> Result<StoreZipSettings> {
-    let zip_path = if let Some((id, key)) = parse_backup_import_path(archive_path) {
-        backup_zip_file(root, &id, &key)?
+    // A backup is held while its settings are read, as for a create from it.
+    let (_reading, zip_path) = if let Some((id, key)) = parse_backup_import_path(archive_path) {
+        let (reading, zip) = hold_backup_zip(root, &id, &key)?;
+        (Some(reading), zip)
     } else {
         let path = Path::new(archive_path);
         if !path.is_absolute() || !path.host_is_file() {
             return Err(UprivError::ImportArchiveNotFound(path.to_path_buf()));
         }
-        path.to_path_buf()
+        (None, path.to_path_buf())
     };
     let file = File::open(&zip_path).map_err(|error| map_archive_open_error(&zip_path, error))?;
     store_zip_settings(buffered_zip_reader(file)?)
@@ -274,7 +276,8 @@ pub fn read_import_zip_bytes_settings(zip_bytes: &[u8]) -> Result<StoreZipSettin
     store_zip_settings(std::io::Cursor::new(zip_bytes))
 }
 
-/// Unpack the backup `key` of `source_vault_id` into a new vault.
+/// Unpack the backup `key` of `source_vault_id` into a new vault. The zip is
+/// held for the whole copy, so no delete overwrites it while it is read.
 fn import_from_backup(
     root: &VaultRoot,
     source_vault_id: &str,
@@ -282,7 +285,7 @@ fn import_from_backup(
     config: VaultConfig,
     job: &Job,
 ) -> Result<String> {
-    let zip = backup_zip_file(root, source_vault_id, key)?;
+    let (_reading, zip) = hold_backup_zip(root, source_vault_id, key)?;
     import_store_zip_path(root, config, &zip, job)
 }
 
@@ -393,6 +396,120 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn a_backup_being_copied_into_a_new_vault_is_held_until_the_copy_ends() {
+        use crate::vault::{delete_backups, delete_vault};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "notes").unwrap();
+        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
+
+        // Both deletes, asked while the copy writes its new vault.
+        let refused = Rc::new(RefCell::new(None));
+        let seen = Rc::clone(&refused);
+        let (during, asked) = (root.clone(), key.clone());
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            if seen.borrow().is_some() {
+                return;
+            }
+            let zip = delete_backups(
+                &during,
+                "notes",
+                std::slice::from_ref(&asked),
+                false,
+                &test_job_id(),
+            );
+            let vault = delete_vault(&during, "notes", Default::default(), false, &test_job_id());
+            *seen.borrow_mut() = Some((
+                matches!(zip, Err(UprivError::BackupInUse)),
+                matches!(vault, Err(UprivError::VaultConfigBusy { .. })),
+            ));
+        })));
+        let copied = import_from_backup(
+            &root,
+            "notes",
+            &key,
+            sample_config("notes-backup", "Notes backup"),
+            &Job::untracked(),
+        );
+        crate::paths::observe_atomic_writes(None);
+        copied.unwrap();
+        assert_eq!(*refused.borrow(), Some((true, true)));
+
+        // Once the copy ends, the backup and its vault are free again.
+        delete_backups(
+            &root,
+            "notes",
+            std::slice::from_ref(&key),
+            false,
+            &test_job_id(),
+        )
+        .unwrap();
+        delete_vault(&root, "notes", Default::default(), false, &test_job_id()).unwrap();
+    }
+
+    /// A backup and the zip of an export carry the vault's positions list
+    /// with `store/`: a vault made from either keeps a list that names its
+    /// own index, so its first open in a mode that overwrites notes no file
+    /// rewritten.
+    #[test]
+    fn a_vault_made_from_a_store_copy_keeps_a_positions_list_for_its_index() {
+        const PW: &[u8] = b"pass-word-ok";
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            PW,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"listed").unwrap();
+        close_vault(&root, "notes").unwrap();
+        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
+        let from_backup = import_from_backup(
+            &root,
+            "notes",
+            &key,
+            sample_config("from-backup", "From backup"),
+            &Job::untracked(),
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let exported =
+            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let zip = crate::host_fs::read(&exported.path).unwrap();
+        let from_zip = import_store_zip(
+            &root,
+            sample_config("from-zip", "From zip"),
+            &zip,
+            &test_job_id(),
+        )
+        .unwrap();
+
+        for id in [from_backup, from_zip] {
+            let store = root.vault_store_dir(&id).unwrap();
+            assert!(super::super::positions::read_in(&store).is_some(), "{id}");
+            open_vault(&root, &id, PW).unwrap();
+            let rewritten = crate::session::with_open_session(&root.vault_dir(&id).unwrap(), |s| {
+                Ok(s.index.rewritten.len())
+            })
+            .unwrap();
+            assert_eq!(rewritten, 0, "{id}");
+            close_vault(&root, &id).unwrap();
+        }
+    }
+
+    #[test]
     fn import_from_backup_copies_ciphertext_into_new_vault() {
         let (_tmp, root) = vault_root_with(&[]);
         create_vault(
@@ -452,8 +569,10 @@ mode = "encrypted_dir"
             .unwrap();
         close_vault(&root, "notes").unwrap();
         let key = list_backups(&root, "notes").unwrap()[0].key.clone();
-        let mut bytes =
-            crate::host_fs::read(backup_zip_file(&root, "notes", &key).unwrap()).unwrap();
+        let mut bytes = crate::host_fs::read(
+            super::super::backup::locate_backup_zip(&root, "notes", &key).unwrap(),
+        )
+        .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone())).unwrap();
         let blob = (0..archive.len())
             .find(|&index| archive.by_index(index).unwrap().name().ends_with(&a_blob))

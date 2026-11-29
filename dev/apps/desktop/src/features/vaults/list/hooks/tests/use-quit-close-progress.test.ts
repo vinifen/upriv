@@ -56,6 +56,7 @@ describe("useQuitCloseProgress", () => {
     mocks.answers.set("notes", [
       { state: "open" },
       { state: "closing", phase: "flush" },
+      { state: "closing", phase: "erase" },
       { state: "closing", phase: "backup", progress: null },
       { state: "closed" },
     ]);
@@ -71,10 +72,18 @@ describe("useQuitCloseProgress", () => {
 
     await poll();
     expect(result.current.closingVaultIds).toEqual(["notes"]);
+    expect(result.current.erasingVaultIds).toEqual([]);
     expect(result.current.backingUpVaultIds).toEqual([]);
     expect(result.current.rowWork.notes).toMatchObject({ stop: null, timed: true });
 
+    // The erase step: still closing, with its clock, and Overwriting… on the row.
     await poll();
+    expect(result.current.closingVaultIds).toEqual(["notes"]);
+    expect(result.current.erasingVaultIds).toEqual(["notes"]);
+    expect(result.current.rowWork.notes).toMatchObject({ timed: true });
+
+    await poll();
+    expect(result.current.erasingVaultIds).toEqual([]);
     expect(result.current.backingUpVaultIds).toEqual(["notes"]);
 
     await poll();

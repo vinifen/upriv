@@ -37,7 +37,7 @@ use super::kdf::Kek;
 use super::key_copy::{read_key_copy, read_prefix, KeyCopyPrefix};
 use super::keys::Keyring;
 use crate::error::{Result, UprivError};
-use crate::paths;
+use crate::vault::wipe::{CopyPart, PreviousCopies};
 
 /// Most blobs a failed unlock reads the key copy of.
 pub(crate) const SAMPLED_BLOBS: usize = 4;
@@ -71,6 +71,9 @@ pub(crate) struct Unlocked {
     /// settings. Wiped when it drops.
     pub kek: Kek,
     pub index: VaultIndex,
+    /// The hash of the index file that opened, which the primary index file
+    /// holds once the unlock is done ([`super::index_file_hash`]).
+    pub index_hash: String,
     /// The other header file or index file did not match and was written
     /// from this pair.
     pub repaired: bool,
@@ -133,8 +136,13 @@ impl Keks<'_> {
 
 /// Unlock the store at `store_dir` with `password`, by the rule of the module
 /// documentation. The caller holds the unlock gate and counts a failure for
-/// the unlock limit.
-pub(crate) fn unlock(store_dir: &Path, password: &[u8]) -> Result<Unlock> {
+/// the unlock limit. A twin file the unlock writes again replaces the old one
+/// as `previous` says.
+pub(crate) fn unlock(
+    store_dir: &Path,
+    password: &[u8],
+    previous: PreviousCopies,
+) -> Result<Unlock> {
     let files = read_header_files(store_dir)?;
     let parsed: Vec<(HeaderSlot, &[u8], &VaultHeader)> = files
         .iter()
@@ -200,12 +208,13 @@ pub(crate) fn unlock(store_dir: &Path, password: &[u8]) -> Result<Unlock> {
                         index: Some(loaded.index),
                     }));
                 }
-                let repaired = repair_header_twin(store_dir, candidate, &parsed, &files)?
-                    | loaded.repair_twin(store_dir)?;
+                let repaired = repair_header_twin(store_dir, candidate, &parsed, &files, previous)?
+                    | loaded.repair_twin(store_dir, previous)?;
                 return Ok(Unlock::Steady(Unlocked {
                     header: candidate.header.clone(),
                     keys,
                     kek,
+                    index_hash: loaded.hash(),
                     index: loaded.index,
                     repaired,
                 }));
@@ -280,12 +289,14 @@ fn open_index(store_dir: &Path, candidate: &Candidate<'_>, keys: &Keyring) -> Re
 }
 
 /// Write the other header file from the one `candidate` came from when its
-/// bytes differ. True when it was written.
+/// bytes differ, the file it replaces going as `previous` says. True when it
+/// was written.
 fn repair_header_twin(
     store_dir: &Path,
     candidate: &Candidate<'_>,
     parsed: &[(HeaderSlot, &[u8], &VaultHeader)],
     files: &[Option<super::header::HeaderFile>; 2],
+    previous: PreviousCopies,
 ) -> Result<bool> {
     let twin = match candidate.slot {
         HeaderSlot::Primary => HeaderSlot::Copy,
@@ -300,7 +311,12 @@ fn repair_header_twin(
         return Ok(false);
     }
     debug_assert!(parsed.iter().any(|(slot, _, _)| *slot == candidate.slot));
-    paths::write_bytes_atomic(&twin.path(store_dir), candidate.raw)?;
+    previous.write_alone(
+        store_dir,
+        &twin.path(store_dir),
+        candidate.raw,
+        CopyPart::Whole,
+    )?;
     log_store_event(store_dir, "vault_header_restored", twin.file_name());
     super::header::ensure_danger_notice(store_dir)?;
     Ok(true)
@@ -517,7 +533,7 @@ mod tests {
         flush_index(&dir, &mut opened).unwrap();
         assert_eq!(sample(&dir).len(), SAMPLED_BLOBS);
         assert!(matches!(
-            unlock(&dir, b"wrong"),
+            unlock(&dir, b"wrong", PreviousCopies::Keep),
             Err(UprivError::WrongPassword)
         ));
     }
@@ -533,12 +549,34 @@ mod tests {
         let original = crate::host_fs::read(&header_copy).unwrap();
         crate::host_fs::write(&header_copy, b"torn").unwrap();
         // A wrong password writes nothing.
-        assert!(unlock(&dir, b"wrong").is_err());
+        assert!(unlock(&dir, b"wrong", PreviousCopies::Keep).is_err());
         assert_eq!(crate::host_fs::read(&header_copy).unwrap(), b"torn");
-        let Ok(Unlock::Steady(unlocked)) = unlock(&dir, PW) else {
+        let Ok(Unlock::Steady(unlocked)) = unlock(&dir, PW, PreviousCopies::Keep) else {
             panic!("a steady store");
         };
         assert!(unlocked.repaired);
         assert_eq!(crate::host_fs::read(&header_copy).unwrap(), original);
+    }
+
+    /// In a mode that overwrites, the twin an unlock writes again replaces
+    /// the old file erased whole.
+    #[cfg(unix)]
+    #[test]
+    fn a_twin_written_again_replaces_the_old_file_erased() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let header_copy = VaultHeader::copy_path(&dir);
+        crate::host_fs::write(&header_copy, b"an older header").unwrap();
+        let seen = crate::test_support::hard_link(&header_copy, &tmp.path().join("links"));
+        let erase = PreviousCopies::Erase(crate::vault::wipe::WipeOptions {
+            passes: 1,
+            pattern: crate::config::vault_config::VaultWipePattern::Zeros,
+        });
+        let Ok(Unlock::Steady(unlocked)) = unlock(&dir, PW, erase) else {
+            panic!("a steady store");
+        };
+        assert!(unlocked.repaired);
+        assert_eq!(crate::host_fs::read(&seen).unwrap(), [0; 15]);
     }
 }

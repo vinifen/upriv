@@ -26,6 +26,8 @@ describe("dataFolderCanExport", () => {
     expect(dataFolderCanExport(vaults, { backupJobVaultIds: ["a"] })).toBe(false);
     expect(dataFolderCanExport(vaults, { passwordChangeVaultIds: ["a"] })).toBe(false);
     expect(dataFolderCanExport(vaults, { creatingVaultIds: ["new"] })).toBe(false);
+    expect(dataFolderCanExport(vaults, { importingVaultIds: ["a"] })).toBe(false);
+    expect(dataFolderCanExport([row("a", "importing")])).toBe(false);
     expect(dataFolderCanExport(vaults, { queuedVaultIds: ["a"] })).toBe(false);
     expect(dataFolderCanExport(vaults, { openingVaultIds: ["a"] })).toBe(false);
   });

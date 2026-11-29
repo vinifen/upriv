@@ -947,8 +947,9 @@ fn conflict_stamp() -> String {
     format!("{y:04}-{mo:02}-{d:02} {h:02}{mi:02}{s:02}")
 }
 
-/// `notes (conflict 2026-10-16 142501).txt` next to `notes.txt`. `None`
-/// when no free name fits.
+/// `notes (conflict 2026-10-16 142501).txt` next to `notes.txt`, or the
+/// first free of `notes (conflict 2026-10-16 142501_2).txt`, `_3`, … when
+/// that is taken. `None` when no free name fits.
 fn conflict_name(path: &str, stamp: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
     let (parent, name) = match path.rsplit_once('/') {
         Some((parent, name)) => (parent, name),
@@ -962,7 +963,7 @@ fn conflict_name(path: &str, stamp: &str, taken: impl Fn(&str) -> bool) -> Optio
         let suffix = if attempt == 1 {
             format!(" (conflict {stamp})")
         } else {
-            format!(" (conflict {stamp} {attempt})")
+            format!(" (conflict {stamp}_{attempt})")
         };
         let room = LOGICAL_NAME_MAX.saturating_sub(suffix.len() + ext.len());
         let mut cut = stem.len().min(room);
@@ -1896,6 +1897,7 @@ mod tests {
                 0,
                 Default::default(),
                 None,
+                None,
             )
             .unwrap();
         }
@@ -1910,7 +1912,7 @@ mod tests {
         let first = conflict_name("docs/notes.txt", stamp, |_| false).unwrap();
         assert_eq!(first, "docs/notes (conflict 2026-10-16 142501).txt");
         let second = conflict_name("docs/notes.txt", stamp, |name| name == first).unwrap();
-        assert_eq!(second, "docs/notes (conflict 2026-10-16 142501 2).txt");
+        assert_eq!(second, "docs/notes (conflict 2026-10-16 142501_2).txt");
         assert_eq!(
             conflict_name(".bashrc", stamp, |_| false).unwrap(),
             ".bashrc (conflict 2026-10-16 142501)"

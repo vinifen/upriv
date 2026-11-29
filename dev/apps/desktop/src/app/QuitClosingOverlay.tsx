@@ -5,13 +5,14 @@ import { useAppSettingsContext } from "@/features/system/settings";
 import { CloseNowModal } from "@/features/vaults/lifecycle";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useDesktopEvent } from "@/lib/useDesktopEvent";
-import { useQuitClose, type QuitCloseStage } from "@/lib/quitClose";
+import { quitCloseRuns, useQuitClose, type QuitCloseStage } from "@/lib/quitClose";
 import { useRunningWork } from "@/lib/runningWork";
 
 /** Each vault's line in the quit window, with the same words as its row. */
 const QUIT_STAGE_LABEL: Record<QuitCloseStage, I18nKey> = {
   waiting: "vault.status.queued",
   flush: "vault.status.closing",
+  erase: "vault.status.erasing",
   backup: "vault.status.backing_up",
   closed: "vault.status.closed",
 };
@@ -143,7 +144,7 @@ export function QuitClosingOverlay() {
                   >
                     {t(QUIT_STAGE_LABEL[vault.stage])}
                   </span>
-                  {vault.stage === "flush" || vault.stage === "backup" ? (
+                  {quitCloseRuns(vault.stage) ? (
                     <ElapsedTime startedAt={vault.startedAt} layout="inline" />
                   ) : null}
                 </li>

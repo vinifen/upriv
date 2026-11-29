@@ -65,6 +65,29 @@ describe("ImportBlockedModal", () => {
     expect(screen.getByText("modal.import_blocked.more 500")).toBeDefined();
   });
 
+  it("names a folder none of whose files got in as one line, with its count", () => {
+    show({
+      vaultName: "Trip",
+      blocked: {
+        count: 12,
+        items: [
+          { path: "Trip/day0", reason: "permission", files: 8 },
+          { path: "Trip/day1/a.jpg", reason: "missing" },
+        ],
+        whole: false,
+      },
+      stage: "left_out",
+    });
+    const list = screen.getByRole("list", { name: "modal.import_blocked.title_left_out" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Trip/day0modal.import_blocked.folder_nothing 8modal.import_blocked.reason.permission",
+      "Trip/day1/a.jpgmodal.import_blocked.reason.missing",
+    ]);
+    // The folder line covers 8 of the 12, the file line 1.
+    expect(screen.getByText("modal.import_blocked.more 3")).toBeDefined();
+  });
+
   it("imports without them, or cancels", () => {
     const { onLeaveOut, onClose } = show(DB);
     expect(screen.getByText("modal.import_blocked.body")).toBeDefined();

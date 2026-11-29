@@ -12,7 +12,7 @@
 //! Writing a key copy needs no password, but the copy of a blob whose flush
 //! failed and the seal at the end need the keys, so a pass runs only where
 //! they are: inside a change, or as the job after an open, blob by blob
-//! through the session ([`super::chunk::StagedBlobs::flush_key_copy`]).
+//! through the session ([`super::chunk::StagedBlobs::flush_now`]).
 
 use std::path::{Path, PathBuf};
 

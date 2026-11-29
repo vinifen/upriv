@@ -104,7 +104,10 @@ enum KnownOrOther<T> {
     Other(serde::de::IgnoredAny),
 }
 
-fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+/// For `#[serde(default, deserialize_with = "known_or_default")]`: a field
+/// that holds a value Upriv does not know reads as its default, as an absent
+/// one does, so the file around it stays readable.
+pub(crate) fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de> + Default,

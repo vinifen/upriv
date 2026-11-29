@@ -38,9 +38,12 @@ export function useBackupService() {
 export function useDataFolderService() {
   return useServices().dataFolder;
 }
-/** Grants behind picked export folders. Undefined outside the Android native build. */
-export function useExportFolderGrants() {
-  return useServices().exportFolderGrants;
+/**
+ * Grants behind folders picked for an export or an import into a vault.
+ * Undefined outside the Android native build.
+ */
+export function usePickedFolderGrants() {
+  return useServices().pickedFolderGrants;
 }
 export function useJobService() {
   return useServices().jobs;

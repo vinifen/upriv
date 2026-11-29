@@ -19,7 +19,10 @@ function bytesToB64(bytes: Uint8Array): string {
 
 function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFileSystemRpc {
   return {
-    list: async () => ({ tree: { name: "", type: "folder", children: [] }, revision: 1 }),
+    list: async () => ({ revision: 1, problems: 0, folders: [] }),
+    search: async () => ({ revision: 1, tree: { name: "", type: "folder", children: [] } }),
+    problems: async () => ({ revision: 1, files: [] }),
+    stat: async () => ({ revision: 1, entries: [] }),
     revision: async () => 1,
     previewFits: async () => ({ fits: true }),
     read: async () => ({ contentB64: "" }),
@@ -27,11 +30,12 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     write: async () => 1,
     writeRange: async () => 1,
     importOsFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
+    importRoom: async () => null,
     truncate: async () => 1,
     createFile: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
     createFolder: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
     ensureFolder: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
-    delete: async () => 1,
+    delete: async () => ({ revision: 1, stopped: false }),
     rename: async () => ({ path: "/renamed", revision: 1 }),
     move: async () => ({ path: "/moved", revision: 1 }),
     osPath: async (): Promise<OsFolderAnswer> => ({ state: "ready", osPath: "/tmp/mount" }),
@@ -39,7 +43,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     plainUnsend: async () => ({ removed: 0, kept: 0 }),
     held: async () => ({ items: [] }),
     heldRestore: async () => ({ paths: [], revision: 1 }),
-    heldDelete: async () => 1,
+    heldDelete: async () => ({ revision: 1, stopped: false }),
     ...overrides,
   };
 }
@@ -121,7 +125,7 @@ describe("createLiveVaultFileSystemService", () => {
   it("deletes the created node when import write fails", async () => {
     const created = { path: "/photo.jpg", revision: 1 };
     const createFile = vi.fn(async () => created);
-    const deleteFn = vi.fn(async () => 2);
+    const deleteFn = vi.fn(async () => ({ revision: 2, stopped: false }));
     const fs = createLiveVaultFileSystemService(
       rpcStub({
         createFile,
@@ -134,7 +138,44 @@ describe("createLiveVaultFileSystemService", () => {
     await expect(fs.importFile("v", "/", "photo.jpg", "data")).rejects.toMatchObject({
       code: VAULT_ERROR_CODES.FILE_TOO_LARGE,
     });
+    // A discard sends no job: nothing can stop it.
     expect(deleteFn).toHaveBeenCalledWith("v", "/photo.jpg");
+  });
+
+  it("tells how a delete ended: done, its overwrite stopped, refused before it began, or failed", async () => {
+    const outcome = (answer: () => Promise<{ revision: number; stopped: boolean }>) => {
+      const remove = vi.fn(answer);
+      return {
+        remove,
+        ended: createLiveVaultFileSystemService(rpcStub({ delete: remove })).deletePath(
+          "v",
+          "/a.txt",
+          "job-1",
+        ),
+      };
+    };
+    const done = outcome(async () => ({ revision: 2, stopped: false }));
+    await expect(done.ended).resolves.toBe("deleted");
+    expect(done.remove).toHaveBeenCalledWith("v", "/a.txt", "job-1");
+    await expect(outcome(async () => ({ revision: 2, stopped: true })).ended).resolves.toBe(
+      "stopped",
+    );
+    await expect(
+      outcome(async () => {
+        throw new RpcError("job_cancelled", "stopped");
+      }).ended,
+    ).resolves.toBe("cancelled");
+    // Already gone: another delete won.
+    await expect(
+      outcome(async () => {
+        throw new RpcError(VAULT_ERROR_CODES.PATH_NOT_FOUND, "gone");
+      }).ended,
+    ).resolves.toBe("deleted");
+    await expect(
+      outcome(async () => {
+        throw new RpcError("io_error", "disk");
+      }).ended,
+    ).resolves.toBe("failed");
   });
 
   it("returns null only when the path is missing, and rethrows other read errors", async () => {
@@ -223,10 +264,25 @@ describe("createLiveVaultFileSystemService", () => {
     const writeRange = vi.fn(async () => 1);
     const fs = createLiveVaultFileSystemService(rpcStub({ importOsFile, writeRange }));
     await expect(
-      fs.importFileFromOsPath("v", "/", "pack.zip", "/tmp/pack.zip", "job-1"),
+      fs.importFileFromOsPath("v", "/", "pack.zip", "/tmp/pack.zip", "/tmp", "job-1"),
     ).resolves.toBe("/pack.zip");
-    expect(importOsFile).toHaveBeenCalledWith("v", "/", "pack.zip", "/tmp/pack.zip", "job-1");
+    expect(importOsFile).toHaveBeenCalledWith(
+      "v",
+      "/",
+      "pack.zip",
+      "/tmp/pack.zip",
+      "/tmp",
+      "job-1",
+    );
     expect(writeRange).not.toHaveBeenCalled();
+  });
+
+  it("asks core for a batch's room", async () => {
+    const importRoom = vi.fn(async () => 4_000);
+    const fs = createLiveVaultFileSystemService(rpcStub({ importRoom }));
+    const request = { bytes: 5_030, files: 3, largest: 5_000 };
+    await expect(fs.importRoom(request)).resolves.toBe(4_000);
+    expect(importRoom).toHaveBeenCalledWith(request);
   });
 
   it("stops a preview once the file is past the preview limit", async () => {
@@ -275,7 +331,7 @@ describe("createLiveVaultFileSystemService", () => {
       ],
     }));
     const heldRestore = vi.fn(async () => ({ paths: ["/docs/b.txt"], revision: 3 }));
-    const heldDelete = vi.fn(async () => 4);
+    const heldDelete = vi.fn(async () => ({ revision: 4, stopped: false }));
     const fs = createLiveVaultFileSystemService(rpcStub({ held, heldRestore, heldDelete }));
 
     await expect(fs.getHeld("v")).resolves.toEqual([
@@ -292,8 +348,11 @@ describe("createLiveVaultFileSystemService", () => {
       revision: 3,
     });
     expect(heldRestore).toHaveBeenCalledWith("v", ["a.blob"]);
-    await expect(fs.deleteHeld("v", ["b.blob"])).resolves.toBe(4);
-    expect(heldDelete).toHaveBeenCalledWith("v", ["b.blob"]);
+    await expect(fs.deleteHeld("v", ["b.blob"], "job-1")).resolves.toEqual({
+      revision: 4,
+      stopped: false,
+    });
+    expect(heldDelete).toHaveBeenCalledWith("v", ["b.blob"], "job-1");
   });
 
   it("asks core whether a preview fits in free RAM", async () => {
@@ -320,5 +379,77 @@ describe("createLiveVaultFileSystemService", () => {
     const osPath = vi.fn(async (): Promise<OsFolderAnswer> => ({ state: "none" }));
     const fs = createLiveVaultFileSystemService(rpcStub({ osPath }));
     await expect(fs.osPath("v", "/")).resolves.toEqual({ state: "none" });
+  });
+});
+
+describe("tree listings", () => {
+  it("lists folders by path and keeps their child folders not loaded", async () => {
+    const list = vi.fn(async () => ({
+      revision: 4,
+      problems: 2,
+      folders: [
+        {
+          path: "/",
+          name: "Notes",
+          children: [
+            { name: "docs", type: "folder", presence: "some", inFolder: true },
+            { name: "a.md", type: "file", problem: "missing", inFolder: false },
+          ],
+          inFolder: true,
+          presence: "some",
+        },
+        { path: "/gone", name: "gone", children: null },
+      ],
+    }));
+    const fs = createLiveVaultFileSystemService(rpcStub({ list }));
+    const listed = await fs.listFolders("notes", ["/", "/gone"]);
+    expect(list).toHaveBeenCalledWith("notes", ["/", "/gone"]);
+    expect(listed).toEqual({
+      revision: 4,
+      problems: 2,
+      folders: [
+        {
+          path: "/",
+          name: "Notes",
+          children: [
+            { name: "docs", type: "folder", inFolder: true, presence: "some" },
+            { name: "a.md", type: "file", inFolder: false, problem: "missing" },
+          ],
+          inFolder: true,
+          presence: "some",
+        },
+        { path: "/gone", name: "gone", children: null },
+      ],
+    });
+  });
+
+  it("reads a search, the problems, and what each path is", async () => {
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({
+        search: async () => ({
+          revision: 2,
+          tree: { name: "Notes", type: "folder", children: [{ name: "x.md", type: "file" }] },
+          truncated: true,
+        }),
+        problems: async () => ({ revision: 2, files: [{ path: "/x.md", problem: "damaged" }] }),
+        stat: async () => ({
+          revision: 2,
+          entries: [
+            { path: "/x.md", type: "file" },
+            { path: "/gone", type: null },
+          ],
+        }),
+      }),
+    );
+    expect(await fs.searchTree("notes", "x")).toEqual({
+      revision: 2,
+      tree: { name: "Notes", type: "folder", children: [{ name: "x.md", type: "file" }] },
+      truncated: true,
+    });
+    expect(await fs.listProblems("notes")).toEqual([{ path: "/x.md", problem: "damaged" }]);
+    expect([...(await fs.statPaths("notes", ["/x.md", "/gone"]))]).toEqual([
+      ["/x.md", "file"],
+      ["/gone", null],
+    ]);
   });
 });

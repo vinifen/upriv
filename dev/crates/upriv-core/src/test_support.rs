@@ -93,10 +93,68 @@ pub fn write_with_folders(root: &VaultRoot, vault_id: &str, ui_path: &str, bytes
     crate::vault::fs_write_file(root, vault_id, ui_path, bytes).unwrap();
 }
 
+/// Whether this process reads and writes files whatever their mode, as root
+/// does: a test that needs a file it cannot read or write skips that check.
+#[cfg(unix)]
+pub fn running_as_root() -> bool {
+    // SAFETY: `geteuid` has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
 /// A job id no other test uses. Jobs share one process-wide registry.
 pub fn test_job_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!("test-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// The open vault `notes`, with no close backup, password `pass-word-ok`,
+/// whose Overwriting mode is `mode` and whose overwrites write zeros, so a
+/// test can tell what an overwrite reached.
+pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, VaultRoot) {
+    let (tmp, root) = vault_root_with(&[]);
+    let mut config = quiet_config("notes", "Notes");
+    config.security.overwrite = mode;
+    config.security.wipe_pattern = crate::config::vault_config::VaultWipePattern::Zeros;
+    crate::vault::create_vault(
+        &root,
+        config,
+        b"pass-word-ok",
+        crate::store::KdfUnlockPreset::M32,
+    )
+    .unwrap();
+    crate::vault::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+    (tmp, root)
+}
+
+/// A second name for `file` in `dir`, so a test reads what an overwrite left
+/// in its bytes once its name is gone.
+#[cfg(unix)]
+pub fn hard_link(file: &Path, dir: &Path) -> PathBuf {
+    crate::host_fs::create_dir_all(dir).unwrap();
+    let link = dir.join(file.file_name().unwrap());
+    std::fs::hard_link(file, &link).unwrap();
+    link
+}
+
+/// An item in the waiting folder of the vault at `vault_dir`, as a blob let
+/// go of waits there for the overwrite of every byte: patterned bytes under
+/// a fresh file id. Returns it, and a second name of it in `links`
+/// ([`hard_link`]) that shows what the overwrite left.
+#[cfg(unix)]
+pub fn waiting_item(vault_dir: &Path, links: &Path) -> (PathBuf, PathBuf) {
+    let dir = vault_dir.join(crate::paths::ERASING_DIR_NAME);
+    crate::host_fs::create_dir_all(&dir).unwrap();
+    let item = dir.join(format!("{}.blob", uuid::Uuid::new_v4()));
+    crate::host_fs::write(&item, patterned(20_000, 7)).unwrap();
+    let link = hard_link(&item, links);
+    (item, link)
+}
+
+/// `len` bytes that differ for each `seed`, so no two files share a piece.
+pub fn patterned(len: u64, seed: u8) -> Vec<u8> {
+    (0..len)
+        .map(|at| (at % 251) as u8 ^ seed.wrapping_mul(31))
+        .collect()
 }
 
 /// Copy the folder `src` into `dst`, files and folders alike.

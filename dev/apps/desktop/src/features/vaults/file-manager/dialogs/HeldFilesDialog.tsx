@@ -361,6 +361,9 @@ function DeleteQuestion({ asking }: { asking: HeldDeleteAsk }) {
       <p className="mt-1 text-on-surface-variant">
         {t("modal.file_manager.held.delete_irreversible")}
       </p>
+      <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
+        {t("modal.file_manager.delete.disk_note")}
+      </p>
     </div>
   );
 }

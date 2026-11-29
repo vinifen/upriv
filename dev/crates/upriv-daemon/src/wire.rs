@@ -84,18 +84,19 @@ pub fn is_keys_io_method(method: &str) -> bool {
     )
 }
 
-/// The delete of a vault. Own worker: overwriting every key copy must not
-/// sit ahead of a close, and Delete now (`vault_delete_hurry`) answers on
-/// stdin while it runs.
+/// The delete of a vault or of its backups, one at a time. Own worker: its
+/// overwrite must not sit ahead of a close, and Delete now (`job_hurry`)
+/// answers on stdin while it runs.
 pub fn is_delete_io_method(method: &str) -> bool {
-    method == "vault_delete"
+    matches!(method, "vault_delete" | "backup_delete")
 }
 
-/// The pass after an open that makes every key copy the header's. Own worker:
-/// it runs beside the session, one blob at a time, and must not wait behind
-/// a long export or a password change.
-pub fn is_key_copies_io_method(method: &str) -> bool {
-    method == "vault_key_copies_update"
+/// The pass after an open that brings every blob in line with the vault: its
+/// key copy the header's, its size rounded or not. Own worker: it runs beside
+/// the session, one blob at a time, and must not wait behind a long export or
+/// a password change.
+pub fn is_blobs_update_io_method(method: &str) -> bool {
+    method == "vault_blobs_update"
 }
 
 /// Zip and `.7z` import, portable export, the wipes of what a crashed plain-text
@@ -108,6 +109,7 @@ pub fn is_pack_io_method(method: &str) -> bool {
             | "vault_import_7z"
             | "vault_import_files_zip"
             | "vault_import_os_path"
+            | "vault_import_into"
             | "vault_export"
             | "vault_unfinished_sweep"
             | "vault_plain_remove"
@@ -118,14 +120,14 @@ pub fn is_pack_io_method(method: &str) -> bool {
 
 /// The calls that reach a folder of a list: the status of a row, the search
 /// for a data folder that answers, where an unlock would put a vault's files,
-/// an encrypted vault's unlocked folder after its open, and listing,
-/// deleting, pinning, naming, and forgetting
-/// backups; and the sizes Info measures by walking every file of a vault or
-/// of the data folder. A folder can be a sleeping or dead drive, and a walk
+/// an encrypted vault's unlocked folder after its open, and listing, pinning,
+/// naming, and forgetting backups; the sizes Info measures by walking every
+/// file of a vault or of the data folder; and the room an import needs on the
+/// data folder's drive. A folder can be a sleeping or dead drive, and a walk
 /// of many files takes long on a slow one, so they stay off stdin, where a
 /// stop and Close now arrive, on a lane of several threads, so the rows of a
 /// list check side by side. The backups themselves run on the close and pack
-/// lanes.
+/// lanes, and their deletes on the delete lane.
 pub fn is_folder_method(method: &str) -> bool {
     matches!(
         method,
@@ -134,20 +136,27 @@ pub fn is_folder_method(method: &str) -> bool {
             | "vault_unlocked_destination"
             | "vault_unlocked_folder_attach"
             | "backup_list"
-            | "backup_delete"
             | "backup_promote"
             | "backup_rename"
             | "backup_folder_forget"
             | "vault_disk_usage"
             | "data_folder_size"
+            | "import_room"
     )
 }
 
-/// One vault file copied in from the operating system, and the password test
-/// of a `.7z` before an import. Several slots, so neither waits behind a long
-/// export, and a stop for either still reaches stdin.
+/// One vault file copied in from the operating system, the password test of
+/// a `.7z` before an import, and the file manager's deletes, whose overwrite
+/// of what they let go of can take long. Several slots, so none waits behind
+/// a long export, and a stop for any still reaches stdin.
 pub fn is_import_io_method(method: &str) -> bool {
-    matches!(method, "vault_fs_import_os_file" | "vault_import_probe")
+    matches!(
+        method,
+        "vault_fs_import_os_file"
+            | "vault_import_probe"
+            | "vault_fs_delete"
+            | "vault_fs_held_delete"
+    )
 }
 
 /// The zip of the whole data folder, and the copy of a phone's private data
@@ -168,7 +177,7 @@ pub enum HeavyLane {
     Lifecycle,
     Keys,
     Delete,
-    KeyCopies,
+    BlobsUpdate,
     Pack,
     Import,
     DataFolder,
@@ -194,8 +203,8 @@ pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
     if is_delete_io_method(method) {
         return Some(HeavyLane::Delete);
     }
-    if is_key_copies_io_method(method) {
-        return Some(HeavyLane::KeyCopies);
+    if is_blobs_update_io_method(method) {
+        return Some(HeavyLane::BlobsUpdate);
     }
     if is_import_io_method(method) {
         return Some(HeavyLane::Import);
@@ -285,13 +294,14 @@ mod tests {
             heavy_lane("vault_close", &empty),
             heavy_lane("vault_change_password", &empty)
         );
+        // Both deletes share one lane: one runs at a time.
         assert_eq!(heavy_lane("vault_delete", &empty), Some(HeavyLane::Delete));
+        assert_eq!(heavy_lane("backup_delete", &empty), Some(HeavyLane::Delete));
         assert_eq!(
-            heavy_lane("vault_key_copies_update", &empty),
-            Some(HeavyLane::KeyCopies)
+            heavy_lane("vault_blobs_update", &empty),
+            Some(HeavyLane::BlobsUpdate)
         );
-        // Delete now and Close now answer on stdin, beside the work they hurry.
-        assert_eq!(heavy_lane("vault_delete_hurry", &empty), None);
+        // Close now answers on stdin, beside the close it hurries.
         assert_eq!(heavy_lane("vault_close_hurry", &empty), None);
         assert_eq!(
             heavy_lane("vault_close", &empty),
@@ -311,6 +321,10 @@ mod tests {
             Some(HeavyLane::Pack)
         );
         assert_eq!(
+            heavy_lane("vault_import_into", &empty),
+            Some(HeavyLane::Pack)
+        );
+        assert_eq!(
             heavy_lane("vault_import_zip", &empty),
             Some(HeavyLane::Pack)
         );
@@ -322,12 +336,12 @@ mod tests {
             "vault_unlocked_destination",
             "vault_unlocked_folder_attach",
             "backup_list",
-            "backup_delete",
             "backup_promote",
             "backup_rename",
             "backup_folder_forget",
             "vault_disk_usage",
             "data_folder_size",
+            "import_room",
         ] {
             assert_eq!(
                 heavy_lane(method, &empty),
@@ -345,6 +359,14 @@ mod tests {
             heavy_lane("vault_import_probe", &empty),
             Some(HeavyLane::Import)
         );
+        // So are the file manager's deletes, whose overwrite a stop ends.
+        for method in ["vault_fs_delete", "vault_fs_held_delete"] {
+            assert_eq!(
+                heavy_lane(method, &empty),
+                Some(HeavyLane::Import),
+                "{method}"
+            );
+        }
         let adopting = serde_json::json!({ "adoptPrivateRoot": true, "job": "copy" });
         assert_eq!(
             heavy_lane("data_folder_apply", &adopting),
@@ -355,6 +377,7 @@ mod tests {
         assert_eq!(heavy_lane("job_status", &empty), None);
         assert_eq!(heavy_lane("job_cancel", &empty), None);
         assert_eq!(heavy_lane("job_skip_backup", &empty), None);
+        assert_eq!(heavy_lane("job_hurry", &empty), None);
         assert_ne!(
             heavy_lane("vault_close", &empty),
             heavy_lane("vault_import_7z", &empty)
@@ -414,6 +437,8 @@ mod tests {
             "data_folder_search",
             "data_folder_size",
             "folder_status",
+            "import_room",
+            "vault_blobs_update",
             "vault_change_kdf",
             "vault_change_password",
             "vault_change_storage",
@@ -423,14 +448,16 @@ mod tests {
             "vault_discard_import",
             "vault_disk_usage",
             "vault_export",
+            "vault_fs_delete",
+            "vault_fs_held_delete",
             "vault_fs_import_os_file",
             "vault_import_7z",
             "vault_import_files_zip",
+            "vault_import_into",
             "vault_import_os_path",
             "vault_import_probe",
             "vault_import_zip",
             "vault_ingest_open",
-            "vault_key_copies_update",
             "vault_open",
             "vault_password_change_finish",
             "vault_plain_deletions",

@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { PathField } from "@/components/PathField";
 import {
   Button,
@@ -39,7 +39,7 @@ import {
 } from "@upriv/shared";
 import type { CreateVaultStepFocusProps } from "@upriv/shared/react";
 import { useCreateVaultService } from "@/platform/services";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
 import {
   DisplayNameFieldError,
   PolicyRadioOption,
@@ -51,11 +51,12 @@ import {
   VaultSettingsCloseSection,
   VaultSettingsGroupSection,
   VaultSettingsKdfSection,
+  VaultSettingsOverwritingSection,
   VaultSettingsSection,
   VaultSettingsStorageSection,
   VaultSettingsUnlockedFolderSection,
 } from "@/components/settings";
-import { createVaultErrorI18nKey } from "@/lib/errorMessages";
+import { createVaultErrorI18nKey, desktopErrorI18nKey } from "@/lib/errorMessages";
 
 interface StepProps extends Partial<CreateVaultStepFocusProps> {
   draft: CreateVaultDraft;
@@ -165,6 +166,8 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
   const { t } = useTranslation();
   const createVaultService = useCreateVaultService();
   const sourceGroup = useId();
+  /** Why the last pick failed; `null` once a pick answers. */
+  const [pickError, setPickError] = useState<I18nKey | null>(null);
 
   const applyPicked = (picked: { path: string; fileName: string; shape: "file" | "directory" }) => {
     onChange(createVaultImportSelectionPatch(picked, draft.importFilePath, existingDisplayNames));
@@ -179,18 +182,23 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
     applyPicked({ ...picked, shape });
   };
 
+  const pickFailed = (error: unknown) =>
+    setPickError(desktopErrorI18nKey(error, "error.unexpected"));
+
   const handleImportFile = () => {
     const generation = importPickGeneration;
-    void createVaultService.selectImportPackageForProbe().then((picked) => {
-      acceptPicked(generation, picked, "file");
-    });
+    setPickError(null);
+    void createVaultService
+      .selectImportPackageForProbe(t("vault.import.pick_file_title"))
+      .then((picked) => acceptPicked(generation, picked, "file"), pickFailed);
   };
 
   const handleImportFolder = () => {
     const generation = importPickGeneration;
-    void createVaultService.selectImportFolder?.().then((picked) => {
-      acceptPicked(generation, picked, "directory");
-    });
+    setPickError(null);
+    void createVaultService
+      .selectImportFolder?.(t("vault.import.pick_folder_title"))
+      .then((picked) => acceptPicked(generation, picked, "directory"), pickFailed);
   };
 
   const showExtract = importExtractApplies(draft);
@@ -207,6 +215,7 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
         value={draft.source === "import" ? draft.importFileName : ""}
         openPath={draft.source === "import" ? draft.importFilePath : ""}
         readOnly
+        label={t("vault.create.option.import")}
         placeholder={t("vault.create.import_file_placeholder")}
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -219,6 +228,11 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
           </Button>
         ) : null}
       </div>
+      {pickError ? (
+        <p role="alert" className="text-xs text-on-error-container">
+          {t(pickError)}
+        </p>
+      ) : null}
       {showExtract ? (
         <SwitchRow
           checked={draft.importExtract}
@@ -630,6 +644,16 @@ function CreateVaultGeneralStep({
             onAutoCloseChange={(patch) =>
               onChange({ auto_close: { ...draft.auto_close, ...patch } })
             }
+          />
+        </SettingsLockedFields>
+      </VaultSettingsSection>
+
+      <VaultSettingsSection title={t("modal.settings.section.overwriting")} defaultOpen>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsOverwritingSection
+            config={draft.security}
+            plaintext={draft.storage.mode === "upriv_plain"}
+            onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
           />
         </SettingsLockedFields>
       </VaultSettingsSection>

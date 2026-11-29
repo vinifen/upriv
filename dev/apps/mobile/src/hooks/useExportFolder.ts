@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { exportFolderIssue } from "@upriv/shared";
-import { createExportFolderHold } from "@/lib/exportFolderHold";
-import { useExportFolderGrants, useVaultRootService } from "@/platform/services";
+import { createPickedFolderHold } from "@/lib/pickedFolderHold";
+import { usePickedFolderGrants, useVaultRootService } from "@/platform/services";
 
 /**
  * A folder an export writes into. A phone folder comes from the picker only:
@@ -35,8 +35,8 @@ export interface ExportFolder {
  */
 export function useExportFolder(pickerTitle: string): ExportFolder {
   const vaultRoot = useVaultRootService();
-  const grants = useExportFolderGrants();
-  const [hold] = useState(() => createExportFolderHold(grants));
+  const grants = usePickedFolderGrants();
+  const [hold] = useState(() => createPickedFolderHold(grants));
   const [path, setPath] = useState("");
   const [picking, setPicking] = useState(false);
   const [pickFailed, setPickFailed] = useState(false);

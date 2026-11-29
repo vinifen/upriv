@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { heldSummary, type HeldItem, type HeldSummary } from "../domain";
+import { heldSummary, isJobCancelled, type HeldItem, type HeldSummary } from "../domain";
 import type { VaultFileSystemService } from "../services";
+import type { FileDeleteRun } from "./useFileDeleteJobs";
 
 export interface VaultHeld {
   /** What the vault set aside; null when nothing is. */
@@ -17,8 +18,9 @@ export interface VaultHeld {
    */
   restore: (names: string[]) => Promise<string[] | null>;
   /**
-   * Delete these items for good. False once a failure was reported, or when
-   * every one is already being put back or deleted.
+   * Delete these items for good. False once a failure was reported, when a
+   * Stop came before core started it, or when every one is already being put
+   * back or deleted.
    */
   remove: (names: string[]) => Promise<boolean>;
 }
@@ -29,6 +31,8 @@ interface HeldReport {
   /** Ask core for the tree revision after a call that failed part way. */
   synced: () => Promise<void>;
   failed: (error: unknown) => void;
+  /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
+  stopped: () => void;
 }
 
 /**
@@ -36,20 +40,22 @@ interface HeldReport {
  * the unlock that opened the session sets data aside, and only a put back or
  * a delete takes it away, so the list is read when the vault opens, when the
  * review window opens, and after each of those calls; not on every tree
- * change. Each call has the RPC limit, so `working` always clears. A list
- * that fails to load keeps what it showed: the rest of the file manager does
- * not depend on it.
+ * change. A put back has the RPC limit; a delete is one of the file manager's
+ * delete jobs (`runDelete`), which runs until it ends or is stopped, so
+ * `working` always clears. A list that fails to load keeps what it showed:
+ * the rest of the file manager does not depend on it.
  */
 export function useVaultHeld(
   fs: Pick<VaultFileSystemService, "getHeld" | "restoreHeld" | "deleteHeld">,
   vaultId: string,
   report: HeldReport,
+  runDelete: FileDeleteRun,
 ): VaultHeld {
   const [loaded, setLoaded] = useState<{ vaultId: string; items: HeldItem[] } | null>(null);
   const [reads, setReads] = useState(0);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState<ReadonlySet<string>>(() => new Set());
-  const { mutated, synced, failed } = report;
+  const { mutated, synced, failed, stopped } = report;
 
   useEffect(() => {
     let cancelled = false;
@@ -91,7 +97,8 @@ export function useVaultHeld(
         mutated(done.revision);
         return done;
       } catch (error) {
-        failed(error);
+        // A Stop before core started the delete left everything as it was.
+        if (!isJobCancelled(error)) failed(error);
         await synced().catch(() => undefined);
         return null;
       } finally {
@@ -110,10 +117,14 @@ export function useVaultHeld(
   );
 
   const remove = useCallback(
-    async (names: string[]) =>
-      (await run(names, async (fresh) => ({ revision: await fs.deleteHeld(vaultId, fresh) }))) !==
-      null,
-    [fs, run, vaultId],
+    async (names: string[]) => {
+      const done = await run(names, (fresh) =>
+        runDelete((job) => fs.deleteHeld(vaultId, fresh, job)),
+      );
+      if (done?.stopped) stopped();
+      return done !== null;
+    },
+    [fs, run, runDelete, stopped, vaultId],
   );
 
   return { summary, open: open && summary !== null, show, working, restore, remove };

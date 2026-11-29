@@ -12,22 +12,29 @@
 //!
 //! Beside the tree it holds the vault's storage value ([`VaultStorage`]),
 //! the only value that lets an open write plain text to disk.
+//!
+//! In a vault that hides its file sizes, each index file's length is a Padmé
+//! value ([`encode_index`]), so it tells little about how many files the
+//! tree holds or how long their names are.
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
-use super::aead::{open_index, seal_index, INDEX_KEY_LEN};
+use super::aead::{open_index, seal_index, AES_SIV_NONCE_LEN, AES_SIV_TAG_LEN, INDEX_KEY_LEN};
 use super::chunk::validate_logical_path;
 use super::header::index_aad;
 use super::keys::{KeyId, Keyring};
+use super::padme::padded_len;
 use super::storage::VaultStorage;
 use super::tree::parent_logical;
 use crate::error::{Result, UprivError};
 use crate::paths;
+use crate::vault::wipe::{CopyPart, PreviousCopies};
 
 pub const INDEX_DIR_NAME: &str = "index";
 pub const INDEX_FILE_NAME: &str = "root.idx.enc";
@@ -76,22 +83,44 @@ pub struct VaultIndex {
     /// vault's `held/` folder. Not part of the tree.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<HeldBlob>,
-    /// Blobs this tree let go of: a blob of `data/` by its file id, one of
-    /// `held/` by its file name there. The ones each seal dropped, and the
-    /// ones a password change reserves for its next batch before they exist.
-    /// Whichever index file a crash leaves, every blob of a seal cut short is
-    /// named or listed here, so none reaches `held/` as unnamed. The first
-    /// seal that flushes deletes them ([`Self::take_released`]), unless a file
-    /// or a held entry names one again (a file emptied and written again keeps
-    /// its id).
+    /// Blobs this tree let go of ([`ReleasedBlob`]), each with where its
+    /// pieces were: the ones each seal dropped, and the ones a password
+    /// change reserves for its next batch before they exist. Whichever index
+    /// file a crash leaves, every blob of a seal cut short is named or listed
+    /// here, so none reaches `held/` as unnamed. The first seal that flushes
+    /// takes them out ([`Self::take_released`]), unless a file or a held
+    /// entry names one again (a file emptied and written again keeps its id).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub released: Vec<String>,
+    pub released: Vec<ReleasedBlob>,
+    /// Blobs that may hold dead pieces, by file id ([`Self::note_rewritten`]):
+    /// pieces a range write, a truncate, or an undone pack left that the tree
+    /// no longer names, which only the blob's own layout tells from the live
+    /// ones, and records the blob's newest one does not link to
+    /// ([`Self::note_unlinked`]). Each seal keeps only the ids a file names.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub rewritten: BTreeSet<String>,
     /// Not sealed. Cleared after the index that abandoned these spans is flushed.
     #[serde(skip)]
     pub dead_until_seal: Vec<DeadBlobSpan>,
+    /// Not sealed. Released blobs this session removed or moved without a
+    /// flush that shows it on the disk: they stay listed in every seal of
+    /// the session, so a power cut that brings one back still finds it
+    /// released, and they are not tried again.
+    #[serde(skip)]
+    pub released_unflushed: Vec<String>,
+    /// Not sealed. The folders of `data/` this session's take-outs removed
+    /// or moved a blob from: a normal close removes each that is empty.
+    #[serde(skip)]
+    pub vacated: BTreeSet<PathBuf>,
     /// Not sealed. What this session's writes left for close to look at.
     #[serde(skip)]
     pub writes: SessionWrites,
+    /// Not sealed. The vault hides its file sizes (`[security] hide_sizes`),
+    /// as `config.toml` said when the session or the job on the closed vault
+    /// began: each seal pads this index, and each record written pads its
+    /// blob ([`super::record`]). Off for a store with no vault around it.
+    #[serde(skip)]
+    pub hide_sizes: bool,
     /// Not sealed. Where each path sits in `nodes`.
     #[serde(skip)]
     lookup: PathLookup,
@@ -112,7 +141,9 @@ struct IndexFile {
     #[serde(default)]
     held: Vec<HeldBlob>,
     #[serde(default)]
-    released: Vec<String>,
+    released: Vec<ReleasedBlob>,
+    #[serde(default)]
+    rewritten: BTreeSet<String>,
 }
 
 impl TryFrom<IndexFile> for VaultIndex {
@@ -128,8 +159,12 @@ impl TryFrom<IndexFile> for VaultIndex {
             nodes: file.nodes,
             held: file.held,
             released: file.released,
+            rewritten: file.rewritten,
             dead_until_seal: Vec::new(),
+            released_unflushed: Vec::new(),
+            vacated: BTreeSet::new(),
             writes: SessionWrites::default(),
+            hide_sizes: false,
             lookup,
         };
         index.check_tree()?;
@@ -147,8 +182,12 @@ impl PartialEq for VaultIndex {
             && self.nodes == other.nodes
             && self.held == other.held
             && self.released == other.released
+            && self.rewritten == other.rewritten
             && self.dead_until_seal == other.dead_until_seal
+            && self.released_unflushed == other.released_unflushed
+            && self.vacated == other.vacated
             && self.writes == other.writes
+            && self.hide_sizes == other.hide_sizes
     }
 }
 
@@ -313,6 +352,15 @@ pub(crate) fn sha256_hex(hasher: sha2::Sha256) -> String {
     format!("sha256:{:x}", hasher.finalize())
 }
 
+/// The SHA-256 of an index file's bytes: what a positions list names the
+/// index file it was written beside by (`vault::positions`).
+pub(crate) fn index_file_hash(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(bytes);
+    sha256_hex(hasher)
+}
+
 impl SessionWrites {
     /// The running digest of `file_id` when it covers exactly `len` bytes.
     pub(crate) fn take_stream(&mut self, file_id: &str, len: u64) -> Option<sha2::Sha256> {
@@ -371,6 +419,32 @@ pub struct HeldBlob {
     /// none does, so it cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<VaultNode>,
+}
+
+/// A blob a seal let go of ([`VaultIndex::released`]), with where its pieces
+/// were then, so whichever later seal takes it out overwrites the same bytes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReleasedBlob {
+    /// A blob of `data/` by its file id, one of `held/` by its name there.
+    pub name: String,
+    /// `None` for a held blob, and for a blob a password change released
+    /// before it made it: only the blob's own newest record says where its
+    /// pieces are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<BlobLayout>,
+}
+
+/// Where a file's pieces lie in its blob: the file's size, and its chunk
+/// offsets in chunk order as runs, each its first offset and how many pieces
+/// follow one another from it, one full piece apart. A blob written in one go
+/// is one run. A padded blob also says where the filler before its newest
+/// record starts ([`VaultNode::filler_at`]).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BlobLayout {
+    pub size: u64,
+    pub runs: Vec<(u64, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filler_at: Option<u64>,
 }
 
 /// Bytes in a [`ChunkVersion`].
@@ -512,6 +586,12 @@ pub struct VaultNode {
     /// the index so the mark stays across sessions; not vault content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<FileProblem>,
+    /// Where the filler of a padded blob starts: the random bytes before its
+    /// newest record that round its size (Hide file sizes), present even
+    /// when that filler is empty. No piece lies in it: placing one there
+    /// moves this past the piece's slot. `None` for a blob with no filler.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filler_at: Option<u64>,
 }
 
 /// SHA-256 of a file's plaintext, bound to the storage it was written to.
@@ -593,6 +673,7 @@ impl VaultNode {
             modified_at: now,
             content_digest: None,
             problem: None,
+            filler_at: None,
         }
     }
 
@@ -605,6 +686,7 @@ impl VaultNode {
             modified_at: now,
             content_digest: None,
             problem: None,
+            filler_at: None,
         }
     }
 
@@ -701,7 +783,8 @@ impl VaultNode {
     }
 
     /// Point this file at `file_id` and `chunks`, keeping its size, times,
-    /// and marks. A directory stays as it is.
+    /// and marks. The blob there has no filler until its record writes one.
+    /// A directory stays as it is.
     pub(crate) fn set_storage(&mut self, new_id: String, chunks: ChunkList) {
         if let VaultNodeKind::File {
             file_id,
@@ -715,6 +798,7 @@ impl VaultNode {
             *chunk_versions = chunks.versions;
             *chunk_keys = chunks.keys;
             *chunk_offsets = chunks.offsets;
+            self.filler_at = None;
         }
     }
 }
@@ -729,8 +813,12 @@ impl VaultIndex {
             nodes: Vec::new(),
             held: Vec::new(),
             released: Vec::new(),
+            rewritten: BTreeSet::new(),
             dead_until_seal: Vec::new(),
+            released_unflushed: Vec::new(),
+            vacated: BTreeSet::new(),
             writes: SessionWrites::default(),
+            hide_sizes: false,
             lookup: PathLookup::default(),
         }
     }
@@ -1007,46 +1095,124 @@ impl VaultIndex {
     }
 
     /// List `entries` as released ([`Self::released`]) for the seal about to
-    /// drop them, and return the ones it added: [`Self::unlist_released`]
+    /// drop them, and return the names it added: [`Self::unlist_released`]
     /// takes them back when that seal fails, since the previous index, still
-    /// on disk, names them.
+    /// on disk, names them. A name already listed keeps its entry.
     pub(crate) fn list_released(
         &mut self,
-        entries: impl IntoIterator<Item = String>,
+        entries: impl IntoIterator<Item = ReleasedBlob>,
     ) -> Vec<String> {
         let mut added = Vec::new();
         for entry in entries {
-            if !self.released.contains(&entry) {
-                self.released.push(entry.clone());
-                added.push(entry);
+            if !self.released.iter().any(|listed| listed.name == entry.name) {
+                added.push(entry.name.clone());
+                self.released.push(entry);
             }
         }
         added
     }
 
     pub(crate) fn unlist_released(&mut self, added: &[String]) {
-        self.released.retain(|entry| !added.contains(entry));
+        self.released.retain(|entry| !added.contains(&entry.name));
     }
 
     /// Empty the released list after a seal that flushed, and return what of
-    /// it to delete: every entry no file and no held entry names again.
-    pub(crate) fn take_released(&mut self) -> Vec<String> {
-        let released = std::mem::take(&mut self.released);
-        if released.is_empty() {
-            return released;
+    /// it to take out. An entry a held entry names, or a file with data, is
+    /// not: one with a layout is a file emptied and written again under its
+    /// id, whose blob joins the rewritten list, and one with none is a blob a
+    /// password change reserved that its batch now names. An entry of
+    /// [`Self::released_unflushed`] stays listed.
+    pub(crate) fn take_released(&mut self) -> Vec<ReleasedBlob> {
+        if self.released.is_empty() {
+            return Vec::new();
         }
-        let named: std::collections::HashSet<&str> = self
+        let named: HashSet<String> = self
+            .nodes
+            .iter()
+            .filter_map(VaultNode::as_file)
+            .filter(|(_, size, _)| *size > 0)
+            .map(|(file_id, _, _)| file_id.to_string())
+            .chain(self.held.iter().map(|entry| entry.name.clone()))
+            .collect();
+        let mut taken = Vec::new();
+        let mut kept = Vec::new();
+        for entry in std::mem::take(&mut self.released) {
+            if self.released_unflushed.contains(&entry.name) {
+                kept.push(entry);
+            } else if !named.contains(&entry.name) {
+                taken.push(entry);
+            } else if entry.layout.is_some() {
+                self.note_rewritten(&entry.name);
+            }
+        }
+        self.released = kept;
+        taken
+    }
+
+    /// True when the released list holds an entry the next take-out looks
+    /// at: one this session did not already take out without a flush
+    /// ([`Self::released_unflushed`]).
+    pub(crate) fn has_released_to_take_out(&self) -> bool {
+        self.released
+            .iter()
+            .any(|entry| !self.released_unflushed.contains(&entry.name))
+    }
+
+    /// A write left dead pieces in the blob `file_id`: it joins this
+    /// session's edits, which the close packs, and the sealed rewritten list.
+    pub(crate) fn note_rewritten(&mut self, file_id: &str) {
+        self.writes.rewritten_blobs.insert(file_id.to_string());
+        self.rewritten.insert(file_id.to_string());
+    }
+
+    /// The blob `file_id` got its first padded record, which links to none
+    /// of the records before it, written while the vault showed its sizes:
+    /// they stay in the blob as dead spans, so it joins the sealed rewritten
+    /// list, and a normal close that overwrites goes over them. The session's
+    /// edits, which the close packs, stay as they are.
+    pub(crate) fn note_unlinked(&mut self, file_id: &str) {
+        self.rewritten.insert(file_id.to_string());
+    }
+
+    /// Empty the sealed rewritten list: a close in Don't overwrite, which
+    /// leaves what the vault let go of where it is, and an open after a close
+    /// that overwrote every dead span of the tree it sealed. The session's
+    /// edits stay for the close's pack.
+    pub(crate) fn clear_rewritten(&mut self) {
+        self.rewritten.clear();
+    }
+
+    /// Every file with data joins the sealed rewritten list: an open in a
+    /// mode that overwrites found no positions list for its tree, so a
+    /// session before it may have left pieces no sealed index names, in any
+    /// blob. The next normal close overwrites their dead spans. The session's
+    /// edits, which the close packs, stay as they are.
+    pub(crate) fn note_all_rewritten(&mut self) {
+        let files = self
+            .nodes
+            .iter()
+            .filter_map(VaultNode::as_file)
+            .filter(|(_, size, _)| *size > 0);
+        for (file_id, _, _) in files {
+            self.rewritten.insert(file_id.to_string());
+        }
+    }
+
+    /// Count the seal about to write this tree ([`Self::saves`]), and keep
+    /// only the rewritten ids a file with data names.
+    pub(crate) fn next_save(&mut self) {
+        self.saves = self.saves.saturating_add(1);
+        if self.rewritten.is_empty() {
+            return;
+        }
+        let named: HashSet<&str> = self
             .nodes
             .iter()
             .filter_map(VaultNode::as_file)
             .filter(|(_, size, _)| *size > 0)
             .map(|(file_id, _, _)| file_id)
-            .chain(self.held.iter().map(|entry| entry.name.as_str()))
             .collect();
-        released
-            .into_iter()
-            .filter(|entry| !named.contains(entry.as_str()))
-            .collect()
+        self.rewritten.retain(|id| named.contains(id.as_str()));
     }
 
     /// Every path of the tree is where the lookup says. Each save runs this
@@ -1088,6 +1254,13 @@ pub fn index_copy_path(store_dir: impl AsRef<Path>) -> PathBuf {
         .join(INDEX_COPY_FILE_NAME)
 }
 
+/// Bytes a seal adds to the index's plaintext: AES-SIV's nonce and its
+/// synthetic IV.
+const SEALED_INDEX_OVERHEAD: u64 = (AES_SIV_NONCE_LEN + AES_SIV_TAG_LEN) as u64;
+
+/// The index's plaintext: its JSON, then, when it hides sizes
+/// ([`VaultIndex::hide_sizes`]), spaces up to the length whose sealed file is
+/// a Padmé value. The decoder skips them as trailing whitespace.
 pub fn encode_index(index: &VaultIndex) -> Result<Vec<u8>> {
     // Each save in debug test builds proves the edits kept the tree rules, so
     // the next read does not refuse a tree they made.
@@ -1098,10 +1271,21 @@ pub fn encode_index(index: &VaultIndex) -> Result<Vec<u8>> {
             panic!("the tree keeps its rules: {problem}");
         }
     }
-    serde_json::to_vec(index).map_err(|error| UprivError::VaultStoreInvalid {
+    let mut json = serde_json::to_vec(index).map_err(|error| UprivError::VaultStoreInvalid {
         path: PathBuf::from(INDEX_FILE_NAME),
         detail: format!("serialize index: {error}"),
-    })
+    })?;
+    if !index.hide_sizes {
+        return Ok(json);
+    }
+    let len = padded_len(json.len() as u64, SEALED_INDEX_OVERHEAD) as usize;
+    // A buffer of its own, sized once: growing `json` could leave a copy of
+    // the tree behind in memory freed unwiped.
+    let mut padded = Vec::with_capacity(len);
+    padded.extend_from_slice(&json);
+    padded.resize(len, b' ');
+    json.zeroize();
+    Ok(padded)
 }
 
 pub fn decode_index(bytes: &[u8]) -> Result<VaultIndex> {
@@ -1155,6 +1339,10 @@ pub enum Sealed {
     Unflushed,
 }
 
+/// What of a replaced index file a save overwrites ([`PreviousCopies`]): the
+/// block that holds its nonce and synthetic IV.
+pub(crate) const INDEX_FILE_PART: CopyPart = CopyPart::Head(4096);
+
 /// Seal `index` into both index files and return the bytes written. The seal
 /// counts one more save first ([`VaultIndex::saves`]); a seal that fails keeps
 /// that count, so every later seal has a higher number than the records any
@@ -1162,49 +1350,53 @@ pub enum Sealed {
 /// previous index, so nothing changed for the next open. A primary in place
 /// but not flushed is [`Sealed::Unflushed`]; the caller logs it
 /// ([`log_index_unflushed`]), since only it knows whether this is a save or
-/// the index written again right after one.
-pub fn save_sealed_index(
+/// the index written again right after one. The index files it replaced go
+/// as `previous` says ([`PreviousCopies::settle`]), also when a write fails.
+pub(crate) fn save_sealed_index(
     store_dir: impl AsRef<Path>,
     keys: &Keyring,
     index: &mut VaultIndex,
+    previous: PreviousCopies,
 ) -> Result<(Vec<u8>, Sealed)> {
     let store_dir = store_dir.as_ref();
     let path = index_path(store_dir);
     if let Some(parent) = path.parent() {
         crate::host_fs::create_dir_all(parent)?;
     }
-    index.saves = index.saves.saturating_add(1);
+    index.next_save();
     let sealed = sealed_index_bytes(keys, index)?;
     // Copy first. The primary file is the commit, so a crash before that write
     // still opens the previous tree. Both live in one folder: once its flush
     // failed for the copy, a later flush that succeeds proves nothing, so the
     // whole seal is unflushed.
-    let copy_flushed =
-        match paths::write_bytes_atomic_reporting(&index_copy_path(store_dir), &sealed) {
-            Ok(()) => true,
-            Err(paths::AtomicWriteError::Unflushed(_)) => false,
-            Err(paths::AtomicWriteError::NotWritten(error)) => return Err(error),
-        };
-    let primary_flushed = match paths::write_bytes_atomic_reporting(&path, &sealed) {
-        Ok(()) => true,
-        Err(paths::AtomicWriteError::Unflushed(_)) => false,
-        Err(paths::AtomicWriteError::NotWritten(error)) => return Err(error),
-    };
-    if copy_flushed && primary_flushed {
+    let mut replaced = Vec::new();
+    let mut unflushed = 0;
+    for target in [index_copy_path(store_dir), path] {
+        match previous.write(&target, &sealed) {
+            Ok(old) => replaced.extend(old.into_iter().map(|one| (one, INDEX_FILE_PART))),
+            Err(paths::AtomicWriteError::Unflushed(_)) => unflushed += 1,
+            Err(paths::AtomicWriteError::NotWritten(error)) => {
+                previous.settle(store_dir, replaced, unflushed);
+                return Err(error);
+            }
+        }
+    }
+    previous.settle(store_dir, replaced, unflushed);
+    if unflushed == 0 {
         return Ok((sealed, Sealed::Flushed));
     }
     Ok((sealed, Sealed::Unflushed))
 }
 
 /// [`save_sealed_index`] for a store being made: an index that may not
-/// survive a power cut fails the creation.
+/// survive a power cut fails the creation. Returns the sealed bytes.
 pub(crate) fn save_new_sealed_index(
     store_dir: &Path,
     keys: &Keyring,
     index: &mut VaultIndex,
-) -> Result<()> {
-    match save_sealed_index(store_dir, keys, index)? {
-        (_, Sealed::Flushed) => Ok(()),
+) -> Result<Vec<u8>> {
+    match save_sealed_index(store_dir, keys, index, PreviousCopies::Keep)? {
+        (sealed, Sealed::Flushed) => Ok(sealed),
         (_, Sealed::Unflushed) => {
             Err(std::io::Error::other("the index folder could not be flushed").into())
         }
@@ -1253,14 +1445,21 @@ pub(crate) struct LoadedIndex {
 }
 
 impl LoadedIndex {
-    /// Write the other index file from this one when it differs. True when
-    /// it was written. Called once a header and this index opened together.
-    pub(crate) fn repair_twin(&self, store_dir: &Path) -> Result<bool> {
+    /// The hash of the index file that opened ([`index_file_hash`]). Once
+    /// the twin is repaired, the primary index file holds these bytes.
+    pub(crate) fn hash(&self) -> String {
+        index_file_hash(&self.raw)
+    }
+
+    /// Write the other index file from this one when it differs, the file
+    /// it replaces going as `previous` says. True when it was written.
+    /// Called once a header and this index opened together.
+    pub(crate) fn repair_twin(&self, store_dir: &Path, previous: PreviousCopies) -> Result<bool> {
         if !self.twin_differs {
             return Ok(false);
         }
         let twin = self.slot.twin();
-        paths::write_bytes_atomic(&twin.path(store_dir), &self.raw)?;
+        previous.write_alone(store_dir, &twin.path(store_dir), &self.raw, INDEX_FILE_PART)?;
         log_index_restored(store_dir, twin.file_name());
         Ok(true)
     }
@@ -1423,7 +1622,8 @@ mod tests {
 
         // The copy and the primary are put in place; neither folder flush lands.
         crate::paths::fail_folder_flushes(2);
-        let (sealed, flushed) = save_sealed_index(&dir, &opened.keys, &mut index).unwrap();
+        let (sealed, flushed) =
+            save_sealed_index(&dir, &opened.keys, &mut index, PreviousCopies::Keep).unwrap();
         crate::paths::fail_folder_flushes(0);
         assert_eq!(flushed, Sealed::Unflushed);
         assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), sealed);
@@ -1432,7 +1632,8 @@ mod tests {
         // Only the copy's flush fails: the primary's flush of the same folder
         // that follows proves nothing.
         crate::paths::fail_folder_flushes(1);
-        let (_, flushed) = save_sealed_index(&dir, &opened.keys, &mut index).unwrap();
+        let (_, flushed) =
+            save_sealed_index(&dir, &opened.keys, &mut index, PreviousCopies::Keep).unwrap();
         crate::paths::fail_folder_flushes(0);
         assert_eq!(flushed, Sealed::Unflushed);
 
@@ -1505,7 +1706,7 @@ mod tests {
         assert_eq!(loaded.index.nodes(), newer.nodes());
         // Nothing is written while loading.
         assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), primary);
-        assert!(loaded.repair_twin(&dir).unwrap());
+        assert!(loaded.repair_twin(&dir, PreviousCopies::Keep).unwrap());
         assert_eq!(crate::host_fs::read(index_path(&dir)).unwrap(), sealed);
 
         // The same save count in both: the primary.
@@ -1520,7 +1721,10 @@ mod tests {
 
         // A copy that does not open is written back from the primary.
         crate::host_fs::write(index_copy_path(&dir), b"torn").unwrap();
-        load(&dir, &opened.keys).unwrap().repair_twin(&dir).unwrap();
+        load(&dir, &opened.keys)
+            .unwrap()
+            .repair_twin(&dir, PreviousCopies::Keep)
+            .unwrap();
         assert_eq!(
             crate::host_fs::read(index_copy_path(&dir)).unwrap(),
             crate::host_fs::read(index_path(&dir)).unwrap()
@@ -1769,7 +1973,7 @@ mod tests {
             .unwrap();
         let mut opened = super::super::open_store(&dir, b"storage-ok").unwrap();
         opened.index.storage.mode = super::super::VaultStorageMode::UprivPlain;
-        save_sealed_index(&dir, &opened.keys, &mut opened.index).unwrap();
+        save_sealed_index(&dir, &opened.keys, &mut opened.index, PreviousCopies::Keep).unwrap();
         let again = super::super::open_store(&dir, b"storage-ok").unwrap();
         assert!(again.index.storage.is_plain());
     }
@@ -1959,5 +2163,200 @@ mod tests {
         let loaded = decode_index(&encode_index(&index).unwrap()).unwrap();
         loaded.assert_lookup();
         assert_eq!(loaded, index);
+    }
+
+    /// The index files a save replaces, with a second name for each taken
+    /// before it, so a test reads what the save left of them.
+    #[cfg(unix)]
+    mod previous_copies {
+        use super::*;
+        use crate::config::vault_config::VaultWipePattern;
+        use crate::store::{
+            create_empty_store, flush_index, open_store, KdfUnlockPreset, OpenedStore,
+        };
+        use crate::test_support::hard_link;
+        use crate::vault::wipe::WipeOptions;
+
+        const PW: &[u8] = b"previous-copies-ok";
+
+        fn erase() -> PreviousCopies {
+            PreviousCopies::Erase(WipeOptions {
+                passes: 1,
+                pattern: VaultWipePattern::Zeros,
+            })
+        }
+
+        /// A store whose sealed index names a folder a later save drops.
+        struct Copies {
+            _tmp: tempfile::TempDir,
+            dir: PathBuf,
+            opened: OpenedStore,
+            links: [PathBuf; 2],
+            before: [Vec<u8>; 2],
+        }
+
+        impl Copies {
+            fn new() -> Self {
+                let tmp = tempfile::tempdir().unwrap();
+                let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+                create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+                let mut opened = open_store(&dir, PW).unwrap();
+                opened.index.push(VaultNode::dir("deleted-name"));
+                flush_index(&dir, &mut opened).unwrap();
+                let into = tmp.path().join("links");
+                let links =
+                    [index_copy_path(&dir), index_path(&dir)].map(|file| hard_link(&file, &into));
+                let before = links
+                    .clone()
+                    .map(|link| crate::host_fs::read(link).unwrap());
+                opened.index.remove("deleted-name");
+                Self {
+                    _tmp: tmp,
+                    dir,
+                    opened,
+                    links,
+                    before,
+                }
+            }
+
+            fn save(&mut self, previous: PreviousCopies) -> Result<Sealed> {
+                save_sealed_index(
+                    &self.dir,
+                    &self.opened.keys,
+                    &mut self.opened.index,
+                    previous,
+                )
+                .map(|(_, sealed)| sealed)
+            }
+
+            fn old(&self, at: usize) -> Vec<u8> {
+                crate::host_fs::read(&self.links[at]).unwrap()
+            }
+
+            /// The old file `at` still opens as an index of this vault.
+            fn opens(&self, at: usize) -> bool {
+                let pair = IndexPair::of(&self.opened.keys).unwrap();
+                open_sealed_index(&pair, &self.old(at)).is_ok()
+            }
+
+            /// Each old file lost the block that opens it, and kept the rest.
+            fn assert_erased(&self) {
+                for at in 0..2 {
+                    let after = self.old(at);
+                    let head = after.len().min(4096);
+                    assert!(after[..head].iter().all(|byte| *byte == 0), "{at}");
+                    assert_eq!(after[head..], self.before[at][head..]);
+                    assert!(!self.opens(at));
+                }
+            }
+
+            fn assert_kept(&self) {
+                for at in 0..2 {
+                    assert_eq!(self.old(at), self.before[at], "{at}");
+                    assert!(self.opens(at));
+                }
+            }
+
+            /// No aside file is left beside the index files.
+            fn no_aside(&self) -> bool {
+                crate::host_fs::read_dir(self.dir.join(INDEX_DIR_NAME))
+                    .unwrap()
+                    .all(|entry| {
+                        !entry
+                            .unwrap()
+                            .file_name()
+                            .to_string_lossy()
+                            .contains(".old.")
+                    })
+            }
+        }
+
+        /// In a mode that overwrites, a save erases the head of each index
+        /// file it replaced once both new ones are on the disk: the old index
+        /// does not open, and the name it held is gone with it.
+        #[test]
+        fn a_save_that_erases_leaves_no_old_index_file_that_opens() {
+            let mut copies = Copies::new();
+            assert!(copies.opens(0) && copies.opens(1));
+            assert_eq!(copies.save(erase()).unwrap(), Sealed::Flushed);
+            copies.assert_erased();
+        }
+
+        /// Don't overwrite leaves the old files as they were, and so does a
+        /// save whose folder did not flush, since a power cut could still
+        /// bring an old name back.
+        #[test]
+        fn a_save_keeps_the_old_files_in_dont_overwrite_and_when_its_folder_does_not_flush() {
+            let mut copies = Copies::new();
+            assert_eq!(copies.save(PreviousCopies::Keep).unwrap(), Sealed::Flushed);
+            copies.assert_kept();
+
+            let mut copies = Copies::new();
+            crate::paths::fail_folder_flushes(1);
+            assert_eq!(copies.save(erase()).unwrap(), Sealed::Unflushed);
+            copies.assert_kept();
+        }
+
+        /// Where no handle can keep a replaced file across the rename, it
+        /// goes aside, is erased once the new one is in, and loses its name.
+        /// An error before the new file is in puts it back as it was.
+        #[test]
+        fn the_aside_path_erases_the_replaced_file_and_puts_it_back_on_an_error() {
+            crate::paths::write_aside(true);
+            let mut copies = Copies::new();
+            copies.save(erase()).unwrap();
+            copies.assert_erased();
+            assert!(copies.no_aside());
+
+            let copy = index_copy_path(&copies.dir);
+            let before = crate::host_fs::read(&copy).unwrap();
+            crate::paths::fail_aside_place_after(0);
+            assert!(copies.save(erase()).is_err());
+            assert_eq!(crate::host_fs::read(&copy).unwrap(), before);
+            assert!(copies.no_aside());
+            crate::paths::write_aside(false);
+        }
+
+        /// A save whose primary write fails still erases the copy it
+        /// replaced: the primary left in place opens the tree that copy held.
+        #[test]
+        fn a_save_whose_primary_write_fails_erases_the_copy_it_replaced() {
+            crate::paths::write_aside(true);
+            let mut copies = Copies::new();
+            crate::paths::fail_aside_place_after(1);
+            assert!(copies.save(erase()).is_err());
+            crate::paths::write_aside(false);
+            let copy = copies.old(0);
+            assert!(copy[..copy.len().min(4096)].iter().all(|byte| *byte == 0));
+            assert!(!copies.opens(0));
+            assert_eq!(copies.old(1), copies.before[1]);
+            assert_eq!(
+                crate::host_fs::read(index_path(&copies.dir)).unwrap(),
+                copies.before[1]
+            );
+            assert!(copies.no_aside());
+        }
+
+        /// An aside file a crash left beside an index file is erased by the
+        /// next save of it, and the open does not mind it meanwhile.
+        #[test]
+        fn an_aside_file_a_crash_left_is_erased_by_the_next_save() {
+            crate::paths::write_aside(true);
+            let mut copies = Copies::new();
+            let primary = index_path(&copies.dir);
+            let left = primary.with_file_name(format!("{INDEX_FILE_NAME}.old.1.2"));
+            crate::host_fs::write(&left, crate::host_fs::read(&primary).unwrap()).unwrap();
+            // As an earlier run's crash leaves it: the next launch looks again.
+            crate::paths::new_run();
+            let seen = hard_link(&left, &copies.dir.parent().unwrap().join("left"));
+            open_store(&copies.dir, PW).unwrap();
+
+            copies.save(erase()).unwrap();
+            assert!(!left.host_exists());
+            let after = crate::host_fs::read(&seen).unwrap();
+            assert!(after[..after.len().min(4096)].iter().all(|byte| *byte == 0));
+            assert!(copies.no_aside());
+            crate::paths::write_aside(false);
+        }
     }
 }

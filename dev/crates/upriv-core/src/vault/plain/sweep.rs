@@ -141,12 +141,9 @@ mod local {
     use std::sync::atomic::AtomicBool;
 
     use super::{child_rel, DiskStamp, Visit, Walk, MAX_DEPTH};
-    use crate::vault::wipe::{overwrite_contents_unflushed, WipeOptions};
-
-    /// Overwritten files a batch holds before they are made durable together,
-    /// and their bytes. Bounds the open descriptors and how long a stop waits.
-    const BATCH_FILES: usize = 256;
-    const BATCH_BYTES: u64 = 64 * 1024 * 1024;
+    use crate::vault::wipe::{
+        check, make_durable, overwrite_contents_unflushed, WipeOptions, BATCH_BYTES, BATCH_FILES,
+    };
 
     /// Files overwritten in one folder whose names wait for the overwrite to
     /// reach the disk. One flush of the drive's cache serves all of them; a
@@ -193,85 +190,6 @@ mod local {
             }
             all
         }
-    }
-
-    /// Every file's overwrite on the disk, with one flush of the drive's cache
-    /// for all of them. One file is a plain flush of that file. Nothing else
-    /// the file system holds unwritten goes out with them: plain text an open
-    /// just wrote would hold the batch, and a close hurried meanwhile, until a
-    /// slow drive took all of it.
-    #[cfg(target_os = "linux")]
-    fn make_durable(files: &[&std::fs::File]) -> io::Result<()> {
-        match files {
-            [] => Ok(()),
-            [only] => only.sync_all(),
-            [.., last] => {
-                files.iter().try_for_each(|file| write_out(file))?;
-                last.sync_data()
-            }
-        }
-    }
-
-    /// Send `file`'s bytes to the drive and wait for them, without a flush of
-    /// the drive's cache. A file system that cannot do that flushes the file.
-    #[cfg(target_os = "linux")]
-    fn write_out(file: &std::fs::File) -> io::Result<()> {
-        let flags = libc::SYNC_FILE_RANGE_WAIT_BEFORE
-            | libc::SYNC_FILE_RANGE_WRITE
-            | libc::SYNC_FILE_RANGE_WAIT_AFTER;
-        // SAFETY: the descriptor is open for the life of `file`, and the call
-        // reads no memory of this process. A length of 0 runs to the end.
-        match check(unsafe { libc::sync_file_range(file.as_raw_fd(), 0, 0, flags) }) {
-            Err(error)
-                if matches!(
-                    error.raw_os_error(),
-                    Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP)
-                ) =>
-            {
-                file.sync_data()
-            }
-            other => other,
-        }
-    }
-
-    /// Every file's overwrite on the disk, with one flush of the drive's cache
-    /// for all of them. One file is a plain flush of that file.
-    #[cfg(target_os = "android")]
-    fn make_durable(files: &[&std::fs::File]) -> io::Result<()> {
-        match files {
-            [] => Ok(()),
-            [only] => only.sync_all(),
-            [first, .., last] => {
-                // Writes back and waits for every dirty file on this
-                // filesystem, these included.
-                check(unsafe { libc::syncfs(first.as_raw_fd()) })?;
-                // FAT and exFAT leave the drive's cache to an fsync.
-                last.sync_data()
-            }
-        }
-    }
-
-    /// Every file's overwrite on the disk, with one flush of the drive's cache
-    /// for all of them. One file is a plain flush of that file.
-    #[cfg(target_vendor = "apple")]
-    fn make_durable(files: &[&std::fs::File]) -> io::Result<()> {
-        match files {
-            [] => Ok(()),
-            [only] => only.sync_all(),
-            [.., last] => {
-                // `fsync` hands each file's bytes to the drive; one
-                // `F_FULLFSYNC` then empties the drive's cache for all of them.
-                for file in files {
-                    check(unsafe { libc::fsync(file.as_raw_fd()) })?;
-                }
-                check(unsafe { libc::fcntl(last.as_raw_fd(), libc::F_FULLFSYNC) })
-            }
-        }
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-    fn make_durable(files: &[&std::fs::File]) -> io::Result<()> {
-        files.iter().try_for_each(|file| file.sync_all())
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -326,14 +244,6 @@ mod local {
 
     fn cstring(bytes: &[u8]) -> io::Result<CString> {
         CString::new(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
-    }
-
-    fn check(rc: libc::c_int) -> io::Result<()> {
-        if rc < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
     }
 
     struct Dir {
@@ -562,7 +472,7 @@ mod local {
         if now.nlink > 1 {
             return Ok(None);
         }
-        overwrite_contents_unflushed(&mut file, now.stamp.len, opts, stop)?;
+        overwrite_contents_unflushed(&mut file, &[(0, now.stamp.len)], opts, stop)?;
         Ok(Some(file))
     }
 

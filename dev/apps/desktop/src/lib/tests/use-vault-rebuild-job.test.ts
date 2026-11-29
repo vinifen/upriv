@@ -26,6 +26,7 @@ function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
     status: async () => null,
     cancel: vi.fn(async () => undefined),
     skipBackup: async () => false,
+    hurry: async () => false,
   };
 }
 
@@ -36,7 +37,7 @@ function security(rebuildIndex: VaultSecurityService["rebuildIndex"]): VaultSecu
     finishPasswordChange: vi.fn(),
     changeKdfPreset: vi.fn(),
     changeStorage: vi.fn(),
-    updateKeyCopies: vi.fn(),
+    updateBlobs: vi.fn(),
     keyStatus: vi.fn(),
     rebuildIndex,
   };
