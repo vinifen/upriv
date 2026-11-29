@@ -34,6 +34,11 @@ export interface ImportLogicalResult {
    * rest of the batch goes on.
    */
   leftOut: ImportBlocked;
+  /**
+   * The files the person's stop kept out, not started or cut short: counted,
+   * never named. Zero for a batch that was not stopped.
+   */
+  notReached: number;
   /** The vault refused a file: the batch stopped there. */
   writeFailureName: string | null;
   /** What the person chose stopped answering: the batch stopped there. */
@@ -102,9 +107,14 @@ function sourceWasGone(error: unknown): boolean {
   return isRpcError(error) && error.code === VAULT_ERROR_CODES.IMPORT_SOURCE_GONE;
 }
 
-/** How one file of a batch ended. `absent` was never written: stopped, or its folder was deleted. */
+/**
+ * How one file of a batch ended. `not-reached` was never written because the
+ * batch ended first (a stop, or a file that ended it); `folder-gone` was
+ * dropped because its folder was deleted meanwhile.
+ */
 type FileOutcome =
-  | { kind: "absent" }
+  | { kind: "not-reached" }
+  | { kind: "folder-gone" }
   | { kind: "skip-invalid" }
   | { kind: "skip-unsupported" }
   | { kind: "imported"; path: string }
@@ -123,9 +133,9 @@ function endsBatch(outcome: FileOutcome): boolean {
  * in order; text imports run one at a time. A file that cannot be read is
  * left out and the batch goes on; once the rest is in, each such file is
  * tried once more, one at a time. A stop names the files already left out
- * and does not try them again, and does not name a file that was not started.
- * A vault that refuses a write, or what the batch came from no longer
- * answering, ends the batch.
+ * and does not try them again, and counts the files it kept out, naming none
+ * (`notReached`). A vault that refuses a write, or what the batch came from
+ * no longer answering, ends the batch.
  */
 export async function importLogicalFiles<T extends ImportLogicalFile>(
   files: readonly T[],
@@ -152,7 +162,7 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
     return next;
   };
 
-  const outcomes: FileOutcome[] = files.map(() => ({ kind: "absent" }));
+  const outcomes: FileOutcome[] = files.map(() => ({ kind: "not-reached" }));
   let cursor = 0;
   let stop = false;
   const halted = () => stop || options.signal?.aborted === true;
@@ -198,9 +208,9 @@ async function importOne<T extends ImportLogicalFile>(
   try {
     destination = await resolve(file);
   } catch (error) {
-    return folderWasDeleted(error) ? { kind: "absent" } : { kind: "write-fail" };
+    return folderWasDeleted(error) ? { kind: "folder-gone" } : { kind: "write-fail" };
   }
-  if (halted()) return { kind: "absent" };
+  if (halted()) return { kind: "not-reached" };
   if (!destination || isInternalVaultFileName(destination.fileName)) {
     return { kind: "skip-invalid" };
   }
@@ -235,12 +245,12 @@ async function importOne<T extends ImportLogicalFile>(
       );
     }
   } catch (error) {
-    if (folderWasDeleted(error)) return dropped({ kind: "absent" });
+    if (folderWasDeleted(error)) return dropped({ kind: "folder-gone" });
     if (sourceWasGone(error)) return dropped({ kind: "source-gone" });
     const unread = options.signal?.aborted ? null : importSourceReason(error);
     if (unread) return dropped(await leftOut(unread, options));
     // A write stopped with the rest of the batch is not a failure.
-    return options.signal?.aborted ? { kind: "absent" } : { kind: "write-fail" };
+    return options.signal?.aborted ? { kind: "not-reached" } : { kind: "write-fail" };
   }
   if (!path) return { kind: "skip-invalid" };
   await options.onImported?.(path, file.relativePath);
@@ -274,9 +284,13 @@ function summarize<T extends ImportLogicalFile>(
   let skippedUnsupported = options.skippedUnsupported ?? 0;
   let writeFailureName: string | null = null;
   let sourceGone = false;
+  let notReached = 0;
   files.forEach((file, index) => {
     const outcome = outcomes[index];
     switch (outcome?.kind) {
+      case "not-reached":
+        notReached += 1;
+        return;
       case "skip-invalid":
         skippedInvalid += 1;
         return;
@@ -311,6 +325,7 @@ function summarize<T extends ImportLogicalFile>(
       files.map((file) => file.relativePath),
       failed,
     ),
+    notReached: options.signal?.aborted ? notReached : 0,
     writeFailureName,
     sourceGone,
   };

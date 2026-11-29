@@ -96,8 +96,8 @@ export const CORE_RPC_TIMEOUT_MS = {
   [CORE_RPC_COMMANDS.VAULT_FS_CREATE_FILE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_CREATE_FOLDER]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_ENSURE_FOLDER]: OPERATION_LIMIT_MS,
-  /** A job: its Stop ends the overwrite of what it lets go of. */
-  [CORE_RPC_COMMANDS.VAULT_FS_DELETE]: NO_DEADLINE_MS,
+  /** A delete sent as a job has no deadline: see `vaultFsDeleteTimeoutMs`. */
+  [CORE_RPC_COMMANDS.VAULT_FS_DELETE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_RENAME]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_MOVE]: OPERATION_LIMIT_MS,
   [CORE_RPC_COMMANDS.VAULT_FS_OS_PATH]: OPERATION_LIMIT_MS,
@@ -139,4 +139,14 @@ export function vaultImportProbeTimeoutMs(params: { kind?: string; archivePath?:
 /** An apply that copies a phone's private data folder into the folder it selects is a job. */
 export function dataFolderApplyTimeoutMs(params: { adoptPrivateRoot?: boolean }): number {
   return params.adoptPrivateRoot ? NO_DEADLINE_MS : OPERATION_LIMIT_MS;
+}
+
+/**
+ * A file manager delete sent as a job (`job`) runs until it ends or its Stop
+ * ends the overwrite of what it lets go of. One sent with none (the discard
+ * after an import's write failed) has no Stop, so it waits at most the
+ * operation limit.
+ */
+export function vaultFsDeleteTimeoutMs(params: { job?: string }): number {
+  return params.job ? NO_DEADLINE_MS : OPERATION_LIMIT_MS;
 }

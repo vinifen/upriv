@@ -21,12 +21,14 @@
 //! 4. The files stream several at once. A file that cannot be opened or read
 //!    once the copy took it is left out, tried once more when the rest is in,
 //!    and then named, and the copy goes on. The person's stop names the files
-//!    already left out and does not try them again; files not started are not
-//!    named.
+//!    already left out and does not try them again, and counts the files it
+//!    kept out (`not_reached`), naming none.
 //! 5. The import seals what got in and closes the vault. The person's stop
 //!    ends it the same way and answers `stopped`, with those files in
-//!    `unreadable`. A failure, the chosen item no longer answering among them
-//!    (`ImportSourceGone`), ends it the same way and answers the error. A seal
+//!    `unreadable`; one before any file got in first takes out the folders
+//!    the import made ([`drop_landed`]). A failure, the chosen item no
+//!    longer answering among them (`ImportSourceGone`), ends it the same way
+//!    and answers the error. A seal
 //!    that fails lets the session go as a crash would, so the next unlock sets
 //!    aside, named, what no seal named. A stop from a quit leaves the close to
 //!    the quit's close of every vault.
@@ -66,6 +68,9 @@ pub struct ImportedInto {
     pub unreadable: ImportUnreadable,
     /// The person stopped it: the files that got in stay.
     pub stopped: bool,
+    /// The files the stop kept out, neither in nor named: counted, for the
+    /// toast and the end window.
+    pub not_reached: usize,
     /// The unlock found the vault's storage value and its copy differing, and
     /// reset both to the default, as every unlock does.
     pub storage_reset: Option<StorageReset>,
@@ -103,8 +108,9 @@ pub fn import_into_vault(
     let vault_id = vault_id.trim();
     Job::run(job_id, JobKind::VaultImport, Some(vault_id), |job| {
         let vault_dir = root.vault_dir(vault_id)?;
-        // A vault an import made and a quit or a crash cut off is the
-        // person's to keep or delete; only their unlock drops its mark.
+        // A vault an import made and an error after files got in, a quit, or
+        // a crash cut off is the person's to keep or delete; only their
+        // unlock drops its mark.
         if load_vault_config(&vault_dir).is_ok_and(|config| config.importing.is_some()) {
             return Err(UprivError::VaultImportUnfinished);
         }
@@ -168,24 +174,26 @@ fn end_import(
     quitting: bool,
     job: &Job,
 ) -> Result<ImportedInto> {
-    let (unreadable, stopped) = match ended {
+    let (unreadable, stopped, not_reached) = match ended {
         Ok(Ingested {
             unreadable,
             stopped: true,
-        }) => (unreadable, true),
+            not_reached,
+        }) => (unreadable, true, not_reached),
         Ok(Ingested {
             unreadable,
             stopped: false,
+            ..
         }) => {
             // Every file is in or named: a stop is moot from here.
             let _ = job.final_step();
-            (unreadable, false)
+            (unreadable, false, 0)
         }
         Err(UprivError::JobCancelled) if quitting => {
             log_event(LogLevel::Info, "vault_import_cut_off", &[("id", vault_id)]);
             return Err(UprivError::JobCancelled);
         }
-        Err(UprivError::JobCancelled) => (ImportUnreadable::default(), true),
+        Err(UprivError::JobCancelled) => (ImportUnreadable::default(), true, 0),
         Err(error) => {
             // The failure is what the person needs to hear; a close that
             // fails too leaves the session for the quit or the next launch.
@@ -202,6 +210,9 @@ fn end_import(
     };
     let vault_dir = root.vault_dir(vault_id)?;
     let imported = files_under(&vault_dir, &landed.name);
+    if stopped && imported == 0 {
+        drop_landed(root, vault_id, &landed.name);
+    }
     let closed = seal_and_close(root, vault_id)?;
     if stopped {
         job.end_as_stopped();
@@ -226,9 +237,39 @@ fn end_import(
         left_out: landed.left_out,
         unreadable,
         stopped,
+        not_reached,
         storage_reset: landed.storage_reset,
         closed,
     })
+}
+
+/// Take what the import made under `name`, a folder and the folders in it,
+/// out of the vault: a stop came before any of its files got in. The name
+/// was free when the import chose it ([`free_name`]), so everything under it
+/// is this import's, and the vault is left as it was. A file, or nothing
+/// made yet, leaves nothing to take out; a delete that fails leaves the
+/// empty folders, and the log says `vault_import_folder_kept`.
+fn drop_landed(root: &VaultRoot, vault_id: &str, name: &str) {
+    if name.is_empty() {
+        return;
+    }
+    let Ok(vault_dir) = root.vault_dir(vault_id) else {
+        return;
+    };
+    let is_folder = with_open_session(&vault_dir, |session| {
+        Ok(session
+            .index
+            .find(name)
+            .is_some_and(|node| node.as_file().is_none()))
+    })
+    .unwrap_or(false);
+    if is_folder && super::fs::fs_delete(root, vault_id, &format!("/{name}"), None).is_err() {
+        log_event(
+            LogLevel::Warn,
+            "vault_import_folder_kept",
+            &[("id", vault_id)],
+        );
+    }
 }
 
 /// The name the chosen item takes in the vault's top folder: its own, or the
@@ -300,6 +341,7 @@ mod tests {
         Ok(Ingested {
             unreadable: ImportUnreadable::default(),
             stopped: false,
+            not_reached: 0,
         })
     }
 
@@ -723,6 +765,7 @@ mod tests {
             Ok(Ingested {
                 unreadable: unreadable.clone(),
                 stopped: true,
+                not_reached: 3,
             }),
             false,
             &job,
@@ -730,9 +773,34 @@ mod tests {
         .unwrap();
         assert!(stopped.stopped);
         assert_eq!(stopped.unreadable, unreadable);
+        assert_eq!(stopped.not_reached, 3);
         assert!(job.ends_as_stopped());
         assert_eq!(session(&root), None);
         assert_eq!(held_paths(&root), ["Album", "Album/a.txt"]);
+    }
+
+    /// A stop before any file of the chosen folder got in takes out the
+    /// folders the import made, so the vault is as it was and a new import
+    /// lands under the same name again.
+    #[test]
+    fn a_stop_with_no_file_in_leaves_the_vault_as_it_was() {
+        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let before = held_paths(&root);
+        staged(&root, &[]);
+        fs_ensure_folder_path_staged(&root, "notes", "Album/inner", &mut HashSet::new()).unwrap();
+        let job = Job::untracked();
+        let stopped = end_import(
+            &root,
+            "notes",
+            album_landed(),
+            Err(UprivError::JobCancelled),
+            false,
+            &job,
+        )
+        .unwrap();
+        assert_eq!((stopped.imported, stopped.stopped), (0, true));
+        assert_eq!(session(&root), None);
+        assert_eq!(held_paths(&root), before);
     }
 
     #[test]

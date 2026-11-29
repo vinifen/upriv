@@ -188,10 +188,32 @@ pub(crate) fn listed(store_dir: &Path, index_hash: Option<&str>) -> bool {
 }
 
 /// Take the list out of the store at `store_dir`, before an open or a job on
-/// the closed vault writes anything. A list that cannot be removed stays: it
-/// names the index file it was written beside, which the first seal replaces.
-pub(crate) fn remove(store_dir: &Path) {
-    let _ = crate::host_fs::remove_file(list_path(store_dir));
+/// the closed vault writes anything. Answers whether it is gone: removed, or
+/// not there. One that cannot be removed (a scanner or a sync client holding
+/// it on Windows) still matches the index file beside it until a seal
+/// replaces that file ([`super::closed_store::ClosedStore::take_list_out`]).
+pub(crate) fn remove(store_dir: &Path) -> bool {
+    #[cfg(test)]
+    if FAILED_REMOVAL.with(|fail| fail.replace(false)) {
+        return false;
+    }
+    match crate::host_fs::remove_file(list_path(store_dir)) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The next removal of a list on this thread fails.
+    static FAILED_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make the next removal of a list on this thread fail, as one a scanner
+/// holds open fails on Windows.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_removal() {
+    FAILED_REMOVAL.with(|fail| fail.set(true));
 }
 
 /// Write the list of the tree `index`, whose index file's hash is

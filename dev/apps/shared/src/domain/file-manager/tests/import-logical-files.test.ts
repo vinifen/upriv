@@ -170,7 +170,28 @@ describe("importLogicalFiles", () => {
     );
     expect(written).toEqual(["a.txt"]);
     expect(result.importedPaths).toEqual(["/a.txt"]);
+    expect(result.notReached).toBe(2);
     expect(result.writeFailureName).toBeNull();
+  });
+
+  it("counts no file as not reached when the batch was not stopped", async () => {
+    const result = await importLogicalFiles(
+      ["a.txt", "b.txt"].map((name) => ({ name, relativePath: name })),
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "x",
+        ensureFolder: () => "/",
+        importFile: (_id, _parent, name) => {
+          if (name === "a.txt") {
+            throw new RpcError(VAULT_ERROR_CODES.VAULT_STORE_INVALID, "refused");
+          }
+          return `/${name}`;
+        },
+      },
+    );
+    expect(result.writeFailureName).toBe("a.txt");
+    expect(result.notReached).toBe(0);
   });
 
   it("skips the reserved workspace snapshot filename", async () => {
@@ -567,6 +588,7 @@ describe("importLogicalFiles", () => {
       items: [{ path: "a.txt", reason: "unreadable" }],
       whole: false,
     });
+    expect(result.notReached).toBe(1);
   });
 });
 

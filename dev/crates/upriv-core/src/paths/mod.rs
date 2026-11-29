@@ -48,7 +48,9 @@ pub use slug_alloc::display_name_to_vault_id;
 
 pub(crate) use resolve::resolve_user_data_app_home;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::error::{Result, UprivError};
 
@@ -322,7 +324,7 @@ pub(crate) enum Replaced {
 }
 
 /// What an aside file's name adds to the name of the file it replaced.
-const ASIDE_MARK: &str = ".old.";
+pub(crate) const ASIDE_MARK: &str = ".old.";
 
 /// [`write_bytes_atomic_reporting`] that keeps the file the write replaces
 /// ([`Replaced`]) for the caller to erase, with every aside file a crash left
@@ -350,7 +352,10 @@ pub(crate) fn write_bytes_atomic_keeping(
     let mut moved = false;
     write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
         match crate::host_fs::rename_no_replace(path, &aside) {
-            Ok(()) => moved = true,
+            Ok(()) => {
+                moved = true;
+                known_asides().left.insert(aside.clone());
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
@@ -358,7 +363,9 @@ pub(crate) fn write_bytes_atomic_keeping(
         if placed.is_err() && moved {
             // The new file is not in: the replaced one goes back. One that
             // cannot stays aside, for the next save to erase.
-            let _ = crate::host_fs::rename_no_replace(&aside, path);
+            if crate::host_fs::rename_no_replace(&aside, path).is_ok() {
+                aside_gone(&aside);
+            }
         }
         placed
     })?;
@@ -366,6 +373,35 @@ pub(crate) fn write_bytes_atomic_keeping(
         replaced.push(Replaced::Aside(aside));
     }
     Ok(replaced)
+}
+
+/// The aside files this run knows of: those it made and has not removed
+/// yet, and the paths whose folder it has looked in for the ones a crash
+/// left. A crash leaves an aside file only in an earlier run, so one listing
+/// per file per run finds every one of those, and each save after it lists
+/// nothing: on a phone each listing is a call through the storage-access
+/// bridge.
+#[derive(Default)]
+struct KnownAsides {
+    left: HashSet<PathBuf>,
+    swept: HashSet<PathBuf>,
+}
+
+fn known_asides() -> std::sync::MutexGuard<'static, KnownAsides> {
+    static KNOWN: LazyLock<Mutex<KnownAsides>> = LazyLock::new(Mutex::default);
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The aside file `aside` is gone: removed once erased, or found missing.
+pub(crate) fn aside_gone(aside: &Path) {
+    known_asides().left.remove(aside);
+}
+
+/// Forget which files this run looked beside, as the next launch starts: a
+/// test puts an aside file there as a crash of an earlier run leaves it.
+#[cfg(all(test, unix))]
+pub(crate) fn new_run() {
+    known_asides().swept.clear();
 }
 
 /// The new file of an aside write goes in, the replaced one being aside.
@@ -402,23 +438,48 @@ fn aside_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{name}{ASIDE_MARK}{}.{nonce}", std::process::id()))
 }
 
-/// The aside files of `path` a crash left before their erase: regular files
-/// beside it whose name starts with its name and [`ASIDE_MARK`]. Nothing when
-/// the folder cannot be listed.
+/// The aside files of `path` still on the disk before their erase: those
+/// this run made and has not removed, and, at the first save of `path` this
+/// run, those a crash left (regular files beside it whose name starts with
+/// its name and [`ASIDE_MARK`]). A folder that cannot be listed is listed
+/// again at the next save.
 fn asides_left(path: &Path) -> Vec<PathBuf> {
     let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
         return Vec::new();
     };
     let prefix = format!("{}{ASIDE_MARK}", name.to_string_lossy());
-    let Ok(entries) = crate::host_fs::read_dir(folder) else {
-        return Vec::new();
+    let named = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with(&prefix);
+    let (mut found, swept) = {
+        let known = known_asides();
+        let found: Vec<PathBuf> = known
+            .left
+            .iter()
+            .filter(|aside| aside.parent() == Some(folder) && aside.file_name().is_some_and(named))
+            .cloned()
+            .collect();
+        (found, known.swept.contains(path))
     };
-    entries
+    if swept {
+        return found;
+    }
+    let Ok(entries) = crate::host_fs::read_dir(folder) else {
+        return found;
+    };
+    let listed: Vec<PathBuf> = entries
         .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .filter(|entry| named(&entry.file_name()))
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.host_is_file()))
         .map(|entry| entry.path())
-        .collect()
+        .collect();
+    let mut known = known_asides();
+    for aside in listed {
+        if !found.contains(&aside) {
+            known.left.insert(aside.clone());
+            found.push(aside);
+        }
+    }
+    known.swept.insert(path.to_path_buf());
+    found
 }
 
 fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> Result<()> {
@@ -822,6 +883,40 @@ mod tests {
     use crate::host_fs::HostFsQuery;
 
     use crate::test_support::{vault_root_with, VaultSpec};
+
+    /// A run finds the aside files of a file a crash left by looking beside it
+    /// once, at its first save; it keeps knowing each one until it is gone,
+    /// and lists the folder again only in the next run.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_looks_beside_a_file_once_for_the_asides_a_crash_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("root.idx.enc");
+        let left = tmp.path().join(format!("root.idx.enc{ASIDE_MARK}1.2"));
+        let twin = tmp.path().join(format!("root.idx.enc.copy{ASIDE_MARK}1.2"));
+        crate::host_fs::write(&left, b"old").unwrap();
+        crate::host_fs::write(&twin, b"old").unwrap();
+
+        assert_eq!(
+            asides_left(&file),
+            [left.as_path()],
+            "the twin's are its own"
+        );
+        assert_eq!(
+            asides_left(&file),
+            [left.as_path()],
+            "still there, still known"
+        );
+        aside_gone(&left);
+        assert!(asides_left(&file).is_empty(), "this run lists it once");
+        assert_eq!(
+            asides_left(&tmp.path().join("root.idx.enc.copy")),
+            [twin],
+            "each file is listed once"
+        );
+        new_run();
+        assert_eq!(asides_left(&file), [left], "the next run looks again");
+    }
 
     #[test]
     fn discovers_minimal_vault_root() {

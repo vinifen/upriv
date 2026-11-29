@@ -70,6 +70,9 @@ pub(crate) struct ClosedStore {
     /// checks read it ([`Self::check_rewritten`]): the positions list a job
     /// writes then marks the rewritten blobs `old`.
     overwrites: bool,
+    /// The positions list could not be taken out ([`Self::take_list_out`]):
+    /// the next [`Self::settle`] seals whatever it finds.
+    seal_due: bool,
 }
 
 impl ClosedStore {
@@ -98,6 +101,7 @@ impl ClosedStore {
             index_hash,
             list_fits: false,
             overwrites: false,
+            seal_due: false,
         }
     }
 
@@ -143,7 +147,7 @@ impl ClosedStore {
     pub(crate) fn changing<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.check_rewritten(release_setting(&self.vault_dir).mode.overwrites());
         let store = self.store_dir();
-        super::positions::remove(&store);
+        self.take_list_out();
         let answer = work(self);
         if let Some(hash) = self.index_hash.clone().filter(|_| self.list_fits) {
             super::positions::write_after_job(
@@ -201,10 +205,35 @@ impl ClosedStore {
         let vault_dir = self.vault_dir.clone();
         let backup_zips = || super::backup::backup_zips_newest_first(&vault_dir);
         self.settled = true;
-        if settle_held(&store, &self.keys, &mut self.index, &backup_zips) {
+        let moved = settle_held(&store, &self.keys, &mut self.index, &backup_zips);
+        if moved || std::mem::take(&mut self.seal_due) {
             self.seal(Vec::new())?;
         }
         Ok(())
+    }
+
+    /// Take the positions list out of the store before anything is written,
+    /// after the open's checks ([`Self::check_rewritten`]). A list that
+    /// cannot be removed still matches the index file until a seal replaces
+    /// it, so a crash before then would leave a list that hides what came
+    /// after it. The store then counts as one whose list did not match:
+    /// every file is noted rewritten in a mode that overwrites, the next
+    /// [`Self::settle`] seals at once so the list stops matching, and the log
+    /// says `positions_kept`.
+    pub(crate) fn take_list_out(&mut self) {
+        if super::positions::remove(&self.store_dir()) {
+            return;
+        }
+        self.list_fits = false;
+        if self.overwrites {
+            self.index.note_all_rewritten();
+        }
+        self.seal_due = true;
+        log_event(
+            LogLevel::Warn,
+            "positions_kept",
+            &[("id", self.vault_id.as_str())],
+        );
     }
 
     /// [`Self::seal_under`] the store's own keys.

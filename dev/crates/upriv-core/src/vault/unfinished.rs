@@ -12,9 +12,10 @@
 //!
 //! An import that fills a whole new vault marks it `[importing]` in its own
 //! `config.toml` instead, from the create on, and drops the mark once every
-//! file is in. One a quit or a crash cut off keeps the mark and the files its
-//! seals hold: that vault is in recovery until the person keeps it (an unlock)
-//! or deletes it. Nothing removes it for them.
+//! file is in. One an error after files got in, a quit, or a crash cut off
+//! keeps the mark and the files its seals hold: that vault is in recovery
+//! until the person keeps it (an unlock) or deletes it. Nothing removes it
+//! for them.
 
 use std::path::Path;
 

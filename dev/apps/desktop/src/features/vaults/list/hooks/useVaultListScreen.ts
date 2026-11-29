@@ -725,7 +725,7 @@ export function useVaultListScreen() {
     onImported: (result, target) => {
       if (result.storageReset) updateVaultStorageMode(target.vaultId, "encrypted_dir");
       showToast(importedIntoText(result, target.vaultName, t, vaultName), 8000);
-      const leftOut = leftOutReport(target.vaultName, result.unreadable);
+      const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImport(leftOut);
       importIntoEnded();
     },
@@ -1277,7 +1277,7 @@ export function useVaultListScreen() {
         },
         {
           onComplete: (ending) => {
-            const leftOut = leftOutReport(result.displayName, ending.unreadable);
+            const leftOut = leftOutReport(result.displayName, ending);
             if (leftOut) setLeftOutImport(leftOut);
             if (ending.removed) {
               dropCreatePlaceholder(result.vaultId);

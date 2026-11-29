@@ -176,11 +176,20 @@ pub enum UprivError {
     #[error("this vault is being deleted")]
     VaultDeleting,
 
-    /// An import has not finished this vault: it is still being filled, or a
-    /// quit or a crash stopped it and the launch sweep removes the vault.
-    /// Refused before any lock, so an unlock never waits behind that removal.
+    /// An import has not finished this vault: one still fills it, a create or
+    /// a store copy that a quit or a crash cut off waits for the launch sweep
+    /// to remove it, or an import cut off left its `[importing]` mark, which
+    /// only the person's unlock drops. Refused before any lock, so an unlock
+    /// never waits behind that work.
     #[error("this vault's import has not finished")]
     VaultImportUnfinished,
+
+    /// The discard of an import that has not finished (`vault_discard_import`)
+    /// named a vault no import is filling: its `config.toml` holds no
+    /// `[importing]`, and no create of it is recorded as unfinished. It is
+    /// left as it is.
+    #[error("no import is filling this vault")]
+    VaultNotImporting,
 
     /// `runtime/<id>.lock` is held by a live process (this host or another).
     #[error("vault locked: {0}")]

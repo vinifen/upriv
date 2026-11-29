@@ -35,6 +35,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   password_change_space_short: "error.password_change_space_short",
   vault_deleting: "error.vault_deleting",
   vault_import_unfinished: "error.vault_import_unfinished",
+  vault_not_importing: "error.vault_not_importing",
   vault_locked: "error.vault_locked",
   vault_mount_failed: "error.vault_mount_failed",
   vault_mount_filesystem: "error.vault_mount_filesystem",

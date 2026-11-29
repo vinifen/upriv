@@ -1,6 +1,7 @@
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import {
   IMPORT_BLOCK_REASON_I18N,
+  importBlockedCopy,
   importBlockedUnnamed,
   type ImportBlockedItem,
   type ImportBlockedReport,
@@ -27,26 +28,17 @@ interface ImportBlockedModalProps {
  * line covers. Refused, nothing was imported: the person cancels or imports
  * without them, and when the chosen item itself is one, only Close is left.
  * Left out, the rest is in the vault, and the window only reports them.
+ * Stopped, it says the import stopped and counts the files the stop kept out
+ * (`importBlockedCopy`).
  */
 export function ImportBlockedModal({ report, onLeaveOut, onClose }: ImportBlockedModalProps) {
   const { t } = useTranslation();
   const { typography, colors } = useTheme();
   const blocked = report?.blocked;
   const more = blocked ? importBlockedUnnamed(blocked) : 0;
-  const leftOut = report?.stage === "left_out";
-  const closeOnly = leftOut || (blocked?.whole ?? false) || !onLeaveOut;
-  const body = leftOut
-    ? "modal.import_blocked.body_left_out"
-    : blocked?.whole
-      ? "modal.import_blocked.body_whole"
-      : "modal.import_blocked.body";
-  const count =
-    blocked?.count === 1
-      ? t(leftOut ? "modal.import_blocked.count_left_out_one" : "modal.import_blocked.count_one")
-      : t(leftOut ? "modal.import_blocked.count_left_out" : "modal.import_blocked.count", {
-          count: String(blocked?.count ?? 0),
-        });
-  const title = t(leftOut ? "modal.import_blocked.title_left_out" : "modal.import_blocked.title");
+  const copy = report ? importBlockedCopy(report) : null;
+  const closeOnly = (copy?.closeOnly ?? true) || !onLeaveOut;
+  const title = copy ? t(copy.title) : "";
   const renderLine = ({ item, index }: { item: ImportBlockedItem; index: number }) => (
     <View
       style={[
@@ -92,7 +84,7 @@ export function ImportBlockedModal({ report, onLeaveOut, onClose }: ImportBlocke
         </ModalFooterActions>
       }
     >
-      {blocked ? (
+      {blocked && copy ? (
         <FlatList
           accessibilityLabel={title}
           style={styles.list}
@@ -102,17 +94,28 @@ export function ImportBlockedModal({ report, onLeaveOut, onClose }: ImportBlocke
           initialNumToRender={30}
           ListHeaderComponent={
             <View style={styles.header}>
-              <Text style={typography.bodyMuted}>{t(body)}</Text>
-              <Text style={[typography.body, { color: colors.onSurface }]}>{count}</Text>
+              <Text style={typography.bodyMuted}>{t(copy.body)}</Text>
+              <Text style={[typography.body, { color: colors.onSurface }]}>
+                {t(copy.count.key, copy.count.params)}
+              </Text>
             </View>
           }
           ListFooterComponent={
-            more > 0 ? (
-              <Text style={[typography.caption, styles.footer]}>
-                {more === 1
-                  ? t("modal.import_blocked.more_one")
-                  : t("modal.import_blocked.more", { count: String(more) })}
-              </Text>
+            more > 0 || copy.notReached ? (
+              <View style={styles.footer}>
+                {more > 0 ? (
+                  <Text style={typography.caption}>
+                    {more === 1
+                      ? t("modal.import_blocked.more_one")
+                      : t("modal.import_blocked.more", { count: String(more) })}
+                  </Text>
+                ) : null}
+                {copy.notReached ? (
+                  <Text style={[typography.body, { color: colors.onSurface }]}>
+                    {t(copy.notReached.key, copy.notReached.params)}
+                  </Text>
+                ) : null}
+              </View>
             ) : null
           }
         />
@@ -125,5 +128,5 @@ const styles = StyleSheet.create({
   list: { flexShrink: 1, borderRadius: radii.md },
   header: { gap: spacing.md, paddingBottom: spacing.md },
   item: { gap: spacing.xs, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  footer: { paddingTop: spacing.md },
+  footer: { gap: spacing.sm, paddingTop: spacing.md },
 });

@@ -13,7 +13,7 @@
 //!    lands. A file that cannot be read once its copy began is left out, tried
 //!    once more when the rest is in, and then named ([`ImportUnreadable`]).
 //!    The person's stop names the files already left out and does not try
-//!    them again; files not started are not named.
+//!    them again, and counts the files it kept out, naming none.
 //! 4. The chosen item no longer answering ends the copy (`ImportSourceGone`),
 //!    and so does a write into the vault that fails. What got in stays. A
 //!    quit's stop leaves the vault as it is.
@@ -167,8 +167,8 @@ impl<'a> ChosenName<'a> {
 /// The files a copy left out, as the end window lists them
 /// ([`unreadable_lines`]): every file counted, a folder none of whose files
 /// got in one line, and the first [`IMPORT_BLOCKED_LIST_MAX`] lines in path
-/// order. A stop names the files whose copy had already failed, and does not
-/// name a file that was not started.
+/// order. A stop names the files whose copy had already failed; the files it
+/// kept out are counted beside the list, never named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportUnreadable {
     pub count: usize,
@@ -567,16 +567,20 @@ pub(super) fn blocked_count(planned: &PlannedOs) -> usize {
 
 /// What [`ingest_planned`] put in. `stopped` is the person's stop: `unreadable`
 /// names the files a worker had already failed to read, and none of them is
-/// tried again. Files not started are absent from it.
+/// tried again; `not_reached` counts the planned files the stop kept out,
+/// neither in nor named (not started, or cut short), and names none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Ingested {
     pub unreadable: ImportUnreadable,
     pub stopped: bool,
+    pub not_reached: usize,
 }
 
-/// One worker's files that could not be read, and why that worker ended.
+/// One worker's files that went in, those that could not be read, and why
+/// that worker ended.
 #[derive(Debug)]
 struct Streamed {
+    imported: usize,
     failed: Vec<(usize, ImportBlockReason)>,
     end: Result<()>,
 }
@@ -585,6 +589,7 @@ struct Streamed {
 /// retried when the person stopped during it.
 #[derive(Debug)]
 struct Retried {
+    imported: usize,
     lost: Vec<(usize, ImportBlockReason)>,
     stopped: bool,
 }
@@ -639,10 +644,10 @@ fn note_left_out(job: &Job) {
 /// goes on. Once the rest is in, each such file is tried once more, one at a
 /// time, and the ones that fail again are the answer ([`unreadable_lines`]).
 /// The person's stop ends the copy: no worker takes another file, files
-/// already left out are named and not tried again, and files not started are
-/// not named. The chosen item no longer answering (`ImportSourceGone`), or a
-/// vault error, ends the copy and is the error. A quit's stop is
-/// `JobCancelled`, so the caller leaves the vault as it is.
+/// already left out are named and not tried again, and the files it kept out
+/// otherwise are counted, not named. The chosen item no longer answering
+/// (`ImportSourceGone`), or a vault error, ends the copy and is the error. A
+/// quit's stop is `JobCancelled`, so the caller leaves the vault as it is.
 pub(super) fn ingest_planned(
     root: &VaultRoot,
     vault_id: &str,
@@ -674,9 +679,11 @@ pub(super) fn ingest_planned(
         ended
     });
     let mut failed = Vec::new();
+    let mut imported = 0usize;
     let mut cancelled = false;
     let mut real = None;
     for streamed in ended {
+        imported += streamed.imported;
         failed.extend(streamed.failed);
         if let Err(error) = streamed.end {
             if matches!(error, UprivError::JobCancelled) {
@@ -692,8 +699,16 @@ pub(super) fn ingest_planned(
     if is_quitting() && (cancelled || job.is_stopped()) {
         return Err(UprivError::JobCancelled);
     }
+    // The planned files neither in nor named.
+    let not_reached = |in_after: usize, named: usize| {
+        planned
+            .files
+            .len()
+            .saturating_sub(imported + in_after + named)
+    };
     if cancelled || (real.is_some() && job.is_stopped()) {
         return Ok(Ingested {
+            not_reached: not_reached(0, failed.len()),
             unreadable: unreadable_lines(planned, &failed),
             stopped: true,
         });
@@ -704,6 +719,7 @@ pub(super) fn ingest_planned(
     let retried = try_again(root, vault_id, planned, failed, job)?;
     if retried.stopped {
         return Ok(Ingested {
+            not_reached: not_reached(retried.imported, retried.lost.len()),
             unreadable: unreadable_lines(planned, &retried.lost),
             stopped: true,
         });
@@ -712,6 +728,7 @@ pub(super) fn ingest_planned(
     Ok(Ingested {
         unreadable: unreadable_lines(planned, &retried.lost),
         stopped: false,
+        not_reached: 0,
     })
 }
 
@@ -729,6 +746,7 @@ fn try_again(
     job: &Job,
 ) -> Result<Retried> {
     failed.sort_unstable_by_key(|&(index, _)| index);
+    let mut imported = 0usize;
     let mut lost = Vec::new();
     for at in 0..failed.len() {
         let (index, first) = failed[at];
@@ -738,12 +756,16 @@ fn try_again(
             }
             lost.extend(failed[at..].iter().copied());
             return Ok(Retried {
+                imported,
                 lost,
                 stopped: true,
             });
         }
         match ingest_file(root, vault_id, planned, &planned.files[index], job) {
-            Ok(None) => fs_seal_staged_wave(root, vault_id)?,
+            Ok(None) => {
+                imported += 1;
+                fs_seal_staged_wave(root, vault_id)?;
+            }
             Ok(Some(reason)) => {
                 lost.push((index, reason));
                 #[cfg(test)]
@@ -757,6 +779,7 @@ fn try_again(
                     lost.push((index, first));
                     lost.extend(failed[at + 1..].iter().copied());
                     return Ok(Retried {
+                        imported,
                         lost,
                         stopped: true,
                     });
@@ -766,6 +789,7 @@ fn try_again(
         }
     }
     Ok(Retried {
+        imported,
         lost,
         stopped: false,
     })
@@ -840,6 +864,7 @@ fn stream_files(
     job: &Job,
 ) -> Streamed {
     let _halt = HaltOnEnd(queue);
+    let mut imported = 0usize;
     let mut failed = Vec::new();
     let mut end = Ok(());
     while let Some((index, file)) = queue.take() {
@@ -849,6 +874,8 @@ fn stream_files(
         }
         match ingest_file(root, vault_id, planned, file, job) {
             Ok(None) => {
+                // Staged and durable: the seal of a stop's end names it too.
+                imported += 1;
                 if let Err(error) = fs_seal_staged_wave(root, vault_id) {
                     end = Err(error);
                     break;
@@ -865,7 +892,11 @@ fn stream_files(
             }
         }
     }
-    Streamed { failed, end }
+    Streamed {
+        imported,
+        failed,
+        end,
+    }
 }
 
 /// Stream one file into the vault, where `planned` lands it; its folder is
@@ -1028,11 +1059,14 @@ pub fn import_logical_os_path(
         ready_to_copy(root, &mut planned, blocked_items)?;
         let left_out = blocked_count(&planned);
         let mut unreadable = ImportUnreadable::default();
+        let mut not_reached = 0;
         let filled = fill_new_vault(root, config, new_password, preset, job, |id| {
             let ingested = ingest_planned(root, id, &planned, import_slots(), job)?;
             // The stop answers through the unfinished fill, which keeps or
-            // removes the vault. The files already left out ride on the answer.
+            // removes the vault. The files already left out, and the count
+            // of those the stop kept out, ride on the answer.
             unreadable = ingested.unreadable;
+            not_reached = ingested.not_reached;
             if ingested.stopped {
                 return Err(UprivError::JobCancelled);
             }
@@ -1045,6 +1079,7 @@ pub fn import_logical_os_path(
         Ok(ImportedVault {
             left_out,
             unreadable,
+            not_reached,
             ..filled
         })
     })
@@ -1123,8 +1158,21 @@ pub fn ingest_import_reader(
     })
 }
 
-/// Drop an in-progress import without flushing a backup, then delete the vault.
+/// Drop the import of a new vault that has not finished, without flushing a
+/// backup, then delete the vault: a phone's picked folder, when no file got
+/// in. Only a vault an import is filling goes: one whose `config.toml` holds
+/// `[importing]`, or whose create is recorded as unfinished. Any other vault,
+/// open or closed, is refused (`VaultNotImporting`) and left as it is. A
+/// vault already gone leaves only its record to drop.
 pub fn abort_import_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
+    let vault_dir = root.vault_dir(vault_id)?;
+    if vault_dir.host_is_dir()
+        && !crate::config::load_vault_config(&vault_dir)
+            .is_ok_and(|config| config.importing.is_some())
+        && !crate::runtime_state::vault_recorded_unfinished(root, vault_id)
+    {
+        return Err(UprivError::VaultNotImporting);
+    }
     delete_failed_import(root, vault_id)
 }
 
@@ -1473,7 +1521,7 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn a_stop_names_a_file_already_left_out_and_not_one_not_started() {
+    fn a_stop_names_a_file_already_left_out_and_counts_the_ones_not_started() {
         let _reset = ResetLeftOutStop;
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
         let dir = _tmp.path().join("Album");
@@ -1503,6 +1551,11 @@ mode = "encrypted_dir"
         assert_eq!(
             ingested.unreadable.items,
             [line("Album/a.txt", ImportBlockReason::Missing)]
+        );
+        assert_eq!(
+            ingested.not_reached,
+            planned.files.len() - at - 1,
+            "every file after the one left out"
         );
         assert_eq!(files_in(&root), before);
         abort_import_vault(&root, "notes").unwrap();
@@ -1568,8 +1621,19 @@ mode = "encrypted_dir"
     }
 
     /// A new vault open for an import, as [`fill_new_vault`] opens it.
+    /// The vault `notes` made for an import, as a phone's picked folder makes
+    /// it (marked `[importing]`), with its import session open.
     fn ingest_session(root: &VaultRoot) {
-        crate::create_vault(root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault_as_job(
+            root,
+            config(),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+            None,
+            true,
+            &crate::test_support::test_job_id(),
+        )
+        .unwrap();
         open_import_session(root, "notes", b"pass-word-ok").unwrap();
     }
 
@@ -1992,11 +2056,40 @@ mode = "encrypted_dir"
         crate::close_vault(&root, "notes").unwrap();
     }
 
+    /// The discard of an import refuses a vault no import is filling, closed
+    /// or open, and leaves it as it is, its session and what it wrote with
+    /// it. A vault made for an import goes.
+    #[test]
+    fn the_discard_of_an_import_refuses_a_vault_no_import_fills() {
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        crate::create_vault(&root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        assert!(matches!(
+            abort_import_vault(&root, "notes"),
+            Err(UprivError::VaultNotImporting)
+        ));
+        crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/kept.txt", b"kept").unwrap();
+        assert!(matches!(
+            abort_import_vault(&root, "notes"),
+            Err(UprivError::VaultNotImporting)
+        ));
+        assert!(crate::session::is_vault_open_at(&dir));
+        crate::close_vault(&root, "notes").unwrap();
+        crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(files_in(&root), ["kept.txt"]);
+        crate::close_vault(&root, "notes").unwrap();
+
+        let (_other, fresh) = crate::test_support::vault_root_with(&[]);
+        ingest_session(&fresh);
+        abort_import_vault(&fresh, "notes").unwrap();
+        assert!(!fresh.vault_dir("notes").unwrap().host_exists());
+    }
+
     #[test]
     fn a_reserved_stream_name_aborts_and_leaves_no_vault() {
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
-        open_import_session(&root, "notes", b"pass-word-ok").unwrap();
+        ingest_session(&root);
         ingest_import_reader(&root, "notes", "ok.txt", &mut &b"keep"[..], &job()).unwrap();
         let err = ingest_import_reader(&root, "notes", "upriv-seed.txt", &mut &b"no"[..], &job())
             .unwrap_err();

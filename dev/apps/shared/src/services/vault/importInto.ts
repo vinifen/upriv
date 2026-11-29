@@ -3,6 +3,8 @@ import type { I18nParams } from "../../i18n/types";
 import { switchesMessage } from "../../domain/folder-lists";
 import {
   importLeftOutCount,
+  importStoppedOutCount,
+  importStoppedOutText,
   parseImportEnding,
   type ImportEnding,
 } from "../../domain/vault-create/importBlocked";
@@ -66,13 +68,17 @@ export function parseImportedInto(raw: unknown): ImportedInto {
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
 
-/** What the import did: the files that came in and those left out, or the stop. */
+/**
+ * What the import did: the files that came in and those left out, or the
+ * stop, with the files that did not get in.
+ */
 function importedIntoLine(result: ImportedInto, name: string, t: Translate): string {
   const landed = result.name;
   if (result.stopped) {
-    return result.imported > 0
-      ? t("toast.import_into_stopped", { name, landed })
-      : t("toast.import_into_stopped_nothing", { name });
+    if (result.imported === 0) return t("toast.import_into_stopped_nothing", { name });
+    const stopped = t("toast.import_into_stopped", { name, landed });
+    const out = importStoppedOutText(importStoppedOutCount(result), t);
+    return out ? `${stopped} ${out}` : stopped;
   }
   const done =
     result.imported === 1

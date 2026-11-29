@@ -120,9 +120,10 @@ struct VaultFsImportOsFileParams {
     parent_path: String,
     name: String,
     os_path: String,
-    /// The folder the batch's chosen items came from: when the file cannot
-    /// be read and this folder no longer answers either, the batch's source
-    /// is gone (`import_source_gone`).
+    /// The chosen item the file came from (the dropped or picked folder, or
+    /// the folder a chosen file sits in), an absolute path: when the file
+    /// cannot be read and this item no longer answers either, the batch's
+    /// source is gone (`import_source_gone`).
     source_folder: String,
     job: String,
 }
@@ -687,6 +688,13 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
+    let source_folder = Path::new(parsed.source_folder.trim());
+    if !source_folder.is_absolute() {
+        return err(
+            "invalid_request",
+            "sourceFolder must be an absolute path".into(),
+        );
+    }
     let root = match require_vault_root() {
         Ok(root) => root,
         Err(response) => return response,
@@ -697,7 +705,7 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
         &parsed.parent_path,
         parsed.name.trim(),
         Path::new(parsed.os_path.trim()),
-        Path::new(parsed.source_folder.trim()),
+        source_folder,
         &parsed.job,
     ) {
         Ok((path, revision)) => ok(json!({ "path": path, "revision": revision })),
@@ -1108,12 +1116,14 @@ fn imported_vault_answer(root: &VaultRoot, imported: ImportedVault) -> RpcRespon
             "vault": super::vault_list_item_json(&item),
             "leftOut": imported.left_out,
             "unreadable": super::unreadable_json(&imported.unreadable),
+            "notReached": imported.not_reached,
             "stopped": imported.stopped,
             "removed": false,
         })),
         Err(_) if imported.stopped && vault_folder_missing(root, &imported.id) => ok(json!({
             "leftOut": imported.left_out,
             "unreadable": super::unreadable_json(&imported.unreadable),
+            "notReached": imported.not_reached,
             "stopped": true,
             "removed": true,
         })),
@@ -1322,6 +1332,7 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
                 "imported": imported.imported,
                 "leftOut": imported.left_out,
                 "unreadable": super::unreadable_json(&imported.unreadable),
+                "notReached": imported.not_reached,
                 "stopped": imported.stopped,
                 "close": super::close_outcome_json(&imported.closed),
             });

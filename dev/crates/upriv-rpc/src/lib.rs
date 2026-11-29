@@ -1765,6 +1765,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         }
         upriv_core::UprivError::VaultDeleting => ("vault_deleting", None),
         upriv_core::UprivError::VaultImportUnfinished => ("vault_import_unfinished", None),
+        upriv_core::UprivError::VaultNotImporting => ("vault_not_importing", None),
         upriv_core::UprivError::VaultLocked(p) => ("vault_locked", Some(p.as_path())),
         upriv_core::UprivError::VaultMountFailed(_) => ("vault_mount_failed", None),
         upriv_core::UprivError::ImportArchiveNotFound(p) => {
@@ -2266,6 +2267,28 @@ mod contract_tests {
                 error_code(&call(method, params)),
                 Some("invalid_request"),
                 "{method}"
+            );
+        }
+    }
+
+    /// A file manager import names the chosen item it came from by an
+    /// absolute path: an empty or relative one would make every file that
+    /// cannot be read read as the source gone.
+    #[test]
+    fn a_file_manager_import_names_its_source_by_an_absolute_path() {
+        for source in ["", "  ", "relative/folder"] {
+            let params = json!({
+                "id": "notes",
+                "parentPath": "/",
+                "name": "a.txt",
+                "osPath": "/tmp/a.txt",
+                "sourceFolder": source,
+                "job": "rpc-import",
+            });
+            assert_eq!(
+                error_code(&call("vault_fs_import_os_file", params)),
+                Some("invalid_request"),
+                "{source:?}"
             );
         }
     }

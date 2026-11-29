@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { formatImportOutcomeToast, importOutcomeToast } from "../importToast";
+import type { I18nParams } from "../../../i18n/types";
+import {
+  formatImportOutcomeToast,
+  formatStoppedImportToast,
+  importOutcomeToast,
+} from "../importToast";
+
+describe("formatStoppedImportToast", () => {
+  const t = (key: string, params?: I18nParams) =>
+    params ? `${key} ${Object.values(params).join(" ")}` : key;
+
+  it("says the batch stopped, with what got in and what did not", () => {
+    expect(formatStoppedImportToast(3, 0, t)).toBe("modal.file_manager.toast.import_stopped 3");
+    expect(formatStoppedImportToast(3, 1, t)).toBe(
+      "modal.file_manager.toast.import_stopped 3 toast.import_not_in_one",
+    );
+    expect(formatStoppedImportToast(3, 5, t)).toBe(
+      "modal.file_manager.toast.import_stopped 3 toast.import_not_in 5",
+    );
+  });
+});
 
 describe("importOutcomeToast", () => {
   it("returns null when nothing was imported or skipped", () => {

@@ -6,6 +6,7 @@ import {
   JobStopButton,
   Modal,
   PasswordInput,
+  Toast,
 } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useErrorToast } from "@/hooks/useErrorToast";
@@ -171,7 +172,7 @@ export function VaultSettingsModal({
   onStopStorageChange,
 }: VaultSettingsModalProps) {
   const { t } = useTranslation();
-  const { showError, show } = useErrorToast();
+  const { toast, dismiss, showError, show } = useErrorToast();
   const onNoticeRef = useRef(onNotice);
   onNoticeRef.current = onNotice;
   const notice = useCallback(
@@ -1123,6 +1124,8 @@ export function VaultSettingsModal({
           <ContentSkeleton label={t("modal.info.loading")} />
         )}
       </div>
+      {/* A portal: it shows above this window. */}
+      <Toast toast={toast} onDismiss={dismiss} />
     </Modal>
   );
 }

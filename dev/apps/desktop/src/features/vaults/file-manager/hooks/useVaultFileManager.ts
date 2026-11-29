@@ -7,6 +7,7 @@ import {
   treeMarkBehindRead,
   findNode,
   formatImportOutcomeToast,
+  formatStoppedImportToast,
   importLogicalFiles,
   importFileSlots,
   filesTooLarge,
@@ -46,6 +47,7 @@ import {
   dropPendingUnder,
   removeNode,
   activeImportWriteForPath,
+  leftOutReport,
   releaseLandedImportPaths,
   type ActiveImportWrite,
   type FileManagerEntry,
@@ -288,14 +290,21 @@ export function useVaultFileManager({
     [dropImportReport, entry.displayName],
   );
 
-  /** Name the files a finished batch could not read on their way in. */
+  /**
+   * Name the files a batch could not read on their way in. A batch the person
+   * stopped reads as stopped, with the count of the files it kept out.
+   */
   const reportLeftOut = useCallback(
-    (blocked: ImportBlocked) => {
+    (blocked: ImportBlocked, stoppedWith: { notReached: number } | null) => {
+      const report = leftOutReport(entry.displayName, {
+        unreadable: blocked,
+        notReached: stoppedWith?.notReached ?? 0,
+        stopped: stoppedWith !== null,
+        removed: false,
+      });
+      if (!report) return;
       const id = (importReportSeqRef.current += 1);
-      setImportReports((prev) => [
-        ...prev,
-        { id, vaultName: entry.displayName, blocked, stage: "left_out" },
-      ]);
+      setImportReports((prev) => [...prev, { id, ...report }]);
     },
     [entry.displayName],
   );
@@ -928,22 +937,29 @@ export function useVaultFileManager({
         },
       );
 
-      if (result.leftOut.count > 0) reportLeftOut(result.leftOut);
-      if (signal.aborted && result.importedPaths.length === 0) {
+      const stopped = signal.aborted;
+      reportLeftOut(result.leftOut, stopped ? { notReached: result.notReached } : null);
+      if (stopped && result.importedPaths.length === 0) {
         clearImportSession(sessionId);
         return;
       }
 
-      if (!signal.aborted && options?.openFirstViewable && !importPeekRef.current) {
+      if (!stopped && options?.openFirstViewable && !importPeekRef.current) {
         const toOpen = result.importedPaths.find((path) => fs.isFileViewable(vaultId, path));
         if (toOpen) dispatch({ type: "open_file", path: toOpen });
       }
-      const message = formatImportOutcomeToast(
-        result.importedPaths.length,
-        result.skippedInvalid,
-        result.skippedUnsupported,
-        (key, vars) => t(key, vars),
-      );
+      const message = stopped
+        ? formatStoppedImportToast(
+            result.importedPaths.length,
+            result.notReached + result.leftOut.count,
+            (key, vars) => t(key, vars),
+          )
+        : formatImportOutcomeToast(
+            result.importedPaths.length,
+            result.skippedInvalid,
+            result.skippedUnsupported,
+            (key, vars) => t(key, vars),
+          );
       if (message) showToast(message);
       if (result.writeFailureName) {
         showToast(

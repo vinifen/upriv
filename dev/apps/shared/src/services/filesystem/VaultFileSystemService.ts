@@ -81,8 +81,9 @@ export interface VaultFileSystemService {
    * as the job `job`. The file is in the sealed index when this resolves; a
    * stop rejects with `job_cancelled` and leaves nothing of it. A file that
    * cannot be read rejects with `import_source_unreadable`, or with
-   * `import_source_gone` when `sourceFolder`, the folder the batch's chosen
-   * items came from, no longer answers either.
+   * `import_source_gone` when `sourceFolder`, the folder it came from (the
+   * chosen folder, or the folder a chosen file sits in: `sourceFolderOf`),
+   * no longer answers either.
    */
   importFileFromOsPath(
     vaultId: string,

@@ -124,6 +124,31 @@ pub fn own_backups_name(folder_id: &str) -> String {
     format!("upriv-{folder_id}-backups")
 }
 
+/// Whether `dir` is a folder Upriv keeps a vault's zips in outside the data
+/// folder, for any vault: `upriv-<folder id>-backups` (a vault's row), or
+/// `<folder id>` inside `upriv-backups` (the app's row). Names compare the
+/// way [`super::names_folder`] compares them.
+pub(crate) fn is_backup_folder(dir: &Path) -> bool {
+    let Some(last) = dir.file_name().and_then(|last| last.to_str()) else {
+        return false;
+    };
+    let last = if cfg!(any(windows, target_os = "macos", target_os = "ios")) {
+        last.to_ascii_lowercase()
+    } else {
+        last.to_string()
+    };
+    let own = last
+        .strip_prefix("upriv-")
+        .and_then(|rest| rest.strip_suffix("-backups"));
+    if own.is_some_and(crate::paths::slug_id_is_valid) {
+        return true;
+    }
+    crate::paths::slug_id_is_valid(&last)
+        && dir
+            .parent()
+            .is_some_and(|parent| super::names_folder(parent, SHARED_BACKUPS_CONTAINER))
+}
+
 fn app_selected(app: &AppBackupFolders, device: &ThisDevice) -> BackupPlace {
     match app.devices.selection_here(device) {
         Selection::Row(number) => app
@@ -340,6 +365,34 @@ mod tests {
             BackupPlace::VaultRow(row(1, "/mnt/b/upriv-notes-backups")).dir(vault_dir, "notes"),
             PathBuf::from("/mnt/b/upriv-notes-backups")
         );
+    }
+
+    #[test]
+    fn a_backup_folder_is_one_a_row_choice_makes_for_any_vault() {
+        let vault_dir = Path::new("/data/.upriv/vaults/notes");
+        for place in [
+            BackupPlace::AppRow(row(1, "/mnt/b")),
+            BackupPlace::AppRow(row(1, "/mnt/b/upriv-backups")),
+            BackupPlace::VaultRow(row(1, "/mnt/b")),
+            BackupPlace::VaultRow(row(1, "/mnt/b/upriv-old-id-backups")),
+        ] {
+            assert!(
+                is_backup_folder(&place.dir(vault_dir, "old-id")),
+                "{place:?}"
+            );
+        }
+        for dir in [
+            "/home/alice",
+            "/home/alice/.ssh",
+            "/mnt/b/upriv-backups",
+            "/mnt/b/upriv--backups",
+            "/mnt/b/upriv-Notes Trip-backups",
+            "/mnt/b/other/notes",
+            "/",
+            "",
+        ] {
+            assert!(!is_backup_folder(Path::new(dir)), "{dir}");
+        }
     }
 
     #[test]

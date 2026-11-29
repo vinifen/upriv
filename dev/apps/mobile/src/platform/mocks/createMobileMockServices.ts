@@ -340,6 +340,7 @@ export function createMobileMockServices(): AppServices {
           vault: item,
           leftOut: 0,
           unreadable: emptyImportList(),
+          notReached: 0,
           stopped: false,
           removed: false,
         };

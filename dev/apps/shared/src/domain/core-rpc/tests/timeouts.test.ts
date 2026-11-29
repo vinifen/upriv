@@ -5,10 +5,15 @@ import {
   CORE_RPC_TIMEOUT_MS,
   MOBILE_ONLY_RPC_TIMEOUT_MS,
   dataFolderApplyTimeoutMs,
+  vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
 } from "../timeouts";
 
-/** Requests that carry a `job` id the person can stop, and the close. */
+/**
+ * Requests that carry a `job` id the person can stop, and the close. A file
+ * manager delete carries one only from the file manager, so its deadline is
+ * per call (`vaultFsDeleteTimeoutMs`), as a phone's data folder copy's is.
+ */
 const NO_DEADLINE = new Set<string>([
   CORE_RPC_COMMANDS.VAULT_CREATE,
   CORE_RPC_COMMANDS.VAULT_OPEN,
@@ -29,7 +34,6 @@ const NO_DEADLINE = new Set<string>([
   CORE_RPC_COMMANDS.VAULT_IMPORT_OS_PATH,
   CORE_RPC_COMMANDS.VAULT_IMPORT_INTO,
   CORE_RPC_COMMANDS.VAULT_FS_IMPORT_OS_FILE,
-  CORE_RPC_COMMANDS.VAULT_FS_DELETE,
   CORE_RPC_COMMANDS.VAULT_FS_HELD_DELETE,
   CORE_RPC_COMMANDS.VAULT_UNLOCKED_FOLDER_ATTACH,
   CORE_RPC_COMMANDS.BACKUP_SAVE,
@@ -61,5 +65,10 @@ describe("CORE_RPC_TIMEOUT_MS", () => {
   it("runs a phone's copy of its data folder as a job", () => {
     expect(dataFolderApplyTimeoutMs({ adoptPrivateRoot: true })).toBe(NO_DEADLINE_MS);
     expect(dataFolderApplyTimeoutMs({})).toBe(OPERATION_LIMIT_MS);
+  });
+
+  it("runs a file manager delete with a job until it ends, and one with none within the limit", () => {
+    expect(vaultFsDeleteTimeoutMs({ job: "job-1" })).toBe(NO_DEADLINE_MS);
+    expect(vaultFsDeleteTimeoutMs({})).toBe(OPERATION_LIMIT_MS);
   });
 });

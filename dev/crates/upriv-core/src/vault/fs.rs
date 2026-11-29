@@ -1665,8 +1665,9 @@ pub fn fs_write_from_reader(
 /// file and stage it for the next seal (see [`stage_import`]). Runs as the job
 /// `job_id`: a stop fails the next read, and the file never enters the index.
 /// A file that cannot be opened or read is `ImportSourceUnreadable`, unless
-/// `source_folder`, the folder the batch's chosen items came from, no longer
-/// answers either: then the batch's source is gone (`ImportSourceGone`).
+/// `source_folder`, the folder it came from (the chosen folder, or the folder
+/// a chosen file sits in), no longer answers either: then the batch's source
+/// is gone (`ImportSourceGone`).
 pub fn fs_import_from_os_path(
     root: &VaultRoot,
     vault_id: &str,

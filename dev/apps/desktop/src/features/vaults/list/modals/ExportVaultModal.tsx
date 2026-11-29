@@ -6,6 +6,7 @@ import {
   Modal,
   PasswordInput,
   SwitchRow,
+  Toast,
 } from "@/components/ui";
 import {
   PolicyRadioOption,
@@ -154,7 +155,7 @@ export function ExportVaultModal({
   onPasswordEdited,
 }: ExportVaultModalProps) {
   const { t } = useTranslation();
-  const { showError } = useErrorToast();
+  const { toast, dismiss, showError } = useErrorToast();
   const vaultService = useVaultService();
   const formatGroup = useId();
   const sevenZipPasswordRef = useRef<HTMLInputElement>(null);
@@ -474,6 +475,8 @@ export function ExportVaultModal({
           />
         </div>
       </div>
+      {/* A portal: it shows above this window. */}
+      <Toast toast={toast} onDismiss={dismiss} />
     </Modal>
   );
 }

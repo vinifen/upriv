@@ -46,12 +46,105 @@ export interface ImportBlocked {
  * `refused`: nothing was imported yet, and the person cancels or imports
  * without them (a new vault, or a file manager drop before its copy).
  * `left_out`: the rest was imported, and these failed on their way in.
+ * `stopped`: the person stopped the import, and these had failed to read
+ * before the stop; `notReached` counts the files the stop kept out, which no
+ * line names, and `removed` says the stop removed the new vault, since no
+ * file got in.
  */
-export interface ImportBlockedReport {
-  /** The vault the import was for. */
-  vaultName: string;
-  blocked: ImportBlocked;
-  stage: "refused" | "left_out";
+export type ImportBlockedReport =
+  | {
+      /** The vault the import was for. */
+      vaultName: string;
+      blocked: ImportBlocked;
+      stage: "refused" | "left_out";
+    }
+  | {
+      vaultName: string;
+      blocked: ImportBlocked;
+      stage: "stopped";
+      notReached: number;
+      removed: boolean;
+    };
+
+/** A line of an import's end window: an i18n key and its params. */
+export interface ImportBlockedLine {
+  key: I18nKey;
+  params?: I18nParams;
+}
+
+/** The copy of an import's end window for its report. */
+export interface ImportBlockedCopy {
+  title: I18nKey;
+  body: I18nKey;
+  /** How many items the list holds. */
+  count: ImportBlockedLine;
+  /** The files a stop kept out, which no line names; `null` when none. */
+  notReached: ImportBlockedLine | null;
+  /** Close is the only answer: the import ended, or the chosen item itself is blocked. */
+  closeOnly: boolean;
+}
+
+/** `one` for a count of 1, else `many` with the count. */
+function countLine(count: number, one: I18nKey, many: I18nKey): ImportBlockedLine {
+  return count === 1 ? { key: one } : { key: many, params: { count: String(count) } };
+}
+
+/**
+ * What an import's end window says for `report`. Refused, the person cancels
+ * or imports without the items, unless the chosen item itself is one. Left
+ * out, the rest is in the vault. Stopped, the window says so, and counts the
+ * files the stop kept out; when the stop removed the new vault, it says that
+ * too. Both ends of an import leave only Close.
+ */
+export function importBlockedCopy(report: ImportBlockedReport): ImportBlockedCopy {
+  const { blocked } = report;
+  switch (report.stage) {
+    case "refused":
+      return {
+        title: "modal.import_blocked.title",
+        body: blocked.whole ? "modal.import_blocked.body_whole" : "modal.import_blocked.body",
+        count: countLine(
+          blocked.count,
+          "modal.import_blocked.count_one",
+          "modal.import_blocked.count",
+        ),
+        notReached: null,
+        closeOnly: blocked.whole,
+      };
+    case "left_out":
+      return {
+        title: "modal.import_blocked.title_left_out",
+        body: "modal.import_blocked.body_left_out",
+        count: countLine(
+          blocked.count,
+          "modal.import_blocked.count_left_out_one",
+          "modal.import_blocked.count_left_out",
+        ),
+        notReached: null,
+        closeOnly: true,
+      };
+    case "stopped":
+      return {
+        title: "modal.import_blocked.title_stopped",
+        body: report.removed
+          ? "modal.import_blocked.body_stopped_removed"
+          : "modal.import_blocked.body_stopped",
+        count: countLine(
+          blocked.count,
+          "modal.import_blocked.count_stopped_one",
+          "modal.import_blocked.count_stopped",
+        ),
+        notReached:
+          report.notReached > 0
+            ? countLine(
+                report.notReached,
+                "modal.import_blocked.not_reached_one",
+                "modal.import_blocked.not_reached",
+              )
+            : null,
+        closeOnly: true,
+      };
+  }
 }
 
 export const IMPORT_BLOCK_REASON_I18N: Record<ImportBlockReason, I18nKey> = {
@@ -181,15 +274,21 @@ export function withTooLarge(
   );
 }
 
-/** How an import that filled a new vault ended. */
+/** How an import ended: one that filled a new vault, or one into a vault. */
 export interface ImportEnding {
   /** Items the walk found that cannot be imported, which the person chose to leave out. */
   leftOut: number;
   /**
    * Files the copy had already failed to read: left out, and named. A stop
-   * names those and does not name a file that was not started.
+   * names those, and counts the files it kept out (`notReached`).
    */
   unreadable: ImportBlocked;
+  /**
+   * The files the person's stop kept out, not started or cut short: counted,
+   * never named. Zero when the import was not stopped, or nothing counts
+   * them (an archive).
+   */
+  notReached: number;
   /** The person stopped it: the vault holds the files that got in, and opens like any other. */
   stopped: boolean;
   /**
@@ -199,33 +298,68 @@ export interface ImportEnding {
   removed: boolean;
 }
 
+/** A count from the wire: a missing or odd one is none. */
+function parseCount(raw: unknown): number {
+  return typeof raw === "number" && Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
+}
+
 /**
  * {@link ImportEnding} from an import's answer. A missing or odd `leftOut`
- * is none, a missing `unreadable` names nothing, only `stopped: true` is a
- * stop, and only `removed: true` says the new vault was removed.
+ * or `notReached` is none, a missing `unreadable` names nothing, only
+ * `stopped: true` is a stop, and only `removed: true` says the new vault was
+ * removed.
  */
 export function parseImportEnding(answer: Record<string, unknown>): ImportEnding {
-  const { leftOut } = answer;
+  const stopped = answer.stopped === true;
   return {
-    leftOut:
-      typeof leftOut === "number" && Number.isFinite(leftOut)
-        ? Math.max(0, Math.floor(leftOut))
-        : 0,
+    leftOut: parseCount(answer.leftOut),
     unreadable: parseImportList(answer.unreadable, false),
-    stopped: answer.stopped === true,
+    notReached: stopped ? parseCount(answer.notReached) : 0,
+    stopped,
     removed: answer.removed === true,
   };
 }
 
 /**
  * The end window of an import into `vaultName` whose copy left files out:
- * the window lists them with only Close. `null` when it left none out.
+ * the window lists them with only Close, as a stopped import when `ending`
+ * is a stop. `null` when it left none out: a stop's count of the files it
+ * kept out is in its toast.
  */
 export function leftOutReport(
   vaultName: string,
-  unreadable: ImportBlocked,
+  ending: Pick<ImportEnding, "unreadable" | "notReached" | "stopped" | "removed">,
 ): ImportBlockedReport | null {
-  return unreadable.count > 0 ? { vaultName, blocked: unreadable, stage: "left_out" } : null;
+  const blocked = ending.unreadable;
+  if (blocked.count === 0) return null;
+  return ending.stopped
+    ? {
+        vaultName,
+        blocked,
+        stage: "stopped",
+        notReached: ending.notReached,
+        removed: ending.removed,
+      }
+    : { vaultName, blocked, stage: "left_out" };
+}
+
+/** The files a stopped import did not get in: those it kept out, and those it failed to read. */
+export function importStoppedOutCount(ending: Pick<ImportEnding, "unreadable" | "notReached">) {
+  return ending.notReached + ending.unreadable.count;
+}
+
+/**
+ * The sentence a stopped import's toast ends with: how many files did not get
+ * in; empty when none.
+ */
+export function importStoppedOutText(
+  count: number,
+  t: (key: I18nKey, params?: I18nParams) => string,
+): string {
+  if (count === 0) return "";
+  return count === 1
+    ? t("toast.import_not_in_one")
+    : t("toast.import_not_in", { count: String(count) });
 }
 
 /** Every item an import left out: the walk's, as the person chose, and the copy's. */

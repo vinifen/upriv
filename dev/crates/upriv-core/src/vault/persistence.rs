@@ -272,6 +272,44 @@ impl VaultPersistence {
         }
     }
 
+    /// Drop every backup record that could reach a file outside this vault's
+    /// backup folders: a folder that is not an Upriv backup folder
+    /// ([`crate::folder_list::backup::is_backup_folder`]), a zip name that is
+    /// not one file name of a zip ([`super::backup::is_zip_file_name`]), and
+    /// a record whose folder is neither the data folder nor one left. Returns
+    /// how many went. The file is plain JSON in the data folder, which anyone
+    /// who can write that folder can edit, and these names are joined to
+    /// folders that rotation and Delete vault overwrite in.
+    fn drop_unsound_records(&mut self) -> usize {
+        let before =
+            self.backup_folders.len() + self.backups_written.len() + self.backups_deleting.len();
+        self.backup_folders
+            .retain(|folder| crate::folder_list::backup::is_backup_folder(Path::new(&folder.dir)));
+        let known: std::collections::HashSet<String> = self
+            .backup_folders
+            .iter()
+            .map(|folder| folder.reference.clone())
+            .chain([DATA_FOLDER_REF.to_string()])
+            .collect();
+        self.backups_written.retain(|written| {
+            known.contains(&written.folder) && super::backup::is_zip_file_name(&written.name)
+        });
+        self.backups_deleting.retain(|deleting| {
+            known.contains(&deleting.folder) && super::backup::is_zip_file_name(&deleting.name)
+        });
+        for record in self.backup_devices.values_mut() {
+            if record
+                .folder
+                .as_ref()
+                .is_some_and(|folder| !known.contains(folder))
+            {
+                record.folder = None;
+            }
+        }
+        before
+            - (self.backup_folders.len() + self.backups_written.len() + self.backups_deleting.len())
+    }
+
     /// The store was rewritten: no zip holds it as it is now. Each record
     /// keeps its last zip and what its files held, so the next close can
     /// tell a rewrite alone from changed files.
@@ -286,13 +324,18 @@ pub fn persistence_path(vault_dir: impl AsRef<Path>) -> PathBuf {
     vault_dir.as_ref().join(PERSISTENCE_FILE_NAME)
 }
 
+/// Read the vault's record. A backup record that could reach a file outside
+/// the vault's backup folders is left out and logged
+/// (`backup_records_dropped`), so no reader ever sees one, and the next write
+/// of the file drops it from the disk.
 pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<VaultPersistence>> {
+    let vault_dir = vault_dir.as_ref();
     let path = persistence_path(vault_dir);
     if !path.host_is_file() {
         return Ok(None);
     }
     let raw = crate::host_fs::read_to_string(&path)?;
-    let parsed: VaultPersistence =
+    let mut parsed: VaultPersistence =
         serde_json::from_str(&raw).map_err(|error| UprivError::VaultStoreInvalid {
             path: path.clone(),
             detail: format!("invalid persistence.json: {error}"),
@@ -305,6 +348,21 @@ pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<Vaul
                 parsed.format_version
             ),
         });
+    }
+    let dropped = parsed.drop_unsound_records();
+    if dropped > 0 {
+        let count = dropped.to_string();
+        let id = vault_dir.file_name().and_then(|name| name.to_str());
+        let fields: Vec<_> = id
+            .and_then(super::backup::vault_id_log_field)
+            .into_iter()
+            .chain([("count", count.as_str())])
+            .collect();
+        crate::logging::log_event(
+            crate::logging::LogLevel::Warn,
+            "backup_records_dropped",
+            &fields,
+        );
     }
     Ok(Some(parsed))
 }
@@ -552,6 +610,74 @@ mod tests {
         save_vault_persistence(dir.path(), &empty).unwrap();
         let raw = crate::host_fs::read_to_string(persistence_path(dir.path())).unwrap();
         assert!(!raw.contains("backups_deleting"));
+    }
+
+    #[test]
+    fn a_record_that_could_reach_outside_the_backup_folders_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |reference: &str, path: &str| BackupFolderRef {
+            reference: reference.into(),
+            device: "desk".into(),
+            system: DeviceSystem::Linux,
+            dir: path.into(),
+            reuse: false,
+        };
+        let deleting = |name: &str, folder: &str| DeletingZip {
+            name: name.into(),
+            folder: folder.into(),
+            saved: false,
+            mode: DeleteMode::Keys,
+        };
+        let desk = DeviceId::from_machine_id(b"desk");
+        let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
+        saved.backup_folders = vec![
+            folder("f1", "/mnt/b/upriv-notes-backups"),
+            folder("f2", "/home/alice"),
+        ];
+        saved.backups_written = vec![
+            written("20260101000000-notes.zip", "f1"),
+            written("20260102000000-notes.zip", "f2"),
+            written("/home/alice/.ssh/id_ed25519", DATA_FOLDER_REF),
+        ];
+        saved.backups_deleting = vec![
+            deleting("20260103000000-notes Trip.zip", DATA_FOLDER_REF),
+            deleting(
+                "20260104000000-notes x/../../../etc/passwd.zip",
+                DATA_FOLDER_REF,
+            ),
+            deleting("../../20260105000000-notes.zip", DATA_FOLDER_REF),
+            deleting("20260106000000-notes.zip", "f9"),
+        ];
+        saved.backup_devices.insert(
+            desk.clone(),
+            BackupDeviceRecord {
+                folder: Some("f2".into()),
+                ..BackupDeviceRecord::default()
+            },
+        );
+        save_vault_persistence(dir.path(), &saved).unwrap();
+
+        let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
+        assert_eq!(
+            loaded.backup_folders,
+            vec![folder("f1", "/mnt/b/upriv-notes-backups")]
+        );
+        assert_eq!(
+            loaded.backups_written,
+            vec![written("20260101000000-notes.zip", "f1")]
+        );
+        assert_eq!(
+            loaded.backups_deleting,
+            vec![deleting("20260103000000-notes Trip.zip", DATA_FOLDER_REF)]
+        );
+        assert_eq!(loaded.backup_devices[&desk].folder, None);
+
+        // The next write of the file holds none of them.
+        update_vault_persistence(dir.path(), "notes", |_| {}).unwrap();
+        let raw = crate::host_fs::read_to_string(persistence_path(dir.path())).unwrap();
+        for gone in ["/home/alice", "passwd", "../", "f2", "f9"] {
+            assert!(!raw.contains(gone), "{gone}");
+        }
     }
 
     #[test]

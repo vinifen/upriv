@@ -344,7 +344,7 @@ fn open_unlocked_session(
             // change; then the positions list goes before anything is
             // written, so it never describes a session.
             store.check_rewritten(config.security.overwrite.overwrites());
-            super::positions::remove(&store.store_dir());
+            store.take_list_out();
             // Reading needs no seal: a vault on a disk that refuses writes
             // still opens, and the session's next seal carries the records.
             if store.settle().is_err() {
@@ -3224,6 +3224,35 @@ mod erase_tests {
         }
     }
 
+    /// An open that cannot take the positions list out counts as one whose
+    /// list did not match: in a mode that overwrites it notes every file
+    /// rewritten, and it seals at once, so the list left on the disk no
+    /// longer matches, and a crash before any other seal still leaves the
+    /// next open noting every file.
+    #[test]
+    fn an_open_that_cannot_take_the_list_out_seals_so_it_stops_matching() {
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        fs_write_file(&root, "notes", "/a.bin", &patterned(CHUNK, 1)).unwrap();
+        close_vault(&root, "notes").unwrap();
+        let list = store(&root).join(POSITIONS_FILE_NAME);
+        let kept = crate::host_fs::read(&list).unwrap();
+        super::super::positions::fail_removal();
+        open_vault(&root, "notes", PW).unwrap();
+        assert_eq!(
+            crate::host_fs::read(&list).unwrap(),
+            kept,
+            "the list stayed"
+        );
+        let all = file_ids(&root);
+        assert_eq!(rewritten(&root), all);
+
+        assert!(abandon_session(&vault_dir(&root)));
+        crate::vault::remove_plain_leftover(&root, "notes", &test_job_id()).unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        assert_eq!(rewritten(&root), all);
+        close_vault(&root, "notes").unwrap();
+    }
+
     /// The create writes the positions list for its first index, every open
     /// takes it out before it writes anything, and every close writes it
     /// again, for the index it sealed, after its erase step and before its
@@ -3295,6 +3324,38 @@ mod erase_tests {
             let place = place_of(&root, &id);
             assert_eq!(place["old"] == true, mode.overwrites(), "{mode:?}: {place}");
         }
+    }
+
+    /// A close whose record swap cannot write, as on a drive with no room
+    /// left, still finishes: the blob is cut back to its length with its old
+    /// record, the positions list marks it `old`, and the file reads as it
+    /// was saved.
+    #[test]
+    fn a_close_whose_record_swap_cannot_write_still_finishes() {
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        // 80 full chunks: the blob ends half a MiB below a Padmé length, so
+        // its filler holds one slot, and an edit's piece goes there.
+        let body = patterned(80 * CHUNK, 9);
+        crate::vault::fs_write_from_reader(&root, "notes", "/big.bin", &mut body.as_slice())
+            .unwrap();
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        let node = node_of(&root, "big.bin");
+        let id = node.as_file().unwrap().0.to_string();
+        let blob = blob_of(&root, &node);
+        let len = crate::host_fs::symlink_metadata(&blob).unwrap().len();
+        fs_write_range(&root, "notes", "/big.bin", 10, b"edited").unwrap();
+        crate::store::fail_record_writes(1);
+        close_vault(&root, "notes").unwrap();
+        assert_eq!(crate::store::fail_record_writes(0), 0, "the close swapped");
+        assert_eq!(crate::host_fs::symlink_metadata(&blob).unwrap().len(), len);
+        assert_eq!(place_of(&root, &id)["old"], true);
+        open_vault(&root, "notes", PW).unwrap();
+        let read = fs_read_range(&root, "notes", "/big.bin", 0, 100).unwrap();
+        let mut want = body[..100].to_vec();
+        want[10..16].copy_from_slice(b"edited");
+        assert_eq!(read, want);
+        close_vault(&root, "notes").unwrap();
     }
 
     /// The save Back up first writes carries the list of the tree it saved.

@@ -190,8 +190,9 @@ pub struct VaultListItem {
     /// The mode a delete that started goes on with, while `[deleting]` is in
     /// its `config.toml`.
     pub delete_mode: Option<DeleteMode>,
-    /// The row is `recovery` because a quit or a crash cut off the import
-    /// that filled it: an unlock keeps the files it got in.
+    /// The row is `recovery` because an error after files got in, a quit, or
+    /// a crash cut off the import that filled it: an unlock keeps the files
+    /// it got in.
     pub import_unfinished: bool,
     /// A plaintext folder from an earlier session waits to be removed. Its
     /// folder path, mode, and name are locked until then.

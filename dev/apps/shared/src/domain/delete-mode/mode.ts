@@ -4,8 +4,10 @@ import type { PolicyRadioBadge } from "../vault-settings/policyRadioBadge";
 /**
  * How a delete removes its files (core `DeleteMode`), for a vault and for
  * backups alike: `keys` overwrites what lets a password open them (the
- * header and index files, every key copy, the same pieces inside a backup
- * zip), `all` overwrites every byte, and `none` removes them as they are.
+ * header, index, positions, and `persistence.json` files, every key copy,
+ * every piece's nonce block, every record, the `config.toml` a vault's
+ * delete replaced when it began, and the same pieces inside a backup zip),
+ * `all` overwrites every byte, and `none` removes them as they are.
  */
 export type DeleteMode = "none" | "keys" | "all";
 

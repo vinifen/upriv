@@ -225,7 +225,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
     expect(vaultStatusLabelKey(status, "trip", {}, kept)).toBe("vault.status.import_unfinished");
   });
 
-  it("names files a stop had already failed to read, and drops the vault when none got in", async () => {
+  it("names files a stop had already failed to read in a stopped window, and drops the vault when none got in", async () => {
     const hook = await renderScreen([]);
     const result = buildCreateVaultResult(
       { ...createEmptyCreateVaultDraft([]), source: "scratch", displayName: "Trip" },
@@ -242,6 +242,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
           items: [{ path: "a.txt", reason: "permission" }],
           whole: false,
         },
+        notReached: 4,
         stopped: true,
         removed: true,
       }),
@@ -249,7 +250,9 @@ describe("useVaultListScreen: a create that did not complete", () => {
     expect(hook.result.current.list.vaults).toEqual([]);
     expect(hook.result.current.importBlocked.report).toMatchObject({
       vaultName: "Trip",
-      stage: "left_out",
+      stage: "stopped",
+      notReached: 4,
+      removed: true,
     });
   });
 });
@@ -291,7 +294,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     expect(mocks.vaultService.listVaults.mock.calls.length).toBeGreaterThan(listsBefore);
   });
 
-  it("names files a stop had already failed to read", async () => {
+  it("names files a stop had already failed to read in a stopped window", async () => {
     const hook = await renderScreen([NOTES]);
     const { answer } = await startImport(hook);
     await act(async () =>
@@ -300,14 +303,18 @@ describe("useVaultListScreen: an import into a vault", () => {
           name: "Photos",
           imported: 1,
           stopped: true,
+          notReached: 2,
           unreadable: { count: 1, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
         }),
       ),
     );
     expect(hook.result.current.toast.toast?.message).toContain("toast.import_into_stopped");
+    expect(hook.result.current.toast.toast?.message).toContain("toast.import_not_in");
     expect(hook.result.current.importBlocked.report).toMatchObject({
       vaultName: "Notes",
-      stage: "left_out",
+      stage: "stopped",
+      notReached: 2,
+      removed: false,
     });
   });
 

@@ -4,11 +4,11 @@
 //!
 //! `none` removes the files as they are. `keys` overwrites what opens data
 //! ([`Reach`]): the header and index files, the positions list,
-//! `persistence.json`, `config.toml`, and in each blob its key copy, the
-//! block that holds each piece's nonce, and every record, by the slot rule
-//! with the vault's positions list (`store::slot_ranges`), or the whole blob
-//! when the list cannot place it; inside each backup zip the same pieces,
-//! with the zip's own list ([`store_zip_ranges`]). `all` overwrites every
+//! `persistence.json`, and in each blob its key copy, the block that holds
+//! each piece's nonce, and every record, by the slot rule with the vault's
+//! positions list (`store::slot_ranges`), or the whole blob when the list
+//! cannot place it; inside each backup zip the same pieces, with the zip's
+//! own list ([`store_zip_ranges`]). `all` overwrites every
 //! byte, in two passes ([`Eraser::passes`]): the `keys` ranges of every file
 //! of the erase first, made durable, then every other byte, so an erase cut
 //! short anywhere leaves nothing that opens. The engine never unlocks a
@@ -94,7 +94,7 @@ impl DeleteMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach<'a> {
     /// The whole file: a header or index file, the positions list,
-    /// `persistence.json`, `config.toml`, a blob the slot rule cannot place.
+    /// `persistence.json`, a blob the slot rule cannot place.
     Whole,
     /// Its first [`KEY_COPY_LEN`] bytes, where every blob keeps its key copy:
     /// what the first pass reaches in an item of the waiting folder
@@ -109,6 +109,9 @@ pub(crate) enum Reach<'a> {
     ZipPieces,
     /// Nothing: a file that holds no key.
     NoKeys,
+    /// Only its name, in every mode: a file that holds nothing left to
+    /// hide, such as `config.toml` once a delete wrote it down to its mark.
+    Name,
 }
 
 /// What happens to a file's name once its overwrite is on the disk.
@@ -479,7 +482,7 @@ impl<'a> Eraser<'a> {
     /// `all` every byte counts, both passes together.
     fn count(&mut self, path: &Path, len: u64, reach: Reach<'_>, mode: DeleteMode) {
         let bytes = match (mode, reach) {
-            (DeleteMode::None, _) | (DeleteMode::Keys, Reach::NoKeys) => 0,
+            (_, Reach::Name) | (DeleteMode::None, _) | (DeleteMode::Keys, Reach::NoKeys) => 0,
             (DeleteMode::All, _) | (DeleteMode::Keys, Reach::Whole) => len,
             (DeleteMode::Keys, Reach::KeyCopy) => len.min(KEY_COPY_LEN),
             (DeleteMode::Keys, Reach::Pieces(_) | Reach::ZipPieces) => {
@@ -510,7 +513,7 @@ impl<'a> Eraser<'a> {
         let ranges = match reach {
             Reach::Whole => None,
             Reach::KeyCopy => Some(vec![(0, KEY_COPY_LEN)]),
-            Reach::NoKeys => Some(Vec::new()),
+            Reach::NoKeys | Reach::Name => Some(Vec::new()),
             Reach::Pieces(runs) => self
                 .planned
                 .remove(path)
@@ -715,7 +718,7 @@ fn read_ranges(path: &Path, len: u64, reach: Reach<'_>) -> Option<Vec<(u64, u64)
             slot_pieces(&mut file, runs, len)
         }
         Reach::ZipPieces => store_zip_ranges(path),
-        Reach::Whole | Reach::KeyCopy | Reach::NoKeys => None,
+        Reach::Whole | Reach::KeyCopy | Reach::NoKeys | Reach::Name => None,
     }
 }
 
@@ -759,6 +762,7 @@ fn complement(ranges: &[(u64, u64)], len: u64) -> Vec<(u64, u64)> {
 /// True when `mode` overwrites some of a file `reach` describes.
 fn overwrites_any(reach: Reach<'_>, mode: DeleteMode) -> bool {
     match mode {
+        _ if reach == Reach::Name => false,
         DeleteMode::None => false,
         DeleteMode::Keys => reach != Reach::NoKeys,
         DeleteMode::All => true,

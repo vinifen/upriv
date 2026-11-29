@@ -169,14 +169,20 @@ describe("folder import name policy", () => {
 });
 
 describe("sourceFolderOf", () => {
-  it("is the folder the chosen item sits in", () => {
-    expect(sourceFolderOf("/home/a/Trip/day0/x.jpg", "Trip/day0/x.jpg")).toBe("/home/a");
+  it("is the chosen folder for a file inside one", () => {
+    expect(sourceFolderOf("/home/a/Trip/day0/x.jpg", "Trip/day0/x.jpg")).toBe("/home/a/Trip");
+    expect(sourceFolderOf("/mnt/usb/Photos/y.jpg", "Photos/y.jpg")).toBe("/mnt/usb/Photos");
+    expect(sourceFolderOf("C:\\Users\\a\\Trip\\x.jpg", "Trip/x.jpg")).toBe("C:\\Users\\a\\Trip");
+  });
+
+  it("is the folder a file chosen alone sits in", () => {
     expect(sourceFolderOf("/home/a/x.jpg", "x.jpg")).toBe("/home/a");
-    expect(sourceFolderOf("C:\\Users\\a\\Trip\\x.jpg", "Trip/x.jpg")).toBe("C:\\Users\\a");
+    expect(sourceFolderOf("C:\\Users\\a\\x.jpg", "x.jpg")).toBe("C:\\Users\\a");
   });
 
   it("keeps a drive's or the system's root", () => {
     expect(sourceFolderOf("/x.jpg", "x.jpg")).toBe("/");
     expect(sourceFolderOf("D:\\x.jpg", "x.jpg")).toBe("D:\\");
+    expect(sourceFolderOf("/Trip/x.jpg", "Trip/x.jpg")).toBe("/Trip");
   });
 });

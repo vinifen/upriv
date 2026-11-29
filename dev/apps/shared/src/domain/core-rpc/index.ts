@@ -4,6 +4,7 @@ export {
   MOBILE_ONLY_RPC_TIMEOUT_MS,
   vaultImportProbeTimeoutMs,
   dataFolderApplyTimeoutMs,
+  vaultFsDeleteTimeoutMs,
 } from "./timeouts";
 export {
   isRpcError,

@@ -25,7 +25,8 @@ import {
   PasswordInput,
   SwitchRow,
 } from "@/components/ui";
-import { useTranslation } from "@/i18n";
+import { useTranslation, type I18nKey } from "@/i18n";
+import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useCreateVaultService, useVaultService } from "@/platform/services";
 
 interface ImportIntoVaultModalProps {
@@ -71,7 +72,10 @@ function ImportIntoVaultWindow({
   const vaultService = useVaultService();
   const createVaultService = useCreateVaultService();
   const passwordId = useId();
+  const sourceId = useId();
   const kept = retry?.vaultId === vault.id ? retry : null;
+  /** Why the last pick failed; `null` once a pick answers. */
+  const [pickError, setPickError] = useState<I18nKey | null>(null);
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState(kept?.errorKey ?? null);
   const [source, setSource] = useState<ImportIntoSource | null>(kept?.choice.source ?? null);
@@ -87,13 +91,17 @@ function ImportIntoVaultWindow({
     !blocked && password.length > 0 && source !== null && backup !== null && passwordError === null;
 
   const choose = (kind: ImportIntoSource["kind"]) => {
+    setPickError(null);
     const picked =
       kind === "file"
-        ? createVaultService.selectImportPackageForProbe()
-        : createVaultService.selectImportFolder?.();
-    void picked?.then((answer) => {
-      if (answer) setSource({ path: answer.path, name: answer.fileName, kind });
-    });
+        ? createVaultService.selectImportPackageForProbe(t("vault.import.pick_file_title"))
+        : createVaultService.selectImportFolder?.(t("vault.import.pick_folder_title"));
+    void picked?.then(
+      (answer) => {
+        if (answer) setSource({ path: answer.path, name: answer.fileName, kind });
+      },
+      (error: unknown) => setPickError(desktopErrorI18nKey(error, "error.unexpected")),
+    );
   };
 
   const submit = () => {
@@ -183,16 +191,13 @@ function ImportIntoVaultWindow({
               </p>
             ) : null}
           </SettingsField>
-          <div className="space-y-2">
-            <p
-              className={[
-                "text-sm font-medium",
-                blocked ? "text-on-surface-variant opacity-60" : "text-on-surface",
-              ].join(" ")}
-            >
-              {t("modal.import_into.source")}
-            </p>
+          <SettingsField
+            label={t("modal.import_into.source")}
+            htmlFor={sourceId}
+            disabled={blocked}
+          >
             <PathField
+              id={sourceId}
               value={source?.name ?? ""}
               openPath={source?.path ?? ""}
               readOnly
@@ -208,12 +213,17 @@ function ImportIntoVaultWindow({
                 </Button>
               ) : null}
             </div>
+            {pickError ? (
+              <p role="alert" className="text-xs text-on-error-container">
+                {t(pickError)}
+              </p>
+            ) : null}
             {landing ? (
               <p className="text-xs leading-relaxed text-on-surface-variant">
                 {t("modal.import_into.lands", landing)}
               </p>
             ) : null}
-          </div>
+          </SettingsField>
           <SwitchRow
             checked={backup ?? false}
             disabled={backup === null}

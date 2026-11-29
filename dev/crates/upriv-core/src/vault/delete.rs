@@ -5,7 +5,10 @@
 //! 1. The delete is recorded in `config.toml` (`[deleting]`, with the mode
 //!    and the outside-backups choice) and flushed. From then the vault's row
 //!    is `deleting` and nothing opens or changes it
-//!    ([`UprivError::VaultDeleting`]).
+//!    ([`UprivError::VaultDeleting`]). In a mode that overwrites, the file
+//!    is written down to what lists the row, the wipe settings, and the
+//!    mark, and the file it replaced, which held the password hint, the
+//!    note, and the folder lists, is overwritten whole ([`mark_deleting`]).
 //! 2. A leftover plain-text folder is wiped, every byte, whatever the mode.
 //! 3. The zips the vault keeps outside the data folder are read from
 //!    `persistence.json`, its only record of them, and each folder that holds
@@ -23,12 +26,13 @@
 //!    `persistence.json`, and anything else in the folder. `all` runs that
 //!    order twice ([`Eraser::passes`]): first what `keys` overwrites in every
 //!    file, made durable, then every other byte; names go in the second.
-//!    Then `config.toml`, then the empty folder.
+//!    Then `config.toml`, of which only the name goes, then the empty folder.
 //!
-//! `config.toml` goes last, once every other name is gone: at every point a
-//! crash or a quit can stop the delete, the row is there, as `deleting`, and
-//! starting the delete again (Continue) goes on from what is left, with the
-//! choice it began with, from the first pass. Delete now (`job_hurry`, or
+//! `config.toml` goes last, once every other name is gone, and is never
+//! overwritten there: at every point a crash, a quit, or a removal that
+//! fails can stop the delete, the row is there, as `deleting`, and starting
+//! the delete again (Continue) goes on from what is left, with the choice it
+//! began with, from the first pass. Delete now (`job_hurry`, or
 //! `now`) removes what is not overwritten yet with no overwrite. A quit stops
 //! a running delete where it is; nothing goes on by itself at launch.
 
@@ -37,7 +41,8 @@ use std::path::{Path, PathBuf};
 use crate::config::vault_config::VaultDeletingSection;
 use crate::config::{
     load_app_settings_at, load_vault_config, remove_vault_from_groups, save_vault_config,
-    update_app_settings, vault_config_path, VaultConfig,
+    serialize_vault_config_toml, update_app_settings, vault_config_path, VaultConfig,
+    VaultIdentitySection,
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
@@ -45,7 +50,7 @@ use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    VaultRoot, ERASING_DIR_NAME, HELD_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
+    VaultRoot, ASIDE_MARK, ERASING_DIR_NAME, HELD_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
 };
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
@@ -57,7 +62,7 @@ use super::backup::{backup_file_reach, outside_zips, OutsideZips};
 use super::erase::{DeleteMode, Eraser, Reach};
 use super::persistence::persistence_path;
 use super::positions::PositionsList;
-use super::wipe::WipeOptions;
+use super::wipe::{CopyPart, PreviousCopies, WipeOptions};
 
 fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir)
@@ -205,7 +210,7 @@ fn delete_as(
         // another Upriv still has this vault open. Every refusal comes before
         // the delete is recorded, so a refused delete leaves no mark.
         let _lock = crate::lockfile::acquire_vault_lock(lock_path)?;
-        let choice = mark_deleting(&vault_dir, config, choice)?;
+        let choice = mark_deleting(&vault_dir, config, choice, opts)?;
         super::plain::clear_for_delete(root, vault_id, &vault_dir)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
         record_unlock_success(&vault_dir);
@@ -237,17 +242,60 @@ fn delete_as(
 /// Record the delete in `config.toml` and flush it, unless a delete that did
 /// not finish recorded it already. Returns the choice the delete goes on
 /// with: the one it began with.
+///
+/// In a mode that overwrites, the file is written down to its mark
+/// ([`deleting_config`]), and the file it replaced is overwritten whole, with
+/// `opts`, once the new one is surely in place, as a header copy is. So the
+/// last step only removes its name, and a removal that fails leaves a file
+/// that reads.
 fn mark_deleting(
     vault_dir: &Path,
     mut config: VaultConfig,
     choice: VaultDeletingSection,
+    opts: WipeOptions,
 ) -> Result<VaultDeletingSection> {
     if let Some(recorded) = config.deleting {
         return Ok(recorded);
     }
-    config.deleting = Some(choice);
-    save_vault_config(vault_dir, &config)?;
+    if choice.mode.overwrites() {
+        let body = serialize_vault_config_toml(&deleting_config(&config, choice))?;
+        PreviousCopies::Erase(opts).write_alone(
+            &vault_dir.join(STORE_DIR_NAME),
+            &vault_config_path(vault_dir),
+            body.as_bytes(),
+            CopyPart::Whole,
+        )?;
+    } else {
+        config.deleting = Some(choice);
+        save_vault_config(vault_dir, &config)?;
+    }
     Ok(choice)
+}
+
+/// `config.toml` of a vault a delete in a mode that overwrites runs on: what
+/// lists the row (`[vault]` id, name, order, hidden), its storage copy, the
+/// `[security]` a Continue erases with, its marks, and `choice`. The password
+/// hint, the note, and every list of folders are left out.
+fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultConfig {
+    VaultConfig {
+        vault: VaultIdentitySection {
+            id: config.vault.id.clone(),
+            display_name: config.vault.display_name.clone(),
+            order: config.vault.order,
+            note: String::new(),
+            hidden: config.vault.hidden,
+            password_hint: String::new(),
+        },
+        storage: config.storage,
+        unlocked_folder: Default::default(),
+        backup: Default::default(),
+        security: config.security.clone(),
+        auto_close: Default::default(),
+        file_manager: Default::default(),
+        seven_zip: Default::default(),
+        deleting: Some(choice),
+        importing: config.importing.clone(),
+    }
 }
 
 /// Release what this process still holds of the vault: a recorded mount.
@@ -269,9 +317,10 @@ fn release_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
 /// in each blob of `store/data/` that `list` places, its key copy, the block
 /// at the start of every slot, and every record ([`Reach::Pieces`]); any
 /// other file of `store/data/`, every file of `held/` and the waiting folder,
-/// the header and index files, the positions list, `persistence.json`, and
-/// `config.toml` whole; what opens each zip in `backups/`; nothing in any
-/// other file.
+/// the header and index files, the positions list, `persistence.json`, and a
+/// `config.toml` a crash left aside whole; what opens each zip in
+/// `backups/`; nothing in any other file. `config.toml` itself loses only its
+/// name, in every mode ([`mark_deleting`]).
 fn vault_reach<'a>(
     vault_dir: &Path,
     list: Option<&'a PositionsList>,
@@ -284,14 +333,26 @@ fn vault_reach<'a>(
         store.join(HEADER_DIR_NAME),
         store.join(INDEX_DIR_NAME),
     ];
-    let whole_files = [
-        store.join(POSITIONS_FILE_NAME),
-        persistence_path(vault_dir),
-        vault_config_path(vault_dir),
-    ];
+    let whole_files = [store.join(POSITIONS_FILE_NAME), persistence_path(vault_dir)];
+    let config = vault_config_path(vault_dir);
+    // The file the mark's write sets aside on Windows and in a storage-access
+    // folder (`config.toml.old.<pid>.<nonce>`), until it is erased.
+    let config_aside = config
+        .file_name()
+        .map(|name| format!("{}{ASIDE_MARK}", name.to_string_lossy()))
+        .unwrap_or_default();
     let backups = vault_dir.join(DATA_FOLDER_BACKUPS_DIR);
     move |path: &Path| {
-        if path.starts_with(&data) {
+        if path == config {
+            Reach::Name
+        } else if path.parent() == config.parent()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&config_aside))
+        {
+            Reach::Whole
+        } else if path.starts_with(&data) {
             list.and_then(|list| list.runs_of(blob_file_id(path)?))
                 .map_or(Reach::Whole, Reach::Pieces)
         } else if whole.iter().any(|dir| path.starts_with(dir))
@@ -365,13 +426,35 @@ fn erase_vault(
         }
         Ok(())
     })?;
-    // `config.toml` goes only once every other name is gone, in one pass, so
-    // a removal that fails, or a cut in the first pass of `all`, keeps the
-    // `[deleting]` mark and Continue.
-    eraser.file(&config, Reach::Whole, mode)?;
+    // `config.toml` goes only once every other name is gone, in one pass,
+    // and only its name: a removal that fails, or a cut in the first pass of
+    // `all`, keeps a file that reads, with the `[deleting]` mark and
+    // Continue.
+    #[cfg(test)]
+    if take_failed_config_removal() {
+        return Err(std::io::Error::other("test: config.toml is held").into());
+    }
+    eraser.file(&config, Reach::Name, mode)?;
     eraser.settle()?;
     crate::host_fs::remove_dir(vault_dir)?;
     Ok(kept)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The next removal of `config.toml` on this thread fails, as one an
+    /// indexer or an antivirus holds open fails on Windows.
+    static FAILED_CONFIG_REMOVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, unix))]
+fn fail_config_removal() {
+    FAILED_CONFIG_REMOVAL.with(|fail| fail.set(true));
+}
+
+#[cfg(test)]
+fn take_failed_config_removal() -> bool {
+    FAILED_CONFIG_REMOVAL.with(|fail| fail.replace(false))
 }
 
 /// What the folder `dir` holds besides `handled`; nothing when it is gone.
@@ -794,6 +877,44 @@ mod tests {
         delete(&root, DeleteMode::None, false).unwrap();
         for (link, _) in &links {
             assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+        }
+    }
+
+    /// In a mode that overwrites, the delete writes `config.toml` down to
+    /// what lists the row and its mark when it begins, and overwrites the
+    /// file that held the rest: the hint, the note, the folder lists. Its
+    /// last step removes only the name, so a removal that fails leaves a
+    /// file that reads, the row `deleting` with Continue, which ends it.
+    #[cfg(unix)]
+    #[test]
+    fn config_toml_keeps_only_its_mark_and_a_removal_that_fails_keeps_continue() {
+        for mode in [DeleteMode::Keys, DeleteMode::All] {
+            let (tmp, root) = notes();
+            let dir = root.vault_dir("notes").unwrap();
+            let mut config = load_vault_config(&dir).unwrap();
+            config.vault.password_hint = "the dog's name".into();
+            config.vault.note = "a private note".into();
+            save_vault_config(&dir, &config).unwrap();
+            let (link, _) =
+                linked(&[vault_config_path(&dir)], &tmp.path().join("config")).remove(0);
+
+            fail_config_removal();
+            assert!(delete(&root, mode, false).is_err());
+            assert!(
+                std::fs::read(&link).unwrap().iter().all(|byte| *byte == 0),
+                "{mode:?}: the replaced file is overwritten whole"
+            );
+            assert!(!dir.join(STORE_DIR_NAME).host_exists(), "{mode:?}");
+            let kept = load_vault_config(&dir).unwrap();
+            assert_eq!(kept.deleting.map(|deleting| deleting.mode), Some(mode));
+            assert_eq!(kept.vault.display_name, "Notes");
+            assert!(kept.vault.password_hint.is_empty() && kept.vault.note.is_empty());
+            let item = crate::vault::vault_list_item(&root, "notes").unwrap();
+            assert_eq!(item.session, Some("deleting"), "{mode:?}");
+            assert!(item.delete_unfinished);
+
+            delete(&root, DeleteMode::None, false).unwrap();
+            assert!(!dir.host_exists(), "{mode:?}");
         }
     }
 

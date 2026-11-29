@@ -37,6 +37,7 @@ import {
   parseVaultRebuildResult,
   parseVaultRenameResult,
   parseVaultRootResolve,
+  vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parseBackupListing,
   parseBackupSaved,
@@ -1194,7 +1195,8 @@ export async function rpcVaultFsWriteRange(
 
 /**
  * Copy one file into the vault as the job `job`; a stop leaves nothing of it.
- * `sourceFolder` is the folder the batch's chosen items came from, which core
+ * `sourceFolder` is the folder it came from, an absolute path (the chosen
+ * folder, or the folder a chosen file sits in: `sourceFolderOf`), which core
  * asks after when the file cannot be read (`import_source_gone`).
  */
 export async function rpcVaultFsImportOsFile(
@@ -1264,7 +1266,11 @@ export async function rpcVaultFsEnsureFolder(
  */
 export async function rpcVaultFsDelete(id: string, path: string, job?: string): Promise<FsDeleted> {
   return requireFsDeleted(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_DELETE, { id, path, job }),
+    await nativeInvokeRaw(
+      CORE_RPC_COMMANDS.VAULT_FS_DELETE,
+      { id, path, job },
+      vaultFsDeleteTimeoutMs({ job }),
+    ),
     "vault_fs_delete",
   );
 }

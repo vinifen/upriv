@@ -14,6 +14,7 @@ const t = (key: string, params?: I18nParams) =>
 const leftOut = (walk: number, unread = 0) => ({
   leftOut: walk,
   unreadable: { ...emptyImportList(), count: unread },
+  notReached: 0,
   stopped: false,
   removed: false,
 });
@@ -29,9 +30,15 @@ describe("createdVaultText", () => {
     );
   });
 
-  it("says a stopped create keeps what got in, whatever it left out", () => {
+  it("says a stopped create keeps what got in, and counts the files that did not", () => {
     expect(createdVaultText("Work", { ...leftOut(2), stopped: true }, t)).toBe(
       "toast.pipeline_complete_create_stopped Work",
+    );
+    expect(createdVaultText("Work", { ...leftOut(2, 1), notReached: 3, stopped: true }, t)).toBe(
+      "toast.pipeline_complete_create_stopped Work toast.import_not_in 4",
+    );
+    expect(createdVaultText("Work", { ...leftOut(0, 1), stopped: true }, t)).toBe(
+      "toast.pipeline_complete_create_stopped Work toast.import_not_in_one",
     );
   });
 

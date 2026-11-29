@@ -31,13 +31,16 @@ pub struct ImportedVault {
     /// to leave out.
     pub left_out: usize,
     /// Files the copy had already failed to read, named for the end window.
-    /// A stop names the ones that had failed and does not try them again.
-    /// Files not started are not named.
+    /// A stop names the ones that had failed and does not try them again;
+    /// the files it kept out are counted in `not_reached`, never named.
     pub unreadable: ImportUnreadable,
     /// The person stopped the import. The vault holds the files that got in
     /// and opens like any other. When none got in, the vault is gone and the
     /// answer is still this stop.
     pub stopped: bool,
+    /// The files the stop kept out, neither in nor named: counted, for the
+    /// toast and the end window. Zero when nothing counts them (an archive).
+    pub not_reached: usize,
 }
 
 /// How the import that fills a new vault ends.
@@ -96,6 +99,7 @@ pub(super) fn fill_new_vault(
         left_out: 0,
         unreadable: ImportUnreadable::default(),
         stopped: false,
+        not_reached: 0,
     })
 }
 
@@ -124,6 +128,7 @@ fn end_unfinished_fill(
                 left_out: 0,
                 unreadable: ImportUnreadable::default(),
                 stopped: true,
+                not_reached: 0,
             })
         }
         // No file got in. The vault goes, and the answer is still the stop,
@@ -135,6 +140,7 @@ fn end_unfinished_fill(
                 left_out: 0,
                 unreadable: ImportUnreadable::default(),
                 stopped: true,
+                not_reached: 0,
             })
         }
         error if imported_files(root, vault_id) > 0 => {
@@ -283,6 +289,7 @@ mod tests {
                 left_out: 0,
                 unreadable: ImportUnreadable::default(),
                 stopped: true,
+                not_reached: 0,
             }
         );
         assert!(!marked(&root));

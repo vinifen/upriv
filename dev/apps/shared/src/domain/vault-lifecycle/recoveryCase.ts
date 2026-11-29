@@ -9,8 +9,9 @@ import type { PlainLeftover } from "../vault-plain/types";
  * - `remove_folder`: that folder is still there. The wipe is the only step.
  * - `finish_password_change`: a password change left files on an earlier
  *   key. Finish, on the Password screen, or an unlock that leaves it.
- * - `import_unfinished`: a quit or a crash cut off the import that filled
- *   the vault. An unlock keeps the files it got in, or the vault is deleted.
+ * - `import_unfinished`: an error after files got in, a quit, or a crash cut
+ *   off the import that filled the vault. An unlock keeps the files it got
+ *   in, or the vault is deleted.
  * - `password_change_pending`: a password change did not finish. The unlock
  *   asks for the new password.
  * - `unfinished_close`: a close did not finish. The unlock opens the store

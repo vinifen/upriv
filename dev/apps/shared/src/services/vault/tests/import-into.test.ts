@@ -80,6 +80,20 @@ describe("importedIntoText", () => {
     );
   });
 
+  it("counts the files a stop kept out and those it failed to read", () => {
+    const stopped = parseImportedInto({
+      name: "Photos",
+      imported: 2,
+      stopped: true,
+      notReached: 6,
+      unreadable: { count: 1, items: [{ path: "Photos/a.jpg", reason: "permission" }] },
+    });
+    expect(stopped.notReached).toBe(6);
+    expect(importedIntoText(stopped, "Notes", t, nameOf)).toBe(
+      'toast.import_into_stopped{"name":"Notes","landed":"Photos"} toast.import_not_in{"count":"7"}',
+    );
+  });
+
   it("adds what its close and its unlock add", () => {
     const failed = parseImportedInto({
       name: "Photos",

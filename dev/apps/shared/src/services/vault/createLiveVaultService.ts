@@ -68,6 +68,7 @@ async function whole(made: Promise<VaultListItem>): Promise<CreatedVault> {
     vault: await made,
     leftOut: 0,
     unreadable: emptyImportList(),
+    notReached: 0,
     stopped: false,
     removed: false,
   };

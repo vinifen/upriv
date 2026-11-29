@@ -1,5 +1,6 @@
 import {
   IMPORT_BLOCK_REASON_I18N,
+  importBlockedCopy,
   importBlockedUnnamed,
   type ImportBlockedReport,
 } from "@upriv/shared";
@@ -23,7 +24,9 @@ interface ImportBlockedModalProps {
  * count. A long list scrolls, and a line counts the items no line covers.
  * Refused, nothing was imported: the person cancels or imports without them,
  * and when the chosen item itself is one, only Close is left. Left out, the
- * rest is in the vault, and the window only reports them.
+ * rest is in the vault, and the window only reports them. Stopped, it says
+ * the import stopped and counts the files the stop kept out
+ * (`importBlockedCopy`).
  */
 export function ImportBlockedModal({
   report,
@@ -34,20 +37,9 @@ export function ImportBlockedModal({
   const { t } = useTranslation();
   const blocked = report?.blocked;
   const more = blocked ? importBlockedUnnamed(blocked) : 0;
-  const leftOut = report?.stage === "left_out";
-  const closeOnly = leftOut || (blocked?.whole ?? false);
-  const body = leftOut
-    ? "modal.import_blocked.body_left_out"
-    : blocked?.whole
-      ? "modal.import_blocked.body_whole"
-      : "modal.import_blocked.body";
-  const count =
-    blocked?.count === 1
-      ? t(leftOut ? "modal.import_blocked.count_left_out_one" : "modal.import_blocked.count_one")
-      : t(leftOut ? "modal.import_blocked.count_left_out" : "modal.import_blocked.count", {
-          count: String(blocked?.count ?? 0),
-        });
-  const title = t(leftOut ? "modal.import_blocked.title_left_out" : "modal.import_blocked.title");
+  const copy = report ? importBlockedCopy(report) : null;
+  const closeOnly = copy?.closeOnly ?? true;
+  const title = copy ? t(copy.title) : "";
   return (
     <Modal
       open={report !== null}
@@ -76,10 +68,12 @@ export function ImportBlockedModal({
         </div>
       }
     >
-      {blocked ? (
+      {blocked && copy ? (
         <div className="space-y-3">
-          <p className="text-sm leading-relaxed text-on-surface-variant">{t(body)}</p>
-          <p className="text-sm font-medium text-on-surface">{count}</p>
+          <p className="text-sm leading-relaxed text-on-surface-variant">{t(copy.body)}</p>
+          <p className="text-sm font-medium text-on-surface">
+            {t(copy.count.key, copy.count.params)}
+          </p>
           <ul
             aria-label={title}
             className="max-h-72 divide-y divide-outline-variant/40 overflow-y-auto rounded-xl bg-surface-container"
@@ -107,6 +101,11 @@ export function ImportBlockedModal({
               {more === 1
                 ? t("modal.import_blocked.more_one")
                 : t("modal.import_blocked.more", { count: String(more) })}
+            </p>
+          ) : null}
+          {copy.notReached ? (
+            <p className="text-sm text-on-surface">
+              {t(copy.notReached.key, copy.notReached.params)}
             </p>
           ) : null}
         </div>

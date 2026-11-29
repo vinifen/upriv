@@ -262,7 +262,8 @@ export function createContentTreeRegistry() {
  *   the rest is in, each is tried once more, then named in the end list.
  *   Nothing is opened ahead, since opening a cloud document may download it.
  *   The person's stop names the documents already left out and does not try
- *   them again; documents not started are not named.
+ *   them again; the documents it kept out are counted (`notReached`), never
+ *   named.
  * - The picked folder no longer answering ends the import
  *   (`import_source_gone`), as a failure of the vault does.
  * - Once files got in, nothing deletes the vault: the person's stop closes it
@@ -326,6 +327,7 @@ export async function importContentTree(
             vault: null,
             leftOut: 0,
             unreadable: names([]),
+            notReached: files.length,
             stopped: true,
             removed: true,
           };
@@ -338,9 +340,13 @@ export async function importContentTree(
       throw error;
     }
     const unreadable = names(streamed.lost);
+    // The documents the stop kept out: neither in nor named.
+    const notReached = streamed.stopped
+      ? Math.max(0, files.length - progress.filesIn - streamed.lost.length)
+      : 0;
     if (streamed.stopped && progress.filesIn === 0) {
       await io.abort(created.id);
-      return { vault: null, leftOut: 0, unreadable, stopped: true, removed: true };
+      return { vault: null, leftOut: 0, unreadable, notReached, stopped: true, removed: true };
     }
     const end = streamed.stopped ? "stopped" : "whole";
     try {
@@ -352,7 +358,14 @@ export async function importContentTree(
       if (end === "whole") await closeFailed(io, created.id);
       throw error;
     }
-    return { vault: created, leftOut: 0, unreadable, stopped: streamed.stopped, removed: false };
+    return {
+      vault: created,
+      leftOut: 0,
+      unreadable,
+      notReached,
+      stopped: streamed.stopped,
+      removed: false,
+    };
   } finally {
     io.filling(created.id, false);
   }

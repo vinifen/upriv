@@ -233,6 +233,7 @@ describe("importContentTree", () => {
       vault: { id: "notes" },
       leftOut: 0,
       unreadable: emptyImportList(),
+      notReached: 0,
       stopped: false,
       removed: false,
     });
@@ -272,13 +273,14 @@ describe("importContentTree", () => {
 
   const stop = () => new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped");
 
-  it("keeps the files that got in when the person stops it", async () => {
+  it("keeps the files that got in when the person stops it, and counts the ones it kept out", async () => {
     const steps: string[] = [];
     const created = await importContentTree(input, twoFiles, failingAt(steps, "b.txt", stop), JOB);
     expect(created).toEqual({
       vault: { id: "notes" },
       leftOut: 0,
       unreadable: emptyImportList(),
+      notReached: 1,
       stopped: true,
       removed: false,
     });
@@ -292,6 +294,7 @@ describe("importContentTree", () => {
       vault: null,
       leftOut: 0,
       unreadable: emptyImportList(),
+      notReached: 2,
       stopped: true,
       removed: true,
     });
@@ -318,6 +321,7 @@ describe("importContentTree", () => {
       items: [{ path: "Photos/a.txt", reason: "unreadable" }],
       whole: false,
     });
+    expect(created.notReached).toBe(1);
     expect(steps).toEqual(["create", "open", "file:a.txt", "file:b.txt", "abort"]);
   });
 

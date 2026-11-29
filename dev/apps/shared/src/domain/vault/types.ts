@@ -320,8 +320,9 @@ export interface VaultRow {
   /** The mode a delete that started goes on with, while `[deleting]` holds one. */
   deleteMode?: DeleteMode;
   /**
-   * The row is `recovery` because a quit or a crash cut off the import that
-   * filled it: an unlock keeps the files it got in, or the vault is deleted.
+   * The row is `recovery` because an error after files got in, a quit, or a
+   * crash cut off the import that filled it: an unlock keeps the files it got
+   * in, or the vault is deleted.
    */
   importUnfinished?: boolean;
 }

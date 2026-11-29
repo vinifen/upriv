@@ -258,9 +258,10 @@ pub struct VaultConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleting: Option<VaultDeletingSection>,
     /// Present while an import fills the vault. The create of an import
-    /// writes it and the import removes it once every file is in, so one a
-    /// quit or a crash cut off keeps it: the vault is in recovery until the
-    /// person keeps what got in (an unlock) or deletes it.
+    /// writes it and the import removes it once every file is in, so one an
+    /// error after files got in, a quit, or a crash cut off keeps it: the
+    /// vault is in recovery until the person keeps what got in (an unlock)
+    /// or deletes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub importing: Option<VaultImportingSection>,
 }

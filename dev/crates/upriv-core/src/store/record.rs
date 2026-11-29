@@ -399,12 +399,22 @@ pub(crate) fn append_record(
     entry.filler_at = filler_at;
     let sealed = seal_record(keys, entry, file_id, seq, save, hide_sizes)?;
     let record_len = sealed.len() as u64 + FOOTER_LEN;
-    file.seek(SeekFrom::Start(len))?;
-    if hide_sizes {
-        let end = padme(len.saturating_add(record_len));
-        write_filler(&mut file, end - len - record_len)?;
+    let appended = (|| {
+        file.seek(SeekFrom::Start(len))?;
+        #[cfg(test)]
+        failed_record_write(&mut file)?;
+        if hide_sizes {
+            let end = padme(len.saturating_add(record_len));
+            write_filler(&mut file, end - len - record_len)?;
+        }
+        file.write_all(&with_footer(sealed, seq, prev_end))
+    })();
+    if let Err(error) = appended {
+        // A drive with no room left stops the write part way: the blob is
+        // cut back to its length, so it still ends with its newest record.
+        let _ = file.set_len(len);
+        return Err(error.into());
     }
-    file.write_all(&with_footer(sealed, seq, prev_end))?;
     Ok(Written {
         filler_at,
         unlinked,
@@ -504,7 +514,8 @@ pub(crate) struct Swapped {
     /// Each keeps its old record and gets its new one appended
     /// ([`append_records`]).
     pub to_append: Vec<PathBuf>,
-    /// The new record could not be sealed, and nothing was written.
+    /// The new record could not be sealed, or its first write failed: the
+    /// blob is as it was, with its old record.
     pub unrecorded: Vec<PathBuf>,
 }
 
@@ -616,6 +627,8 @@ impl Swap {
         match step {
             1 => {
                 self.file.seek(SeekFrom::Start(self.end))?;
+                #[cfg(test)]
+                failed_record_write(&mut self.file)?;
                 self.file
                     .write_all(&with_footer(self.sealed.clone(), self.seq, self.end))
             }
@@ -678,7 +691,11 @@ fn plan_swap(path: PathBuf, keys: &Keyring, node: &VaultNode, save: u64) -> Plan
 }
 
 /// Each step of every swap of `batch`, made durable for all of them before
-/// the next. A blob whose write or flush fails stops where it is.
+/// the next. A blob whose write or flush fails stops where it is, except a
+/// write of the first step: that step only adds bytes after the blob's end,
+/// so the blob, cut back to its length, is as it was, keeps its old record,
+/// and is unrecorded, as a blob whose record append failed. A drive with no
+/// room left fails that write, and a close goes on.
 fn run_swaps(batch: Vec<Swap>, swapped: &mut Swapped) {
     let mut live = batch;
     for step in 1..=swap_steps() {
@@ -686,6 +703,9 @@ fn run_swaps(batch: Vec<Swap>, swapped: &mut Swapped) {
         for mut swap in live {
             match swap.write(step) {
                 Ok(()) => wrote.push(swap),
+                Err(_) if step == 1 && swap.file.set_len(swap.end).is_ok() => {
+                    swapped.unrecorded.push(swap.path);
+                }
                 Err(_) => swapped.failed.push(swap.path),
             }
         }
@@ -1108,6 +1128,33 @@ thread_local! {
     static FAILED_RECORD_APPENDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many steps of a swap run on this thread ([`swap_records`]).
     static SWAP_STEPS: std::cell::Cell<u8> = const { std::cell::Cell::new(3) };
+    /// Record writes still to fail part way on this thread: an append's, or
+    /// a swap's first.
+    static FAILED_RECORD_WRITES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Make the next `count` record writes on this thread (an append's, or a
+/// swap's first) fail part way, as a drive with no room left stops them.
+/// Returns how many were left from the call before.
+#[cfg(test)]
+pub(crate) fn fail_record_writes(count: u32) -> u32 {
+    FAILED_RECORD_WRITES.with(|left| left.replace(count))
+}
+
+/// Write part of a record at where `out` stands, then fail, when a test
+/// asked for it.
+#[cfg(test)]
+fn failed_record_write(out: &mut impl Write) -> std::io::Result<()> {
+    let fail = FAILED_RECORD_WRITES.with(|left| {
+        let count = left.get();
+        left.set(count.saturating_sub(1));
+        count > 0
+    });
+    if fail {
+        out.write_all(b"part of a record")?;
+        return Err(std::io::Error::other("test: no space left on the drive"));
+    }
+    Ok(())
 }
 
 /// Make the swaps on this thread stop after `step` of their three, as a
@@ -1575,6 +1622,47 @@ mod tests {
         crate::paths::fail_file_flushes(0);
         assert_eq!(swapped.failed, [blob]);
         assert!(swapped.swapped.is_empty());
+    }
+
+    /// A record append that fails part way, as a drive with no room left
+    /// stops it, cuts the blob back to its length: it still ends with its
+    /// newest record, which opens.
+    #[test]
+    fn a_record_append_that_fails_part_way_leaves_the_blob_as_it_was() {
+        let mut store = Store::padded();
+        let (blob, id) = store.write("a.txt", b"body");
+        let before = crate::host_fs::read(&blob).unwrap();
+        let node = store.node("a.txt").clone();
+        fail_record_writes(1);
+        let appended = append_record(&blob, &store.opened.keys, &node, 2, None, true);
+        assert_eq!(fail_record_writes(0), 0, "the append's write failed");
+        assert!(appended.is_err());
+        assert_eq!(crate::host_fs::read(&blob).unwrap(), before);
+        assert!(store.read(&blob, &id, false).is_some());
+    }
+
+    /// A swap whose first write fails part way, as a drive with no room left
+    /// stops it, leaves the blob byte for byte as it was, with its old
+    /// record, and unrecorded: nothing inside it changed, so nothing is
+    /// copied.
+    #[test]
+    fn a_swap_whose_first_write_fails_leaves_the_blob_as_it_was() {
+        let mut store = Store::padded();
+        let (blob, id) = store.write("a.txt", b"body");
+        let before = crate::host_fs::read(&blob).unwrap();
+        store
+            .opened
+            .index
+            .move_tree("a.txt", "b.txt", crate::time::unix_millis());
+        fail_record_writes(1);
+        let swapped = swap_records(&store.opened.records(), vec![blob.clone()]);
+        assert_eq!(fail_record_writes(0), 0, "the swap's first write failed");
+        assert_eq!(swapped.unrecorded, std::slice::from_ref(&blob));
+        assert!(swapped.failed.is_empty());
+        assert!(swapped.swapped.is_empty());
+        assert_eq!(crate::host_fs::read(&blob).unwrap(), before);
+        let record = store.read(&blob, &id, false).expect("the old record opens");
+        assert_eq!(record.node.path, "a.txt");
     }
 
     /// A blob with no filler, or whose last bytes are not the record its

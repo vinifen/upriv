@@ -2346,6 +2346,8 @@ mod tests {
             let primary = index_path(&copies.dir);
             let left = primary.with_file_name(format!("{INDEX_FILE_NAME}.old.1.2"));
             crate::host_fs::write(&left, crate::host_fs::read(&primary).unwrap()).unwrap();
+            // As an earlier run's crash leaves it: the next launch looks again.
+            crate::paths::new_run();
             let seen = hard_link(&left, &copies.dir.parent().unwrap().join("left"));
             open_store(&copies.dir, PW).unwrap();
 

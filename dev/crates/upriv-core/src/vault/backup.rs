@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::backup_delete::{
-    drop_records, erase_targets, record_targets, set_targets_aside, Target,
+    drop_records, erase_targets, mode_counts, record_targets, set_targets_aside, Target,
 };
 use super::backup_folder::{
     check_readable, check_target, targets, zip_bytes_of, BackupTarget, Targets, BACKUPS_DIR,
@@ -228,6 +228,13 @@ pub(super) fn parse_zip_name(file: &str) -> Option<ZipName> {
     })
 }
 
+/// A zip of a vault named by its file name alone: it parses as one
+/// ([`parse_zip_name`]) and holds no path separator, so joined to a folder it
+/// stays in that folder.
+pub(super) fn is_zip_file_name(file: &str) -> bool {
+    !file.contains(['/', '\\']) && parse_zip_name(file).is_some()
+}
+
 fn stamp_from_zip_name(name: &str) -> Option<String> {
     parse_zip_name(name).map(|parsed| parsed.stamp)
 }
@@ -305,11 +312,7 @@ pub(super) fn parse_backup_key(key: &str) -> Result<BackupKey<'_>> {
         Some(file) => (true, file),
         None => (false, rest),
     };
-    if !is_folder_key(folder)
-        || file.contains('/')
-        || file.contains('\\')
-        || parse_zip_name(file).is_none()
-    {
+    if !is_folder_key(folder) || !is_zip_file_name(file) {
         return Err(refused());
     }
     Ok(BackupKey {
@@ -1598,7 +1601,7 @@ fn apply_retention(
             &[
                 ("id", vault_id),
                 ("count", &removed.to_string()),
-                ("mode", setting.mode.as_str()),
+                ("modes", &mode_counts(&targets)),
             ],
         );
     }
@@ -4352,6 +4355,68 @@ mode = "encrypted_dir"
                 .unwrap();
             assert!(saved.backups_deleting.is_empty());
         }
+    }
+
+    /// A `persistence.json` edited by hand names files outside every backup
+    /// folder: an absolute name in the data folder's records, and a folder
+    /// that is no backup folder. Neither rotation at a close nor Delete vault
+    /// with its outside backups touches them.
+    #[test]
+    fn records_naming_files_outside_the_backup_folders_reach_none() {
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.txt");
+        let zip_named = outside.path().join("20260101000000-notes.zip");
+        crate::host_fs::write(&secret, b"keep me").unwrap();
+        crate::host_fs::write(&zip_named, b"keep me too").unwrap();
+        let (_tmp, root) = vault_root_with(&[]);
+        let mut config = sample_config("notes", "Notes");
+        config.backup.keep_last = 1;
+        create_vault(&root, config, PASSWORD, KdfUnlockPreset::M32).unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let craft = || {
+            let mut saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+            saved
+                .backup_folders
+                .push(super::super::persistence::BackupFolderRef {
+                    reference: "f7".into(),
+                    device: "desk".into(),
+                    system: DeviceSystem::current(),
+                    dir: outside.path().to_string_lossy().into_owned(),
+                    reuse: false,
+                });
+            saved.backups_written.push(WrittenZip {
+                name: "20260101000000-notes.zip".into(),
+                folder: "f7".into(),
+            });
+            for (name, folder) in [
+                (secret.to_string_lossy().into_owned(), DATA_FOLDER_REF),
+                ("20260101000000-notes.zip".to_string(), "f7"),
+            ] {
+                saved.backups_deleting.push(DeletingZip {
+                    name,
+                    folder: folder.into(),
+                    saved: false,
+                    mode: DeleteMode::All,
+                });
+            }
+            super::super::persistence::save_vault_persistence(&vault_dir, &saved).unwrap();
+        };
+        let untouched = || {
+            assert_eq!(crate::host_fs::read(&secret).unwrap(), b"keep me");
+            assert_eq!(crate::host_fs::read(&zip_named).unwrap(), b"keep me too");
+        };
+
+        close_backup(&root);
+        craft();
+        close_backup(&root);
+        close_backup(&root);
+        untouched();
+
+        craft();
+        delete_notes_in(&root, true, DeleteMode::All).unwrap();
+        assert!(!vault_dir.host_exists());
+        untouched();
+        assert!(outside.path().host_is_dir());
     }
 
     /// A delete of the Backups window cut short in the folder in use is

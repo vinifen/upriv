@@ -26,8 +26,8 @@ interface VaultRecoveryModalProps {
  *   starts the wipe and this window closes; the row shows `recovering`.
  * - A password change that left files on an earlier key: Finish, on the
  *   Password screen, or an unlock that leaves it for later.
- * - An import a quit or a crash cut off: an unlock keeps what got in, or the
- *   Delete vault window removes it.
+ * - An import an error after files got in, a quit, or a crash cut off: an
+ *   unlock keeps what got in, or the Delete vault window removes it.
  * - A password change that did not finish: the unlock asks for the new password.
  * - A close that did not finish: unlock the store as it is.
  */

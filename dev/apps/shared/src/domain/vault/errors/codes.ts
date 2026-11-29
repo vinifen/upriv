@@ -72,6 +72,8 @@ export const VAULT_ERROR_CODES = {
   VAULT_DELETING: "vault_deleting",
   /** An import has not finished the vault: still filling it, or the launch sweep removes it. */
   VAULT_IMPORT_UNFINISHED: "vault_import_unfinished",
+  /** The discard of an unfinished import named a vault no import is filling: it stays as it is. */
+  VAULT_NOT_IMPORTING: "vault_not_importing",
   VAULT_LOCKED: "vault_locked",
   MOUNT_FAILED: "vault_mount_failed",
   /** Windows directory mount needs NTFS or ReFS. exFAT and FAT cannot hold it. */

@@ -193,7 +193,10 @@ fn erase_replaced(
             crate::paths::Replaced::Aside(path) => {
                 match open_nofollow(&path, NofollowMode::ReadWrite) {
                     Ok(file) => (file, Some(path)),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        crate::paths::aside_gone(&path);
+                        continue;
+                    }
                     Err(_) => {
                         kept += 1;
                         continue;
@@ -226,7 +229,9 @@ fn erase_replaced(
         for (file, aside) in written {
             drop(file);
             if let Some(aside) = aside {
-                let _ = fs::remove_file(&aside);
+                if fs::remove_file(&aside).is_ok() {
+                    crate::paths::aside_gone(&aside);
+                }
             }
         }
     } else {

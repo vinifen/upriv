@@ -10,6 +10,8 @@ import {
   treeMarkBehindRead,
   findNode,
   formatImportOutcomeToast,
+  formatStoppedImportToast,
+  leftOutReport,
   importLogicalFiles,
   importFileSlots,
   filesTooLarge,
@@ -692,34 +694,44 @@ export function useVaultFileManager({
           },
         });
 
+        const stopped = signal.aborted;
         const leftOut = withTooLarge(
           result.leftOut.count > 0 ? result.leftOut : null,
           tooLarge.map((file) => file.relativePath),
           fitted.length,
         );
-        if (leftOut) {
-          const report: ImportBlockedReport = {
-            vaultName: entry.displayName,
-            blocked: leftOut,
-            stage: "left_out",
-          };
-          setLeftOutReports((prev) => [...prev, report]);
-        }
-        if (signal.aborted && result.importedPaths.length === 0) {
+        // A batch the person stopped reads as stopped, with the count of the
+        // files it kept out.
+        const report = leftOut
+          ? leftOutReport(entry.displayName, {
+              unreadable: leftOut,
+              notReached: result.notReached,
+              stopped,
+              removed: false,
+            })
+          : null;
+        if (report) setLeftOutReports((prev) => [...prev, report]);
+        if (stopped && result.importedPaths.length === 0) {
           clearImportSession(sessionId);
           return;
         }
 
-        if (!signal.aborted && options?.openFirstViewable && !importPeekRef.current) {
+        if (!stopped && options?.openFirstViewable && !importPeekRef.current) {
           const toOpen = result.importedPaths.find((path) => fs.isFileViewable(vaultId, path));
           if (toOpen) dispatch({ type: "open_file", path: toOpen });
         }
-        const message = formatImportOutcomeToast(
-          result.importedPaths.length,
-          result.skippedInvalid,
-          result.skippedUnsupported,
-          (key, vars) => t(key, vars),
-        );
+        const message = stopped
+          ? formatStoppedImportToast(
+              result.importedPaths.length,
+              result.notReached + (leftOut?.count ?? 0),
+              (key, vars) => t(key, vars),
+            )
+          : formatImportOutcomeToast(
+              result.importedPaths.length,
+              result.skippedInvalid,
+              result.skippedUnsupported,
+              (key, vars) => t(key, vars),
+            );
         if (result.writeFailureName) {
           showToast(
             t("modal.file_manager.toast.import_write_failed", { name: result.writeFailureName }),

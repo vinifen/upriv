@@ -134,7 +134,7 @@ pub fn delete_backups(
                 ("id", vault_id),
                 ("count", &targets.len().to_string()),
                 ("continued", &continued.to_string()),
-                ("mode", setting.mode.as_str()),
+                ("modes", &mode_counts(&targets)),
                 ("now", if job.hurried() { "true" } else { "false" }),
                 ("kept", &away.len().to_string()),
             ],
@@ -298,6 +298,23 @@ pub(super) fn erase_targets(targets: &[Target], wipe: WipeOptions, job: &Job) ->
     })
 }
 
+/// The modes the zips of `targets` go by, each with how many: `keys:2,all:1`,
+/// in the order `none`, `keys`, `all`. A Continue goes on with each zip's
+/// recorded mode, so one delete can erase in several.
+pub(super) fn mode_counts(targets: &[Target]) -> String {
+    [DeleteMode::None, DeleteMode::Keys, DeleteMode::All]
+        .into_iter()
+        .filter_map(|mode| {
+            let count = targets
+                .iter()
+                .filter(|target| target.record.mode == mode)
+                .count();
+            (count > 0).then(|| format!("{}:{count}", mode.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Step 4: drop the record of each zip of `targets` that is gone, set aside
 /// or not, then the folder references nothing names. Returns how many went.
 pub(super) fn drop_records(vault_dir: &Path, vault_id: &str, targets: &[Target]) -> Result<usize> {
@@ -346,6 +363,30 @@ mod tests {
         crate::session::hurry_job,
         crate::vault::backup::{locate_backup_zip, promote_backup_save, rename_backup},
     };
+
+    /// A delete's log line counts its zips by the mode each goes by: a
+    /// Continue keeps each zip's recorded mode.
+    #[test]
+    fn the_log_counts_the_zips_of_each_mode() {
+        let target = |mode| Target {
+            base: PathBuf::from("/backups"),
+            record: DeletingZip {
+                name: "20260101000000-notes.zip".into(),
+                folder: DATA_FOLDER_REF.into(),
+                saved: false,
+                mode,
+            },
+            new: false,
+        };
+        let targets = [
+            target(DeleteMode::All),
+            target(DeleteMode::Keys),
+            target(DeleteMode::Keys),
+        ];
+        assert_eq!(mode_counts(&targets), "keys:2,all:1");
+        assert_eq!(mode_counts(&[target(DeleteMode::None)]), "none:1");
+        assert_eq!(mode_counts(&[]), "");
+    }
 
     const PW: &[u8] = b"pass-word-ok";
 

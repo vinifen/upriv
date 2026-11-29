@@ -4,12 +4,14 @@ import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import contract from "../import-list.json";
 import {
   IMPORT_BLOCKED_LIST_MAX,
+  importBlockedCopy,
   importBlockedList,
   importBlockedUnnamed,
   importLeftOutCount,
   importLeftOutList,
   importSourceReason,
   importSpaceShort,
+  importStoppedOutCount,
   leftOutReport,
   parseImportBlocked,
   parseImportEnding,
@@ -142,6 +144,19 @@ describe("parseImportEnding", () => {
     expect(parseImportEnding({ stopped: "true" }).stopped).toBe(false);
   });
 
+  it("reads the files a stop kept out only for a stop, as a count", () => {
+    expect(parseImportEnding({ stopped: true, notReached: 4 }).notReached).toBe(4);
+    expect(parseImportEnding({ stopped: true, notReached: -1 }).notReached).toBe(0);
+    expect(parseImportEnding({ stopped: true }).notReached).toBe(0);
+    expect(parseImportEnding({ notReached: 4 }).notReached).toBe(0);
+    const stopped = parseImportEnding({
+      stopped: true,
+      notReached: 4,
+      unreadable: { count: 1, items: [{ path: "a.txt", reason: "missing" }] },
+    });
+    expect(importStoppedOutCount(stopped)).toBe(5);
+  });
+
   it("reads a removed vault only from removed: true", () => {
     expect(parseImportEnding({ removed: true }).removed).toBe(true);
     expect(parseImportEnding({}).removed).toBe(false);
@@ -175,18 +190,100 @@ describe("parseImportEnding", () => {
 });
 
 describe("leftOutReport", () => {
+  const unreadable = {
+    count: 2,
+    items: [{ path: "Trip/day0", reason: "permission" as const, files: 2 }],
+    whole: false,
+  };
+  const ended = { unreadable, notReached: 0, stopped: false, removed: false };
+
   it("opens the end window, with only Close, when the copy left files out", () => {
-    const unreadable = {
-      count: 2,
-      items: [{ path: "Trip/day0", reason: "permission" as const, files: 2 }],
-      whole: false,
-    };
-    expect(leftOutReport("Trip", unreadable)).toEqual({
+    expect(leftOutReport("Trip", ended)).toEqual({
       vaultName: "Trip",
       blocked: unreadable,
       stage: "left_out",
     });
-    expect(leftOutReport("Trip", { count: 0, items: [], whole: false })).toBeNull();
+    expect(
+      leftOutReport("Trip", { ...ended, unreadable: { count: 0, items: [], whole: false } }),
+    ).toBeNull();
+  });
+
+  it("opens it as a stopped import after a stop, with the files the stop kept out", () => {
+    expect(leftOutReport("Trip", { ...ended, notReached: 5, stopped: true })).toEqual({
+      vaultName: "Trip",
+      blocked: unreadable,
+      stage: "stopped",
+      notReached: 5,
+      removed: false,
+    });
+    expect(leftOutReport("Trip", { ...ended, stopped: true, removed: true })?.stage).toBe(
+      "stopped",
+    );
+  });
+});
+
+describe("importBlockedCopy", () => {
+  const blocked = (count: number, whole = false) => ({ count, items: [], whole });
+
+  it("asks before anything is imported, and leaves only Close for a chosen item that is blocked", () => {
+    const refused = importBlockedCopy({ vaultName: "Trip", blocked: blocked(3), stage: "refused" });
+    expect(refused).toEqual({
+      title: "modal.import_blocked.title",
+      body: "modal.import_blocked.body",
+      count: { key: "modal.import_blocked.count", params: { count: "3" } },
+      notReached: null,
+      closeOnly: false,
+    });
+    const whole = importBlockedCopy({
+      vaultName: "Trip",
+      blocked: blocked(1, true),
+      stage: "refused",
+    });
+    expect(whole.body).toBe("modal.import_blocked.body_whole");
+    expect(whole.count).toEqual({ key: "modal.import_blocked.count_one" });
+    expect(whole.closeOnly).toBe(true);
+  });
+
+  it("says the rest is in the vault when the copy left files out", () => {
+    const left = importBlockedCopy({ vaultName: "Trip", blocked: blocked(1), stage: "left_out" });
+    expect(left.title).toBe("modal.import_blocked.title_left_out");
+    expect(left.body).toBe("modal.import_blocked.body_left_out");
+    expect(left.closeOnly).toBe(true);
+  });
+
+  it("says a stopped import stopped, counts what it kept out, and says when the vault went", () => {
+    const stopped = importBlockedCopy({
+      vaultName: "Trip",
+      blocked: blocked(2),
+      stage: "stopped",
+      notReached: 7,
+      removed: false,
+    });
+    expect(stopped).toEqual({
+      title: "modal.import_blocked.title_stopped",
+      body: "modal.import_blocked.body_stopped",
+      count: { key: "modal.import_blocked.count_stopped", params: { count: "2" } },
+      notReached: { key: "modal.import_blocked.not_reached", params: { count: "7" } },
+      closeOnly: true,
+    });
+    const removed = importBlockedCopy({
+      vaultName: "Trip",
+      blocked: blocked(1),
+      stage: "stopped",
+      notReached: 1,
+      removed: true,
+    });
+    expect(removed.body).toBe("modal.import_blocked.body_stopped_removed");
+    expect(removed.notReached).toEqual({ key: "modal.import_blocked.not_reached_one" });
+    expect(
+      importBlockedCopy({
+        vaultName: "Trip",
+        blocked: blocked(1),
+        stage: "stopped",
+        notReached: 0,
+        removed: false,
+      }).notReached,
+    ).toBeNull();
   });
 });
 
