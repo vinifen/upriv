@@ -134,6 +134,7 @@ export {
   serializeWorkspaceSnapshot,
   sanitizeWorkspaceSnapshot,
   workspaceSnapshotFromState,
+  workspaceSnapshotPaths,
   snapshotsEqual,
   workspaceSnapshotToHydrate,
   type WorkspaceSnapshot,

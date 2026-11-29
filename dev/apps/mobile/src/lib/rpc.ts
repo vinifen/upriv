@@ -1069,10 +1069,32 @@ export async function rpcVaultImportProbe(params: {
   };
 }
 
-export async function rpcVaultFsList(id: string): Promise<{ tree: unknown; revision: number }> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_LIST, { id });
-  const record = requireRecord(raw, "vault_fs_list");
-  return { tree: record.tree, revision: requireRevision(raw, "vault_fs_list") };
+/** The direct children of each folder of `paths`; parsed by the shared file system service. */
+export async function rpcVaultFsList(id: string, paths: readonly string[]): Promise<unknown> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_LIST, { id, paths });
+  requireRevision(raw, "vault_fs_list");
+  return raw;
+}
+
+/** The entries whose name holds `query`, and the folders that lead to them. */
+export async function rpcVaultFsSearch(id: string, query: string): Promise<unknown> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_SEARCH, { id, query });
+  requireRevision(raw, "vault_fs_search");
+  return raw;
+}
+
+/** Every file of the open vault that cannot be read in full. */
+export async function rpcVaultFsProblems(id: string): Promise<unknown> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_PROBLEMS, { id });
+  requireRevision(raw, "vault_fs_problems");
+  return raw;
+}
+
+/** Whether each path is a file, a folder, or gone. */
+export async function rpcVaultFsStat(id: string, paths: readonly string[]): Promise<unknown> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_STAT, { id, paths });
+  requireRevision(raw, "vault_fs_stat");
+  return raw;
 }
 
 export async function rpcVaultFsRevision(id: string): Promise<number> {

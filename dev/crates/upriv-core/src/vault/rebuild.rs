@@ -457,10 +457,11 @@ mod tests {
         INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
     };
     use crate::test_support::{backup_rows, test_job_id, vault_root_with};
+    use crate::vault::fs::fs_full_tree;
     use crate::vault::{
         change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete,
-        fs_held_list, fs_held_restore, fs_list_tree, fs_mkdir, fs_read_file, fs_write_file,
-        list_backups, open_vault,
+        fs_held_list, fs_held_restore, fs_mkdir, fs_read_file, fs_write_file, list_backups,
+        open_vault,
     };
 
     const PW: &[u8] = b"pass-word-ok";
@@ -594,7 +595,7 @@ mode = "encrypted_dir"
         );
         assert_eq!(fs_read_file(&root, "notes", "/b.txt").unwrap(), b"second");
         // An empty folder has no blob, so no record.
-        let tree = fs_list_tree(&root, "notes").unwrap();
+        let tree = fs_full_tree(&root, "notes").unwrap();
         let top = tree.children.unwrap_or_default();
         assert!(top.iter().any(|child| child.name == "docs"));
         assert!(!top.iter().any(|child| child.name == "empty"));

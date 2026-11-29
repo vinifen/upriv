@@ -873,7 +873,7 @@ mode = "encrypted_dir"
         assert_eq!(body, b"hello-files");
         let named = crate::vault::fs::fs_read_file(&root, "notes", "/config.toml").unwrap();
         assert_eq!(named, b"user-config");
-        let listed = crate::vault::fs::fs_list_tree(&root, "notes").unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(!json.contains("_hi.txt"), "{json}");
         assert!(!json.contains("MACOSX"), "{json}");
@@ -919,7 +919,7 @@ mode = "encrypted_dir"
             crate::vault::fs::fs_read_file(&root, "notes", "/index.js").unwrap(),
             b"console.log(1)"
         );
-        let json = serde_json::to_string(&crate::vault::fs::fs_list_tree(&root, "notes").unwrap())
+        let json = serde_json::to_string(&crate::vault::fs::fs_full_tree(&root, "notes").unwrap())
             .unwrap();
         assert!(!json.contains("tsc"), "{json}");
         assert!(!json.contains("escape"), "{json}");
@@ -977,7 +977,7 @@ mode = "encrypted_dir"
         )
         .unwrap();
         crate::open_vault(&root, "own", b"pass-word-ok").unwrap();
-        let listed = crate::vault::fs::fs_list_tree(&root, "own").unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, "own").unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(!json.contains("README.md"), "{json}");
         assert_eq!(

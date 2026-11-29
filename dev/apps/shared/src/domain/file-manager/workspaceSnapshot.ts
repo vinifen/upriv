@@ -1,8 +1,8 @@
 import {
   clampCanonicalTreeSplitPercent,
-  findNode,
   vaultFileLanguageFromPath,
   type FileTreeNode,
+  type PathKinds,
 } from "../file-tree";
 import { persistableOutlineWidth } from "./outlineWidth";
 import type { PerFileWorkspaceState, VaultWorkspaceState } from "./workspaceTypes";
@@ -180,14 +180,13 @@ export function serializeWorkspaceSnapshot(snapshot: WorkspaceSnapshot): string 
 
 function sanitizeFilesRecord(
   files: Record<string, PerFileWorkspaceState> | undefined,
-  tree: FileTreeNode,
+  kinds: PathKinds,
 ): Record<string, PerFileWorkspaceState> | undefined {
   if (!files) return undefined;
   const out: Record<string, PerFileWorkspaceState> = {};
   for (const [path, state] of Object.entries(files)) {
     if (isInternalVaultPath(path)) continue;
-    const node = findNode(tree, path);
-    if (node?.type === "file") {
+    if (kinds.get(path) === "file") {
       out[path] = state;
     }
   }
@@ -195,19 +194,34 @@ function sanitizeFilesRecord(
 }
 
 /**
+ * The paths a snapshot names, so core can say what each one is now
+ * (`vault_fs_stat`) before `sanitizeWorkspaceSnapshot`.
+ */
+export function workspaceSnapshotPaths(snapshot: WorkspaceSnapshot): string[] {
+  const paths = new Set<string>([
+    ...snapshot.openTabs,
+    ...snapshot.expandedPaths,
+    ...Object.keys(snapshot.files ?? {}),
+  ]);
+  if (snapshot.selectedPath) paths.add(snapshot.selectedPath);
+  paths.delete("/");
+  return [...paths].filter((path) => !isInternalVaultPath(path));
+}
+
+/**
  * Vault tree is source of truth: drop tabs, folders, selection, and per-file
- * states whose path no longer exists or is not that kind of node. Always
+ * states whose path no longer exists or is not that kind of node, by what
+ * core says each path is (`kinds`, from `workspaceSnapshotPaths`). Always
  * keeps `/` in expandedPaths.
  */
 export function sanitizeWorkspaceSnapshot(
   snapshot: WorkspaceSnapshot,
-  tree: FileTreeNode,
+  kinds: PathKinds,
 ): WorkspaceSnapshot {
   const openTabs = dedupePaths(
     snapshot.openTabs.filter((path) => {
       if (isInternalVaultPath(path)) return false;
-      const node = findNode(tree, path);
-      return node?.type === "file";
+      return kinds.get(path) === "file";
     }),
   );
 
@@ -220,21 +234,21 @@ export function sanitizeWorkspaceSnapshot(
     snapshot.expandedPaths.filter((path) => {
       if (path === "/") return true;
       if (isInternalVaultPath(path)) return false;
-      return findNode(tree, path)?.type === "folder";
+      return kinds.get(path) === "folder";
     }),
   );
   if (!expandedPaths.includes("/")) expandedPaths.unshift("/");
 
   let selectedPath = snapshot.selectedPath;
   if (selectedPath) {
-    if (isInternalVaultPath(selectedPath) || !findNode(tree, selectedPath)) {
+    if (isInternalVaultPath(selectedPath) || !kinds.get(selectedPath)) {
       selectedPath = activeTabPath;
     }
   } else {
     selectedPath = activeTabPath;
   }
 
-  const files = sanitizeFilesRecord(snapshot.files, tree);
+  const files = sanitizeFilesRecord(snapshot.files, kinds);
 
   return {
     format_version: WORKSPACE_SNAPSHOT_FORMAT_VERSION,
@@ -381,25 +395,27 @@ export function workspaceSnapshotToHydrate(
   return merged;
 }
 
-export function serializedLayoutSnapshot(
+/** The layout on screen, checked with core, as the text of `.upriv-workspace.json`. */
+export async function serializedLayoutSnapshot(
+  fs: { statPaths: (vaultId: string, paths: readonly string[]) => Promise<PathKinds> },
+  vaultId: string,
   workspace: VaultWorkspaceState,
-  tree: FileTreeNode,
-): string {
-  return serializeWorkspaceSnapshot(
-    sanitizeWorkspaceSnapshot(workspaceSnapshotFromState(workspace), tree),
-  );
+): Promise<string> {
+  const snapshot = workspaceSnapshotFromState(workspace);
+  const kinds = await fs.statPaths(vaultId, workspaceSnapshotPaths(snapshot));
+  return serializeWorkspaceSnapshot(sanitizeWorkspaceSnapshot(snapshot, kinds));
 }
 
 /** Flush layout into the open vault session (dismiss / close). */
 export async function persistWorkspaceSnapshot(
   fs: {
-    getFileTree: (vaultId: string) => FileTreeNode | Promise<FileTreeNode>;
+    statPaths: (vaultId: string, paths: readonly string[]) => Promise<PathKinds>;
     setFileContent: (vaultId: string, path: string, content: string) => number | Promise<number>;
   },
   vaultId: string,
   workspace: VaultWorkspaceState,
 ): Promise<string> {
-  const raw = serializedLayoutSnapshot(workspace, await fs.getFileTree(vaultId));
+  const raw = await serializedLayoutSnapshot(fs, vaultId, workspace);
   await fs.setFileContent(vaultId, UPRIV_WORKSPACE_PATH, raw);
   return raw;
 }

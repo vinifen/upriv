@@ -2,7 +2,7 @@ import { useRef, type ChangeEvent } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
-import { findNode, getParentPath } from "@upriv/shared";
+import { getParentPath } from "@upriv/shared";
 import { filesFromFileInput } from "../lib/osFileDrop";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 
@@ -10,7 +10,7 @@ import type { FileManagerApi } from "../hooks/useVaultFileManager";
 function explorerTargetPath(fm: FileManagerApi): string {
   const selected = fm.workspace.selectedPath;
   if (!selected || selected === "/") return "/";
-  const node = findNode(fm.tree, selected);
+  const node = fm.nodeAt(selected);
   if (node?.type === "folder") return selected;
   return getParentPath(selected);
 }

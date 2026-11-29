@@ -13,10 +13,13 @@ import {
   rpcVaultFsMove,
   rpcVaultFsOsPath,
   rpcVaultFsPreviewFits,
+  rpcVaultFsProblems,
   rpcVaultFsRead,
   rpcVaultFsReadRange,
   rpcVaultFsRename,
   rpcVaultFsRevision,
+  rpcVaultFsSearch,
+  rpcVaultFsStat,
   rpcVaultFsTruncate,
   rpcVaultFsWrite,
   rpcVaultPlainSend,
@@ -26,7 +29,10 @@ import {
 
 /** Desktop → daemon `vault_fs_*`. */
 export const desktopVaultFileSystemService = createLiveVaultFileSystemService({
-  list: (id) => rpcVaultFsList(id),
+  list: (id, paths) => rpcVaultFsList(id, paths),
+  search: (id, query) => rpcVaultFsSearch(id, query),
+  problems: (id) => rpcVaultFsProblems(id),
+  stat: (id, paths) => rpcVaultFsStat(id, paths),
   revision: (id) => rpcVaultFsRevision(id),
   read: (id, path) => rpcVaultFsRead(id, path),
   readRange: (id, path, offset, len) => rpcVaultFsReadRange(id, path, offset, len),

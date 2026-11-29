@@ -1,5 +1,8 @@
 import type {
-  FileTreeNode,
+  FolderListings,
+  PathKinds,
+  ProblemFileEntry,
+  TreeSearchResult,
   HeldItem,
   VaultFileContent,
   VaultFileLanguage,
@@ -45,7 +48,14 @@ export type FileDeleteEnd = "deleted" | "stopped" | "cancelled" | "failed";
 export interface VaultFileSystemService {
   resetSession(vaultId: string): void;
   getTreeRevision(vaultId: string): Promise<number>;
-  getFileTree(vaultId: string): Promise<FileTreeNode>;
+  /** The direct children of each folder of `paths` (`vault_fs_list`), from one snapshot. */
+  listFolders(vaultId: string, paths: readonly string[]): Promise<FolderListings>;
+  /** The entries whose name holds `query` and the folders that lead to them (`vault_fs_search`). */
+  searchTree(vaultId: string, query: string): Promise<TreeSearchResult>;
+  /** Every file that cannot be read in full (`vault_fs_problems`). */
+  listProblems(vaultId: string): Promise<ProblemFileEntry[]>;
+  /** Whether each path is a file, a folder, or gone (`vault_fs_stat`). */
+  statPaths(vaultId: string, paths: readonly string[]): Promise<PathKinds>;
   getFileContent(vaultId: string, path: string): Promise<VaultFileContent | null>;
   /** Free RAM can hold a preview of this file. */
   previewFits(vaultId: string, path: string): Promise<boolean>;

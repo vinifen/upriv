@@ -13,9 +13,11 @@ import {
 import {
   useExplorerProblems,
   useExplorerSearch,
+  useExplorerSearchResults,
   type FileDeleteWork,
   type VaultHeld,
 } from "@upriv/shared/react";
+import { createAsyncVaultFileSystemService, seedVaultFileTree } from "@upriv/shared/testing";
 import { I18nProvider } from "@/i18n";
 import { pressStop } from "@/lib/tests/pressStop";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
@@ -43,6 +45,13 @@ const HEALTHY: FileTreeNode = {
   children: [{ name: "plan.md", type: "file" }],
 };
 const NOTHING: ReadonlySet<string> = new Set();
+const FS = createAsyncVaultFileSystemService();
+
+/** How many files of `tree` core would count as unreadable. */
+function problemCount(node: FileTreeNode): number {
+  if (node.type === "file") return node.problem ? 1 : 0;
+  return (node.children ?? []).reduce((sum, child) => sum + problemCount(child), 0);
+}
 
 let latest = createDefaultWorkspaceState();
 
@@ -78,7 +87,20 @@ function Panel({
   const [workspace, dispatch] = useReducer(vaultWorkspaceReducer, initial);
   latest = workspace;
   const explorerSearch = useExplorerSearch(workspace, dispatch);
-  const explorerProblems = useExplorerProblems(tree, workspace, dispatch, explorerSearch.show);
+  const explorerProblems = useExplorerProblems(
+    FS,
+    "notes",
+    problemCount(tree),
+    workspace,
+    dispatch,
+    explorerSearch.show,
+  );
+  const searchResults = useExplorerSearchResults(
+    FS,
+    "notes",
+    workspace.explorerSearchQuery,
+    workspace.treeRevision,
+  );
   const fm = {
     vaultId: "notes",
     tree,
@@ -88,6 +110,9 @@ function Panel({
     dispatch,
     explorerSearch,
     explorerProblems,
+    searchResults,
+    failedFolders: NOTHING,
+    retryFolder: () => undefined,
     held,
     deleteWork: deletes.work,
     stopDeletes: deletes.stop,
@@ -103,6 +128,7 @@ async function renderPanel(
   held: VaultHeld = heldWith(null),
   deletes: Deletes = NO_DELETES,
 ) {
+  seedVaultFileTree("notes", tree);
   render(
     createElement(I18nProvider, {
       locale: "en",
@@ -131,14 +157,14 @@ describe("FileTreePanel files that cannot be read", () => {
 
   it("counts them and marks each file and the folder above it", async () => {
     await renderPanel(BROKEN);
-    expect(screen.getByRole("status").textContent).toContain("2 file(s) can't be read.");
+    expect((await screen.findByRole("status")).textContent).toContain("2 file(s) can't be read.");
     expect(screen.getByRole("img", { name: "Damaged" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Holds files that can't be read" })).toBeTruthy();
   });
 
   it("shows only them, opening their folders, and every file again after", async () => {
     await renderPanel(BROKEN);
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
     await waitFor(() => expect(row("gone.pdf")).not.toBeNull());
     expect(row("bad.bin")).not.toBeNull();
     expect(row("docs")).not.toBeNull();
@@ -155,7 +181,7 @@ describe("FileTreePanel files that cannot be read", () => {
 
   it("ends when the search bar opens", async () => {
     await renderPanel(BROKEN);
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show" }));
     await waitFor(() => expect(row("plan.md")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Find files and folders" }));
     await waitFor(() => expect(row("plan.md")).not.toBeNull());

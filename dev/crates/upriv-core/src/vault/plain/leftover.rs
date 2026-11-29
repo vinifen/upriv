@@ -1053,7 +1053,7 @@ mod tests {
         let (tmp, root) = vault_root_with(&[]);
         open_chosen_vault(&tmp, &root);
         send(&root, &["/docs/a.txt"]);
-        let tree = crate::vault::fs_list_tree(&root, "notes").unwrap();
+        let tree = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         assert_eq!(tree.in_folder, Some(true));
         let children = tree.children.unwrap();
         let docs = children.iter().find(|node| node.name == "docs").unwrap();
@@ -1070,7 +1070,7 @@ mod tests {
     fn a_whole_vault_tree_carries_no_marks() {
         let (tmp, root) = vault_root_with(&[]);
         open_plain_vault(&tmp, &root);
-        let tree = crate::vault::fs_list_tree(&root, "notes").unwrap();
+        let tree = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         assert_eq!(tree.in_folder, None);
         crate::close_vault(&root, "notes").unwrap();
     }
@@ -1165,7 +1165,7 @@ mod tests {
         assert_eq!(folder_files(&folder), ["renamed.txt"]);
         // Same count of files, another name: the marks still have to move.
         assert!(crate::vault::fs_tree_revision(&root, "notes").unwrap() > shown);
-        let tree = crate::vault::fs_list_tree(&root, "notes").unwrap();
+        let tree = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         let children = tree.children.unwrap();
         let renamed = children.iter().find(|node| node.name == "renamed.txt");
         assert_eq!(renamed.and_then(|node| node.in_folder), Some(true));
@@ -1219,7 +1219,7 @@ mod tests {
             std::fs::read(folder.join("broken.txt")).unwrap(),
             vec![0u8; b"lost bytes".len()]
         );
-        let mark = crate::vault::fs_list_tree(&root, "notes")
+        let mark = crate::vault::fs::fs_full_tree(&root, "notes")
             .unwrap()
             .children
             .unwrap_or_default()

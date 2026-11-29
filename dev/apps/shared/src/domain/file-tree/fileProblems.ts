@@ -2,8 +2,10 @@ import type { I18nKey } from "../../i18n/catalog";
 import type { TabContent, TabContents } from "../file-manager/tabContents";
 import { isRpcError } from "../core-rpc/errors";
 import { VAULT_ERROR_CODES } from "../vault/errors/codes";
-import { joinPath, visibleTreeRows, type VisibleTreeRow } from "./treeUtils";
-import { isFileProblem, type FileProblem, type FileTreeNode } from "./types";
+import { treeOfPaths } from "./partialTree";
+import { ancestorFolderPaths } from "./treeOps";
+import { nodeRows, visibleTreeRows, type VisibleTreeRow } from "./treeUtils";
+import { isFileProblem, type FileProblem, type ProblemFileEntry } from "./types";
 
 /** The explorer's mark: a file that cannot be read, or a folder above one. */
 export type FileProblemMark = FileProblem | "inside";
@@ -44,30 +46,20 @@ export interface TreeFileProblems {
 }
 
 /**
- * The marked files of `root` and the folders that lead to them; null when
- * every file reads, so a healthy vault keeps nothing.
+ * The marked files (`vault_fs_problems`) and the folders that lead to them;
+ * null when every file reads, so a healthy vault keeps nothing.
  */
-export function treeFileProblems(root: FileTreeNode): TreeFileProblems | null {
-  const files = new Map<string, FileProblem>();
+export function treeFileProblems(files: readonly ProblemFileEntry[]): TreeFileProblems | null {
+  if (files.length === 0) return null;
+  const byPath = new Map<string, FileProblem>();
   const folders = new Set<string>();
-  const walk = (folder: FileTreeNode, folderPath: string): boolean => {
-    let holds = false;
-    for (const child of folder.children ?? []) {
-      const path = joinPath(folderPath, child.name);
-      if (child.type === "folder") {
-        if (walk(child, path)) {
-          folders.add(path);
-          holds = true;
-        }
-      } else if (child.problem) {
-        files.set(path, child.problem);
-        holds = true;
-      }
+  for (const { path, problem } of files) {
+    byPath.set(path, problem);
+    for (const folder of ancestorFolderPaths(path)) {
+      if (folder !== "/") folders.add(folder);
     }
-    return holds;
-  };
-  if (root.type === "folder") walk(root, "/");
-  return files.size > 0 ? { files, folders } : null;
+  }
+  return { files: byPath, folders };
 }
 
 /**
@@ -109,16 +101,18 @@ export function fileProblemMark(
 }
 
 /**
- * The explorer's rows while it shows only the files that cannot be read: the
- * visible rows of those files and of the folders above them. The folders
+ * The explorer's rows while it shows only the files that cannot be read: those
+ * files and the folders above them, laid out from their paths. The folders
  * follow the explorer's own expanded state, which showing this view opens.
  */
 export function fileProblemRows(
-  root: FileTreeNode,
+  rootName: string,
   problems: TreeFileProblems,
   expandedPaths: readonly string[],
 ): VisibleTreeRow[] {
-  return visibleTreeRows(root, expandedPaths).filter(
-    (row) => problems.files.has(row.path) || problems.folders.has(row.path),
+  const tree = treeOfPaths(
+    rootName,
+    [...problems.files.keys()].map((path) => ({ path, type: "file" as const })),
   );
+  return nodeRows(visibleTreeRows(tree, expandedPaths));
 }

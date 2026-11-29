@@ -10,6 +10,9 @@ import {
   rpcImportRoom,
   rpcVaultFsImportOsFile,
   rpcVaultFsList,
+  rpcVaultFsProblems,
+  rpcVaultFsSearch,
+  rpcVaultFsStat,
   rpcVaultFsMove,
   rpcVaultFsOsPath,
   rpcVaultFsPreviewFits,
@@ -26,7 +29,10 @@ import {
 
 /** Native → `upriv-ffi` `vault_fs_*`. */
 export const nativeVaultFileSystemService = createLiveVaultFileSystemService({
-  list: (id) => rpcVaultFsList(id),
+  list: (id, paths) => rpcVaultFsList(id, paths),
+  search: (id, query) => rpcVaultFsSearch(id, query),
+  problems: (id) => rpcVaultFsProblems(id),
+  stat: (id, paths) => rpcVaultFsStat(id, paths),
   revision: (id) => rpcVaultFsRevision(id),
   read: (id, path) => rpcVaultFsRead(id, path),
   readRange: (id, path, offset, len) => rpcVaultFsReadRange(id, path, offset, len),

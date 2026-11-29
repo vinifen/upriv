@@ -4,11 +4,7 @@ import { fileBaseName, findNode, joinPath } from "./treeUtils";
 export { findNode } from "./treeUtils";
 
 function cloneFileTreeNode(node: FileTreeNode): FileTreeNode {
-  return {
-    name: node.name,
-    type: node.type,
-    ...(node.children ? { children: node.children.map(cloneFileTreeNode) } : {}),
-  };
+  return node.children ? { ...node, children: node.children.map(cloneFileTreeNode) } : { ...node };
 }
 
 export function getParentPath(path: string): string {
@@ -66,6 +62,10 @@ export function uniqueFolderName(existing: string[], base: string): string {
   return `${base}_${index}`;
 }
 
+/**
+ * `root` with `child` added under `parentPath`. A folder core has not listed
+ * (no `children`) gets nothing: its listing will hold what is really there.
+ */
 export function addChild(
   root: FileTreeNode,
   parentPath: string,
@@ -73,8 +73,8 @@ export function addChild(
 ): FileTreeNode {
   const next = cloneFileTreeNode(root);
   const parent = findNode(next, parentPath);
-  if (!parent || parent.type !== "folder") return root;
-  parent.children = [...(parent.children ?? []), child];
+  if (!parent || parent.type !== "folder" || !parent.children) return root;
+  parent.children = [...parent.children, child];
   return next;
 }
 

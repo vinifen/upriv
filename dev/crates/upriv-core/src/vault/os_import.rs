@@ -1239,7 +1239,7 @@ mode = "encrypted_dir"
             crate::vault::fs::fs_read_file(&root, "notes", "/README.md").unwrap(),
             b"# Welcome\n"
         );
-        let listed = crate::vault::fs::fs_list_tree(&root, "notes").unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(json.contains("empty"), "{json}");
         assert!(!json.contains("Photos"), "{json}");
@@ -1339,7 +1339,7 @@ mode = "encrypted_dir"
             crate::vault::fs::fs_read_file(&root, "notes", "/notes/a.txt").unwrap(),
             b"alpha"
         );
-        let json = serde_json::to_string(&crate::vault::fs::fs_list_tree(&root, "notes").unwrap())
+        let json = serde_json::to_string(&crate::vault::fs::fs_full_tree(&root, "notes").unwrap())
             .unwrap();
         // A folder that could not be read is not made as an empty one.
         assert!(!json.contains("\"db\""), "{json}");
@@ -1614,7 +1614,7 @@ mode = "encrypted_dir"
                 logical.as_bytes()
             );
         }
-        let json = serde_json::to_string(&crate::vault::fs::fs_list_tree(&root, "notes").unwrap())
+        let json = serde_json::to_string(&crate::vault::fs::fs_full_tree(&root, "notes").unwrap())
             .unwrap();
         assert!(json.contains("\"empty\""), "{json}");
         crate::close_vault(&root, "notes").unwrap();
@@ -1936,7 +1936,7 @@ mode = "encrypted_dir"
             crate::vault::fs::fs_read_file(&root, "notes", "/photo.txt").unwrap(),
             b"kept"
         );
-        let json = serde_json::to_string(&crate::vault::fs::fs_list_tree(&root, "notes").unwrap())
+        let json = serde_json::to_string(&crate::vault::fs::fs_full_tree(&root, "notes").unwrap())
             .unwrap();
         assert!(json.contains("bin"), "{json}");
         assert!(!json.contains("link.txt"), "{json}");
@@ -1986,7 +1986,7 @@ mode = "encrypted_dir"
             crate::vault::fs::fs_read_file(&root, "notes", "/trip/a.txt").unwrap(),
             b"alpha"
         );
-        let listed = crate::vault::fs::fs_list_tree(&root, "notes").unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, "notes").unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(json.contains("empty"), "{json}");
         crate::close_vault(&root, "notes").unwrap();

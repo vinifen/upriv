@@ -8,20 +8,10 @@ import {
   treeFileProblems,
   treeMarkBehindRead,
 } from "../fileProblems";
-import { parseFileTreeNode } from "../parse";
-import type { FileProblem, FileTreeNode } from "../types";
-
-const file = (name: string, problem?: FileProblem): FileTreeNode =>
-  problem ? { name, type: "file", problem } : { name, type: "file" };
-const folder = (name: string, children: FileTreeNode[]): FileTreeNode => ({
-  name,
-  type: "folder",
-  children,
-});
-const root = (children: FileTreeNode[]) => folder("Notes", children);
+import { parseFileTreeNode, parseProblemFiles } from "../parse";
 
 describe("editorFileProblem and treeMarkBehindRead", () => {
-  const problems = treeFileProblems(root([file("gone.txt", "missing"), file("fine.txt")]));
+  const problems = treeFileProblems([{ path: "/gone.txt", problem: "missing" }]);
 
   it("shows the tree's mark until a read lands, and a read's own problem", () => {
     expect(editorFileProblem(problems, "/gone.txt", undefined)).toBe("missing");
@@ -49,18 +39,14 @@ describe("editorFileProblem and treeMarkBehindRead", () => {
 
 describe("treeFileProblems", () => {
   it("is null while every file reads", () => {
-    expect(treeFileProblems(root([file("a.txt"), folder("docs", [file("b.txt")])]))).toBeNull();
+    expect(treeFileProblems([])).toBeNull();
   });
 
   it("lists each marked file and every folder above it, not the root", () => {
-    const problems = treeFileProblems(
-      root([
-        file("a.txt"),
-        folder("docs", [folder("old", [file("gone.pdf", "missing")]), file("fine.txt")]),
-        folder("clean", [file("c.txt")]),
-        file("bad.bin", "damaged"),
-      ]),
-    );
+    const problems = treeFileProblems([
+      { path: "/docs/old/gone.pdf", problem: "missing" },
+      { path: "/bad.bin", problem: "damaged" },
+    ]);
     expect(problems && [...problems.files]).toEqual([
       ["/docs/old/gone.pdf", "missing"],
       ["/bad.bin", "damaged"],
@@ -70,7 +56,7 @@ describe("treeFileProblems", () => {
 });
 
 describe("fileProblemMark", () => {
-  const problems = treeFileProblems(root([folder("docs", [file("gone.pdf", "missing")])]));
+  const problems = treeFileProblems([{ path: "/docs/gone.pdf", problem: "missing" }]);
 
   it("marks the file with its problem and the folders above it as holding one", () => {
     expect(fileProblemMark(problems, "/docs/gone.pdf")).toBe("missing");
@@ -81,23 +67,21 @@ describe("fileProblemMark", () => {
 });
 
 describe("fileProblemRows", () => {
-  const tree = root([
-    file("a.txt"),
-    folder("docs", [file("gone.pdf", "missing"), file("fine.txt")]),
-    file("bad.bin", "damaged"),
+  const problems = treeFileProblems([
+    { path: "/docs/gone.pdf", problem: "missing" },
+    { path: "/bad.bin", problem: "damaged" },
   ]);
-  const problems = treeFileProblems(tree);
 
-  it("keeps only the marked files and the folders that lead to them", () => {
+  it("lays out only the marked files and the folders that lead to them", () => {
     expect(problems).not.toBeNull();
     if (!problems) return;
-    const rows = fileProblemRows(tree, problems, ["/docs"]);
+    const rows = fileProblemRows("Notes", problems, ["/docs"]);
     expect(rows.map((row) => row.path)).toEqual(["/docs", "/docs/gone.pdf", "/bad.bin"]);
   });
 
   it("follows the explorer's own expanded folders", () => {
     if (!problems) return;
-    const rows = fileProblemRows(tree, problems, []);
+    const rows = fileProblemRows("Notes", problems, []);
     expect(rows.map((row) => row.path)).toEqual(["/docs", "/bad.bin"]);
   });
 });
@@ -132,5 +116,20 @@ describe("parseFileTreeNode", () => {
     });
     expect(parsed.children?.[0]).toEqual({ name: "gone.pdf", type: "file", problem: "missing" });
     expect(parsed.children?.[1]).toEqual({ name: "odd.txt", type: "file" });
+  });
+});
+
+describe("parseProblemFiles", () => {
+  it("keeps each file with a known problem", () => {
+    expect(
+      parseProblemFiles({
+        revision: 3,
+        files: [
+          { path: "/a.txt", problem: "damaged" },
+          { path: "/b.txt", problem: "odd" },
+          { problem: "missing" },
+        ],
+      }),
+    ).toEqual({ revision: 3, files: [{ path: "/a.txt", problem: "damaged" }] });
   });
 });

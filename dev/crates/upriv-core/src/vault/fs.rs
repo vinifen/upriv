@@ -22,15 +22,16 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession};
 use crate::store::{
-    blobs_need_pack, build_file_tree, child_logical_path, delete_empty_directory,
-    delete_logical_path, ensure_folder, file_name, flush_index_parts, from_ui_path,
-    is_export_config, is_plain_internal, is_reserved_logical, mkdir_logical, move_logical_path,
-    mutation_blob_ids, pack_blob_waste, read_logical_file, read_logical_range,
+    blobs_need_pack, child_logical_path, delete_empty_directory, delete_logical_path,
+    ensure_folder, file_name, flush_index_parts, from_ui_path, is_export_config, is_plain_internal,
+    is_reserved_logical, list_folders, mkdir_logical, move_logical_path, mutation_blob_ids,
+    pack_blob_waste, problem_count, problem_files, read_logical_file, read_logical_range,
     read_logical_range_keeping, record_imported_file, relocate_logical_path, relocate_replacing,
-    rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, to_ui_path,
-    truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
-    write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
-    ImportBlob, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
+    rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, search_tree,
+    stat_paths, to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name,
+    write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
+    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, PathStat, ProblemFile,
+    RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
     INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
 
@@ -467,14 +468,146 @@ pub fn fs_preview_fits(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Resul
     Ok(preview_fits(size, mem_available_bytes()))
 }
 
-pub fn fs_list_tree(root: &VaultRoot, vault_id: &str) -> Result<FileTreeNode> {
+/// `vault_fs_list`: the direct children of each folder the explorer shows,
+/// and how many files cannot be read, from one snapshot of the index.
+#[derive(Debug, serde::Serialize)]
+pub struct FsListing {
+    pub revision: u64,
+    pub problems: usize,
+    pub folders: Vec<FolderListing>,
+}
+
+/// `vault_fs_search`: the entries whose name holds the query and the folders
+/// that lead to them; `truncated` when more matched than it names.
+#[derive(Debug, serde::Serialize)]
+pub struct FsSearch {
+    pub revision: u64,
+    pub tree: FileTreeNode,
+    pub truncated: bool,
+}
+
+/// `vault_fs_problems`: every file that cannot be read in full.
+#[derive(Debug, serde::Serialize)]
+pub struct FsProblems {
+    pub revision: u64,
+    pub files: Vec<ProblemFile>,
+}
+
+/// `vault_fs_stat`: whether each path is a file, a folder, or gone.
+#[derive(Debug, serde::Serialize)]
+pub struct FsStat {
+    pub revision: u64,
+    pub entries: Vec<PathStat>,
+}
+
+/// Runs `read` with the plain-text folder's marks of a vault of chosen files,
+/// or none for any other vault.
+fn with_folder_marks<T>(session: &OpenSession, read: impl FnOnce(FolderMarks<'_>) -> T) -> T {
+    match session.plain.as_ref().and_then(super::plain::folder_marks) {
+        Some(in_folder) => read(Some(&in_folder)),
+        None => read(None),
+    }
+}
+
+pub fn fs_list(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<FsListing> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
-        let mut tree = build_file_tree(&session.index, &session.display_name);
-        if let Some(plain) = session.plain.as_ref() {
-            super::plain::mark_tree(plain, &mut tree);
+        let folders = with_folder_marks(session, |marks| {
+            list_folders(&session.index, &session.display_name, ui_paths, marks)
+        });
+        Ok(FsListing {
+            revision: session.tree_revision,
+            problems: problem_count(&session.index),
+            folders,
+        })
+    })
+}
+
+pub fn fs_search(root: &VaultRoot, vault_id: &str, query: &str) -> Result<FsSearch> {
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        let (tree, truncated) = with_folder_marks(session, |marks| {
+            search_tree(&session.index, &session.display_name, query, marks)
+        });
+        Ok(FsSearch {
+            revision: session.tree_revision,
+            tree,
+            truncated,
+        })
+    })
+}
+
+pub fn fs_problems(root: &VaultRoot, vault_id: &str) -> Result<FsProblems> {
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        Ok(FsProblems {
+            revision: session.tree_revision,
+            files: problem_files(&session.index),
+        })
+    })
+}
+
+pub fn fs_stat(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<FsStat> {
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        Ok(FsStat {
+            revision: session.tree_revision,
+            entries: stat_paths(&session.index, ui_paths),
+        })
+    })
+}
+
+/// The whole tree of an open vault, listed folder by folder. Tests only: the
+/// explorer never asks for it.
+#[cfg(test)]
+pub(crate) fn fs_full_tree(root: &VaultRoot, vault_id: &str) -> Result<FileTreeNode> {
+    fn fill(
+        index: &VaultIndex,
+        root_name: &str,
+        marks: FolderMarks<'_>,
+        ui_path: &str,
+    ) -> FileTreeNode {
+        let listing = list_folders(index, root_name, &[ui_path.to_string()], marks)
+            .pop()
+            .expect("one listing");
+        let children = listing.children.map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let path = if ui_path == "/" {
+                        format!("/{}", entry.name)
+                    } else {
+                        format!("{ui_path}/{}", entry.name)
+                    };
+                    if entry.node_type == "folder" {
+                        fill(index, root_name, marks, &path)
+                    } else {
+                        FileTreeNode {
+                            name: entry.name,
+                            node_type: entry.node_type,
+                            children: None,
+                            in_folder: entry.in_folder,
+                            presence: None,
+                            problem: entry.problem,
+                        }
+                    }
+                })
+                .collect()
+        });
+        FileTreeNode {
+            name: listing.name,
+            node_type: "folder",
+            children,
+            in_folder: listing.in_folder,
+            presence: listing.presence,
+            problem: None,
         }
-        Ok(tree)
+    }
+    let dir = require_open(root, vault_id)?;
+    with_open_session(&dir, |session| {
+        Ok(with_folder_marks(session, |marks| {
+            fill(&session.index, &session.display_name, marks, "/")
+        }))
     })
 }
 
@@ -2377,7 +2510,7 @@ mode = "encrypted_dir"
             );
         }
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let tree = fs_list_tree(&root, "notes").unwrap();
+        let tree = fs_full_tree(&root, "notes").unwrap();
         assert_eq!(root_file_names(&tree), vec!["README.md".to_string()]);
         assert_eq!(
             fs_read_file(&root, "notes", "/README.md").unwrap(),
@@ -2401,8 +2534,51 @@ mode = "encrypted_dir"
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let tree = fs_list_tree(&root, "notes").unwrap();
+        let tree = fs_full_tree(&root, "notes").unwrap();
         assert!(root_file_names(&tree).is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_listing_holds_one_snapshot_with_the_session_revision() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        fs_mkdir(&root, "notes", "/docs").unwrap();
+        fs_write_file(&root, "notes", "/docs/a.md", b"hi").unwrap();
+        let listed = fs_list(
+            &root,
+            "notes",
+            &["/".into(), "/docs".into(), "/gone".into()],
+        )
+        .unwrap();
+        assert_eq!(listed.revision, fs_tree_revision(&root, "notes").unwrap());
+        assert_eq!(listed.problems, 0);
+        let names = |at: usize| -> Vec<String> {
+            listed.folders[at]
+                .children
+                .iter()
+                .flatten()
+                .map(|entry| entry.name.clone())
+                .collect()
+        };
+        assert_eq!(listed.folders[0].name, "Notes");
+        assert_eq!(names(0), ["docs"]);
+        assert_eq!(names(1), ["a.md"]);
+        assert!(listed.folders[2].children.is_none());
+        let stat = fs_stat(&root, "notes", &["/docs/a.md".into(), "/gone".into()]).unwrap();
+        assert_eq!(stat.entries[0].node_type, Some("file"));
+        assert_eq!(stat.entries[1].node_type, None);
+        let found = fs_search(&root, "notes", "A.M").unwrap();
+        assert!(!found.truncated);
+        assert_eq!(found.tree.children.as_ref().unwrap()[0].name, "docs");
+        assert!(fs_problems(&root, "notes").unwrap().files.is_empty());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -3681,7 +3857,7 @@ mode = "encrypted_dir"
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(fs_read_file(&root, "notes", "/c1.txt").is_err());
-        let top = fs_list_tree(&root, "notes")
+        let top = fs_full_tree(&root, "notes")
             .unwrap()
             .children
             .unwrap_or_default();
@@ -4231,7 +4407,7 @@ mode = "encrypted_dir"
 
     /// The mark the explorer shows on `name` at the root of `notes`.
     fn tree_mark(root: &VaultRoot, name: &str) -> Option<FileProblem> {
-        fs_list_tree(root, "notes")
+        fs_full_tree(root, "notes")
             .unwrap()
             .children
             .unwrap_or_default()
@@ -4350,7 +4526,7 @@ mode = "encrypted_dir"
         damage(&blob_of(&root, "b.txt"));
         fs_read_file(&root, "notes", "/b.txt").unwrap_err();
         fs_delete(&root, "notes", "/b.txt", None).unwrap();
-        assert!(fs_list_tree(&root, "notes")
+        assert!(fs_full_tree(&root, "notes")
             .unwrap()
             .children
             .unwrap_or_default()

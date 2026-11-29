@@ -111,6 +111,7 @@ export { useFolderFallback } from "./useFolderFallback";
 export { useSearchCollapsedFolders } from "./useSearchCollapsedFolders";
 export { useTreeFolderPresence } from "./useTreeFolderPresence";
 export { useVaultFileTree } from "./useVaultFileTree";
+export { useExplorerSearchResults, type ExplorerSearchResults } from "./useExplorerSearchResults";
 export { useOpenTabContents } from "./useOpenTabContents";
 export { useValueAfterPaint } from "./useValueAfterPaint";
 export { useDataFolderPath } from "./useDataFolderPath";

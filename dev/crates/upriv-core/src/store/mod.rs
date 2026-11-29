@@ -20,6 +20,7 @@ mod index;
 mod kdf;
 mod key_copy;
 mod keys;
+mod listing;
 mod padme;
 mod pass;
 mod record;
@@ -75,6 +76,11 @@ pub(crate) use key_copy::KEY_COPY_LEN;
 pub(crate) use key_copy::{read_key_copy, read_prefix};
 pub(crate) use keys::KeyringDraft;
 pub use keys::{KeyId, Keyring, MAX_KEYS};
+pub use listing::{
+    list_folders, problem_count, problem_files, search_tree, stat_paths, FileTreeNode,
+    FolderListing, FolderMarks, FolderPresence, PathStat, ProblemFile, TreeEntry,
+    SEARCH_MATCH_LIMIT,
+};
 #[cfg(test)]
 pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
@@ -89,12 +95,11 @@ pub(crate) use record::{fail_record_appends, fake_record};
 pub(crate) use storage::known_or_default;
 pub use storage::{VaultPlainFiles, VaultStorage, VaultStorageMode};
 pub use tree::{
-    build_file_tree, child_logical_path, delete_empty_directory, delete_logical_path,
-    ensure_folder, file_name, from_ui_path, is_export_config, is_plain_internal,
-    is_reserved_logical, is_skipped_on_import, mkdir_logical, move_logical_path, parent_logical,
-    relocate_logical_path, relocate_replacing, rename_logical_path, to_ui_path, unique_file_name,
-    unique_folder_name, FileTreeNode, EXPORT_CONFIG_DIR, INTERNAL_WORKSPACE_FILE, LOGICAL_NAME_MAX,
-    PLAIN_RESERVED_PREFIX,
+    child_logical_path, delete_empty_directory, delete_logical_path, ensure_folder, file_name,
+    from_ui_path, is_export_config, is_plain_internal, is_reserved_logical, is_skipped_on_import,
+    mkdir_logical, move_logical_path, parent_logical, relocate_logical_path, relocate_replacing,
+    rename_logical_path, to_ui_path, unique_file_name, unique_folder_name, EXPORT_CONFIG_DIR,
+    INTERNAL_WORKSPACE_FILE, LOGICAL_NAME_MAX, PLAIN_RESERVED_PREFIX,
 };
 pub(crate) use unlock::{
     key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, OpenedHeader,

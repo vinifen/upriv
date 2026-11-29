@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { nativeProcessorCount } from "upriv-core";
 import {
+  applyFolderListings,
   joinPath,
   editorFileProblem,
   fileBaseName,
@@ -19,7 +20,6 @@ import {
   isInternalVaultPath,
   isInternalVaultFileName,
   resolveUnsavedPrompt,
-  siblingNames,
   validateFileName,
   persistLogicalFileName,
   LOGICAL_FILE_NAME_MAX_LENGTH,
@@ -28,6 +28,7 @@ import {
   dropResolvedPending,
   dropSessionPending,
   foldersToExpandForImportBatch,
+  importPlanFolders,
   rememberLandedImportPaths,
   hasUnsavedWorkspaceChanges,
   MAX_DIRTY_DRAFT_SAVE_PASSES,
@@ -51,6 +52,7 @@ import {
   releaseLandedImportPaths,
   type ActiveImportWrite,
   type FileManagerEntry,
+  type FileTreeNode,
   type FileNameErrorCode,
   type FileProblem,
   type ImportBlockedReport,
@@ -69,6 +71,7 @@ import {
   useTreeFolderPresence,
   useVaultFileTree,
   useVaultHeld,
+  useExplorerSearchResults,
 } from "@upriv/shared/react";
 import { useJobService, useVaultFileSystemService, useVaultService } from "@/platform/services";
 import { rpcImportContentUri } from "@/lib/rpc";
@@ -118,7 +121,17 @@ export function useVaultFileManager({
     setTree,
     status: treeStatus,
     retry: retryTree,
-  } = useVaultFileTree(fs, vaultId, workspace.treeRevision);
+    failedFolders,
+    retryFolder,
+    reload: relistTree,
+    problemCount,
+  } = useVaultFileTree(fs, vaultId, workspace.treeRevision, workspace.expandedPaths);
+  const searchResults = useExplorerSearchResults(
+    fs,
+    vaultId,
+    workspace.explorerSearchQuery,
+    workspace.treeRevision,
+  );
   const treeRef = useRef(tree);
   treeRef.current = tree;
   const workspaceRef = useRef(workspace);
@@ -178,6 +191,15 @@ export function useVaultFileManager({
   );
   const displayTreeRef = useRef(displayTree);
   displayTreeRef.current = displayTree;
+  const searchTreeRef = useRef(searchResults.tree);
+  searchTreeRef.current = searchResults.tree;
+  /** The node at `path` among what the explorer shows: the loaded tree, or the search results. */
+  const nodeAt = useCallback(
+    (path: string): FileTreeNode | null =>
+      findNode(displayTreeRef.current, path) ??
+      (searchTreeRef.current ? findNode(searchTreeRef.current, path) : null),
+    [],
+  );
 
   useEffect(() => {
     setImportInFlight(vaultId, importBusy);
@@ -201,23 +223,35 @@ export function useVaultFileManager({
     treeMutated(await fs.getTreeRevision(vaultId));
   }, [fs, treeMutated, vaultId]);
 
-  /** Show the tree core holds now. */
+  /** Show the tree core holds now: every shown folder listed again. */
   const reloadTree = useCallback(async () => {
-    try {
-      const nextTree = await fs.getFileTree(vaultId);
-      const revision = await fs.getTreeRevision(vaultId);
-      setTree(nextTree);
-      dispatch({ type: "tree_mutated", revision });
-    } catch {
-      try {
-        await syncTree();
-      } catch {
-        /* The caller still drops its placeholders. */
-      }
+    const answer = await relistTree();
+    if (answer) {
+      dispatch({ type: "tree_mutated", revision: answer.revision });
+      return;
     }
-  }, [dispatch, fs, setTree, syncTree, vaultId]);
+    try {
+      await syncTree();
+    } catch {
+      /* The caller still drops its placeholders. */
+    }
+  }, [dispatch, relistTree, syncTree]);
 
-  const folderPresence = useTreeFolderPresence(tree, syncTree);
+  /** What an import plans its names against: the loaded tree and every folder it may land in. */
+  const importPlanTree = useCallback(
+    async (parentPath: string, relativePaths: readonly string[]): Promise<FileTreeNode> => {
+      try {
+        const listed = await fs.listFolders(vaultId, importPlanFolders(parentPath, relativePaths));
+        return applyFolderListings(treeRef.current, listed.folders);
+      } catch {
+        // The plan only names rows before core does; core's names win when they differ.
+        return treeRef.current;
+      }
+    },
+    [fs, vaultId],
+  );
+
+  const folderPresence = useTreeFolderPresence(tree, syncTree, searchResults.tree);
 
   const { toast, show: showToast, dismiss: dismissToast } = useToast(2800);
 
@@ -401,7 +435,14 @@ export function useVaultFileManager({
   const unsavedSaveGenRef = useRef(0);
 
   const explorerSearch = useExplorerSearch(workspace, dispatch);
-  const explorerProblems = useExplorerProblems(tree, workspace, dispatch, explorerSearch.show);
+  const explorerProblems = useExplorerProblems(
+    fs,
+    vaultId,
+    problemCount,
+    workspace,
+    dispatch,
+    explorerSearch.show,
+  );
   const showHeldError = useCallback(
     (error: unknown) => showToast(t(mobileErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
@@ -522,8 +563,12 @@ export function useVaultFileManager({
   const [leftOutReports, setLeftOutReports] = useState<ImportBlockedReport[]>([]);
 
   const revealImportNames = useCallback(
-    (sessionId: number, parentPath: string, relativePaths: readonly string[]) => {
-      const planTree = treeRef.current;
+    (
+      sessionId: number,
+      parentPath: string,
+      relativePaths: readonly string[],
+      planTree: FileTreeNode = treeRef.current,
+    ) => {
       setPendingImports((prev) =>
         replaceSessionPending(
           prev,
@@ -573,9 +618,9 @@ export function useVaultFileManager({
           dispatch({ type: "expand_folder", path: parentPath });
           await yieldToPaint();
         }
-        revealImportNames(sessionId, parentPath, relativePaths);
+        const planTree = await importPlanTree(parentPath, relativePaths);
+        revealImportNames(sessionId, parentPath, relativePaths, planTree);
         await yieldToPaint();
-        const planTree = treeRef.current;
         const plannedByRelative = plannedImportPathMap(parentPath, relativePaths, planTree);
         const skeleton = fitted.length > IMPORT_EXPLORER_SKELETON_FILES;
         const pickedFolder = options?.releaseSafTree;
@@ -722,6 +767,7 @@ export function useVaultFileManager({
       endImportSession,
       entry.displayName,
       fs,
+      importPlanTree,
       reloadTree,
       revealImportNames,
       setTree,
@@ -870,9 +916,10 @@ export function useVaultFileManager({
         return;
       }
       void (async () => {
-        const siblings = siblingNames(await fs.getFileTree(vaultId), getParentPath(path)).filter(
-          (n) => n !== fileBaseName(path),
-        );
+        const listed = await fs.listFolders(vaultId, [getParentPath(path)]);
+        const siblings = (listed.folders[0]?.children ?? [])
+          .map((child) => child.name)
+          .filter((n) => n !== fileBaseName(path));
         if (siblings.includes(name)) {
           showToast(nameErrorMessage("duplicate"));
           dispatch({ type: "cancel_rename" });
@@ -940,7 +987,7 @@ export function useVaultFileManager({
   const requestDelete = useCallback(
     (path: string) => {
       if (path === "/" || isImportWalkPlaceholderPath(path) || isImportQueueSlotPath(path)) return;
-      const node = findNode(displayTreeRef.current, path);
+      const node = nodeAt(path);
       if (!node) return;
       // A settings read that fails still asks: deleting is permanent.
       void vaultService
@@ -960,7 +1007,7 @@ export function useVaultFileManager({
           });
         });
     },
-    [deleteNow, dispatch, vaultId, vaultService],
+    [deleteNow, dispatch, nodeAt, vaultId, vaultService],
   );
 
   /** "Don't ask again" is saved in this vault's settings, where it can be turned back on. */
@@ -1108,6 +1155,12 @@ export function useVaultFileManager({
     displayTree,
     treeStatus,
     retryTree,
+    /** Expanded folders whose listing failed; each shows Retry (`retryFolder`). */
+    failedFolders,
+    retryFolder,
+    /** Core's answer for the explorer search, while the query is not blank. */
+    searchResults,
+    nodeAt,
     workspace,
     getEditorContent,
     fileLoadError,

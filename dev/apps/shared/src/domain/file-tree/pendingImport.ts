@@ -159,6 +159,24 @@ export function pendingEntriesForExplorer(
   return [...visible, ...slots];
 }
 
+/**
+ * The folders a batch may land in that may already exist: `parentPath` and
+ * each folder of the relative paths under it, named as the import names them.
+ * Listing them first lets the plan pick the same free names as core.
+ */
+export function importPlanFolders(parentPath: string, relativePaths: readonly string[]): string[] {
+  const folders = new Set<string>([parentPath]);
+  for (const relative of relativePaths) {
+    const segments = importPathSegments(relative);
+    let current = parentPath;
+    for (const segment of segments.slice(0, -1)) {
+      current = joinPath(current, sanitizeLogicalFileName(segment, "folder"));
+      folders.add(current);
+    }
+  }
+  return [...folders];
+}
+
 export function pendingEntriesFromRelativePaths(
   parentPath: string,
   relativePaths: readonly string[],
@@ -205,6 +223,10 @@ export function dropPendingUnder(
   return pending.filter((entry) => !isDescendantPath(path, entry.path));
 }
 
+/**
+ * `root` with `path` and the folders above it. Nothing is added under a folder
+ * core has not listed: its listing holds what is really there.
+ */
 export function ensureNodeAtPath(
   root: FileTreeNode,
   path: string,

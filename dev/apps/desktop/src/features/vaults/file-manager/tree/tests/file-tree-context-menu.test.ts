@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FileTreeNode } from "@upriv/shared";
+import { findNode, type FileTreeNode } from "@upriv/shared";
 import { I18nProvider } from "@/i18n";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { FileTreeContextMenu } from "../FileTreeContextMenu";
@@ -23,6 +23,7 @@ function renderMenu(
   const dispatch = vi.fn();
   const fm = {
     workspace: { contextMenu: { x: 10, y: 10, path } },
+    nodeAt: (at: string) => findNode(TREE, at),
     osFolderAvailable,
     folderPresence: null,
     dispatch,
@@ -32,7 +33,7 @@ function renderMenu(
   render(
     createElement(I18nProvider, {
       locale: "en",
-      children: createElement(FileTreeContextMenu, { fm, tree: TREE }),
+      children: createElement(FileTreeContextMenu, { fm }),
     }),
   );
   return dispatch;

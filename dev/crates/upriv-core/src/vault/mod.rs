@@ -90,9 +90,10 @@ pub use files_zip::{
 pub use folder_status::{device_trees, folder_status, FolderDetails, FolderStatus, StatusList};
 pub use fs::{
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_held_delete, fs_held_list,
-    fs_held_restore, fs_import_from_os_path, fs_list_tree, fs_mkdir, fs_move, fs_os_path,
-    fs_preview_fits, fs_read_file, fs_read_range, fs_rename, fs_tree_revision, fs_truncate,
-    fs_write_file, fs_write_from_reader, fs_write_range, FsDeleted, HeldFile, HeldItem, OsFolder,
+    fs_held_restore, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
+    fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat,
+    fs_tree_revision, fs_truncate, fs_write_file, fs_write_from_reader, fs_write_range, FsDeleted,
+    FsListing, FsProblems, FsSearch, FsStat, HeldFile, HeldItem, OsFolder,
 };
 pub use import::{
     import_store_from_archive_path, import_store_zip, parse_backup_import_path,

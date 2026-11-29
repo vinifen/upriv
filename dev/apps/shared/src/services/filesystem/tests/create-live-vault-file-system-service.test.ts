@@ -19,7 +19,10 @@ function bytesToB64(bytes: Uint8Array): string {
 
 function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFileSystemRpc {
   return {
-    list: async () => ({ tree: { name: "", type: "folder", children: [] }, revision: 1 }),
+    list: async () => ({ revision: 1, problems: 0, folders: [] }),
+    search: async () => ({ revision: 1, tree: { name: "", type: "folder", children: [] } }),
+    problems: async () => ({ revision: 1, files: [] }),
+    stat: async () => ({ revision: 1, entries: [] }),
     revision: async () => 1,
     previewFits: async () => ({ fits: true }),
     read: async () => ({ contentB64: "" }),
@@ -376,5 +379,77 @@ describe("createLiveVaultFileSystemService", () => {
     const osPath = vi.fn(async (): Promise<OsFolderAnswer> => ({ state: "none" }));
     const fs = createLiveVaultFileSystemService(rpcStub({ osPath }));
     await expect(fs.osPath("v", "/")).resolves.toEqual({ state: "none" });
+  });
+});
+
+describe("tree listings", () => {
+  it("lists folders by path and keeps their child folders not loaded", async () => {
+    const list = vi.fn(async () => ({
+      revision: 4,
+      problems: 2,
+      folders: [
+        {
+          path: "/",
+          name: "Notes",
+          children: [
+            { name: "docs", type: "folder", presence: "some", inFolder: true },
+            { name: "a.md", type: "file", problem: "missing", inFolder: false },
+          ],
+          inFolder: true,
+          presence: "some",
+        },
+        { path: "/gone", name: "gone", children: null },
+      ],
+    }));
+    const fs = createLiveVaultFileSystemService(rpcStub({ list }));
+    const listed = await fs.listFolders("notes", ["/", "/gone"]);
+    expect(list).toHaveBeenCalledWith("notes", ["/", "/gone"]);
+    expect(listed).toEqual({
+      revision: 4,
+      problems: 2,
+      folders: [
+        {
+          path: "/",
+          name: "Notes",
+          children: [
+            { name: "docs", type: "folder", inFolder: true, presence: "some" },
+            { name: "a.md", type: "file", inFolder: false, problem: "missing" },
+          ],
+          inFolder: true,
+          presence: "some",
+        },
+        { path: "/gone", name: "gone", children: null },
+      ],
+    });
+  });
+
+  it("reads a search, the problems, and what each path is", async () => {
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({
+        search: async () => ({
+          revision: 2,
+          tree: { name: "Notes", type: "folder", children: [{ name: "x.md", type: "file" }] },
+          truncated: true,
+        }),
+        problems: async () => ({ revision: 2, files: [{ path: "/x.md", problem: "damaged" }] }),
+        stat: async () => ({
+          revision: 2,
+          entries: [
+            { path: "/x.md", type: "file" },
+            { path: "/gone", type: null },
+          ],
+        }),
+      }),
+    );
+    expect(await fs.searchTree("notes", "x")).toEqual({
+      revision: 2,
+      tree: { name: "Notes", type: "folder", children: [{ name: "x.md", type: "file" }] },
+      truncated: true,
+    });
+    expect(await fs.listProblems("notes")).toEqual([{ path: "/x.md", problem: "damaged" }]);
+    expect([...(await fs.statPaths("notes", ["/x.md", "/gone"]))]).toEqual([
+      ["/x.md", "file"],
+      ["/gone", null],
+    ]);
   });
 });

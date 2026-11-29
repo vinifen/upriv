@@ -10,17 +10,18 @@ use upriv_core::{
     abort_import_vault, backup_listing, close_all_vaults, close_all_vaults_now, delete_backups,
     delete_vault, export_backups, export_logical_seven_zip, export_plain_zip, export_store_zip,
     fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_held_delete, fs_held_list,
-    fs_held_restore, fs_import_from_os_path, fs_list_tree, fs_move, fs_os_path, fs_preview_fits,
-    fs_read_file, fs_read_range, fs_rename, fs_tree_revision, fs_truncate, fs_write_file,
-    import_into_vault, import_logical_files_zip, import_logical_files_zip_path,
-    import_logical_os_path, import_logical_seven_zip, import_logical_seven_zip_path, import_room,
-    import_store_from_archive_path, import_store_zip, ingest_import_directory,
-    parse_backup_import_path, probe_import_zip_bytes, probe_import_zip_path,
-    probe_logical_seven_zip, probe_logical_seven_zip_path, promote_backup_save,
-    read_import_archive_bytes, read_import_zip_bytes_settings, read_import_zip_settings,
-    save_backup_now, seven_zip_export_available, sweep_unfinished, vault_list_item, BlockedItems,
-    ChosenItem, DeleteMode, ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault,
-    KdfUnlockPreset, OsFolder, VaultConfig, VaultRoot, ZipImportClass,
+    fs_held_restore, fs_import_from_os_path, fs_list, fs_move, fs_os_path, fs_preview_fits,
+    fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat, fs_tree_revision,
+    fs_truncate, fs_write_file, import_into_vault, import_logical_files_zip,
+    import_logical_files_zip_path, import_logical_os_path, import_logical_seven_zip,
+    import_logical_seven_zip_path, import_room, import_store_from_archive_path, import_store_zip,
+    ingest_import_directory, parse_backup_import_path, probe_import_zip_bytes,
+    probe_import_zip_path, probe_logical_seven_zip, probe_logical_seven_zip_path,
+    promote_backup_save, read_import_archive_bytes, read_import_zip_bytes_settings,
+    read_import_zip_settings, save_backup_now, seven_zip_export_available, sweep_unfinished,
+    vault_list_item, BlockedItems, ChosenItem, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
+    ImportZipProbe, ImportedVault, KdfUnlockPreset, OsFolder, VaultConfig, VaultRoot,
+    ZipImportClass,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -46,6 +47,20 @@ fn b64_decode(raw: &str) -> Result<Vec<u8>, RpcResponse> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultIdParams {
     id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaultFsPathsParams {
+    id: String,
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaultFsSearchParams {
+    id: String,
+    query: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -409,7 +424,34 @@ pub(super) fn app_shutdown(params: Value) -> RpcResponse {
     response
 }
 
+/// The direct children of the folders the explorer shows.
 pub(super) fn vault_fs_list(params: Value) -> RpcResponse {
+    let parsed: VaultFsPathsParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_vault_root() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    answer(fs_list(&root, parsed.id.trim(), &parsed.paths))
+}
+
+/// The entries whose name holds the query, and the folders that lead to them.
+pub(super) fn vault_fs_search(params: Value) -> RpcResponse {
+    let parsed: VaultFsSearchParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_vault_root() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    answer(fs_search(&root, parsed.id.trim(), &parsed.query))
+}
+
+/// Every file of the open vault that cannot be read in full.
+pub(super) fn vault_fs_problems(params: Value) -> RpcResponse {
     let parsed: VaultIdParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -418,13 +460,27 @@ pub(super) fn vault_fs_list(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_list_tree(&root, parsed.id.trim()) {
-        Ok(tree) => match serde_json::to_value(&tree) {
-            Ok(tree) => match fs_tree_revision(&root, parsed.id.trim()) {
-                Ok(revision) => ok(json!({ "tree": tree, "revision": revision })),
-                Err(error) => map_core_err(error),
-            },
-            Err(error) => err("invalid_request", error.to_string()),
+    answer(fs_problems(&root, parsed.id.trim()))
+}
+
+/// Whether each path is a file, a folder, or gone.
+pub(super) fn vault_fs_stat(params: Value) -> RpcResponse {
+    let parsed: VaultFsPathsParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_vault_root() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    answer(fs_stat(&root, parsed.id.trim(), &parsed.paths))
+}
+
+fn answer<T: serde::Serialize>(result: upriv_core::Result<T>) -> RpcResponse {
+    match result {
+        Ok(value) => match serde_json::to_value(&value) {
+            Ok(value) => ok(value),
+            Err(error) => err("internal_error", error.to_string()),
         },
         Err(error) => map_core_err(error),
     }

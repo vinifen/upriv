@@ -132,6 +132,9 @@ export const CORE_RPC_COMMANDS = {
   IMPORT_ROOM: "import_room",
   VAULT_IMPORT_PROBE: "vault_import_probe",
   VAULT_FS_LIST: "vault_fs_list",
+  VAULT_FS_SEARCH: "vault_fs_search",
+  VAULT_FS_PROBLEMS: "vault_fs_problems",
+  VAULT_FS_STAT: "vault_fs_stat",
   /** Blobs the open vault set aside in `held/`: files to put back, and pieces. */
   VAULT_FS_HELD: "vault_fs_held",
   VAULT_FS_HELD_RESTORE: "vault_fs_held_restore",

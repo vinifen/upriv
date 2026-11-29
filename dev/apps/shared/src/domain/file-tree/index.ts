@@ -2,11 +2,31 @@ export type {
   FileProblem,
   FileTreeNode,
   FileTreeNodeType,
+  FolderListing,
+  FolderListings,
+  FolderPresence,
+  PathKinds,
+  ProblemFileEntry,
+  TreeSearchResult,
   VaultFileContent,
   VaultFileLanguage,
 } from "./types";
-export { parseFileTreeNode } from "./parse";
-export { treeFolderPresence, type FolderPresence } from "./folderPresence";
+export {
+  parseFileTreeNode,
+  parseFolderListings,
+  parsePathKinds,
+  parseProblemFiles,
+  parseTreeSearchResult,
+} from "./parse";
+export {
+  applyFolderListings,
+  dropUnloaded,
+  loadedFolderPresence,
+  nodePresence,
+  shownFolderPaths,
+  treeOfPaths,
+} from "./partialTree";
+export { EXPLORER_SEARCH_DELAY_MS, EXPLORER_SEARCH_MATCH_LIMIT } from "./explorerSearch";
 export {
   FILE_PROBLEM_BODY_I18N_KEYS,
   FILE_PROBLEM_MARK_I18N_KEYS,
@@ -30,7 +50,7 @@ export {
   type HeldItem,
   type HeldSummary,
 } from "./heldFiles";
-export { searchTreeRows } from "./searchTree";
+export { searchResultRows } from "./searchTree";
 export { vaultFileLanguageFromPath, imageMimeFromPath, imageDataUrlFromBase64 } from "./language";
 export {
   validateFileName,
@@ -47,7 +67,11 @@ export {
   joinPath,
   fileBaseName,
   findNode,
+  isTreeStatusRow,
+  nodeRows,
   visibleTreeRows,
+  type ExplorerRow,
+  type TreeStatusRow,
   type VisibleTreeRow,
 } from "./treeUtils";
 export {
@@ -95,6 +119,7 @@ export {
   isImportQueueSlotPath,
   pendingEntriesForExplorer,
   plannedImportPathMap,
+  importPlanFolders,
   pendingEntriesFromRelativePaths,
   replaceSessionPending,
   dropSessionPending,

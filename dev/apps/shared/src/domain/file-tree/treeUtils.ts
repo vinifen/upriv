@@ -19,21 +19,46 @@ export interface VisibleTreeRow {
 }
 
 /**
+ * The row under an expanded folder core has not listed yet: its listing is on
+ * its way (`loading`) or failed (`failed`). `path` is that folder's.
+ */
+export interface TreeStatusRow {
+  path: string;
+  depth: number;
+  status: "loading" | "failed";
+}
+
+export type ExplorerRow = VisibleTreeRow | TreeStatusRow;
+
+export function isTreeStatusRow(row: ExplorerRow): row is TreeStatusRow {
+  return "status" in row;
+}
+
+/** The explorer's rows without status rows. */
+export function nodeRows(rows: readonly ExplorerRow[]): VisibleTreeRow[] {
+  return rows.filter((row): row is VisibleTreeRow => !isTreeStatusRow(row));
+}
+
+/**
  * The explorer's rows in order: the root's children, and below each expanded
  * folder its children, depth first. A folder that is not expanded hides its
- * whole subtree.
+ * whole subtree. An expanded folder that is not listed yet shows one status
+ * row instead: `failed` when its path is in `failed`, else `loading`.
  */
 export function visibleTreeRows(
   root: FileTreeNode,
   expandedPaths: readonly string[],
-): VisibleTreeRow[] {
+  failed?: ReadonlySet<string>,
+): ExplorerRow[] {
   const expanded = new Set(expandedPaths);
-  const rows: VisibleTreeRow[] = [];
+  const rows: ExplorerRow[] = [];
   const walk = (folder: FileTreeNode, folderPath: string, depth: number) => {
     for (const child of folder.children ?? []) {
       const path = joinPath(folderPath, child.name);
       rows.push({ path, node: child, depth });
-      if (child.type === "folder" && expanded.has(path)) walk(child, path, depth + 1);
+      if (child.type !== "folder" || !expanded.has(path)) continue;
+      if (child.children) walk(child, path, depth + 1);
+      else rows.push({ path, depth: depth + 1, status: failed?.has(path) ? "failed" : "loading" });
     }
   };
   if (root.type === "folder") walk(root, "/", 0);

@@ -71,7 +71,6 @@ function OpenFileManagerWorkspace({
   useWorkspacePersistence({
     vaultId,
     workspace: entry.workspace,
-    tree: fm.treeStatus === "ready" ? fm.tree : null,
     fs,
     dispatch,
     suspend: fm.importBusy,
@@ -121,7 +120,7 @@ function OpenFileManagerWorkspace({
 
   useNativeOsFileDrop({
     enabled: active,
-    getParentPath: () => osFileImportParentPath(fm.tree, fm.workspace),
+    getParentPath: () => osFileImportParentPath(fm.nodeAt, fm.workspace),
     isInternalDrag: () => Boolean(fm.workspace.dragSourcePath),
     importOsDrop: fm.importOsDrop,
     onImported: () => fm.dispatch({ type: "set_drag", source: null, target: null }),
@@ -136,7 +135,7 @@ function OpenFileManagerWorkspace({
     if (
       beginOsFileImport(
         event,
-        osFileImportParentPath(fm.tree, fm.workspace),
+        osFileImportParentPath(fm.nodeAt, fm.workspace),
         fm.importOsDrop,
         fm.showError,
         { openFirstViewable: true },
@@ -189,7 +188,7 @@ function OpenFileManagerWorkspace({
           <FileEditorPane fm={fm} vaultName={entry.displayName} active={active} />
         </div>
       </div>
-      <FileTreeContextMenu fm={fm} tree={fm.tree} />
+      <FileTreeContextMenu fm={fm} />
       <FileManagerDialogs fm={fm} promptsOpen={active} />
     </>
   );

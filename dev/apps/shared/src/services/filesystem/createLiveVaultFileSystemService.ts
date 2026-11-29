@@ -3,7 +3,10 @@ import {
   isRpcError,
   imageDataUrlFromBase64,
   isInternalVaultPath,
-  parseFileTreeNode,
+  parseFolderListings,
+  parsePathKinds,
+  parseProblemFiles,
+  parseTreeSearchResult,
   parseHeldItems,
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
@@ -35,7 +38,10 @@ export class FilePreviewTooLargeError extends Error {
 }
 
 export interface LiveVaultFileSystemRpc {
-  list(id: string): Promise<{ tree: unknown; revision: number }>;
+  list(id: string, paths: readonly string[]): Promise<unknown>;
+  search(id: string, query: string): Promise<unknown>;
+  problems(id: string): Promise<unknown>;
+  stat(id: string, paths: readonly string[]): Promise<unknown>;
   revision(id: string): Promise<number>;
   previewFits(id: string, path: string): Promise<{ fits: boolean }>;
   read(id: string, path: string): Promise<{ contentB64: string }>;
@@ -257,9 +263,20 @@ export function createLiveVaultFileSystemService(
       return rpc.revision(vaultId);
     },
 
-    async getFileTree(vaultId) {
-      const listed = await rpc.list(vaultId);
-      return parseFileTreeNode(listed.tree);
+    async listFolders(vaultId, paths) {
+      return parseFolderListings(await rpc.list(vaultId, paths));
+    },
+
+    async searchTree(vaultId, query) {
+      return parseTreeSearchResult(await rpc.search(vaultId, query));
+    },
+
+    async listProblems(vaultId) {
+      return parseProblemFiles(await rpc.problems(vaultId)).files;
+    },
+
+    async statPaths(vaultId, paths) {
+      return parsePathKinds(await rpc.stat(vaultId, paths));
     },
 
     async getFileContent(vaultId, path) {

@@ -434,7 +434,7 @@ mod tests {
     use crate::vault::config_folder::ImportExtras;
     use crate::vault::create::create_vault;
     use crate::vault::files_zip::{import_logical_files_zip, probe_import_zip_bytes};
-    use crate::vault::fs::{fs_list_tree, fs_mkdir, fs_write_file};
+    use crate::vault::fs::{fs_full_tree, fs_mkdir, fs_write_file};
     use crate::vault::open_close::{close_vault, open_vault};
     use crate::vault::seven_zip::{import_logical_seven_zip, probe_logical_seven_zip};
     use crate::vault::VaultWelcome;
@@ -909,7 +909,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let listed = crate::vault::fs::fs_list_tree(&root, &imported).unwrap();
+        let listed = crate::vault::fs::fs_full_tree(&root, &imported).unwrap();
         let json = serde_json::to_string(&listed).unwrap();
         assert!(json.contains("hi.txt"), "{json}");
         assert!(!json.contains(SEED_LOGICAL_PATH), "{json}");
@@ -948,7 +948,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let listed = fs_list_tree(&root, &imported).unwrap();
+        let listed = fs_full_tree(&root, &imported).unwrap();
         assert!(listed.children.unwrap().is_empty());
         close_vault(&root, &imported).unwrap();
     }
@@ -990,7 +990,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let names: Vec<String> = fs_list_tree(&root, &imported)
+        let names: Vec<String> = fs_full_tree(&root, &imported)
             .unwrap()
             .children
             .unwrap_or_default()
@@ -1038,7 +1038,7 @@ mode = "encrypted_dir"
         .unwrap()
         .id;
         open_vault(&root, &imported, b"pass-word-ok").unwrap();
-        let json = serde_json::to_string(&fs_list_tree(&root, &imported).unwrap()).unwrap();
+        let json = serde_json::to_string(&fs_full_tree(&root, &imported).unwrap()).unwrap();
         for name in ["empty", "only", "inner", "blank", "hi.txt"] {
             assert!(json.contains(name), "{json}");
         }
@@ -1064,7 +1064,7 @@ mode = "encrypted_dir"
 
     /// Top-level names the file manager shows in an open vault.
     fn root_names(root: &VaultRoot, id: &str) -> Vec<String> {
-        let mut names: Vec<String> = fs_list_tree(root, id)
+        let mut names: Vec<String> = fs_full_tree(root, id)
             .unwrap()
             .children
             .unwrap_or_default()

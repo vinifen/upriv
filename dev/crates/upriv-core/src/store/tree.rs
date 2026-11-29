@@ -2,13 +2,10 @@
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde::Serialize;
-
 use super::chunk::{validate_logical_path, RetiredFileChunks, SEED_LOGICAL_PATH};
-use super::index::{FileProblem, VaultIndex, VaultNode};
+use super::index::{VaultIndex, VaultNode};
 use crate::error::{Result, UprivError};
 
 /// Hidden from the explorer; still a real logical file in `store/`.
@@ -56,22 +53,6 @@ pub fn is_skipped_on_import(path: &str) -> bool {
 
 /// Windows component limit; matches `@upriv/shared` `LOGICAL_FILE_NAME_MAX_LENGTH`.
 pub const LOGICAL_NAME_MAX: usize = 255;
-
-/// Wire DTO matching `@upriv/shared` `FileTreeNode`.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct FileTreeNode {
-    pub name: String,
-    #[serde(rename = "type")]
-    pub node_type: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub children: Option<Vec<FileTreeNode>>,
-    /// In the plaintext folder right now. Only a vault of chosen files sets it.
-    #[serde(rename = "inFolder", skip_serializing_if = "Option::is_none")]
-    pub in_folder: Option<bool>,
-    /// What keeps this file from being read in full. Files only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub problem: Option<FileProblem>,
-}
 
 /// UI paths are `/notes/a.txt`. Core index paths are `notes/a.txt`. Root is `""` / `"/"`.
 pub fn from_ui_path(path: &str) -> Result<String> {
@@ -423,61 +404,6 @@ pub fn relocate_replacing(
     Ok((path, retired))
 }
 
-pub fn build_file_tree(index: &VaultIndex, root_name: &str) -> FileTreeNode {
-    #[derive(Default)]
-    struct Acc {
-        files: BTreeMap<String, Option<FileProblem>>,
-        dirs: BTreeMap<String, Acc>,
-    }
-    let mut root = Acc::default();
-    let mut paths: Vec<&VaultNode> = index.nodes().iter().collect();
-    paths.sort_by(|a, b| a.path.cmp(&b.path));
-    for node in paths {
-        if is_reserved_logical(&node.path) {
-            continue;
-        }
-        let mut cur = &mut root;
-        let parts: Vec<&str> = node.path.split('/').collect();
-        for (i, part) in parts.iter().enumerate() {
-            let last = i + 1 == parts.len();
-            if last && !node.is_dir() {
-                cur.files.insert((*part).to_string(), node.problem);
-            } else {
-                cur = cur.dirs.entry((*part).to_string()).or_default();
-            }
-        }
-    }
-    fn into_node(name: String, acc: Acc) -> FileTreeNode {
-        let mut children: Vec<FileTreeNode> = acc
-            .dirs
-            .into_iter()
-            .map(|(name, child)| into_node(name, child))
-            .collect();
-        for (name, problem) in acc.files {
-            children.push(FileTreeNode {
-                name,
-                node_type: "file",
-                children: None,
-                in_folder: None,
-                problem,
-            });
-        }
-        children.sort_by(|a, b| match (a.node_type, b.node_type) {
-            ("folder", "file") => std::cmp::Ordering::Less,
-            ("file", "folder") => std::cmp::Ordering::Greater,
-            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        });
-        FileTreeNode {
-            name,
-            node_type: "folder",
-            children: Some(children),
-            in_folder: None,
-            problem: None,
-        }
-    }
-    into_node(root_name.to_string(), root)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,10 +450,10 @@ mod tests {
         delete_logical_path(&mut opened.index, "docs").unwrap();
         assert!(opened.index.find("docs").is_none());
         assert!(opened.index.find("inbox/c.txt").is_some());
-        let tree = build_file_tree(&opened.index, "vault");
-        assert_eq!(tree.node_type, "folder");
-        let names: Vec<_> = tree
+        let listed = crate::store::list_folders(&opened.index, "vault", &["/".into()], None);
+        let names: Vec<_> = listed[0]
             .children
+            .as_ref()
             .unwrap()
             .iter()
             .map(|c| c.name.clone())
