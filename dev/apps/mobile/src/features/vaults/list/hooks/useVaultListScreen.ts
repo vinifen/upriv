@@ -7,6 +7,7 @@ import {
   applyVaultSettingsListPatch,
   applyVaultStorageMode,
   applyVaultUnlockPreset,
+  withOutsideBackups,
   buildCreatingVaultListItem,
   buildPendingCreateGroupEffect,
   assignVaultToGroup,
@@ -411,6 +412,14 @@ export function useVaultListScreen() {
     [setVaults],
   );
 
+  /** A close or Back up now answered whether zips of the vault are recorded outside the data folder. */
+  const setVaultOutsideBackups = useCallback(
+    (vaultId: string, outsideBackups: boolean) => {
+      setVaults((prev) => withOutsideBackups(prev, vaultId, outsideBackups));
+    },
+    [setVaults],
+  );
+
   const lifecycle = useVaultLifecycle({
     vaults,
     setVaultRuntimeState,
@@ -424,6 +433,7 @@ export function useVaultListScreen() {
     settingsPersistVaultIdsRef,
     blockOpenVaultIdsRef,
     onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted_dir"),
+    onOutsideBackups: setVaultOutsideBackups,
   });
 
   /** Reloads in flight: `refreshing` stays on until the last one settles. */
@@ -868,7 +878,8 @@ export function useVaultListScreen() {
     contentImportsFilling,
   );
   const backupJob = useVaultBackupJob(backupService, jobs, {
-    onSaved: (vaultId) => {
+    onSaved: (vaultId, saved) => {
+      setVaultOutsideBackups(vaultId, saved.outsideBackups);
       const name = vaults.find((vault) => vault.id === vaultId)?.displayName ?? vaultId;
       show(t("toast.backup_now_saved", { name }));
       setBackupListRefresh((token) => token + 1);
@@ -962,6 +973,7 @@ export function useVaultListScreen() {
     return {
       openingVaultIds: [...lifecycle.openingVaultIds],
       closingVaultIds: [...lifecycle.closingVaultIds],
+      erasingVaultIds: [...lifecycle.erasingVaultIds],
       backingUpVaultIds: [...lifecycle.backingUpVaultIds],
       exportingVaultIds: exportJob ? [exportJob.vaultId] : [],
       // A password change writing its Back up first zip shows as backing up.
@@ -1004,6 +1016,7 @@ export function useVaultListScreen() {
     lifecycle.closeNowVaultIds,
     lifecycle.closingVaultIds,
     lifecycle.creatingVaultIds,
+    lifecycle.erasingVaultIds,
     lifecycle.importingVaultIds,
     lifecycle.plainRemoveJob,
     lifecycle.rowWork,

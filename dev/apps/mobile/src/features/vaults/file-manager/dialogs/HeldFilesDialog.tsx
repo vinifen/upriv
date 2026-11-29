@@ -329,6 +329,7 @@ function DeleteQuestion({
       <View style={styles.question}>
         <Text style={typography.bodyMuted}>{question}</Text>
         <Text style={typography.bodyMuted}>{t("modal.file_manager.held.delete_irreversible")}</Text>
+        <Text style={typography.caption}>{t("modal.file_manager.delete.disk_note")}</Text>
       </View>
       <ModalFooterActions layout="confirm">
         <Button label={t("action.delete")} variant="danger" onPress={onConfirm} />

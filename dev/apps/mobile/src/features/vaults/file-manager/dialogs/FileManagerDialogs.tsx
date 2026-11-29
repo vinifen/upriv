@@ -78,6 +78,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
                 ? t("modal.file_manager.delete.body_folder", { name: deleteTarget.name })
                 : t("modal.file_manager.delete.body_file", { name: deleteTarget.name })}
             </Text>
+            <Text style={typography.caption}>{t("modal.file_manager.delete.disk_note")}</Text>
             <Pressable
               onPress={() => setDontAskAgain((prev) => !prev)}
               style={{ flexDirection: "row", alignItems: "center", gap: 8 }}

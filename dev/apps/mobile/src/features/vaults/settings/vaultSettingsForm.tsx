@@ -34,6 +34,7 @@ import {
   PolicyRadioOption,
   SettingsAccordionSection,
   VaultBackupFolderField,
+  VaultSettingsOverwritingSection,
   VaultUnlockedFolderSection,
 } from "@/components/settings";
 import {
@@ -174,8 +175,14 @@ function renderSection(
           onChange={(patch) => patchDraft("backup", patch)}
         />
       );
-    default:
-      return null;
+    case "overwriting":
+      return (
+        <VaultSettingsOverwritingSection
+          config={draft.security}
+          plaintext={draft.storage.mode === "upriv_plain"}
+          onChange={(patch) => patchDraft("security", patch)}
+        />
+      );
   }
 }
 

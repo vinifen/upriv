@@ -108,6 +108,11 @@ interface UseVaultLifecycleOptions {
   blockOpenVaultIdsRef?: MutableRefObject<Set<string>>;
   /** An open reset the vault's storage value: its row reads encrypted. */
   onStorageReset?: (vaultId: string) => void;
+  /**
+   * A close answered whether zips of the vault are recorded outside the data
+   * folder: the row follows, so Delete vault's switch is right with no reload.
+   */
+  onOutsideBackups: (vaultId: string, outsideBackups: boolean) => void;
 }
 
 export function useVaultLifecycle({
@@ -123,6 +128,7 @@ export function useVaultLifecycle({
   settingsPersistVaultIdsRef,
   blockOpenVaultIdsRef,
   onStorageReset,
+  onOutsideBackups,
 }: UseVaultLifecycleOptions) {
   const { t } = useTranslation();
   const { settings, patchSettings, replaceSettings, getSettingsSnapshot } = useAppSettingsContext();
@@ -733,6 +739,7 @@ export function useVaultLifecycle({
                 ? "auto"
                 : "user",
           );
+          onOutsideBackups(id, outcome.outsideBackups);
           plainCloseRef.current.set(id, outcome.plain);
           if (outcome.backupFailed) {
             backupFailureRef.current.set(id, outcome.backupFailure ?? "other");
@@ -866,6 +873,7 @@ export function useVaultLifecycle({
       lifecycleService,
       notifyPipelineComplete,
       onFlushWorkspace,
+      onOutsideBackups,
       pipeline,
       releaseClosedSession,
       revealClosed,
@@ -1567,6 +1575,7 @@ export function useVaultLifecycle({
     stopVaultWork,
     openingVaultIds: pipeline.openingVaultIds,
     closingVaultIds,
+    erasingVaultIds: pipeline.erasingVaultIds,
     backingUpVaultIds: pipeline.backingUpVaultIds,
     /** A close writing its backup, for the Backups window. */
     closeBackup: pipeline.closeBackup,

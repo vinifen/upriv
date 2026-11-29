@@ -406,7 +406,7 @@ export function useVaultFileManager({
     (error: unknown) => showToast(t(mobileErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
   );
-  const { run: runDelete } = useFileDeleteJobs(jobs);
+  const { run: runDelete, work: deleteWork, stop: stopDeletes } = useFileDeleteJobs(jobs);
   /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
   const deleteStopped = useCallback(
     () => showToast(t("modal.file_manager.toast.delete_stopped")),
@@ -1146,6 +1146,9 @@ export function useVaultFileManager({
     requestDelete,
     confirmDelete,
     stopAskingBeforeDelete,
+    /** The deletes in flight (Set-aside data's Delete for good too), for the Deleting files… line. */
+    deleteWork,
+    stopDeletes,
     toast,
     osFolderAvailable,
     openInSystemFileManager,

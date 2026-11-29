@@ -47,14 +47,16 @@ import {
   type FolderPresence,
   type VisibleTreeRow,
 } from "@upriv/shared";
-import { useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
+import { useElapsed, useOperationLimit, useSearchCollapsedFolders } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import {
   Button,
   DropdownPanel,
+  ElapsedTime,
   IconButton,
+  JobStopButton,
   MenuActionItem,
   type DropdownPanelHandle,
 } from "@/components/ui";
@@ -539,6 +541,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           {t("modal.file_manager.explorer.folder_empty")}
         </Text>
       ) : null}
+      <FileDeletesBar fm={fm} />
       <FileProblemsBar fm={fm} />
       <HeldFilesBar fm={fm} />
       {/*
@@ -603,6 +606,41 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           />
         )}
       </View>
+    </View>
+  );
+}
+
+/**
+ * The file manager's deletes, Set-aside data's Delete for good too, once they
+ * run past one second: Deleting files…, how long core has run them (Queued
+ * while they wait for their lane), and Stop, which ends their overwrite and
+ * leaves the rest for the next normal close.
+ */
+function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const work = fm.deleteWork;
+  const asked = useElapsed(work?.requestedAt ?? null);
+  if (!work || !asked?.visible) return null;
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.problemsBar}>
+      <Icon name="trash" size={11} color={colors.onSurfaceVariant} />
+      <Text style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
+        {t("modal.file_manager.deleting")}
+      </Text>
+      {work.startedAt === null ? (
+        <Text style={[styles.deletesQueued, { color: colors.onSurfaceVariant }]}>
+          {t("vault.status.queued")}
+        </Text>
+      ) : (
+        <ElapsedTime startedAt={work.startedAt} layout="inline" />
+      )}
+      <JobStopButton
+        stoppingSince={work.stoppingSince}
+        stoppable={work.stoppable}
+        onStop={fm.stopDeletes}
+        size="sm"
+      />
     </View>
   );
 }
@@ -1251,6 +1289,7 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   problemsText: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 14 },
+  deletesQueued: { flexShrink: 0, fontSize: 11, lineHeight: 14 },
   folderEmpty: {
     flexShrink: 0,
     paddingHorizontal: 8,
