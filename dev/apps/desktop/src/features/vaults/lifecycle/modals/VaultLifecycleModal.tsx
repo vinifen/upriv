@@ -1,9 +1,8 @@
 import { useEffect, useId, useState } from "react";
-import { Button, JobProgressBar, JobStopButton, Modal, PasswordInput } from "@/components/ui";
+import { Button, JobStepLine, JobStopButton, Modal, PasswordInput } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import type { I18nKey } from "@/i18n/types";
 import {
-  jobStepCopy,
   lifecycleBusyLabelKey,
   offersVaultRebuild,
   requireVaultErrorI18nKey,
@@ -181,14 +180,9 @@ export function VaultLifecycleModal({
             {t(headerLost ? "unlock.rebuild_header_help" : "unlock.rebuild_help")}
           </p>
         ) : null}
-        {/* Stop counts its own wait; the bar shows the step until then. */}
+        {/* Stop counts its own wait; the line shows the step until then. */}
         {submitting && work?.stop !== "stopping" ? (
-          <JobProgressBar
-            progress={null}
-            startedAt={work?.startedAt ?? null}
-            label={t("unlock.title")}
-            copy={jobStepCopy(null, busyKey)}
-          />
+          <JobStepLine text={t(busyKey)} startedAt={work?.startedAt ?? null} />
         ) : null}
       </div>
     </Modal>

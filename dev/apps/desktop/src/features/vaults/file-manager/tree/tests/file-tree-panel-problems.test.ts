@@ -23,6 +23,22 @@ import { pressStop } from "@/lib/tests/pressStop";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { FileTreePanel } from "../FileTreePanel";
 
+if (typeof window.matchMedia !== "function") {
+  Object.defineProperty(window, "matchMedia", {
+    writable: true,
+    value: () => ({
+      matches: true,
+      media: "",
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
 const BROKEN: FileTreeNode = {
   name: "Notes",
   type: "folder",
@@ -244,17 +260,22 @@ describe("FileTreePanel deletes", () => {
     expect(screen.queryByText("Deleting files…")).toBeNull();
   });
 
-  it("says Deleting files… with how long it has run, and its Stop stops the deletes", async () => {
+  it("says Deleting files… with how long it has run, and asks before stopping the deletes", async () => {
     const stop = vi.fn();
     await renderPanel(HEALTHY, heldWith(null), { work: work(), stop });
     const line = screen.getByRole("status");
     expect(line.textContent).toContain("Deleting files…");
     expect(within(line).getByLabelText(/^Running for/)).toBeTruthy();
     pressStop(within(line).getByRole("button", { name: "Stop" }));
+    expect(stop).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Delete these files now?");
+    expect(dialog.textContent).toContain("What has not been overwritten yet is removed as it is.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete now" }));
     expect(stop).toHaveBeenCalledOnce();
   });
 
-  it("says Queued while the delete waits for its lane, and Stopping… once asked", async () => {
+  it("says Queued while the delete waits for its lane, and Stopping… with a single clock once asked", async () => {
     await renderPanel(HEALTHY, heldWith(null), {
       work: work({ startedAt: null }),
       stop: vi.fn(),
@@ -264,10 +285,12 @@ describe("FileTreePanel deletes", () => {
     cleanup();
 
     await renderPanel(HEALTHY, heldWith(null), {
-      work: work({ stoppingSince: Date.now() }),
+      work: work({ stoppingSince: Date.now() - 2_000 }),
       stop: vi.fn(),
     });
-    const stopping = screen.getByRole("button", { name: "Stopping…" }) as HTMLButtonElement;
+    const line = screen.getByRole("status");
+    expect(within(line).getAllByLabelText(/^Running for/)).toHaveLength(1);
+    const stopping = within(line).getByRole("button", { name: "Stopping…" }) as HTMLButtonElement;
     expect(stopping.disabled).toBe(true);
   });
 

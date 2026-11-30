@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   besideFolder,
+  plainFolderClassI18nKey,
   plainPlaceProblem,
   type AppUnlockedChoice,
   type DeviceGroups,
+  type PlainFolderClass,
   type PlainPlaceChoice,
   type RowProblem,
   type VaultUnlockedChoice,
@@ -314,6 +316,68 @@ export function PlainHeldModal({
       }
     >
       <Text style={typography.bodyMuted}>{t("plain.held.body", { count: String(count) })}</Text>
+    </Modal>
+  );
+}
+
+interface PlainUnlockedConfirmModalProps {
+  open: boolean;
+  vaultName: string;
+  path: string;
+  folderClass: PlainFolderClass | null;
+  submitting: boolean;
+  onApprove: () => void;
+  onReject: () => void;
+}
+
+export function PlainUnlockedConfirmModal({
+  open,
+  vaultName,
+  path,
+  folderClass,
+  submitting,
+  onApprove,
+  onReject,
+}: PlainUnlockedConfirmModalProps) {
+  const { t } = useTranslation();
+  const { typography, colors } = useTheme();
+  const warningKey = folderClass ? plainFolderClassI18nKey(folderClass) : null;
+  return (
+    <Modal
+      open={open}
+      title={t("unlocked_folder.confirm.title")}
+      titleIcon="folder"
+      contextTitle={vaultName}
+      onClose={onReject}
+      dismissible={false}
+      footer={
+        <ModalFooterActions layout="dialog">
+          <Button
+            label={t("unlocked_folder.confirm.choose_another")}
+            variant="ghost"
+            size="sm"
+            disabled={submitting}
+            onPress={onReject}
+          />
+          <Button
+            label={t(
+              submitting ? "unlocked_folder.confirm.busy" : "unlocked_folder.confirm.approve",
+            )}
+            variant="primary"
+            size="sm"
+            disabled={submitting}
+            onPress={onApprove}
+          />
+        </ModalFooterActions>
+      }
+    >
+      <View style={styles.stack}>
+        <Text style={typography.bodyMuted}>{t("unlocked_folder.confirm.body_plain")}</Text>
+        <Text style={typography.mono}>{shownPath(path)}</Text>
+        {warningKey ? (
+          <Text style={[typography.caption, { color: colors.onSurface }]}>{t(warningKey)}</Text>
+        ) : null}
+      </View>
     </Modal>
   );
 }

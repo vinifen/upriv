@@ -105,7 +105,7 @@ fn materialize_imported_store(
     let _preparing = claim_new_vault_dir(root, &dest)?;
     with_vault_dir_lock(&dest, || {
         let created: Result<()> = (|| {
-            record_import(root, &id)?;
+            record_import(root, &id, &dest)?;
             save_vault_config(&dest, &config)?;
             let store = dest.join(crate::paths::STORE_DIR_NAME);
             fill_store(&store)?;
@@ -132,7 +132,7 @@ fn materialize_imported_store(
         })();
         let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
         if folder_gone {
-            forget_import(root, &id);
+            forget_import(root, &id, &dest);
         }
         created
     })?;

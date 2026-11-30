@@ -151,7 +151,9 @@ function OpenFileManagerWorkspace({
             leading={explorerCollapsed ? <ExplorerToggle fm={fm} showLabel={false} /> : null}
             workspace={entry.workspace}
             onWorkspaceAction={dispatch}
-            onDelete={fm.requestDelete}
+            onDelete={(path) => fm.requestDelete([path])}
+            onSaveFile={(path) => void fm.saveFile(path)}
+            onSaveAll={() => void fm.saveAllFiles()}
             isPathPending={fm.isImportPending}
             showSave={hasUnsavedEditableTabs(fm)}
             saving={fm.saving}

@@ -5,6 +5,7 @@ import {
   type PathKinds,
 } from "../file-tree";
 import { persistableOutlineWidth } from "./outlineWidth";
+import { isPdfZoom } from "./pdfView";
 import type { PerFileWorkspaceState, VaultWorkspaceState } from "./workspaceTypes";
 
 /** Logical file at vault root — encrypted in `store/` with the rest of the vault. */
@@ -25,7 +26,10 @@ export interface WorkspaceSnapshot {
   explorerSearchOpen: boolean;
   /** Missing or not a string loads as no search. */
   explorerSearchQuery: string;
-  /** Per-file view, outline and its width, word wrap, and search; defaults are left out. */
+  /**
+   * Per-file view, outline and its width, word wrap, and search, and a PDF's
+   * page and zoom; defaults are left out.
+   */
   files?: Record<string, PerFileWorkspaceState>;
   /** Vault-specific explorer/editor split percentage (4–65). */
   treeSplitPercent?: number | null;
@@ -67,10 +71,21 @@ function dedupePaths(paths: string[]): string[] {
   return out;
 }
 
+/** A PDF's page past the first and its zoom other than fit; anything else reads as the default. */
+function cleanPdfState(entry: Record<string, unknown>): PerFileWorkspaceState {
+  const state: PerFileWorkspaceState = {};
+  const page = entry.pdfPage;
+  if (typeof page === "number" && Number.isSafeInteger(page) && page > 1) state.pdfPage = page;
+  if (typeof entry.pdfZoom === "number" && isPdfZoom(entry.pdfZoom)) {
+    state.pdfZoom = entry.pdfZoom;
+  }
+  return state;
+}
+
 /**
  * The fields that mean something for this file, without their defaults. An
- * image or a binary file has none of them, and only a note keeps markdown
- * fields. `null` when nothing is left.
+ * image or a binary file has none of them, a PDF only its page and zoom, and
+ * only a note keeps markdown fields. `null` when nothing is left.
  */
 function cleanFileState(
   path: string,
@@ -78,6 +93,10 @@ function cleanFileState(
 ): PerFileWorkspaceState | null {
   const language = vaultFileLanguageFromPath(path);
   if (language === "binary" || language === "image") return null;
+  if (language === "pdf") {
+    const pdf = cleanPdfState(entry);
+    return Object.keys(pdf).length > 0 ? pdf : null;
+  }
   const state: PerFileWorkspaceState = {};
   if (language === "markdown") {
     if (entry.markdownView === "source") state.markdownView = "source";

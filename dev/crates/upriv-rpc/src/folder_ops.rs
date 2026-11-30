@@ -6,9 +6,9 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::{
-    attach_unlocked_folder, data_folder_status, device_trees, folder_status, forget_backup_folder,
-    plain_record_forget, rename_backup, unlocked_destination, unlocked_folder_info, StatusList,
-    VaultStorageMode,
+    attach_unlocked_folder_with_decision, data_folder_status, device_trees, folder_status,
+    forget_backup_folder, plain_record_forget, rename_backup, unlocked_destination,
+    unlocked_folder_info, AttachDecision, StatusList, VaultStorageMode,
 };
 
 use super::{err, map_core_err, ok, require_vault_root, RpcResponse};
@@ -66,15 +66,19 @@ pub(super) fn folder_status_rpc(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultJobParams {
+struct AttachUnlockedFolderParams {
     id: String,
     /// Names this attach for `job_status` and `job_cancel`.
     job: String,
+    /// Optional explicit user decision after a `needs_confirmation` prompt.
+    #[serde(default)]
+    decision: Option<AttachDecision>,
 }
 
-/// Mount the open encrypted vault's unlocked folder, walking its chain.
+/// Mount the open encrypted vault's unlocked folder, walking its chain, or
+/// confirm/decline a pending unlocked-folder destination.
 pub(super) fn vault_unlocked_folder_attach(params: Value) -> RpcResponse {
-    let parsed: VaultJobParams = match serde_json::from_value(params) {
+    let parsed: AttachUnlockedFolderParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -82,7 +86,12 @@ pub(super) fn vault_unlocked_folder_attach(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match attach_unlocked_folder(&root, parsed.id.trim(), &parsed.job) {
+    match attach_unlocked_folder_with_decision(
+        &root,
+        parsed.id.trim(),
+        &parsed.job,
+        parsed.decision,
+    ) {
         Ok(answer) => ok(serde_json::to_value(answer).unwrap_or(json!(null))),
         Err(error) => map_core_err(error),
     }

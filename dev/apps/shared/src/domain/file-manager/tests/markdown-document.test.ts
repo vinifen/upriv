@@ -90,7 +90,7 @@ describe("parseMarkdownNote document", () => {
         { type: "code", text: "1234" },
       ],
     });
-    expect(model.blocks[2]).toEqual({ type: "code", text: "hunter2", lang: null });
+    expect(model.blocks[2]).toEqual({ type: "code", text: "hunter2", lang: null, secret: false });
     expect(model.blocks[3]).toMatchObject({
       type: "list",
       ordered: false,
@@ -101,6 +101,111 @@ describe("parseMarkdownNote document", () => {
         },
       ],
     });
+  });
+
+  it("marks any fence starting with * as secret and strips * from its label", () => {
+    expect(ok("```*\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: null,
+      secret: true,
+    });
+    expect(ok("```*senha\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "senha",
+      secret: true,
+    });
+    expect(ok("```* api-key\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "api-key",
+      secret: true,
+    });
+    expect(ok("```*   bank extra\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "bank",
+      secret: true,
+    });
+    expect(ok("~~~*pin\n1234\n~~~\n").blocks[0]).toEqual({
+      type: "code",
+      text: "1234",
+      lang: "pin",
+      secret: true,
+    });
+  });
+
+  it("keeps a fence starting with * hidden even when its label is invalid", () => {
+    expect(ok("```*bad/name\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: null,
+      secret: true,
+    });
+    expect(ok("```* bad/name\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: null,
+      secret: true,
+    });
+    expect(ok("```***\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: null,
+      secret: true,
+    });
+  });
+
+  it("keeps a fence name of any script, and reads a decomposed one as composed", () => {
+    const decomposed = "contrasen\u0303a";
+    expect(ok(`\`\`\`*${decomposed}\nx\n\`\`\`\n`).blocks[0]).toEqual({
+      type: "code",
+      text: "x",
+      lang: "contraseña",
+      secret: true,
+    });
+    expect(ok(`\`\`\`* ${decomposed}\nx\n\`\`\`\n`).blocks[0]).toEqual({
+      type: "code",
+      text: "x",
+      lang: "contraseña",
+      secret: true,
+    });
+    expect(ok("```código\nx\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "x",
+      lang: "código",
+      secret: false,
+    });
+  });
+
+  it("leaves fences without a * prefix shown regardless of their label", () => {
+    expect(ok("```password\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "password",
+      secret: false,
+    });
+    expect(ok("```senha\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "senha",
+      secret: false,
+    });
+    expect(ok("```secret\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "secret",
+      secret: false,
+    });
+    expect(ok("```hidden\nhunter2\n```\n").blocks[0]).toEqual({
+      type: "code",
+      text: "hunter2",
+      lang: "hidden",
+      secret: false,
+    });
+    expect(ok("```python\nprint()\n```\n").blocks[0]).toMatchObject({ secret: false });
+    expect(ok("```\nplain\n```\n").blocks[0]).toMatchObject({ lang: null, secret: false });
   });
 
   it("keeps safe links and drops unsafe ones without losing the label", () => {
@@ -125,6 +230,7 @@ describe("parseMarkdownNote document", () => {
       type: "code",
       text: "https://tracker.example/a",
       lang: null,
+      secret: false,
     });
     const inline = ok("`https://example.com`");
     expect(hrefs(inline)).toEqual([]);

@@ -4,6 +4,7 @@ import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { Button, Checkbox, Modal, ModalFooterActions, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
+  deleteTargetsBody,
   unsavedPromptBodyKey,
   unsavedPromptConfirmsAllFiles,
   unsavedPromptIsImport,
@@ -32,7 +33,8 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
   const cancelUnsavedPrompt = () => {
     if (!fm.unsavedSaving) fm.dispatch({ type: "set_unsaved_prompt", prompt: null });
   };
-  const deleteTarget = fm.workspace.deleteTarget;
+  const deleteTargets = fm.workspace.deleteTargets;
+  const deleteTarget = deleteTargets.length === 1 ? deleteTargets[0]! : null;
   const unsavedPrompt = fm.workspace.unsavedPrompt;
   const isMultiFilePrompt = unsavedPromptConfirmsAllFiles(unsavedPrompt);
   const isImportInProgressPrompt = unsavedPromptIsImport(unsavedPrompt);
@@ -40,7 +42,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
 
   const closeDelete = () => {
     setDontAskAgain(false);
-    fm.dispatch({ type: "set_delete_target", target: null });
+    fm.dispatch({ type: "set_delete_targets", targets: [] });
   };
 
   const handleConfirmDelete = () => {
@@ -53,7 +55,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
   return (
     <>
       <Modal
-        open={promptsOpen && deleteTarget !== null}
+        open={promptsOpen && deleteTargets.length > 0}
         title={t("modal.file_manager.delete.title")}
         titleIcon="trash"
         contextTitle={deleteTarget?.name}
@@ -71,12 +73,10 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
           </ModalFooterActions>
         }
       >
-        {deleteTarget ? (
+        {deleteTargets.length > 0 ? (
           <View style={{ gap: 12 }}>
             <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
-              {deleteTarget.isFolder
-                ? t("modal.file_manager.delete.body_folder", { name: deleteTarget.name })
-                : t("modal.file_manager.delete.body_file", { name: deleteTarget.name })}
+              {deleteTargetsBody(deleteTargets, t)}
             </Text>
             <Text style={typography.caption}>{t("modal.file_manager.delete.disk_note")}</Text>
             <Pressable

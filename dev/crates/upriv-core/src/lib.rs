@@ -66,7 +66,8 @@ pub use store::{
 };
 pub use time::{utc_filename_stamp, utc_timestamp_iso_millis, utc_ymdhms};
 pub use vault::{
-    abort_import_vault, apply_data_folder, attach_unlocked_folder, backup_listing,
+    abort_import_vault, apply_data_folder, attach_unlocked_folder,
+    attach_unlocked_folder_with_decision, backup_listing,
     change_vault_kdf, change_vault_password, change_vault_storage, close_all_vaults,
     close_all_vaults_now, close_state, close_vault, close_vault_auto, close_vault_now,
     create_vault, create_vault_as_job, data_folder_entered, data_folder_size, data_folder_status,
@@ -90,21 +91,22 @@ pub use vault::{
     rebuild_vault, remove_plain_leftover, rename_backup, rename_vault, save_backup_now,
     search_data_folder, set_plain_observer, seven_zip_export_available, sweep_unfinished,
     unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage, vault_key_status,
-    vault_list_item, wait_for_partial_wipes, wait_for_previous_app, AttachAnswer,
+    vault_list_item, wait_for_partial_wipes, wait_for_previous_app, AttachAnswer, AttachDecision,
     BackupDeleteOutcome, BackupDeletingEntry, BackupEntry, BackupListing, BackupSection,
     BackupSkip, BlobsUpdate, BlockedItems, ChosenItem, CloseState, CloseVaultOutcome,
     DataFolderApplied, DataFolderApply, DataFolderContent, DataFolderDetails, DataFolderExport,
     DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings,
-    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, HeldFile, HeldItem,
-    ImportEnd, ImportExtras, ImportUnreadable, ImportZipProbe, ImportedInto, ImportedVault,
-    KeyCopies, KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult,
+    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, HeldFile,
+    HeldItem, ImportEnd, ImportExtras, ImportUnreadable, ImportZipProbe, ImportedInto,
+    ImportedVault, KeyCopies, KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult,
     PasswordChangeResult, PlainCloseSummary, PlainFolderClass, PlainLeftover, PlainObserver,
     PlainRecordState, PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend,
-    PlainWipe, SavedBackup, SectionDevice, SectionKind, SevenZipProbe, Sizes, StatusList,
-    StorageChangeResult, StorageReset, StoreZipSettings, UnlockRamChangeResult,
-    UnlockedDestination, UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem,
-    VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome, ZipImportClass,
-    BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
+    PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice, SectionKind, SevenZipProbe,
+    Sizes, StatusList, StorageChangeResult, StorageReset, StoreZipSettings, UnlockRamChangeResult,
+    UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo, VaultDeleteOutcome,
+    VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult,
+    VaultWelcome, ZipImportClass, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
+    WELCOME_README_LOGICAL_PATH,
 };
 
 /// Application version (from repo-root `VERSION`, set in build.rs).

@@ -124,6 +124,32 @@ pub(crate) fn plain_destination(
     })
 }
 
+/// Resolve the first working plain-text destination without creating any
+/// directory on disk, so an open can check sealed trust before extracting files.
+pub(crate) fn preview_place(
+    root: &VaultRoot,
+    vault_id: &str,
+    config: &VaultConfig,
+) -> Result<(UnlockedPlace, PathBuf, volume::PlainFolderClass)> {
+    super::require_known_device()?;
+    let places = places(root, config)?;
+    let display_name = config.vault.display_name.as_str();
+    let outcome = fail_over(&places.selected, &places.chain, |place| {
+        try_place(root, vault_id, place, display_name, false)
+    });
+    let dest = match outcome {
+        Failover::Kept(dest) | Failover::Switched { value: dest, .. } => dest,
+        Failover::Stopped(error) => return Err(error),
+        Failover::Unavailable(_) => {
+            return Err(UprivError::UnlockedFolderUnavailable(
+                places.selected.container(root.root()),
+            ))
+        }
+    };
+    let class = volume::inspect(&dest.folder).class;
+    Ok((dest.place, dest.folder, class))
+}
+
 /// Whether `place` can take the vault's folder before anything is written:
 /// its folder answers and takes a write, the vault's folder is not around
 /// the data folder, and it is missing or empty. A failure of the folder

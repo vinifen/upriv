@@ -272,6 +272,8 @@ See SDD §9.4 for Android SAF flow.
 | Android | v2 | React Native | SAF; plain-text vaults only, in picked trees (OTG HD, SD card) | Planned |
 | iOS | v3 | React Native | Document picker + SAF-like APIs | Planned |
 
+PDF tabs use pdf.js everywhere, through one viewer core (`@upriv/shared/pdf-viewer`): in the Electron renderer, loaded the first time a PDF shows, and on Android in a WebView view of `modules/upriv-core` (`UprivPdfView`) whose page Kotlin feeds by range from core.
+
 ---
 
 ## 9. Build status

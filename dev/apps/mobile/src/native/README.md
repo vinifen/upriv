@@ -53,8 +53,10 @@ Then:
 ```bash
 cd apps/mobile
 npx expo prebuild --platform android
-npx expo run:android
+npm run android
 ```
+
+`npm run android` builds the PDF viewer's page into the module's assets first (`npm run build:pdf-viewer`); a build without it stops with that command named.
 
 ## Regenerate Kotlin only (host `.so`)
 

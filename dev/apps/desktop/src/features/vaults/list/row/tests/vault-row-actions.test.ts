@@ -189,7 +189,7 @@ describe("Close now in More options", () => {
   });
 });
 
-describe("Import into vault in More options", () => {
+describe("Import in More options", () => {
   it("is there while the vault is closed, and opens its window", () => {
     const { onOpenImportInto } = show(CLOSED);
     fireEvent.click(moreButton());

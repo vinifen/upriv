@@ -14,6 +14,7 @@ import {
   MARKDOWN_COPY_DOUBLE_TAP_MS,
   markdownLinkHref,
   previewSearchMatches,
+  SECRET_FENCE_MASK,
   toggleMarkdownTask,
   type MarkdownAlign,
   type MarkdownBlock,
@@ -58,6 +59,10 @@ interface PreviewActions {
   copyOnDoubleTap: (key: string, text: string) => void;
   copyLabel: string;
   copiedLabel: string;
+  /** Hidden blocks shown by their eye, by block key. Hidden is the default. */
+  shownSecrets: ReadonlySet<string>;
+  toggleSecret: (key: string) => void;
+  secretLabels: { show: string; hide: string; hidden: string };
   onFootnote: (id: string) => void;
   toggleTask: ((offset: number, checked: boolean) => void) | null;
 }
@@ -134,6 +139,8 @@ function MarkdownPreviewBody({
     [headingBlocks, model, search],
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  // RAM only, and gone with the preview: another tab or Code view hides them again.
+  const [shownSecrets, setShownSecrets] = useState<ReadonlySet<string>>(() => new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTap = useRef<{ key: string; at: number } | null>(null);
 
@@ -182,6 +189,18 @@ function MarkdownPreviewBody({
     copyOnDoubleTap,
     copyLabel: t("modal.file_manager.markdown.copy"),
     copiedLabel: t("modal.file_manager.markdown.copied"),
+    shownSecrets,
+    toggleSecret: (key) =>
+      setShownSecrets((shown) => {
+        const next = new Set(shown);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    secretLabels: {
+      show: t("modal.file_manager.markdown.secret_show"),
+      hide: t("modal.file_manager.markdown.secret_hide"),
+      hidden: t("modal.file_manager.markdown.secret_hidden"),
+    },
     onFootnote: (id) => scrollToY(sectionY.current + (noteY.current.get(id) ?? 0)),
     toggleTask: onChange
       ? (offset, checked) => {
@@ -538,6 +557,11 @@ function highlighted(node: PreviewTextNode, actions: PreviewActions): ReactNode 
   return pieces;
 }
 
+/**
+ * A fenced block with Copy. A hidden block (`secret`) shows the same mask
+ * whatever its text until its eye shows it; Copy and the double tap copy the
+ * text either way, and the search never looks inside it.
+ */
 function CodeBlock({
   block,
   actions,
@@ -547,11 +571,13 @@ function CodeBlock({
   actions: PreviewActions;
   copyKey: string;
 }) {
-  const { text, lang } = block;
+  const { text, lang, secret } = block;
   const copied = actions.copiedKey === copyKey;
+  const hidden = secret && !actions.shownSecrets.has(copyKey);
   const { colors } = actions;
   const tint = copied ? colors.accent : colors.onSurfaceVariant;
   const label = copied ? actions.copiedLabel : actions.copyLabel;
+  const eyeLabel = hidden ? actions.secretLabels.show : actions.secretLabels.hide;
   return (
     <View
       style={[
@@ -564,25 +590,41 @@ function CodeBlock({
     >
       {lang ? <Text style={[styles.lang, { color: colors.onSurfaceVariant }]}>{lang}</Text> : null}
       <Text
-        selectable
+        selectable={!hidden}
+        accessibilityLabel={hidden ? actions.secretLabels.hidden : undefined}
         onPress={() => actions.copyOnDoubleTap(copyKey, text)}
         style={[
           styles.fenceText,
+          secret ? styles.fenceTextSecret : null,
           lang ? styles.fenceTextAfterLang : null,
           { color: colors.onSurface },
         ]}
       >
-        {highlighted(block, actions)}
+        {hidden ? SECRET_FENCE_MASK : highlighted(block, actions)}
       </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        onPress={() => actions.copy(copyKey, text)}
-        style={styles.copyButton}
-      >
-        <Icon name="copy" size={12} color={tint} />
-        <Text style={[styles.copyText, { color: tint }]}>{label}</Text>
-      </Pressable>
+      <View style={styles.fenceButtons}>
+        {secret ? (
+          <Pressable
+            accessibilityRole="togglebutton"
+            accessibilityLabel={eyeLabel}
+            accessibilityState={{ checked: !hidden }}
+            hitSlop={6}
+            onPress={() => actions.toggleSecret(copyKey)}
+            style={styles.fenceButton}
+          >
+            <Icon name={hidden ? "eye" : "eye-off"} size={14} color={colors.onSurfaceVariant} />
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          onPress={() => actions.copy(copyKey, text)}
+          style={styles.fenceButton}
+        >
+          <Icon name="copy" size={12} color={tint} />
+          <Text style={[styles.copyText, { color: tint }]}>{label}</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -753,10 +795,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingTop: 8,
   },
-  copyButton: {
+  fenceButtons: {
     position: "absolute",
     top: 6,
     right: 6,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  fenceButton: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
@@ -774,6 +820,8 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 10,
   },
+  /* Room for the eye beside the copy button. */
+  fenceTextSecret: { paddingRight: 120 },
   fenceTextAfterLang: { paddingTop: 4 },
   footnotes: { marginTop: 16, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   noteTitle: { fontSize: 14, fontWeight: "600", marginBottom: 8 },

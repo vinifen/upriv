@@ -87,6 +87,7 @@ import {
   useImportIntoJob,
   useOperationLimit,
   usePasswordChangeJob,
+  useOrphanedVaultJobs,
   useRefreshWhileImporting,
   useStorageChangeJob,
   useUnfinishedSweep,
@@ -1008,9 +1009,32 @@ export function useVaultListScreen() {
   const deletePipeline = deletes.pipeline;
   const runningDelete = deletes.running;
   const importIntoJob = importInto.job;
+  const importCloseBackup = importInto.closeBackup;
+  const ownIngestVaultIds = useMemo(
+    () => [
+      ...(lifecycle.pipelineListStatus.creatingVaultIds ?? []),
+      ...(refusedImport ? [refusedImport.vaultId] : []),
+      ...(lifecycle.pipelineListStatus.importingVaultIds ?? []),
+      ...(importIntoJob ? [importIntoJob.vaultId] : []),
+    ],
+    [
+      importIntoJob,
+      lifecycle.pipelineListStatus.creatingVaultIds,
+      lifecycle.pipelineListStatus.importingVaultIds,
+      refusedImport,
+    ],
+  );
+  const orphanedJobs = useOrphanedVaultJobs(vaults, ownIngestVaultIds, jobs, {
+    onJobEnded: reloadVaults,
+    onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
+  });
   const pipelineListStatus = useMemo(() => {
     // A close this window started keeps its own row; the quit only adds the rest.
-    const rowWork = { ...quitClose.rowWork, ...lifecycle.pipelineListStatus.rowWork };
+    const rowWork = {
+      ...orphanedJobs.rowWork,
+      ...quitClose.rowWork,
+      ...lifecycle.pipelineListStatus.rowWork,
+    };
     for (const job of [
       passwordJob,
       unlockRamJob,
@@ -1026,6 +1050,13 @@ export function useVaultListScreen() {
         stoppingSince: job.stoppingSince,
       });
     }
+    if (importCloseBackup) {
+      rowWork[importCloseBackup.vaultId] = vaultRowJobWork({
+        startedAt: importCloseBackup.startedAt,
+        stoppable: importCloseBackup.progress?.stoppable ?? true,
+        stoppingSince: importCloseBackup.stoppingSince,
+      });
+    }
     // A waiting delete's row cancels it; the running one has no row Stop:
     // Delete now, in More options, ends it early.
     Object.assign(rowWork, deletePipeline.rowWork);
@@ -1037,7 +1068,9 @@ export function useVaultListScreen() {
         : lifecycle.pipelineListStatus.creatingVaultIds,
       importingVaultIds: [
         ...(lifecycle.pipelineListStatus.importingVaultIds ?? []),
-        ...(importIntoJob ? [importIntoJob.vaultId] : []),
+        ...(importIntoJob && importCloseBackup?.vaultId !== importIntoJob.vaultId
+          ? [importIntoJob.vaultId]
+          : []),
       ],
       importIntoVaultIds: importIntoJob ? [importIntoJob.vaultId] : undefined,
       closingVaultIds: [
@@ -1069,10 +1102,12 @@ export function useVaultListScreen() {
       deletingBackupsVaultIds: deletePipeline.deletingBackupsVaultIds,
       overwritingDeleteVaultIds: deletePipeline.overwritingDeleteVaultIds,
       deleteNowVaultIds: deletePipeline.deleteNowVaultIds,
-      // A password change writing its Back up first zip shows as backing up.
+      // A password change writing its Back up first zip, or an import's close
+      // writing its backup, shows as backing up.
       backupJobVaultIds: [
         ...(backupNowJob ? [backupNowJob.vaultId] : []),
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
+        ...(importCloseBackup ? [importCloseBackup.vaultId] : []),
       ],
       backupExportVaultIds: backupExport.job ? [backupExport.job.vaultId] : undefined,
       dataFolderExporting: dataFolderExport.job !== null,
@@ -1084,8 +1119,10 @@ export function useVaultListScreen() {
     changeBackupVaultId,
     dataFolderExport.job,
     deletePipeline,
+    importCloseBackup,
     importIntoJob,
     lifecycle.pipelineListStatus,
+    orphanedJobs.rowWork,
     passwordJob,
     quitClose,
     rebuildJob,
@@ -1094,11 +1131,7 @@ export function useVaultListScreen() {
     unlockRamJob,
   ]);
 
-  useRefreshWhileImporting(
-    vaults,
-    [...(pipelineListStatus.creatingVaultIds ?? []), ...pipelineListStatus.importingVaultIds],
-    reloadVaults,
-  );
+  useRefreshWhileImporting(vaults, ownIngestVaultIds, reloadVaults);
 
   const {
     cancel: cancelDelete,
@@ -1124,17 +1157,20 @@ export function useVaultListScreen() {
       else if (storageJob?.vaultId === vaultId) storageChange.stop();
       else if (rebuildJob?.vaultId === vaultId) rebuild.stop();
       else if (backupNowJob?.vaultId === vaultId) backupJob.stop();
+      else if (importCloseBackup?.vaultId === vaultId) importInto.stopBackup();
       else if (importIntoJob?.vaultId === vaultId) importInto.stop();
-      else lifecycle.stopVaultWork(vaultId);
+      else if (!orphanedJobs.stop(vaultId)) lifecycle.stopVaultWork(vaultId);
     },
     [
       backupJob,
       backupNowJob,
       cancelDelete,
       deletePipeline,
+      importCloseBackup,
       importInto,
       importIntoJob,
       lifecycle,
+      orphanedJobs,
       passwordChange,
       passwordJob,
       rebuild,
@@ -2089,6 +2125,11 @@ export function useVaultListScreen() {
       driverInstalling: lifecycle.driverInstalling,
       onDriverInstall: lifecycle.onDriverInstall,
       onDriverDismiss: lifecycle.onDriverDismiss,
+      folderConfirmPrompt: lifecycle.folderConfirmPrompt,
+      folderConfirmVaultName: lifecycle.folderConfirmVaultName,
+      folderConfirmBusy: lifecycle.folderConfirmBusy,
+      onFolderConfirmApprove: lifecycle.onFolderConfirmApprove,
+      onFolderConfirmReject: lifecycle.onFolderConfirmReject,
       closePrompt: lifecycle.closePrompt,
       closePromptVaultName: lifecycle.closePromptVaultName,
       closePromptSaving: lifecycle.closePromptSaving,

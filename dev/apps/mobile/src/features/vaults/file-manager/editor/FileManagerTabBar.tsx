@@ -36,6 +36,10 @@ interface FileManagerTabBarProps {
   workspace: VaultWorkspaceState;
   onWorkspaceAction: (action: VaultWorkspaceAction) => void;
   onDelete: (path: string) => void;
+  /** Save one tab's file, from its menu. */
+  onSaveFile: (path: string) => void;
+  /** Save every unsaved file, from a tab's menu. */
+  onSaveAll: () => void;
   isPathPending: (path: string) => boolean;
   onSave?: () => void;
   showSave?: boolean;
@@ -54,6 +58,8 @@ export function FileManagerTabBar({
   workspace,
   onWorkspaceAction,
   onDelete,
+  onSaveFile,
+  onSaveAll,
   isPathPending,
   onSave,
   showSave = false,
@@ -199,15 +205,30 @@ export function FileManagerTabBar({
           const pathKind = sessionPathKind(workspace, path);
           const name = fileBaseName(path);
           const tabBind = bindTabRef(path);
-          const menu = fileTabMenuItems(openTabs, { pending: isPathPending(path) }).map((item) => (
+          const menu = fileTabMenuItems(openTabs, {
+            pending: isPathPending(path),
+            dirty,
+            dirtyCount: workspace.dirtyPaths.length,
+          }).map((item) => (
             <MenuActionItem
               key={item.id}
               icon={item.icon}
               label={t(item.labelKey)}
               danger={item.danger}
               onPress={() => {
-                if (item.id === "delete") onDelete(path);
-                else onWorkspaceAction(fileTabMenuAction(openTabs, path, item.id));
+                switch (item.id) {
+                  case "save":
+                    onSaveFile(path);
+                    return;
+                  case "save_all":
+                    onSaveAll();
+                    return;
+                  case "delete":
+                    onDelete(path);
+                    return;
+                  default:
+                    onWorkspaceAction(fileTabMenuAction(openTabs, path, item.id));
+                }
               }}
             />
           ));

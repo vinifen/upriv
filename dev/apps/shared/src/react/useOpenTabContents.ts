@@ -19,7 +19,10 @@ import {
 } from "@upriv/shared";
 
 interface UseOpenTabContentsOptions {
-  fs: Pick<VaultFileSystemService, "getFileContent" | "isFileViewable" | "previewFits">;
+  fs: Pick<
+    VaultFileSystemService,
+    "getFileContent" | "isFileViewable" | "isFilePdf" | "previewFits"
+  >;
   vaultId: string;
   workspace: VaultWorkspaceState;
   /** Imports still writing. Their tabs are read once the file lands. */
@@ -36,12 +39,17 @@ async function readTabContent(
   vaultId: string,
   path: string,
   revision: number,
-  /** A tab already on screen keeps being read, so low RAM cannot take its text away. */
+  /** A tab already on screen keeps being read, so low RAM cannot take its file away. */
   alreadyShown: boolean,
 ): Promise<TabContent> {
   if (!fs.isFileViewable(vaultId, path)) return { state: "loaded", text: "", revision };
   try {
-    if (!alreadyShown && !(await fs.previewFits(vaultId, path))) {
+    if (fs.isFilePdf(vaultId, path)) {
+      const fit = await fs.previewFits(vaultId, path);
+      if (!fit.fits && !alreadyShown) return { state: "too_large", revision };
+      return { state: "pdf", size: fit.size, stamp: fit.stamp, revision };
+    }
+    if (!alreadyShown && !(await fs.previewFits(vaultId, path)).fits) {
       return { state: "too_large", revision };
     }
     const file = await fs.getFileContent(vaultId, path);
@@ -132,7 +140,8 @@ export function useOpenTabContents({
     for (const path of tabContentsToLoad(contents, needed, treeRevision, inFlight)) {
       const read = { revision: treeRevision };
       inFlightRef.current.set(path, read);
-      const alreadyShown = contents[path]?.state === "loaded";
+      const shown = contents[path]?.state;
+      const alreadyShown = shown === "loaded" || shown === "pdf";
       void readTabContent(fs, vaultId, path, treeRevision, alreadyShown).then((content) => {
         if (inFlightRef.current.get(path) === read) inFlightRef.current.delete(path);
         if (disposedRef.current || !openTabsRef.current.includes(path)) return;

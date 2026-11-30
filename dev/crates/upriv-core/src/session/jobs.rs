@@ -221,10 +221,14 @@ struct JobState {
     /// The person's stop ended the job, which answers with what it kept
     /// ([`Job::end_as_stopped`]).
     ends_as_stopped: AtomicBool,
+    /// What this job does, when listed through [`Job::run`].
+    kind: Option<JobKind>,
+    /// The vault folder id this job works on, when it works on one.
+    vault_id: Option<String>,
 }
 
 impl JobState {
-    fn new(stop: Arc<AtomicBool>) -> Self {
+    fn new(stop: Arc<AtomicBool>, kind: Option<JobKind>, vault_id: Option<String>) -> Self {
         Self {
             bytes_done: AtomicU64::new(0),
             bytes_total: AtomicU64::new(0),
@@ -236,6 +240,8 @@ impl JobState {
             hurry: AtomicBool::new(false),
             close_of: OnceLock::new(),
             ends_as_stopped: AtomicBool::new(false),
+            kind,
+            vault_id,
         }
     }
 }
@@ -292,8 +298,8 @@ impl Job {
         vault_id: Option<&str>,
         work: impl FnOnce(&Job) -> Result<T>,
     ) -> Result<T> {
-        let job = Self::start_in(registry, id)?;
         let vault_id = vault_id.filter(|id| crate::paths::slug_id_is_valid(id));
+        let job = Self::start_tagged_in(registry, id, Some(kind), vault_id)?;
         log_started(kind, vault_id);
         let started = Instant::now();
         // A panic still ends the job in the log, with where it happened; the
@@ -317,7 +323,17 @@ impl Job {
         Self::start_in(&JOBS, id)
     }
 
+    #[cfg(test)]
     fn start_in(registry: Registry, id: &str) -> Result<Self> {
+        Self::start_tagged_in(registry, id, None, None)
+    }
+
+    fn start_tagged_in(
+        registry: Registry,
+        id: &str,
+        kind: Option<JobKind>,
+        vault_id: Option<&str>,
+    ) -> Result<Self> {
         if !is_valid_job_id(id) {
             return Err(UprivError::JobIdInvalid);
         }
@@ -332,7 +348,11 @@ impl Job {
         if jobs.running.contains_key(id) {
             return Err(UprivError::JobIdInvalid);
         }
-        let state = Arc::new(JobState::new(Arc::default()));
+        let state = Arc::new(JobState::new(
+            Arc::default(),
+            kind,
+            vault_id.map(str::to_string),
+        ));
         jobs.running.insert(id.to_string(), Arc::clone(&state));
         Ok(Self {
             listed: Some((registry, id.to_string())),
@@ -362,7 +382,7 @@ impl Job {
     pub(crate) fn untracked() -> Self {
         Self {
             listed: None,
-            state: Arc::new(JobState::new(Arc::default())),
+            state: Arc::new(JobState::new(Arc::default(), None, None)),
         }
     }
 
@@ -371,7 +391,7 @@ impl Job {
     pub(crate) fn stopped_by(stop: Arc<AtomicBool>) -> Self {
         Self {
             listed: None,
-            state: Arc::new(JobState::new(stop)),
+            state: Arc::new(JobState::new(stop, None, None)),
         }
     }
 
@@ -765,6 +785,29 @@ impl<R: Seek> Seek for ProgressReader<'_, R> {
 /// yet, or already ended.
 pub fn job_status(id: &str) -> Option<JobStatus> {
     status_in(&JOBS, id)
+}
+
+/// The id of a running job on `vault_id` whose kind is in `kinds`, if any.
+/// Used by `vault_list` so a window that lost its in-memory job handle (e.g.
+/// after a reload) can re-attach progress and Stop to an in-flight create or
+/// import.
+pub(crate) fn active_job_for_vault(vault_id: &str, kinds: &[JobKind]) -> Option<String> {
+    active_job_for_vault_in(&JOBS, vault_id, kinds)
+}
+
+fn active_job_for_vault_in(
+    registry: Registry,
+    vault_id: &str,
+    kinds: &[JobKind],
+) -> Option<String> {
+    let jobs = lock(registry);
+    jobs.running
+        .iter()
+        .find(|(_, state)| {
+            state.vault_id.as_deref() == Some(vault_id)
+                && state.kind.is_some_and(|kind| kinds.contains(&kind))
+        })
+        .map(|(id, _)| id.clone())
 }
 
 fn status_in(registry: Registry, id: &str) -> Option<JobStatus> {
@@ -1243,6 +1286,33 @@ mod tests {
         for method in ["", "../notes", "Vault Export", &"x".repeat(65)] {
             assert_eq!(rpc_name_or_unknown(method), "unknown");
         }
+    }
+
+    #[test]
+    fn active_job_for_vault_finds_matching_running_job_and_clears_when_done() {
+        let registry = registry();
+        let kinds = [JobKind::VaultImport, JobKind::VaultCreate];
+        assert_eq!(active_job_for_vault_in(registry, "downloads", &kinds), None);
+        Job::run_in(
+            registry,
+            "import-1",
+            JobKind::VaultImport,
+            Some("downloads"),
+            |_| {
+                assert_eq!(
+                    active_job_for_vault_in(registry, "downloads", &kinds).as_deref(),
+                    Some("import-1")
+                );
+                assert_eq!(active_job_for_vault_in(registry, "other", &kinds), None);
+                assert_eq!(
+                    active_job_for_vault_in(registry, "downloads", &[JobKind::VaultExport]),
+                    None
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(active_job_for_vault_in(registry, "downloads", &kinds), None);
     }
 
     #[test]

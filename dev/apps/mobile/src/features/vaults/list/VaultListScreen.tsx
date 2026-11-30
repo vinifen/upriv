@@ -88,6 +88,7 @@ import {
   CloseNowModal,
   PlainHeldModal,
   PlainPlaceModal,
+  PlainUnlockedConfirmModal,
   VaultLifecycleModal,
   VaultRecoveryModal,
 } from "@/features/vaults/lifecycle";
@@ -1488,6 +1489,15 @@ export function VaultListScreen() {
         submitting={lifecycle.heldSubmitting}
         onApply={lifecycle.onHeldApply}
         onRestore={lifecycle.onHeldRestore}
+      />
+      <PlainUnlockedConfirmModal
+        open={lifecycle.folderConfirmOpen}
+        vaultName={lifecycle.folderConfirmVaultName}
+        path={lifecycle.folderConfirmPath}
+        folderClass={lifecycle.folderConfirmClass}
+        submitting={lifecycle.folderConfirmBusy}
+        onApprove={lifecycle.onFolderConfirmApprove}
+        onReject={lifecycle.onFolderConfirmReject}
       />
 
       <VaultSettingsModal

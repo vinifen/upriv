@@ -3,6 +3,7 @@ import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { Button, Modal, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
+  deleteTargetsBody,
   unsavedPromptBodyKey,
   unsavedPromptConfirmsAllFiles,
   unsavedPromptIsImport,
@@ -18,7 +19,8 @@ interface FileManagerDialogsProps {
 
 export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialogsProps) {
   const { t } = useTranslation();
-  const deleteTarget = fm.workspace.deleteTarget;
+  const deleteTargets = fm.workspace.deleteTargets;
+  const deleteTarget = deleteTargets.length === 1 ? deleteTargets[0]! : null;
   const unsavedPrompt = fm.workspace.unsavedPrompt;
   const isMultiFilePrompt = unsavedPromptConfirmsAllFiles(unsavedPrompt);
   const isImportInProgressPrompt = unsavedPromptIsImport(unsavedPrompt);
@@ -37,7 +39,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
 
   const closeDelete = () => {
     setDontAskAgain(false);
-    fm.dispatch({ type: "set_delete_target", target: null });
+    fm.dispatch({ type: "set_delete_targets", targets: [] });
   };
 
   const handleConfirmDelete = () => {
@@ -50,7 +52,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
   return (
     <>
       <Modal
-        open={promptsOpen && deleteTarget !== null}
+        open={promptsOpen && deleteTargets.length > 0}
         title={t("modal.file_manager.delete.title")}
         titleIcon="trash"
         contextTitle={deleteTarget?.name}
@@ -68,12 +70,10 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
           </div>
         }
       >
-        {deleteTarget ? (
+        {deleteTargets.length > 0 ? (
           <div className="flex flex-col gap-3">
-            <p className="text-sm leading-relaxed text-on-surface-variant">
-              {deleteTarget.isFolder
-                ? t("modal.file_manager.delete.body_folder", { name: deleteTarget.name })
-                : t("modal.file_manager.delete.body_file", { name: deleteTarget.name })}
+            <p className="max-h-40 overflow-y-auto break-words text-sm leading-relaxed text-on-surface-variant">
+              {deleteTargetsBody(deleteTargets, t)}
             </p>
             <p className="text-xs leading-relaxed text-on-surface-variant">
               {t("modal.file_manager.delete.disk_note")}

@@ -30,6 +30,13 @@ const NO_HELD: VaultHeld = {
   remove: async () => false,
 };
 
+/** What the panel's file manager did, for the selection tests. */
+const calls = {
+  openFile: vi.fn<(path: string) => void>(),
+  requestDelete: vi.fn<(paths: readonly string[]) => void>(),
+  workspace: createDefaultWorkspaceState(),
+};
+
 function Panel({
   tree,
   failedFolders,
@@ -42,6 +49,7 @@ function Panel({
   workspace: VaultWorkspaceState;
 }) {
   const [workspace, dispatch] = useReducer(vaultWorkspaceReducer, initial);
+  calls.workspace = workspace;
   const explorerSearch = useExplorerSearch(workspace, dispatch);
   const explorerProblems = useExplorerProblems(
     FS,
@@ -68,6 +76,8 @@ function Panel({
     folderPresence: null,
     pendingImportPaths: NOTHING,
     processingImportPaths: NOTHING,
+    openFile: calls.openFile,
+    requestDelete: calls.requestDelete,
   } as unknown as FileManagerApi;
   return createElement(FileTreePanel, { fm, splitPercent: 30, layout: "row" });
 }
@@ -138,5 +148,81 @@ describe("FileTreePanel rows", () => {
     expect(screen.getByRole("alert").textContent).toContain("Could not load this folder.");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retryFolder).toHaveBeenCalledWith("/docs");
+  });
+});
+
+describe("FileTreePanel group selection", () => {
+  afterEach(() => {
+    cleanup();
+    calls.openFile.mockReset();
+    calls.requestDelete.mockReset();
+  });
+
+  const TREE: FileTreeNode = {
+    name: "Notes",
+    type: "folder",
+    children: ["a.md", "b.md", "c.md", "d.md"].map((name) => ({ name, type: "file" as const })),
+  };
+  const rowOf = (name: string) => screen.getByRole("button", { name });
+  const pressed = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-tree-path][aria-pressed='true']")].map(
+      (row) => row.dataset.treePath,
+    );
+
+  it("toggles a row into the group with Ctrl or ⌘ and opens nothing", async () => {
+    await renderPanel(TREE);
+    fireEvent.click(rowOf("a.md"));
+    expect(calls.openFile).toHaveBeenCalledWith("/a.md");
+    calls.openFile.mockReset();
+    fireEvent.click(rowOf("c.md"), { ctrlKey: true });
+    fireEvent.click(rowOf("d.md"), { metaKey: true });
+    expect(calls.openFile).not.toHaveBeenCalled();
+    expect(pressed()).toEqual(["/a.md", "/c.md", "/d.md"]);
+    fireEvent.click(rowOf("c.md"), { ctrlKey: true });
+    expect(pressed()).toEqual(["/a.md", "/d.md"]);
+  });
+
+  it("selects the range from the anchor with Shift, and adds one with Ctrl+Shift", async () => {
+    await renderPanel(TREE);
+    fireEvent.click(rowOf("d.md"));
+    fireEvent.click(rowOf("b.md"), { shiftKey: true });
+    expect(pressed()).toEqual(["/b.md", "/c.md", "/d.md"]);
+    expect(calls.workspace.selectedPath).toBe("/b.md");
+
+    fireEvent.click(rowOf("a.md"), { ctrlKey: true });
+    fireEvent.click(rowOf("a.md"), { ctrlKey: true });
+    fireEvent.click(rowOf("a.md"));
+    fireEvent.click(rowOf("b.md"), { shiftKey: true, ctrlKey: true });
+    expect(pressed()).toEqual(["/a.md", "/b.md"]);
+  });
+
+  it("keeps the group for a right-click inside it, and selects one row outside it", async () => {
+    await renderPanel(TREE);
+    fireEvent.click(rowOf("a.md"));
+    fireEvent.click(rowOf("b.md"), { shiftKey: true });
+    fireEvent.contextMenu(rowOf("a.md"));
+    expect(pressed()).toEqual(["/a.md", "/b.md"]);
+    expect(calls.workspace.contextMenu?.path).toBe("/a.md");
+
+    fireEvent.contextMenu(rowOf("d.md"));
+    expect(pressed()).toEqual(["/d.md"]);
+  });
+
+  it("moves with the arrows, extends with Shift, selects all, clears, and deletes the group", async () => {
+    await renderPanel(TREE);
+    fireEvent.click(rowOf("a.md"));
+    fireEvent.keyDown(rowOf("a.md"), { key: "ArrowDown" });
+    expect(pressed()).toEqual(["/b.md"]);
+    expect(document.activeElement).toBe(rowOf("b.md"));
+    fireEvent.keyDown(rowOf("b.md"), { key: "ArrowDown", shiftKey: true });
+    expect(pressed()).toEqual(["/b.md", "/c.md"]);
+
+    fireEvent.keyDown(rowOf("c.md"), { key: "Delete" });
+    expect(calls.requestDelete).toHaveBeenCalledWith(["/b.md", "/c.md"]);
+
+    fireEvent.keyDown(rowOf("c.md"), { key: "a", ctrlKey: true });
+    expect(pressed()).toEqual(["/a.md", "/b.md", "/c.md", "/d.md"]);
+    fireEvent.keyDown(rowOf("c.md"), { key: "Escape" });
+    expect(pressed()).toEqual(["/c.md"]);
   });
 });

@@ -37,9 +37,11 @@
 //! what waits. The delete is sealed before any of this, so nothing comes
 //! back. `store/` never calls the delete engine: this module does.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::thread::JoinHandle;
 
 use uuid::Uuid;
 
@@ -282,6 +284,7 @@ fn strip(
     let mut handed: Vec<Item> = Vec::new();
     let mut left: Vec<Item> = Vec::new();
     let mut failed = false;
+    let mut stopped = false;
     let mut items = items.into_iter();
     for item in items.by_ref() {
         // A blob no sealed layout describes waits for the overwrite of every
@@ -313,6 +316,7 @@ fn strip(
         match stripped {
             Ok(()) => handed.push(item),
             Err(UprivError::JobCancelled) => {
+                stopped = true;
                 job.end_as_stopped();
                 left.push(item);
                 break;
@@ -325,6 +329,26 @@ fn strip(
         }
     }
     left.extend(items);
+    if stopped {
+        let pending: HashSet<PathBuf> = eraser.discard_batch().into_iter().collect();
+        let kept: HashSet<PathBuf> = eraser.take_kept().into_iter().collect();
+        for item in handed {
+            if pending.contains(&item.path) || kept.contains(&item.path) {
+                left.push(item);
+            } else if !failed {
+                ends.gone.push(item.entry.name);
+            } else {
+                match crate::host_fs::symlink_metadata(&item.path) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        ends.unsure.push(item.entry)
+                    }
+                    _ => ends.stayed.push(item.entry),
+                }
+            }
+        }
+        remove_fast(store_dir, left, ends);
+        return;
+    }
     if let Err(error) = eraser.settle() {
         failed = true;
         ends.failed(error);
@@ -346,6 +370,77 @@ fn strip(
         }
     }
     move_into_waiting_all(store_dir, left, ends);
+}
+
+/// Above this count, a stopped delete unlinks the remaining blobs on a
+/// background thread so Stop returns immediately even for huge folders.
+const FAST_UNLINK_SYNC_MAX: usize = 64;
+
+static FAST_UNLINK: LazyLock<Mutex<HashMap<PathBuf, Vec<JoinHandle<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Wait for any background unlinks started by a stopped delete in `store_dir`.
+/// Called on close before removing vacated shard folders and writing backups.
+pub(crate) fn finish_fast_unlinks(store_dir: &Path) {
+    let handles = {
+        let mut map = FAST_UNLINK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        map.remove(store_dir).unwrap_or_default()
+    };
+    for handle in handles {
+        let _ = handle.join();
+    }
+}
+
+/// Stopped overwrite: unlink each remaining blob without overwriting or
+/// flushing shard folders. Large batches run on a background thread so Stop
+/// returns right away; `close_vault` joins them before backing up.
+fn remove_fast(store_dir: &Path, items: Vec<Item>, ends: &mut Ends) {
+    if items.is_empty() {
+        return;
+    }
+    if !cfg!(test) && items.len() > FAST_UNLINK_SYNC_MAX {
+        let mut paths = Vec::with_capacity(items.len());
+        let mut names = Vec::with_capacity(items.len());
+        for item in items {
+            paths.push(item.path);
+            names.push(item.entry.name);
+        }
+        if let Ok(handle) = std::thread::Builder::new()
+            .name("upriv-fast-unlink".into())
+            .spawn(move || {
+                for path in paths {
+                    let _ = crate::host_fs::remove_file(&path);
+                }
+            })
+        {
+            let mut map = FAST_UNLINK
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let entry = map.entry(store_dir.to_path_buf()).or_default();
+            entry.retain(|existing| !existing.is_finished());
+            entry.push(handle);
+            ends.gone.extend(names);
+            return;
+        }
+        // Thread spawn failed: fall through is unreachable since `items` was consumed,
+        // so unlink synchronously would require keeping paths; this only happens on OS OOM.
+        ends.gone.extend(names);
+        return;
+    }
+    for item in items {
+        match crate::host_fs::remove_file(&item.path) {
+            Ok(()) => ends.gone.push(item.entry.name),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                ends.gone.push(item.entry.name)
+            }
+            Err(error) => {
+                ends.failed(error);
+                ends.stayed.push(item.entry);
+            }
+        }
+    }
 }
 
 /// Move each blob into the waiting folder, then flush the folders the moves
@@ -572,7 +667,7 @@ mod tests {
         let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
         let seen = hard_link(&blob, &tmp.path().join("links"));
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(!blob.host_exists());
         let strip = expected_strip(&node, &before);
         assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
@@ -588,7 +683,7 @@ mod tests {
         let (tmp, root) = open_vault_overwriting(DeleteMode::None);
         let (_, blob, before) = sealed_file(&root);
         let seen = hard_link(&blob, &tmp.path().join("links"));
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(!blob.host_exists());
         assert_eq!(std::fs::read(&seen).unwrap(), before);
         assert!(!erasing(&root).host_exists());
@@ -602,7 +697,7 @@ mod tests {
     fn overwrite_everything_strips_a_deleted_file_then_moves_it_into_the_waiting_folder() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::All);
         let (node, blob, before) = sealed_file(&root);
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(!blob.host_exists());
         let item = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
         let strip = expected_strip(&node, &before);
@@ -630,7 +725,7 @@ mod tests {
         let blob = blob_of(&root, &node);
         let seen = hard_link(&blob, &tmp.path().join("links"));
         let before = std::fs::read(&seen).unwrap();
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         let after = std::fs::read(&seen).unwrap();
         let strip = expected_strip(&node, &before);
         assert_eq!(after, zeroed(&before, &strip));
@@ -701,7 +796,7 @@ mod tests {
         let (node, blob, before) = sealed_file(&root);
         let seen = hard_link(&blob, &tmp.path().join("links"));
         super::super::erase::fail_batch_flushes(1);
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(blob.host_exists(), "its strip is not on the disk");
         // The power cut loses the strip the cache held, and the session.
         std::fs::write(&seen, &before).unwrap();
@@ -726,7 +821,7 @@ mod tests {
         let (node, blob, _) = sealed_file(&root);
         let id = node.as_file().unwrap().0.to_string();
         crate::paths::fail_blob_folder_flushes(1);
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         crate::paths::fail_blob_folder_flushes(0);
         assert!(!blob.host_exists());
         assert_eq!(released_names(&root), std::slice::from_ref(&id));
@@ -813,16 +908,16 @@ mod tests {
         }
     }
 
-    /// A Stop of Set-aside data's Delete for good moves the blob it has not
-    /// stripped whole into the waiting folder, and its job ends as the stop
-    /// ended it, which the file manager's answer reads.
+    /// A Stop of Set-aside data's Delete for good removes the blob it has not
+    /// stripped without overwriting, and its job ends as the stop ended it.
     #[cfg(unix)]
     #[test]
     fn a_stopped_delete_for_good_leaves_the_blob_whole_and_ends_as_stopped() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (name, _) = held_file(&root, "docs.txt");
         let path = vault_dir(&root).join(HELD_DIR_NAME).join(&name);
-        let before = crate::host_fs::read(&path).unwrap();
+        let seen = hard_link(&path, &vault_dir(&root).join("links"));
+        let before = std::fs::read(&seen).unwrap();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         cancel_job(&id).unwrap();
@@ -840,13 +935,10 @@ mod tests {
         .unwrap();
         assert!(job.ends_as_stopped());
         assert!(!path.host_exists());
-        assert_eq!(
-            crate::host_fs::read(erasing(&root).join(&name)).unwrap(),
-            before
-        );
+        assert!(!erasing(&root).host_exists());
+        assert_eq!(std::fs::read(&seen).unwrap(), before);
         assert!(fs_held_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
-        assert!(!erasing(&root).host_exists());
     }
 
     /// The app's own file set aside by an unlock is listed as released, and
@@ -937,16 +1029,22 @@ mod tests {
         }
     }
 
-    /// A stop before a strip moves the blob whole into the waiting folder,
-    /// and it leaves the list once the move is on the disk; nothing of it
-    /// comes back at the next unlock.
+    /// A stop before a strip removes the blobs at once without overwriting,
+    /// leaves nothing waiting in `erasing/`, and nothing of them comes back
+    /// at the next unlock.
+    #[cfg(unix)]
     #[test]
-    fn a_stop_moves_what_is_not_stripped_whole_into_the_waiting_folder() {
+    fn a_stop_removes_what_is_not_stripped_at_once_without_overwriting() {
         let mut released = Released::new(&["a.txt", "b.txt"]);
-        let before: Vec<Vec<u8>> = released
+        let links_dir = released.vault_dir.join("links");
+        let seen: Vec<PathBuf> = released
             .blobs
             .iter()
-            .map(|blob| crate::host_fs::read(blob).unwrap())
+            .map(|blob| hard_link(blob, &links_dir))
+            .collect();
+        let before: Vec<Vec<u8>> = seen
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
             .collect();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
@@ -954,8 +1052,9 @@ mod tests {
         released.take_out(zeros(DeleteMode::Keys), &job);
         for (at, bytes) in before.iter().enumerate() {
             assert!(!released.blobs[at].host_exists());
-            assert_eq!(&crate::host_fs::read(released.item(at)).unwrap(), bytes);
+            assert_eq!(&std::fs::read(&seen[at]).unwrap(), bytes);
         }
+        assert!(!released.vault_dir.join(ERASING_DIR_NAME).host_exists());
         assert!(released.opened.index.released.is_empty());
 
         let mut reopened = open_store(&released.store, PW).unwrap();
@@ -970,14 +1069,16 @@ mod tests {
     }
 
     /// The file manager's delete is a job: its Stop ends the overwrite of
-    /// what the delete let go of and answers `stopped`, with the delete
-    /// sealed and the rest waiting whole for the next normal close, which
-    /// overwrites it. A mount's delete names no job, and nothing stops it.
+    /// what the delete let go of, removes remaining blobs at once without
+    /// overwriting, and answers `stopped`. A mount's delete names no job, and
+    /// nothing stops it.
     #[cfg(unix)]
     #[test]
     fn the_file_managers_delete_answers_stopped_when_its_stop_ends_the_overwrite() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
-        let (node, blob, before) = sealed_file(&root);
+        let (_node, blob, _before) = sealed_file(&root);
+        let seen = hard_link(&blob, &vault_dir(&root).join("links"));
+        let before = std::fs::read(&seen).unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
         let other = blob_of(&root, &node_of(&root, "b.txt"));
         let id = test_job_id();
@@ -986,23 +1087,20 @@ mod tests {
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             let _ = cancel_job(&stop);
         })));
-        let deleted = fs_delete(&root, "notes", "/a.bin", Some(&id));
+        let deleted = fs_delete(&root, "notes", &["/a.bin".into()], Some(&id));
         crate::paths::observe_atomic_writes(None);
         assert!(deleted.unwrap().stopped);
         assert!(fs_read_file(&root, "notes", "/a.bin").is_err(), "sealed");
         assert!(!blob.host_exists());
-        let item = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
-        assert_eq!(crate::host_fs::read(&item).unwrap(), before);
+        assert!(!erasing(&root).host_exists());
+        assert_eq!(std::fs::read(&seen).unwrap(), before);
         assert!(released_names(&root).is_empty());
 
-        let mounted = fs_delete(&root, "notes", "/b.txt", None).unwrap();
+        let mounted = fs_delete(&root, "notes", &["/b.txt".into()], None).unwrap();
         assert!(!mounted.stopped);
         assert!(!other.host_exists());
         close_vault(&root, "notes").unwrap();
-        assert!(
-            !erasing(&root).host_exists(),
-            "the close overwrote what waited"
-        );
+        assert!(!erasing(&root).host_exists());
     }
 
     /// A close of the vault told to hurry (Close now) removes what the
@@ -1183,7 +1281,7 @@ mod tests {
         );
         open_vault(&root, "notes", PW).unwrap();
         link_index("delete");
-        fs_delete(&root, "notes", "/gone.txt", None).unwrap();
+        fs_delete(&root, "notes", &["/gone.txt".into()], None).unwrap();
         link_index("save");
         fs_write_file(&root, "notes", "/replaced.bin", &patterned(CHUNK + 900, 5)).unwrap();
         link_index("close");

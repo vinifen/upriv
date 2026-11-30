@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
-  jobStepCopy,
   lifecycleBusyLabelKey,
   offersVaultRebuild,
   requireVaultErrorI18nKey,
@@ -17,7 +16,7 @@ import { useUnlockedDestination } from "@upriv/shared/react";
 import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { useVaultLifecycleService } from "@/platform/services";
 import { useTranslation, type I18nKey } from "@/i18n";
-import { Button, JobProgressBar, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
+import { Button, JobStepLine, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
 import { UnlockedFolderLineView } from "@/components/settings";
 import { FieldLabel, PasswordInput } from "@/components/settings/settingsFields";
 import { useTheme } from "@/theme";
@@ -203,16 +202,9 @@ export function VaultLifecycleModal({
         </Text>
       ) : null}
 
-      {/* Stop counts its own wait; the bar shows the step until then. */}
+      {/* Stop counts its own wait; the line shows the step until then. */}
       {submitting && work?.stop !== "stopping" ? (
-        <View style={styles.progress}>
-          <JobProgressBar
-            progress={null}
-            startedAt={work?.startedAt ?? null}
-            label={t("unlock.title")}
-            copy={jobStepCopy(null, busyKey)}
-          />
-        </View>
+        <JobStepLine text={t(busyKey)} startedAt={work?.startedAt ?? null} />
       ) : null}
     </Modal>
   );
@@ -221,5 +213,4 @@ export function VaultLifecycleModal({
 const styles = StyleSheet.create({
   passwordBlock: { gap: spacing.sm },
   passwordField: { gap: spacing.sm },
-  progress: { gap: spacing.xs },
 });

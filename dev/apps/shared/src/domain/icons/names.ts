@@ -18,6 +18,7 @@ export const ICON_NAMES = [
   "eye-off",
   "file",
   "file-manager",
+  "fit-width",
   "grip-vertical",
   "folder",
   "help",

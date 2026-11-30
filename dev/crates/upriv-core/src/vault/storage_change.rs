@@ -78,6 +78,9 @@ fn change_storage(
             job.final_step()?;
             job.begin(JobStep::Finishing, 0);
             store.index.storage = storage;
+            if storage.is_plain() {
+                super::unlocked_trust::approve_current_plain(root, &mut store.index, &config);
+            }
             store.seal(Vec::new())?;
             config.storage = storage;
             save_vault_config(vault_dir, &config)?;

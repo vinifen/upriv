@@ -122,7 +122,7 @@ mod tests {
         );
         let mount_point = places.join(UNLOCKED_CONTAINER).join("Notes");
         assert_eq!(path, mount_point.display().to_string());
-        assert_eq!(class, None);
+        assert!(class.is_some());
         assert!(!places.join(UNLOCKED_CONTAINER).exists());
     }
 

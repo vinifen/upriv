@@ -71,6 +71,9 @@ export function previewSearchMatches(model: MarkdownPreviewModel, query: string)
           visitInlines(block.children, at);
           break;
         case "code":
+          // A hidden block is never searched in Read view, shown or not.
+          if (!block.secret) visitText(block, at);
+          break;
         case "literal":
           visitText(block, at);
           break;

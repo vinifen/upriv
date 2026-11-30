@@ -9,7 +9,7 @@ export default uprivEslint({
   extraConfigs: [
     uprivPromiseChecked({
       files: ["src/**/*.ts"],
-      project: ["./tsconfig.json"],
+      project: ["./tsconfig.json", "./src/pdf-viewer/tsconfig.json"],
       tsconfigRootDir: import.meta.dirname,
     }),
   ],

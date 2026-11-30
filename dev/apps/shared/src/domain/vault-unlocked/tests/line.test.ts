@@ -28,13 +28,20 @@ describe("unlockFolderLine", () => {
     ).toBeNull();
   });
 
-  it("names an encrypted vault's mount point, and says when none is chosen or answers", () => {
+  it("names an encrypted vault's mount point, warns for cloud folders, and says when none is chosen or answers", () => {
     expect(
       unlockFolderLine(folder("/home/me/upriv-unlocked/Notes", null), "encrypted_dir"),
     ).toEqual({
       key: "unlock.folder.mount",
       params: { path: "/home/me/upriv-unlocked/Notes" },
       warning: null,
+    });
+    expect(
+      unlockFolderLine(folder("/home/me/Dropbox/upriv-unlocked/Notes", "cloud"), "encrypted_dir"),
+    ).toEqual({
+      key: "unlock.folder.mount",
+      params: { path: "/home/me/Dropbox/upriv-unlocked/Notes" },
+      warning: "plain.folder_class.cloud",
     });
     expect(unlockFolderLine({ outcome: "unset" }, "encrypted_dir")?.key).toBe(
       "unlock.folder.mount_unset",

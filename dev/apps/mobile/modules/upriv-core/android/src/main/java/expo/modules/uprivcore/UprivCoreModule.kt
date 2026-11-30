@@ -230,6 +230,24 @@ class UprivCoreModule : Module() {
         streamContentUri(context, vaultId, logicalPath, contentUri, job)
       }
     }
+
+    // ---- PDF viewer -------------------------------------------------
+
+    /** A PDF of an open vault in pdf.js, read by range from core (`UprivPdfView`). */
+    View(UprivPdfView::class) {
+      Events("onDocument", "onPage", "onZoom", "onPassword", "onFailed")
+      Prop("vaultId") { view: UprivPdfView, value: String -> view.vaultId = value }
+      Prop("path") { view: UprivPdfView, value: String -> view.path = value }
+      Prop("options") { view: UprivPdfView, value: String -> view.options = value }
+      OnViewDidUpdateProps { view: UprivPdfView -> view.load() }
+      OnViewDestroys { view: UprivPdfView -> view.destroy() }
+      // A view's functions run on the main thread, as the WebView needs.
+      AsyncFunction("goToPage") { view: UprivPdfView, page: Int -> view.goToPage(page) }
+      AsyncFunction("setZoom") { view: UprivPdfView, zoom: String -> view.setZoom(zoom) }
+      AsyncFunction("submitPassword") { view: UprivPdfView, password: String ->
+        view.submitPassword(password)
+      }
+    }
   }
 
   private fun requireContext(): Context =
@@ -293,7 +311,7 @@ private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
  * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`, and
  * `is_folder_method`.
  */
-private object CoreLanes {
+internal object CoreLanes {
   private fun single(name: String): CoroutineDispatcher =
     Executors.newSingleThreadExecutor { runnable ->
       Thread(runnable, name).apply { isDaemon = true }
@@ -477,7 +495,7 @@ private fun discardPartialImport(vaultId: String, logicalPath: String) {
   val params =
     org.json.JSONObject()
       .put("id", vaultId)
-      .put("path", logicalPath)
+      .put("paths", org.json.JSONArray().put(logicalPath))
       .toString()
   runCatching { invoke("vault_fs_delete", params) }
 }

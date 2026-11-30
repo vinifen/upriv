@@ -26,6 +26,7 @@ export { Select, type SelectOption, type SelectOptionTone } from "./Select";
 export { ElapsedTime } from "./ElapsedTime";
 export { JobStopButton } from "./JobStopButton";
 export { JobProgressBar } from "./JobProgressBar";
+export { JobStepLine } from "./JobStepLine";
 export { ContentSkeleton } from "./ContentSkeleton";
 export { Collapse } from "./Collapse";
 export { DisclosureChevron } from "./DisclosureChevron";

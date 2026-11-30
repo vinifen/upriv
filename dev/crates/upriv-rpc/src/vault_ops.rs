@@ -20,7 +20,7 @@ use upriv_core::{
     promote_backup_save, read_import_archive_bytes, read_import_zip_bytes_settings,
     read_import_zip_settings, save_backup_now, seven_zip_export_available, sweep_unfinished,
     vault_list_item, BlockedItems, ChosenItem, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
-    ImportZipProbe, ImportedVault, KdfUnlockPreset, OsFolder, VaultConfig, VaultRoot,
+    ImportZipProbe, ImportedVault, KdfUnlockPreset, OsFolder, PreviewKind, VaultConfig, VaultRoot,
     ZipImportClass,
 };
 
@@ -68,6 +68,14 @@ struct VaultFsSearchParams {
 struct VaultFsPathParams {
     id: String,
     path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaultFsPreviewParams {
+    id: String,
+    path: String,
+    kind: PreviewKind,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,18 +148,19 @@ struct VaultFsRenameParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultFsMoveParams {
     id: String,
-    from_path: String,
+    /// One or more files and folders, moved in one seal.
+    from_paths: Vec<String>,
     to_folder_path: String,
 }
 
-/// A delete of files and folders. The file manager names it with `job`, so
-/// `job_cancel` stops its overwrite; a delete with none (a phone dropping a
-/// file its import could not finish) runs with no job.
+/// A delete of files and folders, in one seal. The file manager names it
+/// with `job`, so `job_cancel` stops its overwrite; a delete with none (a
+/// phone dropping a file its import could not finish) runs with no job.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultFsDeleteParams {
     id: String,
-    path: String,
+    paths: Vec<String>,
     #[serde(default)]
     job: Option<String>,
 }
@@ -589,7 +598,7 @@ pub(super) fn vault_fs_revision(params: Value) -> RpcResponse {
 }
 
 pub(super) fn vault_fs_preview_fits(params: Value) -> RpcResponse {
-    let parsed: VaultFsPathParams = match serde_json::from_value(params) {
+    let parsed: VaultFsPreviewParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -597,8 +606,8 @@ pub(super) fn vault_fs_preview_fits(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_preview_fits(&root, parsed.id.trim(), &parsed.path) {
-        Ok(fits) => ok(json!({ "fits": fits })),
+    match fs_preview_fits(&root, parsed.id.trim(), &parsed.path, parsed.kind) {
+        Ok(fit) => ok(json!(fit)),
         Err(error) => map_core_err(error),
     }
 }
@@ -773,7 +782,7 @@ pub(super) fn vault_fs_ensure_folder(params: Value) -> RpcResponse {
     }
 }
 
-/// Delete a file or a folder, answered as [`vault_fs_held_delete`] is.
+/// Delete files and folders, answered as [`vault_fs_held_delete`] is.
 pub(super) fn vault_fs_delete(params: Value) -> RpcResponse {
     let parsed: VaultFsDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -783,7 +792,12 @@ pub(super) fn vault_fs_delete(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_delete(&root, parsed.id.trim(), &parsed.path, parsed.job.as_deref()) {
+    match fs_delete(
+        &root,
+        parsed.id.trim(),
+        &parsed.paths,
+        parsed.job.as_deref(),
+    ) {
         Ok(deleted) => ok(fs_deleted_json(deleted)),
         Err(error) => map_core_err(error),
     }
@@ -839,10 +853,10 @@ pub(super) fn vault_fs_move(params: Value) -> RpcResponse {
     match fs_move(
         &root,
         parsed.id.trim(),
-        &parsed.from_path,
+        &parsed.from_paths,
         &parsed.to_folder_path,
     ) {
-        Ok((path, revision)) => ok(json!({ "path": path, "revision": revision })),
+        Ok((moved, revision)) => ok(json!({ "moved": moved, "revision": revision })),
         Err(error) => map_core_err(error),
     }
 }

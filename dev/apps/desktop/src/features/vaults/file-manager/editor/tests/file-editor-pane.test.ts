@@ -28,6 +28,7 @@ function createMockFm(overrides: Partial<FileManagerApi> = {}) {
     isFileEditable: vi.fn(() => true),
     isFileViewable: vi.fn(() => true),
     isFileImage: vi.fn(() => false),
+    pdfFile: vi.fn(() => null),
     isImportPending: vi.fn(() => false),
     isImportProcessing: vi.fn(() => false),
     editorImportStartedAt: null,
@@ -58,7 +59,7 @@ describe("FileEditorPane preview notice", () => {
       sendToFolder,
     });
     fireEvent.click(await screen.findByRole("button", { name: "Send to folder" }));
-    expect(sendToFolder).toHaveBeenCalledWith("/notes.md");
+    expect(sendToFolder).toHaveBeenCalledWith(["/notes.md"]);
     expect(screen.queryByRole("button", { name: "Show in unlocked folder" })).toBeNull();
   });
 
@@ -104,7 +105,7 @@ describe("FileEditorPane file that cannot be read", () => {
     expect(screen.getByText(/Part of “notes.md” is damaged/)).toBeTruthy();
     expect(screen.getByText(/create a new vault from that backup in Backups/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(requestDelete).toHaveBeenCalledWith("/notes.md");
+    expect(requestDelete).toHaveBeenCalledWith(["/notes.md"]);
   });
 
   it("names missing data apart from damaged data", async () => {
@@ -123,17 +124,16 @@ describe("FileEditorPane", () => {
       }),
     );
 
-    // Default: the note opens in Read.
-    const read = await screen.findByRole("button", { name: "Read" });
-    expect(read.getAttribute("aria-pressed")).toBe("true");
-    const code = screen.getByRole("button", { name: "Code" });
+    // Default: the note opens in Read, so the view switch is on Read.
+    const code = await screen.findByRole("switch", { name: "Read" });
+    expect(code.getAttribute("aria-checked")).toBe("true");
 
     // Default: Outline is open (Hide outline button visible)
     const outlineBtn = screen.getByRole("button", { name: "Hide outline" });
     expect(outlineBtn).toBeTruthy();
     expect(outlineBtn.getAttribute("aria-pressed")).toBe("true");
 
-    // Code switches to the source view.
+    // Pressing it again switches to Code.
     fireEvent.click(code);
     expect(dispatch).toHaveBeenCalledWith({
       type: "set_file_markdown_view",

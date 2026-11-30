@@ -25,10 +25,12 @@ import {
   type CloseVaultOutcome,
   touchVaultLastAccessed,
   isVaultOpenJobPending,
+  newJobId,
   type FolderSwitch,
   type ImportBlocked,
   type ImportEnding,
   type PlainCloseSummary,
+  type PlainFolderClass,
   type DeviceGroups,
   type PlainLeftover,
   type PlainPlaceChoice,
@@ -188,6 +190,12 @@ export function useVaultLifecycle({
   const { start: startPlainRemove } = plainRemove;
   const [credentialBusy, setCredentialBusy] = useState(false);
   const [credentialErrorKey, setCredentialErrorKey] = useState<I18nKey | null>(null);
+  const [folderConfirmPrompt, setFolderConfirmPrompt] = useState<{
+    vaultId: string;
+    path: string;
+    folderClass: PlainFolderClass | null;
+  } | null>(null);
+  const [folderConfirmBusy, setFolderConfirmBusy] = useState(false);
   const [typedCredential, setTypedCredential] = useState<{
     vaultId: string;
     password: string;
@@ -408,6 +416,7 @@ export function useVaultLifecycle({
   const releaseClosedSession = useCallback(
     (vaultId: string) => {
       lifecycleService.clearPasswordInSession(vaultId);
+      setFolderConfirmPrompt((current) => (current?.vaultId === vaultId ? null : current));
     },
     [lifecycleService],
   );
@@ -473,9 +482,12 @@ export function useVaultLifecycle({
           unlockRetainPasswordsRef.current.delete(vaultId);
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
+          const opened = openedRef.current.get(vaultId);
+          openedRef.current.delete(vaultId);
           finishOpenVault(vaultId);
           scheduleOpenFileManagerIfIdle(
-            getSettingsSnapshot().ui.lifecycle_open_file_manager_on_open === true,
+            getSettingsSnapshot().ui.lifecycle_open_file_manager_on_open === true &&
+              !opened?.unlockedFolderConfirm,
             () => {
               const vault = vaultsRef.current.find((item) => item.id === vaultId);
               if (!vault || !onOpenFileManager) return;
@@ -487,8 +499,6 @@ export function useVaultLifecycle({
             lifecycleService.setPasswordInSession(vaultId, retain);
           }
           notifyPipelineComplete(vaultId, "open");
-          const opened = openedRef.current.get(vaultId);
-          openedRef.current.delete(vaultId);
           const switched = switchesMessage(opened?.switches ?? [], t, vaultName);
           if (switched) showToast(switched);
           if (opened?.storageReset) {
@@ -497,8 +507,17 @@ export function useVaultLifecycle({
               t(storageResetToastKey(opened.storageReset), { name: vaultName(vaultId) }),
               10000,
             );
-          } else if (opened?.importKept) {
-            showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
+          } else {
+            if (opened?.importKept) {
+              showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
+            }
+            if (opened?.unlockedFolderConfirm) {
+              setFolderConfirmPrompt({
+                vaultId,
+                path: opened.unlockedFolderConfirm.path,
+                folderClass: opened.unlockedFolderConfirm.class,
+              });
+            }
           }
           updateBlobs(vaultId);
         },
@@ -1608,5 +1627,53 @@ export function useVaultLifecycle({
     heldSubmitting,
     onHeldApply: () => settleHeld(true),
     onHeldRestore: () => settleHeld(false),
+    folderConfirmOpen: folderConfirmPrompt !== null,
+    folderConfirmVaultName: folderConfirmPrompt ? vaultName(folderConfirmPrompt.vaultId) : "",
+    folderConfirmPath: folderConfirmPrompt?.path ?? "",
+    folderConfirmClass: folderConfirmPrompt?.folderClass ?? null,
+    folderConfirmBusy,
+    onFolderConfirmApprove: () => {
+      const prompt = folderConfirmPrompt;
+      const attach = lifecycleService.attachUnlockedFolder;
+      if (!prompt || !attach || folderConfirmBusy) return;
+      setFolderConfirmBusy(true);
+      void attach(prompt.vaultId, newJobId(), "approve").then(
+        (answer) => {
+          setFolderConfirmBusy(false);
+          setFolderConfirmPrompt(null);
+          if (answer.outcome === "switched") {
+            const switched = switchesMessage(answer.switches, t, vaultName);
+            if (switched) showToast(switched);
+          } else if (answer.outcome === "failed") {
+            showToast(t("unlocked_folder.none.failed", { name: vaultName(prompt.vaultId) }));
+          }
+        },
+        (error: unknown) => {
+          setFolderConfirmBusy(false);
+          setFolderConfirmPrompt(null);
+          showToast(t(mobileErrorI18nKey(error, "error.unexpected")));
+        },
+      );
+    },
+    onFolderConfirmReject: () => {
+      const prompt = folderConfirmPrompt;
+      const attach = lifecycleService.attachUnlockedFolder;
+      if (!prompt || !attach || folderConfirmBusy) return;
+      setFolderConfirmBusy(true);
+      void attach(prompt.vaultId, newJobId(), "reject").then(
+        () => {
+          setFolderConfirmBusy(false);
+          setFolderConfirmPrompt(null);
+          onDiscardWorkspace?.(prompt.vaultId);
+          lifecycleService.clearPasswordInSession(prompt.vaultId);
+          setVaultRuntimeState(prompt.vaultId, { session: null, autoClosed: false });
+          setPlaceVaultId(prompt.vaultId);
+        },
+        () => {
+          setFolderConfirmBusy(false);
+          setFolderConfirmPrompt(null);
+        },
+      );
+    },
   };
 }

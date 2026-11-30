@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   Animated,
+  BackHandler,
   Clipboard,
   FlatList,
   Pressable,
@@ -23,6 +24,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import {
+  dirtyPathsUnder,
   getParentPath,
   isDescendantPath,
   isImportQueueSlotPath,
@@ -38,7 +40,9 @@ import {
   isTreeStatusRow,
   renameBasenameSelection,
   searchResultRows,
+  selectableRowPaths,
   sessionPathKind,
+  topMostPaths,
   FILE_MANAGER_LONG_PRESS_MS,
   FILE_MANAGER_LONG_PRESS_MOVE_PX,
   FILE_PROBLEM_MARK_I18N_KEYS,
@@ -56,6 +60,7 @@ import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { noteIdleActivity } from "@/lib/idleActivity";
 import {
   Button,
+  Checkbox,
   DropdownPanel,
   ElapsedTime,
   IconButton,
@@ -63,6 +68,7 @@ import {
   MenuActionItem,
   type DropdownPanelHandle,
 } from "@/components/ui";
+import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii } from "@/theme/tokens";
@@ -124,9 +130,18 @@ interface FileTreeRowActions {
   createFile: (parentPath: string) => void;
   createFolder: (parentPath: string) => void;
   openInSystemFileManager: (path: string) => void;
+  saveFile: (path: string) => void;
+  /** Save every unsaved file at or under `path`, as the workspace holds them now. */
+  saveAllUnder: (path: string) => void;
   sendToFolder: (path: string) => void;
   removeFromFolder: (path: string) => void;
   requestDelete: (path: string) => void;
+  /** Enter the selection mode with this row selected. */
+  startSelecting: (path: string) => void;
+  /** A tap on a row while selecting. */
+  toggleSelected: (path: string) => void;
+  /** A tap on a folder's chevron while selecting: it still opens and closes. */
+  toggleFolder: (path: string) => void;
   showToast: (message: string) => void;
   /** A drag is running, so a touch on a row is not a tap. */
   isDragging: () => boolean;
@@ -151,7 +166,7 @@ const TOOLBAR_PADDING_X = 4;
 export function FileTreePanel({ fm }: FileTreePanelProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { workspace, movePath } = fm;
+  const { workspace, movePaths, selecting } = fm;
   // A tree that loads fast never flashes its skeleton.
   const treeLoading = useOperationLimit(fm.treeStatus === "loading");
   // Below the one-row width the actions get their own rows and spread across them.
@@ -182,13 +197,23 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     openInSystemFileManager: (path) => {
       void fmRef.current.openInSystemFileManager(path);
     },
+    saveFile: (path) => {
+      void fmRef.current.saveFile(path);
+    },
+    saveAllUnder: (path) => {
+      const fm = fmRef.current;
+      void fm.saveFiles(dirtyPathsUnder(fm.workspace.dirtyPaths, [path]));
+    },
     sendToFolder: (path) => {
-      void fmRef.current.sendToFolder(path);
+      void fmRef.current.sendToFolder([path]);
     },
     removeFromFolder: (path) => {
-      void fmRef.current.removeFromFolder(path);
+      void fmRef.current.removeFromFolder([path]);
     },
-    requestDelete: (path) => fmRef.current.requestDelete(path),
+    requestDelete: (path) => fmRef.current.requestDelete([path]),
+    startSelecting: (path) => fmRef.current.startSelecting(path),
+    toggleSelected: (path) => fmRef.current.dispatch({ type: "toggle_selected", path }),
+    toggleFolder: (path) => toggleFolderRef.current(path),
     showToast: (message) => fmRef.current.showToast(message),
     isDragging: () => dragSourceRef.current !== null,
   }));
@@ -397,12 +422,12 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
         const { pageX, pageY } = event.nativeEvent;
         const target = dropTargetRef.current ?? hitDropFolder(pageX, pageY);
         if (target && !isDescendantPath(source, target) && getParentPath(source) !== target) {
-          movePath(source, target);
+          movePaths([source], target);
         }
       }
       clearDrag();
     },
-    [clearDrag, hitDropFolder, movePath],
+    [clearDrag, hitDropFolder, movePaths],
   );
 
   /** A new touch during a drag means the last one's end never arrived. */
@@ -439,9 +464,25 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
 
   const expanded = useMemo(() => new Set(workspace.expandedPaths), [workspace.expandedPaths]);
   const dirty = useMemo(() => new Set(workspace.dirtyPaths), [workspace.dirtyPaths]);
-  const { activeTabPath, renamingPath, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } =
-    workspace;
+  const selected = useMemo(() => new Set(workspace.selectedPaths), [workspace.selectedPaths]);
+  const { renamingPath, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } = workspace;
   const { folderPresence, pendingImportPaths, processingImportPaths, osFolderAvailable } = fm;
+  /** The rows a group can hold, in list order: select-all takes these. */
+  const selectable = useMemo(
+    () => selectableRowPaths(entries, pendingImportPaths),
+    [entries, pendingImportPaths],
+  );
+  const selectableSet = useMemo(() => new Set(selectable), [selectable]);
+
+  // Android Back leaves the selection mode before it closes anything else.
+  useEffect(() => {
+    if (!selecting) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      fmRef.current.stopSelecting();
+      return true;
+    });
+    return () => sub.remove();
+  }, [selecting]);
 
   // Stable while nothing a row shows changed, so typing does not draw the list.
   const renderItem = useCallback<ListRenderItem<ExplorerRow>>(
@@ -472,8 +513,11 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           isExpanded={
             isFolder && (searching ? !searchCollapsed.has(item.path) : expanded.has(item.path))
           }
-          isSelected={activeTabPath === item.path}
+          isSelected={selected.has(item.path)}
+          selecting={selecting}
+          selectable={selectableSet.has(item.path)}
           isDirty={!isFolder && dirty.has(item.path)}
+          unsavedUnder={isFolder ? dirtyPathsUnder(dirtyPaths, [item.path]).length : 0}
           pathKind={sessionPathKind(
             { sessionCreatedPaths, sessionModifiedPaths, dirtyPaths },
             item.path,
@@ -502,7 +546,6 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       );
     },
     [
-      activeTabPath,
       clearDrag,
       dirty,
       dirtyPaths,
@@ -523,6 +566,9 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       rowActions,
       searchCollapsed,
       searching,
+      selectableSet,
+      selected,
+      selecting,
       sessionCreatedPaths,
       sessionModifiedPaths,
     ],
@@ -661,6 +707,97 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
           />
         )}
       </View>
+      {selecting ? <SelectionBar fm={fm} selectable={selectable} /> : null}
+    </View>
+  );
+}
+
+/**
+ * The selection mode's bar at the foot of the explorer, so the rows above it
+ * never move: the count, a box that selects every row of the list, and what
+ * the group can do.
+ */
+function SelectionBar({ fm, selectable }: { fm: FileManagerApi; selectable: readonly string[] }) {
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const group = topMostPaths(fm.workspace.selectedPaths);
+  const count = fm.workspace.selectedPaths.length;
+  const all =
+    selectable.length > 0 && selectable.every((path) => fm.workspace.selectedPaths.includes(path));
+  const unsaved = dirtyPathsUnder(fm.workspace.dirtyPaths, group);
+  const presences = group.map((path) => fm.folderPresence?.get(path));
+  const sendable = presences.some((presence) => presence === "none" || presence === "some");
+  const removable = presences.some((presence) => presence === "all" || presence === "some");
+  return (
+    <View
+      accessibilityLabel={t("modal.file_manager.selection.label")}
+      style={[styles.selectionBar, { borderTopColor: colors.outlineVariant }]}
+    >
+      <View style={styles.selectionHead}>
+        <Checkbox
+          checked={all}
+          indeterminate={!all && count > 0}
+          label={t("modal.file_manager.selection.select_all")}
+          onChange={() =>
+            all
+              ? fm.stopSelecting()
+              : selectable[0] !== undefined &&
+                fm.dispatch({
+                  type: "select_paths",
+                  paths: [...selectable],
+                  focus: fm.workspace.selectedPath ?? selectable[0],
+                  additive: false,
+                })
+          }
+        />
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.selectionCount, { color: colors.onSurface }]}
+          numberOfLines={1}
+        >
+          {count === 1
+            ? t("modal.file_manager.selection.count_one")
+            : t("modal.file_manager.selection.count", { count: String(count) })}
+        </Text>
+        <Button
+          label={t("modal.file_manager.selection.done")}
+          variant="ghost"
+          size="sm"
+          onPress={fm.stopSelecting}
+        />
+      </View>
+      <View style={styles.selectionActions}>
+        {unsaved.length > 0 ? (
+          <Button
+            label={t("modal.file_manager.context.save_all", { count: String(unsaved.length) })}
+            variant="ghost"
+            size="sm"
+            onPress={() => void fm.saveFiles(unsaved)}
+          />
+        ) : null}
+        {sendable ? (
+          <Button
+            label={t("modal.file_manager.context.send_to_folder")}
+            variant="ghost"
+            size="sm"
+            onPress={() => void fm.sendToFolder(group)}
+          />
+        ) : null}
+        {removable ? (
+          <Button
+            label={t("modal.file_manager.context.remove_from_folder")}
+            variant="ghost"
+            size="sm"
+            onPress={() => void fm.removeFromFolder(group)}
+          />
+        ) : null}
+        <Button
+          label={t("modal.file_manager.context.delete_count", { count: String(group.length) })}
+          variant="danger"
+          size="sm"
+          onPress={() => fm.requestDelete(group)}
+        />
+      </View>
     </View>
   );
 }
@@ -668,35 +805,52 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
 /**
  * The file manager's deletes, Set-aside data's Delete for good too, once they
  * run past one second: Deleting files…, how long core has run them (Queued
- * while they wait for their lane), and Stop, which ends their overwrite and
- * leaves the rest for the next normal close.
+ * while they wait for their lane), and Stop, which asks first before removing
+ * what was not overwritten yet as it is.
  */
 function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const work = fm.deleteWork;
   const asked = useElapsed(work?.requestedAt ?? null);
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false);
+
+  useEffect(() => {
+    if (!work || work.stoppingSince !== null) setConfirmStopOpen(false);
+  }, [work]);
+
   if (!work || !asked?.visible) return null;
   return (
-    <View accessibilityLiveRegion="polite" style={styles.problemsBar}>
-      <Icon name="trash" size={11} color={colors.onSurfaceVariant} />
-      <Text style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
-        {t("modal.file_manager.deleting")}
-      </Text>
-      {work.startedAt === null ? (
-        <Text style={[styles.deletesQueued, { color: colors.onSurfaceVariant }]}>
-          {t("vault.status.queued")}
+    <>
+      <View accessibilityLiveRegion="polite" style={styles.problemsBar}>
+        <Icon name="trash" size={11} color={colors.onSurfaceVariant} />
+        <Text style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
+          {t("modal.file_manager.deleting")}
         </Text>
-      ) : (
-        <ElapsedTime startedAt={work.startedAt} layout="inline" />
-      )}
-      <JobStopButton
-        stoppingSince={work.stoppingSince}
-        stoppable={work.stoppable}
-        onStop={fm.stopDeletes}
-        size="sm"
+        {work.startedAt === null ? (
+          <Text style={[styles.deletesQueued, { color: colors.onSurfaceVariant }]}>
+            {t("vault.status.queued")}
+          </Text>
+        ) : work.stoppingSince === null ? (
+          <ElapsedTime startedAt={work.startedAt} layout="inline" />
+        ) : null}
+        <JobStopButton
+          stoppingSince={work.stoppingSince}
+          stoppable={work.stoppable}
+          onStop={() => setConfirmStopOpen(true)}
+          size="sm"
+        />
+      </View>
+      <DeleteNowModal
+        open={confirmStopOpen && work.stoppingSince === null}
+        subject="files"
+        onCancel={() => setConfirmStopOpen(false)}
+        onConfirm={() => {
+          setConfirmStopOpen(false);
+          fm.stopDeletes();
+        }}
       />
-    </View>
+    </>
   );
 }
 
@@ -851,7 +1005,13 @@ interface FileTreeRowProps {
   isFolder: boolean;
   isExpanded: boolean;
   isSelected: boolean;
+  /** The selection mode is on: the row shows a checkbox and a tap toggles it. */
+  selecting: boolean;
+  /** A group can hold it: a file or folder, not a placeholder or an import on its way. */
+  selectable: boolean;
   isDirty: boolean;
+  /** A folder's unsaved files, at any depth: its menu's Save all. */
+  unsavedUnder: number;
   pathKind: ReturnType<typeof sessionPathKind>;
   isRenaming: boolean;
   isDragging: boolean;
@@ -883,7 +1043,10 @@ const FileTreeRow = memo(function FileTreeRow({
   isFolder,
   isExpanded,
   isSelected,
+  selecting,
+  selectable,
   isDirty,
+  unsavedUnder,
   pathKind,
   isRenaming,
   isDragging,
@@ -938,8 +1101,17 @@ const FileTreeRow = memo(function FileTreeRow({
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const menuRef = useRef<DropdownPanelHandle>(null);
   const isDoubleTap = useDoubleTap();
-  const callbacksRef = useRef({ path, isRenaming, onActivate, onDragStart, onDragCancel });
-  callbacksRef.current = { path, isRenaming, onActivate, onDragStart, onDragCancel };
+  /** The touch began on the chevron, which keeps opening the folder while selecting. */
+  const chevronTouchRef = useRef(false);
+  const callbacksRef = useRef({
+    path,
+    isRenaming,
+    onActivate,
+    onDragStart,
+    onDragCancel,
+    selecting,
+  });
+  callbacksRef.current = { path, isRenaming, onActivate, onDragStart, onDragCancel, selecting };
 
   const clearLongPressTimer = useCallback(() => {
     if (longPressTimerRef.current) {
@@ -976,6 +1148,8 @@ const FileTreeRow = memo(function FileTreeRow({
     armedRef.current = false;
     movedRef.current = false;
     clearLongPressTimer();
+    // No drag while selecting: a tap only toggles.
+    if (callbacksRef.current.selecting) return;
     longPressTimerRef.current = setTimeout(() => {
       armedRef.current = true;
       callbacksRef.current.onDragStart(callbacksRef.current.path);
@@ -1028,6 +1202,11 @@ const FileTreeRow = memo(function FileTreeRow({
       callbacksRef.current.isRenaming ||
       actions.isDragging()
     ) {
+      return;
+    }
+    if (callbacksRef.current.selecting) {
+      if (chevronTouchRef.current) chevronTouchRef.current = false;
+      else if (selectable) actions.toggleSelected(callbacksRef.current.path);
       return;
     }
     if (start && isDoubleTap()) {
@@ -1091,7 +1270,23 @@ const FileTreeRow = memo(function FileTreeRow({
         accessibilityState={isFolder ? { expanded: isExpanded } : undefined}
         accessibilityLabel={path}
       >
-        {isFolder ? (
+        {selecting ? (
+          <Checkbox checked={isSelected} disabled={!selectable} interactive={false} label={name} />
+        ) : null}
+        {isFolder && selecting ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: isExpanded }}
+            hitSlop={8}
+            onPressIn={() => {
+              chevronTouchRef.current = true;
+            }}
+            onPress={() => actions.toggleFolder(path)}
+            style={{ transform: [{ rotate: isExpanded ? "0deg" : "-90deg" }], width: TWISTIE }}
+          >
+            <Icon name="chevron-down" size={13} color={colors.onSurfaceVariant} />
+          </Pressable>
+        ) : isFolder ? (
           <View style={{ transform: [{ rotate: isExpanded ? "0deg" : "-90deg" }], width: TWISTIE }}>
             <Icon name="chevron-down" size={13} color={colors.onSurfaceVariant} />
           </View>
@@ -1202,7 +1397,7 @@ const FileTreeRow = memo(function FileTreeRow({
           </View>
         )}
       </View>
-      {!isRenaming && !isPending && !isQueueSlot ? (
+      {!isRenaming && !isPending && !isQueueSlot && !selecting ? (
         // No “open in terminal” on mobile — desktop-only (SDD §9.5).
         <DropdownPanel
           ref={menuRef}
@@ -1221,6 +1416,20 @@ const FileTreeRow = memo(function FileTreeRow({
             />
           }
         >
+          {isDirty ? (
+            <MenuActionItem
+              icon="save"
+              label={t("modal.file_manager.context.save")}
+              onPress={() => actions.saveFile(path)}
+            />
+          ) : null}
+          {unsavedUnder > 0 ? (
+            <MenuActionItem
+              icon="save"
+              label={t("modal.file_manager.context.save_all", { count: String(unsavedUnder) })}
+              onPress={() => actions.saveAllUnder(path)}
+            />
+          ) : null}
           {isFolder ? (
             <>
               <MenuActionItem
@@ -1266,6 +1475,13 @@ const FileTreeRow = memo(function FileTreeRow({
               onPress={() => actions.openInSystemFileManager(path)}
             />
           ) : null}
+          {selectable ? (
+            <MenuActionItem
+              icon="list-rows"
+              label={t("modal.file_manager.context.select")}
+              onPress={() => actions.startSelecting(path)}
+            />
+          ) : null}
           <MenuActionItem
             icon="trash"
             label={t("modal.file_manager.context.delete")}
@@ -1280,6 +1496,15 @@ const FileTreeRow = memo(function FileTreeRow({
 
 const styles = StyleSheet.create({
   panel: { minHeight: 0, minWidth: 0, overflow: "hidden" },
+  selectionBar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    gap: 2,
+  },
+  selectionHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  selectionCount: { flex: 1, fontSize: 13, fontWeight: "600" },
+  selectionActions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 },
   toolbar: {
     flexDirection: "row",
     flexWrap: "wrap",

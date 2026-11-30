@@ -1,3 +1,4 @@
+import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
 import {
   parseChoiceName,
   parseFolderState,
@@ -7,10 +8,12 @@ import {
   type FolderSwitch,
 } from "./switches";
 
+/** Explicit user answer to a `needs_confirmation` attach prompt. */
+export type AttachDecision = "approve" | "reject";
+
 /**
  * What `vault_unlocked_folder_attach` did for an encrypted vault right after
- * its open. The desktop shows it as the toast; core alone decides whether a
- * folder is wanted.
+ * its open (or after confirming/declining a pending unlocked folder).
  */
 export type AttachAnswer =
   /** The folder the selection names is mounted. */
@@ -19,6 +22,8 @@ export type AttachAnswer =
   | { outcome: "switched"; path: string; switches: FolderSwitch[] }
   /** The vault's switch is off, or this device mounts no folder. */
   | { outcome: "off" }
+  /** The unlocked-folder switch or path is not yet approved inside the vault's encrypted index. */
+  | { outcome: "needs_confirmation"; path: string; class: PlainFolderClass | null }
   /** FUSE or WinFsp is not installed. */
   | { outcome: "driver_missing" }
   /** Nothing is selected on this device. */
@@ -36,6 +41,12 @@ export function parseAttachAnswer(raw: unknown): AttachAnswer {
       return { outcome: "mounted", path };
     case "switched":
       return { outcome: "switched", path, switches: parseSwitches(body.switches) };
+    case "needs_confirmation":
+      return {
+        outcome: "needs_confirmation",
+        path,
+        class: parseFolderClass(body.class),
+      };
     case "off":
     case "driver_missing":
     case "unset":

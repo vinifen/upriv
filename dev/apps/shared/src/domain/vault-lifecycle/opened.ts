@@ -1,5 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import { parseSwitches, type FolderSwitch } from "../folder-lists";
+import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
 
 /**
  * The open found the sealed storage value and its copy in `config.toml`
@@ -8,6 +9,12 @@ import { parseSwitches, type FolderSwitch } from "../folder-lists";
  * next unlock writes it.
  */
 export type StorageReset = "saved" | "unsaved";
+
+/** Destination waiting for user confirmation before extracting or mounting. */
+export interface UnlockedFolderConfirm {
+  path: string;
+  class: PlainFolderClass | null;
+}
 
 /** What an open did beyond the unlock (core `VaultOpened`). */
 export interface VaultOpened {
@@ -19,6 +26,21 @@ export interface VaultOpened {
    * it is a vault like any other now.
    */
   importKept: boolean;
+  /**
+   * Plain-text vault destination not yet approved inside the encrypted index:
+   * nothing was extracted until the user confirms or declines.
+   */
+  unlockedFolderConfirm: UnlockedFolderConfirm | null;
+}
+
+function parseUnlockedFolderConfirm(raw: unknown): UnlockedFolderConfirm | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const body = raw as Record<string, unknown>;
+  if (typeof body.path !== "string" || body.path.length === 0) return null;
+  return {
+    path: body.path,
+    class: parseFolderClass(body.class),
+  };
 }
 
 /** A `vault_open` answer, from the wire. */
@@ -29,6 +51,7 @@ export function parseVaultOpened(raw: unknown): VaultOpened {
     switches: parseSwitches(body.switches),
     storageReset: reset === "saved" || reset === "unsaved" ? reset : null,
     importKept: body.importKept === true,
+    unlockedFolderConfirm: parseUnlockedFolderConfirm(body.unlockedFolderConfirm),
   };
 }
 

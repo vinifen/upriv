@@ -10,7 +10,7 @@
 
 | Tool | Version | Notes |
 |------|---------|--------|
-| Node.js | **22.12+** (`.nvmrc`: `22.12.0`) | Matches `engines` in `mobile/package.json` |
+| Node.js | **22.13+** (`.nvmrc`: `22.23.5`) | Matches `engines` in `package.json`, `electron/package.json`, and `mobile/package.json`; `pdfjs-dist` asks for 22.13 |
 | Rust | **1.94.0** (`rust-toolchain.toml`) | `rustup` installs this channel in `dev/` |
 | `workspace.package.rust-version` | **1.94.0** (`Cargo.toml`) | MSRV field — keep aligned with toolchain |
 
@@ -27,6 +27,12 @@
 | `autoprefixer` | **10.4.21** | CSS pipeline |
 | `electron` | **34.5.8** | Desktop shell (Chromium) |
 | `electron-builder` | **25.1.8** | AppImage / NSIS / DMG packaging |
+
+## Shared — JavaScript (`dev/apps/shared/`)
+
+| Package | Version | Role |
+|---------|---------|------|
+| `pdfjs-dist` | **6.5.438** (exact) | The PDF viewer on desktop and the phone (`@upriv/shared/pdf-viewer`, its legacy build); its worker, CMaps, and standard fonts are served beside each page (`vite/pdfjsAssets.mjs`) |
 
 ## Desktop — Rust (`dev/crates/`)
 
@@ -54,6 +60,8 @@
 | `@types/react` | **18.3.18** | Types for React 18 |
 | `babel-preset-expo` | **12.0.12** | Matches SDK 52 |
 | `@babel/core` | **7.26.10** | Babel |
+| `vite` | **6.3.5** | Builds the PDF viewer page into the Expo module's Android assets (`npm run build:pdf-viewer`); same pin as desktop |
+| `androidx.webkit` (Gradle, `modules/upriv-core`) | **1.12.1** | The PDF viewer's WebView: assets on an https origin (`WebViewAssetLoader`) and a message channel only that origin reaches |
 
 **Expo config:** `newArchEnabled: false` in `app.json` until `upriv-core` native module is tested on New Architecture.
 

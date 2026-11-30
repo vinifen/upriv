@@ -12,15 +12,18 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use super::plain::PlainFolderClass;
 use super::unlocked_destination::UnlockedDestination;
+use super::unlocked_trust;
 use crate::config::list_saves::save_unlocked_switch;
-use crate::config::{load_app_settings_at, load_vault_config, VaultConfig};
+use crate::config::{load_app_settings_at, load_vault_config, save_vault_config, VaultConfig};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::unlocked::{
-    self, encrypted_folder_on, ensure_container, remove_container_if_empty, UnlockedPlace,
+    self, encrypted_folder_on, ensure_container, remove_container_if_empty, EncryptedSwitch,
+    UnlockedPlace,
 };
 use crate::folder_list::{fail_over, path_issue, Failover, ListKind, Switch, Try};
 use crate::folder_probe::{
@@ -36,6 +39,18 @@ use crate::session::{
 };
 use crate::store::VaultStorageMode;
 
+/// User's explicit answer to an [`AttachAnswer::NeedsConfirmation`] prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachDecision {
+    /// Approve the destination inside the encrypted index and attach now.
+    Approve,
+    /// Decline the destination without touching disk; turn off this vault's
+    /// mount switch (or reset its vault-level override) and keep the vault open
+    /// in the in-app file manager.
+    Reject,
+}
+
 /// What [`attach_unlocked_folder`] did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -47,6 +62,13 @@ pub enum AttachAnswer {
     Switched { path: String, switches: Vec<Switch> },
     /// The vault's switch is off, or this device mounts no folder.
     Off,
+    /// The unlocked-folder switch or resolved path is not yet approved inside
+    /// this vault's encrypted index on this device: nothing was mounted or
+    /// written to disk.
+    NeedsConfirmation {
+        path: String,
+        class: PlainFolderClass,
+    },
     /// FUSE or WinFsp is not installed.
     DriverMissing,
     /// Nothing is selected on this device.
@@ -60,6 +82,10 @@ pub enum AttachAnswer {
 
 /// Why the walk stopped at a folder without trying the next.
 enum Stop {
+    NeedsConfirmation {
+        path: String,
+        class: PlainFolderClass,
+    },
     Driver,
     Cancelled,
     Failed,
@@ -73,6 +99,18 @@ pub fn attach_unlocked_folder(
     vault_id: &str,
     job_id: &str,
 ) -> Result<AttachAnswer> {
+    attach_unlocked_folder_with_decision(root, vault_id, job_id, None)
+}
+
+/// [`attach_unlocked_folder`] with an optional explicit user decision after a
+/// confirmation prompt. Also activates a plain-text vault whose open deferred
+/// extraction pending confirmation.
+pub fn attach_unlocked_folder_with_decision(
+    root: &VaultRoot,
+    vault_id: &str,
+    job_id: &str,
+    decision: Option<AttachDecision>,
+) -> Result<AttachAnswer> {
     let vault_dir = root.vault_dir(vault_id)?;
     Job::run(
         job_id,
@@ -82,7 +120,7 @@ pub fn attach_unlocked_folder(
             if let Some(path) = begin(&vault_dir, job)? {
                 return Ok(AttachAnswer::Mounted { path });
             }
-            let answer = attach(root, vault_id, &vault_dir, job);
+            let answer = attach(root, vault_id, &vault_dir, decision, job);
             let _ = with_open_session(&vault_dir, |session| {
                 session.attach = AttachState::Idle;
                 Ok(())
@@ -92,7 +130,8 @@ pub fn attach_unlocked_folder(
     )
 }
 
-/// Mark the attach as running. `Some(path)` when the vault is mounted already.
+/// Mark the attach as running. `Some(path)` when the vault already has a live
+/// mount or plain-text folder.
 fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
     if is_vault_closing_at(vault_dir) {
         return Err(UprivError::JobCancelled);
@@ -100,6 +139,9 @@ fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
     with_open_session(vault_dir, |session| {
         if let Some(mount) = session.mount.as_ref() {
             return Ok(Some(mount.mount_point().display().to_string()));
+        }
+        if let Some(plain) = session.plain.as_ref() {
+            return Ok(Some(plain.folder().display().to_string()));
         }
         if matches!(session.attach, AttachState::Running(_)) {
             return Err(UprivError::VaultBusy);
@@ -109,7 +151,13 @@ fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
     })
 }
 
-fn attach(root: &VaultRoot, vault_id: &str, vault_dir: &Path, job: &Job) -> Result<AttachAnswer> {
+fn attach(
+    root: &VaultRoot,
+    vault_id: &str,
+    vault_dir: &Path,
+    decision: Option<AttachDecision>,
+    job: &Job,
+) -> Result<AttachAnswer> {
     // A session whose open reset its storage value gets no folder, whatever
     // the files say: they are what something changed outside Upriv. Nor does
     // an import's session: nothing outside the app sees a vault files go into.
@@ -119,13 +167,44 @@ fn attach(root: &VaultRoot, vault_id: &str, vault_dir: &Path, job: &Job) -> Resu
         return Ok(AttachAnswer::Off);
     }
     let config = load_vault_config(vault_dir)?;
+    if config.storage_mode() == VaultStorageMode::UprivPlain {
+        return attach_plain(root, vault_id, vault_dir, &config, decision, job);
+    }
     if config.storage_mode() != VaultStorageMode::EncryptedDir
         || !DeviceSystem::current().mounts_folders()
     {
         return Ok(AttachAnswer::Off);
     }
+    if decision == Some(AttachDecision::Reject) {
+        let _ = with_vault_dir_lock(vault_dir, || {
+            let mut latest = load_vault_config(vault_dir)?;
+            if latest.unlocked_folder.encrypted != EncryptedSwitch::Off {
+                latest.unlocked_folder.encrypted = EncryptedSwitch::Off;
+                save_vault_config(vault_dir, &latest)?;
+            }
+            Ok(())
+        });
+        let _ = with_open_session(vault_dir, |session| {
+            if unlocked_trust::clear_encrypted_trust(&mut session.index) {
+                let _ = super::fs::commit(session);
+            }
+            Ok(())
+        });
+        log_event(
+            LogLevel::Info,
+            "unlocked_folder_rejected",
+            &[("id", vault_id)],
+        );
+        return Ok(AttachAnswer::Off);
+    }
     let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
     let vault = &config.unlocked_folder;
+    let _ = with_open_session(vault_dir, |session| {
+        if unlocked_trust::prune_for_this_device(root, &mut session.index, &app, vault) {
+            let _ = super::fs::commit(session);
+        }
+        Ok(())
+    });
     if !encrypted_folder_on(&app, vault) {
         return Ok(AttachAnswer::Off);
     }
@@ -135,7 +214,47 @@ fn attach(root: &VaultRoot, vault_id: &str, vault_dir: &Path, job: &Job) -> Resu
     };
     let chain = unlocked::chain(&app, vault, device);
     let display_name = config.vault.display_name.as_str();
+    // Consume `Approve` once so failover onto a second untrusted place still prompts.
+    let mut pending_decision = decision;
     let outcome = fail_over(&selected, &chain, |place| {
+        if job.is_stopped() || is_vault_closing_at(vault_dir) {
+            return Try::Stop(Stop::Cancelled);
+        }
+        // Check reachability without creating `upriv-unlocked` before trust is confirmed.
+        let state = check_place(root, place, FOLDER_SWITCH_CHECK_LIMIT, false);
+        if !state.is_ok() {
+            return Try::Fails(state);
+        }
+        let trusted = with_open_session(vault_dir, |session| {
+            Ok(unlocked_trust::is_encrypted_place_trusted(
+                root,
+                &session.index,
+                place,
+            ))
+        })
+        .unwrap_or(false);
+        if !trusted {
+            let folder = place.vault_folder(root.root(), display_name);
+            if pending_decision.take() != Some(AttachDecision::Approve) {
+                let class = super::plain::classify_folder(&folder);
+                return Try::Stop(Stop::NeedsConfirmation {
+                    path: folder.display().to_string(),
+                    class,
+                });
+            }
+            let approved = with_open_session(vault_dir, |session| {
+                unlocked_trust::approve_place(root, &mut session.index, place, true);
+                super::fs::commit(session).map(|_| ())
+            });
+            if approved.is_err() {
+                return Try::Stop(Stop::Failed);
+            }
+            log_event(
+                LogLevel::Info,
+                "unlocked_folder_approved",
+                &[("id", vault_id)],
+            );
+        }
         try_mount(root, vault_id, vault_dir, place, display_name, job)
     });
     match outcome {
@@ -159,6 +278,9 @@ fn attach(root: &VaultRoot, vault_id: &str, vault_dir: &Path, job: &Job) -> Resu
             }
             Ok(AttachAnswer::Switched { path, switches })
         }
+        Failover::Stopped(Stop::NeedsConfirmation { path, class }) => {
+            Ok(AttachAnswer::NeedsConfirmation { path, class })
+        }
         Failover::Stopped(Stop::Driver) => Ok(AttachAnswer::DriverMissing),
         Failover::Stopped(Stop::Cancelled) => Err(UprivError::JobCancelled),
         Failover::Stopped(Stop::Failed) => Ok(AttachAnswer::Failed),
@@ -173,6 +295,69 @@ fn attach(root: &VaultRoot, vault_id: &str, vault_dir: &Path, job: &Job) -> Resu
                 reason,
             })
         }
+    }
+}
+
+/// Complete or decline activation of an open `upriv_plain` vault whose open
+/// deferred extraction because its destination path was not yet sealed in the
+/// encrypted index.
+fn attach_plain(
+    root: &VaultRoot,
+    vault_id: &str,
+    vault_dir: &Path,
+    config: &VaultConfig,
+    decision: Option<AttachDecision>,
+    job: &Job,
+) -> Result<AttachAnswer> {
+    if decision == Some(AttachDecision::Reject) {
+        // Nothing was written to disk: drop the RAM session cleanly without
+        // mutating `config.toml`, so the UI can open the standard place picker
+        // (`PlainPlaceModal`) just like when no path is configured.
+        super::open_close::drop_unfinished_session(root, vault_id, vault_dir);
+        log_event(
+            LogLevel::Info,
+            "unlocked_folder_rejected",
+            &[("id", vault_id)],
+        );
+        return Ok(AttachAnswer::Off);
+    }
+    let (place, folder, class) = super::plain::preview_place(root, vault_id, config)?;
+    let trusted = with_open_session(vault_dir, |session| {
+        Ok(unlocked_trust::is_plain_place_trusted(
+            root,
+            &session.index,
+            &place,
+        ))
+    })?;
+    if !trusted {
+        if decision != Some(AttachDecision::Approve) {
+            return Ok(AttachAnswer::NeedsConfirmation {
+                path: folder.display().to_string(),
+                class,
+            });
+        }
+        with_open_session(vault_dir, |session| {
+            unlocked_trust::approve_place(root, &mut session.index, &place, false);
+            super::fs::commit(session).map(|_| ())
+        })?;
+        log_event(
+            LogLevel::Info,
+            "unlocked_folder_approved",
+            &[("id", vault_id)],
+        );
+    }
+    let switches = super::plain::activate(root, vault_id, vault_dir, job)?;
+    let path = with_open_session(vault_dir, |session| {
+        Ok(session
+            .plain
+            .as_ref()
+            .map(|plain| plain.folder().display().to_string())
+            .unwrap_or_else(|| folder.display().to_string()))
+    })?;
+    if switches.is_empty() {
+        Ok(AttachAnswer::Mounted { path })
+    } else {
+        Ok(AttachAnswer::Switched { path, switches })
     }
 }
 
@@ -225,9 +410,10 @@ pub(crate) fn mount_destination(
             })
         }
     };
+    let class = Some(super::plain::classify_folder(&path));
     Ok(UnlockedDestination::Folder {
         path: path.display().to_string(),
-        class: None,
+        class,
         switches,
     })
 }

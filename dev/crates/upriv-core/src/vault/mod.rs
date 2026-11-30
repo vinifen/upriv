@@ -46,11 +46,12 @@ mod unfinished;
 mod unlock_ram_change;
 mod unlocked_destination;
 mod unlocked_folder;
+mod unlocked_trust;
 mod welcome;
 pub(crate) mod wipe;
 mod zip_io;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::config::vault_config::{load_vault_config, VaultConfig};
@@ -93,7 +94,8 @@ pub use fs::{
     fs_held_restore, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
     fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat,
     fs_tree_revision, fs_truncate, fs_write_file, fs_write_from_reader, fs_write_range, FsDeleted,
-    FsListing, FsProblems, FsSearch, FsStat, HeldFile, HeldItem, OsFolder,
+    FsListing, FsMoved, FsProblems, FsSearch, FsStat, HeldFile, HeldItem, OsFolder, PreviewFit,
+    PreviewKind,
 };
 pub use import::{
     import_store_from_archive_path, import_store_zip, parse_backup_import_path,
@@ -140,11 +142,13 @@ pub use unfinished::sweep_unfinished;
 pub use unlock_ram_change::{change_vault_kdf, UnlockRamChangeResult};
 pub use unlocked_destination::{unlocked_destination, UnlockedDestination};
 pub use unlocked_folder::{
-    attach_unlocked_folder, unlocked_folder_info, AttachAnswer, UnlockedFolderInfo,
+    attach_unlocked_folder, attach_unlocked_folder_with_decision, unlocked_folder_info,
+    AttachAnswer, AttachDecision, UnlockedFolderInfo,
 };
 pub(crate) use unlocked_folder::{
     refuse_folders_in_use, release_unlocked_container, unlocked_containers_named,
 };
+pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};
 
 /// What the vault's files hold, in bytes, as its index counts them: the
@@ -207,6 +211,10 @@ pub struct VaultListItem {
     /// the Delete vault window starts on, and the one the Backups window's
     /// delete goes by.
     pub overwrite: DeleteMode,
+    /// Running core job id when `session` is `creating` or `importing`, so a
+    /// window that did not start it (e.g. after a reload) can still watch
+    /// progress and stop it.
+    pub active_job: Option<String>,
 }
 
 /// One vault under a vault-root (scan row before session/header enrichment).
@@ -350,18 +358,22 @@ type RecordsByVault = std::collections::BTreeMap<String, Vec<crate::runtime_stat
 /// each vault, and the vaults whose create or store copy has not finished.
 struct ListedState {
     records: RecordsByVault,
-    imports: HashSet<String>,
+    imports: BTreeMap<String, String>,
 }
 
 fn listed_state(root: &VaultRoot) -> ListedState {
     let Ok(state) = crate::runtime_state::load_runtime_state(root) else {
         return ListedState {
             records: RecordsByVault::new(),
-            imports: HashSet::new(),
+            imports: BTreeMap::new(),
         };
     };
     ListedState {
-        imports: state.unfinished_imports.iter().cloned().collect(),
+        imports: state
+            .unfinished_imports
+            .into_iter()
+            .map(|record| (record.vault_id, record.token))
+            .collect(),
         records: state
             .vaults
             .into_iter()
@@ -392,7 +404,10 @@ fn list_item_from_entry(
     // `creating`; while an import's session holds any vault (one it fills,
     // closed to the person meanwhile), or a marked vault is held, it is
     // `importing`. Neither is ever `open`.
-    let making = listed.imports.contains(&entry.id);
+    let making = listed
+        .imports
+        .get(&entry.id)
+        .is_some_and(|token| unfinished::vault_creating_matches(&entry.vault_dir, token));
     let filling = entry.config.importing.is_some();
     let held = (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
     let deleting = entry.config.deleting.is_some();
@@ -434,6 +449,17 @@ fn list_item_from_entry(
     let outside_backups = saved
         .as_ref()
         .is_some_and(VaultPersistence::has_outside_backups);
+    let active_job = if matches!(session, Some("creating" | "importing")) {
+        crate::session::active_job_for_vault(
+            &entry.id,
+            &[
+                crate::session::JobKind::VaultImport,
+                crate::session::JobKind::VaultCreate,
+            ],
+        )
+    } else {
+        None
+    };
     VaultListItem {
         id: entry.id.clone(),
         display_name: entry.display_name.clone(),
@@ -454,6 +480,7 @@ fn list_item_from_entry(
         plain_records,
         outside_backups,
         overwrite: entry.config.security.overwrite,
+        active_job,
     }
 }
 

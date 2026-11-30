@@ -15,3 +15,6 @@ web-build/
 modules/upriv-core/android/build/
 modules/upriv-core/android/src/main/jniLibs/**/*.so
 .vitest-cache/
+
+# The PDF viewer page, built by `npm run build:pdf-viewer`.
+modules/upriv-core/android/src/main/assets/pdf-viewer/

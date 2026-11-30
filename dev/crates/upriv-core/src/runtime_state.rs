@@ -29,9 +29,9 @@ pub struct RuntimeState {
     /// Files a job writes outside the vault, not known to have ended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unfinished_files: Vec<UnfinishedFileRecord>,
-    /// Vault ids of new vaults an import is still filling.
+    /// New vaults whose create or store copy has not finished.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unfinished_imports: Vec<String>,
+    pub unfinished_imports: Vec<UnfinishedImportRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +94,18 @@ pub struct UnfinishedFileRecord {
     pub tree: Option<String>,
     /// The job writing it. A record whose job still runs is not a leftover.
     pub job: String,
+}
+
+/// A vault whose create or store copy has not finished.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnfinishedImportRecord {
+    pub vault_id: String,
+    /// The device that started the create or store copy
+    /// ([`crate::device::ThisDevice::record_key`]).
+    pub device: String,
+    /// Also written to the vault folder's creating marker. A vault without a
+    /// matching marker is never deleted by the launch sweep.
+    pub token: String,
 }
 
 impl PlainRecord {
@@ -426,14 +438,19 @@ pub(crate) fn unfinished_files_here(root: &VaultRoot) -> Result<Vec<UnfinishedFi
     Ok(records)
 }
 
-/// Record a new vault before an import writes its folder.
-pub(crate) fn add_unfinished_import(root: &VaultRoot, vault_id: &str) -> Result<()> {
+/// Record a new vault before a create or store copy fills its folder.
+pub(crate) fn add_unfinished_import(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
+    let record = UnfinishedImportRecord {
+        vault_id: vault_id.to_string(),
+        device: this_device().record_key(),
+        token: token.to_string(),
+    };
     with_state_lock(|| {
         let mut state = load_runtime_state(root)?;
-        if state.unfinished_imports.iter().any(|id| id == vault_id) {
-            return Ok(());
-        }
-        state.unfinished_imports.push(vault_id.to_string());
+        state
+            .unfinished_imports
+            .retain(|existing| existing.vault_id != vault_id);
+        state.unfinished_imports.push(record.clone());
         save_runtime_state(root, &state)
     })
 }
@@ -443,7 +460,9 @@ pub(crate) fn remove_unfinished_import(root: &VaultRoot, vault_id: &str) -> Resu
     with_state_lock(|| {
         let mut state = load_runtime_state(root)?;
         let before = state.unfinished_imports.len();
-        state.unfinished_imports.retain(|id| id != vault_id);
+        state
+            .unfinished_imports
+            .retain(|record| record.vault_id != vault_id);
         if state.unfinished_imports.len() != before {
             save_runtime_state(root, &state)?;
         }
@@ -451,18 +470,24 @@ pub(crate) fn remove_unfinished_import(root: &VaultRoot, vault_id: &str) -> Resu
     })
 }
 
-/// Every import not known to have ended, from any computer: the new vault is
-/// inside the data folder.
-pub(crate) fn unfinished_imports(root: &VaultRoot) -> Result<Vec<String>> {
-    Ok(load_runtime_state(root)?.unfinished_imports)
+/// Unfinished creates and store copies this device recorded.
+pub(crate) fn unfinished_imports_here(root: &VaultRoot) -> Result<Vec<UnfinishedImportRecord>> {
+    let here = this_device().record_key();
+    let mut records = load_runtime_state(root)?.unfinished_imports;
+    records.retain(|record| record.device == here);
+    Ok(records)
 }
 
-/// The create or store copy of the vault `vault_id` has not finished. A
-/// `state.json` that does not read holds no record, so the vault opens as it
-/// would without one.
-pub(crate) fn vault_recorded_unfinished(root: &VaultRoot, vault_id: &str) -> bool {
-    load_runtime_state(root)
-        .is_ok_and(|state| state.unfinished_imports.iter().any(|id| id == vault_id))
+/// The creating token recorded for `vault_id`, when a create or store copy has
+/// not finished. A `state.json` that does not read holds no record.
+pub(crate) fn unfinished_import_token(root: &VaultRoot, vault_id: &str) -> Option<String> {
+    load_runtime_state(root).ok().and_then(|state| {
+        state
+            .unfinished_imports
+            .into_iter()
+            .find(|record| record.vault_id == vault_id)
+            .map(|record| record.token)
+    })
 }
 
 /// Drop every record of a deleted vault.

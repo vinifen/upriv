@@ -2,7 +2,7 @@ import { vaultConfigEditAllowed } from "../edit-policy/policy";
 import type { VaultPipelineListStatus, VaultRow } from "../vault/types";
 
 /**
- * Whether More options lists Import into vault…: the vault is closed
+ * Whether More options lists Import: the vault is closed
  * (`action.import_into`), or its own import into it runs and the item opens
  * that import's window again.
  */

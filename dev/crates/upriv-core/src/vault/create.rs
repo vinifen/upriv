@@ -11,7 +11,9 @@ use crate::session::{
     ensure_data_folder_export_idle, with_unlock_lock, with_vault_dir_lock,
     with_vault_registry_lock, Job, JobKind, PreparingGuard,
 };
-use crate::store::{content_hash_hex, create_seeded_store, index_file_hash, KdfUnlockPreset};
+use crate::store::{
+    content_hash_hex, create_seeded_store_with_trust, index_file_hash, KdfUnlockPreset,
+};
 
 use super::open_close::abandon_failed_import;
 use super::persistence::{save_vault_persistence, VaultPersistence};
@@ -103,20 +105,22 @@ pub(super) fn create_vault_with_welcome(
     let _preparing = claim_new_vault_dir(root, &dest)?;
     with_vault_dir_lock(&dest, || {
         let created: Result<()> = (|| {
-            // A crash before the vault is complete leaves this record, and the
-            // next launch deletes the folder.
-            record_import(root, &id)?;
+            // A crash before the vault is complete leaves the creating marker
+            // and this record, and the next launch deletes the folder.
+            record_import(root, &id, &dest)?;
             save_vault_config(&dest, &config)?;
             let store = dest.join(crate::paths::STORE_DIR_NAME);
+            let initial_trust = super::unlocked_trust::initial_trust_on_create(root, &config);
             // Same process-wide Argon2 gate as `open_vault` — never two KDFs at once.
             let seeded = with_unlock_lock(|| {
-                create_seeded_store(
+                create_seeded_store_with_trust(
                     &store,
                     password,
                     preset,
                     config.storage,
                     config.security.hide_sizes,
                     &initial_files,
+                    initial_trust,
                 )
             })?;
             let positions =
@@ -137,7 +141,7 @@ pub(super) fn create_vault_with_welcome(
         })();
         let folder_gone = created.is_ok() || crate::host_fs::remove_dir_all(&dest).is_ok();
         if folder_gone {
-            forget_import(root, &id);
+            forget_import(root, &id, &dest);
         }
         created
     })?;

@@ -40,7 +40,7 @@ Install once on the machine that will run the Windows build.
 
 | Tool | Why | Notes |
 |------|-----|--------|
-| **Node.js 22.12+** | Renderer + Electron + electron-builder | Match `engines` / `.nvmrc` (`22.12.0`) |
+| **Node.js 22.13+** | Renderer + Electron + electron-builder | Match `engines` / `.nvmrc` (`22.23.5`) |
 | **Rust via rustup** | `upriv-daemon.exe` | Channel pinned by `dev/rust-toolchain.toml` (e.g. **1.94.0**) |
 | **VS 2022 Build Tools** (C++ / MSVC) | Link Rust `*-msvc` target | Workload: “Desktop development with C++” or Build Tools + MSVC + Windows SDK |
 | **Git** | Clone / line endings | Prefer LF in this repo; Windows casing rules still apply (see below) |
@@ -241,7 +241,7 @@ DMG only, **on a Mac** (`electron-builder --mac`). Not produced by `electron:bui
 
 ## Checklist for the next Windows build
 
-- [ ] Node 22.12+, rustup toolchain, VS Build Tools installed  
+- [ ] Node 22.13+, rustup toolchain, VS Build Tools installed  
 - [ ] `vcvars64` / x64 Native Tools shell active  
 - [ ] `npm install` in `apps/desktop` and `apps/electron`  
 - [ ] `cd dev` → `npm run electron:build:win`  

@@ -5,7 +5,9 @@ import {
   type FolderListing,
   type FolderListings,
   type FolderPresence,
+  type MovedPath,
   type PathKinds,
+  type PreviewFit,
   type ProblemFileEntry,
   type TreeSearchResult,
 } from "./types";
@@ -102,4 +104,32 @@ export function parsePathKinds(raw: unknown): PathKinds {
     kinds.set(entry.path, entry.type === "file" || entry.type === "folder" ? entry.type : null);
   }
   return kinds;
+}
+
+/**
+ * Wire `vault_fs_move` answer: where each top-most item went, in the order
+ * asked. An entry that is not a pair of paths is left out.
+ */
+export function parseMovedPaths(raw: unknown): { moved: MovedPath[]; revision: number } {
+  if (!isRecord(raw)) return { moved: [], revision: 0 };
+  const moved: MovedPath[] = [];
+  for (const entry of Array.isArray(raw.moved) ? raw.moved : []) {
+    if (isRecord(entry) && typeof entry.from === "string" && typeof entry.to === "string") {
+      moved.push({ from: entry.from, to: entry.to });
+    }
+  }
+  return { moved, revision: revisionOf(raw) };
+}
+
+/** Wire `vault_fs_preview_fits` answer. A field that is missing reads as no room and no file. */
+export function parsePreviewFit(raw: unknown): PreviewFit {
+  if (!isRecord(raw)) return { fits: false, size: 0, stamp: "" };
+  return {
+    fits: raw.fits === true,
+    size:
+      typeof raw.size === "number" && Number.isSafeInteger(raw.size) && raw.size >= 0
+        ? raw.size
+        : 0,
+    stamp: typeof raw.stamp === "string" ? raw.stamp : "",
+  };
 }

@@ -1,0 +1,9 @@
+{
+  // The viewer runs in a page; the rest of @upriv/shared stays free of the DOM.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": ["."],
+  "exclude": []
+}

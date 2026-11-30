@@ -55,6 +55,7 @@ import {
 } from "./MarkdownOutline";
 import { MarkdownPreview, type MarkdownPreviewHandle } from "./MarkdownPreview";
 import { MarkdownViewToggle } from "./MarkdownViewToggle";
+import { PdfPane } from "./pdf/PdfPane";
 import { WordWrapToggle } from "./WordWrapToggle";
 
 interface FileEditorPaneProps {
@@ -650,8 +651,9 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
   const deferredTabPath = useDeferredValue(activeTabPath);
   const shownContent = deferredTabPath === activeTabPath ? deferredContent : content;
   const isImage = activeTabPath ? isFileImage(activeTabPath) : false;
+  const isPdf = activeTabPath ? vaultFileLanguageFromPath(activeTabPath) === "pdf" : false;
   const viewable = activeTabPath ? isFileViewable(activeTabPath) : false;
-  const canSearch = viewable && !isImage;
+  const canSearch = viewable && !isImage && !isPdf;
   const codeMatches = useMemo(
     () => (canSearch && searchQuery ? findTextMatches(shownContent, searchQuery) : []),
     [canSearch, searchQuery, shownContent],
@@ -662,7 +664,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
     : false;
   const showPreview = markdownFile && currentMarkdownView === "preview";
   const showOutline = markdownFile && currentOutlineOpen;
-  const showWordWrap = viewable && !isImage && !showPreview;
+  const showWordWrap = canSearch && !showPreview;
 
   const totalMatches = showPreview ? previewMatchesCount : codeMatches.length;
 
@@ -763,7 +765,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
         event.preventDefault();
         if (isFileEditable(activeTabPath)) void saveFile(activeTabPath);
       } else if (key === "f") {
-        if (viewable && !isImage) {
+        if (canSearch) {
           event.preventDefault();
           searchHandleRef.current?.focus();
         }
@@ -776,8 +778,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
     activeTabPath,
     isFileEditable,
     saveFile,
-    viewable,
-    isImage,
+    canSearch,
     dispatch,
     showWordWrap,
     currentWordWrap,
@@ -847,7 +848,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
         <p className="max-w-sm text-xs leading-relaxed text-on-surface-variant">
           {t("modal.file_manager.viewer.problem_backup_hint")}
         </p>
-        <Button variant="ghost" size="sm" onClick={() => fm.requestDelete(activeTabPath)}>
+        <Button variant="ghost" size="sm" onClick={() => fm.requestDelete([activeTabPath])}>
           {t("modal.file_manager.context.delete")}
         </Button>
       </div>,
@@ -876,7 +877,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
         { name: fileName },
       ),
       sendable ? (
-        <Button variant="ghost" size="sm" onClick={() => void fm.sendToFolder(activeTabPath)}>
+        <Button variant="ghost" size="sm" onClick={() => void fm.sendToFolder([activeTabPath])}>
           {t("modal.file_manager.context.send_to_folder")}
         </Button>
       ) : openable ? (
@@ -893,6 +894,21 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
 
   if (loadError) {
     return fileNotice(t("modal.file_manager.viewer.read_failed_kicker"), loadError);
+  }
+
+  const pdf = fm.pdfFile(activeTabPath);
+  if (pdf) {
+    return (
+      <ViewerDropZone fm={fm}>
+        <PdfPane
+          key={`${activeTabPath}\0${pdf.size}\0${pdf.stamp}`}
+          fm={fm}
+          vaultName={vaultName}
+          path={activeTabPath}
+          size={pdf.size}
+        />
+      </ViewerDropZone>
+    );
   }
 
   if (isImage) {

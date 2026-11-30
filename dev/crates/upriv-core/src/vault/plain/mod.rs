@@ -50,10 +50,16 @@ use crate::session::{is_vault_closing_at, with_open_session, Job};
 use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
 use crate::vault::wipe::WipeOptions;
 
-pub(crate) use dest::plain_destination;
+pub(crate) use dest::{plain_destination, preview_place};
 pub use leftover::{plain_leftover, remove_plain_leftover, PlainLeftover, PlainWipe};
 pub use volume::PlainFolderClass;
 pub use worker::{set_plain_observer, PlainObserver};
+
+/// Classify where `folder` physically lives (local, removable, network, cloud)
+/// so both plain-text and encrypted mount prompts can show warnings.
+pub(crate) fn classify_folder(folder: &Path) -> PlainFolderClass {
+    volume::inspect(folder).class
+}
 
 pub(crate) use leftover::{
     adopt_orphans, clear_for_delete, ensure_no_leftover, follow_records, forget_gone_records_under,
@@ -314,6 +320,18 @@ pub(crate) fn activate(
     let outcome = fail_over(&places.selected, &places.chain, |place| {
         if job.is_stopped() {
             return Try::Stop(UprivError::JobCancelled);
+        }
+        // Never fail over into a destination not yet sealed in `VaultIndex`.
+        let trusted = with_open_session(vault_dir, |session| {
+            Ok(super::unlocked_trust::is_plain_place_trusted(
+                root,
+                &session.index,
+                place,
+            ))
+        })
+        .unwrap_or(false);
+        if !trusted {
+            return Try::Fails(FolderState::Refused);
         }
         match dest::try_place(root, vault_id, place, display_name, true) {
             Try::Works(dest) => fill_place(root, vault_id, vault_dir, &dest, &plan, job),

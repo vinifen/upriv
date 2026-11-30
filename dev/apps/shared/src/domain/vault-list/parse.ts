@@ -92,6 +92,7 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     deleteUnfinished: r.deleteUnfinished === true,
     deleteMode: r.deleteMode == null ? undefined : parseDeleteMode(r.deleteMode),
     importUnfinished: r.importUnfinished === true,
+    activeJob: typeof r.activeJob === "string" && r.activeJob.trim() ? r.activeJob.trim() : null,
   };
 }
 

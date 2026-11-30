@@ -156,22 +156,92 @@ describe("MarkdownPreview", () => {
   });
 });
 
+describe("MarkdownPreview hidden blocks", () => {
+  const SECRET_NOTE = "```*senha\nhunter2\n```\n\nhunter in text\n";
+
+  it("hides the text until the eye shows it, strips * from the label, and hides it again", async () => {
+    const { container } = renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: SECRET_NOTE,
+        parser,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    expect(await screen.findByRole("img", { name: "Hidden text" })).toBeTruthy();
+    expect(container.textContent).not.toContain("hunter2");
+    expect(container.textContent).toContain("********");
+    // The label shows without the leading `*`.
+    expect(screen.getByText("senha")).toBeTruthy();
+    expect(screen.queryByText("*senha")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(container.textContent).toContain("hunter2");
+    expect(screen.getByRole("button", { name: "Hide" }).getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(container.textContent).not.toContain("hunter2");
+  });
+
+  it("hides an unlabeled * block with no label badge", async () => {
+    const { container } = renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: "```*\nsecret-value\n```\n",
+        parser,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    expect(await screen.findByRole("img", { name: "Hidden text" })).toBeTruthy();
+    expect(container.textContent).not.toContain("secret-value");
+    expect(container.textContent).toContain("********");
+    expect(screen.queryByText("*")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(container.textContent).toContain("secret-value");
+  });
+
+  it("copies the real text while it stays hidden", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    stubClipboard(writeText);
+    const { container } = renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: SECRET_NOTE,
+        parser,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("hunter2"));
+    expect(container.textContent).not.toContain("hunter2");
+  });
+
+  it("never counts a match inside a hidden block, shown or not", async () => {
+    const onMatchCountChange = vi.fn();
+    renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: SECRET_NOTE,
+        parser,
+        searchQuery: "hunter",
+        onMatchCountChange,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    await waitFor(() => expect(onMatchCountChange).toHaveBeenCalledWith(1));
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(onMatchCountChange).not.toHaveBeenCalledWith(2);
+  });
+});
+
 describe("MarkdownViewToggle", () => {
-  it("marks the view in use; a click on the other picks it, on the one in use switches", async () => {
+  it("is one switch holding Code and Read: on in Read, off in Code, and a click switches", async () => {
     const onChange = vi.fn();
     const { rerender } = renderWithI18n(
       createElement(MarkdownViewToggle, { mode: "preview", onChange }),
     );
-    expect(await screen.findByRole("group", { name: "Markdown view" })).toBeTruthy();
-    const code = screen.getByRole("button", { name: "Code" });
-    const read = screen.getByRole("button", { name: "Read" });
-    expect(read.getAttribute("aria-pressed")).toBe("true");
-    expect(code.getAttribute("aria-pressed")).toBe("false");
-
-    // The view in use switches to the other one.
-    fireEvent.click(read);
-    expect(onChange).toHaveBeenLastCalledWith("source");
-    fireEvent.click(code);
+    const toggle = await screen.findByRole("switch", { name: "Read" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(toggle.getAttribute("title")).toBe("Read");
+    expect(toggle.querySelectorAll("svg")).toHaveLength(2);
+    fireEvent.click(toggle);
     expect(onChange).toHaveBeenLastCalledWith("source");
 
     rerender(
@@ -180,20 +250,9 @@ describe("MarkdownViewToggle", () => {
         children: createElement(MarkdownViewToggle, { mode: "source", onChange }),
       }),
     );
-    expect(code.getAttribute("aria-pressed")).toBe("true");
-    expect(read.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(read);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle);
     expect(onChange).toHaveBeenLastCalledWith("preview");
-    fireEvent.click(code);
-    expect(onChange).toHaveBeenLastCalledWith("preview");
-  });
-
-  it("names each view in its tooltip", async () => {
-    renderWithI18n(createElement(MarkdownViewToggle, { mode: "preview", onChange: vi.fn() }));
-    expect((await screen.findByRole("button", { name: "Code" })).getAttribute("title")).toBe(
-      "Code",
-    );
-    expect(screen.getByRole("button", { name: "Read" }).getAttribute("title")).toBe("Read");
   });
 });
 

@@ -313,11 +313,13 @@ describe("storage rpc", () => {
       switches: [],
       storageReset: "unsaved",
       importKept: false,
+      unlockedFolderConfirm: null,
     });
     await expect(rpcVaultOpen("notes", "pw", "job-2")).resolves.toEqual({
       switches: [],
       storageReset: null,
       importKept: false,
+      unlockedFolderConfirm: null,
     });
   });
 

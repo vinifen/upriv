@@ -37,7 +37,7 @@ interface ImportIntoVaultModalProps {
 }
 
 /**
- * Import into vault…, from the row's More options. Each opening starts with
+ * The Import into vault window, from Import in the row's More options. Each opening starts with
  * nothing typed or chosen, and the switch as the vault's backups are; after a
  * refused password it keeps what was chosen and marks the field.
  */

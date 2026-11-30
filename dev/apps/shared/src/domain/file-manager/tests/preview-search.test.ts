@@ -22,6 +22,16 @@ describe("previewSearchMatches", () => {
     expect(previewSearchMatches(model, "fox").sectionOfMatch).toEqual([0, 1, 2]);
   });
 
+  it("never looks inside a hidden block", () => {
+    const model = parseMarkdownDocument(
+      "hunter in text\n\n```*\nhunter1\n```\n\n```*pw\nhunter2\n```\n\n```pw\nhunter3\n```\n",
+    );
+    const search = previewSearchMatches(model, "hunter");
+    expect(search.sectionOfMatch).toEqual([0, 3]);
+    expect(previewSearchMatches(model, "hunter1").sectionOfMatch).toEqual([]);
+    expect(previewSearchMatches(model, "hunter2").sectionOfMatch).toEqual([]);
+  });
+
   it("places a footnote's match after the blocks", () => {
     const model = parseMarkdownDocument("Text[^1]\n\n[^1]: a fox note\n");
     if (model.status !== "ok") throw new Error("expected a parsed note");

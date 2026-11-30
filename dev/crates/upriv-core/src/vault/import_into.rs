@@ -263,7 +263,7 @@ fn drop_landed(root: &VaultRoot, vault_id: &str, name: &str) {
             .is_some_and(|node| node.as_file().is_none()))
     })
     .unwrap_or(false);
-    if is_folder && super::fs::fs_delete(root, vault_id, &format!("/{name}"), None).is_err() {
+    if is_folder && super::fs::fs_delete(root, vault_id, &[format!("/{name}")], None).is_err() {
         log_event(
             LogLevel::Warn,
             "vault_import_folder_kept",

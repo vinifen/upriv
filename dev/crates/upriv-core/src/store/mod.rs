@@ -68,8 +68,8 @@ pub(crate) use held::{
 pub(crate) use index::{index_file_hash, sha256_hex, INDEX_FILE_PART};
 pub use index::{
     sealed_index_bytes, BlobLayout, ChunkList, ChunkVersion, ContentDigest, FileProblem, HeldBlob,
-    ReleasedBlob, Sealed, VaultIndex, VaultNode, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
-    INDEX_DIR_NAME, INDEX_FILE_NAME,
+    ReleasedBlob, Sealed, TrustedUnlockedFolders, VaultIndex, VaultNode, DATA_DIR_NAME,
+    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
 pub use kdf::{KdfUnlockPreset, Kek};
 pub(crate) use key_copy::KEY_COPY_LEN;
@@ -189,10 +189,31 @@ pub fn create_seeded_store(
     hide_sizes: bool,
     initial_files: &[(&str, &[u8])],
 ) -> Result<SeededStore> {
+    create_seeded_store_with_trust(
+        store_dir,
+        password,
+        preset,
+        storage,
+        hide_sizes,
+        initial_files,
+        std::collections::BTreeMap::new(),
+    )
+}
+
+pub(crate) fn create_seeded_store_with_trust(
+    store_dir: impl AsRef<Path>,
+    password: &[u8],
+    preset: KdfUnlockPreset,
+    storage: VaultStorage,
+    hide_sizes: bool,
+    initial_files: &[(&str, &[u8])],
+    unlocked_folders: std::collections::BTreeMap<String, TrustedUnlockedFolders>,
+) -> Result<SeededStore> {
     let store_dir = store_dir.as_ref();
     let (header, keys) = create_store_core(store_dir, password, preset)?;
     let mut index = Index::empty();
     index.storage = storage;
+    index.unlocked_folders = unlocked_folders;
     index.hide_sizes = hide_sizes;
     let seed = seed_plaintext(header.content_identity);
     let files =

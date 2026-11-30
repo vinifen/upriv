@@ -80,11 +80,11 @@ const CONTENTS: Record<string, Record<string, VaultFileContent>> = {
   },
   "work-documents": {
     "/contracts/nda-2025.pdf": {
-      language: "binary",
+      language: "pdf",
       content: "",
     },
     "/contracts/vendor-msa.pdf": {
-      language: "binary",
+      language: "pdf",
       content: "",
     },
     "/reports/q1-summary.md": {

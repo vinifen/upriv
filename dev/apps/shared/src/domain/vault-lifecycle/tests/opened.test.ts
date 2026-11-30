@@ -7,6 +7,7 @@ describe("parseVaultOpened", () => {
       switches: [],
       storageReset: "saved",
       importKept: false,
+      unlockedFolderConfirm: null,
     });
     expect(parseVaultOpened({ switches: [], storageReset: "unsaved" }).storageReset).toBe(
       "unsaved",
@@ -18,17 +19,34 @@ describe("parseVaultOpened", () => {
     expect(parseVaultOpened({ importKept: "yes" }).importKept).toBe(false);
   });
 
+  it("reads a pending unlocked-folder confirmation", () => {
+    expect(
+      parseVaultOpened({
+        switches: [],
+        unlockedFolderConfirm: { path: "/home/me/Dropbox/upriv-unlocked/Notes", class: "cloud" },
+      }).unlockedFolderConfirm,
+    ).toEqual({
+      path: "/home/me/Dropbox/upriv-unlocked/Notes",
+      class: "cloud",
+    });
+    expect(
+      parseVaultOpened({ unlockedFolderConfirm: { path: "" } }).unlockedFolderConfirm,
+    ).toBeNull();
+  });
+
   it("reads an open with no reset, and a value it does not know as none", () => {
     expect(parseVaultOpened({ switches: [] })).toEqual({
       switches: [],
       storageReset: null,
       importKept: false,
+      unlockedFolderConfirm: null,
     });
     expect(parseVaultOpened({ storageReset: "later" }).storageReset).toBeNull();
     expect(parseVaultOpened(null)).toEqual({
       switches: [],
       storageReset: null,
       importKept: false,
+      unlockedFolderConfirm: null,
     });
   });
 });

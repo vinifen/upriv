@@ -1,4 +1,9 @@
-import { parseSwitches, type AttachAnswer, type FolderSwitch } from "../../domain/folder-lists";
+import {
+  parseSwitches,
+  type AttachAnswer,
+  type AttachDecision,
+  type FolderSwitch,
+} from "../../domain/folder-lists";
 import type { JobProgress } from "../../domain/jobs";
 import { parsePlainCloseSummary, type PlainCloseSummary } from "../../domain/vault-plain";
 import type {
@@ -140,7 +145,11 @@ export interface VaultLifecycleService {
    * open/close queue; core alone decides whether a folder is wanted. A close
    * stops it. Phones mount no unlocked folder and leave it out.
    */
-  attachUnlockedFolder?(vaultId: string, job: string): Promise<AttachAnswer>;
+  attachUnlockedFolder?(
+    vaultId: string,
+    job: string,
+    decision?: AttachDecision,
+  ): Promise<AttachAnswer>;
 
   /** Forget a plain-text folder on record. Its files stay as they are. */
   forgetPlainRecord(vaultId: string, token: string): Promise<void>;

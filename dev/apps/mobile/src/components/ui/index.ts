@@ -23,4 +23,5 @@ export { FloatingToast, Toast } from "./Toast";
 export { ElapsedTime } from "./ElapsedTime";
 export { JobStopButton } from "./JobStopButton";
 export { JobProgressBar } from "./JobProgressBar";
+export { JobStepLine } from "./JobStepLine";
 export { ContentSkeleton } from "./ContentSkeleton";

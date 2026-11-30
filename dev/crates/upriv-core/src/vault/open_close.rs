@@ -134,6 +134,11 @@ pub struct VaultOpened {
     /// its `[importing]` mark is gone, and it is a vault like any other.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub import_kept: bool,
+    /// A plain-text vault's destination folder was not yet approved inside the
+    /// encrypted index on this device: the vault opened in RAM without writing
+    /// any plain-text files until the user confirms or declines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unlocked_folder_confirm: Option<super::unlocked_trust::UnlockedFolderConfirm>,
 }
 
 /// Whether a reset at open reached the disk.
@@ -168,6 +173,7 @@ fn reset_storage(
     config.unlocked_folder.encrypted = EncryptedSwitch::Off;
     let saved = save_vault_config(vault_dir, config).is_ok() && {
         store.index.storage = VaultStorage::default();
+        super::unlocked_trust::clear_encrypted_trust(&mut store.index);
         store.seal(Vec::new()).is_ok()
     };
     log_event(
@@ -257,7 +263,7 @@ pub(crate) fn open_vault_for_ingest(
 /// work. A vault whose import was cut off opens: that unlock keeps what got in.
 fn refuse_while_made(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Result<()> {
     let filling = || load_vault_config(vault_dir).is_ok_and(|config| config.importing.is_some());
-    if crate::runtime_state::vault_recorded_unfinished(root, vault_id)
+    if super::unfinished::vault_creating_unfinished(root, vault_id, vault_dir)
         || is_vault_ingest_at(vault_dir)
         || (filling() && super::unfinished::import_running(root, vault_id, vault_dir))
     {
@@ -356,6 +362,18 @@ fn open_unlocked_session(
             }
             let storage_reset =
                 (!agree).then(|| reset_storage(&vault_dir, &mut store, &mut config));
+            if user && storage_reset.is_none() {
+                if let Ok(loaded) = crate::config::load_app_settings_at(root.root()) {
+                    if super::unlocked_trust::prune_for_this_device(
+                        root,
+                        &mut store.index,
+                        &loaded.settings.unlocked_folders,
+                        &config.unlocked_folder,
+                    ) {
+                        let _ = store.seal(Vec::new());
+                    }
+                }
+            }
             // The person's unlock of a vault whose import was cut off keeps
             // what got in. The mark goes before the session exists, so no
             // session of theirs sits on a marked vault; a write that fails
@@ -407,8 +425,31 @@ fn open_unlocked_session(
             ..VaultOpened::default()
         };
         if plain {
-            match super::plain::activate(root, vault_id, &vault_dir, job) {
-                Ok(switches) => opened.switches = switches,
+            match super::plain::preview_place(root, vault_id, &config) {
+                Ok((place, folder, class)) => {
+                    let trusted = crate::session::with_open_session(&vault_dir, |session| {
+                        Ok(super::unlocked_trust::is_plain_place_trusted(
+                            root,
+                            &session.index,
+                            &place,
+                        ))
+                    })?;
+                    if trusted {
+                        match super::plain::activate(root, vault_id, &vault_dir, job) {
+                            Ok(switches) => opened.switches = switches,
+                            Err(error) => {
+                                drop_unfinished_session(root, vault_id, &vault_dir);
+                                return Err(error);
+                            }
+                        }
+                    } else {
+                        opened.unlocked_folder_confirm =
+                            Some(super::unlocked_trust::UnlockedFolderConfirm {
+                                path: folder.display().to_string(),
+                                class,
+                            });
+                    }
+                }
                 Err(error) => {
                     drop_unfinished_session(root, vault_id, &vault_dir);
                     return Err(error);
@@ -453,7 +494,7 @@ fn note_first_open(vault_dir: &Path, vault_id: &str, index: &VaultIndex) {
 }
 
 /// Drop a session whose open did not finish.
-fn drop_unfinished_session(root: &VaultRoot, vault_id: &str, vault_dir: &Path) {
+pub(crate) fn drop_unfinished_session(root: &VaultRoot, vault_id: &str, vault_dir: &Path) {
     drop(take_session(vault_dir));
     let _ = mark_session_closed(root, vault_id);
 }
@@ -783,6 +824,7 @@ fn erase_at_close(
             );
         }
     }
+    super::release::finish_fast_unlinks(store);
     remove_empty_erasing(store);
     remove_vacated(vacated);
     spans_done
@@ -1295,10 +1337,16 @@ pub(crate) fn delete_failed_import(root: &VaultRoot, vault_id: &str) -> Result<(
     if is_vault_open_at(&dir) {
         drop(take_session(&dir)?);
     }
-    if dir.host_is_dir() {
-        super::delete::delete_unfinished_import(root, vault_id)?;
+    if crate::host_fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+        if crate::config::vault_config_path(&dir).host_exists()
+            || dir.join(crate::paths::STORE_DIR_NAME).host_exists()
+        {
+            super::delete::delete_unfinished_import(root, vault_id)?;
+        } else {
+            crate::host_fs::remove_dir_all(&dir)?;
+        }
     }
-    super::unfinished::forget_import(root, vault_id);
+    super::unfinished::forget_import(root, vault_id, &dir);
     Ok(())
 }
 
@@ -2247,7 +2295,7 @@ mode = "encrypted_dir"
             write_in_pieces(&root, &format!("/f{i}.bin"), b"written in order", 4);
         }
         write_in_pieces(&root, "/late.bin", b"bound by the close", 5);
-        crate::vault::fs_move(&root, "notes", "/late.bin", "/final").unwrap();
+        crate::vault::fs_move(&root, "notes", &["/late.bin".into()], "/final").unwrap();
         close_vault(&root, "notes").unwrap();
 
         assert_eq!(
@@ -3133,7 +3181,7 @@ mod erase_tests {
             backups_on(&root);
             fs_write_file(&root, "notes", "/a.bin", &patterned(CHUNK + 300, 1)).unwrap();
             let node = node_of(&root, "a.bin");
-            fs_delete(&root, "notes", "/a.bin", None).unwrap();
+            fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
             let stripped = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
             assert_eq!(stripped.host_exists(), mode == DeleteMode::All, "{mode:?}");
             let whole = erasing(&root).join(format!("{}.blob", uuid::Uuid::new_v4()));
@@ -3256,7 +3304,7 @@ mod erase_tests {
         backups_on(&root);
         fs_write_file(&root, "notes", "/a.bin", &patterned(5000, 5)).unwrap();
         let node = node_of(&root, "a.bin");
-        fs_delete(&root, "notes", "/a.bin", None).unwrap();
+        fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         let item = erasing(&root).join(format!("{}.blob", node.as_file().unwrap().0));
         assert!(item.host_exists());
 

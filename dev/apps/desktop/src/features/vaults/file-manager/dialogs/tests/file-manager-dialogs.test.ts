@@ -39,10 +39,12 @@ function importBlockedWith(report: ImportBlockedReport | null): FileManagerApi["
 
 const NO_IMPORT_REPORT = importBlockedWith(null);
 
-function renderDeletePrompt() {
+function renderDeletePrompt(
+  deleteTargets = [{ path: "/note.md", name: "note.md", isFolder: false }],
+) {
   const fm = {
     workspace: {
-      deleteTarget: { path: "/note.md", name: "note.md", isFolder: false },
+      deleteTargets,
       unsavedPrompt: null,
     },
     held: NO_HELD,
@@ -65,7 +67,7 @@ function renderDeletePrompt() {
 function renderUnsavedPrompt(unsavedSaving: boolean) {
   const fm = {
     workspace: {
-      deleteTarget: null,
+      deleteTargets: [],
       unsavedPrompt: { type: "close_tab", path: "/note.md" },
     },
     held: NO_HELD,
@@ -144,13 +146,26 @@ describe("FileManagerDialogs delete prompt", () => {
     expect(fm.confirmDelete).toHaveBeenCalledTimes(1);
     expect(fm.stopAskingBeforeDelete).toHaveBeenCalledTimes(1);
   });
+
+  it("names a group's first ten items in one sentence, then counts the rest", async () => {
+    const targets = Array.from({ length: 12 }, (_, i) => ({
+      path: `/f${i}.md`,
+      name: `f${i}.md`,
+      isFolder: i === 0,
+    }));
+    renderDeletePrompt(targets);
+    const sentence = await screen.findByText(/These 12 items/);
+    expect(sentence.textContent).toContain("f0.md, f1.md");
+    expect(sentence.textContent).toContain("f9.md, and 2 more");
+    expect(sentence.textContent).not.toContain("f10.md");
+  });
 });
 
 describe("FileManagerDialogs import window", () => {
   function renderImportBlocked(report: ImportBlockedReport, promptsOpen = true) {
     const importBlocked = importBlockedWith(report);
     const fm = {
-      workspace: { deleteTarget: null, unsavedPrompt: null },
+      workspace: { deleteTargets: [], unsavedPrompt: null },
       held: NO_HELD,
       importBlocked,
       dispatch: vi.fn(),
@@ -206,7 +221,7 @@ describe("FileManagerDialogs set-aside data", () => {
       true,
     );
     const fm = {
-      workspace: { deleteTarget: null, unsavedPrompt: null },
+      workspace: { deleteTargets: [], unsavedPrompt: null },
       held,
       importBlocked: NO_IMPORT_REPORT,
       dispatch: vi.fn(),

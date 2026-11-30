@@ -5,7 +5,7 @@ import {
   type JobProgressCopy,
 } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
-import { ElapsedTime } from "./ElapsedTime";
+import { JobStepLine } from "./JobStepLine";
 
 interface JobProgressBarProps {
   /** `null` until core first answers `job_status`. */
@@ -44,15 +44,7 @@ export function JobProgressBar({ progress, startedAt, label, copy }: JobProgress
           style={percent === null ? undefined : { width: `${percent}%` }}
         />
       </div>
-      <p
-        className="flex items-baseline justify-between gap-3 text-sm text-on-surface"
-        role="status"
-      >
-        <span className="min-w-0">
-          {startedAt === null ? t("vault.status.queued") : t(line.key, line.params)}
-        </span>
-        <ElapsedTime startedAt={startedAt} layout="inline" />
-      </p>
+      <JobStepLine text={t(line.key, line.params)} startedAt={startedAt} />
     </>
   );
 }

@@ -19,8 +19,13 @@ function workspaceWith(patch: Partial<VaultWorkspaceState>): VaultWorkspaceState
 
 function fsReading(read: (path: string) => Promise<VaultFileContent | null>, ramFree = true) {
   const getFileContent = vi.fn((_vaultId: string, path: string) => read(path));
-  const previewFits = vi.fn(async () => ramFree);
-  return { getFileContent, previewFits, isFileViewable: () => true };
+  const previewFits = vi.fn(async () => ({ fits: ramFree, size: 0, stamp: "" }));
+  return {
+    getFileContent,
+    previewFits,
+    isFileViewable: () => true,
+    isFilePdf: (_vaultId: string, path: string) => path.endsWith(".pdf"),
+  };
 }
 
 function renderContents(
@@ -205,7 +210,7 @@ describe("useOpenTabContents", () => {
     );
     await waitFor(() => expect(result.current.contents["/a.md"]?.state).toBe("loaded"));
 
-    fs.previewFits.mockResolvedValue(false);
+    fs.previewFits.mockResolvedValue({ fits: false, size: 0, stamp: "" });
     rerender({ workspace: { ...open, treeRevision: 2 } });
     await waitFor(() => expect(fs.getFileContent).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.contents["/a.md"]?.revision).toBe(2));
@@ -243,5 +248,51 @@ describe("useOpenTabContents", () => {
     await waitFor(() => expect(result.current.contents["/a.md"]?.state).toBe("loaded"));
     act(() => result.current.storeSavedText("/a.md", "saved"));
     expect(result.current.contentOf("/a.md")).toMatchObject({ state: "loaded", text: "saved" });
+  });
+
+  it("keeps a PDF's size and stamp, never its bytes, and asks again as the tree changes", async () => {
+    const fs = fsReading(async (path) => text(path));
+    fs.previewFits.mockResolvedValue({ fits: true, size: 2048, stamp: "sha256:a" });
+    const open = workspaceWith({ openTabs: ["/book.pdf"], activeTabPath: "/book.pdf" });
+    const { result, rerender } = renderHook(
+      (props: { workspace: VaultWorkspaceState }) =>
+        useOpenTabContents({
+          fs,
+          vaultId: "notes",
+          workspace: props.workspace,
+          unresolvedImportPaths: NO_IMPORTS,
+          onReadFailed: () => undefined,
+        }),
+      { initialProps: { workspace: open } },
+    );
+    await waitFor(() =>
+      expect(result.current.contents["/book.pdf"]).toEqual({
+        state: "pdf",
+        size: 2048,
+        stamp: "sha256:a",
+        revision: 0,
+      }),
+    );
+    expect(fs.getFileContent).not.toHaveBeenCalled();
+
+    // Low RAM does not take a PDF on screen away; a new stamp reaches the viewer.
+    fs.previewFits.mockResolvedValue({ fits: false, size: 4096, stamp: "sha256:b" });
+    rerender({ workspace: { ...open, treeRevision: 2 } });
+    await waitFor(() =>
+      expect(result.current.contents["/book.pdf"]).toMatchObject({
+        state: "pdf",
+        stamp: "sha256:b",
+      }),
+    );
+    expect(fs.getFileContent).not.toHaveBeenCalled();
+  });
+
+  it("does not open a PDF that free RAM cannot hold", async () => {
+    const fs = fsReading(async (path) => text(path), false);
+    const { result } = renderContents(
+      fs,
+      workspaceWith({ openTabs: ["/big.pdf"], activeTabPath: "/big.pdf" }),
+    );
+    await waitFor(() => expect(result.current.contents["/big.pdf"]?.state).toBe("too_large"));
   });
 });

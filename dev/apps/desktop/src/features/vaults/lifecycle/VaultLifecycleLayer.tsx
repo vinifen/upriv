@@ -6,6 +6,10 @@ import { VaultLifecycleModal } from "./modals/VaultLifecycleModal";
 import { VaultClosePromptModal } from "./modals/VaultClosePromptModal";
 import { VaultRecoveryModal } from "./modals/VaultRecoveryModal";
 import {
+  UnlockedFolderConfirmModal,
+  type UnlockedFolderConfirmPrompt,
+} from "./modals/UnlockedFolderConfirmModal";
+import {
   UnlockedFolderDriverModal,
   type UnlockedFolderDriver,
 } from "./modals/UnlockedFolderDriverModal";
@@ -65,6 +69,11 @@ interface VaultLifecycleLayerProps {
   driverInstalling: boolean;
   onDriverInstall: () => void;
   onDriverDismiss: () => void;
+  folderConfirmPrompt: UnlockedFolderConfirmPrompt | null;
+  folderConfirmVaultName: string | null;
+  folderConfirmBusy: boolean;
+  onFolderConfirmApprove: () => void;
+  onFolderConfirmReject: () => void;
   closeNowVault: VaultListItem | null;
   closeNowUnsaved: boolean;
   closeNowAsks: boolean;
@@ -120,6 +129,11 @@ export function VaultLifecycleLayer({
   driverInstalling,
   onDriverInstall,
   onDriverDismiss,
+  folderConfirmPrompt,
+  folderConfirmVaultName,
+  folderConfirmBusy,
+  onFolderConfirmApprove,
+  onFolderConfirmReject,
   closeNowVault,
   closeNowUnsaved,
   closeNowAsks,
@@ -166,6 +180,13 @@ export function VaultLifecycleLayer({
         installing={driverInstalling}
         onInstall={onDriverInstall}
         onDismiss={onDriverDismiss}
+      />
+      <UnlockedFolderConfirmModal
+        prompt={folderConfirmPrompt}
+        vaultName={folderConfirmVaultName}
+        busy={folderConfirmBusy}
+        onApprove={onFolderConfirmApprove}
+        onReject={onFolderConfirmReject}
       />
       <PlainHeldModal
         open={heldOpen}

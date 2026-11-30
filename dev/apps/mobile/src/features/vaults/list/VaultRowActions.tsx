@@ -53,7 +53,7 @@ interface VaultRowActionsProps {
   /** The Delete vault window, the last entry of the Settings menu. */
   onOpenDelete: (vault: VaultListItem) => void;
   onExportVault: (vault: VaultListItem) => void;
-  /** Import into vault…: its window, or the import into it that runs. */
+  /** Import: the Import into vault window, or the import into it that runs. */
   onOpenImportInto: (vault: VaultListItem) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   onLockVault: (vault: VaultListItem) => void;
