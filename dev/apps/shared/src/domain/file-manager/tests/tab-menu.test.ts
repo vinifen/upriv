@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { fileTabMenuAction, fileTabMenuItems } from "../tabMenu";
+import { fileTabMenuAction, fileTabMenuItems, type FileTabMenuOptions } from "../tabMenu";
 
-const ids = (tabs: string[], pending = false) =>
-  fileTabMenuItems(tabs, { pending }).map((item) => item.id);
+const clean: FileTabMenuOptions = { pending: false, dirty: false, dirtyCount: 0 };
+
+const ids = (tabs: string[], options: Partial<FileTabMenuOptions> = {}) =>
+  fileTabMenuItems(tabs, { ...clean, ...options }).map((item) => item.id);
 
 describe("fileTabMenuItems", () => {
   it("offers close, close others, close all, rename, and delete", () => {
@@ -20,7 +22,31 @@ describe("fileTabMenuItems", () => {
   });
 
   it("hides rename and delete for a pending import", () => {
-    expect(ids(["/a.md", "/b.md"], true)).toEqual(["close", "close_others", "close_all"]);
+    expect(ids(["/a.md", "/b.md"], { pending: true })).toEqual([
+      "close",
+      "close_others",
+      "close_all",
+    ]);
+  });
+
+  it("puts Save first on an unsaved tab", () => {
+    expect(ids(["/a.md"], { dirty: true, dirtyCount: 1 })).toEqual([
+      "save",
+      "close",
+      "rename",
+      "delete",
+    ]);
+  });
+
+  it("offers Save all only while 2 or more files are unsaved", () => {
+    expect(ids(["/a.md", "/b.md"], { dirty: true, dirtyCount: 2 }).slice(0, 3)).toEqual([
+      "save",
+      "save_all",
+      "close",
+    ]);
+    // A clean tab still saves the others.
+    expect(ids(["/a.md", "/b.md"], { dirtyCount: 2 })[0]).toBe("save_all");
+    expect(ids(["/a.md", "/b.md"], { dirtyCount: 1 })).not.toContain("save_all");
   });
 });
 

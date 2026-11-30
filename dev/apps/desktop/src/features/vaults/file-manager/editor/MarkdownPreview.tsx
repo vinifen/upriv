@@ -13,6 +13,7 @@ import {
   activeOutlineIndex,
   findTextMatches,
   MARKDOWN_COPY_DOUBLE_TAP_MS,
+  SECRET_FENCE_MASK,
   toggleMarkdownTask,
   type MarkdownAlign,
   type MarkdownBlock,
@@ -46,6 +47,10 @@ interface PreviewActions {
   copyOnSecondClick: (key: string, text: string) => void;
   copyLabel: string;
   copiedLabel: string;
+  /** Hidden blocks shown by their eye, by block key. Hidden is the default. */
+  shownSecrets: ReadonlySet<string>;
+  toggleSecret: (key: string) => void;
+  secretLabels: { show: string; hide: string; hidden: string };
   onFootnote: (id: string) => void;
   noteRef: (id: string, node: HTMLElement | null) => void;
   toggleTask: ((offset: number, checked: boolean) => void) | null;
@@ -61,12 +66,15 @@ export interface MarkdownPreviewHandle {
 const MATCH_HIGHLIGHT = "file-search-match";
 const ACTIVE_HIGHLIGHT = "file-search-active";
 
-/** Rendered text that matches `query`, skipping controls and decorative labels. */
+/**
+ * Rendered text that matches `query`, skipping controls, decorative labels,
+ * and hidden blocks, shown or not.
+ */
 function findTextRanges(root: HTMLElement, query: string): Range[] {
   const ranges: Range[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.parentElement?.closest("button, .select-none")) continue;
+    if (node.parentElement?.closest("button, .select-none, [data-secret]")) continue;
     for (const match of findTextMatches(node.textContent ?? "", query)) {
       const range = document.createRange();
       range.setStart(node, match.start);
@@ -204,6 +212,8 @@ function MarkdownPreviewBody({
   const copyGeneration = useRef(0);
   const lastClick = useRef<{ key: string; at: number } | null>(null);
   const seenMarkdown = useRef<string | null>(null);
+  // RAM only, and gone with the preview: another tab or Code view hides them again.
+  const [shownSecrets, setShownSecrets] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(
     () => () => {
@@ -256,6 +266,18 @@ function MarkdownPreviewBody({
     copyOnSecondClick,
     copyLabel: t("modal.file_manager.markdown.copy"),
     copiedLabel: t("modal.file_manager.markdown.copied"),
+    shownSecrets,
+    toggleSecret: (key) =>
+      setShownSecrets((shown) => {
+        const next = new Set(shown);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+    secretLabels: {
+      show: t("modal.file_manager.markdown.secret_show"),
+      hide: t("modal.file_manager.markdown.secret_hide"),
+      hidden: t("modal.file_manager.markdown.secret_hidden"),
+    },
     onFootnote: (id) => {
       const scroller = scrollerRef.current;
       const note = notes.current.get(id);
@@ -371,7 +393,15 @@ function Block({
         </Heading>
       );
     case "code":
-      return <CodeBlock text={block.text} lang={block.lang} actions={actions} copyKey={path} />;
+      return (
+        <CodeBlock
+          text={block.text}
+          lang={block.lang}
+          secret={block.secret}
+          actions={actions}
+          copyKey={path}
+        />
+      );
     case "quote":
       return (
         <blockquote className="mb-3 border-l-2 border-accent/60 pl-3 text-on-surface">
@@ -546,20 +576,35 @@ function secondClickCopyProps(actions: PreviewActions, copyKey: string, text: st
   };
 }
 
+const CODE_BUTTON_CLASS = [
+  "inline-flex select-none items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+  "hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+].join(" ");
+
+/**
+ * A fenced block with Copy. A hidden block (`secret`) shows the same mask
+ * whatever its text until its eye shows it; Copy and the second click copy
+ * the text either way, and the explorer's search never looks inside it.
+ */
 function CodeBlock({
   text,
   lang,
+  secret,
   actions,
   copyKey,
 }: {
   text: string;
   lang: string | null;
+  secret: boolean;
   actions: PreviewActions;
   copyKey: string;
 }) {
   const copied = actions.copiedKey === copyKey;
+  const hidden = secret && !actions.shownSecrets.has(copyKey);
+  const eyeLabel = hidden ? actions.secretLabels.show : actions.secretLabels.hide;
   return (
     <div
+      data-secret={secret ? "" : undefined}
       className={[
         "relative mb-3 overflow-hidden rounded-lg bg-surface-container-highest ring-inset transition-shadow",
         copied ? "ring-1 ring-accent" : "",
@@ -572,26 +617,42 @@ function CodeBlock({
       ) : null}
       <pre
         {...secondClickCopyProps(actions, copyKey, text)}
+        role={hidden ? "img" : undefined}
+        aria-label={hidden ? actions.secretLabels.hidden : undefined}
         className={[
-          "overflow-x-auto pb-3 pl-3 pr-20 font-mono text-[13px] leading-5 whitespace-pre text-on-surface",
+          "overflow-x-auto pb-3 pl-3 font-mono text-[13px] leading-5 whitespace-pre text-on-surface",
+          secret ? "pr-28" : "pr-20",
+          hidden ? "select-none" : "",
           lang ? "pt-1" : "pt-3",
         ].join(" ")}
       >
-        {text}
+        {hidden ? SECRET_FENCE_MASK : text}
       </pre>
-      <button
-        type="button"
-        aria-live="polite"
-        onClick={() => actions.copy(copyKey, text)}
-        className={[
-          "absolute right-2 top-2 inline-flex select-none items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
-          "hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-          copied ? "text-accent" : "text-on-surface-variant",
-        ].join(" ")}
-      >
-        <Icon name="copy" size={12} />
-        {copied ? actions.copiedLabel : actions.copyLabel}
-      </button>
+      <div className="absolute right-2 top-2 flex items-center gap-0.5">
+        {secret ? (
+          <button
+            type="button"
+            aria-pressed={!hidden}
+            aria-label={eyeLabel}
+            title={eyeLabel}
+            onClick={() => actions.toggleSecret(copyKey)}
+            className={[CODE_BUTTON_CLASS, "text-on-surface-variant"].join(" ")}
+          >
+            <Icon name={hidden ? "eye" : "eye-off"} size={12} />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          aria-live="polite"
+          onClick={() => actions.copy(copyKey, text)}
+          className={[CODE_BUTTON_CLASS, copied ? "text-accent" : "text-on-surface-variant"].join(
+            " ",
+          )}
+        >
+          <Icon name="copy" size={12} />
+          {copied ? actions.copiedLabel : actions.copyLabel}
+        </button>
+      </div>
     </div>
   );
 }

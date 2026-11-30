@@ -49,6 +49,7 @@ export {
   parseVaultOpened,
   storageResetToastKey,
   type StorageReset,
+  type UnlockedFolderConfirm,
   type VaultOpened,
 } from "./opened";
 export {

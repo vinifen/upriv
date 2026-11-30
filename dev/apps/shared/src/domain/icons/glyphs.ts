@@ -178,6 +178,11 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
     p("M12 7v5l3 2", roundJoin),
   ],
   info: [c(12, 12, 9, stroke), c(12, 8.25, 0.85, { fill: "current" }), p("M12 11v5", round)],
+  "fit-width": [
+    p("M3 5v14M21 5v14", round),
+    p("M7 12h10", round),
+    p("M9.5 9.5L7 12l2.5 2.5M14.5 9.5L17 12l-2.5 2.5", roundJoin),
+  ],
   minus: [p("M6 12h12", { strokeWidth: 2, strokeLinecap: "round" })],
   lock: [r(5, 11, 14, 10, { rx: 2, strokeWidth: 1.75 }), p("M8 11V8a4 4 0 0 1 8 0v3", stroke)],
   "lock-open": [r(5, 11, 14, 10, { rx: 2, strokeWidth: 1.75 }), p("M8 11V8a4 4 0 0 1 8 0", stroke)],

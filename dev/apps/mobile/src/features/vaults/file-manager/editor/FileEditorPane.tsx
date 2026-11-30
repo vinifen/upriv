@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
+import { getUprivPdfView } from "upriv-core";
 import {
   createMarkdownParser,
   fileBaseName,
@@ -41,6 +42,7 @@ import { FileEditorSearch, type FileEditorSearchHandle } from "./FileEditorSearc
 import { MarkdownOutlinePanel, MarkdownOutlineToggle, OUTLINE_MAX_WIDTH } from "./MarkdownOutline";
 import { MarkdownPreview, type MarkdownPreviewHandle } from "./MarkdownPreview";
 import { MarkdownViewToggle } from "./MarkdownViewToggle";
+import { PdfPane } from "./pdf/PdfPane";
 import { WordWrapToggle } from "./WordWrapToggle";
 
 interface FileEditorPaneProps {
@@ -151,8 +153,13 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
   const shownContent = deferredTabPath === activeTabPath ? deferredContent : content;
   const searchQuery = fileSearchQuery(workspace, activeTabPath);
   const isImage = activeTabPath ? isFileImage(activeTabPath) : false;
-  const viewable = activeTabPath ? isFileViewable(activeTabPath) : false;
-  const canSearch = viewable && !isImage;
+  const isPdf = activeTabPath ? vaultFileLanguageFromPath(activeTabPath) === "pdf" : false;
+  // Expo Go has no native PDF view.
+  const viewable =
+    activeTabPath !== null &&
+    isFileViewable(activeTabPath) &&
+    (!isPdf || getUprivPdfView() !== null);
+  const canSearch = viewable && !isImage && !isPdf;
   const markdownFile = activeTabPath
     ? vaultFileLanguageFromPath(activeTabPath) === "markdown"
     : false;
@@ -246,7 +253,7 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
           label={t("modal.file_manager.context.delete")}
           variant="ghost"
           size="sm"
-          onPress={() => fm.requestDelete(activeTabPath)}
+          onPress={() => fm.requestDelete([activeTabPath])}
         />
       </View>,
     );
@@ -278,7 +285,7 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
           label={t("modal.file_manager.context.send_to_folder")}
           variant="ghost"
           size="sm"
-          onPress={() => void fm.sendToFolder(activeTabPath)}
+          onPress={() => void fm.sendToFolder([activeTabPath])}
         />
       ) : openable ? (
         <Button
@@ -293,6 +300,19 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
 
   if (loadError) {
     return fileNotice(t("modal.file_manager.viewer.read_failed_kicker"), loadError);
+  }
+
+  const pdf = fm.pdfFile(activeTabPath);
+  if (pdf) {
+    return (
+      <PdfPane
+        key={`${activeTabPath}\0${pdf.size}\0${pdf.stamp}`}
+        fm={fm}
+        vaultName={vaultName}
+        path={activeTabPath}
+        size={pdf.size}
+      />
+    );
   }
 
   if (isImage) {

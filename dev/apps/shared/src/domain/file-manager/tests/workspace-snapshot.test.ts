@@ -170,6 +170,8 @@ describe("workspaceSnapshot", () => {
       fileStates: { "/a.md": { markdownView: "source" } },
       dirtyPaths: ["/a.md"],
       editorDrafts: { "/a.md": "draft" },
+      selectedPaths: ["/a.md", "/notes"],
+      selectionAnchor: "/notes",
     };
     const snap = workspaceSnapshotFromState(state);
     expect(snap.openTabs).toEqual(["/a.md"]);
@@ -177,6 +179,9 @@ describe("workspaceSnapshot", () => {
     expect(snap.explorerCollapsed).toBe(true);
     expect(snap).not.toHaveProperty("dirtyPaths");
     expect(snap).not.toHaveProperty("editorDrafts");
+    // The group stays in RAM.
+    expect(snap).not.toHaveProperty("selectedPaths");
+    expect(snap).not.toHaveProperty("selectionAnchor");
   });
 
   it("hydrates a disk snapshot only when memory is still the cold-open layout", () => {
@@ -343,6 +348,32 @@ describe("workspaceSnapshot", () => {
       "/note.md": { markdownOutlineWidth: 640, wordWrap: false },
       "/plain.txt": { wordWrap: false },
       "/narrow.md": { markdownOutlineWidth: 112 },
+    });
+  });
+
+  it("keeps a PDF's page and zoom, and reads a bad or default one as page 1 and fit", () => {
+    const raw = JSON.stringify({
+      format_version: 1,
+      openTabs: [],
+      activeTabPath: null,
+      expandedPaths: ["/"],
+      selectedPath: null,
+      explorerCollapsed: false,
+      files: {
+        "/book.pdf": { pdfPage: 12, pdfZoom: 1.5, wordWrap: false, searchQuery: "x" },
+        "/fit.pdf": { pdfPage: 3, pdfZoom: "fit" },
+        "/first.pdf": { pdfPage: 1, pdfZoom: 2 },
+        "/bad.pdf": { pdfPage: 2.5, pdfZoom: 9 },
+        "/worse.pdf": { pdfPage: -4, pdfZoom: "wide" },
+        "/note.md": { pdfPage: 3, pdfZoom: 2, wordWrap: false },
+      },
+    });
+
+    expect(parseWorkspaceSnapshot(raw)?.files).toEqual({
+      "/book.pdf": { pdfPage: 12, pdfZoom: 1.5 },
+      "/fit.pdf": { pdfPage: 3 },
+      "/first.pdf": { pdfZoom: 2 },
+      "/note.md": { wordWrap: false },
     });
   });
 

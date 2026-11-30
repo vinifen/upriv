@@ -438,6 +438,14 @@ impl<'a> Eraser<'a> {
         Ok(())
     }
 
+    /// Drop the in-flight batch without flushing and clear queued folder syncs,
+    /// returning the batch's paths so a stopped delete can remove them at once.
+    pub(crate) fn discard_batch(&mut self) -> Vec<PathBuf> {
+        let batch = std::mem::take(&mut self.batch);
+        self.folders.clear();
+        batch.files.into_iter().map(|(path, _, _)| path).collect()
+    }
+
     /// Measuring counts only what is overwritten: nothing in `none` mode or
     /// after Delete now.
     fn counts(&mut self, mode: DeleteMode) -> bool {

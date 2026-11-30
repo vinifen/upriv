@@ -1,4 +1,5 @@
 import { persistableOutlineWidth } from "./outlineWidth";
+import type { PdfZoom } from "./pdfView";
 import { markdownViewMode } from "./workspaceTypes";
 import type {
   MarkdownViewMode,
@@ -11,7 +12,17 @@ import { ancestorFolderPaths, isDescendantPath, remapLogicalPath } from "../file
 export type VaultWorkspaceAction =
   | { type: "toggle_folder"; path: string }
   | { type: "expand_folder"; path: string; force?: boolean }
+  /** Focus one row and make the group that row alone. */
   | { type: "select_path"; path: string }
+  /** Add or take out one row (Ctrl/⌘+click, a phone's checkbox); focus and anchor move to it. */
+  | { type: "toggle_selected"; path: string }
+  /**
+   * A range or select-all, computed from the list's rows; `additive` keeps
+   * the group (Ctrl/⌘+Shift). Focus moves to `focus`; the anchor stays.
+   */
+  | { type: "select_paths"; paths: string[]; focus: string; additive: boolean }
+  /** Keep only the focused row (Esc, the end of a phone's selection mode). */
+  | { type: "clear_selection" }
   | { type: "open_file"; path: string }
   /** A file the user just made: opens in Code view with the outline hidden. */
   | { type: "open_new_file"; path: string }
@@ -41,7 +52,7 @@ export type VaultWorkspaceAction =
   | { type: "start_rename"; path: string }
   | { type: "cancel_rename" }
   | { type: "set_context_menu"; menu: VaultWorkspaceState["contextMenu"] }
-  | { type: "set_delete_target"; target: VaultWorkspaceState["deleteTarget"] }
+  | { type: "set_delete_targets"; targets: VaultWorkspaceState["deleteTargets"] }
   | { type: "set_unsaved_prompt"; prompt: UnsavedPromptAction | null }
   | { type: "set_drag"; source: string | null; target: string | null }
   | { type: "set_file_markdown_view"; path: string; view: MarkdownViewMode }
@@ -52,6 +63,8 @@ export type VaultWorkspaceAction =
   | { type: "set_file_markdown_outline_width"; path: string; width: number }
   | { type: "set_file_word_wrap"; path: string; wrap: boolean }
   | { type: "set_file_search_query"; path: string; query: string }
+  | { type: "set_file_pdf_page"; path: string; page: number }
+  | { type: "set_file_pdf_zoom"; path: string; zoom: PdfZoom }
   | { type: "set_tree_split_percent"; percent: number }
   | { type: "remap_paths"; map: Record<string, string> }
   | { type: "remove_paths"; paths: string[] }
@@ -80,6 +93,13 @@ function remapPath(path: string, map: Record<string, string>): string {
 
 function remapList(paths: string[], map: Record<string, string>): string[] {
   return mergeUniquePaths([], paths.map((p) => remapPath(p, map)).filter(Boolean));
+}
+
+/** Focus `path` and make the group that row alone, anchored there (none for `null`). */
+function selectOnly(
+  path: string | null,
+): Pick<VaultWorkspaceState, "selectedPath" | "selectedPaths" | "selectionAnchor"> {
+  return { selectedPath: path, selectedPaths: path ? [path] : [], selectionAnchor: path };
 }
 
 /** Move `fromPath` to the index of `toPath` in the open-tabs strip. */
@@ -119,6 +139,8 @@ function applyPathMap(
   const openTabs = remapList(state.openTabs, map);
   const activeTabPath = state.activeTabPath ? remapPath(state.activeTabPath, map) : null;
   const selectedPath = state.selectedPath ? remapPath(state.selectedPath, map) : null;
+  const selectedPaths = remapList(state.selectedPaths, map);
+  const selectionAnchor = state.selectionAnchor ? remapPath(state.selectionAnchor, map) : null;
   const renamingPath = state.renamingPath ? remapPath(state.renamingPath, map) : null;
   const expandedPaths = remapList(state.expandedPaths, map);
   const userCollapsedPaths = remapList(state.userCollapsedPaths, map);
@@ -144,6 +166,8 @@ function applyPathMap(
     openTabs,
     activeTabPath,
     selectedPath,
+    selectedPaths,
+    selectionAnchor,
     renamingPath,
     expandedPaths,
     userCollapsedPaths,
@@ -178,6 +202,9 @@ function applyPathRemoval(state: VaultWorkspaceState, paths: string[]): VaultWor
     openTabs,
     activeTabPath,
     selectedPath: state.selectedPath && removed(state.selectedPath) ? null : state.selectedPath,
+    selectedPaths: keep(state.selectedPaths),
+    selectionAnchor:
+      state.selectionAnchor && removed(state.selectionAnchor) ? null : state.selectionAnchor,
     renamingPath: state.renamingPath && removed(state.renamingPath) ? null : state.renamingPath,
     editorDrafts,
     fileStates,
@@ -221,7 +248,7 @@ function activateTab(state: VaultWorkspaceState, path: string): VaultWorkspaceSt
   return {
     ...state,
     activeTabPath: path,
-    selectedPath: path,
+    ...selectOnly(path),
     expandedPaths,
     unsavedPrompt: null,
   };
@@ -293,8 +320,36 @@ export function vaultWorkspaceReducer(
       };
     }
     case "select_path":
-      if (state.selectedPath === action.path) return state;
-      return { ...state, selectedPath: action.path };
+      if (
+        state.selectedPath === action.path &&
+        state.selectionAnchor === action.path &&
+        state.selectedPaths.length === 1 &&
+        state.selectedPaths[0] === action.path
+      ) {
+        return state;
+      }
+      return { ...state, ...selectOnly(action.path) };
+    case "toggle_selected": {
+      const selectedPaths = state.selectedPaths.includes(action.path)
+        ? state.selectedPaths.filter((path) => path !== action.path)
+        : [...state.selectedPaths, action.path];
+      return {
+        ...state,
+        selectedPath: action.path,
+        selectedPaths,
+        selectionAnchor: action.path,
+      };
+    }
+    case "select_paths":
+      return {
+        ...state,
+        selectedPath: action.focus,
+        selectedPaths: action.additive
+          ? mergeUniquePaths(state.selectedPaths, action.paths)
+          : mergeUniquePaths([], action.paths),
+      };
+    case "clear_selection":
+      return { ...state, ...selectOnly(state.selectedPath) };
     case "open_file": {
       const openTabs = state.openTabs.includes(action.path)
         ? state.openTabs
@@ -303,7 +358,7 @@ export function vaultWorkspaceReducer(
         ...state,
         openTabs,
         activeTabPath: action.path,
-        selectedPath: action.path,
+        ...selectOnly(action.path),
         expandedPaths: expandUnlessUserCollapsed(state, ancestorFolderPaths(action.path)),
         unsavedPrompt: null,
       };
@@ -337,12 +392,19 @@ export function vaultWorkspaceReducer(
       }
       const editorDrafts = { ...state.editorDrafts };
       delete editorDrafts[action.path];
-      const selectedPath = state.selectedPath === action.path ? activeTabPath : state.selectedPath;
+      const selection =
+        state.selectedPath === action.path
+          ? selectOnly(activeTabPath)
+          : {
+              selectedPath: state.selectedPath,
+              selectedPaths: state.selectedPaths,
+              selectionAnchor: state.selectionAnchor,
+            };
       return {
         ...state,
         openTabs,
         activeTabPath,
-        selectedPath,
+        ...selection,
         dirtyPaths: state.dirtyPaths.filter((p) => p !== action.path),
         editorDrafts,
         unsavedPrompt: null,
@@ -379,7 +441,8 @@ export function vaultWorkspaceReducer(
         openTabs: action.openTabs,
         activeTabPath: action.activeTabPath,
         expandedPaths: action.expandedPaths.length > 0 ? action.expandedPaths : ["/"],
-        selectedPath: action.selectedPath,
+        // The group is never saved: the saved focus comes back alone.
+        ...selectOnly(action.selectedPath),
         explorerCollapsed: action.explorerCollapsed === true,
         explorerSearchOpen: action.explorerSearchOpen === true,
         explorerSearchQuery: action.explorerSearchQuery,
@@ -437,9 +500,13 @@ export function vaultWorkspaceReducer(
     case "set_context_menu":
       if (state.contextMenu === action.menu) return state;
       return { ...state, contextMenu: action.menu };
-    case "set_delete_target":
-      if (state.deleteTarget === action.target && state.contextMenu === null) return state;
-      return { ...state, deleteTarget: action.target, contextMenu: null };
+    case "set_delete_targets": {
+      const unchanged =
+        state.deleteTargets === action.targets ||
+        (state.deleteTargets.length === 0 && action.targets.length === 0);
+      if (unchanged && state.contextMenu === null) return state;
+      return { ...state, deleteTargets: action.targets, contextMenu: null };
+    }
     case "set_unsaved_prompt":
       if (state.unsavedPrompt === action.prompt) return state;
       return { ...state, unsavedPrompt: action.prompt };
@@ -472,6 +539,10 @@ export function vaultWorkspaceReducer(
       return patchFileState(state, action.path, "wordWrap", action.wrap);
     case "set_file_search_query":
       return patchFileState(state, action.path, "searchQuery", action.query);
+    case "set_file_pdf_page":
+      return patchFileState(state, action.path, "pdfPage", action.page);
+    case "set_file_pdf_zoom":
+      return patchFileState(state, action.path, "pdfZoom", action.zoom);
     case "set_tree_split_percent":
       if (state.treeSplitPercent === action.percent) return state;
       return { ...state, treeSplitPercent: action.percent };

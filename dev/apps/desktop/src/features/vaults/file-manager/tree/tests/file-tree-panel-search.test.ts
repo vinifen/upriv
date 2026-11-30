@@ -220,19 +220,23 @@ describe("FileTreePanel search", () => {
     await waitFor(() => expect(row("report.md")).not.toBeNull());
   });
 
-  it("collapses a folder in the results and opens it again, with nothing saved", async () => {
+  it("collapses a folder in the results and opens it again, saving no folder", async () => {
     await renderPanel({ explorerSearchOpen: true, explorerSearchQuery: "plan" });
     await waitFor(() => expect(row("plan-b.md")).not.toBeNull());
-    const layout = savedLayout();
+    const expanded = JSON.parse(savedLayout()).expandedPaths;
 
     fireEvent.click(row("docs")!);
     expect(row("plan-b.md")).toBeNull();
     expect(row("plan.md")).not.toBeNull();
-    expect(savedLayout()).toBe(layout);
+    // The click selects the folder; the folders saved stay as they were.
+    expect(JSON.parse(savedLayout())).toMatchObject({
+      expandedPaths: expanded,
+      selectedPath: "/docs",
+    });
 
     fireEvent.click(row("docs")!);
     expect(row("plan-b.md")).not.toBeNull();
-    expect(savedLayout()).toBe(layout);
+    expect(JSON.parse(savedLayout()).expandedPaths).toEqual(expanded);
   });
 
   it("leaves the saved folders as they were once the search ends", async () => {

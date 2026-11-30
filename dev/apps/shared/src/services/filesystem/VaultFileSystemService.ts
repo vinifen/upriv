@@ -4,6 +4,8 @@ import type {
   ProblemFileEntry,
   TreeSearchResult,
   HeldItem,
+  MovedPath,
+  PreviewFit,
   VaultFileContent,
   VaultFileLanguage,
 } from "../../domain/file-tree";
@@ -56,12 +58,16 @@ export interface VaultFileSystemService {
   listProblems(vaultId: string): Promise<ProblemFileEntry[]>;
   /** Whether each path is a file, a folder, or gone (`vault_fs_stat`). */
   statPaths(vaultId: string, paths: readonly string[]): Promise<PathKinds>;
+  /** A text file's text or an image's data URL. A PDF is read by range, so it comes back empty. */
   getFileContent(vaultId: string, path: string): Promise<VaultFileContent | null>;
-  /** Free RAM can hold a preview of this file. */
-  previewFits(vaultId: string, path: string): Promise<boolean>;
+  /** Whether free RAM holds a preview of this file, with its size and stamp. */
+  previewFits(vaultId: string, path: string): Promise<PreviewFit>;
+  /** Up to `length` bytes of the file from `offset`; fewer at its end. */
+  readRange(vaultId: string, path: string, offset: number, length: number): Promise<Uint8Array>;
   isFileEditable(vaultId: string, path: string): boolean;
   isFileViewable(vaultId: string, path: string): boolean;
   isFileImage(vaultId: string, path: string): boolean;
+  isFilePdf(vaultId: string, path: string): boolean;
   setFileContent(vaultId: string, path: string, content: string): Promise<number>;
   createFile(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
   importFile(
@@ -103,12 +109,22 @@ export interface VaultFileSystemService {
   ensureFolder(vaultId: string, parentPath: string, folderName: string): Promise<string | null>;
   renamePath(vaultId: string, path: string, newName: string): Promise<string | null>;
   /**
-   * Delete `path` as the job `job` (`vault_fs_delete`), whose Stop
-   * (`job_cancel`) ends the overwrite of what the delete lets go of. A path
-   * gone already counts as deleted.
+   * Delete `paths` in one seal as the job `job` (`vault_fs_delete`), whose
+   * Stop (`job_cancel`) ends the overwrite of what the delete lets go of. A
+   * path gone already counts as deleted.
    */
-  deletePath(vaultId: string, path: string, job: string): Promise<FileDeleteEnd>;
-  movePath(vaultId: string, fromPath: string, toFolderPath: string): Promise<string | null>;
+  deletePaths(vaultId: string, paths: readonly string[], job: string): Promise<FileDeleteEnd>;
+  /**
+   * Move `fromPaths` into the folder `toFolderPath` in one seal
+   * (`vault_fs_move`): where each top-most item went, in order. The first
+   * item that cannot go refuses the whole move with core's error, and nothing
+   * moves.
+   */
+  movePaths(
+    vaultId: string,
+    fromPaths: readonly string[],
+    toFolderPath: string,
+  ): Promise<MovedPath[]>;
   /**
    * Where `path` is in the OS: on the unlocked folder of an encrypted vault,
    * or in a plain-text vault's folder. `attaching` while the unlocked folder
@@ -129,7 +145,7 @@ export interface VaultFileSystemService {
   restoreHeld(vaultId: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
   /**
    * Delete these set-aside items for good as the job `job`
-   * (`vault_fs_held_delete`), whose Stop ends the overwrite as `deletePath`'s
+   * (`vault_fs_held_delete`), whose Stop ends the overwrite as `deletePaths`'s
    * does.
    */
   deleteHeld(vaultId: string, names: string[], job: string): Promise<FsDeleted>;

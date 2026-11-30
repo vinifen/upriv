@@ -3,8 +3,8 @@ import { Button, Modal, ModalFooterActions } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
-/** What Delete now ends early: a delete of the vault, or a delete of its backups. */
-export type DeleteNowSubject = "vault" | "backups";
+/** What Delete now ends early: a delete of the vault, its backups, or files inside it. */
+export type DeleteNowSubject = "vault" | "backups" | "files";
 
 interface DeleteNowModalProps {
   open: boolean;
@@ -32,7 +32,13 @@ export function DeleteNowModal({
   return (
     <Modal
       open={open}
-      title={t(subject === "vault" ? "modal.delete_now.title" : "modal.delete_now.title_backups")}
+      title={t(
+        subject === "vault"
+          ? "modal.delete_now.title"
+          : subject === "backups"
+            ? "modal.delete_now.title_backups"
+            : "modal.delete_now.title_files",
+      )}
       titleIcon="trash"
       contextTitle={contextTitle}
       panelClassName="max-w-md"

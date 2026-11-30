@@ -67,8 +67,8 @@ export const desktopVaultLifecycleService: VaultLifecycleService = {
     return rpcVaultCloseHurry(vaultId);
   },
 
-  attachUnlockedFolder(vaultId, job) {
-    return rpcVaultUnlockedFolderAttach(vaultId, job);
+  attachUnlockedFolder(vaultId, job, decision) {
+    return rpcVaultUnlockedFolderAttach(vaultId, job, decision);
   },
 
   forgetPlainRecord(vaultId, token) {

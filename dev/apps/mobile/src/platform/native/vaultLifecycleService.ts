@@ -17,6 +17,7 @@ import {
   rpcVaultCloseHurry,
   rpcVaultClosePhase,
   rpcVaultOpen,
+  rpcVaultUnlockedFolderAttach,
 } from "@/lib/rpc";
 
 /** Session RAM only — never persist. */
@@ -64,6 +65,10 @@ export const nativeVaultLifecycleService: VaultLifecycleService = {
 
   hurryClose(vaultId) {
     return rpcVaultCloseHurry(vaultId);
+  },
+
+  attachUnlockedFolder(vaultId, job, decision) {
+    return rpcVaultUnlockedFolderAttach(vaultId, job, decision);
   },
 
   forgetPlainRecord(vaultId, token) {

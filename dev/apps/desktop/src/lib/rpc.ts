@@ -8,6 +8,7 @@ import type {
   AppLogFile,
   AppListChanges,
   AttachAnswer,
+  AttachDecision,
   CreateVaultInput,
   CreatedVault,
   DataFolderApplied,
@@ -42,6 +43,8 @@ import type {
   VaultDeleteOutcome,
   BackupDeleteInput,
   BackupDeleteOutcome,
+  MovedPath,
+  PreviewKind,
 } from "@upriv/shared";
 import {
   CORE_RPC_COMMANDS,
@@ -121,6 +124,7 @@ import {
   type PlainLeftover,
   type PlainWipe,
   type VaultCloseState,
+  parseMovedPaths,
 } from "@upriv/shared";
 
 /** Fetch product version from upriv-daemon. */
@@ -332,9 +336,17 @@ export async function rpcFolderStatus(
   );
 }
 
-export async function rpcVaultUnlockedFolderAttach(id: string, job: string): Promise<AttachAnswer> {
+export async function rpcVaultUnlockedFolderAttach(
+  id: string,
+  job: string,
+  decision?: AttachDecision,
+): Promise<AttachAnswer> {
   return parseAttachAnswer(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNLOCKED_FOLDER_ATTACH, { id, job }),
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNLOCKED_FOLDER_ATTACH, {
+      id,
+      job,
+      ...(decision ? { decision } : {}),
+    }),
   );
 }
 
@@ -1205,14 +1217,18 @@ export async function rpcVaultFsEnsureFolder(
 }
 
 /**
- * Delete `path`, as the file manager's job `job` when it names one, whose
- * Stop ends the overwrite of what the delete lets go of.
+ * Delete `paths` in one seal, as the file manager's job `job` when it names
+ * one, whose Stop ends the overwrite of what the delete lets go of.
  */
-export async function rpcVaultFsDelete(id: string, path: string, job?: string): Promise<FsDeleted> {
+export async function rpcVaultFsDelete(
+  id: string,
+  paths: readonly string[],
+  job?: string,
+): Promise<FsDeleted> {
   return requireFsDeleted(
     await desktopInvokeRaw(
       CORE_RPC_COMMANDS.VAULT_FS_DELETE,
-      { id, path, job },
+      { id, paths, job },
       vaultFsDeleteTimeoutMs({ job }),
     ),
     "vault_fs_delete",
@@ -1230,14 +1246,14 @@ export async function rpcVaultFsRename(
   );
 }
 
+/** Move `fromPaths` into `toFolderPath` in one seal: where each top-most item went. */
 export async function rpcVaultFsMove(
   id: string,
-  fromPath: string,
+  fromPaths: readonly string[],
   toFolderPath: string,
-): Promise<{ path: string; revision: number }> {
-  return requirePathRevision(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_MOVE, { id, fromPath, toFolderPath }),
-    "vault_fs_move",
+): Promise<{ moved: MovedPath[]; revision: number }> {
+  return parseMovedPaths(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_MOVE, { id, fromPaths, toFolderPath }),
   );
 }
 
@@ -1247,9 +1263,16 @@ export async function rpcVaultFsOsPath(id: string, path: string): Promise<OsFold
   );
 }
 
-export async function rpcVaultFsPreviewFits(id: string, path: string): Promise<{ fits: boolean }> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_PREVIEW_FITS, { id, path });
-  return { fits: requireRecord(raw, "vault_fs_preview_fits").fits === true };
+/** Whether free RAM holds a preview of the file, with its size and stamp (raw). */
+export async function rpcVaultFsPreviewFits(
+  id: string,
+  path: string,
+  kind: PreviewKind,
+): Promise<unknown> {
+  return requireRecord(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_PREVIEW_FITS, { id, path, kind }),
+    "vault_fs_preview_fits",
+  );
 }
 
 export async function rpcVaultPlainSend(id: string, paths: string[]): Promise<{ files: number }> {

@@ -6,9 +6,9 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
-    "android": "expo run:android",
+    "android": "npm run build:pdf-viewer && expo run:android",
     "ios": "expo run:ios",
-    "android:native": "expo run:android",
+    "android:native": "npm run build:pdf-viewer && expo run:android",
     "prebuild": "expo prebuild",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -16,7 +16,8 @@
     "lint:fix": "node ../../js-lint/bin/run.mjs eslint . --fix",
     "format": "node ../../js-lint/bin/run.mjs prettier --write .",
     "format:check": "node ../../js-lint/bin/run.mjs prettier --check .",
-    "build:ffi": "bash ../../scripts/build-android-ffi.sh"
+    "build:ffi": "bash ../../scripts/build-android-ffi.sh",
+    "build:pdf-viewer": "vite build --config pdf-viewer/vite.config.mjs"
   },
   "dependencies": {
     "@react-navigation/native": "^7.3.14",
@@ -53,9 +54,10 @@
     "babel-preset-expo": "12.0.12",
     "eslint-plugin-react-hooks": "^5.2.0",
     "typescript": "5.7.3",
+    "vite": "6.3.5",
     "vitest": "^3.2.4"
   },
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   }
 }

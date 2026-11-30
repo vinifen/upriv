@@ -87,7 +87,7 @@ export type VaultPipelineListStatus = {
   importingVaultIds?: readonly string[];
   /**
    * The vault a running import into a vault fills, in `importingVaultIds`
-   * too: More options keeps Import into vault…, whose window shows it.
+   * too: More options keeps Import, whose window shows it.
    */
   importIntoVaultIds?: readonly string[];
   /** Waiting open and close jobs — display as `queued` until they start. */
@@ -325,6 +325,12 @@ export interface VaultRow {
    * in, or the vault is deleted.
    */
   importUnfinished?: boolean;
+  /**
+   * Running core job id when `session` is `creating` or `importing`, so a
+   * window that did not start it (e.g. after a reload) can re-attach progress
+   * and Stop.
+   */
+  activeJob?: string | null;
 }
 
 /**

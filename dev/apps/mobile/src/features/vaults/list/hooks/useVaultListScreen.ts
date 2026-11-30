@@ -105,6 +105,7 @@ import {
   useFileManagerSelector,
   useImportIntoJob,
   useOperationLimit,
+  useOrphanedVaultJobs,
   usePasswordChangeJob,
   useStorageChangeJob,
   useToast,
@@ -949,8 +950,29 @@ export function useVaultListScreen() {
   });
 
   const backupNowJob = backupJob.job;
+  const importIntoCloseBackup = importInto.closeBackup;
+  const ownIngestVaultIds = useMemo(
+    () => [
+      ...lifecycle.creatingVaultIds,
+      ...(refusedImport ? [refusedImport.vaultId] : []),
+      ...lifecycle.importingVaultIds,
+      ...contentImportsFillingIds.filter((id) => lifecycle.creatingVaultIds.includes(id)),
+      ...(importIntoJob ? [importIntoJob.vaultId] : []),
+    ],
+    [
+      contentImportsFillingIds,
+      importIntoJob,
+      lifecycle.creatingVaultIds,
+      lifecycle.importingVaultIds,
+      refusedImport,
+    ],
+  );
+  const orphanedJobs = useOrphanedVaultJobs(vaults, ownIngestVaultIds, jobs, {
+    onJobEnded: reloadVaults,
+    onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
+  });
   const pipelineStatus = useMemo(() => {
-    const rowWork = { ...lifecycle.rowWork };
+    const rowWork = { ...orphanedJobs.rowWork, ...lifecycle.rowWork };
     for (const job of [
       exportJob,
       passwordJob,
@@ -967,6 +989,13 @@ export function useVaultListScreen() {
         stoppingSince: job.stoppingSince,
       });
     }
+    if (importIntoCloseBackup) {
+      rowWork[importIntoCloseBackup.vaultId] = vaultRowJobWork({
+        startedAt: importIntoCloseBackup.startedAt,
+        stoppable: importIntoCloseBackup.progress?.stoppable ?? true,
+        stoppingSince: importIntoCloseBackup.stoppingSince,
+      });
+    }
     // A waiting delete's row cancels it; the running one has no row Stop:
     // Delete now, in More options, ends it early.
     Object.assign(rowWork, deletePipeline.rowWork);
@@ -976,10 +1005,12 @@ export function useVaultListScreen() {
       erasingVaultIds: [...lifecycle.erasingVaultIds],
       backingUpVaultIds: [...lifecycle.backingUpVaultIds],
       exportingVaultIds: exportJob ? [exportJob.vaultId] : [],
-      // A password change writing its Back up first zip shows as backing up.
+      // A password change writing its Back up first zip, or an import's close
+      // writing its backup, shows as backing up.
       backupJobVaultIds: [
         ...(backupNowJob ? [backupNowJob.vaultId] : []),
         ...(changeBackupVaultId !== null ? [changeBackupVaultId] : []),
+        ...(importIntoCloseBackup ? [importIntoCloseBackup.vaultId] : []),
       ],
       backupExportVaultIds: backupExport.job ? [backupExport.job.vaultId] : undefined,
       recoveringVaultIds: [lifecycle.plainRemoveJob, rebuildJob].flatMap((job) =>
@@ -1002,7 +1033,9 @@ export function useVaultListScreen() {
       importingVaultIds: [
         ...lifecycle.importingVaultIds,
         ...contentImportsFillingIds.filter((id) => lifecycle.creatingVaultIds.includes(id)),
-        ...(importIntoJob ? [importIntoJob.vaultId] : []),
+        ...(importIntoJob && importIntoCloseBackup?.vaultId !== importIntoJob.vaultId
+          ? [importIntoJob.vaultId]
+          : []),
       ],
       importIntoVaultIds: importIntoJob ? [importIntoJob.vaultId] : undefined,
       queuedVaultIds: [...lifecycle.queuedVaultIds],
@@ -1020,12 +1053,14 @@ export function useVaultListScreen() {
     lifecycle.importingVaultIds,
     lifecycle.plainRemoveJob,
     lifecycle.rowWork,
+    orphanedJobs.rowWork,
     backupExport.job,
     backupNowJob,
     changeBackupVaultId,
     contentImportsFillingIds,
     dataFolderExportJob,
     exportJob,
+    importIntoCloseBackup,
     importIntoJob,
     lifecycle.openingVaultIds,
     lifecycle.queuedOpenVaultIds,
@@ -1058,8 +1093,9 @@ export function useVaultListScreen() {
       else if (storageJob?.vaultId === vaultId) storageChange.stop();
       else if (rebuildJob?.vaultId === vaultId) rebuild.stop();
       else if (backupNowJob?.vaultId === vaultId) backupJob.stop();
+      else if (importIntoCloseBackup?.vaultId === vaultId) importInto.stopBackup();
       else if (importIntoJob?.vaultId === vaultId) importInto.stop();
-      else stopVaultWork(vaultId);
+      else if (!orphanedJobs.stop(vaultId)) stopVaultWork(vaultId);
     },
     [
       backupJob,
@@ -1067,8 +1103,10 @@ export function useVaultListScreen() {
       cancelDelete,
       deletePipeline,
       exportJob,
+      importIntoCloseBackup,
       importInto,
       importIntoJob,
+      orphanedJobs,
       passwordChange,
       passwordJob,
       rebuild,

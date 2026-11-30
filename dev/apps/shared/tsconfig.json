@@ -14,5 +14,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "locales/*.json"]
+  "include": ["src", "locales/*.json"],
+  // The PDF viewer runs in a page: `src/pdf-viewer/tsconfig.json` checks it with the DOM.
+  "exclude": ["src/pdf-viewer"]
 }

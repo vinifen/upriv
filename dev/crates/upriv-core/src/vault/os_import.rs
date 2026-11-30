@@ -1169,7 +1169,7 @@ pub fn abort_import_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
     if vault_dir.host_is_dir()
         && !crate::config::load_vault_config(&vault_dir)
             .is_ok_and(|config| config.importing.is_some())
-        && !crate::runtime_state::vault_recorded_unfinished(root, vault_id)
+        && !super::unfinished::vault_creating_unfinished(root, vault_id, &vault_dir)
     {
         return Err(UprivError::VaultNotImporting);
     }

@@ -38,6 +38,19 @@ dependencies {
   // SAF DocumentFile helpers for content:// vault-root trees.
   implementation "androidx.documentfile:documentfile:1.0.1"
   implementation "androidx.core:core-ktx:1.15.0"
+  // The PDF viewer's WebView: its assets on an https origin, and a message
+  // channel that only that origin can reach.
+  implementation "androidx.webkit:webkit:1.12.1"
+}
+
+// The PDF viewer's page (`UprivPdfView`) ships in the APK's assets; an app
+// built without it would have PDF tabs that never open.
+tasks.named("preBuild") {
+  doFirst {
+    if (!file("src/main/assets/pdf-viewer/index.html").exists()) {
+      throw new GradleException("The PDF viewer page is missing: run `npm run build:pdf-viewer` in apps/mobile.")
+    }
+  }
 }
 
 def safeExtGet(prop, fallback) {

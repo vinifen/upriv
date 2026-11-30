@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import en from "../../../../locales/en.json";
+import es from "../../../../locales/es.json";
 import ptBR from "../../../../locales/pt-BR.json";
 import type { I18nKey } from "../../../i18n/catalog";
 import { interpolate } from "../../../i18n/interpolate";
 import type { I18nParams } from "../../../i18n/types";
+import { parseMarkdownNote } from "../../file-manager/markdownDocument";
 import { parseWorkspaceSnapshot } from "../../file-manager/workspaceSnapshot";
 import {
   buildVaultWelcomeFiles,
@@ -97,6 +99,43 @@ describe("buildVaultWelcomeFiles", () => {
     expect(welcome?.readme).toContain(`**${ptBR["modal.file_manager.markdown.preview"]}**`);
     expect(welcome?.readme).not.toContain("{read}");
     expect(welcome?.readme).not.toContain(ptBR["vault.welcome_readme.field.note"] + ":");
+  });
+
+  it("shows an unlabeled and a labeled hidden block in each language", () => {
+    for (const [locale, catalog] of [
+      ["en", en],
+      ["pt-BR", ptBR],
+      ["es", es],
+    ] as const) {
+      const welcome = buildVaultWelcomeFiles(scratch, { t: translator(catalog), locale, now: NOW });
+      const note = parseMarkdownNote(welcome?.readme ?? "").document;
+      if (note.status !== "ok") throw new Error("expected a parsed note");
+      const blocks = note.blocks.filter((block) => block.type === "code");
+      expect(blocks).toEqual([
+        {
+          type: "code",
+          text: catalog["vault.welcome_readme.secret_example"],
+          lang: null,
+          secret: true,
+        },
+        {
+          type: "code",
+          text: catalog["vault.welcome_readme.secret_labeled_example"],
+          lang: catalog["vault.welcome_readme.secret_labeled_fence"],
+          secret: true,
+        },
+      ]);
+      const inlineCodes = note.blocks.flatMap((block) =>
+        block.type === "paragraph"
+          ? block.children.filter((child) => child.type === "code").map((child) => child.text)
+          : [],
+      );
+      expect(inlineCodes).toContain("```*");
+      expect(inlineCodes).toContain(
+        `\`\`\`*${catalog["vault.welcome_readme.secret_labeled_fence"]}`,
+      );
+      expect(welcome?.readme).not.toMatch(/\{(read|copy|fence)\}/);
+    }
   });
 
   it("keeps user text from turning into Markdown", () => {

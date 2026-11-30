@@ -233,7 +233,7 @@ export function isVaultFileEditable(vaultId: string, path: string): boolean {
   if (isInternalVaultPath(path)) return false;
   const file = getVaultFileContent(vaultId, path);
   if (!file) return false;
-  return file.language !== "binary" && file.language !== "image";
+  return file.language !== "binary" && file.language !== "image" && file.language !== "pdf";
 }
 
 export function isVaultFileViewable(vaultId: string, path: string): boolean {
@@ -247,6 +247,16 @@ export function isVaultFileImage(vaultId: string, path: string): boolean {
   if (isInternalVaultPath(path)) return false;
   const file = getVaultFileContent(vaultId, path);
   return file?.language === "image";
+}
+
+function isVaultFilePdf(vaultId: string, path: string): boolean {
+  if (isInternalVaultPath(path)) return false;
+  return getVaultFileContent(vaultId, path)?.language === "pdf";
+}
+
+/** A mock file's bytes: its text as UTF-8. A mock keeps no bytes of a PDF or a binary file. */
+function mockFileBytes(vaultId: string, path: string): Uint8Array {
+  return new TextEncoder().encode(getVaultFileContent(vaultId, path)?.content ?? "");
 }
 
 export function setVaultFileContent(vaultId: string, path: string, content: string): number {
@@ -353,7 +363,7 @@ async function bytesFromMockSource(source: VaultBinaryByteSource): Promise<Uint8
 
 function contentFromMockBytes(fileName: string, bytes: Uint8Array): string {
   const language = languageFromPath(fileName);
-  if (language === "binary") return "";
+  if (language === "binary" || language === "pdf") return "";
   if (language === "image") return imageDataUrlFromBase64(mockBytesToB64(bytes), fileName);
   return new TextDecoder().decode(bytes);
 }
@@ -495,6 +505,9 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     isFileEditable: isVaultFileEditable,
     isFileViewable: isVaultFileViewable,
     isFileImage: isVaultFileImage,
+    isFilePdf: isVaultFilePdf,
+    readRange: async (vaultId, path, offset, length) =>
+      mockFileBytes(vaultId, path).slice(offset, offset + length),
     setFileContent: async (vaultId, path, content) => setVaultFileContent(vaultId, path, content),
     createFile: async (vaultId, parentPath, baseName) =>
       createVaultFile(vaultId, parentPath, baseName),
@@ -511,9 +524,17 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     ensureFolder: async (vaultId, parentPath, folderName) =>
       ensureVaultFolder(vaultId, parentPath, folderName),
     renamePath: async (vaultId, path, newName) => renameVaultPath(vaultId, path, newName),
-    deletePath: async (vaultId, path) => (deleteVaultPath(vaultId, path) ? "deleted" : "failed"),
-    movePath: async (vaultId, fromPath, toFolderPath) =>
-      moveVaultPath(vaultId, fromPath, toFolderPath),
+    deletePaths: async (vaultId, paths) =>
+      paths.map((path) => deleteVaultPath(vaultId, path)).some(Boolean) ? "deleted" : "failed",
+    // The in-memory vault moves in order and stops at the first item that cannot go.
+    movePaths: async (vaultId, fromPaths, toFolderPath) =>
+      fromPaths.map((from) => {
+        const to = moveVaultPath(vaultId, from, toFolderPath);
+        if (to === null) {
+          throw new RpcError(VAULT_ERROR_CODES.PATH_EXISTS, `cannot move ${from}`);
+        }
+        return { from, to };
+      }),
     osPath: async () => {
       throw new RpcError(
         VAULT_ERROR_CODES.MOUNT_FAILED,
@@ -528,7 +549,11 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
       throw new RpcError(VAULT_ERROR_CODES.HELD_NOT_FOUND, `not held: ${names.join(", ")}`);
     },
     deleteHeld: async () => ({ revision: 0, stopped: false }),
-    previewFits: async () => true,
+    previewFits: async (vaultId, path) => ({
+      fits: true,
+      size: mockFileBytes(vaultId, path).byteLength,
+      stamp: `mock:${getVaultTreeRevision(vaultId)}`,
+    }),
     languageFromPath: (path: string) => languageFromPath(path),
   };
 }

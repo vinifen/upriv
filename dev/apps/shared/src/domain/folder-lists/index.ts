@@ -104,7 +104,7 @@ export {
 } from "./saves";
 export type { AppListChanges, ListLocks, ListsSaved, VaultListChanges } from "./saves";
 export { parseAttachAnswer, parseOsFolderAnswer, parseUnlockedFolderInfo } from "./attach";
-export type { AttachAnswer, OsFolderAnswer, UnlockedFolderInfo } from "./attach";
+export type { AttachAnswer, AttachDecision, OsFolderAnswer, UnlockedFolderInfo } from "./attach";
 export {
   choiceNameLabel,
   fixedChoiceLabel,

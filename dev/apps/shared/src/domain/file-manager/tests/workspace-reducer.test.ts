@@ -386,6 +386,9 @@ describe("vaultWorkspaceReducer", () => {
     expect(state.explorerSearchOpen).toBe(true);
     expect(state.explorerSearchQuery).toBe("report");
     expect(state.dirtyPaths).toEqual(["/tmp.md"]);
+    // The group is never saved: the saved focus comes back alone.
+    expect(state.selectedPaths).toEqual(["/a.md"]);
+    expect(state.selectionAnchor).toBe("/a.md");
   });
 
   it("keeps the search text when the bar closes, and ignores a repeat", () => {
@@ -608,6 +611,100 @@ describe("vaultWorkspaceReducer", () => {
   });
 });
 
+describe("group selection", () => {
+  const ROWS = ["/a.md", "/b.md", "/c.md", "/d.md"];
+  const run = (...actions: Parameters<typeof vaultWorkspaceReducer>[1][]) =>
+    actions.reduce(vaultWorkspaceReducer, createDefaultWorkspaceState());
+
+  it("selects one row, anchored there", () => {
+    const state = run({ type: "select_path", path: "/b.md" });
+    expect(state.selectedPath).toBe("/b.md");
+    expect(state.selectedPaths).toEqual(["/b.md"]);
+    expect(state.selectionAnchor).toBe("/b.md");
+  });
+
+  it("adds and takes out a row with a toggle, moving focus and anchor to it", () => {
+    let state = run(
+      { type: "select_path", path: "/a.md" },
+      { type: "toggle_selected", path: "/c.md" },
+    );
+    expect(state.selectedPaths).toEqual(["/a.md", "/c.md"]);
+    expect(state.selectedPath).toBe("/c.md");
+    expect(state.selectionAnchor).toBe("/c.md");
+    state = vaultWorkspaceReducer(state, { type: "toggle_selected", path: "/a.md" });
+    expect(state.selectedPaths).toEqual(["/c.md"]);
+    expect(state.selectedPath).toBe("/a.md");
+  });
+
+  it("selects a range from the anchor either way, and adds one with additive", () => {
+    let state = run(
+      { type: "select_path", path: "/c.md" },
+      { type: "select_paths", paths: ROWS.slice(0, 3), focus: "/a.md", additive: false },
+    );
+    expect(state.selectedPaths).toEqual(["/a.md", "/b.md", "/c.md"]);
+    expect(state.selectedPath).toBe("/a.md");
+    expect(state.selectionAnchor).toBe("/c.md");
+    state = vaultWorkspaceReducer(state, {
+      type: "select_paths",
+      paths: ["/c.md", "/d.md"],
+      focus: "/d.md",
+      additive: true,
+    });
+    expect(state.selectedPaths).toEqual(ROWS);
+  });
+
+  it("keeps only the focused row on clear", () => {
+    const state = run(
+      { type: "select_paths", paths: ROWS, focus: "/b.md", additive: false },
+      { type: "clear_selection" },
+    );
+    expect(state.selectedPaths).toEqual(["/b.md"]);
+    expect(state.selectionAnchor).toBe("/b.md");
+  });
+
+  it("follows a rename and a move, and drops what a delete took", () => {
+    let state = run(
+      { type: "select_path", path: "/docs" },
+      { type: "toggle_selected", path: "/docs/a.md" },
+      { type: "toggle_selected", path: "/b.md" },
+    );
+    state = vaultWorkspaceReducer(state, { type: "remap_paths", map: { "/docs": "/papers" } });
+    expect(state.selectedPaths).toEqual(["/papers", "/papers/a.md", "/b.md"]);
+    state = vaultWorkspaceReducer(state, { type: "remap_paths", map: { "/b.md": "/shelf/b.md" } });
+    expect(state.selectedPaths).toEqual(["/papers", "/papers/a.md", "/shelf/b.md"]);
+    expect(state.selectionAnchor).toBe("/shelf/b.md");
+    state = vaultWorkspaceReducer(state, { type: "remove_paths", paths: ["/papers"] });
+    expect(state.selectedPaths).toEqual(["/shelf/b.md"]);
+    state = vaultWorkspaceReducer(state, { type: "remove_paths", paths: ["/shelf/b.md"] });
+    expect(state.selectedPaths).toEqual([]);
+    expect(state.selectionAnchor).toBeNull();
+  });
+
+  it("makes the group the file an open, a tab switch, or a close shows", () => {
+    let state = run(
+      { type: "open_file", path: "/a.md" },
+      { type: "open_file", path: "/b.md" },
+      { type: "select_paths", paths: ROWS, focus: "/b.md", additive: false },
+    );
+    state = vaultWorkspaceReducer(state, { type: "set_active_tab", path: "/a.md" });
+    expect(state.selectedPaths).toEqual(["/a.md"]);
+    state = vaultWorkspaceReducer(state, { type: "close_tab", path: "/a.md" });
+    expect(state.selectedPath).toBe("/b.md");
+    expect(state.selectedPaths).toEqual(["/b.md"]);
+    state = vaultWorkspaceReducer(state, { type: "open_file", path: "/c.md" });
+    expect(state.selectedPaths).toEqual(["/c.md"]);
+  });
+
+  it("keeps the group when a tab that is not focused closes", () => {
+    const state = run(
+      { type: "open_file", path: "/a.md" },
+      { type: "select_paths", paths: ["/b.md", "/c.md"], focus: "/c.md", additive: false },
+      { type: "close_tab", path: "/a.md" },
+    );
+    expect(state.selectedPaths).toEqual(["/b.md", "/c.md"]);
+  });
+});
+
 describe("discard_all_dirty", () => {
   it("drops every unsaved draft", () => {
     let state = createDefaultWorkspaceState();
@@ -706,6 +803,8 @@ describe("vaultWorkspaceReducer no-ops", () => {
   const state = {
     ...createDefaultWorkspaceState(),
     selectedPath: "/a.md",
+    selectedPaths: ["/a.md"],
+    selectionAnchor: "/a.md",
     treeRevision: 4,
     dragSourcePath: "/a.md",
     dropTargetPath: "/docs",
@@ -716,7 +815,7 @@ describe("vaultWorkspaceReducer no-ops", () => {
     ["the same tree revision", { type: "tree_mutated", revision: 4 }],
     ["a rename cancel with none running", { type: "cancel_rename" }],
     ["clearing a closed context menu", { type: "set_context_menu", menu: null }],
-    ["clearing a closed delete prompt", { type: "set_delete_target", target: null }],
+    ["clearing a closed delete prompt", { type: "set_delete_targets", targets: [] }],
     ["clearing a closed unsaved prompt", { type: "set_unsaved_prompt", prompt: null }],
     ["the same drag", { type: "set_drag", source: "/a.md", target: "/docs" }],
   ] as const)("keeps the state for %s", (_label, action) => {

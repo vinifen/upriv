@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   jobProgressLine,
   jobProgressPercent,
@@ -8,7 +8,7 @@ import {
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
-import { ElapsedTime } from "./ElapsedTime";
+import { JobStepLine } from "./JobStepLine";
 
 interface JobProgressBarProps {
   /** `null` until core first answers `job_status`. */
@@ -26,7 +26,7 @@ interface JobProgressBarProps {
  */
 export function JobProgressBar({ progress, startedAt, label, copy }: JobProgressBarProps) {
   const { t } = useTranslation();
-  const { colors, typography } = useTheme();
+  const { colors } = useTheme();
   const percent = jobProgressPercent(progress);
   const line = jobProgressLine(progress, copy);
 
@@ -47,12 +47,7 @@ export function JobProgressBar({ progress, startedAt, label, copy }: JobProgress
           ]}
         />
       </View>
-      <View style={styles.line}>
-        <Text style={[typography.body, styles.lineText, { color: colors.onSurface }]}>
-          {startedAt === null ? t("vault.status.queued") : t(line.key, line.params)}
-        </Text>
-        <ElapsedTime startedAt={startedAt} layout="inline" />
-      </View>
+      <JobStepLine text={t(line.key, line.params)} startedAt={startedAt} />
     </>
   );
 }
@@ -65,6 +60,4 @@ const styles = StyleSheet.create({
   },
   fill: { height: "100%", borderRadius: radii.full },
   fillMeasuring: { width: "25%", opacity: 0.5 },
-  line: { flexDirection: "row", alignItems: "baseline", gap: spacing.md },
-  lineText: { flex: 1 },
 });

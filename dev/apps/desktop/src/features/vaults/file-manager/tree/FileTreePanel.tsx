@@ -6,10 +6,12 @@ import {
   useState,
   type CSSProperties,
   type DragEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type Ref,
   type RefObject,
 } from "react";
+import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { Icon } from "@/components/icons";
 import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -31,8 +33,11 @@ import {
   LOGICAL_FILE_NAME_MAX_LENGTH,
   isTreeStatusRow,
   nodeRows,
+  pathsActedOn,
+  rangeBetween,
   renameBasenameSelection,
   searchResultRows,
+  selectableRowPaths,
   sessionPathKind,
   visibleTreeRows,
   EXPLORER_SEARCH_MATCH_LIMIT,
@@ -67,11 +72,25 @@ interface FileTreeRowActions {
   toggleFolder: (path: string) => void;
   openFile: (path: string) => void;
   commitRename: (path: string, name: string) => void;
-  movePath: (fromPath: string, toFolderPath: string) => void;
+  movePaths: (fromPaths: readonly string[], toFolderPath: string) => void;
+  requestDelete: (paths: readonly string[]) => void;
   importOsDrop: FileManagerApi["importOsDrop"];
   showError: (error: unknown) => void;
   /** The drag as it is now. Hovering one row does not draw the others. */
   drag: () => { source: string | null; target: string | null };
+  /** What an action on `path` acts on: its group, or the row alone (`pathsActedOn`). */
+  actedOn: (path: string) => string[];
+  /**
+   * A click on a row a group can hold: alone it selects the row, and the
+   * caller opens or toggles it; Ctrl/⌘ toggles it into the group; Shift
+   * selects the range from the anchor (Ctrl/⌘+Shift adds it). Answers
+   * whether the click stays a selection only.
+   */
+  select: (path: string, keys: { toggle: boolean; range: boolean }) => boolean;
+  /** ↑ or ↓ from `path`: focus the next row a group can hold, extending the range with Shift. */
+  step: (path: string, by: 1 | -1, extend: boolean) => void;
+  /** Ctrl/⌘+A: every row of the list a group can hold. */
+  selectAll: (focus: string) => void;
 }
 
 interface FileTreeRowProps {
@@ -80,7 +99,12 @@ interface FileTreeRowProps {
   isFolder: boolean;
   depth: number;
   isExpanded: boolean;
+  /** In the group: it looks selected. */
   isSelected: boolean;
+  /** The focused row of a group of 2 or more: it wears a ring. */
+  isFocused: boolean;
+  /** A group can hold it: a file or folder, not a placeholder or an import on its way. */
+  selectable: boolean;
   isDirty: boolean;
   pathKind: SessionPathKind | null;
   isRenaming: boolean;
@@ -124,6 +148,8 @@ const FileTreeRow = memo(function FileTreeRow({
   depth,
   isExpanded,
   isSelected,
+  isFocused,
+  selectable,
   isDirty,
   pathKind,
   isRenaming,
@@ -149,9 +175,10 @@ const FileTreeRow = memo(function FileTreeRow({
     if (isRenaming) setRenameValue(name);
   }, [isRenaming, name]);
 
+  // A row of a group opens the group's menu; any other row is selected alone first.
   const openContextMenu = (clientX: number, clientY: number) => {
+    if (actions.actedOn(path).length < 2) dispatch({ type: "select_path", path });
     dispatch({ type: "set_context_menu", menu: { x: clientX, y: clientY, path } });
-    dispatch({ type: "select_path", path });
   };
 
   const handleActivate = () => {
@@ -161,6 +188,35 @@ const FileTreeRow = memo(function FileTreeRow({
       return;
     }
     actions.openFile(path);
+  };
+
+  const handleClick = (event: MouseEvent) => {
+    if (isRenaming) return;
+    if (selectable) {
+      const keys = { toggle: event.ctrlKey || event.metaKey, range: event.shiftKey };
+      if (actions.select(path, keys)) return;
+    }
+    handleActivate();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (isRenaming || event.target instanceof HTMLInputElement) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handleActivate();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      actions.step(path, event.key === "ArrowDown" ? 1 : -1, event.shiftKey);
+    } else if (mod && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      actions.selectAll(path);
+    } else if (event.key === "Escape") {
+      dispatch({ type: "clear_selection" });
+    } else if (event.key === "Delete" && selectable) {
+      event.preventDefault();
+      actions.requestDelete(actions.actedOn(path));
+    }
   };
 
   const handleContextMenu = (event: MouseEvent) => {
@@ -229,7 +285,7 @@ const FileTreeRow = memo(function FileTreeRow({
   const handleDragOver = (event: DragEvent) => {
     const { source, target } = actions.drag();
     if (source) {
-      if (isDescendantPath(source, dropFolderPath)) {
+      if (actions.actedOn(source).some((dragged) => isDescendantPath(dragged, dropFolderPath))) {
         event.stopPropagation();
         allowFileManagerDrop(event, "none");
         if (target) {
@@ -262,7 +318,10 @@ const FileTreeRow = memo(function FileTreeRow({
     }
 
     const from = actions.drag().source ?? event.dataTransfer.getData("text/plain");
-    if (from && !isDescendantPath(from, dropFolderPath)) actions.movePath(from, dropFolderPath);
+    const dragged = from ? actions.actedOn(from) : [];
+    if (dragged.length > 0 && !dragged.some((one) => isDescendantPath(one, dropFolderPath))) {
+      actions.movePaths(dragged, dropFolderPath);
+    }
     dispatch({ type: "set_drag", source: null, target: null });
   };
 
@@ -277,18 +336,17 @@ const FileTreeRow = memo(function FileTreeRow({
   return (
     <div
       data-tree-row=""
+      data-tree-path={path}
       role={isRenaming ? undefined : "button"}
       tabIndex={isRenaming ? -1 : 0}
+      aria-pressed={selectable ? isSelected : undefined}
       draggable={!isRoot && !isRenaming && !isPending && !isQueueSlot}
-      onClick={handleActivate}
-      onKeyDown={(event) => {
-        if (isRenaming) return;
-        if (event.target instanceof HTMLInputElement) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          handleActivate();
-        }
+      onMouseDown={(event) => {
+        // A Shift range is a selection, not a text selection.
+        if (event.shiftKey && selectable) event.preventDefault();
       }}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
       onDragEnter={handleDragOver}
@@ -305,6 +363,8 @@ const FileTreeRow = memo(function FileTreeRow({
         isSelected
           ? "bg-[color-mix(in_srgb,var(--on-surface)_6%,transparent)] text-on-surface hover:bg-surface-container-highest"
           : "text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface",
+        "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--accent)]",
+        isFocused ? "ring-1 ring-inset ring-[var(--accent)]/60" : "",
         isDragging ? "opacity-50" : "",
         isProcessing ? "animate-pulse" : isPending ? "opacity-75" : "",
         dropZone ? DROP_ZONE_ROUNDING[dropZone] : "",
@@ -469,33 +529,50 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
 /**
  * The file manager's deletes, Set-aside data's Delete for good too, once they
  * run past one second: Deleting files…, how long core has run them (Queued
- * while they wait for their lane), and Stop, which ends their overwrite and
- * leaves the rest for the next normal close.
+ * while they wait for their lane), and Stop, which asks first before removing
+ * what was not overwritten yet as it is.
  */
 function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
   const work = fm.deleteWork;
   const asked = useElapsed(work?.requestedAt ?? null);
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false);
+
+  useEffect(() => {
+    if (!work || work.stoppingSince !== null) setConfirmStopOpen(false);
+  }, [work]);
+
   if (!work || !asked?.visible) return null;
   return (
-    <div
-      role="status"
-      className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
-    >
-      <Icon name="trash" size={11} className="shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">{t("modal.file_manager.deleting")}</span>
-      {work.startedAt === null ? (
-        <span className="shrink-0">{t("vault.status.queued")}</span>
-      ) : (
-        <ElapsedTime startedAt={work.startedAt} layout="inline" />
-      )}
-      <JobStopButton
-        stoppingSince={work.stoppingSince}
-        stoppable={work.stoppable}
-        onStop={fm.stopDeletes}
-        size="sm"
+    <>
+      <div
+        role="status"
+        className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
+      >
+        <Icon name="trash" size={11} className="shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1">{t("modal.file_manager.deleting")}</span>
+        {work.startedAt === null ? (
+          <span className="shrink-0">{t("vault.status.queued")}</span>
+        ) : work.stoppingSince === null ? (
+          <ElapsedTime startedAt={work.startedAt} layout="inline" />
+        ) : null}
+        <JobStopButton
+          stoppingSince={work.stoppingSince}
+          stoppable={work.stoppable}
+          onStop={() => setConfirmStopOpen(true)}
+          size="sm"
+        />
+      </div>
+      <DeleteNowModal
+        open={confirmStopOpen && work.stoppingSince === null}
+        subject="files"
+        onCancel={() => setConfirmStopOpen(false)}
+        onConfirm={() => {
+          setConfirmStopOpen(false);
+          fm.stopDeletes();
+        }}
       />
-    </div>
+    </>
   );
 }
 
@@ -676,12 +753,17 @@ function FileTreeRows({
     if (searching) toggleSearchFolder(path);
     else fm.dispatch({ type: "toggle_folder", path });
   };
+  /** The rows of the list a group can hold, in order: what a range, a step, or select-all walks. */
+  const selectableRef = useRef<readonly string[]>([]);
+  const scrollRefRef = useRef(scrollRef);
+  scrollRefRef.current = scrollRef;
   const [actions] = useState<FileTreeRowActions>(() => ({
     dispatch: (action) => fmRef.current.dispatch(action),
     toggleFolder: (path) => toggleFolderRef.current(path),
     openFile: (path) => fmRef.current.openFile(path),
     commitRename: (path, name) => fmRef.current.commitRename(path, name),
-    movePath: (fromPath, toFolderPath) => fmRef.current.movePath(fromPath, toFolderPath),
+    movePaths: (fromPaths, toFolderPath) => fmRef.current.movePaths(fromPaths, toFolderPath),
+    requestDelete: (paths) => fmRef.current.requestDelete(paths),
     importOsDrop: (parentPath, snapshot, options) =>
       fmRef.current.importOsDrop(parentPath, snapshot, options),
     showError: (error) => fmRef.current.showError(error),
@@ -689,6 +771,55 @@ function FileTreeRows({
       source: fmRef.current.workspace.dragSourcePath,
       target: fmRef.current.workspace.dropTargetPath,
     }),
+    actedOn: (path) => pathsActedOn(path, fmRef.current.workspace.selectedPaths),
+    select: (path, { toggle, range }) => {
+      const { dispatch, workspace } = fmRef.current;
+      if (range) {
+        dispatch({
+          type: "select_paths",
+          paths: rangeBetween(selectableRef.current, workspace.selectionAnchor, path),
+          focus: path,
+          additive: toggle,
+        });
+        return true;
+      }
+      if (toggle) {
+        dispatch({ type: "toggle_selected", path });
+        return true;
+      }
+      dispatch({ type: "select_path", path });
+      return false;
+    },
+    step: (path, by, extend) => {
+      const rows = selectableRef.current;
+      const next = rows[rows.indexOf(path) + by];
+      if (!next) return;
+      const { dispatch, workspace } = fmRef.current;
+      if (extend) {
+        const anchor = workspace.selectionAnchor ?? path;
+        dispatch({
+          type: "select_paths",
+          paths: rangeBetween(rows, anchor, next),
+          focus: next,
+          additive: false,
+        });
+      } else {
+        dispatch({ type: "select_path", path: next });
+      }
+      // The next row is within the drawn window's margin, so it is in the DOM.
+      const row = [
+        ...(scrollRefRef.current.current?.querySelectorAll<HTMLElement>("[data-tree-path]") ?? []),
+      ].find((element) => element.dataset.treePath === next);
+      row?.focus();
+      row?.scrollIntoView?.({ block: "nearest" });
+    },
+    selectAll: (focus) =>
+      fmRef.current.dispatch({
+        type: "select_paths",
+        paths: [...selectableRef.current],
+        focus,
+        additive: false,
+      }),
   }));
   const [retryFolder] = useState(() => (path: string) => fmRef.current.retryFolder(path));
 
@@ -724,21 +855,31 @@ function FileTreeRows({
       workspace.renamingPath,
     ],
   );
+  const selectable = useMemo(
+    () => selectableRowPaths(rows, pendingImportPaths),
+    [pendingImportPaths, rows],
+  );
+  selectableRef.current = selectable;
+  const selectableSet = useMemo(() => new Set(selectable), [selectable]);
   const expanded = useMemo(() => new Set(workspace.expandedPaths), [workspace.expandedPaths]);
   const dirty = useMemo(() => new Set(workspace.dirtyPaths), [workspace.dirtyPaths]);
+  const selected = useMemo(() => new Set(workspace.selectedPaths), [workspace.selectedPaths]);
+  const focused = workspace.selectedPaths.length >= 2 ? workspace.selectedPath : null;
+  const dragged = useMemo(
+    () =>
+      new Set(
+        workspace.dragSourcePath
+          ? pathsActedOn(workspace.dragSourcePath, workspace.selectedPaths)
+          : [],
+      ),
+    [workspace.dragSourcePath, workspace.selectedPaths],
+  );
   const dropZones = useMemo(
     () => treeDropZoneEdges(nodeRows(rows), workspace.dropTargetPath),
     [rows, workspace.dropTargetPath],
   );
   const { start, end, before, after } = useRowWindow(scrollRef, rows.length);
-  const {
-    activeTabPath,
-    renamingPath,
-    dragSourcePath,
-    sessionCreatedPaths,
-    sessionModifiedPaths,
-    dirtyPaths,
-  } = workspace;
+  const { renamingPath, sessionCreatedPaths, sessionModifiedPaths, dirtyPaths } = workspace;
   const searchWaiting = searching && !searchTree;
   const searchFailed = searchResults.failed;
   const searchTruncated = searching && searchResults.truncated;
@@ -756,11 +897,13 @@ function FileTreeRows({
         isFolder,
         depth,
         isExpanded: isFolder && (searching ? !searchCollapsed.has(path) : expanded.has(path)),
-        isSelected: activeTabPath === path,
+        isSelected: selected.has(path),
+        isFocused: focused === path,
+        selectable: selectableSet.has(path),
         isDirty: !isFolder && dirty.has(path),
         pathKind: sessionPathKind(kinds, path),
         isRenaming: renamingPath === path,
-        isDragging: dragSourcePath === path,
+        isDragging: dragged.has(path),
         dropZone: dropZones.get(path) ?? null,
         isPending: pendingImportPaths.has(path),
         isWalkPlaceholder,
@@ -829,13 +972,12 @@ function FileTreeRows({
     );
   }, [
     actions,
-    activeTabPath,
     after,
     before,
     dirty,
     dirtyPaths,
     displayTree,
-    dragSourcePath,
+    dragged,
     dropZones,
     end,
     expanded,
@@ -852,6 +994,9 @@ function FileTreeRows({
     searchTruncated,
     searchWaiting,
     searching,
+    selectableSet,
+    selected,
+    focused,
     sessionCreatedPaths,
     sessionModifiedPaths,
     start,
@@ -941,7 +1086,8 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
 
     const source = fm.workspace.dragSourcePath;
     if (source) {
-      if (getParentPath(source) === "/") {
+      const dragged = pathsActedOn(source, fm.workspace.selectedPaths);
+      if (dragged.every((path) => getParentPath(path) === "/")) {
         allowFileManagerDrop(event, "none");
         return;
       }
@@ -969,7 +1115,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
     }
 
     const from = fm.workspace.dragSourcePath ?? event.dataTransfer.getData("text/plain");
-    if (from && getParentPath(from) !== "/") fm.movePath(from, "/");
+    if (from) fm.movePaths(pathsActedOn(from, fm.workspace.selectedPaths), "/");
     fm.dispatch({ type: "set_drag", source: null, target: null });
   };
 

@@ -17,6 +17,10 @@ interface FileManagerTabBarProps {
   workspace: VaultWorkspaceState;
   onWorkspaceAction: (action: VaultWorkspaceAction) => void;
   onDelete: (path: string) => void;
+  /** Save one tab's file, from its menu. */
+  onSaveFile: (path: string) => void;
+  /** Save every unsaved file, from a tab's menu. */
+  onSaveAll: () => void;
   isPathPending: (path: string) => boolean;
   onSave?: () => void;
   showSave?: boolean;
@@ -36,6 +40,8 @@ export function FileManagerTabBar({
   workspace,
   onWorkspaceAction,
   onDelete,
+  onSaveFile,
+  onSaveAll,
   isPathPending,
   onSave,
   showSave = false,
@@ -268,19 +274,32 @@ export function FileManagerTabBar({
           x={tabMenu.x}
           y={tabMenu.y}
           title={fileBaseName(tabMenu.path)}
-          items={fileTabMenuItems(openTabs, { pending: isPathPending(tabMenu.path) }).map(
-            (item): ContextMenuItem => ({
-              id: item.id,
-              icon: item.icon,
-              label: t(item.labelKey),
-              danger: item.danger,
-              onSelect: () => {
-                const { path } = tabMenu;
-                if (item.id === "delete") onDelete(path);
-                else onWorkspaceAction(fileTabMenuAction(openTabs, path, item.id));
-              },
-            }),
-          )}
+          items={fileTabMenuItems(openTabs, {
+            pending: isPathPending(tabMenu.path),
+            dirty: isPathDirty(workspace, tabMenu.path),
+            dirtyCount: workspace.dirtyPaths.length,
+          }).map((item): ContextMenuItem => ({
+            id: item.id,
+            icon: item.icon,
+            label: t(item.labelKey),
+            danger: item.danger,
+            onSelect: () => {
+              const { path } = tabMenu;
+              switch (item.id) {
+                case "save":
+                  onSaveFile(path);
+                  return;
+                case "save_all":
+                  onSaveAll();
+                  return;
+                case "delete":
+                  onDelete(path);
+                  return;
+                default:
+                  onWorkspaceAction(fileTabMenuAction(openTabs, path, item.id));
+              }
+            },
+          }))}
           onClose={() => setTabMenu(null)}
         />
       ) : null}

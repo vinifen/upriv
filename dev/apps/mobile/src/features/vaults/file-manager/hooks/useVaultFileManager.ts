@@ -8,6 +8,7 @@ import {
   fileBaseName,
   fileNameErrorI18nKey,
   treeMarkBehindRead,
+  VAULT_ERROR_CODES,
   findNode,
   formatImportOutcomeToast,
   formatStoppedImportToast,
@@ -52,7 +53,9 @@ import {
   removeNode,
   activeImportWriteForPath,
   releaseLandedImportPaths,
+  topMostPaths,
   type ActiveImportWrite,
+  type FileDeleteTarget,
   type FileManagerEntry,
   type FileTreeNode,
   type FileNameErrorCode,
@@ -257,10 +260,11 @@ export function useVaultFileManager({
 
   const { toast, show: showToast, dismiss: dismissToast } = useToast(2800);
 
+  /** Put these files and folders in a plain-text vault's folder. */
   const sendToFolder = useCallback(
-    async (path: string) => {
+    async (paths: readonly string[]) => {
       try {
-        const files = await fs.sendToFolder(vaultId, [path]);
+        const files = await fs.sendToFolder(vaultId, [...paths]);
         if (files > 0) {
           showToast(t("modal.file_manager.toast.folder_sending", { count: files }));
         }
@@ -272,10 +276,11 @@ export function useVaultFileManager({
     [fs, showToast, syncTree, t, vaultId],
   );
 
+  /** Take these files and folders out of a plain-text vault's folder; the vault keeps them. */
   const removeFromFolder = useCallback(
-    async (path: string) => {
+    async (paths: readonly string[]) => {
       try {
-        const { removed, kept } = await fs.removeFromFolder(vaultId, [path]);
+        const { removed, kept } = await fs.removeFromFolder(vaultId, [...paths]);
         showToast(
           kept > 0
             ? t("modal.file_manager.toast.folder_kept", { count: kept })
@@ -311,11 +316,12 @@ export function useVaultFileManager({
     unresolvedImportPaths,
     onReadFailed: showReadFailed,
   });
+  const sendOneToFolder = useCallback((path: string) => sendToFolder([path]), [sendToFolder]);
   const markOpened = useFolderFallback(
     workspace.activeTabPath,
     workspace.activeTabPath !== null && contents[workspace.activeTabPath]?.state === "too_large",
     folderPresence,
-    sendToFolder,
+    sendOneToFolder,
   );
 
   /**
@@ -951,36 +957,60 @@ export function useVaultFileManager({
     [dispatch, fs, nameErrorMessage, showToast, syncTree, t, vaultId],
   );
 
-  const movePath = useCallback(
-    (fromPath: string, toFolderPath: string) => {
-      void fs.movePath(vaultId, fromPath, toFolderPath).then(async (newPath) => {
-        if (!newPath) {
-          showToast(t("modal.file_manager.toast.move_failed"));
-          return;
-        }
-        if (newPath === fromPath) return;
-        await syncTree();
-        dispatch({ type: "remap_paths", map: { [fromPath]: newPath } });
-      });
+  /**
+   * Move these rows, the top-most of them, into `toFolderPath` in one seal.
+   * The first that cannot go refuses the whole move: nothing moves, and the
+   * toast says why.
+   */
+  const movePaths = useCallback(
+    (fromPaths: readonly string[], toFolderPath: string) => {
+      const moving = topMostPaths(fromPaths).filter((path) => getParentPath(path) !== toFolderPath);
+      if (moving.length === 0) return;
+      void fs.movePaths(vaultId, moving, toFolderPath).then(
+        async (moved) => {
+          await syncTree();
+          const map = Object.fromEntries(
+            moved.filter(({ from, to }) => from !== to).map(({ from, to }) => [from, to]),
+          );
+          if (Object.keys(map).length > 0) dispatch({ type: "remap_paths", map });
+        },
+        (error: unknown) =>
+          showToast(t(mobileErrorI18nKey(error, "modal.file_manager.toast.move_failed"))),
+      );
     },
     [dispatch, fs, showToast, syncTree, t, vaultId],
   );
 
   /**
-   * Take `path` off the tree at once, with any import still on its way into
-   * it, while core deletes it as one of the file manager's delete jobs. Its
-   * tabs close once core confirms, so a failed delete keeps their edits; it
-   * says so and shows the tree core holds. A Stop before core started it
-   * leaves the path where it was; a Stop after keeps the delete.
+   * Take `targets` off the tree at once, with any import still on its way
+   * into them, while core deletes them in one seal as one of the file
+   * manager's delete jobs. Their tabs close once core confirms, so a failed
+   * delete keeps their edits; it says so and shows the tree core holds. A
+   * Stop before core started it leaves them where they were; a Stop after
+   * keeps the delete.
    */
   const deleteNow = useCallback(
-    (path: string, name: string) => {
-      setTree((prev) => removeNode(prev, path));
-      setPendingImports((prev) => dropPendingUnder(prev, path));
-      setActiveImportWrites((prev) => dropActiveImportWritesUnder(prev, path));
-      void runDelete((job) => fs.deletePath(vaultId, path, job)).then(async (ended) => {
+    (targets: readonly FileDeleteTarget[]) => {
+      const paths = targets.map((target) => target.path);
+      setTree((prev) => paths.reduce(removeNode, prev));
+      setPendingImports((prev) =>
+        paths.reduce<PendingImportEntry[]>((left, path) => dropPendingUnder(left, path), prev),
+      );
+      setActiveImportWrites((prev) =>
+        paths.reduce<ActiveImportWrite[]>(
+          (left, path) => dropActiveImportWritesUnder(left, path),
+          prev,
+        ),
+      );
+      void runDelete((job) => fs.deletePaths(vaultId, paths, job)).then(async (ended) => {
         if (ended === "failed") {
-          showToast(t("modal.file_manager.toast.delete_failed", { name }));
+          showToast(
+            targets.length === 1
+              ? t("modal.file_manager.toast.delete_failed", { name: targets[0]!.name })
+              : t("modal.file_manager.toast.delete_group_failed", {
+                  count: String(targets.length),
+                }),
+          );
           await reloadTree();
           return;
         }
@@ -989,18 +1019,29 @@ export function useVaultFileManager({
           return;
         }
         if (ended === "stopped") deleteStopped();
-        dispatch({ type: "remove_paths", paths: [path] });
+        dispatch({ type: "remove_paths", paths });
         await syncTree().catch(() => undefined);
       });
     },
     [deleteStopped, dispatch, fs, reloadTree, runDelete, setTree, showToast, syncTree, t, vaultId],
   );
 
+  /**
+   * Delete these rows, the top-most of them: asks first unless the vault's
+   * settings say not to. The root, a placeholder, and a queue slot are never
+   * deleted.
+   */
   const requestDelete = useCallback(
-    (path: string) => {
-      if (path === "/" || isImportWalkPlaceholderPath(path) || isImportQueueSlotPath(path)) return;
-      const node = nodeAt(path);
-      if (!node) return;
+    (paths: readonly string[]) => {
+      const targets: FileDeleteTarget[] = [];
+      for (const path of topMostPaths(paths)) {
+        if (path === "/" || isImportWalkPlaceholderPath(path) || isImportQueueSlotPath(path)) {
+          continue;
+        }
+        const node = nodeAt(path);
+        if (node) targets.push({ path, name: node.name, isFolder: node.type === "folder" });
+      }
+      if (targets.length === 0) return;
       // A settings read that fails still asks: deleting is permanent.
       void vaultService
         .getSettings(vaultId)
@@ -1009,14 +1050,8 @@ export function useVaultFileManager({
           () => true,
         )
         .then((asksFirst) => {
-          if (!asksFirst) {
-            deleteNow(path, node.name);
-            return;
-          }
-          dispatch({
-            type: "set_delete_target",
-            target: { path, name: node.name, isFolder: node.type === "folder" },
-          });
+          if (asksFirst) dispatch({ type: "set_delete_targets", targets });
+          else deleteNow(targets);
         });
     },
     [deleteNow, dispatch, nodeAt, vaultId, vaultService],
@@ -1034,12 +1069,36 @@ export function useVaultFileManager({
     })().catch(() => showToast(t("modal.file_manager.toast.confirm_delete_save_failed")));
   }, [showToast, t, vaultId, vaultService]);
 
+  /**
+   * The phone's selection mode: rows show a checkbox and a tap toggles one
+   * (the group itself is the workspace's). RAM only. It ends with Done,
+   * Android Back, or once its group is empty.
+   */
+  const [selecting, setSelecting] = useState(false);
+  const startSelecting = useCallback(
+    (path: string) => {
+      dispatch({ type: "select_path", path });
+      setSelecting(true);
+    },
+    [dispatch],
+  );
+  const stopSelecting = useCallback(() => {
+    setSelecting(false);
+    const active = workspaceRef.current.activeTabPath;
+    // The selected look goes back to the file on screen.
+    dispatch(active ? { type: "select_path", path: active } : { type: "clear_selection" });
+  }, [dispatch]);
+  const groupEmpty = workspace.selectedPaths.length === 0;
+  useEffect(() => {
+    if (selecting && groupEmpty) setSelecting(false);
+  }, [groupEmpty, selecting]);
+
   const confirmDelete = useCallback(() => {
-    const target = workspace.deleteTarget;
-    if (!target) return;
-    dispatch({ type: "set_delete_target", target: null });
-    deleteNow(target.path, target.name);
-  }, [deleteNow, dispatch, workspace.deleteTarget]);
+    const targets = workspace.deleteTargets;
+    if (targets.length === 0) return;
+    dispatch({ type: "set_delete_targets", targets: [] });
+    deleteNow(targets);
+  }, [deleteNow, dispatch, workspace.deleteTargets]);
 
   const confirmUnsaved = useCallback(() => {
     const prompt = workspace.unsavedPrompt;
@@ -1152,6 +1211,24 @@ export function useVaultFileManager({
     [contents, fs, vaultId],
   );
   const isFileImage = useCallback((path: string) => fs.isFileImage(vaultId, path), [fs, vaultId]);
+  /** A PDF tab's size and stamp once core answered for it; the native view reads it by range. */
+  const pdfFile = useCallback(
+    (path: string) => {
+      const content = contents[path];
+      return content?.state === "pdf" ? { size: content.size, stamp: content.stamp } : null;
+    },
+    [contents],
+  );
+  /**
+   * A range of a PDF the viewer shows could not be read (`code` from core): as
+   * a failed read of its tab. An unreadable file reads the tree again, whose
+   * mark says whether its data is missing or damaged.
+   */
+  const pdfReadFailed = useCallback(
+    (path: string, code: string) =>
+      showReadFailed(path, code === VAULT_ERROR_CODES.FILE_UNREADABLE ? "damaged" : null),
+    [showReadFailed],
+  );
   const isImportPending = useCallback(
     (path: string) => unresolvedImportPaths.has(path),
     [unresolvedImportPaths],
@@ -1180,12 +1257,15 @@ export function useVaultFileManager({
     isFileEditable,
     isFileViewable,
     isFileImage,
+    pdfFile,
+    pdfReadFailed,
     isImportPending,
     isImportProcessing,
     /** Same sets as the two checks above, for the explorer's rows. */
     pendingImportPaths: unresolvedImportPaths,
     processingImportPaths: processingPathSet,
     saveFile,
+    saveFiles,
     saveAllFiles,
     saving,
     explorerSearch,
@@ -1207,7 +1287,10 @@ export function useVaultFileManager({
     stopImports,
     cancelImportAndDismiss,
     commitRename,
-    movePath,
+    movePaths,
+    selecting,
+    startSelecting,
+    stopSelecting,
     requestDelete,
     confirmDelete,
     stopAskingBeforeDelete,

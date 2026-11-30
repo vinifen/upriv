@@ -12,6 +12,8 @@ export {
   fileMarkdownOutlineOpen,
   fileMarkdownOutlineWidth,
   fileMarkdownView,
+  filePdfPage,
+  filePdfZoom,
   fileSearchQuery,
   hasUnsavedWorkspaceChanges,
   isPathDirty,
@@ -71,9 +73,20 @@ export {
 export {
   fileTabMenuAction,
   fileTabMenuItems,
+  type FileManagerTabMenuItemId,
   type FileTabMenuItem,
   type FileTabMenuItemId,
+  type FileTabMenuOptions,
 } from "./tabMenu";
+export { dirtyPathsUnder } from "./savePaths";
+export { DELETE_NAMES_SHOWN, deleteTargetNames, deleteTargetsBody } from "./deleteTargets";
+export {
+  parseFenceInfo,
+  SECRET_FENCE_MASK,
+  SECRET_FENCE_PREFIX,
+  type ParsedFenceInfo,
+} from "./secretFence";
+export { clampPdfPage, clampPdfZoom, stepPdfZoom, type PdfZoom } from "./pdfView";
 export type {
   FileManagerAction,
   FileManagerDismissIntent,

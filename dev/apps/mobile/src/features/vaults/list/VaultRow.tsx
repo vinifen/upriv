@@ -75,7 +75,7 @@ interface VaultRowProps {
    */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
   onExport: (vault: VaultListItem) => void;
-  /** Import into vault…, from More options. */
+  /** Import, from More options: the Import into vault window. */
   onOpenImportInto: (vault: VaultListItem) => void;
   onOpenBackups: (vault: VaultListItem) => void;
   onOpenNote: (vault: VaultListItem) => void;

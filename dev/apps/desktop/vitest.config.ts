@@ -17,6 +17,7 @@ export default defineConfig({
       "@": path.resolve(root, "src"),
       "@upriv/shared/react": path.resolve(root, "../shared/src/react/index.ts"),
       "@upriv/shared/testing": path.resolve(root, "../shared/src/testing/index.ts"),
+      "@upriv/shared/pdf-viewer": path.resolve(root, "../shared/src/pdf-viewer/index.ts"),
       "@upriv/shared": path.resolve(root, "../shared/src/index.ts"),
     },
   },

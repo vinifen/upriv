@@ -39,7 +39,11 @@ function transfer() {
   };
 }
 
-function renderBar(workspace: VaultWorkspaceState, onAction = vi.fn()) {
+function renderBar(
+  workspace: VaultWorkspaceState,
+  onAction = vi.fn(),
+  saves = { onSaveFile: vi.fn(), onSaveAll: vi.fn() },
+) {
   // Stands in for the workspace around the strip, which offers OS imports as `copy`.
   const workspaceDragOver = vi.fn((event: { dataTransfer: { dropEffect: string } }) => {
     event.dataTransfer.dropEffect = "copy";
@@ -54,12 +58,13 @@ function renderBar(workspace: VaultWorkspaceState, onAction = vi.fn()) {
           workspace,
           onWorkspaceAction: onAction,
           onDelete: vi.fn(),
+          ...saves,
           isPathPending: () => false,
         }),
       ),
     }),
   );
-  return { onAction, workspaceDragOver };
+  return { onAction, workspaceDragOver, ...saves };
 }
 
 async function tabFrame(name: string): Promise<HTMLElement> {
@@ -93,5 +98,25 @@ describe("FileManagerTabBar", () => {
     fireEvent.dragOver(await tabFrame("b.md"), { dataTransfer });
     expect(workspaceDragOver).toHaveBeenCalled();
     expect(onAction).not.toHaveBeenCalled();
+  });
+
+  it("saves the tab's file from its menu while it is unsaved", async () => {
+    const { onSaveFile, onSaveAll } = renderBar(workspaceWith(["/a.md", "/b.md"], ["/a.md"]));
+    fireEvent.contextMenu(await tabFrame("a.md"));
+    expect(screen.queryByRole("menuitem", { name: "Save all" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save" }));
+    expect(onSaveFile).toHaveBeenCalledWith("/a.md");
+    expect(onSaveAll).not.toHaveBeenCalled();
+  });
+
+  it("offers Save all from any tab while 2 or more files are unsaved", async () => {
+    const { onSaveFile, onSaveAll } = renderBar(
+      workspaceWith(["/a.md", "/b.md", "/c.md"], ["/a.md", "/b.md"]),
+    );
+    fireEvent.contextMenu(await tabFrame("c.md"));
+    expect(screen.queryByRole("menuitem", { name: "Save" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Save all" }));
+    expect(onSaveAll).toHaveBeenCalledTimes(1);
+    expect(onSaveFile).not.toHaveBeenCalled();
   });
 });

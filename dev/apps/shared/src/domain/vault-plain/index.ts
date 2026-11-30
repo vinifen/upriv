@@ -5,11 +5,13 @@ export {
   type PlainPlaceChoice,
 } from "./place";
 export {
+  parseFolderClass,
   parsePlainCloseSummary,
   parsePlainHeldStatus,
   parsePlainLeftover,
   parsePlainRecords,
   parsePlainWipe,
+  plainFolderClassI18nKey,
   unreachablePlainRecord,
 } from "./parse";
 export type {

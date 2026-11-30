@@ -442,32 +442,68 @@ pub fn fs_tree_revision(root: &VaultRoot, vault_id: &str) -> Result<u64> {
     with_open_session(&dir, |session| Ok(session.tree_revision))
 }
 
-/// RAM a preview holds per byte of the file: the base64 on its way to the UI
-/// and the UTF-16 text or data URL the viewer keeps.
-const PREVIEW_RAM_PER_BYTE: u64 = 4;
+/// How the file manager shows a file, which sets the RAM its preview holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewKind {
+    Text,
+    Image,
+    Pdf,
+}
+
+impl PreviewKind {
+    /// RAM a preview holds per byte of the file. Text and images: the base64
+    /// on its way to the UI and the UTF-16 text or data URL the viewer keeps.
+    /// A PDF: the one buffer of the file's length the viewer fills by range.
+    fn ram_per_byte(self) -> u64 {
+        match self {
+            Self::Text | Self::Image => 4,
+            Self::Pdf => 1,
+        }
+    }
+}
+
 /// RAM left to the rest of the system after a preview.
 const PREVIEW_RAM_SPARE: u64 = 64 * 1024 * 1024;
 
-fn preview_fits(size: u64, available: Option<u64>) -> bool {
+fn preview_fits(size: u64, kind: PreviewKind, available: Option<u64>) -> bool {
     let needed = size
-        .saturating_mul(PREVIEW_RAM_PER_BYTE)
+        .saturating_mul(kind.ram_per_byte())
         .saturating_add(PREVIEW_RAM_SPARE);
     available.is_none_or(|free| needed <= free)
 }
 
-/// `vault_fs_preview_fits`: whether free RAM can hold a preview of this file.
-/// A system that does not report free RAM gets the read.
-pub fn fs_preview_fits(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<bool> {
+/// `vault_fs_preview_fits`: whether free RAM can hold a preview of the file,
+/// with its size and its stamp (the same stamp, the same bytes; empty for a
+/// path that holds no file).
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PreviewFit {
+    pub fits: bool,
+    pub size: u64,
+    pub stamp: String,
+}
+
+/// `vault_fs_preview_fits`. A system that does not report free RAM gets the read.
+pub fn fs_preview_fits(
+    root: &VaultRoot,
+    vault_id: &str,
+    ui_path: &str,
+    kind: PreviewKind,
+) -> Result<PreviewFit> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
-    let size = with_open_session(&dir, |session| {
+    let (size, stamp) = with_open_session(&dir, |session| {
         Ok(session
             .index
             .find(&path)
-            .and_then(|node| node.as_file())
-            .map_or(0, |(_, size, _)| size))
+            .and_then(|node| Some((node.as_file()?.1, node.storage_tag()?)))
+            .unwrap_or_default())
     })?;
-    Ok(preview_fits(size, mem_available_bytes()))
+    Ok(PreviewFit {
+        fits: preview_fits(size, kind, mem_available_bytes()),
+        size,
+        stamp,
+    })
 }
 
 /// `vault_fs_list`: the direct children of each folder the explorer shows,
@@ -1997,30 +2033,77 @@ fn as_file_delete(
     }
 }
 
-/// Delete the file or folder at `ui_path` of the open vault `vault_id`, as
-/// the job `job_id` when the file manager names one ([`as_file_delete`]). The
-/// delete is sealed first; then what it let go of leaves the disk by the
-/// vault's Overwriting setting.
+/// The files and folders of `ui_paths` as logical paths, each a path a person
+/// may change: never the root or a reserved path. A path under another one
+/// of the list goes with that folder, so each is named once, in order.
+fn top_most_changes(ui_paths: &[String]) -> Result<Vec<String>> {
+    let mut paths = Vec::with_capacity(ui_paths.len());
+    for ui_path in ui_paths {
+        let path = logical(ui_path)?;
+        if path.is_empty() {
+            return Err(UprivError::VaultStoreInvalid {
+                path: std::path::PathBuf::from("/"),
+                detail: "cannot change the vault root".into(),
+            });
+        }
+        require_user_visible_logical(&path)?;
+        paths.push(path);
+    }
+    if paths.is_empty() {
+        return Err(UprivError::VaultStoreInvalid {
+            path: std::path::PathBuf::from("/"),
+            detail: "no path given".into(),
+        });
+    }
+    let under_another = |path: &str| {
+        paths
+            .iter()
+            .any(|other| path.starts_with(other.as_str()) && path[other.len()..].starts_with('/'))
+    };
+    let mut top = Vec::with_capacity(paths.len());
+    for path in &paths {
+        if !under_another(path) && !top.contains(path) {
+            top.push(path.clone());
+        }
+    }
+    Ok(top)
+}
+
+/// Delete the files and folders at `ui_paths` of the open vault `vault_id`
+/// in one seal, as the job `job_id` when the file manager names one
+/// ([`as_file_delete`]). A path already gone is skipped; when every path is,
+/// the answer is [`UprivError::VaultPathNotFound`], so a mount's unlink of a
+/// missing name still fails. The delete is sealed first; then what it let go
+/// of leaves the disk by the vault's Overwriting setting.
 pub fn fs_delete(
     root: &VaultRoot,
     vault_id: &str,
-    ui_path: &str,
+    ui_paths: &[String],
     job_id: Option<&str>,
 ) -> Result<FsDeleted> {
     let dir = require_open(root, vault_id)?;
-    let path = logical(ui_path)?;
-    if path.is_empty() {
-        return Err(UprivError::VaultStoreInvalid {
-            path: std::path::PathBuf::from("/"),
-            detail: "cannot delete vault root".into(),
-        });
-    }
-    require_user_visible_logical(&path)?;
+    let paths = top_most_changes(ui_paths)?;
     as_file_delete(job_id, vault_id, |job| {
         with_open_session(&dir, |session| {
+            let present: Vec<&String> = paths
+                .iter()
+                .filter(|path| session.index.find(path).is_some())
+                .collect();
+            if present.is_empty() {
+                return Err(UprivError::VaultPathNotFound(paths[0].clone()));
+            }
             session.dirty = true;
             let before = session.index.clone();
-            let retired = delete_logical_path(&mut session.index, &path)?;
+            let mut retired = Vec::new();
+            for path in present {
+                match delete_logical_path(&mut session.index, path) {
+                    Ok(dropped) => retired.extend(dropped),
+                    Err(error) => {
+                        session.index = before;
+                        return Err(error);
+                    }
+                }
+            }
             commit_releasing(session, before, retired, job)?;
             Ok(session.tree_revision)
         })
@@ -2066,22 +2149,46 @@ pub fn fs_rename(
     })
 }
 
+/// Where a file or folder a move took went, as UI paths.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FsMoved {
+    pub from: String,
+    pub to: String,
+}
+
+/// Move the files and folders at `from_ui` into the folder `to_folder_ui`
+/// in one seal. A path under another one of the list moves with that folder.
+/// Every item is placed before anything is sealed, and the first that cannot
+/// go (gone, the target inside it, its name taken there) refuses the whole
+/// move, so the tree stays as it was. Answers each top-most item's new path,
+/// in order (the same path when it already was in that folder).
 pub fn fs_move(
     root: &VaultRoot,
     vault_id: &str,
-    from_ui: &str,
+    from_ui: &[String],
     to_folder_ui: &str,
-) -> Result<(String, u64)> {
+) -> Result<(Vec<FsMoved>, u64)> {
     let dir = require_open(root, vault_id)?;
-    let from = logical(from_ui)?;
+    let from = top_most_changes(from_ui)?;
     let to_folder = logical(to_folder_ui)?;
-    require_user_visible_logical(&from)?;
     with_open_session(&dir, |session| {
-        session.dirty = true;
         let before = session.index.clone();
-        let next = move_logical_path(&mut session.index, &from, &to_folder)?;
+        let mut moved = Vec::with_capacity(from.len());
+        for path in &from {
+            match move_logical_path(&mut session.index, path, &to_folder) {
+                Ok(next) => moved.push(FsMoved {
+                    from: to_ui_path(path),
+                    to: to_ui_path(&next),
+                }),
+                Err(error) => {
+                    session.index = before;
+                    return Err(error);
+                }
+            }
+        }
+        session.dirty = true;
         commit_or_restore(session, before)?;
-        Ok((to_ui_path(&next), session.tree_revision))
+        Ok((moved, session.tree_revision))
     })
 }
 
@@ -2474,15 +2581,51 @@ mod tests {
     #[test]
     fn a_preview_needs_room_for_itself_and_the_rest_of_the_system() {
         const MIB: u64 = 1024 * 1024;
-        assert!(preview_fits(MIB, Some(68 * MIB)));
-        assert!(!preview_fits(MIB, Some(68 * MIB - 1)));
-        assert!(!preview_fits(0, Some(63 * MIB)));
-        assert!(!preview_fits(u64::MAX, Some(u64::MAX - 1)));
+        assert!(preview_fits(MIB, PreviewKind::Text, Some(68 * MIB)));
+        assert!(!preview_fits(MIB, PreviewKind::Text, Some(68 * MIB - 1)));
+        assert!(!preview_fits(MIB, PreviewKind::Image, Some(68 * MIB - 1)));
+        assert!(!preview_fits(0, PreviewKind::Text, Some(63 * MIB)));
+        assert!(!preview_fits(
+            u64::MAX,
+            PreviewKind::Text,
+            Some(u64::MAX - 1)
+        ));
+    }
+
+    #[test]
+    fn a_pdf_preview_weighs_one_byte_of_ram_per_byte() {
+        const MIB: u64 = 1024 * 1024;
+        assert!(preview_fits(4 * MIB, PreviewKind::Pdf, Some(68 * MIB)));
+        assert!(!preview_fits(4 * MIB, PreviewKind::Pdf, Some(68 * MIB - 1)));
+        assert!(!preview_fits(4 * MIB, PreviewKind::Text, Some(68 * MIB)));
     }
 
     #[test]
     fn a_system_that_hides_free_ram_gets_the_read() {
-        assert!(preview_fits(u64::MAX, None));
+        assert!(preview_fits(u64::MAX, PreviewKind::Pdf, None));
+    }
+
+    #[test]
+    fn a_preview_fit_names_the_size_and_a_stamp_that_follows_the_bytes() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/a.pdf", b"%PDF-1.7").unwrap();
+        let first = fs_preview_fits(&root, "notes", "/a.pdf", PreviewKind::Pdf).unwrap();
+        assert_eq!(first.size, 8);
+        assert!(first.stamp.starts_with("sha256:"));
+        let again = fs_preview_fits(&root, "notes", "/a.pdf", PreviewKind::Text).unwrap();
+        assert_eq!(again.stamp, first.stamp, "same bytes, same stamp");
+
+        fs_write_file(&root, "notes", "/a.pdf", b"%PDF-2.0").unwrap();
+        let changed = fs_preview_fits(&root, "notes", "/a.pdf", PreviewKind::Pdf).unwrap();
+        assert_eq!(changed.size, 8);
+        assert_ne!(changed.stamp, first.stamp);
+
+        fs_create_folder(&root, "notes", "/", "docs").unwrap();
+        for path in ["/docs", "/gone.pdf"] {
+            let none = fs_preview_fits(&root, "notes", path, PreviewKind::Pdf).unwrap();
+            assert_eq!((none.size, none.stamp.as_str()), (0, ""), "{path}");
+        }
+        close_vault(&root, "notes").unwrap();
     }
 
     struct ByteAtATime<'a> {
@@ -2797,7 +2940,7 @@ mode = "encrypted_dir"
         fs_create_folder(&root, "notes", "/", "docs").unwrap();
         fs_write_file(&root, "notes", "/docs/kept.txt", b"kept").unwrap();
         // A program still in the folder, after the file manager deleted it.
-        fs_delete(&root, "notes", "/docs", None).unwrap();
+        fs_delete(&root, "notes", &["/docs".into()], None).unwrap();
         assert!(matches!(
             fs_create_named_file(&root, "notes", "/docs", "x.txt").unwrap_err(),
             UprivError::VaultPathNotFound(_)
@@ -3139,6 +3282,111 @@ mode = "encrypted_dir"
             Ok(sealed.find(path).is_some())
         })
         .unwrap()
+    }
+
+    fn ui(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| path.to_string()).collect()
+    }
+
+    #[test]
+    fn a_delete_of_several_paths_is_one_seal_and_takes_a_nested_path_once() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/a.txt", b"a").unwrap();
+        fs_create_folder(&root, "notes", "/", "docs").unwrap();
+        fs_write_file(&root, "notes", "/docs/b.txt", b"b").unwrap();
+        fs_write_file(&root, "notes", "/c.txt", b"c").unwrap();
+        let before = saves(&root);
+
+        fs_delete(
+            &root,
+            "notes",
+            &ui(&["/a.txt", "/docs/b.txt", "/docs"]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(saves(&root), before + 1);
+        for gone in ["a.txt", "docs", "docs/b.txt"] {
+            assert!(!sealed_has(&root, gone), "{gone} stays");
+        }
+        assert!(sealed_has(&root, "c.txt"));
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_delete_skips_a_gone_path_and_refuses_when_every_path_is_gone() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/a.txt", b"a").unwrap();
+        fs_delete(&root, "notes", &ui(&["/gone.txt", "/a.txt"]), None).unwrap();
+        assert!(!sealed_has(&root, "a.txt"));
+        let before = saves(&root);
+        let err = fs_delete(&root, "notes", &ui(&["/gone.txt", "/a.txt"]), None).unwrap_err();
+        assert!(matches!(err, UprivError::VaultPathNotFound(_)));
+        assert_eq!(saves(&root), before, "nothing sealed");
+        assert!(fs_delete(&root, "notes", &ui(&["/"]), None).is_err());
+        assert!(fs_delete(&root, "notes", &[], None).is_err());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_move_of_several_paths_is_one_seal_and_answers_where_each_went() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/a.txt", b"a").unwrap();
+        fs_create_folder(&root, "notes", "/", "docs").unwrap();
+        fs_write_file(&root, "notes", "/docs/b.txt", b"b").unwrap();
+        fs_create_folder(&root, "notes", "/", "shelf").unwrap();
+        let before = saves(&root);
+
+        let (moved, _) = fs_move(
+            &root,
+            "notes",
+            &ui(&["/a.txt", "/docs", "/docs/b.txt"]),
+            "/shelf",
+        )
+        .unwrap();
+        assert_eq!(saves(&root), before + 1);
+        assert_eq!(
+            moved,
+            vec![
+                FsMoved {
+                    from: "/a.txt".into(),
+                    to: "/shelf/a.txt".into()
+                },
+                FsMoved {
+                    from: "/docs".into(),
+                    to: "/shelf/docs".into()
+                },
+            ]
+        );
+        assert!(sealed_has(&root, "shelf/docs/b.txt"));
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_move_with_one_name_taken_or_a_folder_into_itself_changes_nothing() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/a.txt", b"a").unwrap();
+        fs_write_file(&root, "notes", "/b.txt", b"b").unwrap();
+        fs_create_folder(&root, "notes", "/", "shelf").unwrap();
+        fs_write_file(&root, "notes", "/shelf/b.txt", b"taken").unwrap();
+        let before = saves(&root);
+        let revision = fs_tree_revision(&root, "notes").unwrap();
+
+        let err = fs_move(&root, "notes", &ui(&["/a.txt", "/b.txt"]), "/shelf").unwrap_err();
+        assert!(matches!(err, UprivError::VaultPathExists(_)));
+        let err = fs_move(&root, "notes", &ui(&["/a.txt", "/shelf"]), "/shelf").unwrap_err();
+        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+        assert_eq!(saves(&root), before);
+        assert_eq!(fs_tree_revision(&root, "notes").unwrap(), revision);
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            assert!(
+                session.index.find("a.txt").is_some(),
+                "the first item stays"
+            );
+            assert!(session.index.find("shelf/a.txt").is_none());
+            Ok(())
+        })
+        .unwrap();
+        close_vault(&root, "notes").unwrap();
     }
 
     #[test]
@@ -3655,7 +3903,7 @@ mode = "encrypted_dir"
             let first = saves(&root);
             let started = Instant::now();
             for name in &names {
-                fs_delete(&root, "notes", &format!("/r{name}"), None).unwrap();
+                fs_delete(&root, "notes", &[format!("/r{name}")], None).unwrap();
             }
             let deleted = started.elapsed();
             let delete_seals = saves(&root) - first;
@@ -4368,7 +4616,7 @@ mode = "encrypted_dir"
         let full = os_source(tmp.path(), "a.txt", b"orphan?");
         let empty = os_source(tmp.path(), "e.txt", b"");
         let (docs, _) = fs_ensure_folder(&root, "notes", "/", "docs").unwrap();
-        fs_delete(&root, "notes", &docs, None).unwrap();
+        fs_delete(&root, "notes", std::slice::from_ref(&docs), None).unwrap();
         let blobs = blob_count(&root);
         for src in [&full, &empty] {
             let err = fs_import_from_os_path(
@@ -4966,7 +5214,7 @@ mode = "encrypted_dir"
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
         damage(&blob_of(&root, "b.txt"));
         fs_read_file(&root, "notes", "/b.txt").unwrap_err();
-        fs_delete(&root, "notes", "/b.txt", None).unwrap();
+        fs_delete(&root, "notes", &["/b.txt".into()], None).unwrap();
         assert!(fs_full_tree(&root, "notes")
             .unwrap()
             .children

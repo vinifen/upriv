@@ -62,12 +62,31 @@ export interface ProblemFileEntry {
   problem: FileProblem;
 }
 
+/** Where a file or folder a move took went (`vault_fs_move`). */
+export interface MovedPath {
+  from: string;
+  to: string;
+}
+
 /** What each asked path is now (`vault_fs_stat`): a file, a folder, or gone (`null`). */
 export type PathKinds = ReadonlyMap<string, FileTreeNodeType | null>;
 
-export type VaultFileLanguage = "markdown" | "text" | "shell" | "env" | "image" | "binary";
+export type VaultFileLanguage = "markdown" | "text" | "shell" | "env" | "image" | "pdf" | "binary";
 
 export interface VaultFileContent {
   content: string;
   language: VaultFileLanguage;
+}
+
+/** How the file manager shows a file, which sets the RAM core weighs its preview at. */
+export type PreviewKind = "text" | "image" | "pdf";
+
+/**
+ * `vault_fs_preview_fits`: whether free RAM holds the file's preview, its size,
+ * and its stamp (the same stamp, the same bytes; empty when the path holds no file).
+ */
+export interface PreviewFit {
+  fits: boolean;
+  size: number;
+  stamp: string;
 }

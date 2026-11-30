@@ -41,6 +41,9 @@ describe("parseVaultListItemWire", () => {
         ...wire,
       });
     expect(row({ session: "importing" }).session).toBe("importing");
+    expect(row({ session: "importing", activeJob: "job-123" }).activeJob).toBe("job-123");
+    expect(row({ session: "importing", activeJob: "  " }).activeJob).toBeNull();
+    expect(row({ session: "importing" }).activeJob).toBeNull();
     const cut = row({ session: "recovery", importUnfinished: true });
     expect(cut.session).toBe("recovery");
     expect(cut.importUnfinished).toBe(true);

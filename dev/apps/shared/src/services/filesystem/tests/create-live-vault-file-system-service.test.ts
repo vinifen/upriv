@@ -24,7 +24,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     problems: async () => ({ revision: 1, files: [] }),
     stat: async () => ({ revision: 1, entries: [] }),
     revision: async () => 1,
-    previewFits: async () => ({ fits: true }),
+    previewFits: async () => ({ fits: true, size: 0, stamp: "" }),
     read: async () => ({ contentB64: "" }),
     readRange: async () => ({ contentB64: "" }),
     write: async () => 1,
@@ -37,7 +37,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     ensureFolder: async (_id, _parent, name) => ({ path: `/${name}`, revision: 1 }),
     delete: async () => ({ revision: 1, stopped: false }),
     rename: async () => ({ path: "/renamed", revision: 1 }),
-    move: async () => ({ path: "/moved", revision: 1 }),
+    move: async () => ({ moved: [], revision: 1 }),
     osPath: async (): Promise<OsFolderAnswer> => ({ state: "ready", osPath: "/tmp/mount" }),
     plainSend: async () => ({ files: 0 }),
     plainUnsend: async () => ({ removed: 0, kept: 0 }),
@@ -139,7 +139,7 @@ describe("createLiveVaultFileSystemService", () => {
       code: VAULT_ERROR_CODES.FILE_TOO_LARGE,
     });
     // A discard sends no job: nothing can stop it.
-    expect(deleteFn).toHaveBeenCalledWith("v", "/photo.jpg");
+    expect(deleteFn).toHaveBeenCalledWith("v", ["/photo.jpg"]);
   });
 
   it("tells how a delete ended: done, its overwrite stopped, refused before it began, or failed", async () => {
@@ -147,16 +147,16 @@ describe("createLiveVaultFileSystemService", () => {
       const remove = vi.fn(answer);
       return {
         remove,
-        ended: createLiveVaultFileSystemService(rpcStub({ delete: remove })).deletePath(
+        ended: createLiveVaultFileSystemService(rpcStub({ delete: remove })).deletePaths(
           "v",
-          "/a.txt",
+          ["/a.txt", "/b"],
           "job-1",
         ),
       };
     };
     const done = outcome(async () => ({ revision: 2, stopped: false }));
     await expect(done.ended).resolves.toBe("deleted");
-    expect(done.remove).toHaveBeenCalledWith("v", "/a.txt", "job-1");
+    expect(done.remove).toHaveBeenCalledWith("v", ["/a.txt", "/b"], "job-1");
     await expect(outcome(async () => ({ revision: 2, stopped: true })).ended).resolves.toBe(
       "stopped",
     );
@@ -217,6 +217,24 @@ describe("createLiveVaultFileSystemService", () => {
     const file = await fs.getFileContent("v", "/demo.mkv");
     expect(file).toEqual({ language: "binary", content: "" });
     expect(readRange).not.toHaveBeenCalled();
+  });
+
+  it("reads a PDF by range only, never whole into the editor", async () => {
+    const readRange = vi.fn(async (_id: string, _path: string, offset: number, len: number) => ({
+      contentB64: bytesToB64(new Uint8Array([offset, len % 256])),
+    }));
+    const fs = createLiveVaultFileSystemService(rpcStub({ readRange }));
+    await expect(fs.getFileContent("v", "/manual.pdf")).resolves.toEqual({
+      language: "pdf",
+      content: "",
+    });
+    expect(readRange).not.toHaveBeenCalled();
+    expect(fs.isFilePdf("v", "/manual.PDF")).toBe(true);
+    expect(fs.isFileViewable("v", "/manual.pdf")).toBe(true);
+    expect(fs.isFileEditable("v", "/manual.pdf")).toBe(false);
+    expect(fs.isFileImage("v", "/manual.pdf")).toBe(false);
+    await expect(fs.readRange("v", "/manual.pdf", 7, 258)).resolves.toEqual(new Uint8Array([7, 2]));
+    expect(readRange).toHaveBeenCalledWith("v", "/manual.pdf", 7, 258);
   });
 
   it("streams importFileFromBytes in range chunks", async () => {
@@ -310,6 +328,25 @@ describe("createLiveVaultFileSystemService", () => {
     expect(plainSend).toHaveBeenCalledWith("v", ["/docs"]);
   });
 
+  it("moves several paths in one call and passes a refusal on", async () => {
+    const moved = [{ from: "/a.txt", to: "/shelf/a.txt" }];
+    const move = vi.fn(async () => ({ moved, revision: 3 }));
+    const fs = createLiveVaultFileSystemService(rpcStub({ move }));
+    await expect(fs.movePaths("v", ["/a.txt"], "/shelf")).resolves.toEqual(moved);
+    expect(move).toHaveBeenCalledWith("v", ["/a.txt"], "/shelf");
+
+    const refused = createLiveVaultFileSystemService(
+      rpcStub({
+        move: async () => {
+          throw new RpcError(VAULT_ERROR_CODES.PATH_EXISTS, "taken");
+        },
+      }),
+    );
+    await expect(refused.movePaths("v", ["/a.txt"], "/shelf")).rejects.toMatchObject({
+      code: VAULT_ERROR_CODES.PATH_EXISTS,
+    });
+  });
+
   it("removes paths from the folder and reports what stayed", async () => {
     const plainUnsend = vi.fn(async () => ({ removed: 2, kept: 1 }));
     const fs = createLiveVaultFileSystemService(rpcStub({ plainUnsend }));
@@ -355,11 +392,30 @@ describe("createLiveVaultFileSystemService", () => {
     expect(heldDelete).toHaveBeenCalledWith("v", ["b.blob"], "job-1");
   });
 
-  it("asks core whether a preview fits in free RAM", async () => {
-    const previewFits = vi.fn(async () => ({ fits: false }));
+  it("asks core whether a preview fits in free RAM, weighed by how it shows", async () => {
+    const previewFits = vi.fn(async () => ({ fits: false, size: 9, stamp: "sha256:ab" }));
     const fs = createLiveVaultFileSystemService(rpcStub({ previewFits }));
-    await expect(fs.previewFits("v", "/big.png")).resolves.toBe(false);
-    expect(previewFits).toHaveBeenCalledWith("v", "/big.png");
+    await expect(fs.previewFits("v", "/big.png")).resolves.toEqual({
+      fits: false,
+      size: 9,
+      stamp: "sha256:ab",
+    });
+    await fs.previewFits("v", "/book.pdf");
+    await fs.previewFits("v", "/notes.md");
+    expect(previewFits.mock.calls).toEqual([
+      ["v", "/big.png", "image"],
+      ["v", "/book.pdf", "pdf"],
+      ["v", "/notes.md", "text"],
+    ]);
+  });
+
+  it("reads a preview fit with a field missing as no room and no file", async () => {
+    const fs = createLiveVaultFileSystemService(rpcStub({ previewFits: async () => ({}) }));
+    await expect(fs.previewFits("v", "/a.pdf")).resolves.toEqual({
+      fits: false,
+      size: 0,
+      stamp: "",
+    });
   });
 
   it("answers where a path is in the OS", async () => {

@@ -769,7 +769,7 @@ mode = "encrypted_dir"
         let under = blob_of(&root, "x/y.txt");
         let under_bytes = crate::host_fs::read(&under).unwrap();
         open_vault(&root, "notes", PW).unwrap();
-        fs_delete(&root, "notes", "/x", None).unwrap();
+        fs_delete(&root, "notes", &["/x".into()], None).unwrap();
         fs_write_file(&root, "notes", "/x", b"a file now").unwrap();
         close_vault(&root, "notes").unwrap();
         crate::host_fs::create_dir_all(under.parent().unwrap()).unwrap();

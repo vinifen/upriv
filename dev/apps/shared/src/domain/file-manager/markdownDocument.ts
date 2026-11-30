@@ -2,6 +2,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { markdownLinkHref } from "./markdownLink";
+import { parseFenceInfo } from "./secretFence";
 
 /**
  * Above this, preview skips the parser and asks the user to switch to Code.
@@ -9,7 +10,8 @@ import { markdownLinkHref } from "./markdownLink";
  */
 export const MARKDOWN_PREVIEW_MAX_CHARS = 256_000;
 
-const FENCE_LANG = /^[A-Za-z0-9_+#.-]{1,32}$/;
+/** A fence language: letters, marks, and digits of any script, and `_+#.-`. */
+const FENCE_LANG = /^[\p{L}\p{M}\p{N}_+#.-]{1,32}$/u;
 
 export type MarkdownAlign = "left" | "center" | "right" | null;
 
@@ -38,7 +40,8 @@ export interface MarkdownListItem {
 export type MarkdownBlock =
   | { type: "paragraph"; children: MarkdownInline[] }
   | { type: "heading"; depth: 1 | 2 | 3 | 4 | 5 | 6; children: MarkdownInline[] }
-  | { type: "code"; text: string; lang: string | null }
+  /** `secret`: a hidden block (`*` fence prefix), which Read view masks. */
+  | { type: "code"; text: string; lang: string | null; secret: boolean }
   | { type: "quote"; children: MarkdownBlock[] }
   | { type: "list"; ordered: boolean; start: number; items: MarkdownListItem[] }
   | {
@@ -70,6 +73,7 @@ interface MdNode {
   label?: string | null;
   depth?: number;
   lang?: string | null;
+  meta?: string | null;
   ordered?: boolean | null;
   start?: number | null;
   checked?: boolean | null;
@@ -127,7 +131,7 @@ export function parseMarkdownNote(source: string): MarkdownNote {
     return {
       document: {
         status: "ok",
-        blocks: [{ type: "code", text: source, lang: null }],
+        blocks: [{ type: "code", text: source, lang: null, secret: false }],
         footnotes: [],
       },
       outline: { status: "unparsed", entries: [] },
@@ -316,8 +320,10 @@ function blockFrom(node: MdNode, ctx: ParseCtx): MarkdownBlock[] {
       if (children.length === 0) return [];
       return [{ type: "heading", depth: headingDepth(node.depth), children }];
     }
-    case "code":
-      return [{ type: "code", text: node.value ?? "", lang: fenceLang(node.lang) }];
+    case "code": {
+      const { label, secret } = parseFenceInfo(node.lang, node.meta);
+      return [{ type: "code", text: node.value ?? "", lang: fenceLang(label), secret }];
+    }
     case "blockquote": {
       const children = blocksFrom(node.children, ctx);
       if (children.length === 0) return [];
@@ -426,7 +432,7 @@ function headingDepth(depth: number | undefined): 1 | 2 | 3 | 4 | 5 | 6 {
 
 function fenceLang(lang: string | null | undefined): string | null {
   if (!lang) return null;
-  const trimmed = lang.trim();
+  const trimmed = lang.trim().normalize("NFC");
   return FENCE_LANG.test(trimmed) ? trimmed : null;
 }
 

@@ -16,7 +16,7 @@ describe("markdown parse failure", () => {
     expect(parseMarkdownNote(source).outline).toEqual({ status: "unparsed", entries: [] });
     expect(parseMarkdownDocument(source)).toEqual({
       status: "ok",
-      blocks: [{ type: "code", text: source, lang: null }],
+      blocks: [{ type: "code", text: source, lang: null, secret: false }],
       footnotes: [],
     });
   });

@@ -26,6 +26,7 @@ import {
   closeBackupReasonToastKey,
   switchesMessage,
   type AttachAnswer,
+  type AttachDecision,
   type BackupFailureReason,
   type CloseVaultOutcome,
   type DeviceGroups,
@@ -33,6 +34,7 @@ import {
   type ImportBlocked,
   type ImportEnding,
   type PlainCloseSummary,
+  type PlainFolderClass,
   type PlainLeftover,
   type PlainPlaceChoice,
   type PlainRecoveryAction,
@@ -198,6 +200,14 @@ export function useVaultLifecycleActions({
   /** An encrypted vault whose unlocked folder needs a driver that is not installed. */
   const [driverPrompt, setDriverPrompt] = useState<{ vaultId: string } | null>(null);
   const [driverInstalling, setDriverInstalling] = useState(false);
+  /** An open vault whose unlocked folder is not yet sealed inside its encrypted index. */
+  const [folderConfirmPrompt, setFolderConfirmPrompt] = useState<{
+    vaultId: string;
+    path: string;
+    folderClass: PlainFolderClass | null;
+    plain: boolean;
+  } | null>(null);
+  const [folderConfirmBusy, setFolderConfirmBusy] = useState(false);
   const [closePrompt, setClosePrompt] = useState<VaultClosePrompt | null>(null);
   const closePromptRef = useRef(closePrompt);
   closePromptRef.current = closePrompt;
@@ -551,6 +561,7 @@ export function useVaultLifecycleActions({
     (vaultId: string) => {
       purgeForVaultClose(vaultId);
       lifecycleService.clearPasswordInSession(vaultId);
+      setFolderConfirmPrompt((current) => (current?.vaultId === vaultId ? null : current));
     },
     [lifecycleService, purgeForVaultClose],
   );
@@ -613,6 +624,14 @@ export function useVaultLifecycleActions({
         case "driver_missing":
           setDriverPrompt({ vaultId });
           return;
+        case "needs_confirmation":
+          setFolderConfirmPrompt({
+            vaultId,
+            path: answer.path,
+            folderClass: answer.class,
+            plain: false,
+          });
+          return;
         case "unavailable":
           showToast(
             `${t("unlocked_folder.none.unavailable", { name })} ${t(`folder_list.status.${answer.reason}`)}.`,
@@ -666,6 +685,61 @@ export function useVaultLifecycleActions({
 
   useAttachWhenFoldersTurnOn(settings.unlocked_folders.encrypted_vaults, vaultsRef, startAttach);
 
+  /** Approve or decline a pending unlocked-folder destination after unlock. */
+  const respondUnlockedFolderConfirm = useCallback(
+    (decision: AttachDecision) => {
+      const prompt = folderConfirmPrompt;
+      const attach = lifecycleService.attachUnlockedFolder;
+      if (!prompt || !attach || folderConfirmBusy) return;
+      setFolderConfirmBusy(true);
+      const job = newJobId();
+      attachJobsRef.current.set(prompt.vaultId, job);
+      void attach(prompt.vaultId, job, decision).then(
+        (answer) => {
+          if (attachJobsRef.current.get(prompt.vaultId) === job) {
+            attachJobsRef.current.delete(prompt.vaultId);
+          }
+          setFolderConfirmBusy(false);
+          setFolderConfirmPrompt(null);
+          if (decision === "approve") {
+            reportAttach(prompt.vaultId, answer);
+          } else if (prompt.plain) {
+            purgeForVaultClose(prompt.vaultId);
+            lifecycleService.clearPasswordInSession(prompt.vaultId);
+            setVaultRuntimeState(prompt.vaultId, { session: null, autoClosed: false });
+            setPlaceVaultId(prompt.vaultId);
+          }
+        },
+        (error: unknown) => {
+          if (attachJobsRef.current.get(prompt.vaultId) === job) {
+            attachJobsRef.current.delete(prompt.vaultId);
+          }
+          setFolderConfirmBusy(false);
+          setFolderConfirmPrompt(null);
+          if (
+            isRpcError(error) &&
+            (error.code === JOB_ERROR_CODES.CANCELLED ||
+              error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN)
+          ) {
+            return;
+          }
+          showToast(t("unlocked_folder.none.failed", { name: vaultName(prompt.vaultId) }));
+        },
+      );
+    },
+    [
+      folderConfirmBusy,
+      folderConfirmPrompt,
+      lifecycleService,
+      purgeForVaultClose,
+      reportAttach,
+      setVaultRuntimeState,
+      showToast,
+      t,
+      vaultName,
+    ],
+  );
+
   /** Install the driver the unlocked folder needs, then attach again. */
   const installUnlockedFolderDriver = useCallback(() => {
     const prompt = driverPrompt;
@@ -712,9 +786,12 @@ export function useVaultLifecycleActions({
           unlockRetainPasswordsRef.current.delete(vaultId);
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
+          const opened = openedRef.current.get(vaultId);
+          openedRef.current.delete(vaultId);
           finishOpenVault(vaultId);
           scheduleOpenFileManagerIfIdle(
-            getSettingsSnapshot().ui.lifecycle_open_file_manager_on_open === true,
+            getSettingsSnapshot().ui.lifecycle_open_file_manager_on_open === true &&
+              !opened?.unlockedFolderConfirm,
             () => {
               const vault = vaultsRef.current.find((item) => item.id === vaultId);
               if (!vault) return;
@@ -726,8 +803,6 @@ export function useVaultLifecycleActions({
             lifecycleService.setPasswordInSession(vaultId, retain);
           }
           notifyPipelineComplete(vaultId, "open");
-          const opened = openedRef.current.get(vaultId);
-          openedRef.current.delete(vaultId);
           const switched = switchesMessage(opened?.switches ?? [], t, vaultName);
           if (switched) showToast(switched);
           if (opened?.storageReset) {
@@ -740,6 +815,14 @@ export function useVaultLifecycleActions({
           } else {
             if (opened?.importKept) {
               showToast(t("toast.vault_import_kept", { name: vaultName(vaultId) }), 8000);
+            }
+            if (opened?.unlockedFolderConfirm) {
+              setFolderConfirmPrompt({
+                vaultId,
+                path: opened.unlockedFolderConfirm.path,
+                folderClass: opened.unlockedFolderConfirm.class,
+                plain: true,
+              });
             }
             const row = vaultsRef.current.find((item) => item.id === vaultId);
             if (row && !storageModeIsPlaintext(row.storageMode)) startAttach(vaultId);
@@ -1857,5 +1940,10 @@ export function useVaultLifecycleActions({
     onDriverDismiss: () => {
       if (!driverInstalling) setDriverPrompt(null);
     },
+    folderConfirmPrompt,
+    folderConfirmVaultName: folderConfirmPrompt ? vaultName(folderConfirmPrompt.vaultId) : null,
+    folderConfirmBusy,
+    onFolderConfirmApprove: () => respondUnlockedFolderConfirm("approve"),
+    onFolderConfirmReject: () => respondUnlockedFolderConfirm("reject"),
   };
 }

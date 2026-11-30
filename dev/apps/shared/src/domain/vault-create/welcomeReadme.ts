@@ -1,5 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
+import { SECRET_FENCE_PREFIX } from "../file-manager/secretFence";
 import {
   serializeWorkspaceSnapshot,
   WORKSPACE_SNAPSHOT_FORMAT_VERSION,
@@ -31,6 +32,13 @@ export interface VaultWelcomeContext {
   t: (key: I18nKey, params?: I18nParams) => string;
   locale: string;
   now?: Date;
+}
+
+const CODE_FENCE = "```";
+
+/** Inline code span showing an opening hidden fence (e.g. ```` ```* ````). */
+function inlineSecretFence(label = ""): string {
+  return `\`\`\`\` ${CODE_FENCE}${SECRET_FENCE_PREFIX}${label} \`\`\`\``;
 }
 
 /** One line of user text inside Markdown: no line breaks, no syntax. */
@@ -103,6 +111,28 @@ export function buildVaultWelcomeFiles(
     `- ${t("vault.welcome_readme.tip.close")}`,
     `- ${t("vault.welcome_readme.tip.password")}`,
     `- ${t("vault.welcome_readme.tip.hint")}`,
+    "",
+    `## ${t("vault.welcome_readme.secret_heading")}`,
+    "",
+    t("vault.welcome_readme.secret_body", {
+      fence: inlineSecretFence(),
+      read: `**${t("modal.file_manager.markdown.preview")}**`,
+      copy: `**${t("modal.file_manager.markdown.copy")}**`,
+    }),
+    "",
+    // An unlabeled hidden block (`*` fence prefix).
+    `${CODE_FENCE}${SECRET_FENCE_PREFIX}`,
+    t("vault.welcome_readme.secret_example"),
+    CODE_FENCE,
+    "",
+    t("vault.welcome_readme.secret_labeled_body", {
+      fence: inlineSecretFence(t("vault.welcome_readme.secret_labeled_fence")),
+    }),
+    "",
+    // A labeled hidden block: the leading `*` hides it and drops from the label.
+    `${CODE_FENCE}${SECRET_FENCE_PREFIX}${t("vault.welcome_readme.secret_labeled_fence")}`,
+    t("vault.welcome_readme.secret_labeled_example"),
+    CODE_FENCE,
     "",
     "---",
     "",

@@ -177,7 +177,8 @@ describe("fileNameErrorI18nKey", () => {
 
 describe("vaultFileLanguageFromPath", () => {
   it.each([
-    ["/doc.pdf", "binary"],
+    ["/doc.pdf", "pdf"],
+    ["/Scan.PDF", "pdf"],
     ["/pic.PNG", "image"],
     ["/readme.md", "markdown"],
     ["/run.sh", "shell"],
@@ -193,7 +194,7 @@ describe("vaultFileLanguageFromPath", () => {
   });
 
   it("keeps the editor language binary for opaque files", () => {
-    expect(vaultFileLanguageFromPath("doc.pdf")).toBe("binary");
+    expect(vaultFileLanguageFromPath("sheet.xlsx")).toBe("binary");
     expect(vaultFileLanguageFromPath("clip.mkv")).toBe("binary");
     expect(vaultFileLanguageFromPath("note.txt")).not.toBe("binary");
     expect(imageDataUrlFromBase64("AAAA", "pic.png")).toBe("data:image/png;base64,AAAA");

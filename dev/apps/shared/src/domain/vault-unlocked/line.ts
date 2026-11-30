@@ -31,13 +31,11 @@ export function unlockFolderLine(
     case "unset":
       return plain ? null : { key: "unlock.folder.mount_unset", warning: null };
     case "folder":
-      return plain
-        ? {
-            key: "unlock.folder.plain",
-            params: { path: answer.path },
-            warning: answer.class ? plainFolderClassI18nKey(answer.class) : null,
-          }
-        : { key: "unlock.folder.mount", params: { path: answer.path }, warning: null };
+      return {
+        key: plain ? "unlock.folder.plain" : "unlock.folder.mount",
+        params: { path: answer.path },
+        warning: answer.class ? plainFolderClassI18nKey(answer.class) : null,
+      };
     case "unavailable":
       return plain
         ? null

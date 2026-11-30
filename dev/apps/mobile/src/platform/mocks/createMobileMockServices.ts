@@ -629,7 +629,12 @@ export function createMobileMockServices(): AppServices {
             throw new VaultPipelineError(VAULT_PIPELINE_ERROR_CODES.INSUFFICIENT_RAM);
           }
         });
-        return { switches: [], storageReset: null, importKept: false };
+        return {
+          switches: [],
+          storageReset: null,
+          importKept: false,
+          unlockedFolderConfirm: null,
+        };
       },
       async runClosingPipeline(vaultId, onStep) {
         await runTimedPipeline(CLOSING_PIPELINE_STEP_COUNT, onStep);

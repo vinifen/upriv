@@ -356,16 +356,23 @@ describe("useVaultListScreen: an import into a vault", () => {
     );
   });
 
-  it("shows its close's backup in the Backups window, whose Stop ends that zip", async () => {
+  it("shows its close's backup on the row and in Backups, and either Stop ends that zip", async () => {
     const hook = await renderScreen([NOTES]);
     const { events } = await startImport(hook);
+    // Even if the import itself was stopped first, entering the backup phase
+    // switches the row to Backing up… with its own Stop.
+    act(() => hook.result.current.list.onStopWork(NOTES));
     act(() => events().onBackup({ bytesDone: 2, bytesTotal: 8, stoppable: true }));
+    const pipeline = hook.result.current.list.pipelineListStatus;
+    expect(resolveVaultListStatus(NOTES, pipeline)).toBe("backing_up");
+    expect(pipeline.rowWork?.notes?.stop).toBe("ready");
+
     act(() => hook.result.current.list.onOpenBackups("notes"));
     expect(hook.result.current.backups.closeBackup).toMatchObject({
       vaultId: "notes",
       progress: { bytesDone: 2, bytesTotal: 8 },
     });
-    act(() => hook.result.current.backups.onStopCloseBackup());
+    act(() => hook.result.current.list.onStopWork(NOTES));
     await waitFor(() => expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes"));
     expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
   });

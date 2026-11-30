@@ -963,6 +963,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "plainRecords": item.plain_records,
         "outsideBackups": item.outside_backups,
         "overwrite": item.overwrite.as_str(),
+        "activeJob": item.active_job,
     })
 }
 

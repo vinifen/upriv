@@ -5,7 +5,10 @@ export type {
   FolderListing,
   FolderListings,
   FolderPresence,
+  MovedPath,
   PathKinds,
+  PreviewFit,
+  PreviewKind,
   ProblemFileEntry,
   TreeSearchResult,
   VaultFileContent,
@@ -14,7 +17,9 @@ export type {
 export {
   parseFileTreeNode,
   parseFolderListings,
+  parseMovedPaths,
   parsePathKinds,
+  parsePreviewFit,
   parseProblemFiles,
   parseTreeSearchResult,
 } from "./parse";
@@ -62,6 +67,13 @@ export {
 } from "./fileNameValidation";
 export type { FileNameValidationResult } from "./fileNameValidation";
 export { renameBasenameSelection } from "./renameSelection";
+export {
+  isSelectableRow,
+  pathsActedOn,
+  rangeBetween,
+  selectableRowPaths,
+  topMostPaths,
+} from "./selection";
 export { fileNameErrorI18nKey, type FileNameErrorCode } from "./errorMessages";
 export {
   joinPath,

@@ -28,6 +28,8 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     isFileEditable: () => true,
     isFileViewable: () => true,
     isFileImage: () => false,
+    isFilePdf: () => false,
+    readRange: async () => new Uint8Array(),
     setFileContent: async () => 1,
     createFile: async () => null,
     importFile: async () => null,
@@ -37,8 +39,8 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     createFolder: async () => null,
     ensureFolder: async () => null,
     renamePath: async () => null,
-    deletePath: async () => "failed",
-    movePath: async () => null,
+    deletePaths: async () => "failed",
+    movePaths: async () => [],
     osPath: async () => {
       throw new Error("osPath not stubbed");
     },
@@ -47,7 +49,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     getHeld: async () => [],
     restoreHeld: async () => ({ paths: [], revision: 0 }),
     deleteHeld: async () => ({ revision: 0, stopped: false }),
-    previewFits: async () => true,
+    previewFits: async () => ({ fits: true, size: 0, stamp: "" }),
     languageFromPath: () => "text",
     ...overrides,
   };

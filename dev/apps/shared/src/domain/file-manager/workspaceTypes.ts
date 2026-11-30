@@ -1,3 +1,5 @@
+import type { PdfZoom } from "./pdfView";
+
 export interface FileContextMenuState {
   x: number;
   y: number;
@@ -41,6 +43,9 @@ export interface PerFileWorkspaceState {
   markdownOutlineWidth?: number;
   searchQuery?: string;
   wordWrap?: boolean;
+  /** The page a PDF shows (1-based). */
+  pdfPage?: number;
+  pdfZoom?: PdfZoom;
 }
 
 export interface VaultWorkspaceState {
@@ -52,7 +57,18 @@ export interface VaultWorkspaceState {
   userCollapsedPaths: string[];
   openTabs: string[];
   activeTabPath: string | null;
+  /**
+   * The focused row: where the keyboard is, and where New file, New folder,
+   * and an import land. Persisted on `.upriv-workspace.json`.
+   */
   selectedPath: string | null;
+  /**
+   * The rows selected together (the group), in the order they joined. A row
+   * looks selected while it is here. RAM-only: never written to the snapshot.
+   */
+  selectedPaths: string[];
+  /** Where a Shift range starts: the last row clicked alone or toggled. */
+  selectionAnchor: string | null;
   treeRevision: number;
   editorDrafts: Record<string, string>;
   dirtyPaths: string[];
@@ -70,7 +86,8 @@ export interface VaultWorkspaceState {
   sessionModifiedPaths: string[];
   renamingPath: string | null;
   contextMenu: FileContextMenuState | null;
-  deleteTarget: FileDeleteTarget | null;
+  /** What the delete window asks about: one row, or a group. Empty while it is closed. */
+  deleteTargets: readonly FileDeleteTarget[];
   unsavedPrompt: UnsavedPromptAction | null;
   dragSourcePath: string | null;
   dropTargetPath: string | null;
@@ -109,6 +126,8 @@ export function createDefaultWorkspaceState(): VaultWorkspaceState {
     openTabs: [],
     activeTabPath: null,
     selectedPath: null,
+    selectedPaths: [],
+    selectionAnchor: null,
     treeRevision: 0,
     editorDrafts: {},
     dirtyPaths: [],
@@ -116,7 +135,7 @@ export function createDefaultWorkspaceState(): VaultWorkspaceState {
     sessionModifiedPaths: [],
     renamingPath: null,
     contextMenu: null,
-    deleteTarget: null,
+    deleteTargets: [],
     unsavedPrompt: null,
     dragSourcePath: null,
     dropTargetPath: null,
@@ -160,6 +179,14 @@ export function fileEditorWordWrap(state: VaultWorkspaceState, path: string | nu
 
 export function fileSearchQuery(state: VaultWorkspaceState, path: string | null): string {
   return fileState(state, path)?.searchQuery ?? "";
+}
+
+export function filePdfPage(state: VaultWorkspaceState, path: string | null): number {
+  return fileState(state, path)?.pdfPage ?? 1;
+}
+
+export function filePdfZoom(state: VaultWorkspaceState, path: string | null): PdfZoom {
+  return fileState(state, path)?.pdfZoom ?? "fit";
 }
 
 export function isPathDirty(state: VaultWorkspaceState, path: string): boolean {

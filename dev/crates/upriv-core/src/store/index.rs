@@ -19,7 +19,7 @@
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,30 @@ pub struct DeadBlobSpan {
     pub len: u64,
 }
 
+/// Unlocked folder choices this vault trusts on one device
+/// (`crate::device::ThisDevice::record_key`).
+///
+/// Sealed inside the encrypted index so an edit to unauthenticated
+/// `config.toml` or `settings.toml` cannot turn on the unlocked folder or
+/// redirect it to an unapproved path without the user confirming after unlock.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustedUnlockedFolders {
+    /// Whether the user approved mounting an unlocked folder for an encrypted
+    /// vault on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypted: bool,
+    /// Approved unlocked-folder destination keys on this device (`"beside"`
+    /// for `{data_folder}/upriv-unlocked`, or the container path of a row).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub paths: BTreeSet<String>,
+}
+
+impl TrustedUnlockedFolders {
+    pub fn is_empty(&self) -> bool {
+        !self.encrypted && self.paths.is_empty()
+    }
+}
+
 /// The sealed logical tree. This is the **only** place a logical name exists:
 /// names never reach `store/data/` filenames and never enter a chunk AAD, so
 /// rename and move are index-only edits that rewrite no ciphertext.
@@ -76,6 +100,11 @@ pub struct VaultIndex {
     /// reads as the default.
     #[serde(skip_serializing_if = "VaultStorage::is_default")]
     pub storage: VaultStorage,
+    /// Unlocked-folder destinations approved by the user on each device
+    /// (`ThisDevice::record_key`). An unapproved toggle or path asks for
+    /// confirmation after unlock before mounting or writing plaintext.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
     /// Every file and folder, in the order they joined the tree. Changed only
     /// through the methods below, which keep `lookup` in step with it.
     nodes: Vec<VaultNode>,
@@ -139,6 +168,8 @@ struct IndexFile {
     #[serde(default)]
     storage: VaultStorage,
     #[serde(default)]
+    unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
+    #[serde(default)]
     nodes: Vec<VaultNode>,
     #[serde(default)]
     held: Vec<HeldBlob>,
@@ -158,6 +189,7 @@ impl TryFrom<IndexFile> for VaultIndex {
             saves: file.saves,
             key_copies_due: file.key_copies_due,
             storage: file.storage,
+            unlocked_folders: file.unlocked_folders,
             nodes: file.nodes,
             held: file.held,
             released: file.released,
@@ -181,6 +213,7 @@ impl PartialEq for VaultIndex {
             && self.saves == other.saves
             && self.key_copies_due == other.key_copies_due
             && self.storage == other.storage
+            && self.unlocked_folders == other.unlocked_folders
             && self.nodes == other.nodes
             && self.held == other.held
             && self.released == other.released
@@ -815,6 +848,7 @@ impl VaultIndex {
             saves: 0,
             key_copies_due: false,
             storage: VaultStorage::default(),
+            unlocked_folders: BTreeMap::new(),
             nodes: Vec::new(),
             held: Vec::new(),
             released: Vec::new(),

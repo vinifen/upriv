@@ -1,4 +1,6 @@
-import { requireNativeModule } from "expo-modules-core";
+import type { ComponentType, Ref } from "react";
+import type { ViewProps } from "react-native";
+import { requireNativeModule, requireNativeViewManager } from "expo-modules-core";
 
 /**
  * Native surface exposed by the Android Expo module (Kotlin).
@@ -105,4 +107,49 @@ export function nativeProcessorCount(): number {
     return Math.floor(count);
   }
   return 1;
+}
+
+/** What `UprivPdfView` reports, each as `nativeEvent`. */
+export interface UprivPdfViewEvents {
+  onDocument: { pages: number };
+  onPage: { page: number };
+  /** `zoom` is `fit` or a scale as text; `scale` is what it shows (1 is 100%). */
+  onZoom: { zoom: string; scale: number };
+  onPassword: { wrong: boolean };
+  /** `read` (with core's `code`), `invalid`, `unsupported` (no WebView message channel), or `crashed`. */
+  onFailed: { kind: string; code: string };
+}
+
+/** Commands of a mounted `UprivPdfView`. */
+export interface UprivPdfViewHandle {
+  goToPage(page: number): Promise<void>;
+  /** `fit`, or a scale as text. */
+  setZoom(zoom: string): Promise<void>;
+  /** The PDF's own password, for pdf.js only. */
+  submitPassword(password: string): Promise<void>;
+}
+
+export type UprivPdfViewProps = ViewProps & {
+  ref?: Ref<UprivPdfViewHandle>;
+  vaultId: string;
+  /** The vault file the page reads, by range, through Kotlin. */
+  path: string;
+  /** JSON the page opens with: `size`, `page`, `zoom`, `pageLabel` (with `{page}`). */
+  options: string;
+} & {
+  [Name in keyof UprivPdfViewEvents]: (event: { nativeEvent: UprivPdfViewEvents[Name] }) => void;
+};
+
+let pdfView: ComponentType<UprivPdfViewProps> | null | undefined;
+
+/**
+ * The native PDF view (`UprivPdfView.kt`): an Android WebView running the
+ * shared pdf.js viewer. `null` without the native module (Expo Go).
+ */
+export function getUprivPdfView(): ComponentType<UprivPdfViewProps> | null {
+  if (pdfView !== undefined) return pdfView;
+  pdfView = isNativeBridgeAvailable()
+    ? requireNativeViewManager<UprivPdfViewProps>("UprivCore")
+    : null;
+  return pdfView;
 }

@@ -17,7 +17,6 @@ const IMAGE_EXTENSIONS = [
  * not skip these types.
  */
 const BINARY_EXTENSIONS = [
-  ".pdf",
   ".mp4",
   ".m4v",
   ".mov",
@@ -71,6 +70,7 @@ export function vaultFileLanguageFromPath(path: string, mimeHint?: string): Vaul
   const mime = mimeHint?.trim().toLowerCase() ?? "";
   if (mime.startsWith("video/") || mime.startsWith("audio/")) return "binary";
   if (IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext))) return "image";
+  if (lower.endsWith(".pdf")) return "pdf";
   if (lower.endsWith(".md")) return "markdown";
   if (lower.endsWith(".sh")) return "shell";
   if (lower.endsWith(".env") || lower.includes(".env.")) return "env";

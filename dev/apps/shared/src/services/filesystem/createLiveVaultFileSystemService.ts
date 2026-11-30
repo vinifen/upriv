@@ -8,10 +8,14 @@ import {
   parseProblemFiles,
   parseTreeSearchResult,
   parseHeldItems,
+  parsePreviewFit,
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
   type OsFolderAnswer,
   type ImportRoomRequest,
+  type MovedPath,
+  type PreviewFit,
+  type PreviewKind,
   type VaultFileContent,
   type VaultFileLanguage,
 } from "../../domain";
@@ -43,7 +47,8 @@ export interface LiveVaultFileSystemRpc {
   problems(id: string): Promise<unknown>;
   stat(id: string, paths: readonly string[]): Promise<unknown>;
   revision(id: string): Promise<number>;
-  previewFits(id: string, path: string): Promise<{ fits: boolean }>;
+  /** The raw `vault_fs_preview_fits` answer. */
+  previewFits(id: string, path: string, kind: PreviewKind): Promise<unknown>;
   read(id: string, path: string): Promise<{ contentB64: string }>;
   readRange(id: string, path: string, offset: number, len: number): Promise<{ contentB64: string }>;
   write(id: string, path: string, contentB64: string): Promise<number>;
@@ -74,13 +79,13 @@ export interface LiveVaultFileSystemRpc {
     name: string,
   ): Promise<{ path: string; revision: number }>;
   /** `job` names the file manager's delete, so its Stop reaches it; a discard names none. */
-  delete(id: string, path: string, job?: string): Promise<FsDeleted>;
+  delete(id: string, paths: readonly string[], job?: string): Promise<FsDeleted>;
   rename(id: string, path: string, newName: string): Promise<{ path: string; revision: number }>;
   move(
     id: string,
-    fromPath: string,
+    fromPaths: readonly string[],
     toFolderPath: string,
-  ): Promise<{ path: string; revision: number }>;
+  ): Promise<{ moved: MovedPath[]; revision: number }>;
   /** Where `path` is in the OS (`vault_fs_os_path`). */
   osPath(id: string, path: string): Promise<OsFolderAnswer>;
   plainSend(id: string, paths: string[]): Promise<{ files: number }>;
@@ -143,16 +148,27 @@ function textFromBytes(path: string, bytes: Uint8Array): VaultFileContent {
   return { language: vaultFileLanguageFromPath(path), content };
 }
 
-function pathKindFlags(path: string): { editable: boolean; viewable: boolean; image: boolean } {
+function pathKindFlags(path: string): {
+  editable: boolean;
+  viewable: boolean;
+  image: boolean;
+  pdf: boolean;
+} {
   if (isInternalVaultPath(path)) {
-    return { editable: false, viewable: false, image: false };
+    return { editable: false, viewable: false, image: false, pdf: false };
   }
   const language = vaultFileLanguageFromPath(path);
   return {
-    editable: language !== "binary" && language !== "image",
+    editable: language !== "binary" && language !== "image" && language !== "pdf",
     viewable: language !== "binary",
     image: language === "image",
+    pdf: language === "pdf",
   };
+}
+
+function previewKind(path: string): PreviewKind {
+  const { image, pdf } = pathKindFlags(path);
+  return pdf ? "pdf" : image ? "image" : "text";
 }
 
 async function readAllBytes(
@@ -281,7 +297,8 @@ export function createLiveVaultFileSystemService(
 
     async getFileContent(vaultId, path) {
       // Hidden from the editor, but this is the persisted open-tab snapshot.
-      if (!isInternalVaultPath(path) && !pathKindFlags(path).viewable) {
+      const { viewable, pdf } = pathKindFlags(path);
+      if (!isInternalVaultPath(path) && (!viewable || pdf)) {
         return { language: vaultFileLanguageFromPath(path), content: "" };
       }
       try {
@@ -299,9 +316,12 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async previewFits(vaultId, path) {
-      const answer = await rpc.previewFits(vaultId, path);
-      return answer.fits;
+    async previewFits(vaultId, path): Promise<PreviewFit> {
+      return parsePreviewFit(await rpc.previewFits(vaultId, path, previewKind(path)));
+    },
+
+    async readRange(vaultId, path, offset, length) {
+      return b64ToBytes((await rpc.readRange(vaultId, path, offset, length)).contentB64);
     },
 
     isFileEditable(_vaultId, path) {
@@ -314,6 +334,10 @@ export function createLiveVaultFileSystemService(
 
     isFileImage(_vaultId, path) {
       return pathKindFlags(path).image;
+    },
+
+    isFilePdf(_vaultId, path) {
+      return pathKindFlags(path).pdf;
     },
 
     async setFileContent(vaultId, path, content) {
@@ -335,7 +359,7 @@ export function createLiveVaultFileSystemService(
         await writeAllBytes(rpc, vaultId, created.path, bytesForWrite(created.path, content));
         return created.path;
       } catch (error) {
-        await rpc.delete(vaultId, created.path).catch(() => undefined);
+        await rpc.delete(vaultId, [created.path]).catch(() => undefined);
         throw error;
       }
     },
@@ -346,7 +370,7 @@ export function createLiveVaultFileSystemService(
         await writeAllBytesFromSource(rpc, vaultId, created.path, source);
         return created.path;
       } catch (error) {
-        await rpc.delete(vaultId, created.path).catch(() => undefined);
+        await rpc.delete(vaultId, [created.path]).catch(() => undefined);
         throw error;
       }
     },
@@ -388,9 +412,9 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async deletePath(vaultId, path, job) {
+    async deletePaths(vaultId, paths, job) {
       try {
-        const deleted = await rpc.delete(vaultId, path, job);
+        const deleted = await rpc.delete(vaultId, paths, job);
         return deleted.stopped ? "stopped" : "deleted";
       } catch (error) {
         if (isJobCancelled(error)) return "cancelled";
@@ -401,13 +425,8 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async movePath(vaultId, fromPath, toFolderPath) {
-      try {
-        const moved = await rpc.move(vaultId, fromPath, toFolderPath);
-        return moved.path;
-      } catch {
-        return null;
-      }
+    async movePaths(vaultId, fromPaths, toFolderPath) {
+      return (await rpc.move(vaultId, fromPaths, toFolderPath)).moved;
     },
 
     osPath(vaultId, path) {
