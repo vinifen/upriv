@@ -1916,6 +1916,89 @@ mode = "encrypted_dir"
         );
     }
 
+    /// Many small files copied into the Linux folder, then the folder
+    /// `fsync`ed, timed: the copy waits for no seal. Each file reads back
+    /// after a close and an unlock. Needs FUSE and the helper beside the test
+    /// binary:
+    /// `cargo build --release -p upriv-fuse && cargo test --release -p upriv-core --lib mount_copy_cost_report -- --ignored --nocapture`
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn mount_copy_cost_report() {
+        const FILES: usize = 4_000;
+        let (tmp, root) = vault_root_with(&[]);
+        let config = crate::test_support::quiet_config("notes", "Notes");
+        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("folder");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone()).unwrap();
+        let body = |i: usize| format!("file {i}: {}", "x".repeat(1000)).into_bytes();
+        let started = std::time::Instant::now();
+        for i in 0..FILES {
+            std::fs::write(point.join(format!("{i}.txt")), body(i)).unwrap();
+        }
+        let copied = started.elapsed();
+        std::fs::File::open(&point).unwrap().sync_all().unwrap();
+        let synced = started.elapsed();
+        drop(mounted);
+        close_vault(&root, "notes").unwrap();
+        eprintln!(
+            "{FILES} files of 1 KiB through the folder: copied {copied:?}, fsynced {synced:?}"
+        );
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        for i in 0..FILES {
+            let read = crate::vault::fs_read_file(&root, "notes", &format!("/{i}.txt")).unwrap();
+            assert!(read == body(i), "{i}.txt after an unlock");
+        }
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// Files copied into the Windows folder with the system's own copy
+    /// routine (`std::fs::copy` is `CopyFileExW`), timed, with the seals each
+    /// file took. Needs WinFsp:
+    /// `cargo test --release -p upriv-core --lib winfsp_copy_cost_report -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn winfsp_copy_cost_report() {
+        const FILES: usize = 2_000;
+        let (tmp, root) = vault_root_with(&[]);
+        let config = crate::test_support::quiet_config("notes", "Notes");
+        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        let source = tmp.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        for i in 0..FILES {
+            std::fs::write(source.join(format!("{i}.txt")), vec![b'x'; 1024]).unwrap();
+        }
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let saves = || {
+            crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+                Ok(session.index.saves)
+            })
+            .unwrap()
+        };
+        let point = tmp.path().join("folder");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone()).unwrap();
+        let first = saves();
+        let started = std::time::Instant::now();
+        for i in 0..FILES {
+            let name = format!("{i}.txt");
+            std::fs::copy(source.join(&name), point.join(&name)).unwrap();
+        }
+        let copied = started.elapsed();
+        let seals = saves() - first;
+        drop(mounted);
+        close_vault(&root, "notes").unwrap();
+        eprintln!(
+            "{FILES} files of 1 KiB copied into the folder: {copied:?}, {seals} seals \
+             ({:.2} per file)",
+            seals as f64 / FILES as f64
+        );
+    }
+
     /// Edits made through the Linux folder read back the same through it and
     /// from the store after a close and an unlock. Needs FUSE and the helper
     /// beside the test binary:
@@ -2140,6 +2223,44 @@ mode = "encrypted_dir"
         assert_eq!(
             sealed_digest(&root, "gap.bin"),
             Some(sha256_of(b"ab\0\0\0cd"))
+        );
+    }
+
+    #[test]
+    fn a_running_digest_follows_its_file_when_it_moves() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        let early: Vec<u8> = (0..300 * 1024).map(|i| (i % 251) as u8).collect();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        crate::vault::fs_create_folder(&root, "notes", "/", "drafts").unwrap();
+        write_in_pieces(&root, "/drafts/early.bin", &early, 96 * 1024);
+        crate::vault::fs_rename(&root, "notes", "/drafts", "final").unwrap();
+        // More files written in order than digests run at once, so the moved
+        // file's digest is bound before the close.
+        for i in 0..20 {
+            write_in_pieces(&root, &format!("/f{i}.bin"), b"written in order", 4);
+        }
+        write_in_pieces(&root, "/late.bin", b"bound by the close", 5);
+        crate::vault::fs_move(&root, "notes", "/late.bin", "/final").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        assert_eq!(
+            sealed_digest(&root, "final/early.bin"),
+            Some(sha256_of(&early))
+        );
+        assert_eq!(
+            sealed_digest(&root, "final/late.bin"),
+            Some(sha256_of(b"bound by the close"))
+        );
+        assert_eq!(
+            sealed_digest(&root, "f0.bin"),
+            Some(sha256_of(b"written in order"))
         );
     }
 

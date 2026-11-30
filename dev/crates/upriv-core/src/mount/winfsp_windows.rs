@@ -1187,7 +1187,7 @@ unsafe extern "C" fn overwrite_file(
             return Err(nt(STATUS_FILE_IS_A_DIRECTORY));
         }
         let logical = fs.path_of(opened.id)?;
-        vfs::fs_truncate(&fs.root, &fs.vault_id, &to_ui_path(&logical), 0).map_err(map_err)?;
+        vfs::fs_set_len(&fs.root, &fs.vault_id, &to_ui_path(&logical), 0).map_err(map_err)?;
         write_info(file_info, fs.file_info_of(&fs.find_node(&logical)?));
         Ok(())
     })
@@ -1207,13 +1207,11 @@ unsafe extern "C" fn cleanup_file(
             return;
         };
         let marked = opened.delete_on_cleanup.load(Ordering::Relaxed);
-        if flags & FSP_CLEANUP_DELETE == 0 && !marked {
-            // The handle is closing: seal what it wrote. Cleanup cannot report
-            // an error; a failed seal stays pending for the next one or close.
-            let _ = vfs::fs_flush(&fs.root, &fs.vault_id);
-            return;
+        // A handle that closes without deleting seals nothing: what it wrote
+        // waits for the batch's timer, a flush (`flush_file`), or the close.
+        if flags & FSP_CLEANUP_DELETE != 0 || marked {
+            fs.delete_opened(opened);
         }
-        fs.delete_opened(opened);
     }));
 }
 
@@ -1305,7 +1303,8 @@ unsafe extern "C" fn flush_file(
 ) -> i32 {
     catch_status(|| {
         let fs = vault(fs)?;
-        // FlushFileBuffers on a file, or a flush of the whole volume.
+        // FlushFileBuffers on a file, or a flush of the whole volume, seals
+        // what waits for the index.
         vfs::fs_flush(&fs.root, &fs.vault_id).map_err(map_err)?;
         if context.is_null() {
             return Ok(());
@@ -1370,7 +1369,7 @@ unsafe extern "C" fn set_file_size(
             true
         };
         if truncate {
-            vfs::fs_truncate(&fs.root, &fs.vault_id, &to_ui_path(&logical), new_size)
+            vfs::fs_set_len(&fs.root, &fs.vault_id, &to_ui_path(&logical), new_size)
                 .map_err(map_err)?;
         }
         write_info(file_info, fs.file_info_of(&fs.find_node(&logical)?));

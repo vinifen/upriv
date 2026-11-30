@@ -108,20 +108,21 @@ pub enum AttachState {
     Running(Arc<AtomicBool>),
 }
 
-/// Writes already on disk that the sealed index does not name yet: range
-/// writes, whose chunks are in their blobs while the sealed index still names
-/// the bytes from before them, and staged imports.
+/// Changes the sealed index does not name yet: range writes and resizes,
+/// whose chunks are in their blobs while the sealed index still names the
+/// bytes from before them; files and folders made through the unlocked
+/// folder; and staged imports.
 #[derive(Debug, Clone)]
 pub struct DeferredWrites {
     /// Names this batch, so a timer seals only the batch it was started for.
     pub batch: u64,
     /// When the batch's timer seals it.
     pub due: Instant,
-    /// Plaintext bytes the batch's range writes wrote.
+    /// Plaintext bytes the batch's writes and growths wrote.
     pub bytes: u64,
-    /// Blobs the batch's range writes wrote to, checked for dead ciphertext
-    /// after the seal.
-    pub blob_ids: Vec<String>,
+    /// Blobs the batch's writes and resizes wrote to, checked for dead
+    /// ciphertext after the seal.
+    pub blob_ids: HashSet<String>,
 }
 
 impl OpenSession {

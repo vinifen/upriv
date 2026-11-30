@@ -2,7 +2,9 @@
 //! An import stages each file and folder and seals them in waves, paced by
 //! how long a seal takes; see [`stage_import`]. A crash keeps the last sealed
 //! wave. A range write into an existing file waits for the next seal; see
-//! [`fs_write_range`]. So does the file-manager layout; see [`fs_write_file`].
+//! [`fs_write_range`]. So do a resize, a new file, and a new folder made
+//! through the unlocked folder ([`fs_set_len`], [`fs_create_named_file`],
+//! [`fs_mkdir`]), and the file-manager layout; see [`fs_write_file`].
 
 use crate::host_fs::File;
 #[allow(unused_imports)]
@@ -30,8 +32,8 @@ use crate::store::{
     rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, search_tree,
     stat_paths, to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name,
     write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
-    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, PathStat, ProblemFile,
-    RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
+    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat,
+    ProblemFile, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
     INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
 
@@ -752,13 +754,14 @@ pub fn fs_write_file(root: &VaultRoot, vault_id: &str, ui_path: &str, data: &[u8
 /// Write `data` at `offset`. A write past the end fills the gap with zeros.
 ///
 /// In an existing file the chunks land in its blob now and the index entry
-/// waits for the next seal: [`fs_flush`] (a mount flush, fsync, or handle
-/// close), any other committed change, [`DEFERRED_SEAL_BYTES`] of pending
+/// waits for the next seal: [`fs_flush`] (an `fsync` through the unlocked
+/// folder), any other committed change, [`DEFERRED_SEAL_BYTES`] of pending
 /// writes, [`DEFERRED_SEAL_AFTER`], or close. Until then the sealed index
 /// still names the previous bytes, which no later write overwrites, so a crash
-/// loses at most that batch. A write that creates the file seals at once.
-/// When the size cap seals and that seal fails, the error is returned and the
-/// batch, this write included, stays pending for the next seal.
+/// loses at most that batch. A write that creates the file, which is how the
+/// file manager starts a large save, seals at once. When the size cap seals
+/// and that seal fails, the error is returned and the batch, this write
+/// included, stays pending for the next seal.
 pub fn fs_write_range(
     root: &VaultRoot,
     vault_id: &str,
@@ -783,7 +786,8 @@ pub fn fs_write_range(
         if session.index.find(&path).is_none() {
             // A folder deleted meanwhile refuses the write, so no file outlives it.
             require_parent_dir(&session.index, &path)?;
-            // A new name changes the tree, which is sealed before it is shown.
+            // A file the file manager names is sealed before it is shown, as
+            // its saves are. The unlocked folder makes its files first.
             session.dirty = true;
             let before = session.index.clone();
             let mutation = write_logical_range(
@@ -807,7 +811,7 @@ pub fn fs_write_range(
             data,
         );
         let mutation = noting_unreadable(session, written)?;
-        defer_range_write(session, &mutation, data.len() as u64)?;
+        defer_write(session, &mutation, data.len() as u64)?;
         Ok(session.tree_revision)
     })
 }
@@ -816,10 +820,11 @@ pub fn fs_write_range(
 /// also caps the dead ciphertext a batch of rewrites keeps until its seal.
 const DEFERRED_SEAL_BYTES: u64 = 64 * 1024 * 1024;
 
-/// A batch no flush, fsync, handle close, or other change sealed first is
-/// sealed this long after its first range write, and no sooner than this
-/// after its first staged import ([`stage_import`]). Tests wait longer, so a
-/// slow machine does not seal a batch while a test still expects it pending.
+/// A batch no `fsync` or other change sealed first is sealed this long after
+/// its first change made through the unlocked folder or range write, and no
+/// sooner than this after its first staged import ([`stage_import`]). Tests
+/// wait longer, so a slow machine does not seal a batch while a test still
+/// expects it pending.
 const DEFERRED_SEAL_AFTER: Duration = if cfg!(test) {
     Duration::from_secs(30)
 } else {
@@ -833,26 +838,30 @@ const DEFERRED_RETRY_MAX: Duration = Duration::from_secs(32);
 /// session never matches a batch of a session opened later.
 static DEFERRED_BATCH: AtomicU64 = AtomicU64::new(0);
 
-/// Queue a range write that already landed in its blob for the next seal.
-fn defer_range_write(
-    session: &mut OpenSession,
-    mutation: &ChunkBlobMutation,
-    len: u64,
-) -> Result<()> {
+/// Queue a write whose chunks already landed in their blobs, `len` bytes of
+/// them new, for the next seal: a range write into an existing file, or a
+/// resize through the unlocked folder ([`fs_set_len`]).
+fn defer_write(session: &mut OpenSession, mutation: &ChunkBlobMutation, len: u64) -> Result<()> {
     session.dirty = true;
     session.staged_blobs.add(mutation);
     let ids = mutation_blob_ids(mutation);
     let pending = join_pending_batch(session, Instant::now() + DEFERRED_SEAL_AFTER);
     pending.bytes = pending.bytes.saturating_add(len);
-    for id in ids {
-        if !pending.blob_ids.contains(&id) {
-            pending.blob_ids.push(id);
-        }
-    }
+    pending.blob_ids.extend(ids);
     if pending.bytes >= DEFERRED_SEAL_BYTES {
         return seal_deferred(session);
     }
     Ok(())
+}
+
+/// Stage a file or folder made through the unlocked folder for the next
+/// seal. It shows at once; the batch's timer seals it within
+/// [`DEFERRED_SEAL_AFTER`], unless an `fsync`, another change, or close does
+/// first.
+fn defer_tree_change(session: &mut OpenSession) {
+    session.dirty = true;
+    session.tree_revision = session.tree_revision.saturating_add(1);
+    join_pending_batch(session, Instant::now() + DEFERRED_SEAL_AFTER);
 }
 
 /// The batch waiting for the next seal, which its timer seals by `due` at the
@@ -875,7 +884,7 @@ fn join_pending_batch(session: &mut OpenSession, due: Instant) -> &mut DeferredW
                 batch,
                 due,
                 bytes: 0,
-                blob_ids: Vec::new(),
+                blob_ids: HashSet::new(),
             })
         }
     }
@@ -884,10 +893,10 @@ fn join_pending_batch(session: &mut OpenSession, due: Instant) -> &mut DeferredW
 /// Seal the pending batch with the rest of the index, then pack the blobs it
 /// wrote that now hold enough dead ciphertext. A failed seal keeps the batch.
 fn seal_deferred(session: &mut OpenSession) -> Result<()> {
-    let ids = session
+    let ids: Vec<String> = session
         .deferred
         .as_ref()
-        .map(|pending| pending.blob_ids.clone())
+        .map(|pending| pending.blob_ids.iter().cloned().collect())
         .unwrap_or_default();
     if commit(session)? == Sealed::Flushed {
         pack_sealed_waste(session, &ids);
@@ -895,8 +904,9 @@ fn seal_deferred(session: &mut OpenSession) -> Result<()> {
     Ok(())
 }
 
-/// Seal range writes still waiting for the index. A mount calls this on flush,
-/// fsync, and handle close; with nothing pending it touches no disk.
+/// Seal the changes still waiting for the index. A mount calls this on an
+/// `fsync`: of a file, of a folder, or of the whole volume. With nothing
+/// pending it touches no disk.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn fs_flush(root: &VaultRoot, vault_id: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
@@ -941,8 +951,8 @@ fn deferred_timers() -> std::sync::MutexGuard<'static, DeferredTimers> {
 }
 
 /// Seal `batch` at `at`, unless something sealed it first. Without the worker
-/// thread the batch still seals on a flush, fsync, handle close, other change,
-/// the size cap, a full import wave, or close.
+/// thread the batch still seals on an `fsync` through the unlocked folder,
+/// another change, the size cap, a full import wave, or close.
 fn schedule_deferred_seal(dir: PathBuf, batch: u64, at: Instant) {
     let mut timers = deferred_timers();
     timers.due.retain(|due| due.dir != dir);
@@ -1019,8 +1029,8 @@ enum DeferredTimer {
 
 /// One timer step. Only the first failure of a batch is logged. Once a copy
 /// of blobs whose flush failed could not be flushed either, the timer does
-/// not copy them again: the next change that seals (a save, a flush from the
-/// mounted folder, the size cap) or close does.
+/// not copy them again: the next change that seals (a save, an `fsync`
+/// through the unlocked folder, the size cap) or close does.
 fn seal_deferred_batch(dir: &Path, batch: u64, log_failure: bool) -> DeferredTimer {
     let step = with_open_session(dir, |session| {
         if session.deferred.as_ref().map(|pending| pending.batch) != Some(batch) {
@@ -1181,7 +1191,7 @@ fn seal_into_new_blob(
             filler_at = recorded;
             mutation.mark_recorded();
         }
-        if let Err(error) = mutation.flush_unnamed() {
+        if let Err(error) = mutation.flush_unnamed(&keys.shards) {
             mutation.discard_created();
             return Err(error);
         }
@@ -1196,7 +1206,8 @@ fn seal_into_new_blob(
 }
 
 /// What an import takes from its session to seal a file without holding the
-/// session lock: a copy of its keyring, wiped when the import ends.
+/// session lock: a copy of its keyring, wiped when the import ends, and the
+/// session's shard folders whose names are on the disk.
 struct ImportKeys {
     keys: crate::store::Keyring,
     /// The number the session's next seal had when the import took its keys,
@@ -1209,6 +1220,9 @@ struct ImportKeys {
     hash: bool,
     /// The session hides file sizes: a blob's first record is padded.
     hide_sizes: bool,
+    /// The session's shard folders whose names are on the disk, which the
+    /// import's flushes leave `data/` alone for and add to.
+    shards: KnownShards,
 }
 
 fn session_secrets(dir: &Path) -> Result<ImportKeys> {
@@ -1218,6 +1232,7 @@ fn session_secrets(dir: &Path) -> Result<ImportKeys> {
             next_save: session.index.saves.saturating_add(1),
             hash: session.index.writes.track_digests,
             hide_sizes: session.index.hide_sizes,
+            shards: session.staged_blobs.shards().clone(),
         })
     })
 }
@@ -1746,6 +1761,10 @@ fn validate_import_os_path(root: &VaultRoot, vault_id: &str, os_path: &Path) -> 
     Ok(canonical)
 }
 
+/// Resize the file at `ui_path` and seal the index. The file manager ends a
+/// large save with it, at the size it wrote in parts ([`fs_write_range`]), so
+/// that save is sealed before it returns. The unlocked folder resizes through
+/// [`fs_set_len`], which waits for the next seal.
 pub fn fs_truncate(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
@@ -1769,15 +1788,62 @@ pub fn fs_truncate(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -
     })
 }
 
+/// Resize the file at `ui_path` through the unlocked folder: a truncate, an
+/// open that empties the file, or a Windows end-of-file change. Like a range
+/// write into the file ([`fs_write_range`]), a growth's zeros land in its blob
+/// now and the index waits for the next seal; the same size changes nothing.
+/// A blob that a cut to zero drops is listed as released at once: the seal
+/// that flushes takes it out, unless the file was written again under its id
+/// first ([`VaultIndex::take_released`]).
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+pub fn fs_set_len(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -> Result<u64> {
+    let dir = require_open(root, vault_id)?;
+    let path = logical(ui_path)?;
+    require_user_visible_logical(&path)?;
+    with_open_session(&dir, |session| {
+        let old_size = file_size(&session.index, &path)?;
+        if size == old_size {
+            return Ok(session.tree_revision);
+        }
+        let truncated = truncate_logical_file(
+            store_dir(session),
+            &session.keys,
+            &mut session.index,
+            &path,
+            size,
+        );
+        let mutation = noting_unreadable(session, truncated)?;
+        session.index.list_released(mutation.superseded_entries());
+        defer_write(session, &mutation, size.saturating_sub(old_size))?;
+        Ok(session.tree_revision)
+    })
+}
+
+/// The size of the file at `path`. A folder or a missing path is an error.
+fn file_size(index: &VaultIndex, path: &str) -> Result<u64> {
+    let node = index
+        .find(path)
+        .ok_or_else(|| UprivError::VaultPathNotFound(path.into()))?;
+    node.as_file()
+        .map(|(_, size, _)| size)
+        .ok_or_else(|| UprivError::VaultStoreInvalid {
+            path: PathBuf::from(path),
+            detail: "logical path is a directory".into(),
+        })
+}
+
+/// Create the folder `ui_path` through the unlocked folder, staged for the
+/// next seal ([`defer_tree_change`]). The file manager's "New folder" is
+/// [`fs_create_folder`], which seals.
 pub fn fs_mkdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     require_user_visible_logical(&path)?;
     with_open_session(&dir, |session| {
-        session.dirty = true;
-        let before = session.index.clone();
+        // Refuses a taken path, a bad name, or a missing parent before it
+        // changes the index.
         mkdir_logical(&mut session.index, &path)?;
-        commit_or_restore(session, before)?;
+        defer_tree_change(session);
         Ok(session.tree_revision)
     })
 }
@@ -1814,8 +1880,10 @@ pub fn fs_create_file(
     })
 }
 
-/// Create `parent/name` exactly. FUSE uses this; in-app "New file" uses [`fs_create_file`].
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// Create the empty file `parent/name` exactly, through the unlocked folder,
+/// staged for the next seal ([`defer_tree_change`]). The file manager's
+/// "New file" is [`fs_create_file`], which picks a free name and seals.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn fs_create_named_file(
     root: &VaultRoot,
     vault_id: &str,
@@ -1830,16 +1898,18 @@ pub fn fs_create_named_file(
         if session.index.find(&path).is_some() {
             return Err(UprivError::VaultPathExists(path));
         }
-        session.dirty = true;
-        let before = session.index.clone();
-        let (_retired, mutation) = write_logical_file(
+        // A folder deleted meanwhile refuses the file, so no file outlives it.
+        require_parent_dir(&session.index, &path)?;
+        // An empty file has no blob, so only the index changes, and nothing
+        // fails after it does.
+        write_logical_file(
             store_dir(session),
             &session.keys,
             &mut session.index,
             &path,
             b"",
         )?;
-        commit_mutation(session, before, mutation, None)?;
+        defer_tree_change(session);
         Ok((to_ui_path(&path), session.tree_revision))
     })
 }
@@ -2660,25 +2730,283 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn named_create_does_not_unique_and_relocate_is_one_commit() {
-        let (_tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            b"pass-word-ok",
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
-        open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        fs_create_named_file(&root, "notes", "/", "exact.txt").unwrap();
+    fn a_named_create_takes_its_exact_name_and_the_next_seal_names_it() {
+        let (_tmp, root) = open_notes();
+        let (created, _) = fs_create_named_file(&root, "notes", "/", "exact.txt").unwrap();
+        assert_eq!(created, "/exact.txt");
+        assert!(!sealed_has(&root, "exact.txt"));
         let err = fs_create_named_file(&root, "notes", "/", "exact.txt").unwrap_err();
         assert!(matches!(err, UprivError::VaultPathExists(_)));
+
+        // The file manager's create takes the next free name and seals, the
+        // staged file with it.
         let unique = fs_create_file(&root, "notes", "/", "exact.txt").unwrap();
         assert_eq!(unique.0, "/exact_2.txt");
+        assert!(sealed_has(&root, "exact.txt"));
+        assert_eq!(pending_batch(&root), None);
+
         fs_mkdir(&root, "notes", "/inbox").unwrap();
         let moved =
             fs_relocate(&root, "notes", "/exact.txt", "/inbox", "renamed.txt", false).unwrap();
         assert_eq!(moved.0, "/inbox/renamed.txt");
+        assert!(sealed_has(&root, "inbox/renamed.txt"), "a move seals");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_file_and_a_folder_made_through_the_folder_show_at_once_and_wait_for_the_seal() {
+        let (_tmp, root) = open_notes();
+        let sealed_revision = fs_tree_revision(&root, "notes").unwrap();
+        let after_mkdir = fs_mkdir(&root, "notes", "/inbox").unwrap();
+        let (_, after_create) = fs_create_named_file(&root, "notes", "/inbox", "a.txt").unwrap();
+        assert!(after_mkdir > sealed_revision && after_create > after_mkdir);
+
+        let listed = fs_list(&root, "notes", &["/inbox".into()]).unwrap();
+        let children = listed.folders[0].children.as_ref().expect("a folder");
+        assert!(children.iter().any(|entry| entry.name == "a.txt"));
+        assert!(!sealed_has(&root, "inbox"));
+        assert!(!sealed_has(&root, "inbox/a.txt"));
+        assert!(pending_batch(&root).is_some());
+
+        fs_flush(&root, "notes").unwrap();
+        assert!(sealed_has(&root, "inbox"));
+        assert!(sealed_has(&root, "inbox/a.txt"));
+        assert_eq!(pending_batch(&root), None);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_refused_mkdir_or_create_through_the_folder_stages_nothing() {
+        let (_tmp, root) = open_notes();
+        fs_create_folder(&root, "notes", "/", "docs").unwrap();
+        assert!(matches!(
+            fs_mkdir(&root, "notes", "/docs").unwrap_err(),
+            UprivError::VaultPathExists(_)
+        ));
+        assert!(fs_mkdir(&root, "notes", "/missing/inner").is_err());
+        assert!(fs_mkdir(&root, "notes", "/docs/.upriv-workspace.json").is_err());
+        assert!(fs_create_named_file(&root, "notes", "/", "docs").is_err());
+        assert!(fs_create_named_file(&root, "notes", "/missing", "a.txt").is_err());
+        assert_eq!(pending_batch(&root), None);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_folder_deleted_meanwhile_refuses_a_file_from_the_folder() {
+        let (_tmp, root) = open_notes();
+        fs_create_folder(&root, "notes", "/", "docs").unwrap();
+        fs_write_file(&root, "notes", "/docs/kept.txt", b"kept").unwrap();
+        // A program still in the folder, after the file manager deleted it.
+        fs_delete(&root, "notes", "/docs", None).unwrap();
+        assert!(matches!(
+            fs_create_named_file(&root, "notes", "/docs", "x.txt").unwrap_err(),
+            UprivError::VaultPathNotFound(_)
+        ));
+        for resize in [fs_set_len, fs_truncate] {
+            assert!(matches!(
+                resize(&root, "notes", "/docs/kept.txt", 2).unwrap_err(),
+                UprivError::VaultPathNotFound(_)
+            ));
+        }
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            assert_eq!(session.index.check_tree(), Ok(()));
+            Ok(())
+        })
+        .unwrap();
+        close_vault(&root, "notes").unwrap();
+        // The tree a later unlock reads keeps its rules.
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn the_close_seals_what_the_folder_made() {
+        let (_tmp, root) = open_notes();
+        fs_mkdir(&root, "notes", "/inbox").unwrap();
+        fs_create_named_file(&root, "notes", "/inbox", "empty.txt").unwrap();
+        fs_create_named_file(&root, "notes", "/", "note.txt").unwrap();
+        fs_write_range(&root, "notes", "/note.txt", 0, b"kept by the close").unwrap();
+        assert!(pending_batch(&root).is_some());
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(
+            fs_read_file(&root, "notes", "/note.txt").unwrap(),
+            b"kept by the close"
+        );
+        assert!(fs_read_file(&root, "notes", "/inbox/empty.txt")
+            .unwrap()
+            .is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_crash_before_the_seal_drops_a_new_file_and_sets_its_blob_aside_unnamed() {
+        let (_tmp, root) = open_notes();
+        fs_create_named_file(&root, "notes", "/", "lost.txt").unwrap();
+        fs_write_range(&root, "notes", "/lost.txt", 0, b"written, never sealed").unwrap();
+        let dir = root.vault_dir("notes").unwrap();
+        assert!(
+            crate::session::abandon_session(&dir),
+            "the process dies before any seal"
+        );
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(matches!(
+            fs_read_file(&root, "notes", "/lost.txt").unwrap_err(),
+            UprivError::VaultPathNotFound(_)
+        ));
+        let held = fs_held_list(&root, "notes").unwrap();
+        assert_eq!(held.len(), 1, "its blob is set aside");
+        assert!(held[0].file.is_none(), "no record names it before a seal");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_file_copied_in_and_closed_is_one_batch_the_timer_seals() {
+        let (_tmp, root) = open_notes();
+        fs_create_named_file(&root, "notes", "/", "copied.txt").unwrap();
+        let batch = pending_batch(&root).expect("the create waits");
+        fs_write_range(&root, "notes", "/copied.txt", 0, b"through the folder").unwrap();
+        // The program closes the file: the folder calls nothing.
+        assert_eq!(pending_batch(&root), Some(batch));
+        assert!(!sealed_has(&root, "copied.txt"));
+
+        // The create scheduled its seal for the test window; bring it forward.
+        let dir = root.vault_dir("notes").unwrap();
+        schedule_deferred_seal(dir, batch, Instant::now() + Duration::from_millis(100));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while pending_batch(&root).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(pending_batch(&root), None, "the timer sealed the batch");
+        assert_eq!(sealed_bytes(&root, "copied.txt"), b"through the folder");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_resize_through_the_folder_waits_for_the_next_seal() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/a.bin", b"0123456789").unwrap();
+        let sealed_revision = fs_tree_revision(&root, "notes").unwrap();
+
+        assert_eq!(
+            fs_set_len(&root, "notes", "/a.bin", 10).unwrap(),
+            sealed_revision
+        );
+        assert_eq!(pending_batch(&root), None, "the same size changes nothing");
+
+        fs_set_len(&root, "notes", "/a.bin", 4).unwrap();
+        assert_eq!(fs_read_file(&root, "notes", "/a.bin").unwrap(), b"0123");
+        fs_set_len(&root, "notes", "/a.bin", 8).unwrap();
+        assert_eq!(
+            fs_read_file(&root, "notes", "/a.bin").unwrap(),
+            b"0123\0\0\0\0"
+        );
+        assert_eq!(sealed_bytes(&root, "a.bin"), b"0123456789");
+        assert!(pending_batch(&root).is_some());
+
+        fs_flush(&root, "notes").unwrap();
+        assert_eq!(sealed_bytes(&root, "a.bin"), b"0123\0\0\0\0");
+        assert_eq!(pending_batch(&root), None);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_file_cut_to_zero_and_written_again_keeps_its_blob() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/log.txt", b"the first version of the log").unwrap();
+        let blob = blob_of(&root, "log.txt");
+        // An open that empties the file, then the program's new content.
+        fs_set_len(&root, "notes", "/log.txt", 0).unwrap();
+        fs_write_range(&root, "notes", "/log.txt", 0, b"second").unwrap();
+        assert_eq!(
+            blob_of(&root, "log.txt"),
+            blob,
+            "written again under its id"
+        );
+
+        fs_flush(&root, "notes").unwrap();
+        assert!(blob.host_exists(), "a file with data still names it");
+        assert_eq!(sealed_bytes(&root, "log.txt"), b"second");
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(fs_read_file(&root, "notes", "/log.txt").unwrap(), b"second");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_file_cut_to_zero_lets_its_blob_go_at_the_seal() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/gone.txt", b"to be emptied").unwrap();
+        let blob = blob_of(&root, "gone.txt");
+        fs_set_len(&root, "notes", "/gone.txt", 0).unwrap();
+        assert!(blob.host_exists(), "the sealed index still names it");
+        assert_eq!(sealed_bytes(&root, "gone.txt"), b"to be emptied");
+
+        fs_flush(&root, "notes").unwrap();
+        assert!(!blob.host_exists(), "the seal that flushed took it out");
+        assert!(sealed_bytes(&root, "gone.txt").is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_resize_through_the_folder_needs_a_file() {
+        let (_tmp, root) = open_notes();
+        fs_create_folder(&root, "notes", "/", "docs").unwrap();
+        assert!(matches!(
+            fs_set_len(&root, "notes", "/missing.txt", 0).unwrap_err(),
+            UprivError::VaultPathNotFound(_)
+        ));
+        assert!(matches!(
+            fs_set_len(&root, "notes", "/docs", 0).unwrap_err(),
+            UprivError::VaultStoreInvalid { .. }
+        ));
+        assert!(fs_set_len(&root, "notes", "/.upriv-workspace.json", 0).is_err());
+        assert_eq!(pending_batch(&root), None);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_import_flushes_data_once_for_each_shard_folder_of_the_session() {
+        let (_tmp, root) = open_notes();
+        let data = root
+            .vault_store_dir("notes")
+            .unwrap()
+            .join(crate::store::DATA_DIR_NAME);
+        let files = names("s", 300);
+        crate::paths::take_blob_folder_flushes();
+        import_files(&root, &files);
+        let flushes = crate::paths::take_blob_folder_flushes();
+
+        let shards: HashSet<PathBuf> = files
+            .iter()
+            .map(|name| blob_of(&root, name).parent().unwrap().to_path_buf())
+            .collect();
+        let data_flushes = flushes.iter().filter(|folder| **folder == data).count();
+        assert_eq!(data_flushes, shards.len(), "once for each shard folder");
+        assert!(data_flushes < files.len());
+        assert_eq!(
+            flushes.len() - data_flushes,
+            files.len(),
+            "each new blob's shard folder is flushed"
+        );
+        fs_seal_staged_imports(&root, "notes").unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn the_file_managers_truncate_seals_its_save() {
+        let (_tmp, root) = open_notes();
+        fs_write_file(&root, "notes", "/big.bin", b"generation-one").unwrap();
+        // A large save writes its parts, then sets the size it wrote.
+        fs_write_range(&root, "notes", "/big.bin", 0, b"generation-two").unwrap();
+        assert!(pending_batch(&root).is_some());
+        fs_truncate(&root, "notes", "/big.bin", 14).unwrap();
+        assert_eq!(pending_batch(&root), None);
+        assert_eq!(sealed_bytes(&root, "big.bin"), b"generation-two");
         close_vault(&root, "notes").unwrap();
     }
 
@@ -2804,6 +3132,15 @@ mode = "encrypted_dir"
         .unwrap()
     }
 
+    /// Whether the sealed index on disk names `path`: what a crash now keeps.
+    fn sealed_has(root: &VaultRoot, path: &str) -> bool {
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            let sealed = crate::store::open_index_under(&store_dir(session), &session.keys)?;
+            Ok(sealed.find(path).is_some())
+        })
+        .unwrap()
+    }
+
     #[test]
     fn a_range_write_waits_for_flush_and_a_crash_keeps_the_sealed_bytes() {
         let (_tmp, root) = open_notes();
@@ -2885,7 +3222,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = open_notes();
         fs_write_file(&root, "notes", "/notes.txt", b"generation-one").unwrap();
         fs_write_range(&root, "notes", "/notes.txt", 0, b"generation-two").unwrap();
-        fs_mkdir(&root, "notes", "/inbox").unwrap();
+        fs_create_folder(&root, "notes", "/", "inbox").unwrap();
         assert_eq!(sealed_bytes(&root, "notes.txt"), b"generation-two");
         assert_eq!(pending_batch(&root), None);
         close_vault(&root, "notes").unwrap();
@@ -2923,8 +3260,9 @@ mode = "encrypted_dir"
         fs_write_file(&root, "notes", "/untouched.txt", b"as written").unwrap();
         fs_write_file(&root, "notes", "/rewritten.txt", b"generation-one").unwrap();
         fs_write_file(&root, "notes", "/appended.bin", &vec![1u8; chunk]).unwrap();
-        // Made by a cut that fills it with zeros, past the size a close packs,
-        // so the chunks a later cut drops stay as they are.
+        // Grown with zeros past the size a close packs, so the chunks a later
+        // cut drops stay as they are.
+        fs_write_file(&root, "notes", "/trimmed.bin", b"").unwrap();
         fs_truncate(&root, "notes", "/trimmed.bin", 36 * chunk as u64).unwrap();
         assert_eq!(recorded_size(&root, "appended.bin"), chunk as u64);
 
@@ -3056,7 +3394,7 @@ mode = "encrypted_dir"
             .unwrap()
             .is_empty());
 
-        fs_mkdir(&root, "notes", "/inbox").unwrap();
+        fs_create_folder(&root, "notes", "/", "inbox").unwrap();
         assert_eq!(sealed_bytes(&root, ".upriv-workspace.json"), layout);
         close_vault(&root, "notes").unwrap();
     }
@@ -3065,11 +3403,11 @@ mode = "encrypted_dir"
     fn a_sealed_layout_replaces_the_previous_blob() {
         let (_tmp, root) = open_notes();
         fs_write_file(&root, "notes", LAYOUT, b"first").unwrap();
-        fs_mkdir(&root, "notes", "/inbox").unwrap();
+        fs_create_folder(&root, "notes", "/", "inbox").unwrap();
         let blobs = blob_count(&root);
 
         fs_write_file(&root, "notes", LAYOUT, b"second").unwrap();
-        fs_mkdir(&root, "notes", "/outbox").unwrap();
+        fs_create_folder(&root, "notes", "/", "outbox").unwrap();
         assert_eq!(sealed_bytes(&root, ".upriv-workspace.json"), b"second");
         assert_eq!(
             blob_count(&root),
@@ -3083,7 +3421,8 @@ mode = "encrypted_dir"
     fn close_seals_the_held_layout() {
         let (_tmp, root) = open_notes();
         fs_write_file(&root, "notes", LAYOUT, b"first").unwrap();
-        fs_mkdir(&root, "notes", "/inbox").unwrap();
+        fs_create_folder(&root, "notes", "/", "inbox").unwrap();
+        assert_eq!(sealed_bytes(&root, ".upriv-workspace.json"), b"first");
         fs_write_file(&root, "notes", LAYOUT, b"second").unwrap();
         close_vault(&root, "notes").unwrap();
 
@@ -3096,7 +3435,8 @@ mode = "encrypted_dir"
     fn a_range_write_of_the_layout_drops_the_held_copy() {
         let (_tmp, root) = open_notes();
         fs_write_file(&root, "notes", LAYOUT, b"stored").unwrap();
-        fs_mkdir(&root, "notes", "/inbox").unwrap();
+        fs_create_folder(&root, "notes", "/", "inbox").unwrap();
+        assert_eq!(sealed_bytes(&root, ".upriv-workspace.json"), b"stored");
         fs_write_file(&root, "notes", LAYOUT, b"held").unwrap();
 
         fs_write_range(&root, "notes", LAYOUT, 0, b"ranged").unwrap();
@@ -3216,6 +3556,117 @@ mode = "encrypted_dir"
         close_vault(&root, "notes").unwrap();
     }
 
+    /// How many seals the open vault's index has had.
+    fn saves(root: &VaultRoot) -> u64 {
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            Ok(session.index.saves)
+        })
+        .unwrap()
+    }
+
+    /// The size of the sealed primary index file, in KiB.
+    fn index_kib(root: &VaultRoot) -> u64 {
+        let index = root
+            .vault_store_dir("notes")
+            .unwrap()
+            .join(crate::store::INDEX_DIR_NAME)
+            .join(crate::store::INDEX_FILE_NAME);
+        crate::host_fs::metadata(&index).unwrap().len() / 1024
+    }
+
+    /// The timer's pace outside tests ([`DEFERRED_SEAL_AFTER`]), which the
+    /// reports keep themselves, since tests wait longer.
+    const REPORT_SEAL_PACE: Duration = Duration::from_secs(2);
+
+    /// Files copied through the unlocked folder on this machine: each one is
+    /// made, written with 1 KiB, and closed as `cp` does (the close calls
+    /// nothing), with a seal each time [`REPORT_SEAL_PACE`] has passed since
+    /// the batch's first change, as the timer seals, and one at the end, as
+    /// an `fsync` does. Prints the time, how much of it went to seals, the
+    /// seals, and the index size for each count. Needs about 200 MiB free in
+    /// the temp dir; `TMPDIR=/dev/shm` times it in RAM:
+    /// `cargo test --release -p upriv-core --lib folder_copy_cost_report -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn folder_copy_cost_report() {
+        let body = [b'x'; 1024];
+        for files in [1_000u64, 2_000, 4_000, 20_000] {
+            let (_tmp, root) = open_notes();
+            let first = saves(&root);
+            let mut sealing = Duration::ZERO;
+            let mut seal = || {
+                let started = Instant::now();
+                fs_flush(&root, "notes").unwrap();
+                sealing += started.elapsed();
+            };
+            let started = Instant::now();
+            let mut batch_started: Option<Instant> = None;
+            for name in names("f", files) {
+                fs_create_named_file(&root, "notes", "/", &name).unwrap();
+                fs_write_range(&root, "notes", &format!("/{name}"), 0, &body).unwrap();
+                let batch = *batch_started.get_or_insert_with(Instant::now);
+                if batch.elapsed() >= REPORT_SEAL_PACE {
+                    seal();
+                    batch_started = None;
+                }
+            }
+            seal();
+            let elapsed = started.elapsed();
+            let seals = saves(&root) - first;
+            let index_kib = index_kib(&root);
+            eprintln!(
+                "{files} files through the folder: {elapsed:.1?}, {sealing:.1?} of it sealing, \
+                 {seals} seals, index {index_kib} KiB"
+            );
+            close_vault(&root, "notes").unwrap();
+        }
+    }
+
+    /// Deletes and renames through the unlocked folder on this machine: N
+    /// files of 1 KiB are made and sealed once, then each one is renamed (one
+    /// seal each), then each one is deleted (one seal each, and the take-out
+    /// of its blob by the vault's Overwriting setting). Prints the time and
+    /// the seals of each. In RAM (`TMPDIR=/dev/shm`) the seals cost little,
+    /// so what is left is the tree's own work per call. Needs about 100 MiB
+    /// free in the temp dir:
+    /// `cargo test --release -p upriv-core --lib folder_delete_cost_report -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn folder_delete_cost_report() {
+        let body = [b'x'; 1024];
+        for files in [1_000u64, 2_000, 4_000] {
+            let (_tmp, root) = open_notes();
+            let names = names("f", files);
+            for name in &names {
+                fs_create_named_file(&root, "notes", "/", name).unwrap();
+                fs_write_range(&root, "notes", &format!("/{name}"), 0, &body).unwrap();
+            }
+            fs_flush(&root, "notes").unwrap();
+
+            let first = saves(&root);
+            let started = Instant::now();
+            for name in &names {
+                let from = format!("/{name}");
+                fs_relocate(&root, "notes", &from, "/", &format!("r{name}"), false).unwrap();
+            }
+            let renamed = started.elapsed();
+            let rename_seals = saves(&root) - first;
+
+            let first = saves(&root);
+            let started = Instant::now();
+            for name in &names {
+                fs_delete(&root, "notes", &format!("/r{name}"), None).unwrap();
+            }
+            let deleted = started.elapsed();
+            let delete_seals = saves(&root) - first;
+            eprintln!(
+                "{files} files through the folder: renamed in {renamed:.1?} \
+                 ({rename_seals} seals), deleted in {deleted:.1?} ({delete_seals} seals)"
+            );
+            close_vault(&root, "notes").unwrap();
+        }
+    }
+
     /// Import timings on this machine: small files with paced seals, then
     /// with a seal every wave; then a folder import of small files and one of
     /// 1 MiB files, one file at a time and with `import_slots()` workers, each
@@ -3230,12 +3681,6 @@ mode = "encrypted_dir"
             .ok()
             .and_then(|count| count.parse().ok())
             .unwrap_or(10_000u64);
-        let saves = |root: &VaultRoot| {
-            with_open_session(&root.vault_dir("notes").unwrap(), |session| {
-                Ok(session.index.saves)
-            })
-            .unwrap()
-        };
         for paced in [true, false] {
             let (_tmp, root) = open_notes();
             let first = saves(&root);
@@ -3253,13 +3698,7 @@ mode = "encrypted_dir"
             fs_seal_staged_imports(&root, "notes").unwrap();
             let elapsed = started.elapsed();
             let seals = saves(&root) - first;
-            let index = root
-                .vault_dir("notes")
-                .unwrap()
-                .join(crate::paths::STORE_DIR_NAME)
-                .join(crate::store::INDEX_DIR_NAME)
-                .join(crate::store::INDEX_FILE_NAME);
-            let index_kib = crate::host_fs::metadata(&index).unwrap().len() / 1024;
+            let index_kib = index_kib(&root);
             let how = if paced { "paced" } else { "a seal every wave" };
             eprintln!("{files} files, {how}: {elapsed:.1?}, {seals} seals, index {index_kib} KiB");
             close_vault(&root, "notes").unwrap();
@@ -4377,7 +4816,8 @@ mode = "encrypted_dir"
         assert_eq!(pending_batch(&root), Some(batch));
         assert_eq!(sealed_bytes(&root, "notes.txt"), b"generation-one");
 
-        // A flush from the mounted folder is a change that seals: it copies.
+        // An `fsync` through the unlocked folder is a change that seals: it
+        // copies.
         fs_flush(&root, "notes").unwrap();
         assert_eq!(sealed_bytes(&root, "notes.txt"), b"generation-two");
         assert_eq!(seal_deferred_batch(&dir, batch, false), DeferredTimer::Done);

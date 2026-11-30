@@ -21,6 +21,7 @@ use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -799,7 +800,7 @@ pub(crate) fn flush_made_blob(path: &Path) -> Result<()> {
         created: vec![path.to_path_buf()],
         ..ChunkBlobMutation::default()
     }
-    .flush_unnamed()
+    .flush_unnamed(&KnownShards::default())
 }
 
 impl ChunkBlobMutation {
@@ -901,12 +902,14 @@ impl ChunkBlobMutation {
     /// Flush the blobs this write made while no index can name them yet, so
     /// the long flush runs before the caller takes the session. Their record,
     /// appended before ([`Self::mark_recorded`]), goes with that flush.
-    pub(crate) fn flush_unnamed(&self) -> Result<()> {
+    /// `shards` are the shard folders already named on the disk, whose
+    /// `data/` this flush leaves alone.
+    pub(crate) fn flush_unnamed(&self, shards: &KnownShards) -> Result<()> {
         debug_assert!(
             self.truncate_to.is_empty() && self.trimmed.is_empty(),
             "a grown blob is staged"
         );
-        let mut staged = StagedBlobs::default();
+        let mut staged = StagedBlobs::knowing(shards);
         staged.add(self);
         staged.flush()
     }
@@ -925,8 +928,10 @@ pub(crate) enum RecordsDue {
 ///
 /// [`StagedBlobs::sync`] puts all of it on disk before an index names those
 /// bytes: each blob, each folder that holds a new blob, then the folder above
-/// it (`data/`, which names the shard folders). Whoever made a shard folder,
-/// its name is flushed with every seal that names a new blob in it.
+/// it (`data/`, which names the shard folders), unless that folder is a shard
+/// folder a flush of `data/` already named on the disk this session
+/// ([`KnownShards`]). Whoever made a shard folder, a session flushes `data/`
+/// for it once.
 ///
 /// Before that flush it appends the recovery records the seal owes
 /// ([`super::record`]): one to each blob made since the last seal that its
@@ -964,9 +969,66 @@ pub(crate) struct StagedBlobs {
     copy_failed: bool,
     /// Blobs the last sync owed a record whose record could not be written.
     unrecorded: Vec<PathBuf>,
+    /// The shard folders whose names are on the disk. Only Unix flushes a
+    /// folder.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    shards: KnownShards,
+}
+
+/// The shard folders of one store's `data/` that a flush of `data/` named on
+/// the disk during this session, shared by the session's seals and its
+/// import workers, so a new blob in one flushes its shard folder but not
+/// `data/` again. A folder becomes known only after a flush of `data/` that
+/// came after it existed succeeded; a failed one teaches nothing.
+///
+/// A known shard folder stays on the disk while the session lasts: a
+/// take-out only records the shard folders it empties
+/// ([`VaultIndex::vacated`]), and the close removes them once the session is
+/// gone. A change that removes a shard folder during a session takes it out
+/// of this set first. `held/` and `erasing/` are removed and made again
+/// during a session, so only folders right under `data/` are ever known.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KnownShards(Arc<Mutex<HashSet<PathBuf>>>);
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl KnownShards {
+    fn lock(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Note every shard folder of `folders` as named on the disk: a flush of
+    /// `data/` that came after each existed succeeded.
+    fn learn<'a>(&self, folders: impl IntoIterator<Item = &'a PathBuf>) {
+        let shards = folders.into_iter().filter(|folder| is_shard_folder(folder));
+        self.lock().extend(shards.cloned());
+    }
+}
+
+/// A folder right under a store's `data/`: a shard folder.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn is_shard_folder(folder: &Path) -> bool {
+    folder
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == DATA_DIR_NAME)
 }
 
 impl StagedBlobs {
+    /// An empty set that leaves `data/` alone for the shard folders `shards`
+    /// knows, and teaches it the ones its flushes name.
+    pub(crate) fn knowing(shards: &KnownShards) -> Self {
+        Self {
+            shards: shards.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// The shard folders this set's flushes learn, to share with the import
+    /// workers of its session.
+    pub(crate) fn shards(&self) -> &KnownShards {
+        &self.shards
+    }
+
     pub(crate) fn add(&mut self, mutation: &ChunkBlobMutation) {
         for path in &mutation.created {
             self.add_holder_of(path);
@@ -1210,7 +1272,8 @@ impl StagedBlobs {
     /// as missing, and every other change still seals. A blob whose flush
     /// fails moves to the failed set, and the error is returned once every
     /// other blob is flushed. A folder whose flush fails moves every blob
-    /// staged under it to the failed set.
+    /// staged under it to the failed set. Once every folder is flushed, each
+    /// shard folder among them is known to be named on the disk.
     fn flush(&mut self) -> Result<()> {
         let mut first_error = None;
         for path in &self.written {
@@ -1234,6 +1297,9 @@ impl StagedBlobs {
                 self.fail_under(&folder);
                 return Err(error);
             }
+            // Each shard folder that was not known had `data/` flushed after
+            // it, so its name is on the disk now.
+            self.shards.learn(&self.holders);
         }
         Ok(())
     }
@@ -1256,11 +1322,16 @@ impl StagedBlobs {
     }
 
     /// The folders a sync flushes, each once: the folders that hold a new
-    /// blob, then the folder above each (`data/` above a shard folder).
+    /// blob, then the folder above each (`data/` above a shard folder),
+    /// except above a shard folder whose name is known to be on the disk.
     #[cfg_attr(not(any(unix, test)), allow(dead_code))]
     fn folders(&self) -> Vec<&Path> {
+        let known = self.shards.lock();
         let mut folders: Vec<&Path> = self.holders.iter().map(PathBuf::as_path).collect();
         for holder in &self.holders {
+            if known.contains(holder) {
+                continue;
+            }
             if let Some(above) = holder.parent() {
                 if !folders.contains(&above) {
                     folders.push(above);
@@ -1275,8 +1346,13 @@ impl StagedBlobs {
 #[cfg(unix)]
 fn flush_folder(folder: &Path) -> Result<()> {
     #[cfg(test)]
-    if crate::paths::take_failed_blob_folder_flush() {
-        return Err(std::io::Error::other("test: blob folder flush failed").into());
+    {
+        crate::paths::note_blob_folder_flush(folder);
+        if crate::paths::take_failed_blob_folder_flush()
+            || crate::paths::take_failed_flush_of_blob_folder(folder)
+        {
+            return Err(std::io::Error::other("test: blob folder flush failed").into());
+        }
     }
     crate::paths::sync_dir_durable(folder)
 }
@@ -1356,7 +1432,7 @@ pub fn write_logical_file(
     index.put(node);
     if let Some(hasher) = hasher {
         // A later write at the end keeps extending this digest.
-        index.put_digest_stream(&file_id, hasher, file_size);
+        index.put_digest_stream(&file_id, logical_path, hasher, file_size);
     }
     Ok((previous.map(|(retired, _)| retired), mutation))
 }
@@ -2120,49 +2196,7 @@ pub fn write_logical_range(
         }
     }
     if let Some(hasher) = digest {
-        index.put_digest_stream(&stream_id, hasher, new_size);
-    }
-    Ok(mutation)
-}
-
-/// Grow by writing zero-filled chunks one at a time (never one huge allocation).
-fn grow_logical_file(
-    store_dir: impl AsRef<Path>,
-    keys: &Keyring,
-    index: &mut VaultIndex,
-    logical_path: &str,
-    old_size: u64,
-    new_size: u64,
-) -> Result<ChunkBlobMutation> {
-    if new_size <= old_size {
-        return Ok(ChunkBlobMutation::default());
-    }
-    require_room_for_zeros(store_dir.as_ref(), CHUNK_SIZE, old_size, new_size)?;
-    let chunk = u64::from(CHUNK_SIZE);
-    let mut pos = old_size;
-    let zeros = vec![0u8; chunk as usize];
-    let mut mutation = ChunkBlobMutation::default();
-    let before = index.clone();
-    while pos < new_size {
-        let remain = new_size - pos;
-        let n = remain.min(chunk) as usize;
-        let piece = write_logical_range(
-            store_dir.as_ref(),
-            keys,
-            index,
-            logical_path,
-            pos,
-            &zeros[..n],
-        );
-        match piece {
-            Ok(piece) => mutation.merge(piece),
-            Err(error) => {
-                mutation.discard_created();
-                *index = before;
-                return Err(error);
-            }
-        }
-        pos += n as u64;
+        index.put_digest_stream(&stream_id, logical_path, hasher, new_size);
     }
     Ok(mutation)
 }
@@ -2193,7 +2227,10 @@ fn require_room_for_zeros(
     }
 }
 
-/// Shrink or grow a file. Growth is zero-filled.
+/// Shrink or grow the file at `logical_path`; a missing path is
+/// [`UprivError::VaultPathNotFound`], so a resize never makes a file. Growth
+/// is zero-filled. Only the file's own node changes, so a failure puts that
+/// node back as it was.
 pub fn truncate_logical_file(
     store_dir: impl AsRef<Path>,
     keys: &Keyring,
@@ -2203,39 +2240,18 @@ pub fn truncate_logical_file(
 ) -> Result<ChunkBlobMutation> {
     let store_dir = store_dir.as_ref();
     validate_logical_path(logical_path)?;
-    if index.find(logical_path).is_none() {
-        if new_size == 0 {
-            let (_retired, mutation) =
-                write_logical_file(store_dir, keys, index, logical_path, b"")?;
-            return Ok(mutation);
-        }
-        let before = index.clone();
-        let (_retired, mut mutation) =
-            write_logical_file(store_dir, keys, index, logical_path, b"")?;
-        return match grow_logical_file(store_dir, keys, index, logical_path, 0, new_size) {
-            Ok(piece) => {
-                mutation.merge(piece);
-                Ok(mutation)
-            }
-            Err(error) => {
-                mutation.discard_created();
-                *index = before;
-                Err(error)
-            }
-        };
-    }
-    let old_size = index
-        .find(logical_path)
-        .and_then(|n| n.as_file())
-        .map(|(_, size, _)| size)
-        .unwrap_or(0);
+    let Some(before) = index.find(logical_path).cloned() else {
+        return Err(UprivError::VaultPathNotFound(logical_path.into()));
+    };
+    let old_size = before.as_file().map_or(0, |(_, size, _)| size);
     if new_size == old_size {
         return Ok(ChunkBlobMutation::default());
     }
     if new_size > old_size {
-        return grow_logical_file(store_dir, keys, index, logical_path, old_size, new_size);
+        // A write at the new end fills the gap with zero chunks, one at a
+        // time, and changes the node only once all of them are written.
+        return write_logical_range(store_dir, keys, index, logical_path, new_size, &[]);
     }
-    let before = index.clone();
     let mut mutation = write_logical_range(store_dir, keys, index, logical_path, new_size, b"")?;
     // Range write does not shrink; trim the node and extra chunks explicitly.
     let chunk_size = CHUNK_SIZE;
@@ -2313,7 +2329,7 @@ pub fn truncate_logical_file(
                 });
             }
         } else if new_count == 0 {
-            let layout = before.find(logical_path).and_then(chunk_layout);
+            let layout = chunk_layout(&before);
             if let (Ok(path), Some(layout)) = (blob_path(store_dir, &file_id), layout) {
                 if let Ok(meta) = crate::host_fs::symlink_metadata(&path) {
                     if meta.host_is_file() || meta.file_type().is_symlink() {
@@ -2326,7 +2342,7 @@ pub fn truncate_logical_file(
     })();
     if let Err(error) = trimmed {
         mutation.discard_created();
-        *index = before;
+        index.put(before);
         return Err(error);
     }
     // The sealed index may still name the dropped chunks: no write before the
@@ -2376,7 +2392,7 @@ pub fn truncate_logical_file(
         }
     }
     if let Some(hasher) = empty {
-        index.put_digest_stream(&stream_id, hasher, 0);
+        index.put_digest_stream(&stream_id, logical_path, hasher, 0);
     }
     Ok(mutation)
 }
@@ -2912,19 +2928,92 @@ mod tests {
             .sync(&mut opened.records(), RecordsDue::Made)
             .unwrap();
 
-        // Whoever made the shard folder, `data/` is flushed with it again.
-        staged.clear();
-        staged.add(&new_blob(
-            &dir,
-            "aa000000-0000-4000-8000-000000000003",
-            &opened.keys,
-        ));
-        let mut folders = staged.folders();
-        folders.sort();
-        assert_eq!(folders, vec![data.as_path(), aa.as_path()]);
-        staged
-            .sync(&mut opened.records(), RecordsDue::Made)
+        // That flush of `data/` named both shard folders on the disk: a
+        // later seal flushes the shard folder of its new blob, and `data/`
+        // no more.
+        #[cfg(unix)]
+        {
+            staged.clear();
+            staged.add(&new_blob(
+                &dir,
+                "aa000000-0000-4000-8000-000000000003",
+                &opened.keys,
+            ));
+            assert_eq!(staged.folders(), vec![aa.as_path()]);
+            staged
+                .sync(&mut opened.records(), RecordsDue::Made)
+                .unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_known_shard_folder_flushes_no_data_folder_and_a_new_one_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let opened = crate::store::open_store(&dir, PW).unwrap();
+        let data = dir.join(DATA_DIR_NAME);
+        let (aa, bb) = (data.join("aa"), data.join("bb"));
+        let shards = KnownShards::default();
+        crate::paths::take_blob_folder_flushes();
+
+        let flushed = |id: &str| {
+            new_blob(&dir, id, &opened.keys)
+                .flush_unnamed(&shards)
+                .unwrap();
+            crate::paths::take_blob_folder_flushes()
+        };
+        assert_eq!(flushed(IN_AA), vec![aa.clone(), data.clone()]);
+        assert_eq!(flushed(BESIDE_IN_AA), vec![aa.clone()]);
+        assert_eq!(flushed(IN_BB), vec![bb.clone(), data.clone()]);
+        // A set of its own knows nothing: a job on a closed vault.
+        let alone = new_blob(&dir, "aa000000-0000-4000-8000-000000000003", &opened.keys);
+        alone.flush_unnamed(&KnownShards::default()).unwrap();
+        assert_eq!(crate::paths::take_blob_folder_flushes(), vec![aa, data]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_flush_of_data_teaches_nothing_and_the_next_blob_flushes_it_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let opened = crate::store::open_store(&dir, PW).unwrap();
+        let data = dir.join(DATA_DIR_NAME);
+        let aa = data.join("aa");
+        let shards = KnownShards::default();
+        crate::paths::take_blob_folder_flushes();
+
+        crate::paths::fail_next_flush_of_blob_folder(&data);
+        let failed = new_blob(&dir, IN_AA, &opened.keys);
+        assert!(failed.flush_unnamed(&shards).is_err());
+        assert_eq!(
+            crate::paths::take_blob_folder_flushes(),
+            vec![aa.clone(), data.clone()]
+        );
+
+        new_blob(&dir, BESIDE_IN_AA, &opened.keys)
+            .flush_unnamed(&shards)
             .unwrap();
+        assert_eq!(
+            crate::paths::take_blob_folder_flushes(),
+            vec![aa.clone(), data.clone()],
+            "the shard folder is not known yet"
+        );
+        new_blob(&dir, "aa000000-0000-4000-8000-000000000003", &opened.keys)
+            .flush_unnamed(&shards)
+            .unwrap();
+        assert_eq!(crate::paths::take_blob_folder_flushes(), vec![aa]);
+    }
+
+    #[test]
+    fn only_a_folder_right_under_data_is_a_shard_folder() {
+        let store = Path::new("/vault/store");
+        assert!(is_shard_folder(&store.join(DATA_DIR_NAME).join("aa")));
+        assert!(!is_shard_folder(&store.join(DATA_DIR_NAME)));
+        assert!(!is_shard_folder(Path::new("/vault/held")));
+        assert!(!is_shard_folder(Path::new("/vault/erasing")));
     }
 
     #[test]
@@ -3513,11 +3602,56 @@ mod tests {
             exbibyte,
             b"tail"
         )));
-        assert!(refused(truncate_logical_file(
-            &dir, keys, index, "new.bin", exbibyte
-        )));
         assert_eq!(opened.index.nodes(), before.as_slice());
         assert_eq!(std::fs::metadata(&blob).unwrap().len(), blob_len);
+    }
+
+    #[test]
+    fn a_resize_of_a_missing_file_is_not_found_and_makes_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        let before = opened.index.nodes().to_vec();
+        for size in [0, 5, u64::from(CHUNK_SIZE) * 3] {
+            let resized =
+                truncate_logical_file(&dir, &opened.keys, &mut opened.index, "gone.bin", size);
+            assert!(
+                matches!(resized, Err(UprivError::VaultPathNotFound(_))),
+                "{size}"
+            );
+        }
+        assert_eq!(opened.index.nodes(), before.as_slice());
+    }
+
+    #[test]
+    fn a_failed_cut_puts_the_file_back_as_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        let chunk = CHUNK_SIZE as usize;
+        let data: Vec<u8> = (0..chunk * 2 + 100).map(|n| n as u8).collect();
+        write_logical_file(&dir, &opened.keys, &mut opened.index, "cut.bin", &data).unwrap();
+        let before = opened.index.find("cut.bin").unwrap().clone();
+        // The cut rewrites the last chunk it keeps, which no longer opens.
+        let (file_id, _, _) = before.as_file().unwrap();
+        let blob = blob_path(&dir, file_id).unwrap();
+        let offset = before.chunks().unwrap().offsets[1];
+        let mut bytes = std::fs::read(&blob).unwrap();
+        bytes[offset as usize + 40] ^= 0xFF;
+        std::fs::write(&blob, &bytes).unwrap();
+
+        let cut = truncate_logical_file(
+            &dir,
+            &opened.keys,
+            &mut opened.index,
+            "cut.bin",
+            (chunk + 10) as u64,
+        );
+        assert!(cut.is_err());
+        assert_eq!(opened.index.find("cut.bin"), Some(&before));
+        assert!(opened.index.dead_until_seal.is_empty());
     }
 
     #[test]

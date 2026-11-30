@@ -408,7 +408,7 @@ impl EncryptedFs {
         }
     }
 
-    /// Seal the writes the daemon left for the next index seal.
+    /// Seal every change the daemon left for the next index seal.
     fn flush_store(&self) -> Result<(), i32> {
         let rc = unsafe { (self.host.flush)(self.root.as_ptr(), self.vault_id.as_ptr()) };
         if rc == 0 {
@@ -922,41 +922,30 @@ impl Filesystem for EncryptedFs {
         }
     }
 
-    /// Each `close` of a descriptor. The writes made through it reach the
-    /// sealed index before `close` returns (SDD write-through, RF-49b).
-    fn flush(
-        &mut self,
-        _req: &Request<'_>,
-        _ino: u64,
-        _fh: u64,
-        _lock_owner: u64,
-        reply: ReplyEmpty,
-    ) {
-        match self.flush_store() {
-            Ok(()) => reply.ok(),
-            Err(code) => reply.error(code),
-        }
-    }
-
-    /// The last descriptor and mapping are gone. Pages written back from a
-    /// mapping after the final `flush` land here.
-    fn release(
-        &mut self,
-        _req: &Request<'_>,
-        _ino: u64,
-        _fh: u64,
-        _flags: i32,
-        _lock_owner: Option<u64>,
-        _flush: bool,
-        reply: ReplyEmpty,
-    ) {
-        match self.flush_store() {
-            Ok(()) => reply.ok(),
-            Err(code) => reply.error(code),
-        }
-    }
-
+    /// `fsync` of a file: seals every pending change before it returns.
+    ///
+    /// Closing a descriptor seals nothing: what was written through it is
+    /// already in the store, and the index naming it waits for the daemon's
+    /// next seal, at most about 2 s away (SDD write-through, RF-49b). So
+    /// `flush` and `release` keep `fuser`'s answers: `ENOSYS` to the first
+    /// `flush`, after which the kernel sends no more, and `ok` to `release`.
     fn fsync(
+        &mut self,
+        _req: &Request<'_>,
+        _ino: u64,
+        _fh: u64,
+        _datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        match self.flush_store() {
+            Ok(()) => reply.ok(),
+            Err(code) => reply.error(code),
+        }
+    }
+
+    /// `fsync` of a folder, as a program does after a create, a rename, or
+    /// a delete in it: seals every pending change before it returns.
+    fn fsyncdir(
         &mut self,
         _req: &Request<'_>,
         _ino: u64,
