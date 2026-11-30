@@ -460,7 +460,7 @@ unsafe extern "C" fn host_truncate(
     size: u64,
 ) -> i32 {
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
-        vfs::fs_truncate(root, vault_id, &to_ui_path(logical), size).map(|_| ())
+        vfs::fs_set_len(root, vault_id, &to_ui_path(logical), size).map(|_| ())
     })
 }
 

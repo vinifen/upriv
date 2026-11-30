@@ -109,7 +109,9 @@ pub struct VaultIndex {
     #[serde(skip)]
     pub released_unflushed: Vec<String>,
     /// Not sealed. The folders of `data/` this session's take-outs removed
-    /// or moved a blob from: a normal close removes each that is empty.
+    /// or moved a blob from: a normal close removes each that is empty, once
+    /// the session is gone, so no shard folder the session knows to be named
+    /// on the disk goes while it lasts ([`super::chunk::KnownShards`]).
     #[serde(skip)]
     pub vacated: BTreeSet<PathBuf>,
     /// Not sealed. What this session's writes left for close to look at.
@@ -303,6 +305,9 @@ pub struct SessionWrites {
 #[derive(Clone)]
 struct DigestStream {
     file_id: String,
+    /// Where the file is, kept in step by [`VaultIndex::move_tree`], so the
+    /// digest is bound to its node without a walk of the tree.
+    path: String,
     hasher: sha2::Sha256,
     len: u64,
 }
@@ -341,7 +346,7 @@ impl PartialEq for SessionWrites {
                 .streams
                 .iter()
                 .zip(&other.streams)
-                .all(|(a, b)| a.file_id == b.file_id && a.len == b.len)
+                .all(|(a, b)| a.file_id == b.file_id && a.path == b.path && a.len == b.len)
     }
 }
 
@@ -832,9 +837,16 @@ impl VaultIndex {
         self.dead_until_seal.clear();
     }
 
-    /// Keep `hasher` as the running digest of `file_id`, which now holds `len`
-    /// bytes. Past the cap, the oldest stream becomes its file's digest now.
-    pub(crate) fn put_digest_stream(&mut self, file_id: &str, hasher: sha2::Sha256, len: u64) {
+    /// Keep `hasher` as the running digest of `file_id`, the file at `path`,
+    /// which now holds `len` bytes. Past the cap, the oldest stream becomes
+    /// its file's digest now.
+    pub(crate) fn put_digest_stream(
+        &mut self,
+        file_id: &str,
+        path: &str,
+        hasher: sha2::Sha256,
+        len: u64,
+    ) {
         self.writes.forget_stream(file_id);
         if self.writes.streams.len() >= MAX_DIGEST_STREAMS {
             let oldest = self.writes.streams.remove(0);
@@ -842,6 +854,7 @@ impl VaultIndex {
         }
         self.writes.streams.push(DigestStream {
             file_id: file_id.to_string(),
+            path: path.to_string(),
             hasher,
             len,
         });
@@ -855,15 +868,18 @@ impl VaultIndex {
         }
     }
 
+    /// Make `stream` the digest of the file at its path. A node there that is
+    /// not that file at that length binds nothing: the stream's file was
+    /// deleted or replaced.
     fn bind_stream(&mut self, stream: DigestStream) {
-        let sha256 = sha256_hex(stream.hasher);
-        for node in &mut self.nodes {
-            let covers = node
-                .as_file()
-                .is_some_and(|(id, size, _)| id == stream.file_id && size == stream.len);
-            if covers {
-                node.bind_digest(sha256.clone());
-            }
+        let Some(node) = self.find_mut(&stream.path) else {
+            return;
+        };
+        let covers = node
+            .as_file()
+            .is_some_and(|(id, size, _)| id == stream.file_id && size == stream.len);
+        if covers {
+            node.bind_digest(sha256_hex(stream.hasher));
         }
     }
 
@@ -951,6 +967,14 @@ impl VaultIndex {
         }
         for (at, _) in &moved {
             self.lookup.insert(&self.nodes[*at].path, *at);
+        }
+        // A running digest follows its file.
+        for stream in &mut self.writes.streams {
+            if stream.path == from {
+                stream.path = to.to_string();
+            } else if let Some(rest) = stream.path.strip_prefix(&prefix) {
+                stream.path = format!("{to}/{rest}");
+            }
         }
     }
 

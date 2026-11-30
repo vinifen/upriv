@@ -628,6 +628,48 @@ thread_local! {
     /// Flushes of the folders that name staged blobs still to fail on this
     /// thread. Only Unix flushes a folder.
     static FAILED_BLOB_FOLDER_FLUSHES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Every folder that names staged blobs this thread tried to flush, in
+    /// order, since the last [`take_blob_folder_flushes`].
+    static BLOB_FOLDER_FLUSHES: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// The folder naming staged blobs whose next flush on this thread fails.
+    static FAILED_FLUSH_OF_BLOB_FOLDER: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Make the next flush of `folder`, which names staged blobs, fail on this
+/// thread.
+#[cfg(all(test, unix))]
+pub(crate) fn fail_next_flush_of_blob_folder(folder: &Path) {
+    FAILED_FLUSH_OF_BLOB_FOLDER.with(|failed| *failed.borrow_mut() = Some(folder.to_path_buf()));
+}
+
+/// True when the flush of `folder` about to run is the one
+/// [`fail_next_flush_of_blob_folder`] made fail.
+#[cfg(all(test, unix))]
+pub(crate) fn take_failed_flush_of_blob_folder(folder: &Path) -> bool {
+    FAILED_FLUSH_OF_BLOB_FOLDER.with(|failed| {
+        let mut failed = failed.borrow_mut();
+        let hit = failed.as_deref() == Some(folder);
+        if hit {
+            *failed = None;
+        }
+        hit
+    })
+}
+
+/// Note that this thread is about to flush `folder`, which names staged
+/// blobs.
+#[cfg(all(test, unix))]
+pub(crate) fn note_blob_folder_flush(folder: &Path) {
+    BLOB_FOLDER_FLUSHES.with(|flushes| flushes.borrow_mut().push(folder.to_path_buf()));
+}
+
+/// The folders naming staged blobs this thread tried to flush since the last
+/// call, in order.
+#[cfg(all(test, unix))]
+pub(crate) fn take_blob_folder_flushes() -> Vec<PathBuf> {
+    BLOB_FOLDER_FLUSHES.with(|flushes| std::mem::take(&mut *flushes.borrow_mut()))
 }
 
 /// Make the next `count` atomic writes on this thread put their file in place

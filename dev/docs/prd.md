@@ -293,7 +293,7 @@ encrypted_dir / upriv_plain:
 | RF-48 | Recovery UI for dirty close: **Continue** (`resume_store`) unlocks the encrypted vault. A leftover plaintext folder shows a warning, and **Remove the folder** wipes it. Create-from-backup is via Backups / New vault when the header is dead — not a dirty-close peer. No silent overwrite; no fake archive-vs-store compare | P0 |
 | RF-48b | **Rebuild from its own data:** when neither index file opens or both are gone, the row shows recovery; when the password opens the header, the unlock window says the files are still there and offers the rebuild with the password typed. It runs on the row as **Recovering…** with its elapsed time and **Stop**, with no time limit. A copy of `store/` as it is is pinned in Backups first; a drive with no room for it refuses, naming the space needed and free. Each file comes back from the newer of the record its blob carries and the newest backup that names it, as the last close (or the save that made it) left it; empty folders do not come back; a blob nothing places is set aside for review in the file manager. Once it lands the vault opens with the same password, ready to use, and a toast reports the files placed and those set aside. The review window, laid out like Backups, puts back or deletes one item or every chosen one (select all). Never automatic; refused while an index opens | P1 |
 | RF-49 | An encrypted vault's unlocked folder is a **virtual mount only** — forbid plaintext persistence on HD; automated tests | P0 |
-| RF-49b | **Write-through:** every write via mount puts its encrypted chunk in `store/` at once; the index naming it is sealed when the file is flushed, closed, or fsynced, and within about 2 s otherwise. What the user saves never waits for vault close; a crash loses at most writes from the last 2 s that were not flushed | P0 |
+| RF-49b | **Write-through:** every write via mount puts its encrypted chunk in `store/` at once; the index naming it, and the files, folders, and sizes made through the mount, is sealed on `fsync`, with any other change, after 64 MiB of pending writes, and within about 2 s otherwise. Closing a file seals nothing of its own. What the user saves never waits for vault close; a crash loses at most the changes of the last 2 s that no `fsync` sealed | P0 |
 | RF-50 | Export `.7z`: in-process `sevenz-rust2` pack of logical content, streamed from `store/` one chunk at a time, with progress. Fail with insufficient RAM instead of a plaintext temp | P1 |
 | RF-51 | **Minimize swap** of session data buffers (`mlock` / per-OS policies where supported) | P1 |
 | RF-52 | Who can open an encrypted vault's files while it is open is its unlocked folder switch. Off keeps them in Upriv. On is a folder on this computer; apps that can see that path can read the files. No separate copy-out block | P1 |
@@ -319,7 +319,7 @@ At rest the vault body is **`store/`** (`header/vault.header`, `header/vault.hea
 2. Ciphertext lives in `vaults/<id>/store/`
 3. `upriv_plain` unlocked folder wiped if that mode was used
 
-**During `open`:** write-through puts each write's ciphertext in `store/` at once and seals it on flush, close, fsync, or within about 2 s (RF-49b). UI state = **`vault.status.open`** (runtime).
+**During `open`:** write-through puts each write's ciphertext in `store/` at once and seals it on `fsync`, with any other change, or within about 2 s (RF-49b). UI state = **`vault.status.open`** (runtime).
 
 **After OK close:** session keys dropped; `store/` is the rest body.
 
