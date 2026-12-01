@@ -9,7 +9,7 @@
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::any::Any;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
@@ -33,9 +33,9 @@ const PROBE_FILE_BYTES: usize = 4096;
 pub const PROBE_FILE_PREFIX: &str = ".upriv-check-";
 /// A check's file older than this is a leftover: the check that wrote it
 /// ended before it could remove it (a crash, a drive pulled mid-check). A
-/// check takes seconds, so none still running, on this device or another
-/// that shares the folder, is this old.
-const PROBE_LEFTOVER_AGE: Duration = Duration::from_secs(60 * 60);
+/// check takes seconds (and its longest wait limit is 30s), so none still
+/// running, on this device or another that shares the folder, is this old.
+const PROBE_LEFTOVER_AGE: Duration = Duration::from_secs(2 * 60);
 
 /// What a folder can do right now. Every state but `Ok` is a failure of the
 /// folder itself, the kind that hands a selection over.
@@ -165,10 +165,83 @@ pub fn probe_writable(dir: &Path) -> FolderState {
     }
 }
 
+/// Probe files this process is currently writing or removing, so shutdown can
+/// wait briefly for them to unlink and leftover sweeps never touch live files.
+struct ActiveProbes {
+    paths: HashSet<PathBuf>,
+    count: usize,
+}
+
+static ACTIVE_PROBES: LazyLock<(Mutex<ActiveProbes>, Condvar)> = LazyLock::new(|| {
+    (
+        Mutex::new(ActiveProbes {
+            paths: HashSet::new(),
+            count: 0,
+        }),
+        Condvar::new(),
+    )
+});
+
+/// Keeps an in-flight probe's paths registered until both files are unlinked
+/// (including on panic or early error).
+struct ActiveProbeGuard {
+    probe: PathBuf,
+    renamed: PathBuf,
+}
+
+impl ActiveProbeGuard {
+    fn enter(probe: PathBuf, renamed: PathBuf) -> Self {
+        let mut active = lock_table(&ACTIVE_PROBES.0);
+        active.count += 1;
+        active.paths.insert(probe.clone());
+        active.paths.insert(renamed.clone());
+        Self { probe, renamed }
+    }
+}
+
+impl Drop for ActiveProbeGuard {
+    fn drop(&mut self) {
+        let _ = crate::host_fs::remove_file(&self.probe);
+        let _ = crate::host_fs::remove_file(&self.renamed);
+        let mut active = lock_table(&ACTIVE_PROBES.0);
+        active.paths.remove(&self.probe);
+        active.paths.remove(&self.renamed);
+        active.count = active.count.saturating_sub(1);
+        if active.count == 0 {
+            ACTIVE_PROBES.1.notify_all();
+        }
+    }
+}
+
+/// Wait up to `limit` for in-flight probe writes to remove their temporary
+/// files before the process exits. A healthy drive finishes in milliseconds; a
+/// dead drive stops at `limit`.
+pub fn wait_for_active_probes(limit: Duration) {
+    let deadline = Instant::now() + limit;
+    let mut active = lock_table(&ACTIVE_PROBES.0);
+    while active.count > 0 {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        let (guard, timeout) = ACTIVE_PROBES
+            .1
+            .wait_timeout(active, remaining)
+            .unwrap_or_else(PoisonError::into_inner);
+        active = guard;
+        if timeout.timed_out() {
+            break;
+        }
+    }
+}
+
 fn write_probe_file(dir: &Path) -> std::io::Result<()> {
     let unique: u64 = rand::random();
     let probe = dir.join(format!("{PROBE_FILE_PREFIX}{unique:016x}"));
     let renamed = dir.join(format!("{PROBE_FILE_PREFIX}{unique:016x}.done"));
+    let _guard = ActiveProbeGuard::enter(probe.clone(), renamed.clone());
     let written = (|| {
         let mut file = crate::host_fs::OpenOptions::new()
             .write(true)
@@ -188,29 +261,44 @@ fn write_probe_file(dir: &Path) -> std::io::Result<()> {
     removed
 }
 
+static CLEARED_LEFTOVERS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
 /// After the first check of `dir` this run that passed, remove what earlier
 /// checks left there ([`remove_probe_leftovers`]) on a thread of its own: a
 /// folder may hold many entries, and listing them never holds up a check or
-/// counts against its limit. True when this call started it.
+/// counts against its limit. When any check file was still too young to remove,
+/// `dir` is cleared from the done set so a later check removes it once it ages.
+/// True when this call started a sweep.
 fn clear_leftovers_once(dir: &Path) -> bool {
-    static CLEARED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    if !lock_table(&CLEARED).insert(dir.to_path_buf()) {
+    if !lock_table(&CLEARED_LEFTOVERS).insert(dir.to_path_buf()) {
         return false;
     }
-    let dir = dir.to_path_buf();
-    std::thread::Builder::new()
+    let sweep_dir = dir.to_path_buf();
+    let started = std::thread::Builder::new()
         .name("upriv-check-leftovers".into())
-        .spawn(move || remove_probe_leftovers(&dir))
-        .is_ok()
+        .spawn(move || {
+            let had_young = remove_probe_leftovers(&sweep_dir);
+            if had_young {
+                lock_table(&CLEARED_LEFTOVERS).remove(&sweep_dir);
+            }
+        })
+        .is_ok();
+    if !started {
+        lock_table(&CLEARED_LEFTOVERS).remove(dir);
+    }
+    started
 }
 
-/// Remove the check files in `dir` older than [`PROBE_LEFTOVER_AGE`]. Only
-/// those names are looked at further: no other entry is read or touched.
-fn remove_probe_leftovers(dir: &Path) {
+/// Remove the check files in `dir` older than [`PROBE_LEFTOVER_AGE`], skipping
+/// any path this process is actively probing. Only those names are looked at
+/// further: no other entry is read or touched. Returns `true` when at least one
+/// non-active check file was still younger than [`PROBE_LEFTOVER_AGE`].
+fn remove_probe_leftovers(dir: &Path) -> bool {
     let Ok(entries) = crate::host_fs::read_dir(dir) else {
-        return;
+        return false;
     };
     let now = SystemTime::now();
+    let mut had_young = false;
     for entry in entries.flatten() {
         let probe = entry
             .file_name()
@@ -219,14 +307,21 @@ fn remove_probe_leftovers(dir: &Path) {
         if !probe {
             continue;
         }
+        let path = entry.path();
+        if lock_table(&ACTIVE_PROBES.0).paths.contains(&path) {
+            continue;
+        }
         let old = entry
             .modified()
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age >= PROBE_LEFTOVER_AGE);
         if old {
-            let _ = crate::host_fs::remove_file(entry.path());
+            let _ = crate::host_fs::remove_file(path);
+        } else {
+            had_young = true;
         }
     }
+    had_young
 }
 
 /// Whether a file of `bytes` fits in `dir` now: free space, and the largest
@@ -462,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn only_check_files_older_than_an_hour_are_leftovers() {
+    fn only_check_files_older_than_the_leftover_age_are_removed() {
         let tmp = tempfile::tempdir().unwrap();
         let old = PROBE_LEFTOVER_AGE * 2;
         let left = aged_file(tmp.path(), ".upriv-check-0123456789abcdef", old);
@@ -475,11 +570,65 @@ mod tests {
         );
         let mine = aged_file(tmp.path(), "notes.txt", PROBE_LEFTOVER_AGE * 24);
 
-        remove_probe_leftovers(tmp.path());
+        assert!(remove_probe_leftovers(tmp.path()));
         assert!(!left.exists());
         assert!(!renamed.exists());
         assert!(running.exists());
         assert!(mine.exists());
+
+        std::fs::remove_file(&running).unwrap();
+        assert!(!remove_probe_leftovers(tmp.path()));
+    }
+
+    #[test]
+    fn a_passing_check_rearms_leftover_sweep_when_young_check_files_remain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let young = aged_file(
+            tmp.path(),
+            ".upriv-check-00000000000000bb",
+            Duration::from_secs(5),
+        );
+        assert_eq!(probe_writable(tmp.path()), FolderState::Ok);
+        // Wait for the background sweep to observe the young file and re-arm `tmp`.
+        let started = Instant::now();
+        while lock_table(&CLEARED_LEFTOVERS).contains(tmp.path())
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!lock_table(&CLEARED_LEFTOVERS).contains(tmp.path()));
+        assert!(young.exists());
+
+        // Once the file ages past the threshold, the next check clears it.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&young)
+            .unwrap()
+            .set_modified(SystemTime::now() - PROBE_LEFTOVER_AGE * 2)
+            .unwrap();
+        assert_eq!(probe_writable(tmp.path()), FolderState::Ok);
+        let started = Instant::now();
+        while young.exists() && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!young.exists());
+    }
+
+    #[test]
+    fn active_probe_guard_unlinks_and_notifies_waiters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let probe = tmp.path().join(".upriv-check-1111222233334444");
+        let renamed = tmp.path().join(".upriv-check-1111222233334444.done");
+        std::fs::write(&probe, b"probe").unwrap();
+        let guard = ActiveProbeGuard::enter(probe.clone(), renamed);
+
+        let waiter = std::thread::spawn(|| {
+            wait_for_active_probes(Duration::from_secs(5));
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        drop(guard);
+        waiter.join().unwrap();
+        assert!(!probe.exists());
     }
 
     #[test]
