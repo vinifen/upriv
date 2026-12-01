@@ -9,7 +9,7 @@ import {
 } from "./switches";
 
 /** Explicit user answer to a `needs_confirmation` attach prompt. */
-export type AttachDecision = "approve" | "reject";
+export type AttachDecision = "approve" | "approve_always" | "reject";
 
 /**
  * What `vault_unlocked_folder_attach` did for an encrypted vault right after

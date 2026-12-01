@@ -66,7 +66,6 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       erasing: { items: 0, bytes: 0 },
       logicalFileCount: 4,
     },
-    passwordInSession: true,
     unlockedFolder: {
       choice: { kind: "row", number: 1, name: "SSD" },
       path: "/mnt/ssd/upriv-unlocked/Notes",

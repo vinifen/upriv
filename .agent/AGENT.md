@@ -93,9 +93,22 @@ Rule: *I/O that assumed X valid → if X is gone/corrupt, typed Err of X’s lay
 
 ---
 
-## Research snapshot: `temp/upriv/` (local, gitignored)
+## Local scratch workspace: `temp/` (gitignored, never pushed)
 
-The repo may contain **`temp/upriv/`** on disk — a **frozen snapshot of an older Tauri-based tree** (pre–Electron migration). It is listed in `.gitignore` and is **not** part of the active build or CI.
+`temp/` (listed in `.gitignore` at repo root and `dev/.gitignore`) is the **local-only scratch area** — it is **never committed or pushed to GitHub** and is **not** part of any build, test, or CI pipeline. Full always-on rule: [`rules/temp-workspace.md`](rules/temp-workspace.md).
+
+**What belongs in `temp/`:**
+- Security audits, code reviews, findings lists, and triage notes.
+- Supporting scripts, throwaway tools, benchmarks, and scratch helper code.
+- Optional local reference snapshots (for example, `temp/upriv/`).
+
+**Strict isolation rule (hard rule):**
+- **Never link or couple anything in `temp/` to tracked repository files.** Do not mention `temp/` paths, review filenames, or temporary audit/triage IDs (e.g. `P-01`, `F-04`, `H-A1`) in source code, comments, docstrings, test names, `dev/docs/`, branch names, commit messages, or PR descriptions. State the concrete technical behavior or invariant directly.
+- Never depend on or import files from `temp/` in any build, test, or script.
+
+### Optional local research snapshot (`temp/upriv/`)
+
+The local `temp/` folder may also contain **`temp/upriv/`** — a **frozen snapshot of an older Tauri-based tree** (pre–Electron migration).
 
 | Aspect | `temp/upriv/` (snapshot) | `dev/` (active) |
 |--------|------------------------|-----------------|
@@ -106,11 +119,13 @@ The repo may contain **`temp/upriv/`** on disk — a **frozen snapshot of an old
 
 **How agents may use `temp/`:**
 
-- **OK:** Read for **ideas**, flow order, edge cases, “how did we solve X before?”, test data shapes, 7z integration sketches.  
-- **OK:** Study FUSE ↔ encrypted store I/O as a reference for RAM-side decrypt (not for close/export).  
-- **Not OK:** Copy-paste modules into `dev/` without re-reading PRD/SDD/`ARCHITECTURE.md`.  
-- **Not OK:** Port `finalize_close` / `materialize_store_from_archive` / change-password **tempfile + `export_logical_tree` + `create_from_dir`** — that spills full plaintext trees to OS temp (see [`SECURITY-PLAINTEXT.md`](SECURITY-PLAINTEXT.md)).  
-- **Not OK:** Treat Tauri command names, folder layout, or error handling as the contract — **active contract is `dev/` + docs**.  
+- **OK:** Put reviews, audits, scratch helper scripts, and temporary investigation notes in `temp/`.
+- **OK:** Read `temp/upriv/` (if present) for **ideas**, flow order, edge cases, “how did we solve X before?”, test data shapes, 7z integration sketches.
+- **OK:** Study FUSE ↔ encrypted store I/O as a reference for RAM-side decrypt (not for close/export).
+- **Not OK:** Reference `temp/` paths or temporary review/audit IDs in tracked code, comments, tests, permanent docs, commits, branches, or PRs.
+- **Not OK:** Copy-paste modules into `dev/` without re-reading PRD/SDD/`ARCHITECTURE.md`.
+- **Not OK:** Port `finalize_close` / `materialize_store_from_archive` / change-password **tempfile + `export_logical_tree` + `create_from_dir`** — that spills full plaintext trees to OS temp (see [`SECURITY-PLAINTEXT.md`](SECURITY-PLAINTEXT.md)).
+- **Not OK:** Treat Tauri command names, folder layout, or error handling as the contract — **active contract is `dev/` + docs**.
 - **Not OK:** Assume temp behavior matches current product rules (FIFO, i18n errors, Electron bridge, session rules may differ).
 
 When temp and canonical docs conflict, **`dev/docs/` wins**. When porting an idea from temp, **rewrite** into the current architecture (stdio RPC, `@upriv/shared` types, domain error maps).
@@ -181,9 +196,10 @@ When temp and canonical docs conflict, **`dev/docs/` wins**. When porting an ide
 
 ```text
 upriv/
-├── .agent/                 # This file — AI project context
+├── AGENTS.md               # Root agent entry point (Antigravity / generic) → points to .agent/
+├── .agent/                 # This file — AI project context (single source of truth)
 ├── docs/gitflow/           # GitFlow spec — see also CONTRIBUTING.md / SECURITY.md at repo root
-├── temp/                   # Optional local snapshot (gitignored) — see § Research snapshot
+├── temp/                   # Local scratch workspace (gitignored, never pushed) — reviews, scripts, snapshots
 ├── VERSION                 # Product SemVer (sync into dev/ manifests)
 ├── README.md
 └── dev/

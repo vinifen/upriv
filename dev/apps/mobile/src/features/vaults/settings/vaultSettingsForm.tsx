@@ -71,6 +71,8 @@ interface VaultSettingsFormProps {
   displayNameLocked?: boolean;
   /** Why this device's unlocked folder group cannot change now; `null` when it can. */
   unlockedLockedHint?: string | null;
+  /** Why `confirm` cannot change now (only editable while the vault is open); `null` when it can. */
+  unlockedConfirmLockedHint?: string | null;
   /** Work beside the vault's status that locks fields (`vaultConfigEditHold`). */
   editHold?: VaultConfigEditHold;
   /** What the folder lists need: the app's lists, the vault's as loaded, this device. */
@@ -96,6 +98,7 @@ export function VaultSettingsForm({
   patchDraft,
   displayNameLocked = false,
   unlockedLockedHint = null,
+  unlockedConfirmLockedHint = null,
   editHold = {},
   lists,
   hiddenLocked = false,
@@ -104,6 +107,7 @@ export function VaultSettingsForm({
   const locks = {
     displayNameLocked,
     unlockedLockedHint,
+    unlockedConfirmLockedHint,
     hiddenLocked,
     editHold,
   };
@@ -129,6 +133,7 @@ function renderSection(
   locks: {
     displayNameLocked: boolean;
     unlockedLockedHint: string | null;
+    unlockedConfirmLockedHint: string | null;
     hiddenLocked: boolean;
     editHold: VaultConfigEditHold;
   },
@@ -157,6 +162,7 @@ function renderSection(
           appUnlocked={lists.app.unlocked_folders}
           plaintext={draft.storage.mode === "upriv_plain"}
           lockedHint={locks.unlockedLockedHint}
+          confirmLockedHint={locks.unlockedConfirmLockedHint}
           onChange={(patch) => patchDraft("unlocked_folder", patch)}
         />
       );

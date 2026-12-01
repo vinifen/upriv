@@ -107,9 +107,8 @@ export function backupCloseFailureToastKey(
   return "toast.backup_on_close_failed";
 }
 
-/** Vault session password and open/close pipelines (mock or desktop → upriv-core). */
+/** Vault unlock password handoff and open/close pipelines (mock or core). */
 export interface VaultLifecycleService {
-  hasPasswordInSession(vaultId: string): boolean;
   setPasswordInSession(vaultId: string, password: string): void;
   clearPasswordInSession(vaultId: string): void;
 

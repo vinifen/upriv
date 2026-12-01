@@ -105,6 +105,12 @@ pub struct VaultIndex {
     /// confirmation after unlock before mounting or writing plaintext.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
+    /// Skip unlocked-folder confirmation for every device on this vault.
+    /// Written only when `true` (default `false` = confirm new or changed
+    /// folders). `config.toml` holds a non-authoritative display copy
+    /// (`[unlocked_folder] confirm`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trust_unlocked_folder: bool,
     /// Every file and folder, in the order they joined the tree. Changed only
     /// through the methods below, which keep `lookup` in step with it.
     nodes: Vec<VaultNode>,
@@ -170,6 +176,8 @@ struct IndexFile {
     #[serde(default)]
     unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
     #[serde(default)]
+    trust_unlocked_folder: bool,
+    #[serde(default)]
     nodes: Vec<VaultNode>,
     #[serde(default)]
     held: Vec<HeldBlob>,
@@ -190,6 +198,7 @@ impl TryFrom<IndexFile> for VaultIndex {
             key_copies_due: file.key_copies_due,
             storage: file.storage,
             unlocked_folders: file.unlocked_folders,
+            trust_unlocked_folder: file.trust_unlocked_folder,
             nodes: file.nodes,
             held: file.held,
             released: file.released,
@@ -214,6 +223,7 @@ impl PartialEq for VaultIndex {
             && self.key_copies_due == other.key_copies_due
             && self.storage == other.storage
             && self.unlocked_folders == other.unlocked_folders
+            && self.trust_unlocked_folder == other.trust_unlocked_folder
             && self.nodes == other.nodes
             && self.held == other.held
             && self.released == other.released
@@ -227,6 +237,57 @@ impl PartialEq for VaultIndex {
 }
 
 impl Eq for VaultIndex {}
+
+impl Drop for VaultIndex {
+    fn drop(&mut self) {
+        fn zeroize_node(node: &mut VaultNode) {
+            node.path.zeroize();
+            if let Some(digest) = node.content_digest.as_mut() {
+                digest.sha256.zeroize();
+                digest.storage.zeroize();
+            }
+            if let VaultNodeKind::File { file_id, .. } = &mut node.kind {
+                file_id.zeroize();
+            }
+        }
+        for node in &mut self.nodes {
+            zeroize_node(node);
+        }
+        for held in &mut self.held {
+            held.name.zeroize();
+            if let Some(file) = held.file.as_mut() {
+                zeroize_node(file);
+            }
+        }
+        for released in &mut self.released {
+            released.name.zeroize();
+        }
+        // `BTreeMap` keys and `BTreeSet` elements are immutable in place, so
+        // move them out into owned strings to zeroize before dropping.
+        for (mut device, mut trusted) in std::mem::take(&mut self.unlocked_folders) {
+            device.zeroize();
+            for mut path in std::mem::take(&mut trusted.paths) {
+                path.zeroize();
+            }
+        }
+        for mut id in std::mem::take(&mut self.rewritten) {
+            id.zeroize();
+        }
+        for name in &mut self.released_unflushed {
+            name.zeroize();
+        }
+        for stream in &mut self.writes.streams {
+            stream.file_id.zeroize();
+            stream.path.zeroize();
+        }
+        for mut id in std::mem::take(&mut self.writes.rewritten_blobs) {
+            id.zeroize();
+        }
+        for (mut id, _) in std::mem::take(&mut self.writes.records) {
+            id.zeroize();
+        }
+    }
+}
 
 /// Where each node sits in [`VaultIndex`]'s list, so finding a path is one
 /// probe, not a scan of every node. It is keyed by a hash of the path and
@@ -849,6 +910,7 @@ impl VaultIndex {
             key_copies_due: false,
             storage: VaultStorage::default(),
             unlocked_folders: BTreeMap::new(),
+            trust_unlocked_folder: false,
             nodes: Vec::new(),
             held: Vec::new(),
             released: Vec::new(),

@@ -47,7 +47,6 @@ export interface VaultInfoSnapshot {
   /** The folders that hold its zips, the folder in use among them; `null` while the list is read. */
   backupSections: VaultBackupSection[] | null;
   runtime: VaultRuntimeStats;
-  passwordInSession: boolean;
   /** The vault's unlocked folder on this device; `null` while it is read. */
   unlockedFolder: UnlockedFolderInfo | null;
   /**

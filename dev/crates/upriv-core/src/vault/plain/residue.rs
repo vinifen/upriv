@@ -105,6 +105,33 @@ pub(super) fn purge_after_close(folder: &Path, opts: &WipeOptions) {
     }
 }
 
+/// Drop desktop recent-file entries (`recently-used.xbel`, KDE `RecentDocuments`)
+/// referencing `folder` on a background thread so a slow/broken XDG file never
+/// delays vault close or mount cleanup.
+pub(crate) fn purge_recent_async(folder: &Path) {
+    #[cfg(target_os = "linux")]
+    {
+        if crate::host_fs::is_bridge_path(folder) {
+            return;
+        }
+        let folder = folder.to_path_buf();
+        let _ = std::thread::Builder::new()
+            .name("upriv-mount-recent".into())
+            .spawn(move || {
+                let dropped = linux::purge_recent(&folder);
+                if dropped > 0 {
+                    crate::logging::log_event(
+                        crate::logging::LogLevel::Info,
+                        "vault_mount_recent_wiped",
+                        &[("recent", dropped.to_string().as_str())],
+                    );
+                }
+            });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = folder;
+}
+
 /// Wipe one copy of vault files outside the folder: a file, or a folder of
 /// them. Links are removed, never followed.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
@@ -314,7 +341,7 @@ mod linux {
     }
 
     /// Drop recent-file entries for paths inside `folder`.
-    fn purge_recent(folder: &Path) -> u32 {
+    pub(super) fn purge_recent(folder: &Path) -> u32 {
         let Some(data) = data_home() else {
             return 0;
         };

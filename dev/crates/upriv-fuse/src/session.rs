@@ -3,18 +3,26 @@
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fuser::{
     FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory,
     ReplyEmpty, ReplyEntry, ReplyWrite, Request, FUSE_ROOT_ID,
 };
-use libc::{c_char, EEXIST, EINVAL, ENOENT, EPERM};
+use libc::{c_char, EEXIST, EINVAL, ENOENT, ENOTCONN, EPERM};
 use upriv_fuse_abi::{FuseHost, FuseStat};
 
 const TTL: Duration = Duration::from_secs(1);
+const CLEAN_UNMOUNT_ATTEMPTS: usize = 5;
+const CLEAN_UNMOUNT_RETRY_DELAY: Duration = Duration::from_millis(40);
+const CLEAN_UNMOUNT_JOIN_WAIT: Duration = Duration::from_secs(2);
+const LAZY_UNMOUNT_GRACE_WAIT: Duration = Duration::from_millis(50);
+const ABORT_JOIN_WAIT: Duration = Duration::from_secs(1);
+const THREAD_POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// Empty mount-root file so Tracker skips the tree. Not a vault node.
 const TRACKER_NOMEDIA: &str = ".nomedia";
 const INTERNAL_WORKSPACE_FILE: &str = ".upriv-workspace.json";
@@ -51,6 +59,7 @@ struct EncryptedFs {
     uid: u32,
     gid: u32,
     inodes: Mutex<InodeTable>,
+    stopped: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -140,6 +149,10 @@ fn logical_c(logical: &str) -> Result<CString, i32> {
 }
 
 impl EncryptedFs {
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
     fn stat(&self, logical: &str) -> Result<FuseStat, i32> {
         let logical = logical_c(logical)?;
         let mut out = FuseStat {
@@ -491,6 +504,10 @@ unsafe extern "C" fn list_visit(ctx: *mut libc::c_void, path: *const c_char, is_
 
 impl Filesystem for EncryptedFs {
     fn lookup(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEntry) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let Some(name) = name.to_str() else {
             reply.error(ENOENT);
             return;
@@ -516,6 +533,10 @@ impl Filesystem for EncryptedFs {
     }
 
     fn getattr(&mut self, _req: &Request<'_>, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let inodes = self
             .inodes
             .lock()
@@ -531,6 +552,22 @@ impl Filesystem for EncryptedFs {
         }
     }
 
+    fn opendir(&mut self, _req: &Request<'_>, ino: u64, _flags: i32, reply: fuser::ReplyOpen) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
+        let inodes = self
+            .inodes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if inodes.path(ino).is_none() {
+            reply.error(ENOENT);
+            return;
+        }
+        reply.opened(0, 0);
+    }
+
     fn readdir(
         &mut self,
         _req: &Request<'_>,
@@ -539,6 +576,10 @@ impl Filesystem for EncryptedFs {
         offset: i64,
         mut reply: ReplyDirectory,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let inodes = self
             .inodes
             .lock()
@@ -592,6 +633,10 @@ impl Filesystem for EncryptedFs {
     }
 
     fn open(&mut self, _req: &Request<'_>, ino: u64, _flags: i32, reply: fuser::ReplyOpen) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let inodes = self
             .inodes
             .lock()
@@ -614,6 +659,10 @@ impl Filesystem for EncryptedFs {
         _lock: Option<u64>,
         reply: ReplyData,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let inodes = self
             .inodes
             .lock()
@@ -652,6 +701,10 @@ impl Filesystem for EncryptedFs {
         _lock: Option<u64>,
         reply: ReplyWrite,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let inodes = self
             .inodes
             .lock()
@@ -687,6 +740,10 @@ impl Filesystem for EncryptedFs {
         _umask: u32,
         reply: ReplyEntry,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let Some(name) = name.to_str() else {
             reply.error(EPERM);
             return;
@@ -731,6 +788,10 @@ impl Filesystem for EncryptedFs {
         flags: i32,
         reply: ReplyCreate,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let Some(name) = name.to_str() else {
             reply.error(EPERM);
             return;
@@ -786,10 +847,18 @@ impl Filesystem for EncryptedFs {
     }
 
     fn unlink(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEmpty) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         self.remove_node(parent, name, reply);
     }
 
     fn rmdir(&mut self, _req: &Request<'_>, parent: u64, name: &OsStr, reply: ReplyEmpty) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let Some(name) = name.to_str() else {
             reply.error(EPERM);
             return;
@@ -826,6 +895,10 @@ impl Filesystem for EncryptedFs {
         flags: u32,
         reply: ReplyEmpty,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let (Some(name), Some(newname)) = (name.to_str(), newname.to_str()) else {
             reply.error(EPERM);
             return;
@@ -890,6 +963,10 @@ impl Filesystem for EncryptedFs {
         _flags: Option<u32>,
         reply: ReplyAttr,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         let inodes = self
             .inodes
             .lock()
@@ -937,6 +1014,10 @@ impl Filesystem for EncryptedFs {
         _datasync: bool,
         reply: ReplyEmpty,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         match self.flush_store() {
             Ok(()) => reply.ok(),
             Err(code) => reply.error(code),
@@ -953,6 +1034,10 @@ impl Filesystem for EncryptedFs {
         _datasync: bool,
         reply: ReplyEmpty,
     ) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         match self.flush_store() {
             Ok(()) => reply.ok(),
             Err(code) => reply.error(code),
@@ -960,12 +1045,152 @@ impl Filesystem for EncryptedFs {
     }
 
     fn statfs(&mut self, _req: &Request<'_>, _ino: u64, reply: fuser::ReplyStatfs) {
+        if self.is_stopped() {
+            reply.error(ENOTCONN);
+            return;
+        }
         reply.statfs(0, 0, 0, 0, 0, 512, 255, 0);
     }
 }
 
 struct LiveMount {
-    _session: fuser::BackgroundSession,
+    session: Option<fuser::BackgroundSession>,
+    mount_point: PathBuf,
+    conn_id: Option<u32>,
+    stopped: Arc<AtomicBool>,
+}
+
+fn capture_fuse_conn_id(mount_point: &Path, pre_mount_dev: Option<u64>) -> Option<u32> {
+    let dev = std::fs::symlink_metadata(mount_point).ok()?.dev();
+    if pre_mount_dev == Some(dev) {
+        return None;
+    }
+    let dev = dev as libc::dev_t;
+    if libc::major(dev) != 0 {
+        return None;
+    }
+    Some(libc::minor(dev))
+}
+
+fn has_fusermount_bin() -> bool {
+    for bin in [
+        "fusermount3",
+        "fusermount",
+        "/bin/fusermount3",
+        "/bin/fusermount",
+        "/usr/bin/fusermount3",
+        "/usr/bin/fusermount",
+    ] {
+        let found = std::process::Command::new(bin)
+            .arg("-V")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok();
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+fn fuse_driver_missing() -> bool {
+    if !Path::new("/dev/fuse").exists() {
+        return true;
+    }
+    let non_root = unsafe { libc::geteuid() != 0 };
+    non_root && !has_fusermount_bin()
+}
+
+fn run_fusermount(mount_point: &Path, lazy: bool) -> bool {
+    for bin in ["fusermount3", "fusermount"] {
+        let mut cmd = std::process::Command::new(bin);
+        if lazy {
+            cmd.args(["-u", "-q", "-z", "--"]);
+        } else {
+            cmd.args(["-u", "-q", "--"]);
+        }
+        cmd.arg(mount_point)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        match cmd.status() {
+            Ok(status) if status.success() => return true,
+            Ok(_) => return false,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn wait_thread_finished<T>(guard: &std::thread::JoinHandle<T>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if guard.is_finished() {
+            return true;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(remaining.min(THREAD_POLL_INTERVAL));
+    }
+}
+
+fn try_clean_unmount<T>(mount_point: &Path, guard: &std::thread::JoinHandle<T>) -> bool {
+    for attempt in 0..CLEAN_UNMOUNT_ATTEMPTS {
+        if guard.is_finished() {
+            return true;
+        }
+        if run_fusermount(mount_point, false) {
+            return true;
+        }
+        if attempt + 1 < CLEAN_UNMOUNT_ATTEMPTS {
+            std::thread::sleep(CLEAN_UNMOUNT_RETRY_DELAY);
+        }
+    }
+    guard.is_finished()
+}
+
+fn abort_fuse_connection(conn_id: u32) {
+    let path = format!("/sys/fs/fuse/connections/{conn_id}/abort");
+    let _ = std::fs::write(path, b"1");
+}
+
+fn unmount_cleanly(mut live: LiveMount) {
+    let Some(session) = live.session.take() else {
+        return;
+    };
+    // Try a non-lazy unmount first while the session is still open so in-flight
+    // operations finish and the kernel emits `IN_UNMOUNT` to file managers.
+    if try_clean_unmount(&live.mount_point, &session.guard)
+        && wait_thread_finished(&session.guard, CLEAN_UNMOUNT_JOIN_WAIT)
+    {
+        drop(session);
+        return;
+    }
+
+    // An external process still holds an open descriptor or cwd in the mount.
+    // Stop serving vault callbacks first so every op (including root `getattr`)
+    // fails with `ENOTCONN` rather than `ENOENT` and never reaches a later
+    // reopened session.
+    live.stopped.store(true, Ordering::Release);
+
+    // Detach the mount point so close never hangs on an external process.
+    let _ = run_fusermount(&live.mount_point, true);
+
+    // If the detached superblock is still alive, abort its fusectl connection
+    // so lingering descriptors get `ENOTCONN` immediately and the worker thread
+    // exits on `ENODEV` instead of leaking its request buffer.
+    if !wait_thread_finished(&session.guard, LAZY_UNMOUNT_GRACE_WAIT) {
+        if let Some(conn_id) = live.conn_id {
+            abort_fuse_connection(conn_id);
+            let _ = wait_thread_finished(&session.guard, ABORT_JOIN_WAIT);
+        }
+    }
+    drop(session);
 }
 
 fn write_error(buf: *mut u8, cap: usize, message: &str) {
@@ -1007,8 +1232,12 @@ pub unsafe extern "C" fn upriv_fuse_mount(
     let point = PathBuf::from(OsStr::from_bytes(
         unsafe { CStr::from_ptr(mount_point) }.to_bytes(),
     ));
+    let pre_mount_dev = std::fs::symlink_metadata(&point)
+        .ok()
+        .map(|meta| meta.dev());
     let uid = unsafe { libc::getuid() };
     let gid = unsafe { libc::getgid() };
+    let stopped = Arc::new(AtomicBool::new(false));
     let fs = EncryptedFs {
         host: unsafe { *host },
         root,
@@ -1016,20 +1245,32 @@ pub unsafe extern "C" fn upriv_fuse_mount(
         uid,
         gid,
         inodes: Mutex::new(InodeTable::new()),
+        stopped: Arc::clone(&stopped),
     };
     let options = [
         MountOption::FSName("upriv".into()),
+        MountOption::Subtype("upriv".into()),
         MountOption::DefaultPermissions,
         MountOption::NoAtime,
     ];
     match fuser::spawn_mount2(fs, &point, &options) {
-        Ok(session) => Box::into_raw(Box::new(LiveMount { _session: session })).cast(),
+        Ok(session) => {
+            let conn_id = capture_fuse_conn_id(&point, pre_mount_dev);
+            Box::into_raw(Box::new(LiveMount {
+                session: Some(session),
+                mount_point: point,
+                conn_id,
+                stopped,
+            }))
+            .cast()
+        }
         Err(error) => {
-            write_error(
-                error_buf,
-                error_cap,
-                &format!("FUSE mount failed at {}: {error}", point.display()),
-            );
+            let message = if fuse_driver_missing() {
+                format!("FUSE driver missing: {error}")
+            } else {
+                format!("FUSE mount failed at {}: {error}", point.display())
+            };
+            write_error(error_buf, error_cap, &message);
             std::ptr::null_mut()
         }
     }
@@ -1044,7 +1285,8 @@ pub unsafe extern "C" fn upriv_fuse_unmount(raw: *mut libc::c_void) {
     if raw.is_null() {
         return;
     }
-    drop(unsafe { Box::from_raw(raw.cast::<LiveMount>()) });
+    let live = unsafe { Box::from_raw(raw.cast::<LiveMount>()) };
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unmount_cleanly(*live)));
 }
 
 #[cfg(test)]

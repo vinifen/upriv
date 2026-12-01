@@ -63,6 +63,7 @@ fn discard_mount(mount: Option<crate::mount::MountedVault>) -> Option<PathBuf> {
     drop(mount);
     if let Some(path) = &path {
         crate::mount::purge_folder_thumbnails(path);
+        super::plain::purge_recent_async(path);
     }
     path
 }
@@ -171,8 +172,10 @@ fn reset_storage(
 ) -> StorageReset {
     config.storage = VaultStorage::default();
     config.unlocked_folder.encrypted = EncryptedSwitch::Off;
+    config.unlocked_folder.confirm = true;
     let saved = save_vault_config(vault_dir, config).is_ok() && {
         store.index.storage = VaultStorage::default();
+        store.index.trust_unlocked_folder = false;
         super::unlocked_trust::clear_encrypted_trust(&mut store.index);
         store.seal(Vec::new()).is_ok()
     };
@@ -363,6 +366,7 @@ fn open_unlocked_session(
             let storage_reset =
                 (!agree).then(|| reset_storage(&vault_dir, &mut store, &mut config));
             if user && storage_reset.is_none() {
+                super::unlocked_trust::sync_confirm_copy(&vault_dir, &mut config, &store.index);
                 if let Ok(loaded) = crate::config::load_app_settings_at(root.root()) {
                     if super::unlocked_trust::prune_for_this_device(
                         root,
@@ -922,6 +926,21 @@ fn close_vault_inner(
     }
     let hurried = || hurry.load(Ordering::Relaxed);
     let plain_pass = super::plain::before_close(&vault_dir, &hurry);
+    // Detach the OS mount while the session is still open so in-flight reads,
+    // writes, and deletes complete cleanly and file managers receive a clean
+    // unmount signal before the session leaves RAM.
+    let mount = crate::session::with_open_session(&vault_dir, |session| Ok(session.mount.take()))?;
+    if mount.is_some() {
+        if let Some(container) = discard_mount(mount)
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
+        {
+            // `upriv-unlocked` goes with its last vault folder.
+            super::release_unlocked_container(root, container);
+        }
+        let _ = mark_session_open(root, vault_id, None);
+    }
     let mut session = take_session(&vault_dir)?;
     let pin_backup = session
         .plain
@@ -1141,27 +1160,20 @@ fn close_vault_inner(
         Ok(flushed) => flushed,
         Err(error) => {
             if kind.quitting() {
-                // Quit must exit. Drop the session and its mount; do not put them
-                // back. A plaintext folder stays recorded for recovery.
-                let mount = session.mount.take();
+                // Quit must exit. Drop the session; do not put it back. A
+                // plaintext folder stays recorded for recovery.
                 drop(session);
-                discard_mount(mount);
                 return Err(error);
             }
             reinsert_after_failed_close(session, &vault_dir, vault_id);
             return Err(error);
         }
     };
-    // Keep the mount until the close is recorded. Dropping it first and then
-    // failing the state write would reinsert an open session with no mount.
-    let mount = session.mount.take();
     if let Err(error) = mark_session_closed(root, vault_id) {
         if kind.quitting() {
             drop(session);
-            discard_mount(mount);
             return Err(error);
         }
-        session.mount = mount;
         reinsert_after_failed_close(session, &vault_dir, vault_id);
         return Err(error);
     }
@@ -1186,14 +1198,6 @@ fn close_vault_inner(
     // closing mark, so nothing can open, export, or change this vault under it.
     let lock = session.lock.take();
     drop(session);
-    if let Some(container) = discard_mount(mount)
-        .as_deref()
-        .and_then(Path::parent)
-        .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
-    {
-        // `upriv-unlocked` goes with its last vault folder.
-        super::release_unlocked_container(root, container);
-    }
     let spans_done = erase_at_close(
         &closing,
         vault_id,
@@ -2184,6 +2188,146 @@ mode = "encrypted_dir"
                 "{gone} is gone"
             );
         }
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// Closing a mounted vault performs a non-lazy unmount first so file
+    /// managers monitoring the folder (`inotify` / `GFileMonitor`) receive
+    /// `IN_UNMOUNT` cleanly before the mount leaf is removed.
+    /// Needs FUSE and `libupriv_fuse.so` beside the test binary.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn close_unmounts_linux_folder_cleanly_with_inotify_event() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let container = tmp.path().join(UNLOCKED_CONTAINER);
+        std::fs::create_dir_all(&container).unwrap();
+        let point = container.join("Notes");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone()).unwrap();
+        std::fs::write(point.join("a.txt"), b"alpha").unwrap();
+        std::fs::write(point.join("b.txt"), b"beta").unwrap();
+        std::fs::remove_file(point.join("a.txt")).unwrap();
+
+        crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.mount = Some(mounted);
+            Ok(())
+        })
+        .unwrap();
+
+        let inotify = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(inotify >= 0, "inotify_init1 failed");
+        let c_point = CString::new(point.as_os_str().as_bytes()).unwrap();
+        let wd = unsafe {
+            libc::inotify_add_watch(
+                inotify,
+                c_point.as_ptr(),
+                libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ATTRIB,
+            )
+        };
+        assert!(wd >= 0, "inotify_add_watch failed");
+
+        close_vault(&root, "notes").unwrap();
+
+        let mut buf = [0u8; 4096];
+        let n = unsafe { libc::read(inotify, buf.as_mut_ptr().cast(), buf.len()) };
+        unsafe { libc::close(inotify) };
+        assert!(n > 0, "expected inotify event on unmount");
+        let mut saw_unmount = false;
+        let mut offset = 0usize;
+        let hdr_len = std::mem::size_of::<libc::inotify_event>();
+        while offset + hdr_len <= n as usize {
+            let ev = unsafe {
+                std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::inotify_event>())
+            };
+            if ev.mask & libc::IN_UNMOUNT != 0 {
+                saw_unmount = true;
+            }
+            offset += hdr_len + ev.len as usize;
+        }
+        assert!(
+            saw_unmount,
+            "file-manager watcher must receive IN_UNMOUNT on clean close"
+        );
+        assert!(!point.exists(), "mount leaf should be removed after close");
+    }
+
+    /// Closing a mounted vault while an external process still holds an open
+    /// directory descriptor finishes cleanly, returns `ENOTCONN` (never
+    /// `ENOENT`) on lingering handles, and never exposes a reopened session.
+    /// Needs FUSE and `libupriv_fuse.so` beside the test binary.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn close_aborts_busy_linux_folder_with_enotconn_and_isolates_reopen() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("Notes");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone()).unwrap();
+        std::fs::write(point.join("keep.txt"), b"hello").unwrap();
+
+        crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.mount = Some(mounted);
+            Ok(())
+        })
+        .unwrap();
+
+        let c_point = CString::new(point.as_os_str().as_bytes()).unwrap();
+        let dir_fd = unsafe {
+            libc::open(
+                c_point.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        assert!(dir_fd >= 0, "open mount root dir_fd failed");
+
+        close_vault(&root, "notes").unwrap();
+        assert!(!point.exists(), "mount leaf should be removed after close");
+
+        let probe = CString::new("probe-after-close.txt").unwrap();
+        let rc = unsafe { libc::openat(dir_fd, probe.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        let err = std::io::Error::last_os_error().raw_os_error();
+        assert_eq!(rc, -1);
+        assert_eq!(
+            err,
+            Some(libc::ENOTCONN),
+            "detached mount must fail with ENOTCONN, never ENOENT"
+        );
+
+        // Reopening the vault must never be reachable through the old detached fd.
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let keep = CString::new("keep.txt").unwrap();
+        let rc2 = unsafe { libc::openat(dir_fd, keep.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        let err2 = std::io::Error::last_os_error().raw_os_error();
+        unsafe { libc::close(dir_fd) };
+        assert_eq!(rc2, -1);
+        assert_eq!(
+            err2,
+            Some(libc::ENOTCONN),
+            "old detached mount handle must stay disconnected after reopen"
+        );
         close_vault(&root, "notes").unwrap();
     }
 

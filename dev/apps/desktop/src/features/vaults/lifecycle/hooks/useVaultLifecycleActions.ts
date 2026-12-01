@@ -701,7 +701,7 @@ export function useVaultLifecycleActions({
           }
           setFolderConfirmBusy(false);
           setFolderConfirmPrompt(null);
-          if (decision === "approve") {
+          if (decision === "approve" || decision === "approve_always") {
             reportAttach(prompt.vaultId, answer);
           } else if (prompt.plain) {
             purgeForVaultClose(prompt.vaultId);
@@ -782,7 +782,6 @@ export function useVaultLifecycleActions({
               setCredentialErrorKey(null);
             }
           }
-          const retain = unlockRetainPasswordsRef.current.get(vaultId) ?? null;
           unlockRetainPasswordsRef.current.delete(vaultId);
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
@@ -799,9 +798,6 @@ export function useVaultLifecycleActions({
               openFromVault({ ...vault, session: "open" });
             },
           );
-          if (retain) {
-            lifecycleService.setPasswordInSession(vaultId, retain);
-          }
           notifyPipelineComplete(vaultId, "open");
           const switched = switchesMessage(opened?.switches ?? [], t, vaultName);
           if (switched) showToast(switched);
@@ -1943,7 +1939,8 @@ export function useVaultLifecycleActions({
     folderConfirmPrompt,
     folderConfirmVaultName: folderConfirmPrompt ? vaultName(folderConfirmPrompt.vaultId) : null,
     folderConfirmBusy,
-    onFolderConfirmApprove: () => respondUnlockedFolderConfirm("approve"),
+    onFolderConfirmApprove: (dontAskAgain: boolean) =>
+      respondUnlockedFolderConfirm(dontAskAgain ? "approve_always" : "approve"),
     onFolderConfirmReject: () => respondUnlockedFolderConfirm("reject"),
   };
 }

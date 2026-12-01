@@ -123,7 +123,7 @@ pub use password_change::{
 };
 pub(crate) use persistence::forget_backup_devices;
 pub use persistence::{load_vault_persistence, VaultPersistence};
-pub(crate) use plain::{ensure_no_leftover, PlainSession};
+pub(crate) use plain::{ensure_no_leftover, purge_recent_async, PlainSession};
 pub use plain::{
     plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,

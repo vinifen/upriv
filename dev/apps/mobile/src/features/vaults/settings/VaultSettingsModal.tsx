@@ -176,6 +176,8 @@ export function VaultSettingsModal({
   const displayNameLocked = !editAllowed("vault.display_name");
   /** This device's unlocked folder group and the encrypted switch — `vault_quiet`. */
   const unlockedLocked = !editAllowed("unlocked_folder");
+  /** Sealed unlocked-folder confirmation toggle — `vault_open` (needs session key). */
+  const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm");
   /** The password change, unlock RAM, and storage — `vault_closed`. */
   const changeBlocked = !editAllowed("action.change_password");
   /** Finish also runs on the recovery row an unfinished change makes. */
@@ -483,6 +485,9 @@ export function VaultSettingsModal({
         if (section === "unlocked_folder" && "encrypted" in patch && unlockedLocked) {
           return current;
         }
+        if (section === "unlocked_folder" && "confirm" in patch && unlockedConfirmLocked) {
+          return current;
+        }
 
         return {
           ...current,
@@ -490,7 +495,7 @@ export function VaultSettingsModal({
         };
       });
     },
-    [displayNameLocked, unlockedLocked],
+    [displayNameLocked, unlockedLocked, unlockedConfirmLocked],
   );
 
   const submitLimit = useOperationLimit(busy);
@@ -1013,6 +1018,11 @@ export function VaultSettingsModal({
               unlockedLockedHint={
                 unlockedLocked
                   ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder", editHold))
+                  : null
+              }
+              unlockedConfirmLockedHint={
+                unlockedConfirmLocked
+                  ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder.confirm", editHold))
                   : null
               }
               editHold={editHold}

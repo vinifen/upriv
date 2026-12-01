@@ -16,8 +16,7 @@ path = "src/lib.rs"
 upriv-fuse-abi = { path = "../upriv-fuse-abi" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# `abi-7-10` asks the kernel for big writes: a copy into the folder arrives in
-# pieces of up to 128 KiB, not one 4 KiB page per request, each of which would
-# seal its chunk again.
-fuser = { version = "=0.15.1", features = ["abi-7-10"] }
+# fuser 0.16 enables ABI >= 7.19 (big writes up to 128 KiB) unconditionally and
+# mounts directly via fusermount3/fusermount + /dev/fuse without linking libfuse3.
+fuser = "=0.16.0"
 libc = "=0.2.186"

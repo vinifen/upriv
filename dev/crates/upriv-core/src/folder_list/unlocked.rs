@@ -87,14 +87,39 @@ pub struct AppUnlockedFolders {
     pub devices: DeviceGroups<AppUnlockedChoice>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// `[unlocked_folder]` in a vault's `config.toml`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultUnlockedFolder {
     #[serde(default)]
     pub encrypted: EncryptedSwitch,
+    /// Display copy of whether this vault asks before using a new or changed
+    /// unlocked folder (`!VaultIndex::trust_unlocked_folder`). The sealed
+    /// index decides; only a save while the vault is open (or confirming the
+    /// prompt with "don't ask again") updates this copy. Written only when
+    /// `false` (default `true` is omitted).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub confirm: bool,
     #[serde(default, skip_serializing_if = "DeviceGroups::is_empty")]
     pub devices: DeviceGroups<VaultUnlockedChoice>,
+}
+
+impl Default for VaultUnlockedFolder {
+    fn default() -> Self {
+        Self {
+            encrypted: EncryptedSwitch::default(),
+            confirm: true,
+            devices: DeviceGroups::default(),
+        }
+    }
 }
 
 /// Whether an encrypted vault gets an unlocked folder.

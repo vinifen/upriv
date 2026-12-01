@@ -1559,7 +1559,7 @@ impl<'a> ChunkReader<'a> {
             return Ok(None);
         };
         match decrypt_one_chunk(blob, self.keys, chunk) {
-            Ok(plain) => Ok(Some(Zeroizing::new(plain))),
+            Ok(plain) => Ok(Some(plain)),
             Err(error) => self.absorb(error).map(|()| None),
         }
     }
@@ -1683,7 +1683,7 @@ fn decrypt_one_chunk(
     blob: &mut BlobRead,
     keys: &Keyring,
     chunk: SealedChunk<'_>,
-) -> Result<Vec<u8>> {
+) -> Result<Zeroizing<Vec<u8>>> {
     let Some(content_key) = keys.content(chunk.key) else {
         return Err(unreadable(chunk.logical_path, FileProblem::Damaged));
     };
@@ -1729,7 +1729,7 @@ fn decrypt_from_open(
     blob: &mut OpenBlob,
     keys: &Keyring,
     chunk: SealedChunk<'_>,
-) -> Result<Vec<u8>> {
+) -> Result<Zeroizing<Vec<u8>>> {
     let mut read = BlobRead {
         file: blob.file.try_clone()?,
         path: blob.path.clone(),
@@ -2071,7 +2071,7 @@ pub fn write_logical_range(
                     let this_len = chunk_plain_len(new_size, chunk_index, chunk_size) as usize;
                     let mut buf = Zeroizing::new(vec![0u8; this_len]);
                     if existing {
-                        let old = Zeroizing::new(decrypt_from_open(
+                        let old = decrypt_from_open(
                             &mut blob,
                             keys,
                             SealedChunk {
@@ -2083,7 +2083,7 @@ pub fn write_logical_range(
                                 key: chunks.keys[at],
                                 offset: chunks.offsets[at],
                             },
-                        )?);
+                        )?;
                         let n = old.len().min(buf.len());
                         buf[..n].copy_from_slice(&old[..n]);
                     }
@@ -2285,7 +2285,7 @@ pub fn truncate_logical_file(
                     keys,
                 )?;
                 let appended = (|| -> Result<()> {
-                    let mut buf = Zeroizing::new(decrypt_from_open(
+                    let mut buf = decrypt_from_open(
                         &mut blob,
                         keys,
                         SealedChunk {
@@ -2297,7 +2297,7 @@ pub fn truncate_logical_file(
                             key: chunks.keys[at],
                             offset: previous_offset,
                         },
-                    )?);
+                    )?;
                     buf.truncate(last_len as usize);
                     let plain_lens: Vec<u32> = (0..chunks.len() as u32)
                         .map(|index| {
@@ -2870,9 +2870,7 @@ pub(super) fn first_chunk_opens(path: &Path, keys: &Keyring, node: &VaultNode) -
         key,
         offset,
     };
-    decrypt_one_chunk(&mut blob, keys, chunk)
-        .map(Zeroizing::new)
-        .is_ok()
+    decrypt_one_chunk(&mut blob, keys, chunk).is_ok()
 }
 
 #[cfg(test)]
@@ -3227,7 +3225,7 @@ mod tests {
         )
         .unwrap();
         let plain = decrypt_xchacha(opened.keys.write_content(), &bytes, &aad).unwrap();
-        assert_eq!(plain, data[..CHUNK_SIZE as usize]);
+        assert_eq!(plain.as_slice(), &data[..CHUNK_SIZE as usize]);
     }
 
     /// Every blob starts with the key copy of the header it was written

@@ -1,0 +1,6 @@
+---
+description: temp/ is a local gitignored scratch workspace (reviews, audits, helper scripts) — never link temp/ paths or temporary audit/review IDs into tracked code, comments, tests, docs, commits, or PRs.
+alwaysApply: true
+---
+
+Canonical rule: @.agent/rules/temp-workspace.md — edit there, not here.

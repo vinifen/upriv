@@ -861,15 +861,21 @@ impl<'a> ZipTree<'a> {
                 }
                 TreeEntry::File(rel) => {
                     let path = self.source_of(rel);
-                    zip.start_file(self.zip_name(rel), options)
+                    let input = open_regular_nofollow(&path)?;
+                    let large = entry_uses_large_file(input.metadata()?.len());
+                    zip.start_file(self.zip_name(rel), options.large_file(large))
                         .map_err(|e| zip_err(&path, e))?;
-                    let mut file = job.progress_reader(open_regular_nofollow(&path)?);
+                    let mut file = job.progress_reader(input);
                     copy_through(&mut file, zip, &mut buf).map_err(|e| zip_err(&path, e))?;
                 }
             }
         }
         Ok(())
     }
+}
+
+fn entry_uses_large_file(len: u64) -> bool {
+    len >= u64::from(u32::MAX)
 }
 
 pub(super) fn open_regular_nofollow(src: &Path) -> Result<File> {
@@ -960,6 +966,8 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
     })?;
     let mut unpacked: u64 = 0;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+    let mut seen_files: HashSet<String> = HashSet::new();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| zip_err(dest, e))?;
         let name = file.name().replace('\\', "/");
@@ -990,9 +998,23 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
                 detail: "zip entry escapes destination".into(),
             });
         }
+        let norm_key = normalized_store_entry_key(&enclosed);
         if file.is_dir() {
+            if seen_files.contains(&norm_key) {
+                return Err(UprivError::VaultStoreInvalid {
+                    path: out,
+                    detail: "zip entry collides with an earlier file".into(),
+                });
+            }
+            seen_dirs.insert(norm_key);
             crate::host_fs::create_dir_all(&out)?;
             continue;
+        }
+        if seen_dirs.contains(&norm_key) || !seen_files.insert(norm_key) {
+            return Err(UprivError::VaultStoreInvalid {
+                path: out,
+                detail: "zip holds duplicate store entry".into(),
+            });
         }
         let entry_len = file.size();
         if unpacked.saturating_add(entry_len) > expand_limit {
@@ -1018,6 +1040,16 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
         }
     }
     Ok(())
+}
+
+fn normalized_store_entry_key(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn strip_store_envelope(path: PathBuf) -> PathBuf {
@@ -2021,5 +2053,48 @@ mod tests {
         want.extend_from_slice(&big);
         want.extend_from_slice(b"tail");
         assert_eq!(out.inner.into_inner(), want);
+    }
+
+    #[test]
+    fn large_file_flag_triggers_at_4_gib_boundary() {
+        assert!(!entry_uses_large_file(0));
+        assert!(!entry_uses_large_file(u64::from(u32::MAX) - 1));
+        assert!(entry_uses_large_file(u64::from(u32::MAX)));
+        assert!(entry_uses_large_file(u64::from(u32::MAX) + 1));
+    }
+
+    #[test]
+    fn unzip_store_rejects_duplicate_entries() {
+        let mut raw = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut raw);
+            let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("store/header/vault.header", opts).unwrap();
+            zip.write_all(b"first").unwrap();
+            zip.start_file("store/index/root.idx.enc", opts).unwrap();
+            zip.write_all(b"idx-1").unwrap();
+            zip.start_file("store/index/root.idx.enc", opts).unwrap();
+            zip.write_all(b"idx-2").unwrap();
+            zip.finish().unwrap();
+        }
+        let dest = tempfile::tempdir().unwrap();
+        let err = unzip_store_bytes(&raw.into_inner(), dest.path(), &Job::untracked()).unwrap_err();
+        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+
+        // Also reject case-colliding duplicate entries (e.g. for macOS/Windows).
+        let mut raw_case = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut raw_case);
+            let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("store/header/vault.header", opts).unwrap();
+            zip.write_all(b"first").unwrap();
+            zip.start_file("store/header/VAULT.HEADER", opts).unwrap();
+            zip.write_all(b"second").unwrap();
+            zip.finish().unwrap();
+        }
+        let dest2 = tempfile::tempdir().unwrap();
+        let err2 =
+            unzip_store_bytes(&raw_case.into_inner(), dest2.path(), &Job::untracked()).unwrap_err();
+        assert!(matches!(err2, UprivError::VaultStoreInvalid { .. }));
     }
 }

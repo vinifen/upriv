@@ -406,10 +406,13 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
     let Ok(mut config) = crate::config::load_vault_config(vault_dir) else {
         return false;
     };
-    if config.storage.is_default() {
+    let storage_reset = !config.storage.is_default();
+    let confirm_reset = !config.unlocked_folder.confirm;
+    if !storage_reset && !confirm_reset {
         return false;
     }
     config.storage = VaultStorage::default();
+    config.unlocked_folder.confirm = true;
     if crate::config::save_vault_config(vault_dir, &config).is_err() {
         log_event(
             LogLevel::Warn,
@@ -417,7 +420,7 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
             &[("id", vault_id)],
         );
     }
-    true
+    storage_reset
 }
 
 /// The store's new hash, so the list does not read the rebuild as a crash,

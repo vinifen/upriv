@@ -52,6 +52,7 @@ use crate::vault::wipe::WipeOptions;
 
 pub(crate) use dest::{plain_destination, preview_place};
 pub use leftover::{plain_leftover, remove_plain_leftover, PlainLeftover, PlainWipe};
+pub(crate) use residue::purge_recent_async;
 pub use volume::PlainFolderClass;
 pub use worker::{set_plain_observer, PlainObserver};
 

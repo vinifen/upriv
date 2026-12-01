@@ -441,7 +441,11 @@ describe("canSubmitCreateVault", () => {
   it("refuses an unlocked folder row of this device whose path cannot be used", () => {
     const withFolder = (path: string) =>
       createVaultDraftFixture([], {
-        unlocked_folder: { encrypted: "inherit", devices: rowsHere<"inherit">(path) },
+        unlocked_folder: {
+          encrypted: "inherit",
+          confirm: true,
+          devices: rowsHere<"inherit">(path),
+        },
       });
     expect(validateCreateVaultStep("advanced", withFolder("relative"), [], [], lists())).toEqual([
       "unlocked_folder_row_invalid",
@@ -460,7 +464,7 @@ describe("canSubmitCreateVault", () => {
 
   it("waits for a folder when the draft turns the vault's folder on and none is chosen here", () => {
     const on = createVaultDraftFixture([], {
-      unlocked_folder: { encrypted: "on", devices: {} },
+      unlocked_folder: { encrypted: "on", confirm: true, devices: {} },
     });
     expect(validateCreateVaultStep("advanced", on, [], [], lists())).toEqual([
       "unlocked_folder_unchosen",
@@ -469,7 +473,7 @@ describe("canSubmitCreateVault", () => {
 
     // A row of its own, or a folder the app chose here, gives it one.
     const withRow = createVaultDraftFixture([], {
-      unlocked_folder: { encrypted: "on", devices: rowsHere<"inherit">("/mnt/ssd") },
+      unlocked_folder: { encrypted: "on", confirm: true, devices: rowsHere<"inherit">("/mnt/ssd") },
     });
     expect(validateCreateVaultStep("advanced", withRow, [], [], lists())).toEqual([]);
     const beside: AppUnlockedFolders = {

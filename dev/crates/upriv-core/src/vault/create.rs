@@ -89,6 +89,7 @@ pub(super) fn create_vault_with_welcome(
         return Err(UprivError::WrongPassword);
     }
     fresh_marks(&mut config, made);
+    config.unlocked_folder.confirm = true;
     let initial_files = match welcome {
         Some(welcome) => welcome.files()?.to_vec(),
         None => Vec::new(),

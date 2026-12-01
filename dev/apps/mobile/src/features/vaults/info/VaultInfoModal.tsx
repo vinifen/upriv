@@ -17,7 +17,6 @@ import { spacing } from "@/theme/tokens";
 import {
   useBackupService,
   useFolderListService,
-  useVaultLifecycleService,
   useVaultRootService,
   useVaultSecurityService,
   useVaultService,
@@ -43,7 +42,6 @@ export function VaultInfoModal({
   const { settings, reportVaultRootIntegrityFailure } = useAppSettingsContext();
   const vaultService = useVaultService();
   const backupService = useBackupService();
-  const lifecycleService = useVaultLifecycleService();
   const vaultRootService = useVaultRootService();
   const folderListService = useFolderListService();
   const securityService = useVaultSecurityService();
@@ -54,7 +52,6 @@ export function VaultInfoModal({
     locale: settings.ui.locale,
     vaultService,
     backupService,
-    lifecycleService,
     vaultRootService,
     folderListService,
     securityService,

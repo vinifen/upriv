@@ -124,6 +124,7 @@ export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): Vault
     },
     unlocked_folder: {
       encrypted: encrypted && ENCRYPTED_SWITCHES.has(encrypted) ? encrypted : "inherit",
+      confirm: config.unlocked_folder?.confirm !== false,
       devices: parseDeviceGroups(config.unlocked_folder?.devices, VAULT_UNLOCKED_LIST),
     },
     backup: {

@@ -420,6 +420,8 @@ interface VaultSettingsUnlockedFolderSectionProps extends SectionPatchProps<"unl
   plaintext: boolean;
   /** Why this device's group cannot change now (`unlocked_folder` gate); `null` when it can. */
   lockedHint?: string | null;
+  /** Why `confirm` cannot change now (`unlocked_folder.confirm` gate: open only); `null` when it can. */
+  confirmLockedHint?: string | null;
   /**
    * The list says when the vault should get a folder and none is chosen on
    * this device. The create wizard reports that as its step's error instead.
@@ -440,6 +442,7 @@ export function VaultSettingsUnlockedFolderSection({
   appUnlocked,
   plaintext,
   lockedHint = null,
+  confirmLockedHint = null,
   showUnchosen = true,
 }: VaultSettingsUnlockedFolderSectionProps) {
   const { t } = useTranslation();
@@ -551,6 +554,19 @@ export function VaultSettingsUnlockedFolderSection({
           onChange={(devices) => onChange({ devices })}
         />
       </SettingsField>
+      {vaultId !== null ? (
+        <SwitchRow
+          checked={config.confirm}
+          disabled={confirmLockedHint !== null}
+          onChange={(confirm) => onChange({ confirm })}
+          label={t("modal.settings.field.unlocked_folder.confirm")}
+          hint={
+            confirmLockedHint
+              ? confirmLockedHint
+              : t("modal.settings.field.unlocked_folder.confirm_help")
+          }
+        />
+      ) : null}
     </SettingsFormGrid>
   );
 }

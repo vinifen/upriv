@@ -48,4 +48,19 @@ describe("rebaseQuietLockedVaultSettings", () => {
     };
     expect(rebaseQuietLockedVaultSettings(draft, baseline, open).storage).toEqual(draft.storage);
   });
+
+  it("keeps unlocked_folder.confirm dirty only when open and rebases it when closed", () => {
+    const closed = vaultRowFixture({ id: "notes" });
+    const open = vaultRowFixture({ id: "notes", session: "open" });
+    const draft = {
+      ...baseline,
+      unlocked_folder: { ...baseline.unlocked_folder, confirm: false },
+    };
+    expect(rebaseQuietLockedVaultSettings(draft, baseline, closed).unlocked_folder.confirm).toBe(
+      true,
+    );
+    expect(rebaseQuietLockedVaultSettings(draft, baseline, open).unlocked_folder.confirm).toBe(
+      false,
+    );
+  });
 });

@@ -7,7 +7,6 @@ import {
   type UnlockedFolderInfo,
   type VaultBackupListing,
   type VaultDiskUsage,
-  type VaultLifecycleService,
   type VaultKeyStatus,
   type VaultListItem,
   type VaultRootResolveResult,
@@ -53,9 +52,6 @@ function renderInfo(shown: VaultListItem = vault) {
     diskUsage: () => diskUsage.promise,
   } as unknown as VaultService;
   const backupService = { listBackups: () => backups.promise } as unknown as BackupService;
-  const lifecycleService = {
-    hasPasswordInSession: () => false,
-  } as unknown as VaultLifecycleService;
   const vaultRootService = { resolve: () => root.promise } as unknown as VaultRootService;
   const folderListService = {
     unlockedFolderInfo: () => unlocked.promise,
@@ -69,7 +65,6 @@ function renderInfo(shown: VaultListItem = vault) {
       locale: "en",
       vaultService,
       backupService,
-      lifecycleService,
       vaultRootService,
       folderListService,
       securityService,

@@ -612,9 +612,6 @@ export function createMobileMockServices(): AppServices {
     filesystem: createAsyncVaultFileSystemService(),
 
     lifecycle: {
-      hasPasswordInSession(vaultId) {
-        return vaultPasswordInRam.has(vaultId);
-      },
       setPasswordInSession(vaultId, password) {
         vaultPasswordInRam.set(vaultId, password);
       },
@@ -624,6 +621,7 @@ export function createMobileMockServices(): AppServices {
       openingStepCount: OPENING_PIPELINE_STEP_COUNT,
       closingStepCount: CLOSING_PIPELINE_STEP_COUNT,
       async runOpeningPipeline(vaultId, onStep) {
+        vaultPasswordInRam.delete(vaultId);
         await runTimedPipeline(OPENING_PIPELINE_STEP_COUNT, onStep, (stepIndex) => {
           if (stepIndex === 2 && mockOpenRamFails(vaultId)) {
             throw new VaultPipelineError(VAULT_PIPELINE_ERROR_CODES.INSUFFICIENT_RAM);

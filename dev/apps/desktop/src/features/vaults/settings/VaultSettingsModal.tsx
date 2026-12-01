@@ -253,6 +253,8 @@ export function VaultSettingsModal({
   const displayNameLocked = !editAllowed("vault.display_name");
   /** This device's unlocked folder group and the encrypted switch — `vault_quiet`. */
   const unlockedLocked = !editAllowed("unlocked_folder");
+  /** Sealed unlocked-folder confirmation toggle — `vault_open` (needs session key). */
+  const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm");
   /** The password change, unlock RAM, and storage — `vault_closed`. */
   const changeBlocked = !editAllowed("action.change_password");
   /** Finish also runs on the recovery row an unfinished change makes. */
@@ -699,6 +701,9 @@ export function VaultSettingsModal({
         if (section === "unlocked_folder" && "encrypted" in patch && unlockedLocked) {
           return current;
         }
+        if (section === "unlocked_folder" && "confirm" in patch && unlockedConfirmLocked) {
+          return current;
+        }
 
         return {
           ...current,
@@ -706,7 +711,7 @@ export function VaultSettingsModal({
         };
       });
     },
-    [displayNameLocked, unlockedLocked],
+    [displayNameLocked, unlockedLocked, unlockedConfirmLocked],
   );
 
   const resetActiveAreaDraft = () => {
@@ -1014,6 +1019,14 @@ export function VaultSettingsModal({
                         unlockedLockedHint: unlockedLocked
                           ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder", editHold))
                           : null,
+                        unlockedConfirmLockedHint: unlockedConfirmLocked
+                          ? t(
+                              requireVaultConfigEditLockedI18nKey(
+                                "unlocked_folder.confirm",
+                                editHold,
+                              ),
+                            )
+                          : null,
                       },
                       {
                         app: appSettings,
@@ -1157,6 +1170,8 @@ function renderPreferenceSection(
     editHold: VaultConfigEditHold;
     /** Why this device's unlocked folder group cannot change now. */
     unlockedLockedHint: string | null;
+    /** Why `confirm` cannot change now (only editable while the vault is open). */
+    unlockedConfirmLockedHint: string | null;
   },
   lists: {
     app: AppSettingsConfig;
@@ -1189,6 +1204,7 @@ function renderPreferenceSection(
           appUnlocked={lists.app.unlocked_folders}
           plaintext={draft.storage.mode === "upriv_plain"}
           lockedHint={locks.unlockedLockedHint}
+          confirmLockedHint={locks.unlockedConfirmLockedHint}
           onChange={(patch) => patchDraft("unlocked_folder", patch)}
         />
       );

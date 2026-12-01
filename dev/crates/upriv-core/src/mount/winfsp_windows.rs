@@ -48,6 +48,7 @@ const STATUS_FILE_IS_A_DIRECTORY: u32 = 0xC000_00BA;
 const STATUS_UNEXPECTED_IO_ERROR: u32 = 0xC000_00E9;
 const STATUS_DIRECTORY_NOT_EMPTY: u32 = 0xC000_0101;
 const STATUS_NOT_A_DIRECTORY: u32 = 0xC000_0103;
+const STATUS_VOLUME_DISMOUNTED: u32 = 0xC000_026E;
 const STATUS_FILE_TOO_LARGE: u32 = 0xC000_0904;
 
 const CASE_PRESERVED_NAMES: u32 = 1 << 1;
@@ -899,9 +900,8 @@ fn index_number(logical: &str) -> u64 {
 
 fn map_err(error: UprivError) -> i32 {
     let code = match &error {
-        UprivError::VaultPathNotFound(_) | UprivError::VaultNotOpen(_) => {
-            STATUS_OBJECT_NAME_NOT_FOUND
-        }
+        UprivError::VaultPathNotFound(_) => STATUS_OBJECT_NAME_NOT_FOUND,
+        UprivError::VaultNotOpen(_) => STATUS_VOLUME_DISMOUNTED,
         UprivError::VaultPathExists(_) => STATUS_OBJECT_NAME_COLLISION,
         UprivError::VaultFileTooLarge { .. } => STATUS_FILE_TOO_LARGE,
         UprivError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
@@ -1654,6 +1654,18 @@ mod tests {
         assert_eq!(already, r"C:\Users\me\workspace\test");
         let unc = decode_wide(&wide_z_os(Path::new(r"\\?\UNC\server\share\vault")));
         assert_eq!(unc, r"\\server\share\vault");
+    }
+
+    #[test]
+    fn closed_vault_reports_volume_dismounted_not_missing_file() {
+        assert_eq!(
+            map_err(UprivError::VaultPathNotFound("missing.txt".into())),
+            nt(STATUS_OBJECT_NAME_NOT_FOUND)
+        );
+        assert_eq!(
+            map_err(UprivError::VaultNotOpen("vault".into())),
+            nt(STATUS_VOLUME_DISMOUNTED)
+        );
     }
 
     fn decode_wide(wide: &[u16]) -> String {

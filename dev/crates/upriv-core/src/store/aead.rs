@@ -8,7 +8,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
 use rand::RngCore;
 use sha2::Sha256;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::{Result, UprivError};
 
@@ -40,47 +40,40 @@ pub fn random_key() -> Zeroizing<[u8; KEY_LEN]> {
     Zeroizing::new(random_bytes())
 }
 
-pub type ContentKey = Zeroizing<[u8; CONTENT_KEY_LEN]>;
-pub type IndexKey = Zeroizing<[u8; INDEX_KEY_LEN]>;
-pub type RecordKey = Zeroizing<[u8; RECORD_KEY_LEN]>;
-pub type LogicalHashKey = Zeroizing<[u8; LOGICAL_HASH_KEY_LEN]>;
-
 /// One key per layer of the store, each its own HKDF label of one key of the
-/// keyring, so no layer shares a key with another.
-#[derive(Clone)]
+/// keyring, so no layer shares a key with another. Held inside a page-locked
+/// [`super::locked::LockedPage`] by [`super::keys::Keyring`].
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct LayerKeys {
     /// File chunks.
-    pub content: ContentKey,
+    pub content: [u8; CONTENT_KEY_LEN],
     /// The sealed tree.
-    pub index: IndexKey,
+    pub index: [u8; INDEX_KEY_LEN],
     /// The recovery records blobs carry ([`super::record`]).
-    pub record: RecordKey,
+    pub record: [u8; RECORD_KEY_LEN],
     /// Keyed logical content digest written to `persistence.json`.
-    pub logical_hash: LogicalHashKey,
+    pub logical_hash: [u8; LOGICAL_HASH_KEY_LEN],
 }
 
 /// HKDF-SHA256, `salt=None` (RFC 5869 zeros). Intentional: IKM is a 32-byte
 /// CSPRNG key. Do not add a public salt without a `format_version` bump.
 pub fn derive_layer_keys(key: &[u8; KEY_LEN]) -> Result<LayerKeys> {
     let hk = Hkdf::<Sha256>::new(None, key);
-    let mut content = Zeroizing::new([0u8; CONTENT_KEY_LEN]);
-    hk.expand(HKDF_CONTENT_INFO, content.as_mut())
+    let mut layers = LayerKeys {
+        content: [0u8; CONTENT_KEY_LEN],
+        index: [0u8; INDEX_KEY_LEN],
+        record: [0u8; RECORD_KEY_LEN],
+        logical_hash: [0u8; LOGICAL_HASH_KEY_LEN],
+    };
+    hk.expand(HKDF_CONTENT_INFO, &mut layers.content)
         .map_err(|_| store_err("HKDF content key expand failed"))?;
-    let mut index = Zeroizing::new([0u8; INDEX_KEY_LEN]);
-    hk.expand(HKDF_INDEX_INFO, index.as_mut())
+    hk.expand(HKDF_INDEX_INFO, &mut layers.index)
         .map_err(|_| store_err("HKDF index key expand failed"))?;
-    let mut record = Zeroizing::new([0u8; RECORD_KEY_LEN]);
-    hk.expand(HKDF_RECORD_INFO, record.as_mut())
+    hk.expand(HKDF_RECORD_INFO, &mut layers.record)
         .map_err(|_| store_err("HKDF record key expand failed"))?;
-    let mut logical_hash = Zeroizing::new([0u8; LOGICAL_HASH_KEY_LEN]);
-    hk.expand(HKDF_LOGICAL_HASH_INFO, logical_hash.as_mut())
+    hk.expand(HKDF_LOGICAL_HASH_INFO, &mut layers.logical_hash)
         .map_err(|_| store_err("HKDF logical hash key expand failed"))?;
-    Ok(LayerKeys {
-        content,
-        index,
-        record,
-        logical_hash,
-    })
+    Ok(layers)
 }
 
 /// `nonce || XChaCha20-Poly1305(plaintext) || tag` under a fresh random nonce.
@@ -116,7 +109,7 @@ pub fn encrypt_xchacha_with_nonce(
     Ok(out)
 }
 
-pub fn decrypt_xchacha(key: &[u8; 32], blob: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+pub fn decrypt_xchacha(key: &[u8; 32], blob: &[u8], aad: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if blob.len() <= XCHACHA_NONCE_LEN {
         return Err(UprivError::WrongPassword);
     }
@@ -125,6 +118,7 @@ pub fn decrypt_xchacha(key: &[u8; 32], blob: &[u8], aad: &[u8]) -> Result<Vec<u8
     let nonce = XNonce::from_slice(nonce_bytes);
     cipher
         .decrypt(nonce, Payload { msg: rest, aad })
+        .map(Zeroizing::new)
         .map_err(|_| UprivError::WrongPassword)
 }
 
@@ -157,7 +151,11 @@ pub fn seal_index(
     Ok(out)
 }
 
-pub fn open_index(index_key: &[u8; INDEX_KEY_LEN], blob: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+pub fn open_index(
+    index_key: &[u8; INDEX_KEY_LEN],
+    blob: &[u8],
+    aad: &[u8],
+) -> Result<Zeroizing<Vec<u8>>> {
     if aad.is_empty() {
         return Err(store_err("AAD required for AES-SIV index open"));
     }
@@ -169,6 +167,7 @@ pub fn open_index(index_key: &[u8; INDEX_KEY_LEN], blob: &[u8], aad: &[u8]) -> R
     let nonce = GenericArray::from_slice(nonce_bytes);
     cipher
         .decrypt(nonce, Payload { msg: rest, aad })
+        .map(Zeroizing::new)
         .map_err(|_| store_err("AES-SIV index open failed"))
 }
 

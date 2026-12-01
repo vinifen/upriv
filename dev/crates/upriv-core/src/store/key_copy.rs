@@ -170,11 +170,10 @@ mod tests {
     use crate::store::header::HeaderKdf;
     use crate::store::keys::KeyId;
     use crate::store::KdfUnlockPreset;
-    use zeroize::Zeroizing;
 
     fn keyring() -> (Keyring, Kek) {
         let kdf = HeaderKdf::fresh(KdfUnlockPreset::M32);
-        let kek = Zeroizing::new([3u8; 32]);
+        let kek = Kek::new([3u8; 32]);
         (Keyring::create(Uuid::new_v4(), kdf, &kek).unwrap(), kek)
     }
 
@@ -225,7 +224,7 @@ mod tests {
         assert_eq!(opened.write_id(), KeyId::new(1));
         assert_eq!(opened.write_content(), keys.write_content());
         assert_eq!(opened.block(), keys.block());
-        assert!(copy.open(&Zeroizing::new([4u8; 32])).is_err());
+        assert!(copy.open(&Kek::new([4u8; 32])).is_err());
     }
 
     #[test]

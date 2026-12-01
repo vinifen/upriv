@@ -24,7 +24,7 @@ import {
 import { useDataFolderPath, useFolderStatuses } from "@upriv/shared/react";
 import { FolderList, StatusLine, shownPath } from "@/components/folder-list";
 import { PolicyRadioOption } from "@/components/settings/PolicyRadioOption";
-import { FieldHint, FieldLabel, RadioGroup } from "@/components/settings/settingsFields";
+import { FieldHint, FieldLabel, RadioGroup, SwitchRow } from "@/components/settings/settingsFields";
 import { useTranslation } from "@/i18n";
 import { useFolderListService, useVaultRootService } from "@/platform/services";
 import { spacing } from "@/theme/tokens";
@@ -215,6 +215,7 @@ export function VaultUnlockedFolderSection({
   appUnlocked,
   plaintext,
   lockedHint = null,
+  confirmLockedHint = null,
   onChange,
 }: {
   config: VaultUnlockedFolder;
@@ -228,6 +229,7 @@ export function VaultUnlockedFolderSection({
   /** A plain-text vault writes its files there: its switch shows, unavailable. */
   plaintext: boolean;
   lockedHint?: string | null;
+  confirmLockedHint?: string | null;
   onChange: (patch: Partial<VaultUnlockedFolder>) => void;
 }) {
   const { t } = useTranslation();
@@ -307,6 +309,19 @@ export function VaultUnlockedFolderSection({
           onChange={(devices) => onChange({ devices })}
         />
       </View>
+      {vaultId !== null ? (
+        <SwitchRow
+          label={t("modal.settings.field.unlocked_folder.confirm")}
+          hint={
+            confirmLockedHint
+              ? confirmLockedHint
+              : t("modal.settings.field.unlocked_folder.confirm_help")
+          }
+          value={config.confirm}
+          disabled={confirmLockedHint !== null}
+          onValueChange={(confirm) => onChange({ confirm })}
+        />
+      ) : null}
     </View>
   );
 }

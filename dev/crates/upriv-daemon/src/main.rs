@@ -203,6 +203,9 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
+    // Disable core dumps and same-user process tracing before any vault keys
+    // enter memory.
+    upriv_core::harden_process_memory();
     // A panic inside this hook would abort the process, and the app may be
     // gone already: [`log_stderr`] never panics.
     panic::set_hook(Box::new(|info| {

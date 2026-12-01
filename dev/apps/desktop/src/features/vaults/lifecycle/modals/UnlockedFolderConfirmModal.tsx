@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { plainFolderClassI18nKey, type PlainFolderClass } from "@upriv/shared";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -13,7 +14,7 @@ interface UnlockedFolderConfirmModalProps {
   prompt: UnlockedFolderConfirmPrompt | null;
   vaultName: string | null;
   busy: boolean;
-  onApprove: () => void;
+  onApprove: (dontAskAgain: boolean) => void;
   onReject: () => void;
 }
 
@@ -30,6 +31,13 @@ export function UnlockedFolderConfirmModal({
   onReject,
 }: UnlockedFolderConfirmModalProps) {
   const { t } = useTranslation();
+  const [dontAskAgain, setDontAskAgain] = useState(false);
+  const promptKey = prompt ? `${prompt.vaultId}:${prompt.path}` : null;
+
+  useEffect(() => {
+    setDontAskAgain(false);
+  }, [promptKey]);
+
   const warningKey = prompt?.folderClass ? plainFolderClassI18nKey(prompt.folderClass) : null;
   return (
     <Modal
@@ -50,7 +58,12 @@ export function UnlockedFolderConfirmModal({
                 : "unlocked_folder.confirm.reject",
             )}
           </Button>
-          <Button variant="primary" size="sm" disabled={busy} onClick={onApprove}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy}
+            onClick={() => onApprove(dontAskAgain)}
+          >
             {t(busy ? "unlocked_folder.confirm.busy" : "unlocked_folder.confirm.approve")}
           </Button>
         </div>
@@ -68,11 +81,35 @@ export function UnlockedFolderConfirmModal({
           <p className="break-all rounded-md bg-surface-container-high px-3 py-2 font-mono text-xs text-on-surface">
             {prompt.path}
           </p>
+          <p className="text-xs leading-relaxed text-on-surface-variant">
+            {t(
+              prompt.plain
+                ? "unlocked_folder.confirm.detail_plain"
+                : "unlocked_folder.confirm.detail_encrypted",
+            )}
+          </p>
           {warningKey ? (
             <p className="rounded-md border border-outline-variant bg-surface-container px-3 py-2 text-xs text-on-surface">
               {t(warningKey)}
             </p>
           ) : null}
+          <div className="flex flex-col gap-1 pt-1">
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-on-surface-variant">
+              <input
+                type="checkbox"
+                checked={dontAskAgain}
+                disabled={busy}
+                onChange={(event) => setDontAskAgain(event.target.checked)}
+                className="h-4 w-4 shrink-0 rounded border-outline-variant/50 bg-surface-container-high text-accent focus:ring-accent/40"
+              />
+              {t("unlocked_folder.confirm.dont_ask")}
+            </label>
+            {dontAskAgain ? (
+              <p className="text-xs leading-relaxed text-on-surface-variant">
+                {t("unlocked_folder.confirm.dont_ask_hint")}
+              </p>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </Modal>

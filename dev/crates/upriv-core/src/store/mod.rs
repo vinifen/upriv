@@ -21,6 +21,7 @@ mod kdf;
 mod key_copy;
 mod keys;
 mod listing;
+mod locked;
 mod padme;
 mod pass;
 mod record;
@@ -71,6 +72,7 @@ pub use index::{
     ReleasedBlob, Sealed, TrustedUnlockedFolders, VaultIndex, VaultNode, DATA_DIR_NAME,
     INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
+pub(crate) use kdf::passwords_equal;
 pub use kdf::{KdfUnlockPreset, Kek};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
@@ -82,6 +84,7 @@ pub use listing::{
     FolderListing, FolderMarks, FolderPresence, PathStat, ProblemFile, TreeEntry,
     SEARCH_MATCH_LIMIT,
 };
+pub use locked::harden_process_memory;
 #[cfg(test)]
 pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};

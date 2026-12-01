@@ -25,11 +25,13 @@
 //! that block ([`super::key_copy`]), and the index is sealed under the pair of
 //! that block (the write key's index key and the block's AAD).
 
+use std::sync::Arc;
+
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::aead::{
     decrypt_xchacha, derive_layer_keys, encrypt_xchacha, random_key, LayerKeys, CONTENT_KEY_LEN,
@@ -37,6 +39,7 @@ use super::aead::{
 };
 use super::header::{wrap_aad, HeaderBlock, HeaderKdf};
 use super::kdf::Kek;
+use super::locked::LockedPage;
 use crate::error::{Result, UprivError};
 
 /// Most keys one header block holds. A steady vault holds one; each stopped
@@ -84,18 +87,29 @@ impl std::fmt::Display for KeyId {
     }
 }
 
-/// One key of a keyring, with its layer keys.
+/// Root key and derived layer keys grouped into one dedicated locked page
+/// (`mlock` / `VirtualLock` + `MADV_DONTDUMP`) so all 192 bytes of key
+/// material for one key id stay pinned out of swap in a single 4 KiB page.
+#[derive(Zeroize)]
+struct RingKeyMaterial {
+    key: [u8; KEY_LEN],
+    layers: LayerKeys,
+}
+
+/// One key of a keyring, with its layer keys in a shared page-locked region.
+/// Cloning bumps the reference count instead of allocating another locked page
+/// or copying key bytes through the stack.
 #[derive(Clone)]
 struct RingKey {
     id: KeyId,
-    key: Zeroizing<[u8; KEY_LEN]>,
-    layers: LayerKeys,
+    material: Arc<LockedPage<RingKeyMaterial>>,
 }
 
 impl RingKey {
     fn new(id: KeyId, key: Zeroizing<[u8; KEY_LEN]>) -> Result<Self> {
         let layers = derive_layer_keys(&key)?;
-        Ok(Self { id, key, layers })
+        let material = Arc::new(LockedPage::new(RingKeyMaterial { key: *key, layers }));
+        Ok(Self { id, material })
     }
 }
 
@@ -228,34 +242,37 @@ impl Keyring {
     /// The content key of `id`; `None` for [`KeyId::NONE`] or a key this
     /// keyring does not hold.
     pub(crate) fn content(&self, id: KeyId) -> Option<&[u8; CONTENT_KEY_LEN]> {
-        self.find(id).map(|key| &*key.layers.content)
+        self.find(id).map(|key| &key.material.layers.content)
     }
 
     pub(crate) fn write_content(&self) -> &[u8; CONTENT_KEY_LEN] {
-        &self.write().layers.content
+        &self.write().material.layers.content
     }
 
     pub(crate) fn write_logical_hash(&self) -> &[u8; super::aead::LOGICAL_HASH_KEY_LEN] {
-        &self.write().layers.logical_hash
+        &self.write().material.layers.logical_hash
     }
 
     /// The index key of `id`, when this keyring holds it.
     pub(crate) fn index_key(&self, id: KeyId) -> Option<&[u8; INDEX_KEY_LEN]> {
-        self.find(id).map(|key| &*key.layers.index)
+        self.find(id).map(|key| &key.material.layers.index)
     }
 
     pub(crate) fn write_index(&self) -> &[u8; INDEX_KEY_LEN] {
-        &self.write().layers.index
+        &self.write().material.layers.index
     }
 
     pub(crate) fn write_record(&self) -> &[u8; RECORD_KEY_LEN] {
-        &self.write().layers.record
+        &self.write().material.layers.record
     }
 
     /// The record key of every key, newest first: a record is read by trying
     /// them in this order ([`super::record`]).
     pub(crate) fn records_newest_first(&self) -> impl Iterator<Item = &[u8; RECORD_KEY_LEN]> {
-        self.keys.iter().rev().map(|key| &*key.layers.record)
+        self.keys
+            .iter()
+            .rev()
+            .map(|key| &key.material.layers.record)
     }
 
     fn write(&self) -> &RingKey {
@@ -357,7 +374,7 @@ fn unwrap_keys(
     kek: &Kek,
 ) -> Result<(u32, KeyId, Vec<RingKey>)> {
     let aad = wrap_aad(identity, kdf)?;
-    let plain = Zeroizing::new(decrypt_xchacha(kek, wrapped, &aad)?);
+    let plain = decrypt_xchacha(kek, wrapped, &aad)?;
     decode_plain(&plain).ok_or_else(block_mismatch)
 }
 
@@ -369,7 +386,7 @@ fn encode_plain(generation: u32, since: KeyId, keys: &[RingKey]) -> Zeroizing<Ve
     plain.extend_from_slice(&since.get().to_le_bytes());
     for key in keys {
         plain.extend_from_slice(&key.id.get().to_le_bytes());
-        plain.extend_from_slice(key.key.as_ref());
+        plain.extend_from_slice(&key.material.key);
     }
     plain
 }
@@ -412,7 +429,7 @@ mod tests {
     use crate::store::KdfUnlockPreset;
 
     fn kek(byte: u8) -> Kek {
-        Zeroizing::new([byte; 32])
+        Kek::new([byte; 32])
     }
 
     fn kdf() -> HeaderKdf {
@@ -530,5 +547,19 @@ mod tests {
         zero[8..12].copy_from_slice(&0u32.to_le_bytes());
         assert!(decode_plain(&zero).is_none());
         assert!(decode_plain(&plain[..8]).is_none());
+    }
+
+    #[test]
+    fn cloning_a_keyring_shares_the_same_locked_page() {
+        let keys = Keyring::create(Uuid::new_v4(), kdf(), &kek(7)).unwrap();
+        let cloned = keys.clone();
+        assert!(Arc::ptr_eq(
+            &keys.keys[0].material,
+            &cloned.keys[0].material
+        ));
+        assert_eq!(
+            keys.write_content().as_ptr(),
+            cloned.write_content().as_ptr()
+        );
     }
 }

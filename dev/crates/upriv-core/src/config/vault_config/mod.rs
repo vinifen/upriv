@@ -531,6 +531,7 @@ path = "relative/backups"
             storage: VaultStorage::default(),
             unlocked_folder: crate::folder_list::unlocked::VaultUnlockedFolder {
                 encrypted: crate::folder_list::unlocked::EncryptedSwitch::On,
+                confirm: true,
                 devices: Default::default(),
             },
             backup: VaultBackupSection {

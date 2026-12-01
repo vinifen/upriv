@@ -142,12 +142,16 @@ pub(crate) fn prune_for_this_device(
 }
 
 /// True when `place` AND the encrypted-folder mount switch are approved in
-/// `index` for this device.
+/// `index` for this device, or when the vault opted out of unlocked-folder
+/// confirmation across all devices (`VaultIndex::trust_unlocked_folder`).
 pub(crate) fn is_encrypted_place_trusted(
     root: &VaultRoot,
     index: &VaultIndex,
     place: &UnlockedPlace,
 ) -> bool {
+    if index.trust_unlocked_folder {
+        return true;
+    }
     let key = place_trust_key(root.root(), place);
     index
         .unlocked_folders
@@ -156,12 +160,16 @@ pub(crate) fn is_encrypted_place_trusted(
 }
 
 /// True when `place` is approved in `index` for plain-text extraction on this
-/// device.
+/// device, or when the vault opted out of unlocked-folder confirmation across
+/// all devices (`VaultIndex::trust_unlocked_folder`).
 pub(crate) fn is_plain_place_trusted(
     root: &VaultRoot,
     index: &VaultIndex,
     place: &UnlockedPlace,
 ) -> bool {
+    if index.trust_unlocked_folder {
+        return true;
+    }
     let key = place_trust_key(root.root(), place);
     index
         .unlocked_folders
@@ -169,13 +177,25 @@ pub(crate) fn is_plain_place_trusted(
         .is_some_and(|entry| entry.paths.contains(&key))
 }
 
-/// Record explicit user approval of `place` (and optionally `encrypted = true`)
-/// inside `index` for this device.
+/// Keep `config.toml`'s `[unlocked_folder] confirm` display copy aligned with
+/// the sealed `VaultIndex::trust_unlocked_folder` flag. The sealed index always
+/// wins; an external edit to `config.toml` cannot disable confirmation.
+pub(crate) fn sync_confirm_copy(vault_dir: &Path, config: &mut VaultConfig, index: &VaultIndex) {
+    let expected = !index.trust_unlocked_folder;
+    if config.unlocked_folder.confirm != expected {
+        config.unlocked_folder.confirm = expected;
+        let _ = crate::config::save_vault_config(vault_dir, config);
+    }
+}
+
+/// Record explicit user approval of `place` (and optionally `encrypted = true`
+/// and/or vault-wide `trust_always = true`) inside `index`.
 pub(crate) fn approve_place(
     root: &VaultRoot,
     index: &mut VaultIndex,
     place: &UnlockedPlace,
     encrypted: bool,
+    trust_always: bool,
 ) {
     let entry = index
         .unlocked_folders
@@ -185,6 +205,9 @@ pub(crate) fn approve_place(
         entry.encrypted = true;
     }
     entry.paths.insert(place_trust_key(root.root(), place));
+    if trust_always {
+        index.trust_unlocked_folder = true;
+    }
 }
 
 /// Clear `encrypted` approval for this device (e.g. on reject or storage reset).
@@ -521,5 +544,115 @@ mode = "encrypted_dir"
             .unlocked_folders
             .get(&this_device().record_key())
             .is_some_and(|entry| entry.paths.contains("beside")));
+    }
+
+    #[test]
+    fn approve_always_seals_trust_skips_future_prompts_and_toggles_only_while_open() {
+        let (_tmp, root) = vault_root_with(&[]);
+        set_app_beside(&root, false);
+        create_vault(
+            &root,
+            sample_config("notes", VaultStorageMode::UprivPlain),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let store_dir = root.vault_store_dir("notes").unwrap();
+
+        // Clear per-device trust and tamper `config.toml` with `confirm = false`:
+        // unauthenticated `config.toml` must never bypass confirmation, and open
+        // must heal the copy back to `confirm = true`.
+        let mut opened_store = open_store(&store_dir, b"pass-word-ok").unwrap();
+        opened_store.index.unlocked_folders.clear();
+        crate::store::flush_index_parts(
+            &store_dir,
+            &opened_store.keys,
+            &mut opened_store.index,
+            crate::vault::wipe::PreviousCopies::Keep,
+        )
+        .unwrap();
+        let mut tampered = load_vault_config(&vault_dir).unwrap();
+        tampered.unlocked_folder.confirm = false;
+        save_vault_config(&vault_dir, &tampered).unwrap();
+
+        let opened = open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(opened.unlocked_folder_confirm.is_some());
+        assert!(
+            load_vault_config(&vault_dir)
+                .unwrap()
+                .unlocked_folder
+                .confirm,
+            "open must resync tampered config.toml confirm copy back to sealed index"
+        );
+
+        // Confirm with "don't ask again" (`ApproveAlways`).
+        let attached = attach_unlocked_folder_with_decision(
+            &root,
+            "notes",
+            &test_job_id(),
+            Some(AttachDecision::ApproveAlways),
+        )
+        .unwrap();
+        assert!(matches!(attached, AttachAnswer::Mounted { .. }));
+        assert!(
+            !load_vault_config(&vault_dir)
+                .unwrap()
+                .unlocked_folder
+                .confirm
+        );
+        close_vault(&root, "notes").unwrap();
+
+        // Sealed index now trusts unlocked folders even when per-device paths are
+        // cleared (simulating another device or a changed destination).
+        let mut reopened_store = open_store(&store_dir, b"pass-word-ok").unwrap();
+        assert!(reopened_store.index.trust_unlocked_folder);
+        reopened_store.index.unlocked_folders.clear();
+        crate::store::flush_index_parts(
+            &store_dir,
+            &reopened_store.keys,
+            &mut reopened_store.index,
+            crate::vault::wipe::PreviousCopies::Keep,
+        )
+        .unwrap();
+
+        // Changing `confirm` via `save_vault_config_checked` while closed is refused.
+        let mut closed_cfg = load_vault_config(&vault_dir).unwrap();
+        closed_cfg.unlocked_folder.confirm = true;
+        let err = crate::config::save_vault_config_checked(
+            &root,
+            "notes",
+            &closed_cfg,
+            &crate::config::VaultListChanges::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, crate::UprivError::VaultConfigBusy { .. }));
+
+        // Opening skips confirmation because `trust_unlocked_folder` is sealed true.
+        let opened_again = open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(opened_again.unlocked_folder_confirm.is_none());
+
+        // While open, re-enabling confirmation via `save_vault_config_checked` succeeds
+        // and seals `trust_unlocked_folder = false` back into `VaultIndex`.
+        let mut open_cfg = load_vault_config(&vault_dir).unwrap();
+        open_cfg.unlocked_folder.confirm = true;
+        crate::config::save_vault_config_checked(
+            &root,
+            "notes",
+            &open_cfg,
+            &crate::config::VaultListChanges::default(),
+        )
+        .unwrap();
+        assert!(
+            load_vault_config(&vault_dir)
+                .unwrap()
+                .unlocked_folder
+                .confirm
+        );
+        close_vault(&root, "notes").unwrap();
+
+        let final_store = open_store(&store_dir, b"pass-word-ok").unwrap();
+        assert!(!final_store.index.trust_unlocked_folder);
     }
 }

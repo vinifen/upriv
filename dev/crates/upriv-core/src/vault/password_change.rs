@@ -124,7 +124,7 @@ pub fn change_vault_password(
         if current.is_empty() || new.is_empty() {
             return Err(UprivError::WrongPassword);
         }
-        if current == new {
+        if crate::store::passwords_equal(current, new) {
             return Err(UprivError::PasswordUnchanged);
         }
         with_closed_vault(root, vault_id, |vault_dir| {

@@ -325,6 +325,7 @@ pub fn release_recorded_mount(root: &VaultRoot, vault_id: &str) {
         // Already unmounted (a reboot) returns success without a wipe. The
         // path was this vault's folder, so drop its previews either way.
         crate::mount::purge_folder_thumbnails(path);
+        crate::vault::purge_recent_async(path);
         let _ = crate::host_fs::remove_dir(path);
     }
 }
@@ -622,6 +623,7 @@ pub fn sweep_stale_mount_leaves(root: &VaultRoot) -> Result<Vec<String>> {
                 // A leftover that is no longer in the mount table still has
                 // previews. Unmount itself only wipes when it detaches a leaf.
                 crate::mount::purge_folder_thumbnails(path);
+                crate::vault::purge_recent_async(path);
                 let _ = crate::host_fs::remove_dir(path);
                 swept.push(id.clone());
             }
