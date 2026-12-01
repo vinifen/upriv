@@ -966,6 +966,9 @@ fn close_vault_inner(
         // leaves them: dead bytes cost space, and the next write packs them.
         // A file whose data is missing or damaged is marked and left as it
         // is; the mark is sealed below.
+        // Flush any buffered sequential writes and close cached blob handles
+        // before packing, recording, and sealing the final index.
+        super::fs::flush_pending_writes(&mut session)?;
         let rewritten: Vec<String> = session
             .index
             .writes
@@ -2328,6 +2331,76 @@ mode = "encrypted_dir"
             Some(libc::ENOTCONN),
             "old detached mount handle must stay disconnected after reopen"
         );
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// Copy a large file in 64 KiB blocks and recursively delete a folder of
+    /// 100 files through the real Linux FUSE mount, verifying integrity.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn folder_bulk_copy_and_delete_stay_intact_on_linux_fuse() {
+        use std::io::Write;
+
+        let (tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("unlocked-bulk");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone())
+                .expect("FUSE mount for bulk test");
+        crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.mount = Some(mounted);
+            Ok(())
+        })
+        .unwrap();
+
+        // 1. Copy 64 MiB in 64 KiB writes (typical Nautilus / GIO block size).
+        let big = point.join("big-64m.bin");
+        let block = vec![0x5au8; 64 * 1024];
+        let total_bytes: usize = 64 * 1024 * 1024;
+        {
+            let mut file = std::fs::File::create(&big).unwrap();
+            let mut written = 0usize;
+            while written < total_bytes {
+                file.write_all(&block).unwrap();
+                written += block.len();
+            }
+        }
+        assert_eq!(std::fs::metadata(&big).unwrap().len(), total_bytes as u64);
+
+        // 2. Create 100 files in a folder, flush so they are sealed, then delete
+        //    the whole folder through FUSE (100 unlinks + 1 rmdir).
+        let bulk_dir = point.join("many");
+        std::fs::create_dir(&bulk_dir).unwrap();
+        for i in 0..100 {
+            std::fs::write(bulk_dir.join(format!("item-{i:03}.bin")), [i as u8; 8192]).unwrap();
+        }
+        crate::vault::fs::fs_flush(&root, "notes").unwrap();
+
+        std::fs::remove_dir_all(&bulk_dir).unwrap();
+        assert!(!bulk_dir.exists());
+
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let head = crate::vault::fs_read_range(&root, "notes", "/big-64m.bin", 0, 4096).unwrap();
+        assert_eq!(head, vec![0x5au8; 4096]);
+        let tail = crate::vault::fs_read_range(
+            &root,
+            "notes",
+            "/big-64m.bin",
+            (total_bytes - 4096) as u64,
+            4096,
+        )
+        .unwrap();
+        assert_eq!(tail, vec![0x5au8; 4096]);
+        assert!(crate::vault::fs_read_file(&root, "notes", "/many/item-000.bin").is_err());
         close_vault(&root, "notes").unwrap();
     }
 

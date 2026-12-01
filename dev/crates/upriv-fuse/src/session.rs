@@ -218,7 +218,7 @@ impl EncryptedFs {
             uid: self.uid,
             gid: self.gid,
             rdev: 0,
-            blksize: 4096,
+            blksize: 256 * 1024,
             flags: 0,
         }
     }
@@ -238,7 +238,7 @@ impl EncryptedFs {
             uid: self.uid,
             gid: self.gid,
             rdev: 0,
-            blksize: 4096,
+            blksize: 256 * 1024,
             flags: 0,
         }
     }
@@ -1049,7 +1049,7 @@ impl Filesystem for EncryptedFs {
             reply.error(ENOTCONN);
             return;
         }
-        reply.statfs(0, 0, 0, 0, 0, 512, 255, 0);
+        reply.statfs(0, 0, 0, 0, 0, 256 * 1024, 255, 256 * 1024);
     }
 }
 

@@ -42,8 +42,8 @@ pub(crate) use chunk::{
     convert_held_blob, dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids,
     pack_blob_waste, read_file_chunks_keeping, read_logical_range_keeping, record_imported_file,
     recorded_ranges, seal_import_chunk, slot_ranges, slot_runs, BlobPackMode, BlobSpans,
-    ChunkBlobMutation, DeadSpans, ImportBlob, KnownShards, RecordsDue, StagedBlobs,
-    BLOB_FILE_SUFFIX,
+    ChunkBlobMutation, DeadSpans, ImportBlob, KnownShards, PendingChunkWrites, RecordsDue,
+    StagedBlobs, BLOB_FILE_SUFFIX,
 };
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,

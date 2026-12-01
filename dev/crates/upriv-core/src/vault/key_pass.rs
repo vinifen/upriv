@@ -265,6 +265,9 @@ fn walk_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Resul
             return Ok(held_failed);
         }
         let flushed = with_open_session(vault_dir, |session| {
+            if let Some(file_id) = crate::store::blob_file_id(&target.path) {
+                let _ = super::fs::flush_pending_file(session, file_id);
+            }
             Ok(match pass_one(target, &session.keys) {
                 Ok(PassStep::Wrote) => session.staged_blobs.flush_now(&target.path).is_ok(),
                 Ok(PassStep::Good | PassStep::Skipped) => true,
@@ -352,6 +355,9 @@ fn run_sizes(vault_dir: &Path, targets: &[SizeTarget], job: &Job) -> Result<Size
 /// replaced, or emptied since the pass began, a blob whose flush failed
 /// before, and a write that fails are left as they are.
 fn fit_size(session: &mut OpenSession, target: &SizeTarget) -> bool {
+    if super::fs::flush_pending_file(session, &target.file_id).is_err() {
+        return false;
+    }
     let hide_sizes = session.index.hide_sizes;
     let Some(node) = session.index.find(&target.path) else {
         return false;

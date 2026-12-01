@@ -296,11 +296,13 @@ unsafe extern "C" fn host_stat(
             return Ok(());
         };
         stat.found = 1;
-        stat.modified_ms = node.modified_at;
         if node.is_dir() {
             stat.is_dir = 1;
+            stat.modified_ms = node.modified_at;
         } else {
-            stat.size = node.as_file().map(|(_, size, _)| size).unwrap_or(0);
+            let (size, modified_at) = session.file_size_and_mtime(node);
+            stat.size = size;
+            stat.modified_ms = modified_at;
         }
         Ok(())
     }) {
@@ -480,9 +482,8 @@ unsafe extern "C" fn host_delete(
     vault_id: *const c_char,
     logical: *const c_char,
 ) -> i32 {
-    // The system's own delete window is all that shows: no job to stop.
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
-        vfs::fs_delete(root, vault_id, &[to_ui_path(logical)], None).map(|_| ())
+        vfs::fs_unlink(root, vault_id, &to_ui_path(logical)).map(|_| ())
     })
 }
 

@@ -571,13 +571,13 @@ impl EncryptedFs {
                 .index
                 .find(&canon)
                 .ok_or_else(|| UprivError::VaultPathNotFound(canon.clone()))?;
-            let size = node.as_file().map(|(_, size, _)| size).unwrap_or(0);
+            let (size, modified_at) = session.file_size_and_mtime(node);
             Ok(NodeSnap {
                 logical: canon,
                 is_dir: node.is_dir(),
                 size,
                 created_at: node.created_at,
-                modified_at: node.modified_at,
+                modified_at,
             })
         })
         .map_err(map_err);
@@ -647,7 +647,7 @@ impl EncryptedFs {
                 if parent_logical(&node.path).unwrap_or("") != logical {
                     continue;
                 }
-                children.push(snap_from(node));
+                children.push(snap_from(node, session));
             }
             Ok((self_snap, parent_snap, children))
         })
@@ -790,8 +790,7 @@ impl EncryptedFs {
         if opened.is_dir {
             let _ = vfs::fs_rmdir(&self.root, &self.vault_id, &ui);
         } else {
-            // The system's own delete window is all that shows: no job to stop.
-            let _ = vfs::fs_delete(&self.root, &self.vault_id, &[ui], None);
+            let _ = vfs::fs_unlink(&self.root, &self.vault_id, &ui);
         }
     }
 
@@ -863,16 +862,17 @@ fn snap_in(
         .index
         .find(canon)
         .ok_or_else(|| UprivError::VaultPathNotFound(canon.to_string()))?;
-    Ok(snap_from(node))
+    Ok(snap_from(node, session))
 }
 
-fn snap_from(node: &crate::store::VaultNode) -> NodeSnap {
+fn snap_from(node: &crate::store::VaultNode, session: &crate::session::OpenSession) -> NodeSnap {
+    let (size, modified_at) = session.file_size_and_mtime(node);
     NodeSnap {
         logical: node.path.clone(),
         is_dir: node.is_dir(),
-        size: node.as_file().map(|(_, size, _)| size).unwrap_or(0),
+        size,
         created_at: node.created_at,
-        modified_at: node.modified_at,
+        modified_at,
     }
 }
 

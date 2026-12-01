@@ -1,10 +1,12 @@
 //! Session-backed logical file operations. Mutations seal the index.
 //! An import stages each file and folder and seals them in waves, paced by
 //! how long a seal takes; see [`stage_import`]. A crash keeps the last sealed
-//! wave. A range write into an existing file waits for the next seal; see
-//! [`fs_write_range`]. So do a resize, a new file, and a new folder made
-//! through the unlocked folder ([`fs_set_len`], [`fs_create_named_file`],
-//! [`fs_mkdir`]), and the file-manager layout; see [`fs_write_file`].
+//! wave. A range write into an existing file coalesces sequential sub-chunk
+//! writes in RAM up to [`CHUNK_SIZE`] and waits for the next seal; see
+//! [`fs_write_range`]. So do a resize, a new file, a new folder, an unlink,
+//! and an empty-folder removal made through the unlocked folder
+//! ([`fs_set_len`], [`fs_create_named_file`], [`fs_mkdir`], [`fs_unlink`],
+//! [`fs_rmdir`]), and the file-manager layout; see [`fs_write_file`].
 
 use crate::host_fs::File;
 #[allow(unused_imports)]
@@ -65,10 +67,96 @@ fn commit_as(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
     Ok(sealed)
 }
 
+/// Record mutations produced by flushing buffered sequential writes into the
+/// session's staged blobs and deferred batch.
+fn record_pending_mutations(session: &mut OpenSession, mutations: &[ChunkBlobMutation]) {
+    for mutation in mutations {
+        session.staged_blobs.add(mutation);
+        if let Some(pending) = session.deferred.as_mut() {
+            pending.blob_ids.extend(mutation_blob_ids(mutation));
+        }
+    }
+}
+
+/// Flush every in-RAM sequential write buffer and close cached blob handles.
+pub(crate) fn flush_pending_writes(session: &mut OpenSession) -> Result<()> {
+    if session.pending_writes.is_empty() {
+        return Ok(());
+    }
+    let store = store_dir(session);
+    let mut mutations = Vec::new();
+    let mut marked = false;
+    let res = session.pending_writes.flush_all(
+        &store,
+        &session.keys,
+        &mut session.index,
+        &mut mutations,
+        |index, path, problem| {
+            if let Some(node) = index.find_mut(path) {
+                if node.problem != Some(problem) {
+                    node.problem = Some(problem);
+                    marked = true;
+                }
+            }
+        },
+    );
+    if marked {
+        session.tree_revision = session.tree_revision.saturating_add(1);
+    }
+    record_pending_mutations(session, &mutations);
+    res
+}
+
+/// Flush the in-RAM sequential write buffer for `file_id`, if any.
+pub(crate) fn flush_pending_file(session: &mut OpenSession, file_id: &str) -> Result<()> {
+    if !session.pending_writes.has_file(file_id) {
+        return Ok(());
+    }
+    let store = store_dir(session);
+    if let Some(mutation) =
+        session
+            .pending_writes
+            .flush_file(file_id, &store, &session.keys, &mut session.index)?
+    {
+        record_pending_mutations(session, &[mutation]);
+    }
+    Ok(())
+}
+
+/// Flush the in-RAM sequential write buffer for the file at `logical_path`, if any.
+fn flush_pending_path(session: &mut OpenSession, logical_path: &str) -> Result<()> {
+    if session.pending_writes.is_empty() {
+        return Ok(());
+    }
+    let file_id = session
+        .index
+        .find(logical_path)
+        .and_then(|node| node.as_file())
+        .map(|(id, _, _)| id.to_string());
+    if let Some(file_id) = file_id {
+        flush_pending_file(session, &file_id)?;
+    }
+    Ok(())
+}
+
+/// Forget staged blob tracking and drop any cached write buffer for blobs
+/// retired by a mount unlink.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn drop_retired_buffers_and_staging(session: &mut OpenSession, retired: &[RetiredFileChunks]) {
+    let store = store_dir(session);
+    for entry in retired {
+        session.pending_writes.discard_file(&entry.file_id);
+        if let Ok(path) = crate::store::blob_path(&store, &entry.file_id) {
+            session.staged_blobs.forget(&path);
+        }
+    }
+}
+
 /// Seal the index; after a seal that flushed, take out what it released as
 /// `job` ([`take_out`]).
 fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
     let started = Instant::now();
+    flush_pending_writes(session)?;
     let layout = stage_pending_layout(session);
     let copied = match sync_staged(session, RecordsDue::Made) {
         Ok(copied) => copied,
@@ -493,6 +581,7 @@ pub fn fs_preview_fits(
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     let (size, stamp) = with_open_session(&dir, |session| {
+        flush_pending_path(session, &path)?;
         Ok(session
             .index
             .find(&path)
@@ -658,6 +747,7 @@ pub fn fs_read_file(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<V
                 return Ok(layout.to_vec());
             }
         }
+        flush_pending_path(session, &path)?;
         let mut marked = false;
         if let Some(node) = session.index.find(&path) {
             if let Some((_, size, _)) = node.as_file() {
@@ -735,6 +825,7 @@ pub fn fs_read_range(
                 return Ok(layout[start..end].to_vec());
             }
         }
+        flush_pending_path(session, &path)?;
         let read = read_logical_range(
             store_dir(session),
             &session.keys,
@@ -773,6 +864,7 @@ pub fn fs_write_file(root: &VaultRoot, vault_id: &str, ui_path: &str, data: &[u8
         }
         // A folder deleted meanwhile refuses the write, so no file outlives it.
         require_parent_dir(&session.index, &path)?;
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let (retired, mutation) = write_logical_file(
@@ -822,6 +914,7 @@ pub fn fs_write_range(
         if session.index.find(&path).is_none() {
             // A folder deleted meanwhile refuses the write, so no file outlives it.
             require_parent_dir(&session.index, &path)?;
+            flush_pending_writes(session)?;
             // A file the file manager names is sealed before it is shown, as
             // its saves are. The unlocked folder makes its files first.
             session.dirty = true;
@@ -837,6 +930,50 @@ pub fn fs_write_range(
             commit_mutation(session, before, mutation, None)?;
             return Ok(session.tree_revision);
         }
+        // Fast path: coalesce sequential sub-chunk writes into 256 KiB chunks
+        // in RAM and keep the `.blob` handle open across consecutive chunks.
+        let store = store_dir(session);
+        let mut mutations = Vec::new();
+        let mut marked = false;
+        let buffered = session.pending_writes.write_sequential(
+            &store,
+            &session.keys,
+            &mut session.index,
+            &path,
+            offset,
+            data,
+            &mut mutations,
+            |index, bad_path, problem| {
+                if let Some(node) = index.find_mut(bad_path) {
+                    if node.problem != Some(problem) {
+                        node.problem = Some(problem);
+                        marked = true;
+                    }
+                }
+            },
+        );
+        if marked {
+            session.tree_revision = session.tree_revision.saturating_add(1);
+        }
+        let handled = match buffered {
+            Ok(handled) => {
+                if !mutations.is_empty() {
+                    record_pending_mutations(session, &mutations);
+                }
+                handled
+            }
+            Err(error) => {
+                if !mutations.is_empty() {
+                    record_pending_mutations(session, &mutations);
+                }
+                return Err(noting_unreadable::<()>(session, Err(error)).unwrap_err());
+            }
+        };
+        if handled {
+            defer_buffered_write(session, &mutations, data.len() as u64)?;
+            return Ok(session.tree_revision);
+        }
+        flush_pending_path(session, &path)?;
         // A failed range write leaves the index as it was, so no copy is kept.
         let written = write_logical_range(
             store_dir(session),
@@ -884,6 +1021,25 @@ fn defer_write(session: &mut OpenSession, mutation: &ChunkBlobMutation, len: u64
     let pending = join_pending_batch(session, Instant::now() + DEFERRED_SEAL_AFTER);
     pending.bytes = pending.bytes.saturating_add(len);
     pending.blob_ids.extend(ids);
+    if pending.bytes >= DEFERRED_SEAL_BYTES {
+        return seal_deferred(session);
+    }
+    Ok(())
+}
+
+/// Queue a sequential buffered write whose mutations (if any) are already
+/// recorded in `session.staged_blobs`.
+fn defer_buffered_write(
+    session: &mut OpenSession,
+    mutations: &[ChunkBlobMutation],
+    len: u64,
+) -> Result<()> {
+    session.dirty = true;
+    let pending = join_pending_batch(session, Instant::now() + DEFERRED_SEAL_AFTER);
+    pending.bytes = pending.bytes.saturating_add(len);
+    for mutation in mutations {
+        pending.blob_ids.extend(mutation_blob_ids(mutation));
+    }
     if pending.bytes >= DEFERRED_SEAL_BYTES {
         return seal_deferred(session);
     }
@@ -949,6 +1105,8 @@ pub fn fs_flush(root: &VaultRoot, vault_id: &str) -> Result<u64> {
     with_open_session(&dir, |session| {
         if session.deferred.is_some() {
             seal_deferred(session)?;
+        } else {
+            flush_pending_writes(session)?;
         }
         Ok(session.tree_revision)
     })
@@ -1642,6 +1800,7 @@ pub fn fs_write_from_reader(
     with_open_session(&dir, |session| {
         // A folder deleted meanwhile refuses the write, so no file outlives it.
         require_parent_dir(&session.index, &path)?;
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let mut mutation = ChunkBlobMutation::default();
@@ -1809,6 +1968,7 @@ pub fn fs_truncate(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -
         if is_root_layout(&path) {
             session.pending_layout = None;
         }
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let truncated = truncate_logical_file(
@@ -1837,6 +1997,7 @@ pub fn fs_set_len(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) ->
     let path = logical(ui_path)?;
     require_user_visible_logical(&path)?;
     with_open_session(&dir, |session| {
+        flush_pending_path(session, &path)?;
         let old_size = file_size(&session.index, &path)?;
         if size == old_size {
             return Ok(session.tree_revision);
@@ -1902,6 +2063,7 @@ pub fn fs_create_file(
         require_user_visible_logical(&path)?;
         // A folder deleted meanwhile refuses the file, as a folder create does.
         require_parent_dir(&session.index, &path)?;
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let (_retired, mutation) = write_logical_file(
@@ -1966,6 +2128,7 @@ pub fn fs_create_folder(
             format!("{parent}/{name}")
         };
         require_user_visible_logical(&path)?;
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         mkdir_logical(&mut session.index, &path)?;
@@ -2069,12 +2232,32 @@ fn top_most_changes(ui_paths: &[String]) -> Result<Vec<String>> {
     Ok(top)
 }
 
+/// Discard in-RAM sequential write buffers for `path` (or any file under
+/// `path` when it is a folder) before deleting it from the index.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn discard_pending_tree(session: &mut OpenSession, path: &str) {
+    if session.pending_writes.is_empty() {
+        return;
+    }
+    let prefix = format!("{path}/");
+    let ids: Vec<String> = session
+        .index
+        .nodes()
+        .iter()
+        .filter(|node| node.path == path || node.path.starts_with(&prefix))
+        .filter_map(|node| node.as_file().map(|(id, _, _)| id.to_string()))
+        .collect();
+    for id in ids {
+        session.pending_writes.discard_file(&id);
+    }
+}
+
 /// Delete the files and folders at `ui_paths` of the open vault `vault_id`
 /// in one seal, as the job `job_id` when the file manager names one
 /// ([`as_file_delete`]). A path already gone is skipped; when every path is,
-/// the answer is [`UprivError::VaultPathNotFound`], so a mount's unlink of a
-/// missing name still fails. The delete is sealed first; then what it let go
-/// of leaves the disk by the vault's Overwriting setting.
+/// the answer is [`UprivError::VaultPathNotFound`]. The delete is sealed
+/// first; then what it let go of leaves the disk by the vault's Overwriting
+/// setting.
 pub fn fs_delete(
     root: &VaultRoot,
     vault_id: &str,
@@ -2092,6 +2275,7 @@ pub fn fs_delete(
             if present.is_empty() {
                 return Err(UprivError::VaultPathNotFound(paths[0].clone()));
             }
+            flush_pending_writes(session)?;
             session.dirty = true;
             let before = session.index.clone();
             let mut retired = Vec::new();
@@ -2110,7 +2294,37 @@ pub fn fs_delete(
     })
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// Delete one file or folder through the unlocked folder, staged for the next
+/// seal ([`defer_tree_change`]). Its retired blobs are listed as released and
+/// taken out once the batch seals, so OS file-manager deletes of many items
+/// seal once per batch rather than once per file.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+pub fn fs_unlink(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
+    let dir = require_open(root, vault_id)?;
+    let path = logical(ui_path)?;
+    if path.is_empty() {
+        return Err(UprivError::VaultStoreInvalid {
+            path: std::path::PathBuf::from("/"),
+            detail: "cannot change the vault root".into(),
+        });
+    }
+    require_user_visible_logical(&path)?;
+    with_open_session(&dir, |session| {
+        if session.index.find(&path).is_none() {
+            return Err(UprivError::VaultPathNotFound(path));
+        }
+        discard_pending_tree(session, &path);
+        let retired = delete_logical_path(&mut session.index, &path)?;
+        drop_retired_buffers_and_staging(session, &retired);
+        session.index.list_released(released(retired));
+        defer_tree_change(session);
+        Ok(session.tree_revision)
+    })
+}
+
+/// Remove an empty folder through the unlocked folder, staged for the next
+/// seal ([`defer_tree_change`]).
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn fs_rmdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
@@ -2122,10 +2336,8 @@ pub fn fs_rmdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> 
     }
     require_user_visible_logical(&path)?;
     with_open_session(&dir, |session| {
-        session.dirty = true;
-        let before = session.index.clone();
         delete_empty_directory(&mut session.index, &path)?;
-        commit_or_restore(session, before)?;
+        defer_tree_change(session);
         Ok(session.tree_revision)
     })
 }
@@ -2141,6 +2353,7 @@ pub fn fs_rename(
     require_user_visible_logical(&path)?;
     require_user_visible_logical(new_name)?;
     with_open_session(&dir, |session| {
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let next = rename_logical_path(&mut session.index, &path, new_name)?;
@@ -2172,6 +2385,7 @@ pub fn fs_move(
     let from = top_most_changes(from_ui)?;
     let to_folder = logical(to_folder_ui)?;
     with_open_session(&dir, |session| {
+        flush_pending_writes(session)?;
         let before = session.index.clone();
         let mut moved = Vec::with_capacity(from.len());
         for path in &from {
@@ -2192,7 +2406,7 @@ pub fn fs_move(
     })
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn fs_relocate(
     root: &VaultRoot,
     vault_id: &str,
@@ -2207,6 +2421,7 @@ pub fn fs_relocate(
     require_user_visible_logical(&from)?;
     require_user_visible_logical(new_name)?;
     with_open_session(&dir, |session| {
+        flush_pending_writes(session)?;
         session.dirty = true;
         let before = session.index.clone();
         let relocated = if replace_existing {
@@ -5385,6 +5600,209 @@ mode = "encrypted_dir"
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn sequential_sub_chunk_writes_coalesce_with_zero_dead_waste() {
+        let (_tmp, root) = open_notes();
+        let dir = root.vault_dir("notes").unwrap();
+        fs_create_named_file(&root, "notes", "/", "stream.bin").unwrap();
+
+        // Write 1 MiB + 17 KiB in 64 KiB blocks (typical OS file-manager copy size).
+        let total = 1024 * 1024 + 17 * 1024;
+        let payload: Vec<u8> = (0..total).map(|i| ((i * 31) % 251) as u8).collect();
+        let step = 64 * 1024;
+        let mut offset = 0usize;
+        while offset < payload.len() {
+            let end = (offset + step).min(payload.len());
+            fs_write_range(
+                &root,
+                "notes",
+                "/stream.bin",
+                offset as u64,
+                &payload[offset..end],
+            )
+            .unwrap();
+            offset = end;
+        }
+
+        // Before flush: effective size reflects the buffered tail, and zero
+        // chunks were rewritten or abandoned.
+        let (effective_size, rewritten_empty, dead_empty) = with_open_session(&dir, |session| {
+            let node = session.index.find("stream.bin").expect("node");
+            let (size, _) = session.file_size_and_mtime(node);
+            Ok((
+                size,
+                session.index.writes.rewritten_blobs.is_empty(),
+                session.index.dead_until_seal.is_empty(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(effective_size, total as u64);
+        assert!(
+            rewritten_empty,
+            "sequential 64 KiB writes must not rewrite chunks"
+        );
+        assert!(
+            dead_empty,
+            "sequential 64 KiB writes must leave zero dead spans"
+        );
+
+        // Preview sizing flushes the tail so the viewer sees the full file size.
+        let preview = fs_preview_fits(&root, "notes", "/stream.bin", PreviewKind::Pdf).unwrap();
+        assert_eq!(preview.size, total as u64);
+        assert!(!preview.stamp.is_empty());
+
+        // Reading returns identical bytes.
+        assert_eq!(
+            fs_read_file(&root, "notes", "/stream.bin").unwrap(),
+            payload
+        );
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(
+            fs_read_file(&root, "notes", "/stream.bin").unwrap(),
+            payload
+        );
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn preextended_sub_chunk_writes_coalesce_without_partial_waste() {
+        let (_tmp, root) = open_notes();
+        fs_create_named_file(&root, "notes", "/", "win.bin").unwrap();
+
+        // Simulate Windows CopyFileEx: SetEndOfFile first, then sequential 64 KiB writes.
+        let total = 512 * 1024 + 10 * 1024;
+        fs_set_len(&root, "notes", "/win.bin", total as u64).unwrap();
+        let payload: Vec<u8> = (0..total).map(|i| ((i * 17 + 3) % 253) as u8).collect();
+        let step = 64 * 1024;
+
+        // Write the first 64 KiB and read mid-chunk to ensure partial merge works.
+        fs_write_range(&root, "notes", "/win.bin", 0, &payload[..step]).unwrap();
+        let mid = fs_read_range(&root, "notes", "/win.bin", 0, (step + 4096) as u64).unwrap();
+        assert_eq!(&mid[..step], &payload[..step]);
+        assert!(mid[step..].iter().all(|&b| b == 0));
+
+        // Now write the entire file sequentially from offset 0 in 64 KiB blocks.
+        let mut offset = 0usize;
+        while offset < payload.len() {
+            let end = (offset + step).min(payload.len());
+            fs_write_range(
+                &root,
+                "notes",
+                "/win.bin",
+                offset as u64,
+                &payload[offset..end],
+            )
+            .unwrap();
+            offset = end;
+        }
+        assert_eq!(fs_read_file(&root, "notes", "/win.bin").unwrap(), payload);
+        close_vault(&root, "notes").unwrap();
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(fs_read_file(&root, "notes", "/win.bin").unwrap(), payload);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn mount_unlink_and_rmdir_batch_into_one_seal_and_release_blobs() {
+        let (_tmp, root) = open_notes();
+        let dir = root.vault_dir("notes").unwrap();
+        let store = dir.join(crate::paths::STORE_DIR_NAME);
+
+        fs_mkdir(&root, "notes", "/batch").unwrap();
+        let mut blob_paths = Vec::new();
+        for i in 0..20 {
+            let name = format!("f{i:02}.bin");
+            let ui = format!("/batch/{name}");
+            fs_create_named_file(&root, "notes", "/batch", &name).unwrap();
+            fs_write_range(&root, "notes", &ui, 0, &[i as u8; 4096]).unwrap();
+        }
+        fs_flush(&root, "notes").unwrap();
+
+        let saves_before = with_open_session(&dir, |session| {
+            for i in 0..20 {
+                let logical = format!("batch/f{i:02}.bin");
+                let id = session.index.find(&logical).unwrap().as_file().unwrap().0;
+                blob_paths.push(crate::store::blob_path(&store, id).unwrap());
+            }
+            Ok(session.index.saves)
+        })
+        .unwrap();
+        assert!(blob_paths.iter().all(|p| p.host_exists()));
+
+        // Delete all 20 files and the folder via the mount paths: zero seals yet.
+        for i in 0..20 {
+            let ui = format!("/batch/f{i:02}.bin");
+            fs_unlink(&root, "notes", &ui).unwrap();
+        }
+        fs_rmdir(&root, "notes", "/batch").unwrap();
+
+        let saves_mid = with_open_session(&dir, |session| Ok(session.index.saves)).unwrap();
+        assert_eq!(
+            saves_mid, saves_before,
+            "unlinks and rmdir must batch without sealing each item"
+        );
+
+        // Also create and unlink a buffered (<256 KiB) and a staged (512 KiB) temp file before flush.
+        fs_create_named_file(&root, "notes", "/", "ephemeral-small.tmp").unwrap();
+        fs_write_range(
+            &root,
+            "notes",
+            "/ephemeral-small.tmp",
+            0,
+            &[0xaa; 32 * 1024],
+        )
+        .unwrap();
+        fs_unlink(&root, "notes", "/ephemeral-small.tmp").unwrap();
+
+        fs_create_named_file(&root, "notes", "/", "ephemeral-large.tmp").unwrap();
+        fs_write_range(
+            &root,
+            "notes",
+            "/ephemeral-large.tmp",
+            0,
+            &[0xbb; 512 * 1024],
+        )
+        .unwrap();
+        let large_blob = with_open_session(&dir, |session| {
+            let id = session
+                .index
+                .find("ephemeral-large.tmp")
+                .unwrap()
+                .as_file()
+                .unwrap()
+                .0;
+            crate::store::blob_path(&store, id)
+        })
+        .unwrap();
+        assert!(large_blob.host_exists());
+        fs_unlink(&root, "notes", "/ephemeral-large.tmp").unwrap();
+
+        // One flush seals all 23 removals in a single index write and releases every blob.
+        fs_flush(&root, "notes").unwrap();
+        let saves_after = with_open_session(&dir, |session| Ok(session.index.saves)).unwrap();
+        assert_eq!(saves_after, saves_before + 1, "entire batch must seal once");
+        for path in &blob_paths {
+            assert!(
+                !path.host_exists(),
+                "retired blob must be removed after batch seal"
+            );
+        }
+        assert!(
+            !large_blob.host_exists(),
+            "unlinked staged blob must be removed after batch seal"
+        );
+
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert!(fs_read_file(&root, "notes", "/batch/f00.bin").is_err());
+        assert!(fs_read_file(&root, "notes", "/ephemeral-small.tmp").is_err());
+        assert!(fs_read_file(&root, "notes", "/ephemeral-large.tmp").is_err());
         close_vault(&root, "notes").unwrap();
     }
 }
