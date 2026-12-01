@@ -836,4 +836,31 @@ describe("vaultWorkspaceReducer no-ops", () => {
     expect(more.dirtyPaths).toBe(typed.dirtyPaths);
     expect(more.editorDrafts["/a.md"]).toBe("ab");
   });
+
+  it("drops clean saved drafts on tree_mutated and clear_clean_drafts while preserving dirty ones", () => {
+    let next = vaultWorkspaceReducer(state, {
+      type: "set_editor_draft",
+      path: "/a.md",
+      content: "saved-v1",
+    });
+    next = vaultWorkspaceReducer(next, {
+      type: "mark_saved",
+      path: "/a.md",
+      content: "saved-v1",
+    });
+    next = vaultWorkspaceReducer(next, {
+      type: "set_editor_draft",
+      path: "/dirty.md",
+      content: "unsaved",
+    });
+
+    const cleared = vaultWorkspaceReducer(next, { type: "clear_clean_drafts" });
+    expect(cleared.editorDrafts["/a.md"]).toBeUndefined();
+    expect(cleared.editorDrafts["/dirty.md"]).toBe("unsaved");
+
+    const mutated = vaultWorkspaceReducer(next, { type: "tree_mutated", revision: 5 });
+    expect(mutated.treeRevision).toBe(5);
+    expect(mutated.editorDrafts["/a.md"]).toBeUndefined();
+    expect(mutated.editorDrafts["/dirty.md"]).toBe("unsaved");
+  });
 });

@@ -499,7 +499,7 @@ fn fill(
     }
     marker::write(folder, marker)?;
     residue::protect_folder(folder, &marker.helpers);
-    let report = worker.pass()?;
+    let report = worker.pass(sync::PassMode::Immediate)?;
     if worker.cancel_flag().load(Ordering::Relaxed) {
         return Ok(Filled::Cancelled);
     }
@@ -640,7 +640,9 @@ pub fn plain_unsend(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Re
     if whole {
         return Ok(PlainUnsend::default());
     }
-    worker::run_now(&vault_dir, vault_id)?;
+    // Keep the settle window here so Remove from folder never wipes a file
+    // another app modified moments ago.
+    worker::run_now(&vault_dir, vault_id, sync::PassMode::Scheduled)?;
     let wipe = WipeOptions::for_vault_dir(&vault_dir);
     let outcome = worker::exclusive(&vault_dir, vault_id, || {
         let (folder, files, mut dirs) = with_open_session(&vault_dir, |session| {
@@ -726,7 +728,7 @@ pub(crate) fn before_close(vault_dir: &Path, hurry: &AtomicBool) -> Option<Plain
             return Ok(None);
         }
         let wipe = WipeOptions::for_vault_dir(vault_dir);
-        match sync::run(vault_dir, true, hurry, &wipe) {
+        match sync::run(vault_dir, sync::PassMode::Closing, hurry, &wipe) {
             Ok(report) => Ok(Some(report)),
             Err(_) => {
                 log_event(LogLevel::Warn, "vault_plain_close_pass_failed", &[]);
@@ -922,11 +924,11 @@ fn plain_vault_dir(root: &VaultRoot, vault_id: &str) -> Result<PathBuf> {
     Ok(vault_dir)
 }
 
-/// `vault_plain_sync`: one pass now. A phone app calls it when it comes back
-/// to the foreground.
+/// `vault_plain_sync`: one immediate two-way pass now, for an explicit
+/// explorer refresh or a phone app returning to the foreground.
 pub fn plain_sync(root: &VaultRoot, vault_id: &str) -> Result<PlainSyncReport> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
-    worker::run_now(&vault_dir, vault_id)
+    worker::run_now(&vault_dir, vault_id, sync::PassMode::Immediate)
 }
 
 /// `vault_plain_status`: the open folder and how syncing went.

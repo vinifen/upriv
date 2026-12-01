@@ -133,6 +133,23 @@ describe("FileTreeContextMenu", () => {
     expect(screen.queryByText("Hide explorer")).toBeNull();
   });
 
+  it("offers Refresh on the explorer root menu only when an unlocked folder is live", async () => {
+    const refreshExplorer = vi.fn(async () => undefined);
+    renderMenu(true, "/", { refreshExplorer });
+    fireEvent.click(await screen.findByText("Refresh"));
+    expect(refreshExplorer).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    renderMenu(false, "/");
+    expect(await screen.findByText("Hide explorer")).toBeTruthy();
+    expect(screen.queryByText("Refresh")).toBeNull();
+
+    cleanup();
+    renderMenu(true, "/note.md", { refreshExplorer });
+    expect(await screen.findByText("Copy path")).toBeTruthy();
+    expect(screen.queryByText("Refresh")).toBeNull();
+  });
+
   it("saves an unsaved file first, and offers nothing to save on a clean one", async () => {
     const saveFile = vi.fn(async () => true);
     renderMenu(false, "/note.md", { saveFile }, { dirtyPaths: ["/note.md"] });

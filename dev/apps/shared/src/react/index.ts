@@ -39,6 +39,11 @@ export { useVaultBackups } from "./useVaultBackups";
 export { useFolderStatuses } from "./useFolderStatuses";
 export { useOsFolderReady } from "./useOsFolderReady";
 export {
+  OS_FOLDER_SYNC_POLL_MS,
+  useOsFolderSync,
+  type UseOsFolderSyncOptions,
+} from "./useOsFolderSync";
+export {
   useDataFolderList,
   type DataFolderListDraft,
   type UseDataFolderListOptions,

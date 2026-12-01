@@ -135,6 +135,11 @@ export interface VaultFileSystemService {
   sendToFolder(vaultId: string, paths: string[]): Promise<number>;
   /** Take these paths out of a plain-text vault's folder. The vault keeps them. */
   removeFromFolder(vaultId: string, paths: string[]): Promise<FolderRemoval>;
+  /**
+   * Run one immediate two-way sync pass for a plain-text vault's folder
+   * (`vault_plain_sync`). Resolves without error for encrypted-directory vaults.
+   */
+  syncPlainFolder(vaultId: string): Promise<void>;
   /** Data the vault set aside because no file of its tree names it. */
   getHeld(vaultId: string): Promise<HeldItem[]>;
   /**

@@ -195,6 +195,14 @@ function rowItems(fm: FileManagerApi, path: string, t: Translate): ContextMenuIt
     );
   }
   if (isRoot) {
+    if (fm.osFolderAvailable) {
+      items.push({
+        id: "refresh",
+        icon: "refresh",
+        label: t("modal.file_manager.explorer.refresh"),
+        onSelect: () => void fm.refreshExplorer(),
+      });
+    }
     items.push({
       id: "hide-explorer",
       icon: "sidebar",

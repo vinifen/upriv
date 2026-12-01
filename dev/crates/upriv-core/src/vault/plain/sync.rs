@@ -44,8 +44,33 @@ const EXPORT_PIECE: u64 = 4 * 1024 * 1024;
 /// Files saved into the store before the index is sealed once for all of them.
 const IMPORT_WAVE: usize = 32;
 /// A file whose content changed this recently is probably still being
-/// written. It waits for the next pass, except on close.
+/// written. A scheduled pass waits for the next pass; an explicit sync or
+/// close reads it now (and still checks that its stamp stayed put across the
+/// read).
 const SETTLE_NANOS: i128 = 2_000_000_000;
+
+/// How one pass runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PassMode {
+    /// Background watcher or periodic pass: two-way sync, waits for recent
+    /// folder writes to settle.
+    Scheduled,
+    /// User- or foreground-triggered pass: two-way sync, imports recent
+    /// folder writes immediately.
+    Immediate,
+    /// Closing pass: saves folder changes only, imports immediately.
+    Closing,
+}
+
+impl PassMode {
+    fn is_closing(self) -> bool {
+        matches!(self, Self::Closing)
+    }
+
+    fn waits_to_settle(self) -> bool {
+        matches!(self, Self::Scheduled)
+    }
+}
 /// Largest pair a pass compares byte for byte before calling it a conflict.
 const SAME_CONTENT_MAX: u64 = 64 * 1024 * 1024;
 /// A burst of changes at least this large, and more than half the vault, is
@@ -200,15 +225,17 @@ fn tracked_files(synced: &HashMap<String, Synced>) -> usize {
         .count()
 }
 
-/// Decide what this pass does. `closing` saves folder changes only. `now` is
-/// in nanoseconds since the Unix epoch, like [`DiskStamp::modified`].
+/// Decide what this pass does. `mode` controls whether store changes are
+/// exported and whether recent folder writes wait to settle. `now` is in
+/// nanoseconds since the Unix epoch, like [`DiskStamp::modified`].
 fn plan(
     view: &HashMap<String, Side>,
     session: &PlainSession,
     scan: &Scan,
-    closing: bool,
+    mode: PassMode,
     now: i128,
 ) -> Plan {
+    let closing = mode.is_closing();
     let mut plan = Plan::default();
     let synced = &session.synced;
     let mut paths: BTreeSet<&str> = BTreeSet::new();
@@ -371,7 +398,7 @@ fn plan(
     resolve_store_dir_deletes(&mut plan, folder_dir_gone, view, session, closing);
     resolve_folder_dir_deletes(&mut plan, store_dir_gone, scan);
 
-    if !closing {
+    if mode.waits_to_settle() {
         let before = plan.imports.len();
         plan.imports
             .retain(|import| !written_recently(&import.scanned, now));
@@ -674,13 +701,14 @@ impl<R: Read> Read for CancelReader<'_, R> {
     }
 }
 
-/// Run one pass. `closing` only saves the folder's changes into the store.
+/// Run one pass according to `mode`.
 pub(super) fn run(
     dir: &Path,
-    closing: bool,
+    mode: PassMode,
     cancel: &AtomicBool,
     wipe: &WipeOptions,
 ) -> Result<PlainSyncReport> {
+    let closing = mode.is_closing();
     let (folder, helpers, bridge, vault_id, token) = with_open_session(dir, |session| {
         let plain = session
             .plain
@@ -715,7 +743,7 @@ pub(super) fn run(
             .plain
             .as_ref()
             .ok_or_else(|| UprivError::VaultNotOpen(session.vault_id.clone()))?;
-        Ok(plan(&view, plain, &scan, closing, now))
+        Ok(plan(&view, plain, &scan, mode, now))
     })?;
     drop(scan);
     report.unwritable = plan.unwritable;
@@ -1607,7 +1635,7 @@ mod tests {
                 ("same.txt", Seen::File(old)),
                 ("new-elsewhere.txt", Seen::File(stamp(3, 5, 9))),
             ]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert_eq!(
@@ -1628,7 +1656,7 @@ mod tests {
             &view(&[("a.txt", file("a"))]),
             &session(&[]),
             &scan(&[("a.txt", Seen::File(stamp(1, 1, 1)))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert_eq!(plan.conflicts.len(), 1);
@@ -1645,7 +1673,7 @@ mod tests {
                 ("a.txt", Seen::File(old)),
                 ("c.txt", Seen::File(stamp(2, 3, 4))),
             ]),
-            true,
+            PassMode::Closing,
             LATER,
         );
         assert!(plan.exports.is_empty());
@@ -1665,7 +1693,7 @@ mod tests {
             &view(&[("old.txt", file("a"))]),
             &plain,
             &scan(&[("new.txt", Seen::File(renamed))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(plan.imports.is_empty());
@@ -1686,7 +1714,7 @@ mod tests {
             &view(&[("a.txt", file("a")), ("b.txt", file("b"))]),
             &plain,
             &scan(&[("c.txt", Seen::File(disk))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(plan.store_moves.is_empty());
@@ -1702,7 +1730,7 @@ mod tests {
             &view(&[("new.txt", file("a"))]),
             &plain,
             &scan(&[("old.txt", Seen::File(disk))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(plan.exports.is_empty());
@@ -1725,7 +1753,13 @@ mod tests {
             .collect();
         let plain = session(&synced);
 
-        let held = plan(&view(&store), &plain, &scan(&[]), false, LATER);
+        let held = plan(
+            &view(&store),
+            &plain,
+            &scan(&[]),
+            PassMode::Scheduled,
+            LATER,
+        );
         assert_eq!(held.hold.len(), 6);
         assert!(held.store_deletes.is_empty());
 
@@ -1733,7 +1767,13 @@ mod tests {
             .iter()
             .map(|name| (name.as_str(), Seen::File(disk)))
             .collect();
-        let applied = plan(&view(&store), &plain, &scan(&kept), false, LATER);
+        let applied = plan(
+            &view(&store),
+            &plain,
+            &scan(&kept),
+            PassMode::Scheduled,
+            LATER,
+        );
         assert!(applied.hold.is_empty());
         assert_eq!(applied.store_deletes.len(), 2);
     }
@@ -1747,7 +1787,7 @@ mod tests {
             &view(&[("a.txt", file("a"))]),
             &plain,
             &scan(&[("a.txt", Seen::File(disk))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert_eq!(back.unhold, vec!["a.txt".to_string()]);
@@ -1755,7 +1795,7 @@ mod tests {
             &view(&[("a.txt", file("a"))]),
             &plain,
             &scan(&[]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(still.unhold.is_empty());
@@ -1773,7 +1813,7 @@ mod tests {
             &view(&[("docs/a.txt", file("a"))]),
             &plain,
             &seen,
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(plan.store_deletes.is_empty());
@@ -1791,7 +1831,7 @@ mod tests {
             &view(&[("docs/a.txt", file("a"))]),
             plain,
             seen,
-            false,
+            PassMode::Scheduled,
             LATER,
         )
     }
@@ -1804,7 +1844,7 @@ mod tests {
             &view(&[]),
             &plain,
             &scan(&[("a.txt", Seen::File(disk))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert_eq!(unchanged.folder_deletes.len(), 1);
@@ -1813,7 +1853,7 @@ mod tests {
             &view(&[]),
             &plain,
             &scan(&[("a.txt", Seen::File(edited))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(changed.folder_deletes.is_empty());
@@ -1821,14 +1861,40 @@ mod tests {
     }
 
     #[test]
-    fn a_file_still_being_written_waits_except_on_close() {
+    fn a_file_still_being_written_waits_only_on_scheduled_passes() {
         let busy = scan(&[("busy.bin", Seen::File(stamp(5, 1_000, 3)))]);
         let now = 1_000 + SETTLE_NANOS / 2;
-        let open = plan(&view(&[]), &session(&[]), &busy, false, now);
-        assert!(open.imports.is_empty());
-        assert_eq!(open.retry, 1);
-        let closing = plan(&view(&[]), &session(&[]), &busy, true, now);
+        let scheduled = plan(
+            &view(&[("out.txt", file("o"))]),
+            &session(&[]),
+            &busy,
+            PassMode::Scheduled,
+            now,
+        );
+        assert!(scheduled.imports.is_empty());
+        assert_eq!(scheduled.retry, 1);
+        assert_eq!(scheduled.exports.len(), 1);
+
+        let immediate = plan(
+            &view(&[("out.txt", file("o"))]),
+            &session(&[]),
+            &busy,
+            PassMode::Immediate,
+            now,
+        );
+        assert_eq!(immediate.imports.len(), 1);
+        assert_eq!(immediate.retry, 0);
+        assert_eq!(immediate.exports.len(), 1);
+
+        let closing = plan(
+            &view(&[("out.txt", file("o"))]),
+            &session(&[]),
+            &busy,
+            PassMode::Closing,
+            now,
+        );
         assert_eq!(closing.imports.len(), 1);
+        assert!(closing.exports.is_empty());
     }
 
     #[test]
@@ -1843,7 +1909,7 @@ mod tests {
             ]),
             &plain,
             &scan(&[("README.txt", Seen::File(stamp(1, 1, 1)))]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert_eq!(plan.exports.len(), 1);
@@ -1861,7 +1927,7 @@ mod tests {
             &view(&[("docs", Side::Dir), ("docs/a.txt", file("a"))]),
             &plain,
             &scan(&[]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert_eq!(gone.store_deletes.len(), 1);
@@ -1875,7 +1941,7 @@ mod tests {
             ]),
             &plain,
             &scan(&[]),
-            false,
+            PassMode::Scheduled,
             LATER,
         );
         assert!(kept.store_dir_deletes.is_empty());

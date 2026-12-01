@@ -41,6 +41,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     osPath: async (): Promise<OsFolderAnswer> => ({ state: "ready", osPath: "/tmp/mount" }),
     plainSend: async () => ({ files: 0 }),
     plainUnsend: async () => ({ removed: 0, kept: 0 }),
+    plainSync: async () => undefined,
     held: async () => ({ items: [] }),
     heldRestore: async () => ({ paths: [], revision: 1 }),
     heldDelete: async () => ({ revision: 1, stopped: false }),
@@ -352,6 +353,33 @@ describe("createLiveVaultFileSystemService", () => {
     const fs = createLiveVaultFileSystemService(rpcStub({ plainUnsend }));
     await expect(fs.removeFromFolder("v", ["/docs"])).resolves.toEqual({ removed: 2, kept: 1 });
     expect(plainUnsend).toHaveBeenCalledWith("v", ["/docs"]);
+  });
+
+  it("syncs a plain-text folder and treats VAULT_NOT_OPEN as a no-op for encrypted vaults", async () => {
+    const plainSync = vi.fn(async () => undefined);
+    const fs = createLiveVaultFileSystemService(rpcStub({ plainSync }));
+    await expect(fs.syncPlainFolder("v")).resolves.toBeUndefined();
+    expect(plainSync).toHaveBeenCalledWith("v");
+
+    const encrypted = createLiveVaultFileSystemService(
+      rpcStub({
+        plainSync: async () => {
+          throw new RpcError(VAULT_ERROR_CODES.VAULT_NOT_OPEN, "not plain");
+        },
+      }),
+    );
+    await expect(encrypted.syncPlainFolder("v")).resolves.toBeUndefined();
+
+    const failed = createLiveVaultFileSystemService(
+      rpcStub({
+        plainSync: async () => {
+          throw new RpcError(VAULT_ERROR_CODES.MOUNT_FAILED, "disk error");
+        },
+      }),
+    );
+    await expect(failed.syncPlainFolder("v")).rejects.toMatchObject({
+      code: VAULT_ERROR_CODES.MOUNT_FAILED,
+    });
   });
 
   it("lists set-aside data and puts files back or deletes them by name", async () => {

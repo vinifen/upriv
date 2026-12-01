@@ -1128,12 +1128,22 @@ mod tests {
     fn a_file_another_app_adds_joins_the_vault() {
         let (tmp, root) = vault_root_with(&[]);
         let folder = open_chosen_vault(&tmp, &root);
+        let before = crate::vault::fs_tree_revision(&root, "notes").unwrap();
         std::fs::write(folder.join("new.txt"), b"from an app").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2_100));
+        // Explicit sync imports freshly written files without waiting for settle.
         crate::plain_sync(&root, "notes").unwrap();
+        assert!(crate::vault::fs_tree_revision(&root, "notes").unwrap() > before);
         assert_eq!(
             crate::vault::fs_read_file(&root, "notes", "/new.txt").unwrap(),
             b"from an app"
+        );
+        let after_add = crate::vault::fs_tree_revision(&root, "notes").unwrap();
+        std::fs::write(folder.join("new.txt"), b"edited right away").unwrap();
+        crate::plain_sync(&root, "notes").unwrap();
+        assert!(crate::vault::fs_tree_revision(&root, "notes").unwrap() > after_add);
+        assert_eq!(
+            crate::vault::fs_read_file(&root, "notes", "/new.txt").unwrap(),
+            b"edited right away"
         );
         crate::close_vault(&root, "notes").unwrap();
     }

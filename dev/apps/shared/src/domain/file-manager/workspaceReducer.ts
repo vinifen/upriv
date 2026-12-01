@@ -46,6 +46,7 @@ export type VaultWorkspaceAction =
       treeSplitPercent?: number | null;
     }
   | { type: "tree_mutated"; revision: number }
+  | { type: "clear_clean_drafts" }
   | { type: "set_editor_draft"; path: string; content: string }
   | { type: "mark_saved"; path: string; content: string }
   | { type: "mark_session_created"; paths: string[] }
@@ -262,6 +263,18 @@ function mergeExpanded(existing: readonly string[], add: readonly string[]): str
   return next;
 }
 
+/** Drop clean saved drafts so fresh reads from core are never masked by an older save. */
+function dropCleanDrafts(state: VaultWorkspaceState): VaultWorkspaceState {
+  const dirty = new Set(state.dirtyPaths);
+  const keys = Object.keys(state.editorDrafts);
+  if (keys.every((path) => dirty.has(path))) return state;
+  const editorDrafts: Record<string, string> = {};
+  for (const path of keys) {
+    if (dirty.has(path)) editorDrafts[path] = state.editorDrafts[path];
+  }
+  return { ...state, editorDrafts };
+}
+
 function discardDirtyPaths(
   state: VaultWorkspaceState,
   paths: readonly string[],
@@ -452,7 +465,9 @@ export function vaultWorkspaceReducer(
       };
     case "tree_mutated":
       if (state.treeRevision === action.revision) return state;
-      return { ...state, treeRevision: action.revision };
+      return { ...dropCleanDrafts(state), treeRevision: action.revision };
+    case "clear_clean_drafts":
+      return dropCleanDrafts(state);
     case "set_editor_draft": {
       const dirtyPaths = state.dirtyPaths.includes(action.path)
         ? state.dirtyPaths

@@ -422,6 +422,7 @@
   "modal.file_manager.explorer.folder_load_failed": "Não foi possível carregar esta pasta.",
   "modal.file_manager.explorer.hide": "Ocultar explorador",
   "modal.file_manager.explorer.show": "Mostrar explorador",
+  "modal.file_manager.explorer.refresh": "Atualizar",
   "modal.file_manager.explorer.search_toggle": "Buscar arquivos e pastas",
   "modal.file_manager.explorer.search_toggle_active": "Buscar arquivos e pastas (busca ativa)",
   "modal.file_manager.explorer.search_placeholder": "Buscar arquivos…",

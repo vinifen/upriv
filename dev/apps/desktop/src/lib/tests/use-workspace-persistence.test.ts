@@ -46,6 +46,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     },
     sendToFolder: async () => 0,
     removeFromFolder: async () => ({ removed: 0, kept: 0 }),
+    syncPlainFolder: async () => undefined,
     getHeld: async () => [],
     restoreHeld: async () => ({ paths: [], revision: 0 }),
     deleteHeld: async () => ({ revision: 0, stopped: false }),

@@ -90,6 +90,7 @@ export interface LiveVaultFileSystemRpc {
   osPath(id: string, path: string): Promise<OsFolderAnswer>;
   plainSend(id: string, paths: string[]): Promise<{ files: number }>;
   plainUnsend(id: string, paths: string[]): Promise<FolderRemoval>;
+  plainSync(id: string): Promise<void>;
   /** The raw `vault_fs_held` answer. */
   held(id: string): Promise<unknown>;
   heldRestore(id: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
@@ -439,6 +440,15 @@ export function createLiveVaultFileSystemService(
     },
 
     removeFromFolder: (vaultId, paths) => rpc.plainUnsend(vaultId, paths),
+
+    async syncPlainFolder(vaultId) {
+      try {
+        await rpc.plainSync(vaultId);
+      } catch (error) {
+        if (isRpcError(error) && error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN) return;
+        throw error;
+      }
+    },
 
     async getHeld(vaultId) {
       return parseHeldItems(await rpc.held(vaultId));

@@ -5,6 +5,8 @@ import { useAppSettingsContext } from "@/features/system/settings";
 import { useRefreshState } from "./useRefreshState";
 
 interface UseAppRefreshOptions {
+  /** Sync open vaults' unlocked folders and refresh mounted file managers before listing. */
+  syncOpenVaults?: () => Promise<void>;
   /** Apply a fresh vault list snapshot into list UI state. */
   applyVaultList: (rows: VaultListItem[], fetchStartedAt: number) => void;
   /** Apply the groups read by the same refresh. */
@@ -14,12 +16,18 @@ interface UseAppRefreshOptions {
 }
 
 /**
- * Reload app settings, the vault list, and the groups together. One refresh
- * runs at a time, and the spinner turns until it settles. A refresh that
- * outlives a data folder change applies nothing and reports nothing: the new
- * folder loads on its own. File-manager tabs follow `vaults`.
+ * Sync open vaults and file managers, then reload app settings, the vault
+ * list, and the groups together. One refresh runs at a time, and the spinner
+ * turns until it settles. A refresh that outlives a data folder change applies
+ * nothing and reports nothing: the new folder loads on its own. File-manager
+ * tabs follow `vaults`.
  */
-export function useAppRefresh({ applyVaultList, applyGroups, onError }: UseAppRefreshOptions) {
+export function useAppRefresh({
+  syncOpenVaults,
+  applyVaultList,
+  applyGroups,
+  onError,
+}: UseAppRefreshOptions) {
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
   const { reloadSettings, vaultRootEpoch } = useAppSettingsContext();
@@ -37,6 +45,10 @@ export function useAppRefresh({ applyVaultList, applyGroups, onError }: UseAppRe
     const fetchStartedAt = Date.now();
     const epochAtStart = epochRef.current;
     try {
+      if (syncOpenVaults) {
+        await syncOpenVaults().catch(() => undefined);
+        if (epochRef.current !== epochAtStart) return;
+      }
       const [, rows, groups] = await Promise.all([
         reloadSettings(),
         vaultService.listVaults(),
@@ -51,7 +63,16 @@ export function useAppRefresh({ applyVaultList, applyGroups, onError }: UseAppRe
       runningRef.current = false;
       setRunning(false);
     }
-  }, [applyGroups, applyVaultList, onError, reloadSettings, spin, vaultGroupService, vaultService]);
+  }, [
+    applyGroups,
+    applyVaultList,
+    onError,
+    reloadSettings,
+    spin,
+    syncOpenVaults,
+    vaultGroupService,
+    vaultService,
+  ]);
 
   return { isRefreshing: running || spinning, refresh };
 }

@@ -46,6 +46,7 @@ import {
   VAULT_DELETE_HOLD_I18N_KEY,
   displayNameToGroupId,
   resolveVaultDisplayStatus,
+  storageModeIsPlaintext,
   mergePendingCreatingGroups,
   mergePendingCreatingVaults,
   pendingCreateGroupId,
@@ -120,7 +121,7 @@ export function useVaultListScreen() {
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
   const logService = useLogService();
-  const { openFromVault, syncWithVaultList, cancelImports } = useFileManager();
+  const { openFromVault, syncWithVaultList, cancelImports, refreshAll } = useFileManager();
   const fileManagerMaximized = useFileManagerSelector((state) => state.maximizedVaultId !== null);
   /** Vaults whose file manager is importing files; the quit overlay lists them. */
   const fileManagerImportVaultIds = useFileManagerSelector(
@@ -442,6 +443,8 @@ export function useVaultListScreen() {
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
+  const vaultsRef = useRef(vaults);
+  vaultsRef.current = vaults;
 
   const applyGroupListResult = useCallback(
     (result: {
@@ -491,9 +494,20 @@ export function useVaultListScreen() {
     [initializeVaults],
   );
 
+  const syncOpenVaults = useCallback(() => {
+    const openPlainIds = vaultsRef.current
+      .filter(
+        (vault) =>
+          storageModeIsPlaintext(vault.storageMode) && resolveVaultDisplayStatus(vault) === "open",
+      )
+      .map((vault) => vault.id);
+    return refreshAll(openPlainIds);
+  }, [refreshAll]);
+
   /** A group's settings are open; set once the modals are known, read when a refresh lands. */
   const groupSettingsOpenRef = useRef(false);
   const { isRefreshing, refresh } = useAppRefresh({
+    syncOpenVaults,
     applyVaultList,
     applyGroups: (result) => {
       // Keep the open group's draft: its groups are not replaced under it.

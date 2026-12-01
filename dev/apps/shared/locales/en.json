@@ -422,6 +422,7 @@
   "modal.file_manager.explorer.folder_load_failed": "Could not load this folder.",
   "modal.file_manager.explorer.hide": "Hide explorer",
   "modal.file_manager.explorer.show": "Show explorer",
+  "modal.file_manager.explorer.refresh": "Refresh",
   "modal.file_manager.explorer.search_toggle": "Find files and folders",
   "modal.file_manager.explorer.search_toggle_active": "Find files and folders (search is on)",
   "modal.file_manager.explorer.search_placeholder": "Find files…",

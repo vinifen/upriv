@@ -19,7 +19,7 @@ function workspaceWith(patch: Partial<VaultWorkspaceState>): VaultWorkspaceState
 
 function fsReading(read: (path: string) => Promise<VaultFileContent | null>, ramFree = true) {
   const getFileContent = vi.fn((_vaultId: string, path: string) => read(path));
-  const previewFits = vi.fn(async () => ({ fits: ramFree, size: 0, stamp: "" }));
+  const previewFits = vi.fn(async () => ({ fits: ramFree, size: 0, stamp: "sha256:mock" }));
   return {
     getFileContent,
     previewFits,
@@ -294,5 +294,105 @@ describe("useOpenTabContents", () => {
       workspaceWith({ openTabs: ["/big.pdf"], activeTabPath: "/big.pdf" }),
     );
     await waitFor(() => expect(result.current.contents["/big.pdf"]?.state).toBe("too_large"));
+  });
+
+  it("re-reads the active tab and invalidates cached background tabs on explicit reload", async () => {
+    const files: Record<string, string> = {
+      "/a.md": "a-before",
+      "/b.md": "b-before",
+    };
+    const fs = fsReading(async (path) => text(files[path] ?? ""));
+    const { result, rerender } = renderContents(
+      fs,
+      workspaceWith({ openTabs: ["/a.md", "/b.md"], activeTabPath: "/a.md", treeRevision: 4 }),
+    );
+    await waitFor(() =>
+      expect(result.current.contents["/a.md"]).toMatchObject({
+        state: "loaded",
+        text: "a-before",
+      }),
+    );
+
+    // Switch to /b.md so both /a.md (cached background) and /b.md (active) are loaded.
+    rerender({
+      workspace: workspaceWith({
+        openTabs: ["/a.md", "/b.md"],
+        activeTabPath: "/b.md",
+        treeRevision: 4,
+      }),
+      imports: NO_IMPORTS,
+    });
+    await waitFor(() =>
+      expect(result.current.contents["/b.md"]).toMatchObject({
+        state: "loaded",
+        text: "b-before",
+      }),
+    );
+
+    // Both files change externally without bumping treeRevision yet.
+    files["/a.md"] = "a-after";
+    files["/b.md"] = "b-after";
+
+    await act(async () => {
+      await result.current.reload();
+    });
+    expect(result.current.contents["/b.md"]).toMatchObject({
+      state: "loaded",
+      text: "b-after",
+    });
+    // Background tab was evicted from cache rather than eagerly read.
+    expect(result.current.contents["/a.md"]).toBeUndefined();
+
+    // Switching back to /a.md now fetches fresh content from core.
+    rerender({
+      workspace: workspaceWith({
+        openTabs: ["/a.md", "/b.md"],
+        activeTabPath: "/a.md",
+        treeRevision: 4,
+      }),
+      imports: NO_IMPORTS,
+    });
+    await waitFor(() =>
+      expect(result.current.contents["/a.md"]).toMatchObject({
+        state: "loaded",
+        text: "a-after",
+      }),
+    );
+  });
+
+  it("marks missing text and PDF files as failed instead of blank or zero-byte previews", async () => {
+    const fs = fsReading(async () => null);
+    fs.previewFits.mockResolvedValue({ fits: true, size: 0, stamp: "" });
+    const { result, onReadFailed } = renderContents(
+      fs,
+      workspaceWith({ openTabs: ["/gone.md"], activeTabPath: "/gone.md" }),
+    );
+    await waitFor(() => expect(result.current.contents["/gone.md"]?.state).toBe("failed"));
+    expect(onReadFailed).toHaveBeenCalledWith("/gone.md", null);
+
+    const pdfFs = fsReading(async () => null);
+    pdfFs.previewFits.mockResolvedValue({ fits: true, size: 0, stamp: "" });
+    const pdfView = renderContents(
+      pdfFs,
+      workspaceWith({ openTabs: ["/gone.pdf"], activeTabPath: "/gone.pdf" }),
+    );
+    await waitFor(() => expect(pdfView.result.current.contents["/gone.pdf"]?.state).toBe("failed"));
+    expect(pdfView.onReadFailed).toHaveBeenCalledWith("/gone.pdf", null);
+  });
+
+  it("skips pruned paths during reload without re-reading or reporting errors", async () => {
+    const fs = fsReading(async (path) => text(`body:${path}`));
+    const { result, onReadFailed } = renderContents(
+      fs,
+      workspaceWith({ openTabs: ["/a.md"], activeTabPath: "/a.md" }),
+    );
+    await waitFor(() => expect(result.current.contents["/a.md"]?.state).toBe("loaded"));
+    fs.getFileContent.mockClear();
+
+    await act(async () => {
+      await result.current.reload(new Set(["/a.md"]));
+    });
+    expect(fs.getFileContent).not.toHaveBeenCalled();
+    expect(onReadFailed).not.toHaveBeenCalled();
   });
 });

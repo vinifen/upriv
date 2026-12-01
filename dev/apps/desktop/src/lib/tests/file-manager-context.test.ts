@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { createElement, type ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { VaultFileSystemService, VaultListItem } from "@upriv/shared";
 import {
   FileManagerProvider,
@@ -19,7 +19,11 @@ function openVault(id: string, displayName: string): VaultListItem {
 const notes = openVault("notes", "Notes");
 const work = openVault("work", "Work");
 
-const fs = { resetSession: () => undefined } as unknown as VaultFileSystemService;
+const syncPlainFolder = vi.fn(async () => undefined);
+const fs = {
+  resetSession: () => undefined,
+  syncPlainFolder,
+} as unknown as VaultFileSystemService;
 
 function wrapper({ children }: { children: ReactNode }) {
   return createElement(FileManagerProvider, { fs, children });
@@ -122,5 +126,25 @@ describe("FileManagerProvider", () => {
       );
     }
     expect(renders()).toBe(after);
+  });
+
+  it("refreshes every mounted file manager and syncs unmounted open vaults on refreshAll", async () => {
+    syncPlainFolder.mockClear();
+    const { result } = renderFileManager();
+    const refreshNotes = vi.fn(async () => undefined);
+    const unregister = result.current.controller.handleRefresh("notes", refreshNotes);
+
+    await result.current.controller.refreshAll(["notes", "plain-dismissed"]);
+    expect(refreshNotes).toHaveBeenCalledTimes(1);
+    // "notes" already ran its full refreshExplorer; only the unmounted vault syncs directly.
+    expect(syncPlainFolder).toHaveBeenCalledTimes(1);
+    expect(syncPlainFolder).toHaveBeenCalledWith("plain-dismissed");
+
+    unregister();
+    refreshNotes.mockClear();
+    syncPlainFolder.mockClear();
+    await result.current.controller.refreshAll(["notes"]);
+    expect(refreshNotes).not.toHaveBeenCalled();
+    expect(syncPlainFolder).toHaveBeenCalledWith("notes");
   });
 });

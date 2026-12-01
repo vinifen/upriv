@@ -543,6 +543,7 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     },
     sendToFolder: async () => 0,
     removeFromFolder: async () => ({ removed: 0, kept: 0 }),
+    syncPlainFolder: async () => undefined,
     // A mock vault never sets data aside.
     getHeld: async () => [],
     restoreHeld: async (_vaultId: string, names: string[]) => {
