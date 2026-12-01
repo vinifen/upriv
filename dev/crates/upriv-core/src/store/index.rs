@@ -2232,7 +2232,7 @@ mod tests {
         use crate::store::{
             create_empty_store, flush_index, open_store, KdfUnlockPreset, OpenedStore,
         };
-        use crate::test_support::hard_link;
+        use crate::test_support::{keep_file, KeptFile};
         use crate::vault::wipe::WipeOptions;
 
         const PW: &[u8] = b"previous-copies-ok";
@@ -2249,7 +2249,7 @@ mod tests {
             _tmp: tempfile::TempDir,
             dir: PathBuf,
             opened: OpenedStore,
-            links: [PathBuf; 2],
+            kept: [KeptFile; 2],
             before: [Vec<u8>; 2],
         }
 
@@ -2261,18 +2261,14 @@ mod tests {
                 let mut opened = open_store(&dir, PW).unwrap();
                 opened.index.push(VaultNode::dir("deleted-name"));
                 flush_index(&dir, &mut opened).unwrap();
-                let into = tmp.path().join("links");
-                let links =
-                    [index_copy_path(&dir), index_path(&dir)].map(|file| hard_link(&file, &into));
-                let before = links
-                    .clone()
-                    .map(|link| crate::host_fs::read(link).unwrap());
+                let kept = [index_copy_path(&dir), index_path(&dir)].map(|file| keep_file(&file));
+                let before = [kept[0].read(), kept[1].read()];
                 opened.index.remove("deleted-name");
                 Self {
                     _tmp: tmp,
                     dir,
                     opened,
-                    links,
+                    kept,
                     before,
                 }
             }
@@ -2288,7 +2284,7 @@ mod tests {
             }
 
             fn old(&self, at: usize) -> Vec<u8> {
-                crate::host_fs::read(&self.links[at]).unwrap()
+                self.kept[at].read()
             }
 
             /// The old file `at` still opens as an index of this vault.
@@ -2406,12 +2402,12 @@ mod tests {
             crate::host_fs::write(&left, crate::host_fs::read(&primary).unwrap()).unwrap();
             // As an earlier run's crash leaves it: the next launch looks again.
             crate::paths::new_run();
-            let seen = hard_link(&left, &copies.dir.parent().unwrap().join("left"));
+            let seen = keep_file(&left);
             open_store(&copies.dir, PW).unwrap();
 
             copies.save(erase()).unwrap();
             assert!(!left.host_exists());
-            let after = crate::host_fs::read(&seen).unwrap();
+            let after = seen.read();
             assert!(after[..after.len().min(4096)].iter().all(|byte| *byte == 0));
             assert!(copies.no_aside());
             crate::paths::write_aside(false);

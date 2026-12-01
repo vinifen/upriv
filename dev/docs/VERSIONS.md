@@ -25,7 +25,7 @@
 | `tailwindcss` | **3.4.17** | Styling (v3 = long-term docs/tooling) |
 | `postcss` | **8.4.49** | CSS pipeline |
 | `autoprefixer` | **10.4.21** | CSS pipeline |
-| `electron` | **34.5.8** | Desktop shell (Chromium) |
+| `electron` | **45.5.0** | Desktop shell (Chromium 156, Node 24) |
 | `electron-builder` | **25.1.8** | AppImage / NSIS / DMG packaging |
 
 ## Shared — JavaScript (`dev/apps/shared/`)
@@ -78,7 +78,7 @@
 
 | Choice | Rationale |
 |--------|-----------|
-| Electron **34.x** | Stable Chromium; pinned for reproducible AppImage builds |
+| Electron **45.x** | Supported Extended Stable Chromium 156 line; exact pin for reproducible builds |
 | React **18** not 19 | Broader library compatibility for a long-lived product |
 | Vite **6** not 7 | `@vitejs/plugin-react` 4.x targets Vite 4–6; v6 drops Vite 7 |
 | Tailwind **3** not 4 | Stable PostCSS workflow; v4 is a separate migration |

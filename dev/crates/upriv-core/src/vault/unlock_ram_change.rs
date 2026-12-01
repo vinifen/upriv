@@ -177,22 +177,19 @@ mod tests {
         use crate::test_support::{open_vault_overwriting, waiting_item};
         use crate::vault::DeleteMode;
         for mode in [DeleteMode::Keys, DeleteMode::None] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
             fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
             close_vault(&root, "notes").unwrap();
             let store = root.vault_store_dir("notes").unwrap();
             crate::host_fs::remove_file(store.join(crate::paths::POSITIONS_FILE_NAME)).unwrap();
             let vault_dir = root.vault_dir("notes").unwrap();
-            let (item, seen) = waiting_item(&vault_dir, &tmp.path().join("links"));
+            let (item, seen) = waiting_item(&vault_dir);
 
             change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id()).unwrap();
 
             assert!(!item.exists(), "{mode:?}");
-            assert!(
-                std::fs::read(&seen).unwrap().iter().all(|&byte| byte == 0),
-                "{mode:?}"
-            );
+            assert!(seen.read().iter().all(|&byte| byte == 0), "{mode:?}");
             let after = open_store(&store, PW).unwrap();
             assert_eq!(
                 after.index.rewritten.is_empty(),

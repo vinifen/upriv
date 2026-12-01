@@ -358,14 +358,13 @@ mod tests {
     fn a_commit_that_erases_overwrites_the_old_header_files_whole() {
         let tmp = tempfile::tempdir().unwrap();
         let (store, sealed) = store_and_commit(tmp.path());
-        let into = tmp.path().join("links");
-        let links = [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
-            .map(|file| crate::test_support::hard_link(&file, &into));
+        let kept = [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
+            .map(|file| crate::test_support::keep_file(&file));
         let flushed =
             commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, erase()).unwrap();
         assert_eq!(flushed, Sealed::Flushed);
-        for link in &links {
-            let old = crate::host_fs::read(link).unwrap();
+        for item in &kept {
+            let old = item.read();
             assert!(!old.is_empty() && old.iter().all(|byte| *byte == 0));
         }
         let reopened = open_store(&store, OLD).unwrap();
@@ -379,8 +378,7 @@ mod tests {
     fn a_failed_step_after_the_commit_still_erases_what_the_others_replaced() {
         let tmp = tempfile::tempdir().unwrap();
         let (store, sealed) = store_and_commit(tmp.path());
-        let header =
-            crate::test_support::hard_link(&VaultHeader::path(&store), &tmp.path().join("links"));
+        let header = crate::test_support::keep_file(&VaultHeader::path(&store));
         let copy = VaultHeader::copy_path(&store);
         let copy_before = crate::host_fs::read(&copy).unwrap();
         // The index copy and the header primary go in; the header copy does
@@ -391,7 +389,7 @@ mod tests {
             commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, erase()).unwrap();
         crate::paths::write_aside(false);
         assert_eq!(flushed, Sealed::Unflushed);
-        let old = crate::host_fs::read(&header).unwrap();
+        let old = header.read();
         assert!(!old.is_empty() && old.iter().all(|byte| *byte == 0));
         assert_eq!(crate::host_fs::read(&copy).unwrap(), copy_before);
         let reopened = open_store(&store, OLD).unwrap();

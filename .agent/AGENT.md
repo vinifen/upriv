@@ -294,7 +294,7 @@ upriv-core/src/
 | Rust | **1.94.0** (`rust-toolchain.toml`) |
 | React (desktop + mobile) | 18.3.1 |
 | Vite | 6.3.5 |
-| Electron | 34.5.8; `electron-builder` 25.1.8 |
+| Electron | 45.5.0; `electron-builder` 25.1.8 |
 | Expo / RN | 52.0.49 / 0.76.9 |
 | Mobile New Arch | `newArchEnabled: false` until native Rust bridge is tested |
 

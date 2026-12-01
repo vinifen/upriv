@@ -235,6 +235,10 @@ impl Keyring {
         &self.write().layers.content
     }
 
+    pub(crate) fn write_logical_hash(&self) -> &[u8; super::aead::LOGICAL_HASH_KEY_LEN] {
+        &self.write().layers.logical_hash
+    }
+
     /// The index key of `id`, when this keyring holds it.
     pub(crate) fn index_key(&self, id: KeyId) -> Option<&[u8; INDEX_KEY_LEN]> {
         self.find(id).map(|key| &*key.layers.index)

@@ -131,6 +131,17 @@ pub(crate) fn settle_held(
     changed
 }
 
+/// True when `path` is a real directory and not a symlink.
+pub(crate) fn is_real_dir(path: &Path) -> bool {
+    crate::host_fs::symlink_metadata(path)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+}
+
+/// True when `path` exists as a symlink.
+pub(crate) fn is_symlink(path: &Path) -> bool {
+    crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
 /// True when a file of `index` with data names a blob `data/` does not hold
 /// and was not marked missing before: what the walk of [`settle_held`] would
 /// mark missing for the first time. Reads only folder listings and moves
@@ -148,6 +159,9 @@ pub(crate) fn newly_missing(store_dir: &Path, index: &VaultIndex) -> bool {
         .collect();
     let mut walk = DataWalk::default();
     let data = store_dir.join(DATA_DIR_NAME);
+    if is_symlink(&data) {
+        return false;
+    }
     match crate::host_fs::read_dir(&data) {
         Ok(entries) => {
             for entry in entries {
@@ -175,7 +189,11 @@ pub(crate) fn newly_missing(store_dir: &Path, index: &VaultIndex) -> bool {
 /// anything, a blob or a file another app left, stays: removing a folder
 /// refuses one that is not empty, on every system.
 pub(crate) fn remove_empty_held(store_dir: &Path) {
-    let _ = crate::host_fs::remove_dir(held_dir(store_dir));
+    let held = held_dir(store_dir);
+    if is_symlink(&held) {
+        return;
+    }
+    let _ = crate::host_fs::remove_dir(held);
 }
 
 /// The held blob names in `held/` ([`held_blob_id`]). Anything else there,
@@ -183,6 +201,9 @@ pub(crate) fn remove_empty_held(store_dir: &Path) {
 /// alone. An empty set when the folder is not there; `None` when it cannot
 /// be listed in full.
 fn list_held(held: &Path) -> Option<HashSet<String>> {
+    if is_symlink(held) {
+        return None;
+    }
     let entries = match crate::host_fs::read_dir(held) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -216,7 +237,11 @@ pub(crate) fn held_blob_paths(store_dir: &Path) -> Vec<PathBuf> {
 /// [`list_held`] names, so anything else left in `held/` is not counted.
 /// Nothing when `held/` is not there.
 pub(crate) fn held_disk_bytes(store_dir: &Path) -> Result<u64> {
-    let entries = match crate::host_fs::read_dir(held_dir(store_dir)) {
+    let held = held_dir(store_dir);
+    if is_symlink(&held) {
+        return Ok(0);
+    }
+    let entries = match crate::host_fs::read_dir(held) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error.into()),
@@ -317,7 +342,11 @@ fn walk_data(
         .chain(released.iter().copied())
         .collect();
     let mut walk = DataWalk::default();
-    match crate::host_fs::read_dir(store_dir.join(DATA_DIR_NAME)) {
+    let data = store_dir.join(DATA_DIR_NAME);
+    if is_symlink(&data) {
+        return 0;
+    }
+    match crate::host_fs::read_dir(&data) {
         Ok(entries) => {
             for entry in entries {
                 let Ok(entry) = entry else {
@@ -422,8 +451,11 @@ fn blob_shard_name(entry: &crate::host_fs::DirEntry) -> Option<String> {
 }
 
 /// Sort what one shard folder holds into `walk`. False when the folder could
-/// not be listed in full.
+/// not be listed in full (including when a symlink stands in for the shard).
 fn list_shard(shard: &Path, referenced: &HashSet<Uuid>, walk: &mut DataWalk) -> bool {
+    if !is_real_dir(shard) {
+        return false;
+    }
     let Ok(children) = crate::host_fs::read_dir(shard) else {
         return false;
     };
@@ -467,7 +499,7 @@ fn hold_unnamed(
     index: &mut VaultIndex,
     moves: &mut StagedBlobs,
 ) -> usize {
-    if unnamed.is_empty() || crate::host_fs::create_dir_all(held).is_err() {
+    if unnamed.is_empty() || is_symlink(held) || crate::host_fs::create_dir_all(held).is_err() {
         return 0;
     }
     let mut moved = 0;
@@ -534,13 +566,20 @@ fn take_back(
             .unwrap_or(first)
             .to_string(),
     };
+    if is_symlink(held) || is_symlink(&store_dir.join(DATA_DIR_NAME)) {
+        return false;
+    }
+    let source = held.join(&name);
+    if is_symlink(&source) {
+        return false;
+    }
     let Ok(target) = blob_path(store_dir, &id.to_string()) else {
         return false;
     };
     let moved = target
         .parent()
-        .is_some_and(|shard| crate::host_fs::create_dir_all(shard).is_ok())
-        && crate::host_fs::rename_no_replace(held.join(&name), &target).is_ok();
+        .is_some_and(|shard| !is_symlink(shard) && crate::host_fs::create_dir_all(shard).is_ok())
+        && crate::host_fs::rename_no_replace(source, &target).is_ok();
     if moved {
         moves.add_moved(&target);
         held_files.remove(&name);
@@ -834,6 +873,20 @@ fn flush_shards(restored: &[RestoredHeld]) -> Result<()> {
 }
 
 fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<RestoredHeld> {
+    let held = held_dir(store_dir);
+    if is_symlink(&held) {
+        return Err(UprivError::VaultStoreInvalid {
+            path: held,
+            detail: "held directory is a symlink".into(),
+        });
+    }
+    let data = store_dir.join(DATA_DIR_NAME);
+    if is_symlink(&data) {
+        return Err(UprivError::VaultStoreInvalid {
+            path: data,
+            detail: "data directory is a symlink".into(),
+        });
+    }
     let not_held = || UprivError::VaultHeldNotFound(name.to_string());
     let at = index
         .held
@@ -843,12 +896,21 @@ fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<R
     let mut node = index.held[at].file.clone().ok_or_else(not_held)?;
     let (file_id, _, _) = node.as_file().ok_or_else(not_held)?;
     let blob = blob_path(store_dir, file_id)?;
-    let held_path = held_dir(store_dir).join(name);
+    let held_path = held.join(name);
+    if is_symlink(&held_path) {
+        return Err(not_held());
+    }
     let parent = restore_parent(index, &node.path)?;
     let base = file_name(&node.path).to_string();
     let free = unique_file_name(index, &parent, &base);
     node.path = child_logical_path(&parent, &free)?;
     if let Some(shard) = blob.parent() {
+        if is_symlink(shard) {
+            return Err(UprivError::VaultStoreInvalid {
+                path: shard.to_path_buf(),
+                detail: "blob shard directory is a symlink".into(),
+            });
+        }
         crate::host_fs::create_dir_all(shard)?;
     }
     crate::host_fs::rename_no_replace(&held_path, &blob).map_err(|error| {
@@ -1472,5 +1534,53 @@ mod tests {
 
         let opened = store.settle(Vec::new());
         assert!(opened.index.held.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_data_shard_is_not_traversed() {
+        let store = Store::new();
+        let outside = tempfile::tempdir().unwrap();
+        let victim_id = "ab000000-0000-4000-8000-000000000001";
+        let victim = outside
+            .path()
+            .join(format!("{victim_id}{BLOB_FILE_SUFFIX}"));
+        std::fs::write(&victim, b"outside-victim-bytes").unwrap();
+
+        let data = store.dir.join(DATA_DIR_NAME);
+        crate::host_fs::create_dir_all(&data).unwrap();
+        let shard_link = data.join("ab");
+        std::os::unix::fs::symlink(outside.path(), &shard_link).unwrap();
+
+        let opened = store.settle(Vec::new());
+        assert!(opened.index.held.is_empty());
+        assert!(victim.exists(), "outside file must not be moved to held/");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"outside-victim-bytes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_held_dir_is_not_traversed_or_written() {
+        let store = Store::new();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_blob = outside.path().join(format!(
+            "00000000-0000-4000-8000-000000000077{BLOB_FILE_SUFFIX}"
+        ));
+        std::fs::write(&outside_blob, b"outside-file").unwrap();
+
+        std::os::unix::fs::symlink(outside.path(), store.held()).unwrap();
+
+        let piece = blob_path(&store.dir, "00000000-0000-4000-8000-000000000088").unwrap();
+        crate::host_fs::create_dir_all(piece.parent().unwrap()).unwrap();
+        crate::host_fs::write(&piece, vec![5u8; 32]).unwrap();
+
+        let opened = store.settle(Vec::new());
+        assert!(opened.index.held.is_empty());
+        assert!(
+            piece.exists(),
+            "unnamed blob must not be moved through symlinked held/"
+        );
+        assert_eq!(held_disk_bytes(&store.dir).unwrap(), 0);
+        assert!(outside_blob.exists());
     }
 }

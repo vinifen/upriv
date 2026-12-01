@@ -139,6 +139,10 @@ pub(crate) fn take_out_released(
 /// record, and the first failure is the error. A name that is not held is
 /// skipped. Nothing is sealed: a record whose file is gone is dropped by the
 /// next unlock.
+fn is_symlink(path: &Path) -> bool {
+    crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
 pub(crate) fn delete_held(
     store_dir: &Path,
     index: &mut VaultIndex,
@@ -147,6 +151,13 @@ pub(crate) fn delete_held(
     setting: ReleaseSetting,
     job: &Job,
 ) -> Result<()> {
+    let held = held_dir(store_dir);
+    if is_symlink(&held) {
+        return Err(UprivError::VaultStoreInvalid {
+            path: held,
+            detail: "held directory is a symlink".into(),
+        });
+    }
     let items = names
         .iter()
         .filter(|name| index.held.iter().any(|entry| &entry.name == *name))
@@ -180,10 +191,23 @@ impl Item {
     /// `None` for a name that is no blob of this store.
     fn of(store_dir: &Path, entry: ReleasedBlob) -> Option<Self> {
         let (path, id, held) = match held_blob_id(&entry.name) {
-            Some(id) => (held_dir(store_dir).join(&entry.name), id, true),
+            Some(id) => {
+                let held = held_dir(store_dir);
+                if is_symlink(&held) {
+                    return None;
+                }
+                (held.join(&entry.name), id, true)
+            }
             None => {
                 let id = Uuid::parse_str(&entry.name).ok()?;
-                (blob_path(store_dir, &entry.name).ok()?, id, false)
+                if is_symlink(&store_dir.join(crate::store::DATA_DIR_NAME)) {
+                    return None;
+                }
+                let path = blob_path(store_dir, &entry.name).ok()?;
+                if path.parent().is_some_and(is_symlink) {
+                    return None;
+                }
+                (path, id, false)
             }
         };
         Some(Self {
@@ -528,7 +552,7 @@ mod tests {
         crate::paths::HELD_DIR_NAME,
         crate::session::ClosingGuard,
         crate::store::INTERNAL_WORKSPACE_FILE,
-        crate::test_support::hard_link,
+        crate::test_support::{keep_file, KeptFile},
         crate::vault::fs::{fs_delete, fs_held_delete, fs_held_list},
         crate::vault::open_vault,
         std::sync::atomic::Ordering,
@@ -664,13 +688,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn overwrite_the_keys_strips_a_deleted_file_then_removes_it() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
-        let seen = hard_link(&blob, &tmp.path().join("links"));
+        let seen = keep_file(&blob);
         fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(!blob.host_exists());
         let strip = expected_strip(&node, &before);
-        assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
+        assert_eq!(seen.read(), zeroed(&before, &strip));
         assert!(!erasing(&root).host_exists(), "nothing waits");
         assert!(released_names(&root).is_empty());
         close_vault(&root, "notes").unwrap();
@@ -680,12 +704,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn dont_overwrite_removes_a_deleted_file_as_it_is() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::None);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::None);
         let (_, blob, before) = sealed_file(&root);
-        let seen = hard_link(&blob, &tmp.path().join("links"));
+        let seen = keep_file(&blob);
         fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(!blob.host_exists());
-        assert_eq!(std::fs::read(&seen).unwrap(), before);
+        assert_eq!(seen.read(), before);
         assert!(!erasing(&root).host_exists());
         close_vault(&root, "notes").unwrap();
     }
@@ -715,7 +739,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_edited_in_the_session_loses_every_old_piece_nonce_included() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         fs_write_file(&root, "notes", "/a.bin", &patterned(2 * CHUNK, 2)).unwrap();
         let old_first = node_of(&root, "a.bin").chunk_offsets().unwrap()[0];
         fs_write_range(&root, "notes", "/a.bin", 10, b"edited").unwrap();
@@ -723,10 +747,10 @@ mod tests {
         let node = node_of(&root, "a.bin");
         assert_ne!(node.chunk_offsets().unwrap()[0], old_first, "placed anew");
         let blob = blob_of(&root, &node);
-        let seen = hard_link(&blob, &tmp.path().join("links"));
-        let before = std::fs::read(&seen).unwrap();
+        let seen = keep_file(&blob);
+        let before = seen.read();
         fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
-        let after = std::fs::read(&seen).unwrap();
+        let after = seen.read();
         let strip = expected_strip(&node, &before);
         assert_eq!(after, zeroed(&before, &strip));
         let old = old_first as usize;
@@ -741,19 +765,19 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_unflushed_seal_takes_nothing_out_and_the_next_one_does() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
-        let seen = hard_link(&blob, &tmp.path().join("links"));
+        let seen = keep_file(&blob);
         crate::paths::fail_folder_flushes(2);
         fs_write_file(&root, "notes", "/a.bin", b"replaced").unwrap();
         crate::paths::fail_folder_flushes(0);
         assert!(blob.host_exists());
-        assert_eq!(std::fs::read(&seen).unwrap(), before);
+        assert_eq!(seen.read(), before);
 
         fs_write_file(&root, "notes", "/b.txt", b"flushed").unwrap();
         assert!(!blob.host_exists());
         let strip = expected_strip(&node, &before);
-        assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
+        assert_eq!(seen.read(), zeroed(&before, &strip));
         close_vault(&root, "notes").unwrap();
     }
 
@@ -792,14 +816,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_take_out_cut_off_is_done_again_from_the_sealed_layout_after_a_crash() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (node, blob, before) = sealed_file(&root);
-        let seen = hard_link(&blob, &tmp.path().join("links"));
+        let seen = keep_file(&blob);
         super::super::erase::fail_batch_flushes(1);
         fs_delete(&root, "notes", &["/a.bin".into()], None).unwrap();
         assert!(blob.host_exists(), "its strip is not on the disk");
         // The power cut loses the strip the cache held, and the session.
-        std::fs::write(&seen, &before).unwrap();
+        std::fs::write(&blob, &before).unwrap();
         assert!(crate::session::abandon_session(&vault_dir(&root)));
 
         open_vault(&root, "notes", PW).unwrap();
@@ -807,7 +831,7 @@ mod tests {
         fs_write_file(&root, "notes", "/b.txt", b"next").unwrap();
         assert!(!blob.host_exists());
         let strip = expected_strip(&node, &before);
-        assert_eq!(std::fs::read(&seen).unwrap(), zeroed(&before, &strip));
+        assert_eq!(seen.read(), zeroed(&before, &strip));
         close_vault(&root, "notes").unwrap();
     }
 
@@ -875,14 +899,14 @@ mod tests {
     #[test]
     fn a_held_blob_deleted_for_good_follows_the_mode() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             let (name, node) = held_file(&root, "docs.txt");
             let held = fs_held_list(&root, "notes").unwrap();
             assert_eq!(held.len(), 1, "{mode:?}");
             assert_eq!(held[0].name, name);
             let path = vault_dir(&root).join(HELD_DIR_NAME).join(&name);
-            let seen = hard_link(&path, &tmp.path().join("links"));
-            let before = std::fs::read(&seen).unwrap();
+            let seen = keep_file(&path);
+            let before = seen.read();
 
             let stray = ["00000000-0000-4000-8000-000000000001.blob".to_string()];
             fs_held_delete(&root, "notes", &stray, None).unwrap();
@@ -902,7 +926,7 @@ mod tests {
                 );
             } else {
                 assert!(!erasing(&root).host_exists());
-                assert_eq!(std::fs::read(&seen).unwrap(), before);
+                assert_eq!(seen.read(), before);
             }
             close_vault(&root, "notes").unwrap();
         }
@@ -916,8 +940,8 @@ mod tests {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (name, _) = held_file(&root, "docs.txt");
         let path = vault_dir(&root).join(HELD_DIR_NAME).join(&name);
-        let seen = hard_link(&path, &vault_dir(&root).join("links"));
-        let before = std::fs::read(&seen).unwrap();
+        let seen = keep_file(&path);
+        let before = seen.read();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         cancel_job(&id).unwrap();
@@ -936,7 +960,7 @@ mod tests {
         assert!(job.ends_as_stopped());
         assert!(!path.host_exists());
         assert!(!erasing(&root).host_exists());
-        assert_eq!(std::fs::read(&seen).unwrap(), before);
+        assert_eq!(seen.read(), before);
         assert!(fs_held_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
     }
@@ -1036,23 +1060,15 @@ mod tests {
     #[test]
     fn a_stop_removes_what_is_not_stripped_at_once_without_overwriting() {
         let mut released = Released::new(&["a.txt", "b.txt"]);
-        let links_dir = released.vault_dir.join("links");
-        let seen: Vec<PathBuf> = released
-            .blobs
-            .iter()
-            .map(|blob| hard_link(blob, &links_dir))
-            .collect();
-        let before: Vec<Vec<u8>> = seen
-            .iter()
-            .map(|path| std::fs::read(path).unwrap())
-            .collect();
+        let seen: Vec<KeptFile> = released.blobs.iter().map(|blob| keep_file(blob)).collect();
+        let before: Vec<Vec<u8>> = seen.iter().map(KeptFile::read).collect();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         cancel_job(&id).unwrap();
         released.take_out(zeros(DeleteMode::Keys), &job);
         for (at, bytes) in before.iter().enumerate() {
             assert!(!released.blobs[at].host_exists());
-            assert_eq!(&std::fs::read(&seen[at]).unwrap(), bytes);
+            assert_eq!(&seen[at].read(), bytes);
         }
         assert!(!released.vault_dir.join(ERASING_DIR_NAME).host_exists());
         assert!(released.opened.index.released.is_empty());
@@ -1077,8 +1093,8 @@ mod tests {
     fn the_file_managers_delete_answers_stopped_when_its_stop_ends_the_overwrite() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let (_node, blob, _before) = sealed_file(&root);
-        let seen = hard_link(&blob, &vault_dir(&root).join("links"));
-        let before = std::fs::read(&seen).unwrap();
+        let seen = keep_file(&blob);
+        let before = seen.read();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
         let other = blob_of(&root, &node_of(&root, "b.txt"));
         let id = test_job_id();
@@ -1093,7 +1109,7 @@ mod tests {
         assert!(fs_read_file(&root, "notes", "/a.bin").is_err(), "sealed");
         assert!(!blob.host_exists());
         assert!(!erasing(&root).host_exists());
-        assert_eq!(std::fs::read(&seen).unwrap(), before);
+        assert_eq!(seen.read(), before);
         assert!(released_names(&root).is_empty());
 
         let mounted = fs_delete(&root, "notes", &["/b.txt".into()], None).unwrap();
@@ -1109,14 +1125,14 @@ mod tests {
     #[test]
     fn a_hurried_close_removes_what_is_not_stripped_with_no_overwrite() {
         let mut released = Released::new(&["a.txt"]);
-        let seen = hard_link(&released.blobs[0], &released.vault_dir.join("links"));
-        let before = std::fs::read(&seen).unwrap();
+        let seen = keep_file(&released.blobs[0]);
+        let before = seen.read();
         let closing = ClosingGuard::enter(&released.vault_dir);
         closing.hurry().store(true, Ordering::Relaxed);
         released.take_out(zeros(DeleteMode::All), &Job::untracked());
         drop(closing);
         assert!(!released.blobs[0].host_exists());
-        assert_eq!(std::fs::read(&seen).unwrap(), before);
+        assert_eq!(seen.read(), before);
         assert!(!released.vault_dir.join(ERASING_DIR_NAME).host_exists());
         assert!(released.opened.index.released.is_empty());
     }
@@ -1174,16 +1190,6 @@ mod tests {
             .unwrap()
     }
 
-    /// The two files are one, under two names.
-    #[cfg(unix)]
-    fn same_file(a: &Path, b: &Path) -> bool {
-        use std::os::unix::fs::MetadataExt;
-        match (std::fs::metadata(a), std::fs::metadata(b)) {
-            (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
-            _ => false,
-        }
-    }
-
     /// What the bytes of a blob let go of give someone who has the vault's
     /// keys and its password: whether its key copy opens, which pieces of
     /// `node`, its layout then, still open, and whether any record opens.
@@ -1225,16 +1231,15 @@ mod tests {
         config.backup.keep_last = 1;
         crate::vault::create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
         let store = root.vault_store_dir("notes").unwrap();
-        let links = tmp.path().join("links");
         let scratch = tmp.path().join("scratch");
         let index_files = [
             store.join(INDEX_DIR_NAME).join(INDEX_FILE_NAME),
             store.join(INDEX_DIR_NAME).join(INDEX_COPY_FILE_NAME),
         ];
-        let mut index_links = Vec::new();
+        let mut index_links: Vec<(String, KeptFile)> = Vec::new();
         let mut link_index = |round: &str| {
             for file in &index_files {
-                index_links.push(hard_link(file, &links.join(round)));
+                index_links.push((format!("{round}:{}", file.display()), keep_file(file)));
             }
         };
 
@@ -1251,10 +1256,11 @@ mod tests {
         let first = open_store(&store, PW).unwrap();
 
         // The unlock-RAM change writes a new header and index.
-        let old_headers: Vec<PathBuf> = [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
-            .iter()
-            .map(|file| hard_link(file, &links.join("headers")))
-            .collect();
+        let old_headers: Vec<KeptFile> =
+            [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
+                .iter()
+                .map(|file| keep_file(file))
+                .collect();
         link_index("kdf");
         crate::vault::change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id())
             .unwrap();
@@ -1262,7 +1268,7 @@ mod tests {
 
         // The second session lets go of blobs, pieces, index files, and the
         // backup of the first.
-        let blobs: Vec<(String, PathBuf)> = second
+        let blobs: Vec<(String, KeptFile)> = second
             .index
             .nodes()
             .iter()
@@ -1270,14 +1276,13 @@ mod tests {
             .filter(|(_, size, _)| *size > 0)
             .map(|(id, _, _)| {
                 let blob = blob_path(&store, id).unwrap();
-                (id.to_string(), hard_link(&blob, &links.join("blobs")))
+                (id.to_string(), keep_file(&blob))
             })
             .collect();
         let backups = crate::vault::list_backups(&root, "notes").unwrap();
         assert_eq!(backups.len(), 1);
-        let rotated = hard_link(
+        let rotated = keep_file(
             &crate::vault::backup::locate_backup_zip(&root, "notes", &backups[0].key).unwrap(),
-            &links.join("zips"),
         );
         open_vault(&root, "notes", PW).unwrap();
         link_index("delete");
@@ -1305,9 +1310,9 @@ mod tests {
         let (mut let_go, mut dead) = (0, 0);
         for (id, link) in &blobs {
             let before = node_by_id(&second.index, id);
-            let bytes = std::fs::read(link).unwrap();
+            let bytes = link.read();
             let (key_copy, pieces, record) = openings(&bytes, before, &second.keys, &scratch);
-            if same_file(link, &blob_path(&store, id).unwrap()) {
+            if link.same_as_path(&blob_path(&store, id).unwrap()) {
                 let now = node_by_id(&last.index, id);
                 let piece = |node: &VaultNode, at: usize| {
                     let offset = node.chunk_offsets().unwrap().get(at).copied();
@@ -1341,20 +1346,20 @@ mod tests {
             &std::fs::read(VaultHeader::path(&store)).unwrap(),
             PW
         ));
-        for link in &index_links {
-            if index_files.iter().any(|live| same_file(link, live)) {
+        for (label, link) in &index_links {
+            if index_files.iter().any(|live| link.same_as_path(live)) {
                 continue;
             }
-            let bytes = std::fs::read(link).unwrap();
-            assert!(!index_opens(&bytes, &first.keys), "{}", link.display());
-            assert!(!index_opens(&bytes, &second.keys), "{}", link.display());
+            let bytes = link.read();
+            assert!(!index_opens(&bytes, &first.keys), "{label}");
+            assert!(!index_opens(&bytes, &second.keys), "{label}");
         }
         for link in &old_headers {
-            assert!(!header_opens(&std::fs::read(link).unwrap(), PW));
+            assert!(!header_opens(&link.read(), PW));
         }
 
         // The backup rotation removed: its header, its index, and each blob.
-        let raw = std::fs::read(&rotated).unwrap();
+        let raw = rotated.read();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&raw)).unwrap();
         let (mut keyed, mut zipped) = (0, 0);
         for at in 0..archive.len() {

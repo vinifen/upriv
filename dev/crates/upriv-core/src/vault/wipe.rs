@@ -204,6 +204,33 @@ fn erase_replaced(
                 }
             }
         };
+        // A `Handle` has already lost its directory entry to the atomic rename
+        // (normal `nlink == 0`), while an `Aside` still has its aside name
+        // (normal `nlink == 1`). Any extra link means another path shares this
+        // inode: never overwrite in place, only drop our handle / unlink aside.
+        let other_links = match file.link_count() {
+            Ok(Some(n)) => {
+                if aside.is_some() {
+                    n > 1
+                } else {
+                    n > 0
+                }
+            }
+            Ok(None) => false,
+            Err(_) => {
+                kept += 1;
+                continue;
+            }
+        };
+        if other_links {
+            drop(file);
+            if let Some(aside) = aside {
+                if fs::remove_file(&aside).is_ok() {
+                    crate::paths::aside_gone(&aside);
+                }
+            }
+            continue;
+        }
         let erased = file.metadata().and_then(|meta| {
             let end = match part {
                 CopyPart::Head(head) => head.min(meta.len()),
@@ -307,8 +334,10 @@ pub(crate) fn wipe_file_then_unlink_until(
     stop: &AtomicBool,
 ) -> io::Result<()> {
     let mut file = open_nofollow(path, NofollowMode::ReadWrite)?;
-    let len = file.metadata()?.len();
-    overwrite_contents(&mut file, len, opts, stop)?;
+    if !file.has_other_links()? {
+        let len = file.metadata()?.len();
+        overwrite_contents(&mut file, len, opts, stop)?;
+    }
     drop(file);
     match fs::remove_file(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -647,5 +676,18 @@ mod tests {
         secure_wipe_path(&link, &zeros()).unwrap();
         assert!(std::fs::symlink_metadata(&link).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn wipe_unlinks_a_hardlink_without_overwriting_its_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let victim = tmp.path().join("victim.txt");
+        std::fs::write(&victim, b"precious-user-data").unwrap();
+        let link = tmp.path().join("planted.upriv-part");
+        std::fs::hard_link(&victim, &link).unwrap();
+
+        wipe_file_then_unlink(&link, &zeros()).unwrap();
+        assert!(!link.exists());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious-user-data");
     }
 }

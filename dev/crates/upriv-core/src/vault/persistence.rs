@@ -320,6 +320,33 @@ impl VaultPersistence {
     }
 }
 
+/// Re-key every device's `index_hash` that matched `old_hash` to `new_hash`
+/// after a key rotation (password change) whose logical files did not change.
+pub(super) fn rekey_backup_index_hashes(
+    vault_dir: &Path,
+    vault_id: &str,
+    old_hash: &str,
+    new_hash: &str,
+) -> Result<()> {
+    let Some(saved) = load_vault_persistence(vault_dir)? else {
+        return Ok(());
+    };
+    if !saved
+        .backup_devices
+        .values()
+        .any(|record| record.index_hash.as_deref() == Some(old_hash))
+    {
+        return Ok(());
+    }
+    update_vault_persistence(vault_dir, vault_id, |persistence| {
+        for record in persistence.backup_devices.values_mut() {
+            if record.index_hash.as_deref() == Some(old_hash) {
+                record.index_hash = Some(new_hash.to_string());
+            }
+        }
+    })
+}
+
 pub fn persistence_path(vault_dir: impl AsRef<Path>) -> PathBuf {
     vault_dir.as_ref().join(PERSISTENCE_FILE_NAME)
 }

@@ -4061,7 +4061,7 @@ mode = "encrypted_dir"
     fn a_vault_delete_erases_every_zip_whose_delete_did_not_finish_with_its_own_mode() {
         for outside in [false, true] {
             let drive = tempfile::tempdir().unwrap();
-            let (tmp, root) = vault_with_rows(&[drive.path()], 5);
+            let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
             zero_wipes(&root);
             let first = close_backup(&root);
             let second = close_backup(&root);
@@ -4069,14 +4069,9 @@ mode = "encrypted_dir"
             let not_yet = cut_off_backup_delete(&root, &second, DeleteMode::None, false);
             let listed = crate::vault::vault_list_item(&root, "notes").unwrap();
             assert!(!listed.outside_backups, "a zip being deleted is no backup");
-            let links: Vec<PathBuf> = [&aside, &not_yet]
+            let links: Vec<crate::test_support::KeptFile> = [&aside, &not_yet]
                 .iter()
-                .zip(["first", "second"])
-                .map(|(file, name)| {
-                    let link = tmp.path().join(name);
-                    std::fs::hard_link(file, &link).unwrap();
-                    link
-                })
+                .map(|file| crate::test_support::keep_file(file))
                 .collect();
 
             let outcome = delete_notes_in(&root, outside, DeleteMode::All).unwrap();
@@ -4084,7 +4079,7 @@ mode = "encrypted_dir"
             assert!(outcome.folders.is_empty());
             assert!(!drive.path().join("upriv-notes-backups").host_exists());
             for link in links {
-                let left = std::fs::read(&link).unwrap();
+                let left = link.read();
                 assert!(left.iter().all(|byte| *byte == 0), "the delete's own mode");
             }
         }
@@ -4212,11 +4207,14 @@ mode = "encrypted_dir"
         (tmp, root)
     }
 
-    /// A second name for the zip `written` in `dir`, with its bytes now.
+    /// An open read handle for the zip `written`, with its bytes now.
     #[cfg(unix)]
-    fn linked_zip(written: &WrittenBackup, dir: &Path) -> (PathBuf, Vec<u8>) {
-        let link = crate::test_support::hard_link(&written.path, dir);
-        let bytes = crate::host_fs::read(&link).unwrap();
+    fn linked_zip(
+        written: &WrittenBackup,
+        _dir: &Path,
+    ) -> (crate::test_support::KeptFile, Vec<u8>) {
+        let link = crate::test_support::keep_file(&written.path);
+        let bytes = link.read();
         (link, bytes)
     }
 
@@ -4258,7 +4256,7 @@ mode = "encrypted_dir"
             let newest = close_backup(&root);
             assert!(!oldest.path.host_exists(), "{mode:?}");
             assert!(newest.path.host_is_file());
-            assert_eq!(crate::host_fs::read(&link).unwrap(), expected, "{mode:?}");
+            assert_eq!(link.read(), expected, "{mode:?}");
             let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
                 .unwrap()
                 .unwrap();
@@ -4291,7 +4289,7 @@ mode = "encrypted_dir"
             let (link, _) = linked_zip(&oldest, &tmp.path().join("links"));
             close_backup(&root);
             assert!(!oldest.path.host_exists());
-            let after = crate::host_fs::read(&link).unwrap();
+            let after = link.read();
             assert!(after.iter().all(|byte| *byte == 0), "stale: {stale}");
         }
     }
@@ -4312,7 +4310,7 @@ mode = "encrypted_dir"
             let stopping = std::sync::Arc::clone(&stop);
             let seen = link.clone();
             super::super::erase::after_first_pass(move || {
-                assert_eq!(crate::host_fs::read(&seen).unwrap(), first_pass);
+                assert_eq!(seen.read(), first_pass);
                 if !crash {
                     stopping.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -4348,7 +4346,7 @@ mode = "encrypted_dir"
 
             close_backup(&root);
             assert!(!aside.host_exists());
-            let after = crate::host_fs::read(&link).unwrap();
+            let after = link.read();
             assert!(after.iter().all(|byte| *byte == 0), "crash: {crash}");
             let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
                 .unwrap()
@@ -4430,7 +4428,7 @@ mode = "encrypted_dir"
         let aside = cut_off_backup_delete(&root, &first, DeleteMode::All, true);
         close_backup(&root);
         assert!(!aside.host_exists());
-        let after = crate::host_fs::read(&link).unwrap();
+        let after = link.read();
         assert!(after.iter().all(|byte| *byte == 0));
         let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
             .unwrap()

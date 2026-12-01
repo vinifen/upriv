@@ -859,6 +859,7 @@ mod tests {
             runtime_state::RuntimeVaultEntry {
                 session: "closed".into(),
                 mount_point: None,
+                mount_device: None,
                 plain: vec![PlainRecord {
                     device: "3e301fc022fc5185e12822bc2a251f64".into(),
                     ..record(&folder, "t1", &id)

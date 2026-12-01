@@ -1342,10 +1342,10 @@ mod tests {
         (tmp, root)
     }
 
-    /// True when every byte of the file at `path` is zero.
+    /// True when every byte of `file` is zero.
     #[cfg(unix)]
-    fn zeroed(path: &Path) -> bool {
-        std::fs::read(path).unwrap().iter().all(|&byte| byte == 0)
+    fn zeroed(file: &crate::test_support::KeptFile) -> bool {
+        file.read().iter().all(|&byte| byte == 0)
     }
 
     /// In both modes that overwrite, a change leaves no old blob: each is
@@ -1356,22 +1356,21 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_change_erases_what_waits_leaves_no_old_blob_and_writes_its_list() {
-        use crate::test_support::{hard_link, waiting_item};
+        use crate::test_support::{keep_file, waiting_item, KeptFile};
         use crate::vault::DeleteMode;
         for mode in [DeleteMode::Keys, DeleteMode::All] {
             let files = sample_files();
-            let (tmp, root) = overwriting_with(mode, &files);
+            let (_tmp, root) = overwriting_with(mode, &files);
             let vault_dir = root.vault_dir("notes").unwrap();
-            let links = tmp.path().join("links");
-            let old: Vec<(PathBuf, PathBuf)> = blobs(&root)
+            let old: Vec<(PathBuf, KeptFile)> = blobs(&root)
                 .into_iter()
                 .map(|blob| {
-                    let link = hard_link(&blob, &links);
-                    (blob, link)
+                    let kept = keep_file(&blob);
+                    (blob, kept)
                 })
                 .collect();
             assert!(!old.is_empty());
-            let (item, item_seen) = waiting_item(&vault_dir, &links.join("waiting"));
+            let (item, item_seen) = waiting_item(&vault_dir);
 
             let result = change(&root, true).unwrap();
 
@@ -1390,7 +1389,7 @@ mod tests {
             assert!(zeroed(&item_seen), "{mode:?}");
             for (blob, seen) in &old {
                 assert!(!blob.host_exists(), "{mode:?}");
-                let bytes = std::fs::read(seen).unwrap();
+                let bytes = seen.read();
                 let wiped = match mode {
                     DeleteMode::All => &bytes[..],
                     _ => &bytes[..crate::store::KEY_COPY_LEN as usize],
@@ -1413,7 +1412,7 @@ mod tests {
     fn finish_erases_what_waits_and_writes_the_list_its_checks_call_for() {
         use crate::test_support::waiting_item;
         let files = sample_files();
-        let (tmp, root) = overwriting_with(crate::vault::DeleteMode::Keys, &files);
+        let (_tmp, root) = overwriting_with(crate::vault::DeleteMode::Keys, &files);
         TEST_BATCH_BYTES.with(|bytes| bytes.set(1));
         let (_, during) = change_stopped_at(&root, FIRST_BATCH_SEALED);
         TEST_BATCH_BYTES.with(|bytes| bytes.set(BATCH_BYTES));
@@ -1424,7 +1423,7 @@ mod tests {
         reads_whole(&root, NEW, &files);
         crate::host_fs::remove_file(store.join(crate::paths::POSITIONS_FILE_NAME)).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let (item, item_seen) = waiting_item(&vault_dir, &tmp.path().join("links"));
+        let (item, item_seen) = waiting_item(&vault_dir);
 
         finish_password_change(&root, "notes", NEW, &test_job_id()).unwrap();
 

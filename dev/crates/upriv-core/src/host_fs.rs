@@ -1695,6 +1695,34 @@ impl File {
         self.inner.metadata()
     }
 
+    /// Number of directory entries pointing at this open file, or `None` when
+    /// opened through the storage-access bridge (which has no hard links).
+    pub(crate) fn link_count(&self) -> io::Result<Option<u64>> {
+        if self.bridge {
+            return Ok(None);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Ok(Some(self.inner.metadata()?.nlink()))
+        }
+        #[cfg(windows)]
+        {
+            Ok(Some(u64::from(windows_file_info(&self.inner)?.links)))
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            Ok(None)
+        }
+    }
+
+    /// Whether another directory entry shares this file (`nlink > 1`). Used
+    /// before in-place overwrite-before-unlink so an attacker-planted hard link
+    /// cannot turn a wipe into corruption of an unrelated victim file.
+    pub(crate) fn has_other_links(&self) -> io::Result<bool> {
+        Ok(self.link_count()?.is_some_and(|n| n > 1))
+    }
+
     /// The file itself, for a call that takes several local files at once;
     /// `None` for one opened through the storage-access bridge.
     pub(crate) fn as_local(&self) -> Option<&std::fs::File> {

@@ -568,7 +568,7 @@ mod tests {
         create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
         let header_copy = VaultHeader::copy_path(&dir);
         crate::host_fs::write(&header_copy, b"an older header").unwrap();
-        let seen = crate::test_support::hard_link(&header_copy, &tmp.path().join("links"));
+        let seen = crate::test_support::keep_file(&header_copy);
         let erase = PreviousCopies::Erase(crate::vault::wipe::WipeOptions {
             passes: 1,
             pattern: crate::config::vault_config::VaultWipePattern::Zeros,
@@ -577,6 +577,6 @@ mod tests {
             panic!("a steady store");
         };
         assert!(unlocked.repaired);
-        assert_eq!(crate::host_fs::read(&seen).unwrap(), [0; 15]);
+        assert_eq!(seen.read(), [0; 15]);
     }
 }

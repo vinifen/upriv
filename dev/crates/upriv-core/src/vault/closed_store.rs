@@ -307,6 +307,16 @@ impl ClosedStore {
             record,
             setting.previous_copies(),
         )?;
+        if self.keys.write_logical_hash() != keys.write_logical_hash() {
+            let old_hash = crate::store::index_logical_hash(&self.index, &self.keys);
+            let new_hash = crate::store::index_logical_hash(&self.index, &keys);
+            let _ = super::persistence::rekey_backup_index_hashes(
+                &self.vault_dir,
+                &self.vault_id,
+                &old_hash,
+                &new_hash,
+            );
+        }
         self.header = committed.header;
         self.keys = keys;
         self.kek = kek;

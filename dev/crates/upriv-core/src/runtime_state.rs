@@ -39,6 +39,9 @@ pub struct RuntimeVaultEntry {
     pub session: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mount_point: Option<String>,
+    /// The device that recorded `mount_point` ([`crate::device::ThisDevice::record_key`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount_device: Option<String>,
     /// Plaintext folders this vault wrote, at most one per computer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plain: Vec<PlainRecord>,
@@ -246,11 +249,13 @@ fn mark_session_open_locked(
         .remove(vault_id)
         .map(|entry| entry.plain)
         .unwrap_or_default();
+    let mount_device = mount_point.as_ref().map(|_| this_device().record_key());
     state.vaults.insert(
         vault_id.to_string(),
         RuntimeVaultEntry {
             session: "open".into(),
             mount_point,
+            mount_device,
             plain,
         },
     );
@@ -261,6 +266,45 @@ pub fn mark_session_closed(root: &VaultRoot, vault_id: &str) -> Result<()> {
     with_state_lock(|| mark_session_closed_locked(root, vault_id))
 }
 
+/// Return `entry.mount_point` only when it belongs to this device and sits
+/// directly inside an `upriv-unlocked` container that carries a valid Upriv
+/// folder ID file, so a synced or tampered `state.json` cannot point
+/// `force_unmount` / `remove_dir` at an arbitrary directory.
+///
+/// Never calls `stat` on the leaf path itself: a dead FUSE mount returns
+/// `ENOTCONN` from `stat`.
+fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<&Path> {
+    let mount = entry.mount_point.as_deref()?;
+    if entry.mount_device.as_deref() != Some(this_device().record_key().as_str()) {
+        return None;
+    }
+    let path = Path::new(mount);
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        || !matches!(
+            path.components().next_back(),
+            Some(std::path::Component::Normal(_))
+        )
+    {
+        return None;
+    }
+    let parent = path.parent()?;
+    if !crate::folder_list::names_folder(parent, crate::folder_list::UNLOCKED_CONTAINER) {
+        return None;
+    }
+    if !crate::host_fs::symlink_metadata(parent)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+    {
+        return None;
+    }
+    if !crate::folder_list::unlocked::container_id(parent).is_ok_and(|id| id.is_some()) {
+        return None;
+    }
+    Some(path)
+}
+
 /// Unmount and remove the mount directory recorded for `vault_id`.
 ///
 /// Does not change `state.json`. Call this before `mark_session_open` replaces
@@ -269,14 +313,12 @@ pub fn release_recorded_mount(root: &VaultRoot, vault_id: &str) {
     let Ok(state) = load_runtime_state(root) else {
         return;
     };
-    let Some(mount) = state
-        .vaults
-        .get(vault_id)
-        .and_then(|entry| entry.mount_point.clone())
-    else {
+    let Some(entry) = state.vaults.get(vault_id) else {
         return;
     };
-    let path = Path::new(&mount);
+    let Some(path) = mount_leaf_on_this_device(entry) else {
+        return;
+    };
     // `remove_dir` stats the path. On a dead FUSE leaf that stat is the
     // "Transport endpoint is not connected" dialog, so only remove after detach.
     if crate::mount::force_unmount(path).is_ok() {
@@ -298,6 +340,7 @@ fn mark_session_closed_locked(root: &VaultRoot, vault_id: &str) -> Result<()> {
         if let Some(entry) = state.vaults.get_mut(vault_id) {
             entry.session = "closed".into();
             entry.mount_point = None;
+            entry.mount_device = None;
         }
     } else {
         state.vaults.remove(vault_id);
@@ -339,6 +382,7 @@ pub(crate) fn adopt_plain_record(
             .or_insert_with(|| RuntimeVaultEntry {
                 session: "closed".into(),
                 mount_point: None,
+                mount_device: None,
                 plain: Vec::new(),
             });
         if entry.plain.iter().any(|item| item.token == record.token) {
@@ -567,13 +611,12 @@ pub fn sweep_stale_mount_leaves(root: &VaultRoot) -> Result<Vec<String>> {
     let state = load_runtime_state(root)?;
     let mut swept = Vec::new();
     for (id, entry) in &state.vaults {
-        let Some(mount) = entry.mount_point.as_deref() else {
+        let Some(path) = mount_leaf_on_this_device(entry) else {
             continue;
         };
         if vault_is_live(root, id) {
             continue;
         }
-        let path = Path::new(mount);
         match crate::mount::force_unmount(path) {
             Ok(()) => {
                 // A leftover that is no longer in the mount table still has
@@ -671,11 +714,60 @@ mode = "encrypted_dir"
     #[test]
     fn sweep_removes_mount_dir_when_session_and_lock_are_gone() {
         let (_tmp, root) = vault_root_with(&[]);
-        let mount = root.root().join("stale-mount");
+        let container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
+        crate::folder_list::unlocked::ensure_container(&container).unwrap();
+        let mount = container.join("stale-mount");
         crate::host_fs::create_dir(&mount).unwrap();
         mark_session_open(&root, "notes", Some(mount.display().to_string())).unwrap();
         let swept = sweep_stale_mount_leaves(&root).unwrap();
         assert_eq!(swept, ["notes"]);
         assert!(!mount.host_exists());
+    }
+
+    #[test]
+    fn sweep_refuses_arbitrary_directory_outside_unlocked_container() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let victim = root.root().join("arbitrary-dir");
+        crate::host_fs::create_dir(&victim).unwrap();
+        mark_session_open(&root, "notes", Some(victim.display().to_string())).unwrap();
+        let swept = sweep_stale_mount_leaves(&root).unwrap();
+        assert!(swept.is_empty());
+        assert!(victim.host_is_dir());
+
+        // Even a folder named `upriv-unlocked` without Upriv's folder ID file
+        // is refused.
+        let fake_container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
+        crate::host_fs::create_dir(&fake_container).unwrap();
+        let fake_leaf = fake_container.join("notes");
+        crate::host_fs::create_dir(&fake_leaf).unwrap();
+        mark_session_open(&root, "notes", Some(fake_leaf.display().to_string())).unwrap();
+        let swept = sweep_stale_mount_leaves(&root).unwrap();
+        assert!(swept.is_empty());
+        assert!(fake_leaf.host_is_dir());
+    }
+
+    #[test]
+    fn sweep_refuses_mount_recorded_by_another_device() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
+        crate::folder_list::unlocked::ensure_container(&container).unwrap();
+        let mount = container.join("other-device-mount");
+        crate::host_fs::create_dir(&mount).unwrap();
+
+        let mut state = load_runtime_state(&root).unwrap();
+        state.vaults.insert(
+            "notes".into(),
+            RuntimeVaultEntry {
+                session: "open".into(),
+                mount_point: Some(mount.display().to_string()),
+                mount_device: Some("other-device-id".into()),
+                plain: Vec::new(),
+            },
+        );
+        save_runtime_state(&root, &state).unwrap();
+
+        let swept = sweep_stale_mount_leaves(&root).unwrap();
+        assert!(swept.is_empty());
+        assert!(mount.host_is_dir());
     }
 }

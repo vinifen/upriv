@@ -398,7 +398,7 @@ fn open_unlocked_session(
                 opened,
             );
             if user && config.backup.enabled && config.backup.skip_unchanged {
-                note_first_open(&vault_dir, vault_id, &session.index);
+                note_first_open(&vault_dir, vault_id, &session.index, &session.keys);
             }
             // Writes hash only when a close will compare contents. Turning the
             // skip on later costs one zip, not a re-read.
@@ -467,7 +467,12 @@ fn open_unlocked_session(
 /// unchanged since then are no change. The record names no zip, so with
 /// `keep_current` that close still writes the first one. A failure costs that
 /// close a zip, and is logged; an unknown device records nothing.
-fn note_first_open(vault_dir: &Path, vault_id: &str, index: &VaultIndex) {
+fn note_first_open(
+    vault_dir: &Path,
+    vault_id: &str,
+    index: &VaultIndex,
+    keys: &crate::store::Keyring,
+) {
     if this_device().id.is_none() {
         return;
     }
@@ -478,7 +483,7 @@ fn note_first_open(vault_dir: &Path, vault_id: &str, index: &VaultIndex) {
     if recorded {
         return;
     }
-    let hash = index_logical_hash(index);
+    let hash = index_logical_hash(index, keys);
     let noted = update_vault_persistence(vault_dir, vault_id, |persistence| {
         if let Some(record) = persistence.this_device_record_mut() {
             record.index_hash = Some(hash);
@@ -1092,8 +1097,8 @@ fn close_vault_inner(
         let skip_backup = close_backup == CloseBackup::Never || hurried();
         // Only a close that may skip its zip, or records this device's last
         // one for the next close to compare, needs the contents id.
-        let logical_hash =
-            (skip_when_unchanged && !skip_backup).then(|| index_logical_hash(&session.index));
+        let logical_hash = (skip_when_unchanged && !skip_backup)
+            .then(|| index_logical_hash(&session.index, &session.keys));
         let previous = load_vault_persistence(&vault_dir).ok().flatten();
         let this_device = previous
             .as_ref()
@@ -3064,7 +3069,7 @@ mod erase_tests {
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, POSITIONS_FILE_NAME};
     use crate::session::{abandon_session, with_open_session};
     use crate::store::{blob_path, VaultNode, CHUNK_SIZE, KEY_COPY_LEN, VAULT_FS_MAX_INLINE_BYTES};
-    use crate::test_support::{hard_link, open_vault_overwriting, patterned, test_job_id};
+    use crate::test_support::{keep_file, open_vault_overwriting, patterned, test_job_id};
     use crate::vault::fs::{fs_delete, fs_flush, fs_read_range, fs_write_file, fs_write_range};
     use crate::vault::{close_vault, close_vault_now, list_backups, open_vault, DeleteMode};
 
@@ -3177,7 +3182,7 @@ mod erase_tests {
     #[test]
     fn a_close_erases_what_waits_before_its_backup_and_leaves_no_empty_folder() {
         for mode in [DeleteMode::All, DeleteMode::Keys] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             backups_on(&root);
             fs_write_file(&root, "notes", "/a.bin", &patterned(CHUNK + 300, 1)).unwrap();
             let node = node_of(&root, "a.bin");
@@ -3187,18 +3192,17 @@ mod erase_tests {
             let whole = erasing(&root).join(format!("{}.blob", uuid::Uuid::new_v4()));
             crate::host_fs::create_dir_all(erasing(&root)).unwrap();
             crate::host_fs::write(&whole, patterned(9000, 2)).unwrap();
-            let links = tmp.path().join("links");
-            let mut seen = vec![hard_link(&whole, &links)];
+            let mut seen = vec![keep_file(&whole)];
             if mode == DeleteMode::All {
-                seen.push(hard_link(&stripped, &links));
+                seen.push(keep_file(&stripped));
             }
             let checked = Rc::new(Cell::new(false));
             let at_backup = Rc::clone(&checked);
             let waiting = erasing(&root);
             at_close_backup(move || {
                 assert!(!waiting.host_exists());
-                for link in &seen {
-                    let bytes = std::fs::read(link).unwrap();
+                for item in &seen {
+                    let bytes = item.read();
                     assert!(bytes.iter().all(|byte| *byte == 0));
                 }
                 at_backup.set(true);
@@ -3222,12 +3226,12 @@ mod erase_tests {
     #[test]
     fn a_normal_close_overwrites_the_dead_spans_an_edit_left() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             let edited = Edited::new(&root);
             assert!(rewritten(&root).contains(&edited.id));
-            let seen = hard_link(&edited.blob, &tmp.path().join("links"));
+            let seen = keep_file(&edited.blob);
             close_vault(&root, "notes").unwrap();
-            let after = std::fs::read(&seen).unwrap();
+            let after = seen.read();
             assert_eq!(
                 edited.spans_overwritten(&after),
                 mode.overwrites(),
@@ -3251,27 +3255,26 @@ mod erase_tests {
     /// them, and the file reads.
     #[test]
     fn close_now_removes_what_waits_and_leaves_the_spans_to_the_next_close() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let item = erasing(&root).join(format!("{}.blob", uuid::Uuid::new_v4()));
         crate::host_fs::create_dir_all(erasing(&root)).unwrap();
         crate::host_fs::write(&item, patterned(9000, 3)).unwrap();
-        let links = tmp.path().join("links");
-        let item_seen = hard_link(&item, &links);
+        let item_seen = keep_file(&item);
         let edited = Edited::new(&root);
-        let blob_seen = hard_link(&edited.blob, &links);
-        let before = std::fs::read(&blob_seen).unwrap();
+        let blob_seen = keep_file(&edited.blob);
+        let before = blob_seen.read();
 
         close_vault_now(&root, "notes").unwrap();
         assert!(!item.host_exists());
-        assert_eq!(std::fs::read(&item_seen).unwrap(), patterned(9000, 3));
+        assert_eq!(item_seen.read(), patterned(9000, 3));
         assert!(!erasing(&root).host_exists());
-        let after = std::fs::read(&blob_seen).unwrap();
+        let after = blob_seen.read();
         assert_eq!(after[..before.len()], before[..]);
 
         open_vault(&root, "notes", PW).unwrap();
         assert!(rewritten(&root).contains(&edited.id));
         close_vault(&root, "notes").unwrap();
-        assert!(edited.spans_overwritten(&std::fs::read(&blob_seen).unwrap()));
+        assert!(edited.spans_overwritten(&blob_seen.read()));
         open_vault(&root, "notes", PW).unwrap();
         assert!(edited.reads(&root));
         close_vault(&root, "notes").unwrap();
@@ -3282,15 +3285,15 @@ mod erase_tests {
     /// overwrites its dead spans.
     #[test]
     fn the_rewritten_list_survives_a_crash_and_the_next_close_overwrites_the_spans() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let edited = Edited::new(&root);
-        let seen = hard_link(&edited.blob, &tmp.path().join("links"));
+        let seen = keep_file(&edited.blob);
         assert!(abandon_session(&vault_dir(&root)));
 
         open_vault(&root, "notes", PW).unwrap();
         assert!(rewritten(&root).contains(&edited.id));
         close_vault(&root, "notes").unwrap();
-        assert!(edited.spans_overwritten(&std::fs::read(&seen).unwrap()));
+        assert!(edited.spans_overwritten(&seen.read()));
         open_vault(&root, "notes", PW).unwrap();
         assert!(edited.reads(&root));
         close_vault(&root, "notes").unwrap();
@@ -3353,7 +3356,7 @@ mod erase_tests {
     #[test]
     fn an_open_with_no_list_for_its_tree_notes_every_file_rewritten() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             fs_write_file(&root, "notes", "/a.bin", &patterned(3 * CHUNK, 1)).unwrap();
             fs_write_file(&root, "notes", "/b.txt", b"small").unwrap();
             close_vault(&root, "notes").unwrap();
@@ -3364,7 +3367,7 @@ mod erase_tests {
             fs_write_range(&root, "notes", "/a.bin", 10, b"never sealed").unwrap();
             let written = crate::host_fs::symlink_metadata(&blob).unwrap().len();
             assert!(written > sealed);
-            let seen = hard_link(&blob, &tmp.path().join("links"));
+            let seen = keep_file(&blob);
             assert!(abandon_session(&vault_dir(&root)));
             crate::vault::remove_plain_leftover(&root, "notes", &test_job_id()).unwrap();
 
@@ -3380,7 +3383,7 @@ mod erase_tests {
                 "{mode:?}"
             );
             close_vault(&root, "notes").unwrap();
-            let after = std::fs::read(&seen).unwrap();
+            let after = seen.read();
             assert_eq!(
                 zeros(&after, sealed, written),
                 mode.overwrites(),

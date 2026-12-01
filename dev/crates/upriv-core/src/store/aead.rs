@@ -17,6 +17,7 @@ pub const KEY_LEN: usize = 32;
 pub const CONTENT_KEY_LEN: usize = 32;
 pub const INDEX_KEY_LEN: usize = 64;
 pub const RECORD_KEY_LEN: usize = 32;
+pub const LOGICAL_HASH_KEY_LEN: usize = 32;
 pub const XCHACHA_NONCE_LEN: usize = 24;
 /// Poly1305 tag appended by XChaCha20-Poly1305.
 pub const XCHACHA_TAG_LEN: usize = 16;
@@ -27,6 +28,7 @@ pub const AES_SIV_TAG_LEN: usize = 16;
 const HKDF_CONTENT_INFO: &[u8] = b"upriv-content-key-v1";
 const HKDF_INDEX_INFO: &[u8] = b"upriv-index-key-v1";
 const HKDF_RECORD_INFO: &[u8] = b"upriv-record-key-v1";
+const HKDF_LOGICAL_HASH_INFO: &[u8] = b"upriv-logical-hash-v1";
 
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
@@ -41,6 +43,7 @@ pub fn random_key() -> Zeroizing<[u8; KEY_LEN]> {
 pub type ContentKey = Zeroizing<[u8; CONTENT_KEY_LEN]>;
 pub type IndexKey = Zeroizing<[u8; INDEX_KEY_LEN]>;
 pub type RecordKey = Zeroizing<[u8; RECORD_KEY_LEN]>;
+pub type LogicalHashKey = Zeroizing<[u8; LOGICAL_HASH_KEY_LEN]>;
 
 /// One key per layer of the store, each its own HKDF label of one key of the
 /// keyring, so no layer shares a key with another.
@@ -52,6 +55,8 @@ pub struct LayerKeys {
     pub index: IndexKey,
     /// The recovery records blobs carry ([`super::record`]).
     pub record: RecordKey,
+    /// Keyed logical content digest written to `persistence.json`.
+    pub logical_hash: LogicalHashKey,
 }
 
 /// HKDF-SHA256, `salt=None` (RFC 5869 zeros). Intentional: IKM is a 32-byte
@@ -67,10 +72,14 @@ pub fn derive_layer_keys(key: &[u8; KEY_LEN]) -> Result<LayerKeys> {
     let mut record = Zeroizing::new([0u8; RECORD_KEY_LEN]);
     hk.expand(HKDF_RECORD_INFO, record.as_mut())
         .map_err(|_| store_err("HKDF record key expand failed"))?;
+    let mut logical_hash = Zeroizing::new([0u8; LOGICAL_HASH_KEY_LEN]);
+    hk.expand(HKDF_LOGICAL_HASH_INFO, logical_hash.as_mut())
+        .map_err(|_| store_err("HKDF logical hash key expand failed"))?;
     Ok(LayerKeys {
         content,
         index,
         record,
+        logical_hash,
     })
 }
 
