@@ -74,7 +74,7 @@ export function createMockVaultSecurityService(
       return { storage: input.storage };
     },
     async updateBlobs() {
-      return { keyCopies: "done", sizes: "done" };
+      return { keyCopies: "done", sizes: "done", checks: "done" };
     },
     async keyStatus() {
       return null;

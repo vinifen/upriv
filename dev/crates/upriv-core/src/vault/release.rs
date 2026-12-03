@@ -536,12 +536,16 @@ mod tests {
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, STORE_DIR_NAME};
-    use crate::session::{cancel_job, with_open_session};
+    #[cfg(unix)]
+    use crate::session::cancel_job;
+    use crate::session::with_open_session;
     use crate::store::{
         create_empty_store, delete_logical_path, flush_index, open_store, write_logical_file,
         KdfUnlockPreset, OpenedStore, VaultNode, CHUNK_SIZE, KEY_COPY_LEN,
     };
-    use crate::test_support::{open_vault_overwriting, patterned, test_job_id};
+    #[cfg(unix)]
+    use crate::test_support::test_job_id;
+    use crate::test_support::{open_vault_overwriting, patterned};
     use crate::vault::close_vault;
     use crate::vault::fs::{fs_flush, fs_read_file, fs_truncate, fs_write_file, fs_write_range};
 

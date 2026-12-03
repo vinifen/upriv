@@ -35,6 +35,7 @@ use super::erase::{DeleteMode, Eraser, Reach};
 use super::export_folder::{
     check_export_folder, ExportedFile, NumberedExportName, NumberedExportTarget,
 };
+use super::lost_data::{lost_since, LostData};
 use super::partial::{discard_partial, PartialWork};
 use super::persistence::{
     load_vault_persistence, update_vault_persistence, DeletingZip, VaultPersistence, WrittenZip,
@@ -182,6 +183,9 @@ pub(crate) struct WrittenBackup {
     /// The reference of the folder it is in.
     pub folder: String,
     pub switches: Vec<Switch>,
+    /// Older zips rotation kept in `saves/` because they hold data the vault
+    /// lost on the disk outside Upriv ([`super::lost_data`]).
+    pub kept: usize,
     taking: BackupSelections,
 }
 
@@ -1043,7 +1047,16 @@ pub(crate) fn backup_on_close(
         written.save_switches(root, &vault_dir);
         Ok(())
     });
-    match apply_retention(&vault_dir, vault_id, &written.folder, config, job) {
+    let (kept, rotated) = apply_retention(
+        &vault_dir,
+        vault_id,
+        &written.folder,
+        &written.path,
+        config,
+        job,
+    );
+    written.kept = kept;
+    match rotated {
         // Close now ended it; the next close's rotation finishes it.
         Ok(()) | Err(UprivError::JobCancelled) => {}
         Err(error) => log_prune_failed(vault_id, &error),
@@ -1176,6 +1189,7 @@ fn write_backup(
         path,
         folder,
         switches,
+        kept: 0,
         taking,
     })
 }
@@ -1667,25 +1681,35 @@ fn apply_retention(
     vault_dir: &Path,
     vault_id: &str,
     folder: &str,
+    newest: &Path,
     config: &VaultConfig,
     job: &Job,
-) -> Result<()> {
+) -> (usize, Result<()>) {
     if job.is_stopped() {
-        return Ok(());
+        return (0, Ok(()));
     }
     let setting = ReleaseSetting::of(config);
-    let targets = with_vault_dir_lock(vault_dir, || {
-        let targets = rotation_targets(vault_dir, vault_id, folder, config, setting.mode)?;
-        set_targets_aside(&targets)?;
-        Ok(targets)
-    })?;
+    let picked = with_vault_dir_lock(vault_dir, || {
+        let rotation = rotation_targets(vault_dir, vault_id, folder, newest, config, setting.mode)?;
+        let kept = keep_lost_data(vault_dir, vault_id, &rotation.keep);
+        set_targets_aside(&rotation.targets)?;
+        Ok((rotation.targets, kept))
+    });
+    let (targets, kept) = match picked {
+        Ok(picked) => picked,
+        Err(error) => return (0, Err(error)),
+    };
     if targets.is_empty() {
-        return Ok(());
+        return (kept, Ok(()));
     }
     // A job of its own, so the close's backup bar stays as it is.
     let erase = Job::stopped_by(job.stop_flag());
     let erased = erase.settle(erase_targets(&targets, setting.wipe, &erase));
-    let removed = with_vault_dir_lock(vault_dir, || drop_records(vault_dir, vault_id, &targets))?;
+    let removed =
+        match with_vault_dir_lock(vault_dir, || drop_records(vault_dir, vault_id, &targets)) {
+            Ok(removed) => removed,
+            Err(error) => return (kept, Err(error)),
+        };
     if removed > 0 {
         log_event(
             LogLevel::Info,
@@ -1697,33 +1721,96 @@ fn apply_retention(
             ],
         );
     }
-    erased
+    (kept, erased)
+}
+
+/// An older zip rotation keeps because it holds data the vault lost.
+struct KeepLost {
+    zip: PathBuf,
+    name: String,
+    lost: LostData,
+}
+
+/// What rotation does in the folder in use: the zips it erases, and the
+/// ones it keeps instead.
+struct Rotation {
+    targets: Vec<Target>,
+    keep: Vec<KeepLost>,
+}
+
+/// Move each zip of `keep` into `saves/` of its folder, where rotation never
+/// reaches it, and record the blobs whose bytes changed for the pass after
+/// the next open to read through. Returns how many moved. One that does not
+/// move stays a standard backup, listed, for the next close to weigh again.
+fn keep_lost_data(vault_dir: &Path, vault_id: &str, keep: &[KeepLost]) -> usize {
+    let mut kept = 0;
+    let mut changed: Vec<String> = Vec::new();
+    for one in keep {
+        let event = if move_into_saves(vault_dir, &one.zip, &one.name).is_ok() {
+            kept += 1;
+            changed.extend(one.lost.changed.iter().cloned());
+            "backup_kept_lost_data"
+        } else {
+            "backup_keep_failed"
+        };
+        log_event(
+            LogLevel::Warn,
+            event,
+            &[
+                ("id", vault_id),
+                ("changed", &one.lost.changed.len().to_string()),
+                ("gone", &one.lost.gone.len().to_string()),
+            ],
+        );
+    }
+    if !changed.is_empty() {
+        let noted = update_vault_persistence(vault_dir, vault_id, |persistence| {
+            persistence.note_changed_blobs(changed);
+        });
+        if noted.is_err() {
+            log_event(
+                LogLevel::Warn,
+                "vault_changed_blobs_unrecorded",
+                &[("id", vault_id)],
+            );
+        }
+    }
+    kept
 }
 
 /// What rotation erases in `folder`, the folder in use, recorded on the disk
 /// before any is set aside: every delete of a zip there that did not finish,
 /// with its own mode, then each zip beyond what `config` keeps that no copy
-/// reads, with `mode`. One write of `persistence.json` records the new ones
-/// and drops the zips gone from the folder from the list of zips Upriv wrote.
-/// Call under the vault folder's lock, where a copy takes the zips it reads.
+/// reads, with `mode`. A zip beyond them that holds data the vault lost
+/// outside Upriv since, against `newest`, the zip this close wrote, is kept
+/// instead ([`super::lost_data`]). One write of `persistence.json` records
+/// the new ones and drops the zips gone from the folder from the list of
+/// zips Upriv wrote. Call under the vault folder's lock, where a copy takes
+/// the zips it reads.
 fn rotation_targets(
     vault_dir: &Path,
     vault_id: &str,
     folder: &str,
+    newest: &Path,
     config: &VaultConfig,
     mode: DeleteMode,
-) -> Result<Vec<Target>> {
+) -> Result<Rotation> {
+    let mut rotation = Rotation {
+        targets: Vec::new(),
+        keep: Vec::new(),
+    };
     let Some(saved) = load_vault_persistence(vault_dir)? else {
-        return Ok(Vec::new());
+        return Ok(rotation);
     };
     let dir = if folder == DATA_FOLDER_REF {
         vault_dir.join(BACKUPS_DIR)
     } else {
         match saved.folder(folder) {
             Some(found) => PathBuf::from(&found.dir),
-            None => return Ok(Vec::new()),
+            None => return Ok(rotation),
         }
     };
+    let store = vault_dir.join(STORE_DIR_NAME);
     let dir_text = dir.to_string_lossy();
     let in_folder = |reference: &str| {
         reference == folder
@@ -1761,6 +1848,16 @@ fn rotation_targets(
             remaining.push(written.clone());
         } else if ensure_backups_not_read(vault_dir, std::slice::from_ref(&standard)).is_err() {
             remaining.push(written.clone());
+        } else if let Some(lost) = stamp_from_zip_name(&written.name)
+            .map(|stamp| lost_since(&standard, &stamp, newest, &store))
+            .filter(|lost| !lost.is_empty())
+        {
+            remaining.push(written.clone());
+            rotation.keep.push(KeepLost {
+                zip: standard,
+                name: written.name.clone(),
+                lost,
+            });
         } else {
             targets.push(Target {
                 base: dir.clone(),
@@ -1782,7 +1879,8 @@ fn rotation_targets(
             persistence.drop_empty_folders();
         })?;
     }
-    Ok(targets)
+    rotation.targets = targets;
+    Ok(rotation)
 }
 
 /// Delete, pin, rename, and forget run under the vault's directory lock and
@@ -3554,18 +3652,22 @@ mode = "encrypted_dir"
         assert!(!zip.host_exists());
     }
 
-    /// Rotation by `notes`'s config, keeping its last zip.
+    /// Rotation by `notes`'s config, keeping its last zip, after the newest
+    /// zip of its data folder.
     fn keep_last_one(vault_dir: &Path) -> Result<()> {
         let mut config = load_vault_config(vault_dir).unwrap();
         config.backup.mode = VaultBackupMode::KeepLast;
         config.backup.keep_last = 1;
-        apply_retention(
+        let newest = backup_zips_newest_first(vault_dir).remove(0);
+        let (_, rotated) = apply_retention(
             vault_dir,
             "notes",
             DATA_FOLDER_REF,
+            &newest,
             &config,
             &Job::untracked(),
-        )
+        );
+        rotated
     }
 
     #[test]
@@ -4921,5 +5023,145 @@ mode = "encrypted_dir"
         // Renaming an earlier-password backup preserves its different_password flag.
         let renamed = rename_backup(&root, "notes", &before.key, "Old snapshot").unwrap();
         assert!(renamed.different_password);
+    }
+
+    mod lost_data {
+        use super::*;
+        use crate::vault::{close_vault, fs_write_file, open_vault, update_blobs};
+        use std::time::{Duration, SystemTime};
+
+        const PW: &[u8] = b"pass-word-ok";
+
+        /// `notes`, keeping one standard backup, closed after `a.txt` and
+        /// `b.txt` were written: its data folder holds that close's zip.
+        fn notes_with_a_backup() -> (tempfile::TempDir, VaultRoot) {
+            let (tmp, root) = vault_root_with(&[]);
+            let mut config = sample_config("notes", "Notes");
+            config.backup.keep_last = 1;
+            create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+            open_vault(&root, "notes", PW).unwrap();
+            fs_write_file(&root, "notes", "/a.txt", &[b'a'; 4000]).unwrap();
+            fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
+            close_vault(&root, "notes").unwrap();
+            (tmp, root)
+        }
+
+        fn blob_of(root: &VaultRoot, path: &str) -> (String, PathBuf) {
+            let store = root.vault_store_dir("notes").unwrap();
+            let opened = crate::store::open_store(&store, PW).unwrap();
+            let (file_id, _, _) = opened.index.find(path).unwrap().as_file().unwrap();
+            let blob = crate::store::blob_path(&store, file_id).unwrap();
+            (file_id.to_string(), blob)
+        }
+
+        /// Make every blob of `notes` read as last changed two days ago:
+        /// written long before its backup.
+        fn age_blobs(root: &VaultRoot) {
+            let then = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+            let store = root.vault_store_dir("notes").unwrap();
+            for (blob, _) in crate::store::list_blobs(&store).unwrap() {
+                std::fs::File::options()
+                    .write(true)
+                    .open(&blob)
+                    .unwrap()
+                    .set_modified(then)
+                    .unwrap();
+            }
+        }
+
+        /// Flip one byte of the first piece of `blob`, as a drive might.
+        fn flip_a_byte(blob: &Path) {
+            let mut bytes = std::fs::read(blob).unwrap();
+            let at = crate::store::KEY_COPY_LEN as usize + 100;
+            bytes[at] ^= 0x01;
+            std::fs::write(blob, bytes).unwrap();
+        }
+
+        /// Open `notes`, write `c.txt`, and close: a backup and a rotation.
+        fn close_with_a_change(root: &VaultRoot) -> crate::vault::CloseVaultOutcome {
+            open_vault(root, "notes", PW).unwrap();
+            fs_write_file(root, "notes", "/c.txt", b"third").unwrap();
+            close_vault(root, "notes").unwrap()
+        }
+
+        fn standard_and_saves(root: &VaultRoot) -> (usize, usize) {
+            let entries = list_backups(root, "notes").unwrap();
+            let saved = entries.iter().filter(|entry| entry.saved).count();
+            (entries.len() - saved, saved)
+        }
+
+        fn changed_blobs(root: &VaultRoot) -> Vec<String> {
+            load_vault_persistence(root.vault_dir("notes").unwrap())
+                .unwrap()
+                .unwrap()
+                .changed_blobs
+        }
+
+        #[test]
+        fn a_blob_changed_on_the_disk_keeps_the_older_backup_and_its_file_is_checked() {
+            let (_tmp, root) = notes_with_a_backup();
+            let (file_id, blob) = blob_of(&root, "a.txt");
+            age_blobs(&root);
+            flip_a_byte(&blob);
+            age_blobs(&root);
+
+            let closed = close_with_a_change(&root);
+
+            assert_eq!(closed.backup_kept, 1);
+            assert_eq!(standard_and_saves(&root), (1, 1), "the older zip is a save");
+            assert_eq!(changed_blobs(&root), [file_id]);
+
+            // The pass after the next open reads the file through and marks it.
+            open_vault(&root, "notes", PW).unwrap();
+            let ended = update_blobs(&root, "notes", &test_job_id()).unwrap();
+            assert_eq!(ended.checks, crate::vault::Checks::Done);
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let marks = crate::session::with_open_session(&vault_dir, |session| {
+                Ok([
+                    session.index.find("a.txt").unwrap().problem,
+                    session.index.find("b.txt").unwrap().problem,
+                ])
+            })
+            .unwrap();
+            assert_eq!(marks, [Some(crate::store::FileProblem::Damaged), None]);
+            assert!(changed_blobs(&root).is_empty());
+            close_vault(&root, "notes").unwrap();
+        }
+
+        #[test]
+        fn a_blob_gone_from_the_disk_keeps_the_older_backup() {
+            let (_tmp, root) = notes_with_a_backup();
+            let (_, blob) = blob_of(&root, "a.txt");
+            std::fs::remove_file(&blob).unwrap();
+
+            let closed = close_with_a_change(&root);
+
+            assert_eq!(closed.backup_kept, 1);
+            assert_eq!(standard_and_saves(&root), (1, 1));
+            assert!(
+                changed_blobs(&root).is_empty(),
+                "a missing file is marked by the open"
+            );
+        }
+
+        #[test]
+        fn a_file_the_vault_wrote_since_or_a_recent_change_is_no_finding() {
+            let (_tmp, root) = notes_with_a_backup();
+            age_blobs(&root);
+            open_vault(&root, "notes", PW).unwrap();
+            fs_write_file(&root, "notes", "/a.txt", b"rewritten").unwrap();
+            let closed = close_vault(&root, "notes").unwrap();
+            assert_eq!(closed.backup_kept, 0);
+            assert_eq!(standard_and_saves(&root), (1, 0));
+
+            // A change within the last day may be the vault's own on a drive
+            // whose clock differs: it is not checked.
+            let (_, blob) = blob_of(&root, "b.txt");
+            flip_a_byte(&blob);
+            let closed = close_with_a_change(&root);
+            assert_eq!(closed.backup_kept, 0);
+            assert_eq!(standard_and_saves(&root), (1, 0));
+            assert!(changed_blobs(&root).is_empty());
+        }
     }
 }

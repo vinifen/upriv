@@ -92,7 +92,7 @@ pub use vault::{
     unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage, vault_key_status,
     vault_list_item, wait_for_partial_wipes, wait_for_previous_app, AttachAnswer, AttachDecision,
     BackupDeleteOutcome, BackupDeletingEntry, BackupEntry, BackupListing, BackupSection,
-    BackupSkip, BlobsUpdate, BlockedItems, ChosenItem, CloseState, CloseVaultOutcome,
+    BackupSkip, BlobsUpdate, BlockedItems, Checks, ChosenItem, CloseState, CloseVaultOutcome,
     DataFolderApplied, DataFolderApply, DataFolderContent, DataFolderDetails, DataFolderExport,
     DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings,
     ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, HeldFile,

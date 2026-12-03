@@ -16,10 +16,18 @@ export type KeyCopies = "done" | "waiting";
 /** Where the blobs' sizes stand once the pass after an open ends: rounded, or not, as the vault says. */
 export type Sizes = "done" | "waiting";
 
+/**
+ * Where the checks stand once the pass after an open ends: every file whose
+ * data a close found changed on the disk outside Upriv was read through, or
+ * some wait for the next open.
+ */
+export type Checks = "done" | "waiting";
+
 /** What the pass after an open left (`vault_blobs_update`). */
 export interface BlobsUpdate {
   keyCopies: KeyCopies;
   sizes: Sizes;
+  checks: Checks;
 }
 
 /** What a password change did (`vault_change_password`). */
@@ -74,6 +82,10 @@ function parseSizes(raw: unknown): Sizes {
   return raw === "waiting" ? "waiting" : "done";
 }
 
+function parseChecks(raw: unknown): Checks {
+  return raw === "waiting" ? "waiting" : "done";
+}
+
 function body(raw: unknown): Record<string, unknown> {
   return typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
 }
@@ -105,10 +117,14 @@ export function parseUnlockRamChangeResult(raw: unknown): UnlockRamChangeResult 
   };
 }
 
-/** `vault_blobs_update`: `{ keyCopies, sizes }`. */
+/** `vault_blobs_update`: `{ keyCopies, sizes, checks }`. */
 export function parseBlobsUpdate(raw: unknown): BlobsUpdate {
   const record = body(raw);
-  return { keyCopies: parseKeyCopies(record.keyCopies), sizes: parseSizes(record.sizes) };
+  return {
+    keyCopies: parseKeyCopies(record.keyCopies),
+    sizes: parseSizes(record.sizes),
+    checks: parseChecks(record.checks),
+  };
 }
 
 /** `vault_key_status`: null while the vault has no open session. */

@@ -5,7 +5,7 @@
 use crate::host_fs::File;
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -480,6 +480,35 @@ pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
     ranges.retain(|&(_, len)| len > 0);
     ranges.sort_unstable();
     Some(ranges)
+}
+
+/// The length and CRC-32 of each blob the backup zip at `path` holds, by its
+/// file id, from the central directory alone. `None` when the zip does not
+/// read.
+pub(crate) fn backup_zip_blob_sums(path: &Path) -> Option<HashMap<String, (u64, u32)>> {
+    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
+    let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
+    let mut sums = HashMap::new();
+    for at in 0..archive.len() {
+        let entry = archive.by_index_raw(at).ok()?;
+        let file_id = entry
+            .name()
+            .strip_prefix(&data)
+            .and_then(|blob| blob_file_id(Path::new(blob)));
+        if let Some(file_id) = file_id.filter(|_| !entry.is_dir()) {
+            sums.insert(file_id.to_string(), (entry.size(), entry.crc32()));
+        }
+    }
+    Some(sums)
+}
+
+/// The positions list of the backup zip at `path`, when it counts for the
+/// index file the zip holds beside it.
+pub(crate) fn backup_zip_positions(path: &Path) -> Option<PositionsList> {
+    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
+    zip_positions(&mut archive)
 }
 
 /// The positions list of a backup zip, when it counts for the index file the

@@ -95,8 +95,9 @@ function importedIntoLine(result: ImportedInto, name: string, t: Translate): str
 
 /**
  * The toast an import into `vaultName` ends with: what came in and what was
- * left out, or the stop; then what its close adds (a backup that failed, or
- * a backup folder that switched), and a storage value its unlock reset.
+ * left out, or the stop; then what its close adds (a backup that failed, an
+ * older backup kept for data lost on the disk, or a backup folder that
+ * switched), and a storage value its unlock reset.
  * `vaultNameOf` names the vaults a switch names.
  */
 export function importedIntoText(
@@ -110,6 +111,9 @@ export function importedIntoText(
   if (close.backupFailed) {
     parts.push(t(backupCloseFailureToastKey(close.backupFailure), { name: vaultName }));
   } else {
+    if (close.backupKept > 0) {
+      parts.push(t("toast.backup_on_close.kept_lost_data", { name: vaultName }));
+    }
     const switched = switchesMessage(close.backupSwitches, t, vaultNameOf);
     if (switched) parts.push(switched);
   }

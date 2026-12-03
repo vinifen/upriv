@@ -264,9 +264,9 @@ export function useVaultLifecycle({
   const plainCloseRef = useRef<Map<string, PlainCloseSummary | null>>(new Map());
   const backupFailureRef = useRef<Map<string, BackupFailureReason>>(new Map());
   const backupSwitchesRef = useRef<Map<string, FolderSwitch[]>>(new Map());
-  /** Why each close backed up files that did not change, and where the zip went. */
+  /** Why each close backed up files that did not change, where the zip went, and what it kept. */
   const backupReasonRef = useRef<
-    Map<string, Pick<CloseVaultOutcome, "backupReason" | "backupFolder">>
+    Map<string, Pick<CloseVaultOutcome, "backupReason" | "backupFolder" | "backupKept">>
   >(new Map());
 
   /** A vault's name for a toast, by id. */
@@ -802,6 +802,14 @@ export function useVaultLifecycle({
               if (backupFailure) {
                 showToast(
                   t(backupCloseFailureToastKey(backupFailure), { name }),
+                  BACKUP_CLOSE_TOAST_MS,
+                );
+                return;
+              }
+              // Data lost on the disk is told even in a Close all.
+              if (backupReason && backupReason.backupKept > 0) {
+                showToast(
+                  t("toast.backup_on_close.kept_lost_data", { name }),
                   BACKUP_CLOSE_TOAST_MS,
                 );
                 return;

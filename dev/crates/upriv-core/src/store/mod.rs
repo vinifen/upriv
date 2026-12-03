@@ -85,7 +85,6 @@ pub use listing::{
     SEARCH_MATCH_LIMIT,
 };
 pub use locked::harden_process_memory;
-#[cfg(test)]
 pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
 #[cfg(all(test, unix))]

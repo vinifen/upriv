@@ -550,6 +550,22 @@ pub(crate) fn forget_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
     })
 }
 
+/// Carry every record of the vault `from` over to `to`: its folder took that
+/// id outside Upriv. An id that already has records keeps its own.
+pub(crate) fn move_vault_records(root: &VaultRoot, from: &str, to: &str) -> Result<()> {
+    with_state_lock(|| {
+        let mut state = load_runtime_state_locked(root)?;
+        if state.vaults.contains_key(to) {
+            return Ok(());
+        }
+        let Some(entry) = state.vaults.remove(from) else {
+            return Ok(());
+        };
+        state.vaults.insert(to.to_string(), entry);
+        save_runtime_state(root, &state)
+    })
+}
+
 /// True when this process holds the session or a live lock still owns the vault.
 pub(crate) fn vault_is_live(root: &VaultRoot, id: &str) -> bool {
     if let Ok(dir) = root.vault_dir(id) {

@@ -43,8 +43,8 @@ use super::erase::{erase_dead_spans, erase_waiting};
 use super::header_commit::{next_generation, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::{
-    load_vault_persistence, save_vault_persistence, update_vault_persistence, BackupDeviceRecord,
-    VaultPersistence,
+    load_vault_persistence, recorded_files_bytes, save_vault_persistence, update_vault_persistence,
+    BackupDeviceRecord, VaultPersistence,
 };
 use super::positions::PositionsList;
 use super::release::ReleaseSetting;
@@ -551,6 +551,10 @@ pub struct CloseVaultOutcome {
     pub backup_reason: Option<CloseBackupReason>,
     /// The folder the close's zip went to; `None` when it wrote none.
     pub backup_folder: Option<String>,
+    /// Older backups the close's rotation kept in `saves/` instead of
+    /// deleting them: they hold data the vault lost on the disk outside
+    /// Upriv (`vault::lost_data`).
+    pub backup_kept: usize,
     /// What happened to a plaintext vault's folder.
     pub plain: Option<super::plain::PlainCloseSummary>,
     /// Zips of this vault are recorded in folders outside the data folder,
@@ -617,6 +621,8 @@ struct CloseBackupReport {
     reason: Option<CloseBackupReason>,
     /// The folder the zip went to.
     folder: Option<String>,
+    /// Older zips rotation kept because they hold data the vault lost.
+    kept: usize,
     /// Whether zips are recorded outside the data folder once the zip and
     /// its rotation are recorded; `None` when no zip was.
     outside_backups: Option<bool>,
@@ -706,6 +712,7 @@ fn write_close_backup(
                     .map(|folder| folder.to_string_lossy().into_owned()),
                 switches: written.switches,
                 reason,
+                kept: written.kept,
                 outside_backups,
             }
         }
@@ -1147,7 +1154,12 @@ fn close_vault_inner(
             VaultPersistence::closed(session.vault_id.clone(), String::new(), None)
         });
         persistence.mark_closed(session.vault_id.clone(), display_name, hash);
-        persistence.files_bytes = Some(super::files_bytes(&session.index));
+        // A config that does not read hides sizes, as the default does.
+        let hide_sizes = read.is_none_or(|config| config.security.hide_sizes);
+        persistence.files_bytes = Some(recorded_files_bytes(
+            super::files_bytes(&session.index),
+            hide_sizes,
+        ));
         save_vault_persistence(&vault_dir, &persistence)?;
         if pin_backup {
             backup_pinned = pin_newest_backup(root, vault_id);
@@ -1243,6 +1255,7 @@ fn close_vault_inner(
         backup_switches: report.switches,
         backup_reason: report.reason,
         backup_folder: report.folder,
+        backup_kept: report.kept,
         plain,
         outside_backups: report.outside_backups.unwrap_or(flushed.outside_backups),
     })
@@ -1692,6 +1705,39 @@ mode = "encrypted_dir"
         assert_eq!(saved.backup_folder_id.as_deref(), Some("earlier-name"));
         assert_eq!(saved.backups_written.len(), 2);
         assert_eq!(saved.persistence, "closed");
+    }
+
+    #[test]
+    fn a_close_records_the_files_size_rounded_while_sizes_are_hidden() {
+        for hide_sizes in [true, false] {
+            let (_tmp, root) = vault_root_with(&[]);
+            let mut config = sample_config("notes", "Notes");
+            config.security.hide_sizes = hide_sizes;
+            create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+            open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            crate::vault::fs_write_file(&root, "notes", "/a.bin", &[7u8; 100_001]).unwrap();
+            close_vault(&root, "notes").unwrap();
+
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let opened = open_store(
+                vault_dir.join(crate::paths::STORE_DIR_NAME),
+                b"pass-word-ok",
+            )
+            .unwrap();
+            let exact = crate::vault::files_bytes(&opened.index);
+            assert_ne!(crate::store::padme(exact), exact, "the size must round");
+            let expected = if hide_sizes {
+                crate::store::padme(exact)
+            } else {
+                exact
+            };
+            let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+            assert_eq!(
+                saved.files_bytes,
+                Some(expected),
+                "hide_sizes = {hide_sizes}"
+            );
+        }
     }
 
     #[test]

@@ -45,6 +45,47 @@ pub fn filename_stamp_to_iso(stamp: &str) -> Option<String> {
     ))
 }
 
+/// Filename stamp `YYYYMMDDHHmmss` (UTC) → the instant it names. `None` when
+/// `stamp` is not 14 digits of a real UTC date and time from 1970 on.
+pub fn filename_stamp_to_time(stamp: &str) -> Option<SystemTime> {
+    if stamp.len() != 14 || !stamp.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let part = |from: usize, to: usize| stamp[from..to].parse::<u32>().ok();
+    let parts = (
+        part(0, 4)?,
+        part(4, 6)?,
+        part(6, 8)?,
+        part(8, 10)?,
+        part(10, 12)?,
+        part(12, 14)?,
+    );
+    let (y, mo, d, h, mi, s) = parts;
+    if y < 1970 || !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let days = days_from_civil(i64::from(y), mo, d);
+    let seconds = u64::try_from(days).ok()? * 86_400
+        + u64::from(h) * 3_600
+        + u64::from(mi) * 60
+        + u64::from(s);
+    // A day past its month, an hour past 23, or a second past 59 reads back
+    // as another stamp.
+    (utc_ymdhms(seconds) == parts).then(|| UNIX_EPOCH + Duration::from_secs(seconds))
+}
+
+/// Days from 1970-01-01 to the UTC date `y-m-d` (Howard Hinnant civil
+/// algorithm, the inverse of [`utc_ymdhms`]'s).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (i64::from(m) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Calendar UTC components from Unix seconds (Howard Hinnant civil algorithm).
 pub fn utc_ymdhms(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
     let mut secs = seconds;
@@ -100,6 +141,34 @@ mod tests {
     fn known_unix_second() {
         let (y, mo, d, h, mi, s) = utc_ymdhms(1_780_056_000);
         assert_eq!((y, mo, d, h, mi, s), (2026, 5, 29, 12, 0, 0));
+    }
+
+    #[test]
+    fn a_filename_stamp_names_its_instant() {
+        let at = |stamp: &str| {
+            filename_stamp_to_time(stamp)
+                .map(|time| time.duration_since(UNIX_EPOCH).unwrap().as_secs())
+        };
+        assert_eq!(at("19700101000000"), Some(0));
+        assert_eq!(at("20260529120000"), Some(1_780_056_000));
+        assert_eq!(at("20240229235959"), Some(1_709_251_199));
+        for seconds in [0, 951_782_400, 1_780_056_000, 4_102_444_799] {
+            let (y, mo, d, h, mi, s) = utc_ymdhms(seconds);
+            let stamp = format!("{y:04}{mo:02}{d:02}{h:02}{mi:02}{s:02}");
+            assert_eq!(at(&stamp), Some(seconds), "{stamp}");
+        }
+        for wrong in [
+            "20230229000000",
+            "20261301000000",
+            "20261200000000",
+            "20261231240000",
+            "20261231235960",
+            "19691231235959",
+            "2026123123595",
+            "2026123123595x",
+        ] {
+            assert_eq!(at(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

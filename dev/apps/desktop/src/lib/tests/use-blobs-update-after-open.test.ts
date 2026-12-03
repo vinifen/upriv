@@ -41,7 +41,7 @@ describe("useBlobsUpdateAfterOpen", () => {
     expect(first).not.toBe(second);
 
     await act(async () => {
-      answer.resolve({ keyCopies: "done", sizes: "waiting" });
+      answer.resolve({ keyCopies: "done", sizes: "waiting", checks: "done" });
       await settled();
     });
     act(() => result.current("notes"));

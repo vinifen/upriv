@@ -52,7 +52,7 @@
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -1016,6 +1016,9 @@ pub(crate) struct RebuiltTree {
     pub left: usize,
     /// Blobs nothing names: no record opens, and no backup names them.
     pub unnamed: usize,
+    /// Folders and empty files the newest backup gave back: they have no
+    /// blob, so nothing else names them.
+    pub empties: usize,
 }
 
 /// What a rebuild reads to name a store's blobs.
@@ -1047,9 +1050,11 @@ struct Named {
 /// path, and each folder above it is made. A path a newer file took, or one
 /// under a file, is left: that blob stays in `data/`, as does every blob
 /// nothing names, and the next unlock sets them aside in `held/`. Nothing is
-/// moved, rewritten, or deleted here. Empty folders and empty files have no
-/// blob, so they do not come back. The tree's save count goes on from the
-/// highest one it read.
+/// moved, rewritten, or deleted here. Folders and empty files have no blob:
+/// those of the newest backup whose index opens come back where their paths
+/// are free ([`place_empties`]), so a folder that was emptied or removed
+/// after that backup may come back too. The tree's save count goes on from
+/// the highest one it read.
 pub(crate) fn rebuild_tree(
     store_dir: &Path,
     sources: &RebuildSources<'_>,
@@ -1071,7 +1076,7 @@ pub(crate) fn rebuild_tree(
     let backups = super::held::name_from_backups(&blobs, sources.keys, sources.backup_zips);
     let mut named: Vec<Named> = Vec::with_capacity(blobs.len());
     let mut unnamed = 0;
-    for (record, backup) in records.into_iter().zip(backups) {
+    for (record, backup) in records.into_iter().zip(backups.files) {
         let from_record = record.map(|record| Named {
             node: record.node,
             save: record.save,
@@ -1103,6 +1108,10 @@ pub(crate) fn rebuild_tree(
             left += 1;
         }
     }
+    let empties = backups
+        .newest
+        .as_ref()
+        .map_or(0, |tree| place_empties(&mut index, tree, &blobs));
     index
         .check_tree()
         .map_err(|problem| record_error(&format!("rebuilt tree: {problem}")))?;
@@ -1112,7 +1121,39 @@ pub(crate) fn rebuild_tree(
         from_backups,
         left,
         unnamed,
+        empties,
     })
+}
+
+/// Put each folder and empty file of `tree` into `index` where its path is
+/// free, with the folders above it. An empty file whose id another file or a
+/// blob of `blobs` holds stays out: an id names one file. Returns how many
+/// came back, the folders made on the way not counted.
+fn place_empties(index: &mut VaultIndex, tree: &VaultIndex, blobs: &[(PathBuf, String)]) -> usize {
+    let mut taken: HashSet<String> = blobs.iter().map(|(_, id)| id.clone()).collect();
+    taken.extend(
+        index
+            .nodes()
+            .iter()
+            .filter_map(|node| node.as_file().map(|(id, _, _)| id.to_string())),
+    );
+    let mut placed = 0;
+    for node in tree.nodes() {
+        let free = match node.as_file() {
+            Some((id, 0, _)) => taken.insert(id.to_string()),
+            Some(_) => false,
+            None => node.is_dir(),
+        };
+        if !free {
+            continue;
+        }
+        let mut node = node.clone();
+        node.problem = None;
+        if place(index, node) {
+            placed += 1;
+        }
+    }
+    placed
 }
 
 /// Put `node` in `index` with the folders above it, when its path is free and

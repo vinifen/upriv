@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  vaultRowJobWork,
-  type JobProgress,
-  type VaultRow,
-  type VaultRowWork,
-} from "../domain";
+import { vaultRowJobWork, type JobProgress, type VaultRow, type VaultRowWork } from "../domain";
 import type { JobService } from "../services";
 import { JOB_PROGRESS_POLL_MS } from "./useJobProgress";
 import { scheduleInterval } from "./schedule";

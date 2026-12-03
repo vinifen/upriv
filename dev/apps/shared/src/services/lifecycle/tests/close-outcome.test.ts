@@ -14,6 +14,7 @@ describe("parseCloseVaultOutcome", () => {
         backupSwitches: [],
         backupReason: "moved",
         backupFolder: "/mnt/usb/upriv-notes-backups",
+        backupKept: 1,
         plain: null,
         outsideBackups: true,
       }),
@@ -23,6 +24,7 @@ describe("parseCloseVaultOutcome", () => {
       backupSwitches: [],
       backupReason: "moved",
       backupFolder: "/mnt/usb/upriv-notes-backups",
+      backupKept: 1,
       plain: null,
       outsideBackups: true,
     });
@@ -34,10 +36,13 @@ describe("parseCloseVaultOutcome", () => {
       backupFailure: "melted",
       backupReason: "because",
       backupFolder: 7,
+      backupKept: -2,
     });
     expect(outcome.backupFailure).toBe("other");
     expect(outcome.backupReason).toBeNull();
     expect(outcome.backupFolder).toBeNull();
+    expect(outcome.backupKept).toBe(0);
+    expect(parseCloseVaultOutcome({ backupKept: 1.5 }).backupKept).toBe(0);
   });
 
   it("reads anything that is not an answer as a close with nothing to report", () => {
@@ -48,6 +53,7 @@ describe("parseCloseVaultOutcome", () => {
         backupSwitches: [],
         backupReason: null,
         backupFolder: null,
+        backupKept: 0,
         plain: null,
         outsideBackups: false,
       });

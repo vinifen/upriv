@@ -130,6 +130,12 @@ impl PositionsList {
     pub(crate) fn runs_of(&self, file_id: &str) -> Option<&[u64]> {
         self.blobs.get(file_id)?.runs.as_deref()
     }
+
+    /// True when a file of the tree the list was written for holds data in
+    /// the blob `file_id`, placed or `old`.
+    pub(crate) fn names(&self, file_id: &str) -> bool {
+        self.blobs.contains_key(file_id)
+    }
 }
 
 /// The list `bytes` hold, when it counts for the index file whose hash is

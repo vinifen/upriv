@@ -73,22 +73,49 @@ pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
     Ok(parsed)
 }
 
-/// Parse `vaults/<id>/config.toml` without requiring `[vault].id` to match the
-/// directory name. Returns `None` when the file is missing, is a symlink, or
-/// does not parse cleanly.
-pub(crate) fn parse_vault_config_any_id(vault_dir: &Path) -> Option<VaultConfig> {
-    let path = vault_config_path(vault_dir);
-    let meta = crate::host_fs::symlink_metadata(&path).ok()?;
-    if meta.file_type().is_symlink() || !meta.host_is_file() {
-        return None;
-    }
-    let raw = crate::host_fs::read_to_string(&path).ok()?;
-    parse_vault_config_toml(&raw, &path).ok()
+/// What a vault folder's `config.toml` holds, read with no check of
+/// `[vault].id` against the folder's name.
+#[derive(Debug)]
+pub(crate) enum ConfigFile {
+    /// It parses.
+    Parsed(Box<VaultConfig>),
+    /// There is none.
+    Absent,
+    /// It was read whole and does not parse.
+    Invalid,
+    /// It is a link or no regular file, or reading it failed (`EIO`,
+    /// `EACCES`, …): what it holds is unknown, so nothing may replace it.
+    Unknown,
 }
 
-/// Minimal safe `VaultConfig` written when recovering a vault whose
-/// `config.toml` is missing or corrupt: always `encrypted_dir` with unlocked
-/// folder attachment off.
+/// Read `vaults/<id>/config.toml` of `vault_dir` as [`ConfigFile`].
+pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
+    let path = vault_config_path(vault_dir);
+    match crate::host_fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.host_is_file() => {
+            return ConfigFile::Unknown;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Absent,
+        Err(_) => return ConfigFile::Unknown,
+    }
+    let raw = match crate::host_fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Absent,
+        Err(_) => return ConfigFile::Unknown,
+    };
+    match std::str::from_utf8(&raw)
+        .ok()
+        .and_then(|text| parse_vault_config_toml(text, &path).ok())
+    {
+        Some(config) => ConfigFile::Parsed(Box::new(config)),
+        None => ConfigFile::Invalid,
+    }
+}
+
+/// The `config.toml` written for a vault folder whose own is missing or does
+/// not parse: `encrypted_dir`, its unlocked folder off, every other setting
+/// at its default.
 pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
     let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
         encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,

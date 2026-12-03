@@ -301,10 +301,11 @@ export function useVaultLifecycleActions({
   lifecycleRequestRef.current = lifecycleRequest;
   const plainCloseRef = useRef<PlainCloseSummary | null>(null);
   const backupFailureRef = useRef<BackupFailureReason | null>(null);
-  /** Why the close backed up files that did not change, and where the zip went. */
-  const backupReasonRef = useRef<Pick<CloseVaultOutcome, "backupReason" | "backupFolder"> | null>(
-    null,
-  );
+  /** Why the close backed up files that did not change, where the zip went, and what it kept. */
+  const backupReasonRef = useRef<Pick<
+    CloseVaultOutcome,
+    "backupReason" | "backupFolder" | "backupKept"
+  > | null>(null);
   const [placeVaultId, setPlaceVaultId] = useState<string | null>(null);
   const [placeSubmitting, setPlaceSubmitting] = useState(false);
   /**
@@ -1117,6 +1118,14 @@ export function useVaultLifecycleActions({
               if (backupFailure) {
                 showToast(
                   t(backupCloseFailureToastKey(backupFailure), { name: vault.displayName }),
+                  BACKUP_CLOSE_TOAST_MS,
+                );
+                return;
+              }
+              // Data lost on the disk is told even in a Close all.
+              if (backupReason && backupReason.backupKept > 0) {
+                showToast(
+                  t("toast.backup_on_close.kept_lost_data", { name: vault.displayName }),
                   BACKUP_CLOSE_TOAST_MS,
                 );
                 return;

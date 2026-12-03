@@ -145,13 +145,15 @@ describe("key change results", () => {
     });
   });
 
-  it("reads where the pass after an open left the key copies and the sizes", () => {
-    expect(parseBlobsUpdate({ keyCopies: "done", sizes: "waiting" })).toEqual({
+  it("reads where the pass after an open left the key copies, the sizes, and the checks", () => {
+    expect(parseBlobsUpdate({ keyCopies: "done", sizes: "waiting", checks: "waiting" })).toEqual({
       keyCopies: "done",
       sizes: "waiting",
+      checks: "waiting",
     });
-    expect(parseBlobsUpdate({ keyCopies: "soon" })).toEqual({ keyCopies: "done", sizes: "done" });
-    expect(parseBlobsUpdate(null)).toEqual({ keyCopies: "done", sizes: "done" });
+    const done = { keyCopies: "done", sizes: "done", checks: "done" };
+    expect(parseBlobsUpdate({ keyCopies: "soon", checks: "later" })).toEqual(done);
+    expect(parseBlobsUpdate(null)).toEqual(done);
   });
 
   it("reads the key status of an open vault only", () => {

@@ -102,7 +102,8 @@ pub struct VaultPersistence {
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
-    /// About what the vault's files hold, in bytes, as the index counts them.
+    /// About what the vault's files hold, in bytes, as the index counts them
+    /// ([`recorded_files_bytes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_bytes: Option<u64>,
     /// The save count of the tree a normal close sealed and then overwrote
@@ -130,6 +131,13 @@ pub struct VaultPersistence {
     /// One record per device ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub backup_devices: BTreeMap<DeviceId, BackupDeviceRecord>,
+    /// Blobs whose bytes changed on the disk though Upriv last wrote them
+    /// well before an older backup, by file id, as a close's rotation found
+    /// them (`vault::lost_data`): the pass after the next open reads each
+    /// file that holds data in one through, so a part that no longer opens
+    /// marks it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_blobs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_close_ok_at: Option<String>,
     pub persistence: String,
@@ -149,6 +157,7 @@ impl VaultPersistence {
             backups_written: Vec::new(),
             backups_deleting: Vec::new(),
             backup_devices: BTreeMap::new(),
+            changed_blobs: Vec::new(),
             last_close_ok_at: Some(utc_timestamp_iso_millis()),
             persistence: "closed".into(),
         }
@@ -173,6 +182,16 @@ impl VaultPersistence {
     pub(super) fn this_device_record_mut(&mut self) -> Option<&mut BackupDeviceRecord> {
         let id = this_device().id.clone()?;
         Some(self.backup_devices.entry(id).or_default())
+    }
+
+    /// Add `file_ids` to the blobs whose bytes changed outside Upriv, each
+    /// once.
+    pub(super) fn note_changed_blobs(&mut self, file_ids: impl IntoIterator<Item = String>) {
+        for file_id in file_ids {
+            if !self.changed_blobs.contains(&file_id) {
+                self.changed_blobs.push(file_id);
+            }
+        }
     }
 
     /// True while zips this vault wrote are recorded outside the data folder.
@@ -437,6 +456,17 @@ pub(crate) fn record_store_hash(vault_dir: &Path, vault_id: &str) -> Result<()> 
     update_vault_persistence(vault_dir, vault_id, |persistence| {
         persistence.content_hash = Some(hash);
     })
+}
+
+/// What the vault's files hold, `bytes`, as `persistence.json` records it:
+/// rounded up by Padmé while Hide file sizes is on, since the file reads
+/// without the password and must tell no more than the padded blobs do.
+pub(super) fn recorded_files_bytes(bytes: u64, hide_sizes: bool) -> u64 {
+    if hide_sizes {
+        crate::store::padme(bytes)
+    } else {
+        bytes
+    }
 }
 
 /// After `store/` was written with no session (a password or unlock-RAM

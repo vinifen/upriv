@@ -57,6 +57,11 @@ export const VAULT_ERROR_CODES = {
   /** No set-aside file of that name can be put back: it was put back or deleted already. */
   HELD_NOT_FOUND: "vault_held_not_found",
   /**
+   * A set-aside file is a copy of a file the vault holds under the same id
+   * (a sync tool's copy, an earlier write): it goes back once that file is deleted.
+   */
+  HELD_IN_USE: "vault_held_in_use",
+  /**
    * The password opened the header, but neither index file opens: the tree
    * is lost and the files are not. The unlock window offers the rebuild.
    */

@@ -928,35 +928,6 @@ pub(crate) fn slug_id_is_valid(id: &str) -> bool {
     !is_windows_reserved_device_name(id)
 }
 
-/// Convert an arbitrary folder or display name into a valid vault slug id
-/// (`[a-z0-9-]+`, 1–[`VAULT_NAME_MAX_LEN`], not a Windows reserved device name).
-/// Falls back to `"vault"`.
-pub(crate) fn slug_from_name(raw: &str) -> String {
-    let mut slug = String::new();
-    let mut prev_hyphen = true;
-    for ch in raw.chars() {
-        let lower = ch.to_ascii_lowercase();
-        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
-            slug.push(lower);
-            prev_hyphen = false;
-        } else if !prev_hyphen {
-            slug.push('-');
-            prev_hyphen = true;
-        }
-        if slug.len() >= VAULT_NAME_MAX_LEN {
-            break;
-        }
-    }
-    while slug.ends_with('-') {
-        slug.pop();
-    }
-    if slug_id_is_valid(&slug) {
-        slug
-    } else {
-        "vault".to_string()
-    }
-}
-
 /// Move a corrupt regular (non-symlink) metadata file aside as
 /// `<name>.corrupt.<stamp>` (with `.<n>` on collision) so evidence is preserved
 /// without overwriting any earlier quarantine. Returns the quarantined path.

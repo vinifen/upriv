@@ -627,10 +627,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
               accessibilityLabel={t("modal.file_manager.explorer.refresh")}
               hitSlop={8}
               onPress={() => void fm.refreshExplorer()}
-              style={({ pressed }) => [
-                styles.toolbarRefresh,
-                { opacity: pressed ? 0.7 : 1 },
-              ]}
+              style={({ pressed }) => [styles.toolbarRefresh, { opacity: pressed ? 0.7 : 1 }]}
             >
               <Animated.View style={{ transform: [{ rotate: refreshRotate }] }}>
                 <Icon name="refresh" size={14} color={colors.onSurfaceVariant} />

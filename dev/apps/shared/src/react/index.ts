@@ -11,10 +11,7 @@ export { useOperationLimit } from "./useOperationLimit";
 export { useIntegerDraft, type UseIntegerDraftOptions } from "./useIntegerDraft";
 export { useUnfinishedSweep } from "./useUnfinishedSweep";
 export { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "./useRefreshWhileImporting";
-export {
-  useOrphanedVaultJobs,
-  type OrphanedVaultJobsEvents,
-} from "./useOrphanedVaultJobs";
+export { useOrphanedVaultJobs, type OrphanedVaultJobsEvents } from "./useOrphanedVaultJobs";
 export { useOptimisticValue } from "./useOptimisticValue";
 export { useSettledValue } from "./useSettledValue";
 export { useOutlineHeading } from "./useOutlineHeading";

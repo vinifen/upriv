@@ -433,6 +433,42 @@ fn noting_unreadable<T>(session: &mut OpenSession, read: Result<T>) -> Result<T>
     read
 }
 
+/// Read `len` bytes of the file at `path` from `offset` and let them go, to
+/// check that they still open: a part that does not marks the file, as any
+/// read does. `None` when `path` no longer holds the file `file_id` (moved,
+/// replaced, or deleted since), else whether the part opened.
+pub(super) fn check_file_part(
+    session: &mut OpenSession,
+    path: &str,
+    file_id: &str,
+    offset: u64,
+    len: u64,
+) -> Result<Option<bool>> {
+    let current = session
+        .index
+        .find(path)
+        .and_then(|node| node.as_file())
+        .is_some_and(|(id, _, _)| id == file_id);
+    if !current {
+        return Ok(None);
+    }
+    flush_pending_path(session, path)?;
+    let read = read_logical_range(
+        store_dir(session),
+        &session.keys,
+        &session.index,
+        path,
+        offset,
+        len,
+    )
+    .map(Zeroizing::new);
+    match noting_unreadable(session, read) {
+        Ok(_) => Ok(Some(true)),
+        Err(UprivError::VaultFileUnreadable { .. }) => Ok(Some(false)),
+        Err(error) => Err(error),
+    }
+}
+
 /// After a seal, pack any of these blobs that holds enough dead ciphertext.
 fn pack_sealed_waste(session: &mut OpenSession, ids: &[String]) {
     let store = store_dir(session);

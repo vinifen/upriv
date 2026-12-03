@@ -16,7 +16,7 @@ use crate::store::{
 };
 
 use super::open_close::abandon_failed_import;
-use super::persistence::{save_vault_persistence, VaultPersistence};
+use super::persistence::{recorded_files_bytes, save_vault_persistence, VaultPersistence};
 use super::positions::PositionsList;
 use super::unfinished::{forget_import, record_import};
 use super::welcome::VaultWelcome;
@@ -131,12 +131,11 @@ pub(super) fn create_vault_with_welcome(
             let hash = content_hash_hex(&store)?;
             let mut persistence =
                 VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
-            persistence.files_bytes = Some(
-                initial_files
-                    .iter()
-                    .map(|(_, bytes)| bytes.len() as u64)
-                    .fold(0, u64::saturating_add),
-            );
+            let files = initial_files
+                .iter()
+                .map(|(_, bytes)| bytes.len() as u64)
+                .fold(0, u64::saturating_add);
+            persistence.files_bytes = Some(recorded_files_bytes(files, config.security.hide_sizes));
             save_vault_persistence(&dest, &persistence)?;
             Ok(())
         })();

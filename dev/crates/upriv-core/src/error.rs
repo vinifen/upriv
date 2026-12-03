@@ -140,6 +140,12 @@ pub enum UprivError {
     #[error("vault held file not found: {0}")]
     VaultHeldNotFound(String),
 
+    /// A held blob holds a copy of a file the tree names under the same id
+    /// (a sync tool's copy, an earlier write of that file): it goes back only
+    /// once that file is deleted, since an id names one file.
+    #[error("vault held file in use: {0}")]
+    VaultHeldInUse(String),
+
     /// Full-file RPC payload exceeds the stdio / FFI envelope.
     #[error("vault file too large: {size} bytes (max {max}) at {path}")]
     VaultFileTooLarge { path: PathBuf, size: u64, max: u64 },

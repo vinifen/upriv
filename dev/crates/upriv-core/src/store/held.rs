@@ -9,8 +9,12 @@
 //!   release, moves to the vault's `held/` folder, beside `store/`, whatever
 //!   its length, and the index records it ([`HeldBlob`]). It may hold the
 //!   newest bytes of a file whose index never reached the disk, so only the
-//!   person deletes it. Anything in `data/` that is not a regular file is left
-//!   where it is and logged;
+//!   person deletes it. A copy a sync tool made beside a blob (`<id> (1).blob`,
+//!   `<id>.sync-conflict-….blob`: a name that starts with the id and ends in
+//!   `.blob`) moves there too, whatever names the id: it may hold another
+//!   device's version of the file, and in `held/` the pass and a password
+//!   change reach its key copy. Anything in `data/` that is not a regular file
+//!   is left where it is and logged, and so is a file whose name is no blob's;
 //! - a blob the index lists as released ([`VaultIndex::released`]) stays in
 //!   `data/` or `held/`: one a seal let go of, which the first seal that
 //!   flushes takes out (`vault::release`). When the walk marks a file missing
@@ -45,10 +49,10 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::chunk::{blob_path, first_chunk_opens, StagedBlobs, BLOB_FILE_SUFFIX};
-use super::header::{parse_header_bytes, HEADER_DIR_NAME, HEADER_FILE_NAME};
+use super::header::{parse_header_bytes, HEADER_COPY_FILE_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME};
 use super::index::{
     open_sealed_index, FileProblem, HeldBlob, IndexPair, ReleasedBlob, VaultIndex, VaultNode,
-    DATA_DIR_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
+    DATA_DIR_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
 use super::key_copy::read_prefix;
 use super::keys::Keyring;
@@ -307,9 +311,13 @@ fn held_name_for(id: Uuid, held_files: &HashSet<String>, index: &VaultIndex) -> 
 struct DataWalk {
     /// Blobs the tree names or releases.
     present: HashSet<Uuid>,
-    /// Regular files `<id>.blob` no file names and the index did not release.
+    /// Regular files `<id>.blob` no file names and the index did not release,
+    /// and every copy a sync tool made beside a blob.
     unnamed: Vec<(Uuid, PathBuf)>,
-    /// Anything named like a blob that is not a regular file: left as it is.
+    /// Of those, the copies a sync tool made.
+    copies: usize,
+    /// Anything named like a blob that is not a regular file, and any file
+    /// whose name is no blob's: left as it is.
     odd: usize,
     /// Shards that could not be listed in full.
     unlisted: HashSet<String>,
@@ -365,16 +373,21 @@ fn walk_data(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return 0,
     }
-    if walk.odd > 0 {
-        let odd = walk.odd.to_string();
-        log_event(
-            LogLevel::Warn,
-            "vault_data_odd_entries",
-            &[
-                ("id", vault_id_of(store_dir).as_str()),
-                ("count", odd.as_str()),
-            ],
-        );
+    for (event, count) in [
+        ("vault_data_odd_entries", walk.odd),
+        ("vault_sync_copies_found", walk.copies),
+        ("vault_store_odd_files", odd_store_files(store_dir)),
+    ] {
+        if count > 0 {
+            log_event(
+                LogLevel::Warn,
+                event,
+                &[
+                    ("id", vault_id_of(store_dir).as_str()),
+                    ("count", count.to_string().as_str()),
+                ],
+            );
+        }
     }
     // Every move is flushed before the seal that records it.
     let mut moves = StagedBlobs::default();
@@ -442,6 +455,32 @@ fn walk_data(
     moved
 }
 
+/// How many files of `header/` and `index/` are none of the store's: a copy
+/// a sync tool made beside a header or index file (`vault.header (1)`,
+/// `root.idx.sync-conflict-<…>.enc`), left as it is. The files of a write
+/// under way (`.tmp.`) or a replaced file waiting for its overwrite
+/// (`.old.`) are the store's.
+fn odd_store_files(store_dir: &Path) -> usize {
+    const OWN: [&str; 4] = [
+        HEADER_FILE_NAME,
+        HEADER_COPY_FILE_NAME,
+        INDEX_FILE_NAME,
+        INDEX_COPY_FILE_NAME,
+    ];
+    [HEADER_DIR_NAME, INDEX_DIR_NAME]
+        .iter()
+        .filter_map(|dir| crate::host_fs::read_dir(store_dir.join(dir)).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            !OWN.contains(&name.as_ref())
+                && !name.contains(".tmp.")
+                && !name.contains(crate::paths::ASIDE_MARK)
+        })
+        .count()
+}
+
 /// The two hex digits of a shard folder under `data/`, lowercase.
 fn blob_shard_name(entry: &crate::host_fs::DirEntry) -> Option<String> {
     let name = entry.file_name();
@@ -466,26 +505,39 @@ fn list_shard(shard: &Path, referenced: &HashSet<Uuid>, walk: &mut DataWalk) -> 
             continue;
         };
         let file_name = child.file_name();
-        let Some(id) = file_name
-            .to_str()
-            .and_then(|name| name.strip_suffix(BLOB_FILE_SUFFIX))
-            .and_then(|id| Uuid::parse_str(id).ok())
-        else {
+        let Some((id, copy)) = file_name.to_str().and_then(shard_entry_id) else {
+            walk.odd += 1;
             continue;
         };
-        if referenced.contains(&id) {
+        if !copy && referenced.contains(&id) {
             walk.present.insert(id);
             continue;
         }
         let path = child.path();
         // A link is not followed: it is no blob of this vault.
         match crate::host_fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => walk.unnamed.push((id, path)),
+            Ok(meta) if meta.is_file() => {
+                walk.unnamed.push((id, path));
+                walk.copies += usize::from(copy);
+            }
             Ok(_) => walk.odd += 1,
             Err(_) => complete = false,
         }
     }
     complete
+}
+
+/// The blob id a name in a shard folder carries, and whether the name is a
+/// copy a sync tool made beside the blob: `<id>.blob` is the blob, and a name
+/// that starts with the id and ends in `.blob` with more between them
+/// (`<id> (1).blob`, `<id>.sync-conflict-<…>.blob`) is a copy.
+fn shard_entry_id(name: &str) -> Option<(Uuid, bool)> {
+    let stem = name.strip_suffix(BLOB_FILE_SUFFIX)?;
+    if let Ok(id) = Uuid::parse_str(stem) {
+        return Some((id, false));
+    }
+    let id = Uuid::parse_str(stem.get(..uuid::fmt::Hyphenated::LENGTH)?).ok()?;
+    Some((id, true))
 }
 
 /// Move each blob no file names into `held/`, and stage `held/` in `moves`.
@@ -649,17 +701,27 @@ fn name_from_records(open: &mut [Unknown], keys: &Keyring) {
     }
 }
 
+/// What this vault's backups tell a rebuild ([`name_from_backups`]).
+pub(super) struct BackupNames {
+    /// For each blob, the file of the first backup that names it, with the
+    /// save count of that backup's tree; `None` for a blob no backup names.
+    pub files: Vec<Option<(u64, VaultNode)>>,
+    /// The tree of the newest backup whose index opens: the one source of
+    /// the folders and the empty files, which have no blob.
+    pub newest: Option<VaultIndex>,
+}
+
 /// Name each blob of `blobs` (`(path, file id)`) from this vault's backup
 /// zips, newest first (`backup_zips`): the first whose index names the id and
 /// whose first chunk opens from the blob. Each answer carries the save count
 /// of that backup's tree, so it can be weighed against the blob's own record.
-/// `None` for a blob no backup names. A zip is read only while a blob is
-/// still unnamed.
+/// The newest zip whose index opens is read whatever the blobs need, for its
+/// tree; an older one only while a blob is still unnamed.
 pub(super) fn name_from_backups(
     blobs: &[(PathBuf, String)],
     keys: &Keyring,
     backup_zips: &dyn Fn() -> Vec<PathBuf>,
-) -> Vec<Option<(u64, VaultNode)>> {
+) -> BackupNames {
     let mut open: Vec<Unknown> = blobs
         .iter()
         .map(|(path, id)| Unknown {
@@ -669,24 +731,27 @@ pub(super) fn name_from_backups(
             file: None,
         })
         .collect();
-    if !all_named(&open) {
-        for zip in backup_zips() {
-            if let Some(source) = backup_index(&zip, keys) {
-                name_from_index(&mut open, &source, keys);
-                if all_named(&open) {
-                    break;
-                }
-            }
+    let mut newest = None;
+    for zip in backup_zips() {
+        if newest.is_some() && all_named(&open) {
+            break;
         }
+        let Some(source) = backup_index(&zip, keys) else {
+            continue;
+        };
+        name_from_index(&mut open, &source, keys);
+        newest.get_or_insert(source);
     }
-    open.into_iter()
+    let files = open
+        .into_iter()
         .map(|unknown| {
             unknown.file.map(|(saves, mut node)| {
                 node.problem = None;
                 (saves, node)
             })
         })
-        .collect()
+        .collect();
+    BackupNames { files, newest }
 }
 
 /// Record each of the `unknown` held files in `index`, with the file it holds
@@ -884,6 +949,16 @@ fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<R
         .ok_or_else(not_held)?;
     let mut node = index.held[at].file.clone().ok_or_else(not_held)?;
     let (file_id, _, _) = node.as_file().ok_or_else(not_held)?;
+    // A file of the tree under the same id holds its blob's name, and an id
+    // names one file: the copy goes back only once that file is deleted.
+    let in_use = || UprivError::VaultHeldInUse(name.to_string());
+    if index
+        .nodes()
+        .iter()
+        .any(|other| other.as_file().is_some_and(|(id, _, _)| id == file_id))
+    {
+        return Err(in_use());
+    }
     let blob = blob_path(store_dir, file_id)?;
     let held_path = held.join(name);
     if is_symlink(&held_path) {
@@ -902,12 +977,10 @@ fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<R
         }
         crate::host_fs::create_dir_all(shard)?;
     }
-    crate::host_fs::rename_no_replace(&held_path, &blob).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            not_held()
-        } else {
-            error.into()
-        }
+    crate::host_fs::rename_no_replace(&held_path, &blob).map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => not_held(),
+        std::io::ErrorKind::AlreadyExists => in_use(),
+        _ => error.into(),
     })?;
     let path = node.path.clone();
     index.push(node);
@@ -1023,6 +1096,82 @@ mod tests {
             crate::host_fs::write(index_path(&self.dir), sealed).unwrap();
             crate::host_fs::write(index_copy_path(&self.dir), sealed).unwrap();
         }
+    }
+
+    #[test]
+    fn a_shard_name_is_a_blob_a_sync_copy_of_one_or_neither() {
+        let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let uuid = Uuid::parse_str(id).unwrap();
+        assert_eq!(shard_entry_id(&format!("{id}.blob")), Some((uuid, false)));
+        for copy in [
+            format!("{id} (1).blob"),
+            format!("{id}.sync-conflict-20261203-101500-ABCDEFG.blob"),
+            format!("{id} (Laptop's conflicted copy 2026-12-03).blob"),
+            format!("{id}-DESKTOP-1A2B.blob"),
+        ] {
+            assert_eq!(shard_entry_id(&copy), Some((uuid, true)), "{copy}");
+        }
+        for other in [
+            format!("{id}.blob.tmp"),
+            format!(".syncthing.{id}.blob.tmp"),
+            "notes.blob".to_string(),
+            "desktop.ini".to_string(),
+        ] {
+            assert_eq!(shard_entry_id(&other), None, "{other}");
+        }
+    }
+
+    /// `a.txt` sealed, its blob carrying a record. Returns its blob.
+    fn sealed_and_recorded(store: &Store) -> PathBuf {
+        let mut opened = store.open();
+        let (_, made) = write_logical_file(
+            &store.dir,
+            &opened.keys,
+            &mut opened.index,
+            "a.txt",
+            b"first",
+        )
+        .unwrap();
+        made.sync_before_index(&mut opened.records()).unwrap();
+        flush_index(&store.dir, &mut opened).unwrap();
+        store.blob_of(&opened, "a.txt")
+    }
+
+    #[test]
+    fn a_sync_copy_beside_a_blob_is_held_and_goes_back_once_its_file_is_gone() {
+        let store = Store::new();
+        let blob = sealed_and_recorded(&store);
+        let id = crate::store::blob_file_id(&blob).unwrap().to_string();
+        let copy = blob.with_file_name(format!("{id} (1).blob"));
+        crate::host_fs::copy(&blob, &copy).unwrap();
+        let stray = blob.with_file_name("desktop.ini");
+        crate::host_fs::write(&stray, b"[.ShellClassInfo]").unwrap();
+
+        let mut opened = store.settle(Vec::new());
+
+        assert!(!copy.host_exists(), "the copy is set aside");
+        assert!(blob.host_exists(), "the blob the tree names stays");
+        assert!(
+            stray.host_exists(),
+            "a file that is no blob is left as it is"
+        );
+        assert_eq!(store.read(&opened, "a.txt"), b"first");
+        assert_eq!(opened.index.held.len(), 1);
+        let held = opened.index.held[0].clone();
+        assert_eq!(held.file.as_ref().unwrap().path, "a.txt");
+
+        let names = std::slice::from_ref(&held.name);
+        let err = restore_held(&store.dir, &mut opened.index, names).unwrap_err();
+        assert!(matches!(err, UprivError::VaultHeldInUse(_)), "{err:?}");
+        assert!(store.held().join(&held.name).host_exists());
+        assert_eq!(opened.index.held.len(), 1);
+
+        // Its file deleted, the copy goes back in its place.
+        opened.index.remove("a.txt");
+        crate::host_fs::remove_file(&blob).unwrap();
+        let restored = restore_held(&store.dir, &mut opened.index, names).unwrap();
+        assert_eq!(restored[0].path, "a.txt");
+        assert_eq!(store.read(&opened, "a.txt"), b"first");
     }
 
     #[test]
