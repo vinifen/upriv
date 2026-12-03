@@ -230,6 +230,7 @@ export function parseEmbeddedVaultSettings(
         encrypted:
           oneOf<EncryptedFolderSwitch>(str(unlocked.encrypted) ?? "", ENCRYPTED_FOLDER_SWITCHES) ??
           "inherit",
+        confirm: bool(unlocked.confirm) ?? true,
         devices: parseDeviceGroups(unlocked.devices, VAULT_UNLOCKED_LIST),
       },
       backup: {

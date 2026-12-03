@@ -46,6 +46,7 @@ async function readTabContent(
   try {
     if (fs.isFilePdf(vaultId, path)) {
       const fit = await fs.previewFits(vaultId, path);
+      if (!fit.stamp) return { state: "failed", revision };
       if (!fit.fits && !alreadyShown) return { state: "too_large", revision };
       return { state: "pdf", size: fit.size, stamp: fit.stamp, revision };
     }
@@ -53,7 +54,8 @@ async function readTabContent(
       return { state: "too_large", revision };
     }
     const file = await fs.getFileContent(vaultId, path);
-    return { state: "loaded", text: file?.content ?? "", revision };
+    if (file === null) return { state: "failed", revision };
+    return { state: "loaded", text: file.content, revision };
   } catch (error) {
     if (error instanceof FilePreviewTooLargeError) return { state: "too_large", revision };
     const problem = fileProblemOfError(error);
@@ -85,6 +87,12 @@ export function useOpenTabContents({
   revisionRef.current = treeRevision;
   const onReadFailedRef = useRef(onReadFailed);
   onReadFailedRef.current = onReadFailed;
+  const fsRef = useRef(fs);
+  fsRef.current = fs;
+  const vaultRef = useRef(vaultId);
+  vaultRef.current = vaultId;
+  const unresolvedRef = useRef(unresolvedImportPaths);
+  unresolvedRef.current = unresolvedImportPaths;
   /** Most recently shown first. */
   const recentRef = useRef<string[]>([]);
   /** One token per read, so a late read does not clear a newer one's mark. */
@@ -122,6 +130,24 @@ export function useOpenTabContents({
 
   // A key, so a new dirty list with the same paths does not read again.
   const neededKey = tabsNeedingContent({ activeTabPath, dirtyPaths }).join("\0");
+  const neededKeyRef = useRef(neededKey);
+  neededKeyRef.current = neededKey;
+
+  const startRead = useCallback((path: string, revision: number): Promise<void> => {
+    const read = { revision };
+    inFlightRef.current.set(path, read);
+    const shown = contentsRef.current[path]?.state;
+    const alreadyShown = shown === "loaded" || shown === "pdf";
+    return readTabContent(fsRef.current, vaultRef.current, path, revision, alreadyShown).then(
+      (content) => {
+        if (inFlightRef.current.get(path) !== read) return;
+        inFlightRef.current.delete(path);
+        if (disposedRef.current || !openTabsRef.current.includes(path)) return;
+        setContents((current) => withTabContent(current, path, content));
+        if (content.state === "failed") onReadFailedRef.current(path, content.problem ?? null);
+      },
+    );
+  }, []);
 
   useEffect(() => {
     const needed = neededKey
@@ -138,18 +164,47 @@ export function useOpenTabContents({
       if (read.revision >= treeRevision) inFlight.add(path);
     }
     for (const path of tabContentsToLoad(contents, needed, treeRevision, inFlight)) {
-      const read = { revision: treeRevision };
-      inFlightRef.current.set(path, read);
-      const shown = contents[path]?.state;
-      const alreadyShown = shown === "loaded" || shown === "pdf";
-      void readTabContent(fs, vaultId, path, treeRevision, alreadyShown).then((content) => {
-        if (inFlightRef.current.get(path) === read) inFlightRef.current.delete(path);
-        if (disposedRef.current || !openTabsRef.current.includes(path)) return;
-        setContents((current) => withTabContent(current, path, content));
-        if (content.state === "failed") onReadFailedRef.current(path, content.problem ?? null);
-      });
+      void startRead(path, treeRevision);
     }
-  }, [contents, fs, neededKey, treeRevision, unresolvedImportPaths, vaultId]);
+  }, [contents, neededKey, startRead, treeRevision, unresolvedImportPaths, vaultId]);
+
+  /**
+   * Re-read currently needed tabs immediately and drop cached content for
+   * background open tabs so switching to them fetches fresh bytes too.
+   * Paths in `skip` (e.g. tabs just pruned as deleted) are evicted without
+   * issuing another read.
+   */
+  const reload = useCallback(
+    (skip?: ReadonlySet<string>): Promise<void> => {
+      const needed = neededKeyRef.current
+        .split("\0")
+        .filter(
+          (path) =>
+            path &&
+            !skip?.has(path) &&
+            !unresolvedRef.current.has(path) &&
+            !isImportWalkPlaceholderPath(path) &&
+            !isImportQueueSlotPath(path),
+        );
+      const keep = new Set(needed);
+      if (skip) {
+        for (const path of skip) keep.add(path);
+      }
+      setContents((current) => {
+        const paths = Object.keys(current);
+        if (paths.every((path) => keep.has(path))) return current;
+        const next: Record<string, TabContent> = {};
+        for (const path of paths) {
+          if (keep.has(path)) next[path] = current[path];
+        }
+        return next;
+      });
+      return Promise.all(needed.map((path) => startRead(path, revisionRef.current))).then(
+        () => undefined,
+      );
+    },
+    [startRead],
+  );
 
   /** The editor's copy after a save wrote `text`. */
   const storeSavedText = useCallback((path: string, text: string) => {
@@ -163,5 +218,5 @@ export function useOpenTabContents({
 
   const contentOf = useCallback((path: string) => contentsRef.current[path], []);
 
-  return { contents, contentOf, storeSavedText };
+  return { contents, contentOf, storeSavedText, reload };
 }

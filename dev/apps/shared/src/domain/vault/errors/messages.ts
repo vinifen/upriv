@@ -30,6 +30,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_file_too_large: "error.vault_file_too_large",
   vault_file_unreadable: "error.vault_file_unreadable",
   vault_held_not_found: "error.vault_held_not_found",
+  vault_held_in_use: "error.vault_held_in_use",
   vault_index_unreadable: "error.vault_index_unreadable",
   vault_index_readable: "error.vault_index_readable",
   password_change_space_short: "error.password_change_space_short",

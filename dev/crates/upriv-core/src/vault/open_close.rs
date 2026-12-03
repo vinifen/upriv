@@ -43,8 +43,8 @@ use super::erase::{erase_dead_spans, erase_waiting};
 use super::header_commit::{next_generation, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::{
-    load_vault_persistence, save_vault_persistence, update_vault_persistence, BackupDeviceRecord,
-    VaultPersistence,
+    load_vault_persistence, recorded_files_bytes, save_vault_persistence, update_vault_persistence,
+    BackupDeviceRecord, VaultPersistence,
 };
 use super::positions::PositionsList;
 use super::release::ReleaseSetting;
@@ -63,6 +63,7 @@ fn discard_mount(mount: Option<crate::mount::MountedVault>) -> Option<PathBuf> {
     drop(mount);
     if let Some(path) = &path {
         crate::mount::purge_folder_thumbnails(path);
+        super::plain::purge_recent_async(path);
     }
     path
 }
@@ -171,8 +172,10 @@ fn reset_storage(
 ) -> StorageReset {
     config.storage = VaultStorage::default();
     config.unlocked_folder.encrypted = EncryptedSwitch::Off;
+    config.unlocked_folder.confirm = true;
     let saved = save_vault_config(vault_dir, config).is_ok() && {
         store.index.storage = VaultStorage::default();
+        store.index.trust_unlocked_folder = false;
         super::unlocked_trust::clear_encrypted_trust(&mut store.index);
         store.seal(Vec::new()).is_ok()
     };
@@ -363,6 +366,7 @@ fn open_unlocked_session(
             let storage_reset =
                 (!agree).then(|| reset_storage(&vault_dir, &mut store, &mut config));
             if user && storage_reset.is_none() {
+                super::unlocked_trust::sync_confirm_copy(&vault_dir, &mut config, &store.index);
                 if let Ok(loaded) = crate::config::load_app_settings_at(root.root()) {
                     if super::unlocked_trust::prune_for_this_device(
                         root,
@@ -398,7 +402,7 @@ fn open_unlocked_session(
                 opened,
             );
             if user && config.backup.enabled && config.backup.skip_unchanged {
-                note_first_open(&vault_dir, vault_id, &session.index);
+                note_first_open(&vault_dir, vault_id, &session.index, &session.keys);
             }
             // Writes hash only when a close will compare contents. Turning the
             // skip on later costs one zip, not a re-read.
@@ -467,7 +471,12 @@ fn open_unlocked_session(
 /// unchanged since then are no change. The record names no zip, so with
 /// `keep_current` that close still writes the first one. A failure costs that
 /// close a zip, and is logged; an unknown device records nothing.
-fn note_first_open(vault_dir: &Path, vault_id: &str, index: &VaultIndex) {
+fn note_first_open(
+    vault_dir: &Path,
+    vault_id: &str,
+    index: &VaultIndex,
+    keys: &crate::store::Keyring,
+) {
     if this_device().id.is_none() {
         return;
     }
@@ -478,7 +487,7 @@ fn note_first_open(vault_dir: &Path, vault_id: &str, index: &VaultIndex) {
     if recorded {
         return;
     }
-    let hash = index_logical_hash(index);
+    let hash = index_logical_hash(index, keys);
     let noted = update_vault_persistence(vault_dir, vault_id, |persistence| {
         if let Some(record) = persistence.this_device_record_mut() {
             record.index_hash = Some(hash);
@@ -542,6 +551,10 @@ pub struct CloseVaultOutcome {
     pub backup_reason: Option<CloseBackupReason>,
     /// The folder the close's zip went to; `None` when it wrote none.
     pub backup_folder: Option<String>,
+    /// Older backups the close's rotation kept in `saves/` instead of
+    /// deleting them: they hold data the vault lost on the disk outside
+    /// Upriv (`vault::lost_data`).
+    pub backup_kept: usize,
     /// What happened to a plaintext vault's folder.
     pub plain: Option<super::plain::PlainCloseSummary>,
     /// Zips of this vault are recorded in folders outside the data folder,
@@ -608,6 +621,8 @@ struct CloseBackupReport {
     reason: Option<CloseBackupReason>,
     /// The folder the zip went to.
     folder: Option<String>,
+    /// Older zips rotation kept because they hold data the vault lost.
+    kept: usize,
     /// Whether zips are recorded outside the data folder once the zip and
     /// its rotation are recorded; `None` when no zip was.
     outside_backups: Option<bool>,
@@ -697,6 +712,7 @@ fn write_close_backup(
                     .map(|folder| folder.to_string_lossy().into_owned()),
                 switches: written.switches,
                 reason,
+                kept: written.kept,
                 outside_backups,
             }
         }
@@ -917,6 +933,21 @@ fn close_vault_inner(
     }
     let hurried = || hurry.load(Ordering::Relaxed);
     let plain_pass = super::plain::before_close(&vault_dir, &hurry);
+    // Detach the OS mount while the session is still open so in-flight reads,
+    // writes, and deletes complete cleanly and file managers receive a clean
+    // unmount signal before the session leaves RAM.
+    let mount = crate::session::with_open_session(&vault_dir, |session| Ok(session.mount.take()))?;
+    if mount.is_some() {
+        if let Some(container) = discard_mount(mount)
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
+        {
+            // `upriv-unlocked` goes with its last vault folder.
+            super::release_unlocked_container(root, container);
+        }
+        let _ = mark_session_open(root, vault_id, None);
+    }
     let mut session = take_session(&vault_dir)?;
     let pin_backup = session
         .plain
@@ -942,6 +973,9 @@ fn close_vault_inner(
         // leaves them: dead bytes cost space, and the next write packs them.
         // A file whose data is missing or damaged is marked and left as it
         // is; the mark is sealed below.
+        // Flush any buffered sequential writes and close cached blob handles
+        // before packing, recording, and sealing the final index.
+        super::fs::flush_pending_writes(&mut session)?;
         let rewritten: Vec<String> = session
             .index
             .writes
@@ -1092,8 +1126,8 @@ fn close_vault_inner(
         let skip_backup = close_backup == CloseBackup::Never || hurried();
         // Only a close that may skip its zip, or records this device's last
         // one for the next close to compare, needs the contents id.
-        let logical_hash =
-            (skip_when_unchanged && !skip_backup).then(|| index_logical_hash(&session.index));
+        let logical_hash = (skip_when_unchanged && !skip_backup)
+            .then(|| index_logical_hash(&session.index, &session.keys));
         let previous = load_vault_persistence(&vault_dir).ok().flatten();
         let this_device = previous
             .as_ref()
@@ -1120,7 +1154,12 @@ fn close_vault_inner(
             VaultPersistence::closed(session.vault_id.clone(), String::new(), None)
         });
         persistence.mark_closed(session.vault_id.clone(), display_name, hash);
-        persistence.files_bytes = Some(super::files_bytes(&session.index));
+        // A config that does not read hides sizes, as the default does.
+        let hide_sizes = read.is_none_or(|config| config.security.hide_sizes);
+        persistence.files_bytes = Some(recorded_files_bytes(
+            super::files_bytes(&session.index),
+            hide_sizes,
+        ));
         save_vault_persistence(&vault_dir, &persistence)?;
         if pin_backup {
             backup_pinned = pin_newest_backup(root, vault_id);
@@ -1136,27 +1175,20 @@ fn close_vault_inner(
         Ok(flushed) => flushed,
         Err(error) => {
             if kind.quitting() {
-                // Quit must exit. Drop the session and its mount; do not put them
-                // back. A plaintext folder stays recorded for recovery.
-                let mount = session.mount.take();
+                // Quit must exit. Drop the session; do not put it back. A
+                // plaintext folder stays recorded for recovery.
                 drop(session);
-                discard_mount(mount);
                 return Err(error);
             }
             reinsert_after_failed_close(session, &vault_dir, vault_id);
             return Err(error);
         }
     };
-    // Keep the mount until the close is recorded. Dropping it first and then
-    // failing the state write would reinsert an open session with no mount.
-    let mount = session.mount.take();
     if let Err(error) = mark_session_closed(root, vault_id) {
         if kind.quitting() {
             drop(session);
-            discard_mount(mount);
             return Err(error);
         }
-        session.mount = mount;
         reinsert_after_failed_close(session, &vault_dir, vault_id);
         return Err(error);
     }
@@ -1181,14 +1213,6 @@ fn close_vault_inner(
     // closing mark, so nothing can open, export, or change this vault under it.
     let lock = session.lock.take();
     drop(session);
-    if let Some(container) = discard_mount(mount)
-        .as_deref()
-        .and_then(Path::parent)
-        .filter(|parent| crate::folder_list::names_folder(parent, UNLOCKED_CONTAINER))
-    {
-        // `upriv-unlocked` goes with its last vault folder.
-        super::release_unlocked_container(root, container);
-    }
     let spans_done = erase_at_close(
         &closing,
         vault_id,
@@ -1231,6 +1255,7 @@ fn close_vault_inner(
         backup_switches: report.switches,
         backup_reason: report.reason,
         backup_folder: report.folder,
+        backup_kept: report.kept,
         plain,
         outside_backups: report.outside_backups.unwrap_or(flushed.outside_backups),
     })
@@ -1680,6 +1705,39 @@ mode = "encrypted_dir"
         assert_eq!(saved.backup_folder_id.as_deref(), Some("earlier-name"));
         assert_eq!(saved.backups_written.len(), 2);
         assert_eq!(saved.persistence, "closed");
+    }
+
+    #[test]
+    fn a_close_records_the_files_size_rounded_while_sizes_are_hidden() {
+        for hide_sizes in [true, false] {
+            let (_tmp, root) = vault_root_with(&[]);
+            let mut config = sample_config("notes", "Notes");
+            config.security.hide_sizes = hide_sizes;
+            create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+            open_vault(&root, "notes", b"pass-word-ok").unwrap();
+            crate::vault::fs_write_file(&root, "notes", "/a.bin", &[7u8; 100_001]).unwrap();
+            close_vault(&root, "notes").unwrap();
+
+            let vault_dir = root.vault_dir("notes").unwrap();
+            let opened = open_store(
+                vault_dir.join(crate::paths::STORE_DIR_NAME),
+                b"pass-word-ok",
+            )
+            .unwrap();
+            let exact = crate::vault::files_bytes(&opened.index);
+            assert_ne!(crate::store::padme(exact), exact, "the size must round");
+            let expected = if hide_sizes {
+                crate::store::padme(exact)
+            } else {
+                exact
+            };
+            let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+            assert_eq!(
+                saved.files_bytes,
+                Some(expected),
+                "hide_sizes = {hide_sizes}"
+            );
+        }
     }
 
     #[test]
@@ -2179,6 +2237,216 @@ mode = "encrypted_dir"
                 "{gone} is gone"
             );
         }
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// Closing a mounted vault performs a non-lazy unmount first so file
+    /// managers monitoring the folder (`inotify` / `GFileMonitor`) receive
+    /// `IN_UNMOUNT` cleanly before the mount leaf is removed.
+    /// Needs FUSE and `libupriv_fuse.so` beside the test binary.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn close_unmounts_linux_folder_cleanly_with_inotify_event() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let container = tmp.path().join(UNLOCKED_CONTAINER);
+        std::fs::create_dir_all(&container).unwrap();
+        let point = container.join("Notes");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone()).unwrap();
+        std::fs::write(point.join("a.txt"), b"alpha").unwrap();
+        std::fs::write(point.join("b.txt"), b"beta").unwrap();
+        std::fs::remove_file(point.join("a.txt")).unwrap();
+
+        crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.mount = Some(mounted);
+            Ok(())
+        })
+        .unwrap();
+
+        let inotify = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+        assert!(inotify >= 0, "inotify_init1 failed");
+        let c_point = CString::new(point.as_os_str().as_bytes()).unwrap();
+        let wd = unsafe {
+            libc::inotify_add_watch(
+                inotify,
+                c_point.as_ptr(),
+                libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_ATTRIB,
+            )
+        };
+        assert!(wd >= 0, "inotify_add_watch failed");
+
+        close_vault(&root, "notes").unwrap();
+
+        let mut buf = [0u8; 4096];
+        let n = unsafe { libc::read(inotify, buf.as_mut_ptr().cast(), buf.len()) };
+        unsafe { libc::close(inotify) };
+        assert!(n > 0, "expected inotify event on unmount");
+        let mut saw_unmount = false;
+        let mut offset = 0usize;
+        let hdr_len = std::mem::size_of::<libc::inotify_event>();
+        while offset + hdr_len <= n as usize {
+            let ev = unsafe {
+                std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<libc::inotify_event>())
+            };
+            if ev.mask & libc::IN_UNMOUNT != 0 {
+                saw_unmount = true;
+            }
+            offset += hdr_len + ev.len as usize;
+        }
+        assert!(
+            saw_unmount,
+            "file-manager watcher must receive IN_UNMOUNT on clean close"
+        );
+        assert!(!point.exists(), "mount leaf should be removed after close");
+    }
+
+    /// Closing a mounted vault while an external process still holds an open
+    /// directory descriptor finishes cleanly, returns `ENOTCONN` (never
+    /// `ENOENT`) on lingering handles, and never exposes a reopened session.
+    /// Needs FUSE and `libupriv_fuse.so` beside the test binary.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn close_aborts_busy_linux_folder_with_enotconn_and_isolates_reopen() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let (tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("Notes");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone()).unwrap();
+        std::fs::write(point.join("keep.txt"), b"hello").unwrap();
+
+        crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.mount = Some(mounted);
+            Ok(())
+        })
+        .unwrap();
+
+        let c_point = CString::new(point.as_os_str().as_bytes()).unwrap();
+        let dir_fd = unsafe {
+            libc::open(
+                c_point.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        assert!(dir_fd >= 0, "open mount root dir_fd failed");
+
+        close_vault(&root, "notes").unwrap();
+        assert!(!point.exists(), "mount leaf should be removed after close");
+
+        let probe = CString::new("probe-after-close.txt").unwrap();
+        let rc = unsafe { libc::openat(dir_fd, probe.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        let err = std::io::Error::last_os_error().raw_os_error();
+        assert_eq!(rc, -1);
+        assert_eq!(
+            err,
+            Some(libc::ENOTCONN),
+            "detached mount must fail with ENOTCONN, never ENOENT"
+        );
+
+        // Reopening the vault must never be reachable through the old detached fd.
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let keep = CString::new("keep.txt").unwrap();
+        let rc2 = unsafe { libc::openat(dir_fd, keep.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        let err2 = std::io::Error::last_os_error().raw_os_error();
+        unsafe { libc::close(dir_fd) };
+        assert_eq!(rc2, -1);
+        assert_eq!(
+            err2,
+            Some(libc::ENOTCONN),
+            "old detached mount handle must stay disconnected after reopen"
+        );
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// Copy a large file in 64 KiB blocks and recursively delete a folder of
+    /// 100 files through the real Linux FUSE mount, verifying integrity.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts a real FUSE filesystem; requires /dev/fuse and libupriv_fuse.so"]
+    fn folder_bulk_copy_and_delete_stay_intact_on_linux_fuse() {
+        use std::io::Write;
+
+        let (tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let point = tmp.path().join("unlocked-bulk");
+        let mounted =
+            crate::mount::mount_encrypted_dir(root.clone(), "notes".into(), point.clone())
+                .expect("FUSE mount for bulk test");
+        crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.mount = Some(mounted);
+            Ok(())
+        })
+        .unwrap();
+
+        // 1. Copy 64 MiB in 64 KiB writes (typical Nautilus / GIO block size).
+        let big = point.join("big-64m.bin");
+        let block = vec![0x5au8; 64 * 1024];
+        let total_bytes: usize = 64 * 1024 * 1024;
+        {
+            let mut file = std::fs::File::create(&big).unwrap();
+            let mut written = 0usize;
+            while written < total_bytes {
+                file.write_all(&block).unwrap();
+                written += block.len();
+            }
+        }
+        assert_eq!(std::fs::metadata(&big).unwrap().len(), total_bytes as u64);
+
+        // 2. Create 100 files in a folder, flush so they are sealed, then delete
+        //    the whole folder through FUSE (100 unlinks + 1 rmdir).
+        let bulk_dir = point.join("many");
+        std::fs::create_dir(&bulk_dir).unwrap();
+        for i in 0..100 {
+            std::fs::write(bulk_dir.join(format!("item-{i:03}.bin")), [i as u8; 8192]).unwrap();
+        }
+        crate::vault::fs::fs_flush(&root, "notes").unwrap();
+
+        std::fs::remove_dir_all(&bulk_dir).unwrap();
+        assert!(!bulk_dir.exists());
+
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        let head = crate::vault::fs_read_range(&root, "notes", "/big-64m.bin", 0, 4096).unwrap();
+        assert_eq!(head, vec![0x5au8; 4096]);
+        let tail = crate::vault::fs_read_range(
+            &root,
+            "notes",
+            "/big-64m.bin",
+            (total_bytes - 4096) as u64,
+            4096,
+        )
+        .unwrap();
+        assert_eq!(tail, vec![0x5au8; 4096]);
+        assert!(crate::vault::fs_read_file(&root, "notes", "/many/item-000.bin").is_err());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -3064,7 +3332,7 @@ mod erase_tests {
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, POSITIONS_FILE_NAME};
     use crate::session::{abandon_session, with_open_session};
     use crate::store::{blob_path, VaultNode, CHUNK_SIZE, KEY_COPY_LEN, VAULT_FS_MAX_INLINE_BYTES};
-    use crate::test_support::{hard_link, open_vault_overwriting, patterned, test_job_id};
+    use crate::test_support::{keep_file, open_vault_overwriting, patterned, test_job_id};
     use crate::vault::fs::{fs_delete, fs_flush, fs_read_range, fs_write_file, fs_write_range};
     use crate::vault::{close_vault, close_vault_now, list_backups, open_vault, DeleteMode};
 
@@ -3177,7 +3445,7 @@ mod erase_tests {
     #[test]
     fn a_close_erases_what_waits_before_its_backup_and_leaves_no_empty_folder() {
         for mode in [DeleteMode::All, DeleteMode::Keys] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             backups_on(&root);
             fs_write_file(&root, "notes", "/a.bin", &patterned(CHUNK + 300, 1)).unwrap();
             let node = node_of(&root, "a.bin");
@@ -3187,18 +3455,17 @@ mod erase_tests {
             let whole = erasing(&root).join(format!("{}.blob", uuid::Uuid::new_v4()));
             crate::host_fs::create_dir_all(erasing(&root)).unwrap();
             crate::host_fs::write(&whole, patterned(9000, 2)).unwrap();
-            let links = tmp.path().join("links");
-            let mut seen = vec![hard_link(&whole, &links)];
+            let mut seen = vec![keep_file(&whole)];
             if mode == DeleteMode::All {
-                seen.push(hard_link(&stripped, &links));
+                seen.push(keep_file(&stripped));
             }
             let checked = Rc::new(Cell::new(false));
             let at_backup = Rc::clone(&checked);
             let waiting = erasing(&root);
             at_close_backup(move || {
                 assert!(!waiting.host_exists());
-                for link in &seen {
-                    let bytes = std::fs::read(link).unwrap();
+                for item in &seen {
+                    let bytes = item.read();
                     assert!(bytes.iter().all(|byte| *byte == 0));
                 }
                 at_backup.set(true);
@@ -3222,12 +3489,12 @@ mod erase_tests {
     #[test]
     fn a_normal_close_overwrites_the_dead_spans_an_edit_left() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             let edited = Edited::new(&root);
             assert!(rewritten(&root).contains(&edited.id));
-            let seen = hard_link(&edited.blob, &tmp.path().join("links"));
+            let seen = keep_file(&edited.blob);
             close_vault(&root, "notes").unwrap();
-            let after = std::fs::read(&seen).unwrap();
+            let after = seen.read();
             assert_eq!(
                 edited.spans_overwritten(&after),
                 mode.overwrites(),
@@ -3251,27 +3518,26 @@ mod erase_tests {
     /// them, and the file reads.
     #[test]
     fn close_now_removes_what_waits_and_leaves_the_spans_to_the_next_close() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let item = erasing(&root).join(format!("{}.blob", uuid::Uuid::new_v4()));
         crate::host_fs::create_dir_all(erasing(&root)).unwrap();
         crate::host_fs::write(&item, patterned(9000, 3)).unwrap();
-        let links = tmp.path().join("links");
-        let item_seen = hard_link(&item, &links);
+        let item_seen = keep_file(&item);
         let edited = Edited::new(&root);
-        let blob_seen = hard_link(&edited.blob, &links);
-        let before = std::fs::read(&blob_seen).unwrap();
+        let blob_seen = keep_file(&edited.blob);
+        let before = blob_seen.read();
 
         close_vault_now(&root, "notes").unwrap();
         assert!(!item.host_exists());
-        assert_eq!(std::fs::read(&item_seen).unwrap(), patterned(9000, 3));
+        assert_eq!(item_seen.read(), patterned(9000, 3));
         assert!(!erasing(&root).host_exists());
-        let after = std::fs::read(&blob_seen).unwrap();
+        let after = blob_seen.read();
         assert_eq!(after[..before.len()], before[..]);
 
         open_vault(&root, "notes", PW).unwrap();
         assert!(rewritten(&root).contains(&edited.id));
         close_vault(&root, "notes").unwrap();
-        assert!(edited.spans_overwritten(&std::fs::read(&blob_seen).unwrap()));
+        assert!(edited.spans_overwritten(&blob_seen.read()));
         open_vault(&root, "notes", PW).unwrap();
         assert!(edited.reads(&root));
         close_vault(&root, "notes").unwrap();
@@ -3282,15 +3548,15 @@ mod erase_tests {
     /// overwrites its dead spans.
     #[test]
     fn the_rewritten_list_survives_a_crash_and_the_next_close_overwrites_the_spans() {
-        let (tmp, root) = open_vault_overwriting(DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
         let edited = Edited::new(&root);
-        let seen = hard_link(&edited.blob, &tmp.path().join("links"));
+        let seen = keep_file(&edited.blob);
         assert!(abandon_session(&vault_dir(&root)));
 
         open_vault(&root, "notes", PW).unwrap();
         assert!(rewritten(&root).contains(&edited.id));
         close_vault(&root, "notes").unwrap();
-        assert!(edited.spans_overwritten(&std::fs::read(&seen).unwrap()));
+        assert!(edited.spans_overwritten(&seen.read()));
         open_vault(&root, "notes", PW).unwrap();
         assert!(edited.reads(&root));
         close_vault(&root, "notes").unwrap();
@@ -3353,7 +3619,7 @@ mod erase_tests {
     #[test]
     fn an_open_with_no_list_for_its_tree_notes_every_file_rewritten() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = open_vault_overwriting(mode);
+            let (_tmp, root) = open_vault_overwriting(mode);
             fs_write_file(&root, "notes", "/a.bin", &patterned(3 * CHUNK, 1)).unwrap();
             fs_write_file(&root, "notes", "/b.txt", b"small").unwrap();
             close_vault(&root, "notes").unwrap();
@@ -3364,7 +3630,7 @@ mod erase_tests {
             fs_write_range(&root, "notes", "/a.bin", 10, b"never sealed").unwrap();
             let written = crate::host_fs::symlink_metadata(&blob).unwrap().len();
             assert!(written > sealed);
-            let seen = hard_link(&blob, &tmp.path().join("links"));
+            let seen = keep_file(&blob);
             assert!(abandon_session(&vault_dir(&root)));
             crate::vault::remove_plain_leftover(&root, "notes", &test_job_id()).unwrap();
 
@@ -3380,7 +3646,7 @@ mod erase_tests {
                 "{mode:?}"
             );
             close_vault(&root, "notes").unwrap();
-            let after = std::fs::read(&seen).unwrap();
+            let after = seen.read();
             assert_eq!(
                 zeros(&after, sealed, written),
                 mode.overwrites(),

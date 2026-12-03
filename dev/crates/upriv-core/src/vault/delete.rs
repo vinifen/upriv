@@ -183,7 +183,9 @@ fn delete_as(
     job: &Job,
 ) -> Result<VaultDeleteOutcome> {
     let vault_dir = root.vault_dir(vault_id)?;
-    if !vault_dir.host_is_dir() {
+    if !crate::host_fs::symlink_metadata(&vault_dir)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+    {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
     refuse_if_busy(&vault_dir)?;
@@ -562,18 +564,16 @@ mod tests {
         delete_vault(root, "notes", choice(mode), now, &test_job_id())
     }
 
-    /// A second name for each file in `files`, outside the vault, so a test
-    /// reads what the delete left in their bytes, with those bytes now.
+    /// Open read handles for each file in `files`, so a test reads what the
+    /// delete left in their bytes after unlink without adding hard links.
     #[cfg(unix)]
-    fn linked(files: &[PathBuf], into: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        crate::host_fs::create_dir_all(into).unwrap();
+    fn linked(files: &[PathBuf], _into: &Path) -> Vec<(crate::test_support::KeptFile, Vec<u8>)> {
         files
             .iter()
-            .enumerate()
-            .map(|(at, file)| {
-                let link = into.join(at.to_string());
-                std::fs::hard_link(file, &link).unwrap();
-                (link, std::fs::read(file).unwrap())
+            .map(|file| {
+                let kept = crate::test_support::keep_file(file);
+                let before = kept.read();
+                (kept, before)
             })
             .collect()
     }
@@ -665,19 +665,18 @@ mod tests {
         delete(&root, DeleteMode::Keys, false).unwrap();
 
         for (link, before) in &blob_links {
-            assert!(crate::store::read_prefix(link).is_none());
-            assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
+            assert_eq!(link.read(), by_slots(before));
         }
         assert!(
             blob_links
                 .iter()
-                .any(|(link, _)| std::fs::read(link).unwrap().iter().any(|byte| *byte != 0)),
+                .any(|(link, _)| link.read().iter().any(|byte| *byte != 0)),
             "the bodies of a large file's pieces stay"
         );
         for (link, _) in &whole_links {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
-        assert_eq!(std::fs::read(zip_link).unwrap(), zip_after);
+        assert_eq!(zip_link.read(), zip_after);
     }
 
     /// Only a positions list written for the index beside it places a blob:
@@ -697,7 +696,7 @@ mod tests {
         let links = linked(&blobs(&root), &tmp.path().join("links"));
         delete(&root, DeleteMode::Keys, false).unwrap();
         for (link, _) in &links {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
     }
 
@@ -719,12 +718,12 @@ mod tests {
             (blob_links.clone(), whole_links.clone(), zip_link.clone());
         after_first_pass(move || {
             for (link, before) in &at_cut {
-                assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
+                assert_eq!(link.read(), by_slots(before));
             }
             for (link, _) in &whole_at_cut {
-                assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+                assert!(link.read().iter().all(|byte| *byte == 0));
             }
-            assert_eq!(std::fs::read(&zip_at_cut).unwrap(), zip_after);
+            assert_eq!(zip_at_cut.read(), zip_after);
             true
         });
         assert!(delete(&root, DeleteMode::All, false).is_err());
@@ -733,11 +732,12 @@ mod tests {
 
         delete(&root, DeleteMode::None, false).unwrap();
         assert!(!dir.host_exists());
-        let mut links: Vec<PathBuf> = blob_links.into_iter().map(|(link, _)| link).collect();
+        let mut links: Vec<crate::test_support::KeptFile> =
+            blob_links.into_iter().map(|(link, _)| link).collect();
         links.extend(whole_links.into_iter().map(|(link, _)| link));
         links.push(zip_link);
         for link in &links {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
     }
 
@@ -760,9 +760,9 @@ mod tests {
         delete_vault(&root, "notes", choice(DeleteMode::All), false, &job).unwrap();
         assert!(!root.vault_dir("notes").unwrap().host_exists());
         for (link, before) in &blob_links {
-            assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
+            assert_eq!(link.read(), by_slots(before));
         }
-        assert_eq!(std::fs::read(zip_link).unwrap(), zip_after);
+        assert_eq!(zip_link.read(), zip_after);
     }
 
     #[cfg(unix)]
@@ -774,7 +774,7 @@ mod tests {
         let links = linked(&files, &tmp.path().join("links"));
         delete(&root, DeleteMode::All, false).unwrap();
         for (link, _) in &links {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
 
         let (tmp, root, zip) = notes_with_backup();
@@ -783,7 +783,7 @@ mod tests {
         let links = linked(&files, &tmp.path().join("links"));
         delete(&root, DeleteMode::None, false).unwrap();
         for (link, before) in &links {
-            assert_eq!(&std::fs::read(link).unwrap(), before);
+            assert_eq!(&link.read(), before);
         }
     }
 
@@ -798,7 +798,7 @@ mod tests {
             // Only the overwrite is left out: the bytes stay until the disk
             // reuses the space.
             for (link, before) in &links {
-                assert_eq!(&std::fs::read(link).unwrap(), before, "{mode:?}");
+                assert_eq!(&link.read(), before, "{mode:?}");
             }
         }
     }
@@ -811,8 +811,7 @@ mod tests {
         delete_unfinished_import(&root, "notes").unwrap();
         assert!(!root.vault_dir("notes").unwrap().host_exists());
         for (link, before) in &links {
-            assert!(crate::store::read_prefix(link).is_none());
-            assert_eq!(std::fs::read(link).unwrap(), by_slots(before));
+            assert_eq!(link.read(), by_slots(before));
         }
     }
 
@@ -876,7 +875,7 @@ mod tests {
         cut_short(&root, DeleteMode::All);
         delete(&root, DeleteMode::None, false).unwrap();
         for (link, _) in &links {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
     }
 
@@ -901,7 +900,7 @@ mod tests {
             fail_config_removal();
             assert!(delete(&root, mode, false).is_err());
             assert!(
-                std::fs::read(&link).unwrap().iter().all(|byte| *byte == 0),
+                link.read().iter().all(|byte| *byte == 0),
                 "{mode:?}: the replaced file is overwritten whole"
             );
             assert!(!dir.join(STORE_DIR_NAME).host_exists(), "{mode:?}");
@@ -957,7 +956,7 @@ mod tests {
         let links = linked(&files, &tmp.path().join("links"));
         delete(&root, DeleteMode::Keys, false).unwrap();
         for (link, _) in &links {
-            assert_eq!(std::fs::read(link).unwrap(), [0; 9000]);
+            assert_eq!(link.read(), [0; 9000]);
         }
     }
 
@@ -1073,5 +1072,29 @@ mod tests {
             assert_eq!(recorded.mode, mode, "{deleting}");
             assert!(recorded.outside_backups);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_refuses_a_symlinked_vault_directory() {
+        let (_tmp, root) = notes();
+        let real_vault = root.vault_dir("notes").unwrap();
+        let alias = root.vault_dir("alias").unwrap();
+        std::os::unix::fs::symlink(&real_vault, &alias).unwrap();
+
+        let err = delete_as(
+            &root,
+            "alias",
+            VaultDeletingSection {
+                outside_backups: false,
+                mode: DeleteMode::All,
+            },
+            false,
+            &Job::untracked(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, UprivError::VaultNotFound(_)));
+        assert!(real_vault.host_is_dir());
+        assert!(vault_config_path(&real_vault).host_exists());
     }
 }

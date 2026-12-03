@@ -45,10 +45,24 @@ use crate::store::VaultStorageMode;
 pub enum AttachDecision {
     /// Approve the destination inside the encrypted index and attach now.
     Approve,
+    /// Approve the destination, disable future unlocked-folder confirmation
+    /// prompts for this vault across all devices (sealed in the encrypted
+    /// index), and attach now.
+    ApproveAlways,
     /// Decline the destination without touching disk; turn off this vault's
     /// mount switch (or reset its vault-level override) and keep the vault open
     /// in the in-app file manager.
     Reject,
+}
+
+impl AttachDecision {
+    fn is_approve(self) -> bool {
+        matches!(self, Self::Approve | Self::ApproveAlways)
+    }
+
+    fn trust_always(self) -> bool {
+        matches!(self, Self::ApproveAlways)
+    }
 }
 
 /// What [`attach_unlocked_folder`] did.
@@ -235,19 +249,38 @@ fn attach(
         .unwrap_or(false);
         if !trusted {
             let folder = place.vault_folder(root.root(), display_name);
-            if pending_decision.take() != Some(AttachDecision::Approve) {
+            let chosen = pending_decision.take();
+            if !chosen.is_some_and(AttachDecision::is_approve) {
                 let class = super::plain::classify_folder(&folder);
                 return Try::Stop(Stop::NeedsConfirmation {
                     path: folder.display().to_string(),
                     class,
                 });
             }
+            let trust_always = chosen.is_some_and(AttachDecision::trust_always);
             let approved = with_open_session(vault_dir, |session| {
-                unlocked_trust::approve_place(root, &mut session.index, place, true);
-                super::fs::commit(session).map(|_| ())
+                let prev_folders = session.index.unlocked_folders.clone();
+                let prev_trust = session.index.trust_unlocked_folder;
+                unlocked_trust::approve_place(root, &mut session.index, place, true, trust_always);
+                if let Err(err) = super::fs::commit(session) {
+                    session.index.unlocked_folders = prev_folders;
+                    session.index.trust_unlocked_folder = prev_trust;
+                    return Err(err);
+                }
+                Ok(())
             });
             if approved.is_err() {
                 return Try::Stop(Stop::Failed);
+            }
+            if trust_always {
+                let _ = with_vault_dir_lock(vault_dir, || {
+                    let mut latest = load_vault_config(vault_dir)?;
+                    if latest.unlocked_folder.confirm {
+                        latest.unlocked_folder.confirm = false;
+                        save_vault_config(vault_dir, &latest)?;
+                    }
+                    Ok(())
+                });
             }
             log_event(
                 LogLevel::Info,
@@ -330,16 +363,34 @@ fn attach_plain(
         ))
     })?;
     if !trusted {
-        if decision != Some(AttachDecision::Approve) {
+        if !decision.is_some_and(AttachDecision::is_approve) {
             return Ok(AttachAnswer::NeedsConfirmation {
                 path: folder.display().to_string(),
                 class,
             });
         }
+        let trust_always = decision.is_some_and(AttachDecision::trust_always);
         with_open_session(vault_dir, |session| {
-            unlocked_trust::approve_place(root, &mut session.index, &place, false);
-            super::fs::commit(session).map(|_| ())
+            let prev_folders = session.index.unlocked_folders.clone();
+            let prev_trust = session.index.trust_unlocked_folder;
+            unlocked_trust::approve_place(root, &mut session.index, &place, false, trust_always);
+            if let Err(err) = super::fs::commit(session) {
+                session.index.unlocked_folders = prev_folders;
+                session.index.trust_unlocked_folder = prev_trust;
+                return Err(err);
+            }
+            Ok(())
         })?;
+        if trust_always {
+            let _ = with_vault_dir_lock(vault_dir, || {
+                let mut latest = load_vault_config(vault_dir)?;
+                if latest.unlocked_folder.confirm {
+                    latest.unlocked_folder.confirm = false;
+                    save_vault_config(vault_dir, &latest)?;
+                }
+                Ok(())
+            });
+        }
         log_event(
             LogLevel::Info,
             "unlocked_folder_approved",

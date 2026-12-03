@@ -377,8 +377,8 @@ export function VaultBackupsModal({
     );
   };
 
-  // The backup this vault is writing, Back up now's, a close's, or a password
-  // change's Back up first, with its Stop where Back up now was.
+  // The backup this vault is writing (Back up now, a close's backup, or a
+  // password change's Back up first), with its Stop where Back up now was.
   const running = saveJob
     ? { ...saveJob, label: t("modal.backup.backup_now"), onStop: onStopSave, hint: null }
     : closeBackup
@@ -604,7 +604,7 @@ export function VaultBackupsModal({
                 onPromoteToSave={handlePromoteToSave}
                 renaming={renaming}
                 busy={isBusy}
-                onRenameStart={(key) => setRenaming(key)}
+                onRenameStart={setRenaming}
                 onRenameCancel={() => setRenaming(null)}
                 onRename={handleRename}
                 onRetry={() => void resetBackups().catch(() => undefined)}
@@ -1083,9 +1083,9 @@ interface BackupRowProps {
 /**
  * One backup on one line, its name truncated (desktop `BackupRow` parity):
  * its actions in one ⋯ menu (Create vault, Rename, Export, Open folder,
- * Delete), then Save at the end of a Standard backup's row. Open folder
- * opens the folder the zip is in: the Files app would open the zip itself in
- * a viewer.
+ * Delete), then Save at the end of a Standard backup's row. Open folder opens
+ * the folder the zip is in: the Files app would open the zip itself in a
+ * viewer.
  */
 function BackupRow({
   entry,
@@ -1168,15 +1168,26 @@ function BackupRow({
                 </View>
               ) : null}
             </View>
-            <Text style={typography.caption}>
+            <Text style={typography.caption} numberOfLines={1} ellipsizeMode="tail">
               {formatBackupDate(entry.createdAt, locale)}
               <Text> · </Text>
               <Text style={typography.mono}>{formatBytes(entry.sizeBytes)}</Text>
+              {entry.vaultId ? (
+                <>
+                  <Text> · </Text>
+                  <Text style={typography.mono}>{entry.vaultId}</Text>
+                </>
+              ) : null}
             </Text>
             {entry.lowerUnlockRam ? (
               <Text style={[typography.caption, { color: colors.vaultStatusRecovery }]}>
                 {t("modal.backup.lower_unlock_ram")}
               </Text>
+            ) : entry.higherUnlockRam ? (
+              <Text style={typography.caption}>{t("modal.backup.higher_unlock_ram")}</Text>
+            ) : null}
+            {entry.differentPassword ? (
+              <Text style={typography.caption}>{t("modal.backup.different_password")}</Text>
             ) : null}
             {queued ? (
               <Text style={typography.caption}>{t(DELETING_STATE_I18N[queued])}</Text>

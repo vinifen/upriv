@@ -64,6 +64,7 @@ function OpenFileManagerWorkspace({
 
   const fm = useVaultFileManager({
     entry,
+    active,
     dispatch,
     onDismissConfirmed: handleDismissConfirmed,
   });

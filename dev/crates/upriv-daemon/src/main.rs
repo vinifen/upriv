@@ -203,6 +203,9 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
+    // Disable core dumps and same-user process tracing before any vault keys
+    // enter memory.
+    upriv_core::harden_process_memory();
     // A panic inside this hook would abort the process, and the app may be
     // gone already: [`log_stderr`] never panics.
     panic::set_hook(Box::new(|info| {
@@ -427,6 +430,10 @@ fn run() -> io::Result<()> {
             log_stderr(format_args!("import worker join panicked: {error:?}"));
         }
     }
+    // Let healthy in-flight folder probes finish unlinking their temporary
+    // `.upriv-check-*` files before exit, while capping the wait so a dead
+    // drive never holds shutdown open.
+    upriv_core::folder_probe::wait_for_active_probes(std::time::Duration::from_secs(1));
     // A plain-text wipe still running ends before the core exits: one a job
     // the quit stopped began after `app_shutdown` answered, and after Close
     // now any other. Electron stops the core once its grace runs out, and the

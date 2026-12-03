@@ -50,11 +50,38 @@ pub(super) fn inspect(folder: &Path) -> Volume {
             class: PlainFolderClass::Local,
         };
     }
-    let mut volume = inspect_local(&nearest_existing(folder));
-    if volume.class == PlainFolderClass::Local && in_cloud_folder(folder) {
+    let existing = nearest_existing(folder);
+    let mut volume = inspect_local(&existing);
+    if volume.class == PlainFolderClass::Local
+        && (in_cloud_folder(folder) || has_cloud_sync_marker(&existing))
+    {
         volume.class = PlainFolderClass::Cloud;
     }
     volume
+}
+
+/// Sync-client marker files/folders present in an ancestor of a synced tree.
+/// Checked via `symlink_metadata` (non-following) only on local volumes.
+fn has_cloud_sync_marker(existing: &Path) -> bool {
+    const MARKERS: &[&str] = &[
+        ".stfolder",
+        ".stignore",
+        ".sync/ID",
+        ".sync/IgnoreList",
+        ".dropbox",
+        ".dropbox.attr",
+        ".owncloudsync.log",
+        ".nextcloudsync.log",
+        ".seafile-data",
+    ];
+    for dir in existing.ancestors() {
+        for marker in MARKERS {
+            if crate::host_fs::symlink_metadata(dir.join(marker)).is_ok() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Folders cloud clients sync by default, compared without case.
@@ -72,6 +99,9 @@ fn in_cloud_folder(path: &Path) -> bool {
             || name.starts_with("megasync")
             || name.starts_with("tresorit")
             || name.starts_with("seafile")
+            || name.starts_with("syncthing")
+            || name.starts_with("resilio sync")
+            || name.starts_with("proton drive")
             || matches!(
                 name,
                 "google drive"
@@ -87,6 +117,9 @@ fn in_cloud_folder(path: &Path) -> bool {
                     | "box sync"
                     | "yandex.disk"
                     | "proton drive"
+                    | "filen"
+                    | "koofr"
+                    | "icedrive"
             )
     })
 }
@@ -119,10 +152,20 @@ fn inspect_local(path: &Path) -> Volume {
 fn linux_network_class(fstype: &str) -> Option<PlainFolderClass> {
     if let Some(helper) = fstype.strip_prefix("fuse.") {
         return match helper {
-            "rclone" | "s3fs" | "gcsfuse" | "goofys" | "onedriver" | "google-drive-ocamlfuse" => {
-                Some(PlainFolderClass::Cloud)
+            "rclone"
+            | "s3fs"
+            | "gcsfuse"
+            | "goofys"
+            | "onedriver"
+            | "google-drive-ocamlfuse"
+            | "pcloud"
+            | "mega"
+            | "boxfs"
+            | "filen"
+            | "syncthing" => Some(PlainFolderClass::Cloud),
+            "sshfs" | "gvfsd-fuse" | "davfs2" | "juicefs" | "kio-fuse" => {
+                Some(PlainFolderClass::Network)
             }
-            "sshfs" | "gvfsd-fuse" | "davfs2" | "juicefs" => Some(PlainFolderClass::Network),
             _ => None,
         };
     }
@@ -297,6 +340,34 @@ mod tests {
         )));
         assert!(!in_cloud_folder(Path::new("/home/a/Documents/Notes")));
         assert!(!in_cloud_folder(Path::new("/home/a/toolbox/Notes")));
+        assert!(in_cloud_folder(Path::new("/home/a/Syncthing/Notes")));
+        assert!(in_cloud_folder(Path::new("/home/a/Resilio Sync/Notes")));
+        assert!(in_cloud_folder(Path::new("/home/a/Filen/Notes")));
+    }
+
+    #[test]
+    fn cloud_sync_markers_in_ancestors_are_detected() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain_root = tmp.path().join("plain");
+        let nested = plain_root.join("deep/child");
+        crate::host_fs::create_dir_all(&nested).unwrap();
+        assert!(!has_cloud_sync_marker(&nested));
+
+        // Syncthing `.stfolder` on an ancestor.
+        crate::host_fs::create_dir_all(plain_root.join(".stfolder")).unwrap();
+        assert!(has_cloud_sync_marker(&nested));
+        assert_eq!(
+            inspect(&nested.join("not-yet-created")).class,
+            PlainFolderClass::Cloud
+        );
+
+        // Resilio Sync `.sync/ID` on an ancestor.
+        let resilio = tmp.path().join("resilio");
+        let resilio_child = resilio.join("sub");
+        crate::host_fs::create_dir_all(&resilio_child).unwrap();
+        crate::host_fs::create_dir_all(resilio.join(".sync")).unwrap();
+        crate::host_fs::write(resilio.join(".sync/ID"), b"abc").unwrap();
+        assert!(has_cloud_sync_marker(&resilio_child));
     }
 
     #[cfg(target_os = "linux")]

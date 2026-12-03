@@ -58,4 +58,27 @@ describe("a menu opened inside a modal", () => {
     fireEvent.click(item);
     expect(onSelect).toHaveBeenCalledOnce();
   });
+
+  it("caps menu width and truncates a long header title", () => {
+    const longTitle =
+      "20261202192200-testttttttttttttttttttttttttttttttttttttttt-sdffffffffffffffffffff.zip";
+    render(
+      createElement(Modal, {
+        open: true,
+        title: "Backups",
+        onClose: () => {},
+        children: createElement(DropdownMenu, {
+          label: longTitle,
+          aboveModal: true,
+          trigger: createElement("button", { type: "button", className: "trigger" }, "Row options"),
+          items: [{ id: "export", label: "Export" }],
+        }),
+      }),
+    );
+    fireEvent.click(screen.getByText("Row options"));
+    const menu = screen.getByRole("menu", { name: longTitle });
+    expect(menu.style.maxWidth).toBe("320px");
+    const header = screen.getByTitle(longTitle);
+    expect(header.className).toContain("truncate");
+  });
 });

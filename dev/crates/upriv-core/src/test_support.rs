@@ -126,28 +126,73 @@ pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, Vault
     (tmp, root)
 }
 
-/// A second name for `file` in `dir`, so a test reads what an overwrite left
-/// in its bytes once its name is gone.
+/// An open read handle to a file, so a test can read what an overwrite left in
+/// its inode bytes after its directory entry is unlinked, without adding a
+/// second hard link (which the production wipe guard refuses to overwrite).
 #[cfg(unix)]
-pub fn hard_link(file: &Path, dir: &Path) -> PathBuf {
-    crate::host_fs::create_dir_all(dir).unwrap();
-    let link = dir.join(file.file_name().unwrap());
-    std::fs::hard_link(file, &link).unwrap();
-    link
+#[derive(Debug)]
+pub struct KeptFile(std::fs::File);
+
+#[cfg(unix)]
+impl Clone for KeptFile {
+    fn clone(&self) -> Self {
+        Self(self.0.try_clone().unwrap())
+    }
+}
+
+#[cfg(unix)]
+impl KeptFile {
+    pub fn open(file: &Path) -> Self {
+        Self(std::fs::File::open(file).unwrap())
+    }
+
+    pub fn read(&self) -> Vec<u8> {
+        use std::os::unix::fs::FileExt;
+        let len = self.0.metadata().unwrap().len() as usize;
+        let mut buf = vec![0u8; len];
+        let mut at = 0;
+        while at < len {
+            let n = self.0.read_at(&mut buf[at..], at as u64).unwrap();
+            if n == 0 {
+                break;
+            }
+            at += n;
+        }
+        buf.truncate(at);
+        buf
+    }
+
+    pub fn same_as_path(&self, path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(a) = self.0.metadata() else {
+            return false;
+        };
+        let Ok(b) = std::fs::metadata(path) else {
+            return false;
+        };
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+}
+
+/// Open a read handle to `file` so a test reads what an overwrite left in its
+/// bytes once its name is gone, without creating an extra hard link.
+#[cfg(unix)]
+pub fn keep_file(file: &Path) -> KeptFile {
+    KeptFile::open(file)
 }
 
 /// An item in the waiting folder of the vault at `vault_dir`, as a blob let
 /// go of waits there for the overwrite of every byte: patterned bytes under
-/// a fresh file id. Returns it, and a second name of it in `links`
-/// ([`hard_link`]) that shows what the overwrite left.
+/// a fresh file id. Returns it, and an open handle to it ([`KeptFile`]) that
+/// shows what the overwrite left.
 #[cfg(unix)]
-pub fn waiting_item(vault_dir: &Path, links: &Path) -> (PathBuf, PathBuf) {
+pub fn waiting_item(vault_dir: &Path) -> (PathBuf, KeptFile) {
     let dir = vault_dir.join(crate::paths::ERASING_DIR_NAME);
     crate::host_fs::create_dir_all(&dir).unwrap();
     let item = dir.join(format!("{}.blob", uuid::Uuid::new_v4()));
     crate::host_fs::write(&item, patterned(20_000, 7)).unwrap();
-    let link = hard_link(&item, links);
-    (item, link)
+    let kept = keep_file(&item);
+    (item, kept)
 }
 
 /// `len` bytes that differ for each `seed`, so no two files share a piece.

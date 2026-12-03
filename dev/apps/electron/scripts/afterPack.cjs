@@ -59,22 +59,25 @@ function applyWindowsIcon(context) {
 
 /**
  * Linux AppImage FUSE mounts with `nosuid`, so `chrome-sandbox` cannot work.
- * Chromium aborts in setuid_sandbox_host.cc *before* Electron main.js runs —
- * so `app.commandLine.appendSwitch("no-sandbox")` is too late for AppImage.
+ * Chromium builds its OS sandbox from unprivileged user namespaces when the
+ * kernel allows them; only when those are blocked (e.g. Ubuntu 23.10+ AppArmor
+ * restriction) does Chromium fall back to the SUID helper and abort in
+ * `setuid_sandbox_host.cc` *before* Electron main.js runs.
  *
  * ## Why we wrap *all* Linux linux-unpacked trees (AppImage + .deb)
  *
  * electron-builder builds AppImage and .deb from the **same** `linux-unpacked`
- * tree, so afterPack cannot skip the wrap for .deb only without breaking
- * AppImage on machines where Chromium refuses to start without early
- * `--no-sandbox` (common under AppArmor / FUSE).
+ * tree, so afterPack wraps once and decides at **runtime**:
+ * - `$APPIMAGE` names an existing file **and** unprivileged user namespaces are
+ *   unavailable (`! userns_sandbox_works`) → pass `--no-sandbox` (under this
+ *   fallback Chromium's OS sandbox is off and `webPreferences.sandbox: true`
+ *   keeps only the sandboxed preload).
+ * - `$APPIMAGE` names an existing file **and** user namespaces work → keep
+ *   Chromium's user-namespace sandbox enabled.
+ * - otherwise (`.deb` / unpacked) → run the real binary with `chrome-sandbox`.
  *
- * Safety is at **runtime**, not pack time:
- * - `$APPIMAGE` set **and** names an existing file → disable sandbox (AppImage)
- * - otherwise → run the real binary with sandbox (.deb / unpacked)
- *
- * Requiring a real file matches Rust/`main.ts` so a spoofed `APPIMAGE=1` on a
- * `.deb` install does not drop chrome-sandbox. AppImageKit always sets a path.
+ * Requiring `-f "$APPIMAGE"` ensures a spoofed `APPIMAGE=1` on a `.deb` install
+ * does not drop `chrome-sandbox`. AppImageKit always sets a path to a file.
  *
  * Do **not** restore `linux.executableArgs: ["--no-sandbox"]` in package.json
  * (that forced no-sandbox on .deb too).
@@ -109,9 +112,22 @@ while [ -L "\$SOURCE" ]; do
   [[ "\$SOURCE" != /* ]] && SOURCE="\$DIR/\$SOURCE"
 done
 DIR="\$(cd "\$(dirname "\$SOURCE")" && pwd)"
+
+# Chromium builds its sandbox from unprivileged user namespaces when it can.
+# The AppImage's FUSE mount is nosuid, so the SUID helper never works from it,
+# and Chromium aborts at start when it has to fall back to it. Any doubt falls back.
+userns_sandbox_works() {
+  [ "\$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 0 ] || return 1
+  [ "\$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)" = 1 ] || return 1
+  [ "\$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 0)" != 0 ] || return 1
+  command -v unshare >/dev/null 2>&1 || return 1
+  unshare --user --map-root-user --net true >/dev/null 2>&1
+}
+
 # AppImageKit sets APPIMAGE to the real file; .deb does not — keep chrome-sandbox.
 # Require -f so a spoofed APPIMAGE=1 cannot disable sandbox on .deb.
-if [ -n "\${APPIMAGE:-}" ] && [ -f "\$APPIMAGE" ]; then
+# Keep Chromium's user-namespace sandbox inside AppImage whenever allowed.
+if [ -n "\${APPIMAGE:-}" ] && [ -f "\$APPIMAGE" ] && ! userns_sandbox_works; then
   export ELECTRON_DISABLE_SANDBOX=1
   exec "\$DIR/${executableName}.bin" --no-sandbox --disable-setuid-sandbox "\$@"
 fi
@@ -120,7 +136,7 @@ exec "\$DIR/${executableName}.bin" "\$@"
 
   fs.writeFileSync(binaryPath, wrapper, { mode: 0o755 });
   console.log(
-    `[afterPack] wrapped ${executableName} → ${executableName}.bin (no-sandbox only when APPIMAGE is set)`,
+    `[afterPack] wrapped ${executableName} → ${executableName}.bin (no-sandbox only when APPIMAGE is set and userns sandbox is unavailable)`,
   );
 }
 

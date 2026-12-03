@@ -1,3 +1,4 @@
+import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
 import { parseFolderState, type FolderState } from "./switches";
 
 /**
@@ -33,6 +34,8 @@ export interface DataFolderStatus {
   content: DataFolderContent | null;
   /** A valid data folder: its vaults (hidden ones not counted) and about how much it holds. */
   details: { vaults: number; sizeBytes: number } | null;
+  /** Where the folder lives (`local`, `removable`, `network`, `cloud`) when it answers. */
+  class?: PlainFolderClass | null;
 }
 
 function num(raw: unknown): number {
@@ -79,5 +82,6 @@ export function parseDataFolderStatus(raw: unknown): DataFolderStatus {
     state: parseFolderState(body.state),
     content,
     details: details ? { vaults: num(details.vaults), sizeBytes: num(details.sizeBytes) } : null,
+    class: parseFolderClass(body.class),
   };
 }

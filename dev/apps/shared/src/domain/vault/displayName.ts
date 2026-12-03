@@ -47,12 +47,49 @@ export function importDisplayNameFromFilename(filename: string): {
   };
 }
 
-function displayNameKey(name: string): string {
-  return normalizeStoredName(name).toLowerCase();
+/**
+ * Slug of a display name. Spaces, hyphens, and every other character outside
+ * `a-z` and `0-9` collapse to one `-`.
+ */
+function slugBase(displayName: string): string {
+  return displayName
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Id that name would take, before a collision suffix. At most the display-name limit. */
+function vaultIdBase(displayName: string): string {
+  const slug = slugBase(displayName);
+  const capped = (slug || "vault").slice(0, VAULT_DISPLAY_NAME_MAX_LENGTH).replace(/-+$/u, "");
+  return capped || "vault";
 }
 
 /**
- * Keep `base` when no vault already uses it (case-insensitive).
+ * Identity of a vault name: the id it would take.
+ * A blank name has none. A name the slug empties shares the `vault` id.
+ */
+function displayNameKey(name: string): string {
+  const stored = normalizeStoredName(name);
+  if (!stored) return "";
+  return vaultIdBase(stored);
+}
+
+/**
+ * True when `name` and an existing vault name take the same id.
+ * A blank name is not taken.
+ */
+export function displayNameTaken(name: string, existingDisplayNames: readonly string[]): boolean {
+  const key = displayNameKey(name);
+  if (!key) return false;
+  return existingDisplayNames.some((existing) => displayNameKey(existing) === key);
+}
+
+/**
+ * Keep `base` when no vault already slugs to it.
  * Otherwise `base 2`, `base 3`, … trimmed to the display-name limit.
  */
 export function uniqueDisplayName(base: string, existing: readonly string[]): string {
@@ -145,21 +182,15 @@ export function vaultDisplayLetters(displayName: string): string {
 }
 
 export function displayNameToVaultId(displayName: string, existingIds: readonly string[]): string {
-  const normalized = displayName
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-  const base = (normalized || "vault").slice(0, 64);
+  const base = vaultIdBase(displayName);
   let candidate = base;
   let suffix = 2;
 
   while (existingIds.includes(candidate) || !slugIdIsValid(candidate)) {
     const tail = `-${suffix}`;
-    let stem = base.slice(0, Math.max(1, 64 - tail.length)).replace(/-+$/u, "");
+    let stem = base
+      .slice(0, Math.max(1, VAULT_DISPLAY_NAME_MAX_LENGTH - tail.length))
+      .replace(/-+$/u, "");
     if (!stem) stem = "v";
     candidate = `${stem}${tail}`;
     suffix += 1;

@@ -142,12 +142,21 @@ impl Worker {
     }
 
     /// Run one pass now, between the thread's passes.
-    pub(super) fn pass(&self) -> Result<PlainSyncReport> {
+    pub(super) fn pass(&self, mode: sync::PassMode) -> Result<PlainSyncReport> {
         let _gate = lock(&self.gate);
         if self.cancel.load(Ordering::Relaxed) {
             return Err(UprivError::VaultNotOpen(self.vault_id.clone()));
         }
-        let report = sync::run(&self.dir, false, &self.cancel, &self.wipe);
+        // An immediate pass imports even recent writes, so any previously
+        // queued store/folder poke is covered; a settled pass (such as
+        // `plain_unsend`) leaves pending folder pokes intact for files still
+        // inside the settle window.
+        if mode == sync::PassMode::Immediate {
+            let mut schedule = lock(&self.schedule);
+            schedule.store = None;
+            schedule.folder = None;
+        }
+        let report = sync::run(&self.dir, mode, &self.cancel, &self.wipe);
         lock(&self.schedule).periodic = Instant::now() + PERIODIC;
         report
     }
@@ -228,7 +237,7 @@ fn run_loop(weak: Weak<Worker>) {
             schedule.store = None;
             schedule.folder = None;
         }
-        match worker.pass() {
+        match worker.pass(sync::PassMode::Scheduled) {
             Ok(_) => {}
             Err(UprivError::VaultNotOpen(_)) => return,
             Err(_) => log_event(
@@ -288,11 +297,10 @@ fn end(worker: Arc<Worker>) {
     drop(lock(&worker.gate));
 }
 
-/// One pass now, for a phone app coming back to the foreground or a user who
-/// asked. Waits for a pass that is already running.
-pub(super) fn run_now(dir: &Path, vault_id: &str) -> Result<PlainSyncReport> {
+/// One pass now according to `mode`. Waits for a pass that is already running.
+pub(super) fn run_now(dir: &Path, vault_id: &str, mode: sync::PassMode) -> Result<PlainSyncReport> {
     let worker = find(dir).ok_or_else(|| UprivError::VaultNotOpen(vault_id.to_string()))?;
-    worker.pass()
+    worker.pass(mode)
 }
 
 /// Run `f` while no pass of this vault runs.

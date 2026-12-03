@@ -301,10 +301,11 @@ export function useVaultLifecycleActions({
   lifecycleRequestRef.current = lifecycleRequest;
   const plainCloseRef = useRef<PlainCloseSummary | null>(null);
   const backupFailureRef = useRef<BackupFailureReason | null>(null);
-  /** Why the close backed up files that did not change, and where the zip went. */
-  const backupReasonRef = useRef<Pick<CloseVaultOutcome, "backupReason" | "backupFolder"> | null>(
-    null,
-  );
+  /** Why the close backed up files that did not change, where the zip went, and what it kept. */
+  const backupReasonRef = useRef<Pick<
+    CloseVaultOutcome,
+    "backupReason" | "backupFolder" | "backupKept"
+  > | null>(null);
   const [placeVaultId, setPlaceVaultId] = useState<string | null>(null);
   const [placeSubmitting, setPlaceSubmitting] = useState(false);
   /**
@@ -701,7 +702,7 @@ export function useVaultLifecycleActions({
           }
           setFolderConfirmBusy(false);
           setFolderConfirmPrompt(null);
-          if (decision === "approve") {
+          if (decision === "approve" || decision === "approve_always") {
             reportAttach(prompt.vaultId, answer);
           } else if (prompt.plain) {
             purgeForVaultClose(prompt.vaultId);
@@ -782,7 +783,6 @@ export function useVaultLifecycleActions({
               setCredentialErrorKey(null);
             }
           }
-          const retain = unlockRetainPasswordsRef.current.get(vaultId) ?? null;
           unlockRetainPasswordsRef.current.delete(vaultId);
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
@@ -799,9 +799,6 @@ export function useVaultLifecycleActions({
               openFromVault({ ...vault, session: "open" });
             },
           );
-          if (retain) {
-            lifecycleService.setPasswordInSession(vaultId, retain);
-          }
           notifyPipelineComplete(vaultId, "open");
           const switched = switchesMessage(opened?.switches ?? [], t, vaultName);
           if (switched) showToast(switched);
@@ -1121,6 +1118,14 @@ export function useVaultLifecycleActions({
               if (backupFailure) {
                 showToast(
                   t(backupCloseFailureToastKey(backupFailure), { name: vault.displayName }),
+                  BACKUP_CLOSE_TOAST_MS,
+                );
+                return;
+              }
+              // Data lost on the disk is told even in a Close all.
+              if (backupReason && backupReason.backupKept > 0) {
+                showToast(
+                  t("toast.backup_on_close.kept_lost_data", { name: vault.displayName }),
                   BACKUP_CLOSE_TOAST_MS,
                 );
                 return;
@@ -1943,7 +1948,8 @@ export function useVaultLifecycleActions({
     folderConfirmPrompt,
     folderConfirmVaultName: folderConfirmPrompt ? vaultName(folderConfirmPrompt.vaultId) : null,
     folderConfirmBusy,
-    onFolderConfirmApprove: () => respondUnlockedFolderConfirm("approve"),
+    onFolderConfirmApprove: (dontAskAgain: boolean) =>
+      respondUnlockedFolderConfirm(dontAskAgain ? "approve_always" : "approve"),
     onFolderConfirmReject: () => respondUnlockedFolderConfirm("reject"),
   };
 }

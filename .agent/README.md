@@ -6,9 +6,10 @@
 | **[`GIT.md`](GIT.md)** | Commits, branches, PRs, **human-only Git authorship** — read before any git write |
 | **[`SECURITY-PLAINTEXT.md`](SECURITY-PLAINTEXT.md)** | **Ship blocker** — no durable plaintext on disk in `encrypted_dir`; what not to port from `temp/` |
 | **[`SECURITY-CRYPTO.md`](SECURITY-CRYPTO.md)** | Store crypto + rest layout — Argon2id + HKDF + XChaCha20-Poly1305; `.7z` export only; two storage modes (`encrypted_dir` / `upriv_plain`) |
-| **[`rules/`](rules/)** | Always-on short rules: greenfield (no legacy, no dead code), no plaintext on disk, store crypto, operation durations, Info modals sync, radio choices, Git |
+| **[`rules/`](rules/)** | Always-on short rules: greenfield (no legacy, no dead code), `temp/` isolation (never link `temp/` or audit IDs in tracked code), no plaintext on disk, store crypto, operation durations, Info modals sync, radio choices, Git |
 
 **Single source of truth.** Tool entry points only point here — edit `.agent/`, never them:
+- Antigravity / generic agents: [`AGENTS.md`](../AGENTS.md) at repo root points here and includes the core always-on rules
 - Claude Code: [`.claude/CLAUDE.md`](../.claude/CLAUDE.md) imports `AGENT.md`; `.claude/rules` is a symlink to `rules/`, so every rule loads automatically
 - Cursor: [`.cursor/rules/*.mdc`](../.cursor/rules/) (frontmatter + `@` reference) and [`.cursor/agents/upriv.md`](../.cursor/agents/upriv.md)
 

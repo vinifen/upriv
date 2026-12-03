@@ -1128,14 +1128,22 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
       className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-surface-container"
     >
       {/*
-        Search follows the label, apart from the actions. The label truncates
-        first; once only its icon is left, the actions wrap by group (create,
-        import). They wrap below 9.5rem of content (label icon, search, its gap,
-        four buttons), and then spread evenly across their own rows.
+        Refresh (when an unlocked folder is attached) and Search follow the
+        label, apart from the actions. The label truncates first; once only its
+        icon is left, the actions wrap by group (create, import) and spread
+        evenly across their own rows.
       */}
       <div className="flex shrink-0 flex-wrap items-center gap-y-0.5 px-1 pb-0.5 pt-1 [container-type:inline-size]">
         <ExplorerToggle fm={fm} showLabel />
         <div className="mr-2 flex shrink-0">
+          {fm.osFolderAvailable ? (
+            <ExplorerToolButton
+              icon="refresh"
+              label={t("modal.file_manager.explorer.refresh")}
+              spinning={fm.refreshing}
+              onClick={() => void fm.refreshExplorer()}
+            />
+          ) : null}
           <ExplorerToolButton
             icon="search"
             label={t(
@@ -1148,7 +1156,14 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
             onClick={fm.explorerSearch.toggle}
           />
         </div>
-        <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end [@container(width<9.5rem)]:grow">
+        <div
+          className={[
+            "ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end",
+            fm.osFolderAvailable
+              ? "[@container(width<11rem)]:grow"
+              : "[@container(width<9.5rem)]:grow",
+          ].join(" ")}
+        >
           <ExplorerActions fm={fm} variant="toolbar" />
         </div>
       </div>

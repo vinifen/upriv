@@ -29,7 +29,7 @@
   "devDependencies": {
     "@types/node": "22.15.3",
     "concurrently": "9.1.2",
-    "electron": "34.5.8",
+    "electron": "45.5.0",
     "electron-builder": "25.1.8",
     "rcedit": "5.0.2",
     "typescript": "5.7.3",

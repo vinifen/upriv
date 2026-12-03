@@ -817,8 +817,7 @@ mod tests {
         let png = cache.join("large/preview.png");
         let body = thumb_png("file:///mnt/vault/photo.png");
         std::fs::write(&png, &body).unwrap();
-        let kept = cache.join("large/preview.kept");
-        std::fs::hard_link(&png, &kept).unwrap();
+        let kept = crate::test_support::keep_file(&png);
 
         let removed = finished(purge_thumbnail_caches(
             Path::new("/mnt/vault"),
@@ -828,7 +827,7 @@ mod tests {
 
         assert_eq!(removed, 1);
         assert!(!png.exists());
-        let overwritten = std::fs::read(&kept).unwrap();
+        let overwritten = kept.read();
         assert_eq!(overwritten.len(), body.len());
         assert_ne!(overwritten, body);
         let marker = b"file:///mnt/vault/photo.png";

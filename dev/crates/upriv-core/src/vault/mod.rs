@@ -26,6 +26,7 @@ mod import_into;
 mod import_job;
 mod import_slots;
 mod key_pass;
+mod lost_data;
 mod lost_sessions;
 mod open_close;
 mod os_import;
@@ -37,6 +38,7 @@ mod plain;
 mod plain_zip;
 mod positions;
 mod rebuild;
+mod recover_dir;
 mod release;
 mod rename;
 mod seven_zip;
@@ -105,7 +107,9 @@ pub use import::{
 pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
 pub use import_slots::{import_slots, import_slots_for};
-pub use key_pass::{update_blobs, vault_key_status, BlobsUpdate, KeyCopies, KeyStatus, Sizes};
+pub use key_pass::{
+    update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
+};
 pub use lost_sessions::{data_folder_entered, end_lost_sessions, leave_lost_data_folder};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,
@@ -123,7 +127,7 @@ pub use password_change::{
 };
 pub(crate) use persistence::forget_backup_devices;
 pub use persistence::{load_vault_persistence, VaultPersistence};
-pub(crate) use plain::{ensure_no_leftover, PlainSession};
+pub(crate) use plain::{ensure_no_leftover, purge_recent_async, PlainSession};
 pub use plain::{
     plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,
@@ -234,43 +238,69 @@ pub(crate) struct VaultListEntry {
 
 /// List vaults under `root` by scanning `.upriv/vaults/*/config.toml`.
 ///
-/// Directories without a valid `config.toml` (or with `[vault].id` ≠ folder name)
-/// are **skipped** and reported on stderr. Invalid `[mount]` is logged as a warning
-/// but the vault is still listed (strict mount validation runs on open/save).
+/// A folder whose `config.toml` does not load comes back when that is safe
+/// ([`recover_dir`]): renamed outside Upriv, or with a missing or broken
+/// `config.toml`. Any other folder is skipped and logged.
 /// Sort is by `[vault].order` ascending, then `display_name` (casefold), then `id`
 /// (casefold) for a stable tie-break.
-///
-/// Id ↔ dirname matching is **exact** (see `vault_config`); sort casefold is display-only.
-///
 pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>> {
     let vaults_dir = root.vaults_dir();
     if !vaults_dir.host_is_dir() {
         return Ok(Vec::new());
     }
 
-    let mut entries = Vec::new();
-    let mut skipped = 0usize;
+    // Snapshot child directories before any recovery rename so a renamed
+    // directory is never visited twice in one scan.
+    let mut dirs = Vec::new();
     for entry in crate::host_fs::read_dir(&vaults_dir)? {
         let entry = entry?;
-        if !entry.file_type()?.host_is_dir() {
+        let ft = entry.file_type()?;
+        if ft.is_symlink() || !ft.host_is_dir() {
             continue;
         }
-        let vault_dir = entry.path();
+        dirs.push(entry.path());
+    }
+    dirs.sort();
+
+    let mut entries = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut skipped = 0usize;
+    for vault_dir in dirs {
         match load_vault_config(&vault_dir) {
             Ok(config) => {
-                entries.push(VaultListEntry {
-                    id: config.vault.id.clone(),
-                    display_name: config.vault.display_name.clone(),
-                    order: config.vault.order,
-                    note: config.vault.note.clone(),
-                    hidden: config.vault.hidden,
-                    password_hint: config.vault.password_hint.clone(),
-                    storage_mode: config.storage_mode(),
-                    vault_dir,
-                    config,
-                });
+                if seen_ids.insert(config.vault.id.clone()) {
+                    entries.push(VaultListEntry {
+                        id: config.vault.id.clone(),
+                        display_name: config.vault.display_name.clone(),
+                        order: config.vault.order,
+                        note: config.vault.note.clone(),
+                        hidden: config.vault.hidden,
+                        password_hint: config.vault.password_hint.clone(),
+                        storage_mode: config.storage_mode(),
+                        vault_dir,
+                        config,
+                    });
+                }
             }
             Err(error) => {
+                if let Some((recovered_dir, config)) =
+                    recover_dir::recover_vault_dir(root, &vault_dir)
+                {
+                    if seen_ids.insert(config.vault.id.clone()) {
+                        entries.push(VaultListEntry {
+                            id: config.vault.id.clone(),
+                            display_name: config.vault.display_name.clone(),
+                            order: config.vault.order,
+                            note: config.vault.note.clone(),
+                            hidden: config.vault.hidden,
+                            password_hint: config.vault.password_hint.clone(),
+                            storage_mode: config.storage_mode(),
+                            vault_dir: recovered_dir,
+                            config,
+                        });
+                    }
+                    continue;
+                }
                 skipped += 1;
                 let id = vault_dir
                     .file_name()
@@ -1066,5 +1096,259 @@ mode = "encrypted_dir"
                 crate::host_fs::copy(entry.path(), to).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn corrupt_vault_config_is_quarantined_and_recovered_as_encrypted() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        crate::host_fs::write(vault_dir.join("config.toml"), b"[vault\nbroken =").unwrap();
+
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "notes");
+        assert_eq!(listed[0].display_name, "My Notes");
+        assert_eq!(listed[0].storage_mode, VaultStorageMode::EncryptedDir);
+
+        assert_eq!(corrupt_copies(&vault_dir), 1);
+        let set_aside = std::fs::read_dir(&vault_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("config.toml.corrupt.")
+            })
+            .unwrap();
+        assert_eq!(
+            std::fs::read(set_aside.path()).unwrap(),
+            b"[vault\nbroken ="
+        );
+
+        let recovered_cfg = load_vault_config(&vault_dir).unwrap();
+        assert_eq!(
+            recovered_cfg.unlocked_folder.encrypted,
+            crate::folder_list::unlocked::EncryptedSwitch::Off
+        );
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn os_renamed_vault_folder_is_listed_and_unlockable() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+
+        // Case 1: renamed to another valid slug.
+        let orig = root.vaults_dir().join("notes");
+        let slug_renamed = root.vaults_dir().join("work-notes");
+        std::fs::rename(&orig, &slug_renamed).unwrap();
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "work-notes");
+        assert_eq!(listed[0].display_name, "My Notes");
+        open_vault(&root, "work-notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "work-notes").unwrap();
+
+        // Case 2: renamed with spaces and uppercase letters.
+        let free_renamed = root.vaults_dir().join("My Renamed Vault");
+        std::fs::rename(&slug_renamed, &free_renamed).unwrap();
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "my-renamed-vault");
+        assert_eq!(listed[0].display_name, "My Notes");
+        open_vault(&root, "my-renamed-vault", b"pass-word-ok").unwrap();
+        close_vault(&root, "my-renamed-vault").unwrap();
+    }
+
+    #[test]
+    fn non_vault_and_unfinished_create_dirs_are_not_auto_recovered() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let stray = root.vaults_dir().join("random-dir");
+        std::fs::create_dir_all(&stray).unwrap();
+
+        let creating = root.vaults_dir().join("in-progress");
+        std::fs::create_dir_all(creating.join("store")).unwrap();
+        std::fs::write(creating.join(".upriv-creating"), b"token").unwrap();
+
+        let listed = list_vaults(&root).unwrap();
+        assert!(listed.is_empty());
+        assert!(!stray.join("config.toml").exists());
+        assert!(!creating.join("config.toml").exists());
+    }
+
+    fn corrupt_copies(vault_dir: &std::path::Path) -> usize {
+        std::fs::read_dir(vault_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("config.toml.corrupt."))
+            })
+            .count()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_does_not_read_is_left_as_it_is() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::test_support::running_as_root() {
+            return;
+        }
+        let (_tmp, root) = vault_root_with(&[]);
+        let mut config = sample_config("notes", "My Notes");
+        config.vault.note = "kept".into();
+        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let path = vault_dir.join("config.toml");
+        let before = std::fs::read(&path).unwrap();
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let listed = list_vaults(&root);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        assert!(
+            listed.unwrap().is_empty(),
+            "a config that did not read is skipped"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(corrupt_copies(&vault_dir), 0);
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].note, "kept");
+    }
+
+    #[test]
+    fn a_vault_folder_copied_beside_its_original_stays_out_of_the_list() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        let copy = root.vaults_dir().join("notes - Copy");
+        copy_tree(&root.vault_dir("notes").unwrap(), &copy);
+        let config_before = std::fs::read(copy.join("config.toml")).unwrap();
+
+        let listed = list_vaults(&root).unwrap();
+
+        let ids: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["notes"]);
+        assert!(copy.is_dir(), "the copy keeps its folder");
+        assert!(!root.vaults_dir().join("notes-copy").exists());
+        assert_eq!(
+            std::fs::read(copy.join("config.toml")).unwrap(),
+            config_before
+        );
+    }
+
+    #[test]
+    fn a_copy_that_lists_another_vaults_outside_backups_stays_out() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        persistence::update_vault_persistence(&vault_dir, "notes", |saved| {
+            saved.backup_folder_id = Some("notes".into());
+            saved.backup_folders.push(persistence::BackupFolderRef {
+                reference: "row".into(),
+                device: "desk".into(),
+                system: crate::device::DeviceSystem::Linux,
+                dir: "/backups/upriv-notes-backups".into(),
+                reuse: false,
+            });
+            saved.backups_written.push(persistence::WrittenZip {
+                name: "20261201101500-notes.zip".into(),
+                folder: "row".into(),
+            });
+        })
+        .unwrap();
+        let copy = root.vaults_dir().join("held copy");
+        copy_tree(&vault_dir, &copy);
+        // The original moves on: no folder answers to the copy's id now.
+        rename::rename_vault(&root, "notes", "Work").unwrap();
+
+        let listed = list_vaults(&root).unwrap();
+
+        let ids: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["work"]);
+        assert!(copy.is_dir());
+        assert!(!root.vaults_dir().join("held-copy").exists());
+    }
+
+    #[test]
+    fn a_folder_renamed_outside_upriv_takes_its_group_and_records_along() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        crate::config::create_vault_group_with_sort(
+            &root,
+            "work",
+            "Work",
+            &["notes".to_string()],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        crate::config::update_app_settings(root.root(), |settings| {
+            settings.app.last_opened_vault = "notes".into();
+        })
+        .unwrap();
+        crate::runtime_state::mark_session_open(&root, "notes", None).unwrap();
+
+        std::fs::rename(
+            root.vault_dir("notes").unwrap(),
+            root.vaults_dir().join("Work Notes"),
+        )
+        .unwrap();
+        let listed = list_vaults(&root).unwrap();
+
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "work-notes");
+        assert_eq!(listed[0].display_name, "My Notes");
+        let known = crate::config::known_vault_ids(&root).unwrap();
+        let groups = crate::config::load_vault_groups(&root, &known)
+            .unwrap()
+            .groups;
+        assert_eq!(groups[0].grouped_vaults, ["work-notes"]);
+        let settings = crate::config::load_app_settings_at(root.root()).unwrap();
+        assert_eq!(settings.settings.app.last_opened_vault, "work-notes");
+        let saved = persistence::load_vault_persistence(root.vault_dir("work-notes").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.vault_id, "work-notes");
+        let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+        assert!(state.vaults.contains_key("work-notes"));
+        assert!(!state.vaults.contains_key("notes"));
     }
 }

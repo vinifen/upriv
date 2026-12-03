@@ -31,7 +31,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::header::{read_header_files, HeaderBlock, HeaderKdf, HeaderSlot, VaultHeader};
+use super::header::{
+    read_header_files, HeaderBlock, HeaderKdf, HeaderRead, HeaderSlot, VaultHeader,
+};
 use super::index::{load_index_files, IndexPair, LoadedIndex, VaultIndex, DATA_DIR_NAME};
 use super::kdf::Kek;
 use super::key_copy::{read_key_copy, read_prefix, KeyCopyPrefix};
@@ -143,16 +145,22 @@ pub(crate) fn unlock(
     password: &[u8],
     previous: PreviousCopies,
 ) -> Result<Unlock> {
-    let files = read_header_files(store_dir)?;
+    let files = read_header_files(store_dir);
     let parsed: Vec<(HeaderSlot, &[u8], &VaultHeader)> = files
         .iter()
-        .flatten()
+        .filter_map(HeaderRead::present)
         .filter_map(|file| {
             let header = file.header.as_ref().ok()?;
             Some((file.slot, file.raw.as_slice(), header))
         })
         .collect();
     if parsed.is_empty() {
+        let any_present = files.iter().any(|slot| slot.present().is_some());
+        if !any_present {
+            if let Some(error) = files.into_iter().find_map(HeaderRead::into_io_error) {
+                return Err(error.into());
+            }
+        }
         return Err(UprivError::VaultHeaderUnreadable);
     }
     let mut candidates: Vec<Candidate<'_>> = Vec::new();
@@ -219,6 +227,7 @@ pub(crate) fn unlock(
                     repaired,
                 }));
             }
+            Err(UprivError::Io(io)) => return Err(UprivError::Io(io)),
             Err(error) => {
                 if newest_opened.is_none() {
                     newest_opened = Some((at, keys, kek, error));
@@ -289,23 +298,26 @@ fn open_index(store_dir: &Path, candidate: &Candidate<'_>, keys: &Keyring) -> Re
 }
 
 /// Write the other header file from the one `candidate` came from when its
-/// bytes differ, the file it replaces going as `previous` says. True when it
-/// was written.
+/// bytes differ or it is missing, the file it replaces going as `previous`
+/// says. When the twin hit an I/O error (`EIO`, `EACCES`, …), leave it intact
+/// rather than overwriting a possibly newer file. True when it was written.
 fn repair_header_twin(
     store_dir: &Path,
     candidate: &Candidate<'_>,
     parsed: &[(HeaderSlot, &[u8], &VaultHeader)],
-    files: &[Option<super::header::HeaderFile>; 2],
+    files: &[HeaderRead; 2],
     previous: PreviousCopies,
 ) -> Result<bool> {
-    let twin = match candidate.slot {
-        HeaderSlot::Primary => HeaderSlot::Copy,
-        HeaderSlot::Copy => HeaderSlot::Primary,
+    let (twin, twin_slot_index) = match candidate.slot {
+        HeaderSlot::Primary => (HeaderSlot::Copy, 1),
+        HeaderSlot::Copy => (HeaderSlot::Primary, 0),
     };
-    let twin_raw = files
-        .iter()
-        .flatten()
-        .find(|file| file.slot == twin)
+    if files[twin_slot_index].is_io_error() {
+        log_store_event(store_dir, "vault_header_twin_unreadable", twin.file_name());
+        return Ok(false);
+    }
+    let twin_raw = files[twin_slot_index]
+        .present()
         .map(|file| file.raw.as_slice());
     if twin_raw == Some(candidate.raw) {
         return Ok(false);
@@ -388,9 +400,8 @@ fn key_copies(
 /// The vault's content identity, as a header file that parses gives it.
 fn header_identity(store_dir: &Path) -> Option<uuid::Uuid> {
     read_header_files(store_dir)
-        .ok()?
         .iter()
-        .flatten()
+        .filter_map(HeaderRead::present)
         .find_map(|file| {
             file.header
                 .as_ref()
@@ -454,9 +465,9 @@ pub(crate) fn restore_header(store_dir: &Path, password: &[u8]) -> Result<Opened
         password,
         derived: Vec::new(),
     };
-    let on_disk = read_header_files(store_dir)?
+    let on_disk = read_header_files(store_dir)
         .iter()
-        .flatten()
+        .filter_map(HeaderRead::present)
         .filter_map(|file| {
             file.header
                 .as_ref()
@@ -568,7 +579,7 @@ mod tests {
         create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
         let header_copy = VaultHeader::copy_path(&dir);
         crate::host_fs::write(&header_copy, b"an older header").unwrap();
-        let seen = crate::test_support::hard_link(&header_copy, &tmp.path().join("links"));
+        let seen = crate::test_support::keep_file(&header_copy);
         let erase = PreviousCopies::Erase(crate::vault::wipe::WipeOptions {
             passes: 1,
             pattern: crate::config::vault_config::VaultWipePattern::Zeros,
@@ -577,6 +588,71 @@ mod tests {
             panic!("a steady store");
         };
         assert!(unlocked.repaired);
-        assert_eq!(crate::host_fs::read(&seen).unwrap(), [0; 15]);
+        assert_eq!(seen.read(), [0; 15]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_primary_header_falls_back_to_copy_without_overwriting_it() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let primary = VaultHeader::path(&dir);
+        let original = crate::host_fs::read(&primary).unwrap();
+        std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let res = unlock(&dir, PW, PreviousCopies::Keep);
+        std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let Ok(Unlock::Steady(unlocked)) = res else {
+            panic!("expected steady unlock from header copy");
+        };
+        assert!(!unlocked.repaired);
+        assert_eq!(crate::host_fs::read(&primary).unwrap(), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_primary_index_falls_back_to_copy_without_overwriting_newer_primary() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        let primary = super::super::index::index_path(&dir);
+        let copy = super::super::index::index_copy_path(&dir);
+        let older_copy = crate::host_fs::read(&copy).unwrap();
+
+        let mut opened = open_store(&dir, PW).unwrap();
+        write_logical_file(&dir, &opened.keys, &mut opened.index, "new.txt", b"fresh").unwrap();
+        flush_index(&dir, &mut opened).unwrap();
+        let newer_primary = crate::host_fs::read(&primary).unwrap();
+        assert_ne!(newer_primary, older_copy);
+        // Simulate an older copy beside a newer primary whose read hits EACCES.
+        crate::host_fs::write(&copy, &older_copy).unwrap();
+        std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        let res = unlock(&dir, PW, PreviousCopies::Keep);
+        std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let Ok(Unlock::Steady(unlocked)) = res else {
+            panic!("expected steady unlock from index copy");
+        };
+        assert!(!unlocked.repaired);
+        assert_eq!(crate::host_fs::read(&primary).unwrap(), newer_primary);
+
+        // When the copy is also missing, an EACCES on the primary surfaces as an I/O error
+        // rather than treating the index as lost.
+        crate::host_fs::remove_file(&copy).unwrap();
+        std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let err = unlock(&dir, PW, PreviousCopies::Keep);
+        std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(matches!(err, Err(UprivError::Io(_))));
     }
 }

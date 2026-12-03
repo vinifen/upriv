@@ -72,7 +72,7 @@ interface VaultLifecycleLayerProps {
   folderConfirmPrompt: UnlockedFolderConfirmPrompt | null;
   folderConfirmVaultName: string | null;
   folderConfirmBusy: boolean;
-  onFolderConfirmApprove: () => void;
+  onFolderConfirmApprove: (dontAskAgain: boolean) => void;
   onFolderConfirmReject: () => void;
   closeNowVault: VaultListItem | null;
   closeNowUnsaved: boolean;

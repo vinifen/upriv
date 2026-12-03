@@ -109,7 +109,7 @@ fn allocate_id(root: &VaultRoot, old_id: &str, display_name: &str) -> Result<Str
     Ok(display_name_to_vault_id(display_name, &existing))
 }
 
-fn patch_last_opened(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<bool> {
+pub(super) fn patch_last_opened(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<bool> {
     let loaded = match load_app_settings_at(root.root()) {
         Ok(loaded) => loaded,
         Err(UprivError::VaultRootNotFound(_)) | Err(UprivError::VaultRootIncomplete { .. }) => {

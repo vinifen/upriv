@@ -32,6 +32,8 @@ interface AnchoredPopoverProps {
   align?: "left" | "right";
   /** Stretch to the trigger width (split Lock/Unlock chevron menu). */
   matchTriggerWidth?: boolean;
+  /** Maximum panel width in pixels, clamped to the viewport with edge padding. */
+  maxWidth?: number;
   /** Distance from the trigger. `0` / negative sits flush (Select). Default 8 (menus). */
   gap?: number;
   id?: string;
@@ -86,6 +88,7 @@ export function AnchoredPopover({
   triggerRef,
   align = "right",
   matchTriggerWidth = false,
+  maxWidth: maxWidthProp,
   gap = DEFAULT_GAP_PX,
   id,
   role,
@@ -162,7 +165,9 @@ export function AnchoredPopover({
       }
       const contentHeight =
         panel && panel.scrollHeight > 0 ? panel.scrollHeight : PANEL_HEIGHT_ESTIMATE;
-      const maxWidth = window.innerWidth - EDGE_PX * 2;
+      const viewportMaxW = window.innerWidth - EDGE_PX * 2;
+      const maxWidth =
+        maxWidthProp !== undefined ? Math.min(viewportMaxW, maxWidthProp) : viewportMaxW;
       const measuredPanelW = panel && panel.offsetWidth > 0 ? panel.offsetWidth : 224;
       // Attached Select (gap -1) only lines up if the panel cannot outgrow the trigger.
       const panelWidth = Math.min(
@@ -220,7 +225,7 @@ export function AnchoredPopover({
       document.removeEventListener("scroll", onScroll, true);
       ro?.disconnect();
     };
-  }, [align, gap, matchTriggerWidth, mounted, open, triggerRef, zIndex]);
+  }, [align, gap, matchTriggerWidth, maxWidthProp, mounted, open, triggerRef, zIndex]);
 
   useEffect(() => {
     if (!open) return;
@@ -290,7 +295,7 @@ export function AnchoredPopover({
         style={{
           position: "absolute",
           zIndex: 1,
-          ...(style ?? { top: 0, left: 0 }),
+          ...(style ?? { top: 0, left: 0, maxWidth: maxWidthProp }),
           visibility: style ? "visible" : "hidden",
           pointerEvents: style && visible ? "auto" : "none",
           opacity: visible ? 1 : 0,

@@ -73,6 +73,75 @@ pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
     Ok(parsed)
 }
 
+/// What a vault folder's `config.toml` holds, read with no check of
+/// `[vault].id` against the folder's name.
+#[derive(Debug)]
+pub(crate) enum ConfigFile {
+    /// It parses.
+    Parsed(Box<VaultConfig>),
+    /// There is none.
+    Absent,
+    /// It was read whole and does not parse.
+    Invalid,
+    /// It is a link or no regular file, or reading it failed (`EIO`,
+    /// `EACCES`, …): what it holds is unknown, so nothing may replace it.
+    Unknown,
+}
+
+/// Read `vaults/<id>/config.toml` of `vault_dir` as [`ConfigFile`].
+pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
+    let path = vault_config_path(vault_dir);
+    match crate::host_fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() || !meta.host_is_file() => {
+            return ConfigFile::Unknown;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Absent,
+        Err(_) => return ConfigFile::Unknown,
+    }
+    let raw = match crate::host_fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Absent,
+        Err(_) => return ConfigFile::Unknown,
+    };
+    match std::str::from_utf8(&raw)
+        .ok()
+        .and_then(|text| parse_vault_config_toml(text, &path).ok())
+    {
+        Some(config) => ConfigFile::Parsed(Box::new(config)),
+        None => ConfigFile::Invalid,
+    }
+}
+
+/// The `config.toml` written for a vault folder whose own is missing or does
+/// not parse: `encrypted_dir`, its unlocked folder off, every other setting
+/// at its default.
+pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
+    let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
+        encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,
+        ..Default::default()
+    };
+    VaultConfig {
+        vault: VaultIdentitySection {
+            id,
+            display_name,
+            order: 0,
+            note: String::new(),
+            hidden: false,
+            password_hint: String::new(),
+        },
+        storage: crate::store::VaultStorage::default(),
+        unlocked_folder,
+        backup: VaultBackupSection::default(),
+        security: VaultSecuritySection::default(),
+        auto_close: VaultAutoCloseSection::default(),
+        file_manager: VaultFileManagerSection::default(),
+        seven_zip: VaultSevenZipSection::default(),
+        deleting: None,
+        importing: None,
+    }
+}
+
 /// Parse `config.toml` text. A key this config does not define is invalid.
 pub(crate) fn parse_vault_config_toml(raw: &str, path: &Path) -> Result<VaultConfig> {
     let mut parsed: VaultConfig =
@@ -115,10 +184,13 @@ pub(crate) fn normalize_and_validate_display_name(raw: &str) -> Result<String> {
             detail: "[vault].display_name is empty".into(),
         });
     }
-    if name.encode_utf16().count() > 128 {
+    if crate::paths::display_name_exceeds_limit(&name) {
         return Err(UprivError::VaultConfigInvalid {
             path: PathBuf::from("config.toml"),
-            detail: "[vault].display_name is too long (max 128)".into(),
+            detail: format!(
+                "[vault].display_name is too long (max {})",
+                crate::paths::VAULT_NAME_MAX_LEN
+            ),
         });
     }
     if name.ends_with('.') {
@@ -197,6 +269,17 @@ mod tests {
         let vaults = root.join(".upriv").join("vaults");
         crate::host_fs::create_dir_all(&vaults).unwrap();
         write_vault_dir(&vaults, &VaultSpec::encrypted("notes", "Notes", 1))
+    }
+
+    #[test]
+    fn display_name_stops_at_the_id_length() {
+        let max = crate::paths::VAULT_NAME_MAX_LEN;
+        assert!(normalize_and_validate_display_name(&"a".repeat(max)).is_ok());
+        let err = normalize_and_validate_display_name(&"a".repeat(max + 1)).unwrap_err();
+        let crate::error::UprivError::VaultConfigInvalid { detail, .. } = err else {
+            panic!("expected VaultConfigInvalid");
+        };
+        assert!(detail.contains(&format!("max {max}")));
     }
 
     #[test]
@@ -531,6 +614,7 @@ path = "relative/backups"
             storage: VaultStorage::default(),
             unlocked_folder: crate::folder_list::unlocked::VaultUnlockedFolder {
                 encrypted: crate::folder_list::unlocked::EncryptedSwitch::On,
+                confirm: true,
                 devices: Default::default(),
             },
             backup: VaultBackupSection {

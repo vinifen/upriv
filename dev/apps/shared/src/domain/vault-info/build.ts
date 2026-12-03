@@ -104,7 +104,6 @@ export function buildVaultInfoSections(
     groupHidden,
     backupSections,
     runtime,
-    passwordInSession,
     unlockedFolder,
     keyStatus,
     paths,
@@ -200,11 +199,6 @@ export function buildVaultInfoSections(
       id: "last_opened_at",
       label: t("modal.info.field.last_opened_at"),
       value: runtime.lastOpenedAt ? formatIsoDate(runtime.lastOpenedAt, locale) : "—",
-    },
-    {
-      id: "password_in_session",
-      label: t("modal.info.field.password_in_session"),
-      value: yesNo(t, passwordInSession),
     },
     {
       id: "session_ram",
@@ -362,6 +356,17 @@ export function buildVaultInfoSections(
               : []),
         ]
       : []),
+    ...(settings === "reading"
+      ? [loadingField("unlocked_folder_confirm", t("modal.info.field.unlocked_folder_confirm"))]
+      : config
+        ? [
+            {
+              id: "unlocked_folder_confirm",
+              label: t("modal.info.field.unlocked_folder_confirm"),
+              value: yesNo(t, config.unlocked_folder.confirm),
+            },
+          ]
+        : []),
   ];
 
   /** `config.toml`'s rows, each with its value once the file is read. */

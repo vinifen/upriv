@@ -123,11 +123,14 @@ function mockBackup(
     stamp,
     fileName,
     name: "",
+    vaultId,
     createdAt: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`,
     sizeBytes,
     saved,
     path: `${MOCK_VAULT_ROOT_URI}/.upriv/vaults/${vaultId}/backups/${place}`,
     lowerUnlockRam: false,
+    higherUnlockRam: false,
+    differentPassword: false,
   };
 }
 
@@ -612,9 +615,6 @@ export function createMobileMockServices(): AppServices {
     filesystem: createAsyncVaultFileSystemService(),
 
     lifecycle: {
-      hasPasswordInSession(vaultId) {
-        return vaultPasswordInRam.has(vaultId);
-      },
       setPasswordInSession(vaultId, password) {
         vaultPasswordInRam.set(vaultId, password);
       },
@@ -624,6 +624,7 @@ export function createMobileMockServices(): AppServices {
       openingStepCount: OPENING_PIPELINE_STEP_COUNT,
       closingStepCount: CLOSING_PIPELINE_STEP_COUNT,
       async runOpeningPipeline(vaultId, onStep) {
+        vaultPasswordInRam.delete(vaultId);
         await runTimedPipeline(OPENING_PIPELINE_STEP_COUNT, onStep, (stepIndex) => {
           if (stepIndex === 2 && mockOpenRamFails(vaultId)) {
             throw new VaultPipelineError(VAULT_PIPELINE_ERROR_CODES.INSUFFICIENT_RAM);

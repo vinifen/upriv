@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { externalNavigationUrl } from "../externalNavigation";
+import { appPageKey, externalNavigationUrl, isSameAppPage } from "../externalNavigation";
 
 describe("externalNavigationUrl", () => {
   it("allows http, https, and mailto", () => {
@@ -17,5 +17,44 @@ describe("externalNavigationUrl", () => {
     expect(externalNavigationUrl("https://example.com/a b")).toBeNull();
     expect(externalNavigationUrl("https://example.com/a\nb")).toBeNull();
     expect(externalNavigationUrl("https://example.com/\u0000x")).toBeNull();
+  });
+});
+
+describe("appPageKey and isSameAppPage", () => {
+  it("matches the production index.html with query or hash, and rejects other file:// pages", () => {
+    const prod = appPageKey("file:///opt/Upriv/resources/app.asar/renderer/index.html");
+    expect(prod).toBe("file:///opt/Upriv/resources/app.asar/renderer/index.html");
+
+    expect(isSameAppPage("file:///opt/Upriv/resources/app.asar/renderer/index.html", prod)).toBe(
+      true,
+    );
+    expect(
+      isSameAppPage("file:///opt/Upriv/resources/app.asar/renderer/index.html?v=1#top", prod),
+    ).toBe(true);
+    expect(isSameAppPage("file:///opt/Upriv/resources/app.asar/renderer/other.html", prod)).toBe(
+      false,
+    );
+    expect(isSameAppPage("file:///tmp/attacker.html", prod)).toBe(false);
+    expect(isSameAppPage("file:///etc/passwd", prod)).toBe(false);
+  });
+
+  it("matches the dev server root exactly and rejects userinfo or prefix tricks", () => {
+    const dev = appPageKey("http://localhost:1420");
+    expect(dev).toBe("http://localhost:1420/");
+
+    expect(isSameAppPage("http://localhost:1420/", dev)).toBe(true);
+    expect(isSameAppPage("http://localhost:1420/?reload=1#view", dev)).toBe(true);
+    expect(isSameAppPage("http://localhost:1420/other", dev)).toBe(false);
+    expect(isSameAppPage("http://localhost:14200/", dev)).toBe(false);
+    expect(isSameAppPage("http://localhost:1420@evil.example/", dev)).toBe(false);
+    expect(isSameAppPage("https://localhost:1420/", dev)).toBe(false);
+  });
+
+  it("rejects non-document schemes, malformed URLs, and unset app page", () => {
+    expect(appPageKey("javascript:alert(1)")).toBeNull();
+    expect(appPageKey("data:text/html,hi")).toBeNull();
+    expect(appPageKey("about:blank")).toBeNull();
+    expect(appPageKey("not a url")).toBeNull();
+    expect(isSameAppPage("http://localhost:1420/", null)).toBe(false);
   });
 });

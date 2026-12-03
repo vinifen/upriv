@@ -15,12 +15,10 @@ use crate::store::{Keyring, OpenedStore, VaultHeader, VaultIndex};
 
 mod jobs;
 
+pub(crate) use jobs::{active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader};
 pub use jobs::{
     cancel_job, hurry_job, job_status, log_request_panic, note_panic, skip_job_backup,
     stop_all_jobs, JobStatus, JobStep, JobStop,
-};
-pub(crate) use jobs::{
-    active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader,
 };
 
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -79,6 +77,10 @@ pub struct OpenSession {
     /// Blob files named in the session and not yet flushed with the index.
     #[zeroize(skip)]
     pub(crate) staged_blobs: crate::store::StagedBlobs,
+    /// In-RAM partial-chunk write buffers and cached blob handles for active
+    /// sequential writes. Plaintext buffers zeroize on flush or drop.
+    #[zeroize(skip)]
+    pub(crate) pending_writes: crate::store::PendingChunkWrites,
     /// Writes waiting for the next index seal, with its timer. Every seal
     /// clears it.
     #[zeroize(skip)]
@@ -152,11 +154,19 @@ impl OpenSession {
             unsealed_imports: 0,
             next_paced_seal: None,
             staged_blobs: crate::store::StagedBlobs::default(),
+            pending_writes: crate::store::PendingChunkWrites::default(),
             deferred: None,
             pending_layout: None,
             blobs_update: None,
             storage_reset: false,
         }
+    }
+
+    /// Logical size and modification time of `node`, including any buffered
+    /// tail bytes not yet flushed into its `.blob`.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    pub(crate) fn file_size_and_mtime(&self, node: &crate::store::VaultNode) -> (u64, u64) {
+        self.pending_writes.file_size_and_mtime(node)
     }
 
     /// What the next seal of this session's tree writes its records and key

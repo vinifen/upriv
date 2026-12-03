@@ -223,14 +223,14 @@ mod tests {
     #[test]
     fn a_change_that_sealed_nothing_leaves_no_list_where_the_unlock_found_none() {
         use crate::test_support::{open_vault_overwriting, waiting_item};
-        let (tmp, root) = open_vault_overwriting(crate::vault::DeleteMode::Keys);
+        let (_tmp, root) = open_vault_overwriting(crate::vault::DeleteMode::Keys);
         crate::vault::fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
         close_vault(&root, "notes").unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         let list = store.join(crate::paths::POSITIONS_FILE_NAME);
         crate::host_fs::remove_file(&list).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let (item, seen) = waiting_item(&vault_dir, &tmp.path().join("links"));
+        let (item, seen) = waiting_item(&vault_dir);
         let zeros = |bytes: &[u8]| bytes.iter().all(|&byte| byte == 0);
 
         // Stopped once the item's key copy is overwritten, before any seal.
@@ -247,12 +247,12 @@ mod tests {
         assert_eq!(copy(&root), VaultStorage::default());
         assert!(!list.exists());
         assert!(item.exists(), "the rest of its overwrite waits");
-        let left = std::fs::read(&seen).unwrap();
+        let left = seen.read();
         assert!(zeros(&left[..crate::store::KEY_COPY_LEN as usize]));
 
         change(&root, PW, PLAIN_WHOLE).unwrap();
         assert!(!item.exists());
-        assert!(zeros(&std::fs::read(&seen).unwrap()));
+        assert!(zeros(&seen.read()));
         let after = open_store(&store, PW).unwrap();
         assert!(
             !after.index.rewritten.is_empty(),

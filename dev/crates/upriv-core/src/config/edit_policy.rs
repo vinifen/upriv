@@ -125,12 +125,29 @@ pub fn save_vault_config_checked(
         if !quiet_targets_changed(&before, after, lists, this_device()).is_empty() {
             crate::vault::ensure_no_leftover(root, vault_id)?;
         }
+        let confirm_changed = after.unlocked_folder.confirm != before.unlocked_folder.confirm;
+        if confirm_changed && (!is_vault_open_at(vault_dir) || is_vault_closing_at(vault_dir)) {
+            return Err(UprivError::VaultConfigBusy {
+                target: "unlocked_folder.confirm".into(),
+            });
+        }
         let mut stored = after.clone();
         stored.security.password_changed_at = before.security.password_changed_at.clone();
         stored.storage = before.storage;
         stored.deleting = before.deleting;
         stored.importing = before.importing.clone();
         let leaving = apply_vault_lists(root, &before, &mut stored, lists)?;
+        if confirm_changed {
+            crate::session::with_open_session(vault_dir, |session| {
+                let prev = session.index.trust_unlocked_folder;
+                session.index.trust_unlocked_folder = !stored.unlocked_folder.confirm;
+                if let Err(err) = crate::vault::fs::commit(session) {
+                    session.index.trust_unlocked_folder = prev;
+                    return Err(err);
+                }
+                Ok(())
+            })?;
+        }
         crate::config::save_vault_config(vault_dir, &stored)?;
         Ok(leaving)
     })?;
@@ -552,5 +569,45 @@ mode = "encrypted_dir"
             saved.security.password_changed_at.as_deref(),
             Some("2026-01-02T00:00:00.000Z")
         );
+    }
+
+    #[test]
+    fn invalid_list_change_does_not_seal_confirm_toggle() {
+        if this_device().id.is_none() {
+            return;
+        }
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .expect("create");
+        open_vault(&root, "notes", b"pass-word-ok").expect("open");
+        let dir = root.vault_dir("notes").unwrap();
+        let mut after = crate::config::load_vault_config(&dir).unwrap();
+        assert!(after.unlocked_folder.confirm);
+        after.unlocked_folder.confirm = false;
+        let bad_row = crate::folder_list::Row {
+            number: 1,
+            name: String::new(),
+            path: "relative/folder".into(),
+        };
+        let err =
+            save_vault_config_checked(&root, "notes", &after, &this_device_rows(vec![bad_row]))
+                .unwrap_err();
+        assert!(matches!(err, UprivError::FolderPathRefused { .. }));
+
+        let still_trusting =
+            crate::session::with_open_session(&dir, |s| Ok(s.index.trust_unlocked_folder))
+                .expect("open session");
+        assert!(
+            !still_trusting,
+            "rejected list change must not seal trust_unlocked_folder"
+        );
+        close_vault(&root, "notes").expect("close");
+        let saved = crate::config::load_vault_config(&dir).unwrap();
+        assert!(saved.unlocked_folder.confirm);
     }
 }

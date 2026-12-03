@@ -50,6 +50,13 @@ export interface FileManagerController {
   cancelImports: (vaultId: string, by?: JobStopBy) => void;
   /** The file manager of `vaultId` answers `cancelImports`. Returns the call that stops answering. */
   handleImportCancel: (vaultId: string, cancel: (by: JobStopBy) => void) => () => void;
+  /**
+   * Force a full sync and reload of every mounted file manager, and run an
+   * immediate plain-folder sync for any other open vault IDs in `syncVaultIds`.
+   */
+  refreshAll: (syncVaultIds?: readonly string[]) => Promise<void>;
+  /** Register `vaultId`'s file manager refresh handler. Returns the unregister call. */
+  handleRefresh: (vaultId: string, refresh: () => Promise<void>) => () => void;
   /** Vault closed/deleted — tear down in-memory file session (do not write). */
   purgeForVaultClose: (vaultId: string) => void;
   /** Drop file-manager tabs for vaults that are gone or no longer open. */
@@ -71,6 +78,7 @@ export function FileManagerProvider({
   /** Layout writes by vault, so a close right after a dismiss waits for its write. */
   const [layoutWrites] = useState(() => new Map<string, Promise<void>>());
   const [importCancels] = useState(() => new Map<string, (by: JobStopBy) => void>());
+  const [refreshHandlers] = useState(() => new Map<string, () => Promise<void>>());
 
   const controller = useMemo<FileManagerController>(() => {
     const getEntry = (vaultId: string) => store.getState().entries[vaultId] ?? null;
@@ -111,6 +119,21 @@ export function FileManagerProvider({
         importCancels.set(vaultId, cancel);
         return () => {
           if (importCancels.get(vaultId) === cancel) importCancels.delete(vaultId);
+        };
+      },
+      async refreshAll(syncVaultIds = []) {
+        const tasks: Promise<unknown>[] = [...refreshHandlers.values()].map((refresh) => refresh());
+        for (const vaultId of syncVaultIds) {
+          if (!refreshHandlers.has(vaultId)) {
+            tasks.push(fs.syncPlainFolder(vaultId).catch(() => undefined));
+          }
+        }
+        await Promise.allSettled(tasks);
+      },
+      handleRefresh(vaultId, refresh) {
+        refreshHandlers.set(vaultId, refresh);
+        return () => {
+          if (refreshHandlers.get(vaultId) === refresh) refreshHandlers.delete(vaultId);
         };
       },
       purgeForVaultClose(vaultId) {

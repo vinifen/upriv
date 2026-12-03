@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   DATA_FOLDER_LIST,
   dataFolderStatusLine,
+  dataFolderVolumeWarning,
   selectionHere,
   type AppDistribution,
   type FolderRow,
@@ -126,6 +127,13 @@ export function DataFolderListSection({
         ? (list.draft[hereId ?? ""]?.rows.find((row) => row.number === list.selection)?.path ??
           null)
         : null;
+  const selectedStatus =
+    list.selection === "default"
+      ? list.defaultStatus
+      : selectedFolder
+        ? list.rowStatus(selectedFolder)
+        : null;
+  const volumeWarning = noneChecked ? null : dataFolderVolumeWarning(selectedStatus);
   const confirmDelete = (row: FolderRow) =>
     inUse === row.number ? t("modal.data_folder.delete_in_use") : null;
   // What the chosen folder still needs, inside its card under the status that
@@ -200,6 +208,14 @@ export function DataFolderListSection({
           }}
         />
       </DeviceNamesProvider>
+      {volumeWarning ? (
+        <p
+          className="rounded-md bg-tertiary-container/15 px-3 py-2 text-xs leading-relaxed text-on-surface"
+          role="note"
+        >
+          {t(volumeWarning)}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   Animated,
   BackHandler,
   Clipboard,
+  Easing,
   FlatList,
   Pressable,
   StyleSheet,
@@ -169,6 +170,33 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
   const { workspace, movePaths, selecting } = fm;
   // A tree that loads fast never flashes its skeleton.
   const treeLoading = useOperationLimit(fm.treeStatus === "loading");
+  const refreshSpin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!fm.refreshing) {
+      refreshSpin.stopAnimation();
+      refreshSpin.setValue(0);
+      return;
+    }
+    refreshSpin.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(refreshSpin, {
+        toValue: 1,
+        duration: 500,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      refreshSpin.setValue(0);
+    };
+  }, [fm.refreshing, refreshSpin]);
+  const refreshRotate = refreshSpin.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0deg", "360deg"],
+  });
+
   // Below the one-row width the actions get their own rows and spread across them.
   const [toolbarWrapped, setToolbarWrapped] = useState(false);
   const fmRef = useRef(fm);
@@ -586,12 +614,26 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
         style={styles.toolbar}
         onLayout={(event) =>
           setToolbarWrapped(
-            event.nativeEvent.layout.width - TOOLBAR_PADDING_X * 2 < TOOLBAR_ONE_ROW_MIN_WIDTH,
+            event.nativeEvent.layout.width - TOOLBAR_PADDING_X * 2 <
+              TOOLBAR_ONE_ROW_MIN_WIDTH + (osFolderAvailable ? TOOL_BUTTON_SIZE : 0),
           )
         }
       >
         <ExplorerToggle fm={fm} showLabel />
         <View style={styles.toolbarSearch}>
+          {osFolderAvailable ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("modal.file_manager.explorer.refresh")}
+              hitSlop={8}
+              onPress={() => void fm.refreshExplorer()}
+              style={({ pressed }) => [styles.toolbarRefresh, { opacity: pressed ? 0.7 : 1 }]}
+            >
+              <Animated.View style={{ transform: [{ rotate: refreshRotate }] }}>
+                <Icon name="refresh" size={14} color={colors.onSurfaceVariant} />
+              </Animated.View>
+            </Pressable>
+          ) : null}
           <ExplorerSearchToggle
             open={searchOpen}
             atWork={!searchOpen && search.trim().length > 0}
@@ -1560,7 +1602,19 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   toolbarActionsWrapped: { flexGrow: 1 },
-  toolbarSearch: { flexShrink: 0, marginRight: TOOLBAR_SEARCH_GAP },
+  toolbarSearch: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 0,
+    marginRight: TOOLBAR_SEARCH_GAP,
+  },
+  toolbarRefresh: {
+    width: TOOL_BUTTON_SIZE,
+    height: TOOL_BUTTON_SIZE,
+    borderRadius: radii.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   listShell: { flex: 1, minHeight: 0, borderWidth: 1, borderColor: "transparent" },
   list: { flex: 1, minHeight: 0 },
   listContent: { paddingBottom: 4, paddingTop: 0, flexGrow: 1 },

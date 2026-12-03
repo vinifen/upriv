@@ -21,6 +21,7 @@ import contract from "./edit-policy.json";
 export type ConfigEditGate =
   | "anytime"
   | "vault_quiet"
+  | "vault_open"
   | "vault_closed"
   | "vault_closed_or_recovery"
   /**
@@ -97,6 +98,11 @@ export function configEditGateAllows(gate: ConfigEditGate, ctx: ConfigEditContex
       const status = ctx.vaultStatus;
       if (status == null) return false;
       return isVaultDisplayStatusQuiet(status);
+    }
+    case "vault_open": {
+      const status = ctx.vaultStatus;
+      if (status == null) return false;
+      return status === "open";
     }
     case "vault_closed": {
       const status = ctx.vaultStatus;

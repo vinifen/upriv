@@ -21,6 +21,7 @@ mod kdf;
 mod key_copy;
 mod keys;
 mod listing;
+mod locked;
 mod padme;
 mod pass;
 mod record;
@@ -41,8 +42,8 @@ pub(crate) use chunk::{
     convert_held_blob, dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids,
     pack_blob_waste, read_file_chunks_keeping, read_logical_range_keeping, record_imported_file,
     recorded_ranges, seal_import_chunk, slot_ranges, slot_runs, BlobPackMode, BlobSpans,
-    ChunkBlobMutation, DeadSpans, ImportBlob, KnownShards, RecordsDue, StagedBlobs,
-    BLOB_FILE_SUFFIX,
+    ChunkBlobMutation, DeadSpans, ImportBlob, KnownShards, PendingChunkWrites, RecordsDue,
+    StagedBlobs, BLOB_FILE_SUFFIX,
 };
 pub use chunk::{
     read_logical_file, read_logical_range, seed_plaintext, truncate_logical_file,
@@ -58,12 +59,12 @@ pub use header::{
     VaultHeader, CHUNK_SIZE, FORMAT_VERSION, HEADER_DIR_NAME, HEADER_FILE_NAME,
     STORE_DANGER_FILE_NAME,
 };
-pub(crate) use header::{read_header_files, save_header};
+pub(crate) use header::{parse_header_bytes, read_header_files, save_header, HeaderRead};
 #[cfg(test)]
 pub(crate) use held::held_blob_paths;
 pub(crate) use held::{
-    backup_zip_header, held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held,
-    restore_held, settle_held,
+    held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held, restore_held,
+    settle_held,
 };
 pub(crate) use index::{index_file_hash, sha256_hex, INDEX_FILE_PART};
 pub use index::{
@@ -71,6 +72,7 @@ pub use index::{
     ReleasedBlob, Sealed, TrustedUnlockedFolders, VaultIndex, VaultNode, DATA_DIR_NAME,
     INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
+pub(crate) use kdf::passwords_equal;
 pub use kdf::{KdfUnlockPreset, Kek};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
@@ -82,7 +84,7 @@ pub use listing::{
     FolderListing, FolderMarks, FolderPresence, PathStat, ProblemFile, TreeEntry,
     SEARCH_MATCH_LIMIT,
 };
-#[cfg(test)]
+pub use locked::harden_process_memory;
 pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
 #[cfg(all(test, unix))]
@@ -289,10 +291,10 @@ pub struct HeaderProbe {
 /// generation ([`HeaderProbe`]). `None` when no header file parses. Nothing
 /// is written.
 pub fn probe_header(store_dir: impl AsRef<Path>) -> Option<HeaderProbe> {
-    let files = read_header_files(store_dir.as_ref()).ok()?;
+    let files = read_header_files(store_dir.as_ref());
     let headers: Vec<&VaultHeader> = files
         .iter()
-        .flatten()
+        .filter_map(HeaderRead::present)
         .filter_map(|file| file.header.as_ref().ok())
         .collect();
     let newest = headers
@@ -388,23 +390,26 @@ pub(crate) fn index_files_missing(store_dir: impl AsRef<Path>) -> bool {
 /// files only.
 pub fn content_hash_with_index(store_dir: impl AsRef<Path>, sealed_index: &[u8]) -> Result<String> {
     let store_dir = store_dir.as_ref();
-    let files = read_header_files(store_dir)?;
-    if files.iter().all(Option::is_none) {
-        return Err(UprivError::VaultStoreInvalid {
-            path: VaultHeader::path(store_dir),
-            detail: "missing vault.header".into(),
-        });
-    }
+    let files = read_header_files(store_dir);
+    let mut present_any = false;
     let mut hasher = Sha256::new();
-    for file in &files {
-        match file {
-            Some(file) => {
+    for slot in files {
+        match slot {
+            HeaderRead::Present(file) => {
+                present_any = true;
                 hasher.update(b"present\0");
                 hasher.update((file.raw.len() as u64).to_le_bytes());
                 hasher.update(&file.raw);
             }
-            None => hasher.update(b"missing\0"),
+            HeaderRead::Missing => hasher.update(b"missing\0"),
+            HeaderRead::IoError(error) => return Err(error.into()),
         }
+    }
+    if !present_any {
+        return Err(UprivError::VaultStoreInvalid {
+            path: VaultHeader::path(store_dir),
+            detail: "missing vault.header".into(),
+        });
     }
     hasher.update(sealed_index);
     Ok(format!("sha256:{:x}", hasher.finalize()))
@@ -416,45 +421,68 @@ fn counts_as_vault_content(node: &VaultNode) -> bool {
     node.path != INTERNAL_WORKSPACE_FILE
 }
 
-/// Stable id of the vault contents used to decide whether a close needs a new
-/// backup zip: each path, whether it is a folder, and each file's size and
-/// plaintext digest. Blob ids, chunk versions, offsets, timestamps, and node
-/// order are not part of it, so writing the same bytes again is not a change.
+/// Keyed stable id of the vault contents used to decide whether a close needs a
+/// new backup zip: each path, whether it is a folder, and each file's size and
+/// plaintext digest, authenticated with HMAC-SHA256 under the keyring's
+/// `upriv-logical-hash-v1` subkey so `persistence.json` cannot act as an
+/// offline zero-password plaintext confirmation oracle.
+///
+/// Blob ids, chunk versions, offsets, timestamps, and node order are not part
+/// of it, so writing the same bytes again is not a change.
 /// [`counts_as_vault_content`] decides which files count.
 ///
 /// Writers keep digests from bytes they already hold, so nothing is read here.
 /// A file without a current digest (written at random offsets, shrunk, or not
 /// written since digests existed) counts by its storage instead: the same
 /// storage is the same bytes, and different storage only costs one more zip.
-pub fn index_logical_hash(index: &VaultIndex) -> String {
+pub fn index_logical_hash(index: &VaultIndex, keys: &Keyring) -> String {
+    index_logical_hash_with_key(index, keys.write_logical_hash())
+}
+
+fn index_logical_hash_with_key(index: &VaultIndex, key: &[u8; 32]) -> String {
     let mut content: Vec<&VaultNode> = index
         .nodes()
         .iter()
         .filter(|node| counts_as_vault_content(node))
         .collect();
     content.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-    let mut hasher = Sha256::new();
+
+    // RFC 2104 HMAC-SHA256 over a 32-byte key (block size = 64 bytes).
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for (i, &byte) in key.iter().enumerate() {
+        ipad[i] ^= byte;
+        opad[i] ^= byte;
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(ipad);
     for node in content {
-        hasher.update(node.path.as_bytes());
-        hasher.update([0]);
+        inner.update(node.path.as_bytes());
+        inner.update([0]);
         let Some((_, size, _)) = node.as_file() else {
-            hasher.update(b"dir\0");
+            inner.update(b"dir\0");
             continue;
         };
-        hasher.update(size.to_le_bytes());
+        inner.update(size.to_le_bytes());
         match node.current_digest() {
             Some(sha256) => {
-                hasher.update(b"content\0");
-                hasher.update(sha256.as_bytes());
+                inner.update(b"content\0");
+                inner.update(sha256.as_bytes());
             }
             None => {
-                hasher.update(b"storage\0");
-                hasher.update(node.storage_tag().unwrap_or_default().as_bytes());
+                inner.update(b"storage\0");
+                inner.update(node.storage_tag().unwrap_or_default().as_bytes());
             }
         }
-        hasher.update([0]);
+        inner.update([0]);
     }
-    format!("sha256:{:x}", hasher.finalize())
+    let inner_digest = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_digest);
+    format!("hmac-sha256:{:x}", outer.finalize())
 }
 
 /// The chunks of `node` that `blob`, the bytes of a blob, holds in a form
@@ -563,9 +591,9 @@ mod tests {
         assert_eq!(opened.header.top.generation, 1);
         assert_eq!(opened.keys.write_id(), KeyId::new(1));
         assert!(!opened.repaired);
-        let hash = index_logical_hash(&opened.index);
-        assert!(hash.starts_with("sha256:"));
-        assert_eq!(index_logical_hash(&opened.index), hash);
+        let hash = index_logical_hash(&opened.index, &opened.keys);
+        assert!(hash.starts_with("hmac-sha256:"));
+        assert_eq!(index_logical_hash(&opened.index, &opened.keys), hash);
     }
 
     /// A file node whose digest matches its storage.
@@ -615,8 +643,9 @@ mod tests {
             VaultNode::file("b.txt", "file-b".into(), 2, one_chunk(version(1), 4096)),
             "sha256:bbbb",
         ));
-        let before = index_logical_hash(&index);
-        let same = |other: &VaultIndex| index_logical_hash(other) == before;
+        let key = [0x42u8; 32];
+        let before = index_logical_hash_with_key(&index, &key);
+        let same = |other: &VaultIndex| index_logical_hash_with_key(other, &key) == before;
 
         // Same bytes written again: new blob, versions, offsets, times, and the
         // rewritten node moved to the end of the list.
@@ -650,29 +679,34 @@ mod tests {
         let mut index = VaultIndex::empty();
         let note = VaultNode::file("note.txt", "file".into(), 4, one_chunk(version(1), 4096));
         index.push(note.clone());
-        let by_storage = index_logical_hash(&index);
+        let key = [0x42u8; 32];
+        let by_storage = index_logical_hash_with_key(&index, &key);
         // Untouched, it is stable.
-        assert_eq!(index_logical_hash(&index), by_storage);
+        assert_eq!(index_logical_hash_with_key(&index, &key), by_storage);
 
         // A chunk rewrite with no digest is a change, even if the bytes match.
         let mut rewritten = index.clone();
         rewritten.put(rewrite_first_chunk(note.clone(), version(2)));
-        assert_ne!(index_logical_hash(&rewritten), by_storage);
+        assert_ne!(index_logical_hash_with_key(&rewritten, &key), by_storage);
 
         // A digest left from older storage is ignored, not trusted.
         let stale = rewrite_first_chunk(digested(note.clone(), "sha256:aaaa"), version(2));
         assert!(stale.current_digest().is_none());
         rewritten.put(stale);
-        assert_ne!(index_logical_hash(&rewritten), by_storage);
+        assert_ne!(index_logical_hash_with_key(&rewritten, &key), by_storage);
 
         // The same file once it has a digest is a different id: one more zip.
         let mut digested_index = index.clone();
         digested_index.put(digested(note, "sha256:aaaa"));
-        assert_ne!(index_logical_hash(&digested_index), by_storage);
+        assert_ne!(
+            index_logical_hash_with_key(&digested_index, &key),
+            by_storage
+        );
     }
 
     #[test]
     fn index_logical_hash_ignores_workspace_layout() {
+        let key = [0x42u8; 32];
         let mut with_layout = VaultIndex::empty();
         with_layout.push(digested(
             VaultNode::file("note.txt", "file".into(), 4, one_chunk(version(1), 4096)),
@@ -691,15 +725,19 @@ mod tests {
             40,
             one_chunk(version(4), 4176),
         ));
-        let same = index_logical_hash(&with_layout);
-        assert_eq!(index_logical_hash(&other_layout), same);
+        let same = index_logical_hash_with_key(&with_layout, &key);
+        assert_eq!(index_logical_hash_with_key(&other_layout, &key), same);
 
-        let mut edited = with_layout;
+        let mut edited = with_layout.clone();
         edited.put(digested(
             VaultNode::file("note.txt", "file".into(), 5, one_chunk(version(2), 4096)),
             "sha256:bbbb",
         ));
-        assert_ne!(index_logical_hash(&edited), same);
+        assert_ne!(index_logical_hash_with_key(&edited, &key), same);
+
+        // Different vault keys produce completely different MACs for identical contents.
+        let other_key = [0x99u8; 32];
+        assert_ne!(index_logical_hash_with_key(&with_layout, &other_key), same);
     }
 
     #[test]

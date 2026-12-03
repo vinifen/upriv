@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../constants";
 import {
   backupVaultDisplayName,
   displayNameFromImportFilename,
+  displayNameTaken,
   displayNameToVaultId,
   importDisplayNameFromFilename,
   uniqueDisplayName,
@@ -80,6 +82,13 @@ describe("validateDisplayName", () => {
 
   it("accepts valid names", () => {
     expect(validateDisplayName("My Encrypted Notes")).toBeNull();
+  });
+
+  it("accepts a name as long as the id and rejects one character more", () => {
+    const name = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH);
+    expect(validateDisplayName(name)).toBeNull();
+    expect(displayNameToVaultId(name, [])).toBe(name);
+    expect(validateDisplayName(`${name}b`)).toBe("too_long");
   });
 
   it("collapses internal whitespace", () => {
@@ -165,12 +174,34 @@ describe("displayNameToVaultId", () => {
   it("skips Windows reserved slugs", () => {
     expect(displayNameToVaultId("CON", [])).toBe("con-2");
   });
+
+  it("stops the id at its limit and drops a trailing hyphen", () => {
+    const stem = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH - 1);
+    const name = `${stem} b`;
+    expect(displayNameToVaultId(name, [])).toBe(stem);
+    expect(displayNameToVaultId(name, [stem])).toBe(
+      `${"a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH - 2)}-2`,
+    );
+  });
+});
+
+describe("displayNameTaken", () => {
+  it("matches names that slug to the same id", () => {
+    expect(displayNameTaken("my  notes", ["My Notes"])).toBe(true);
+    expect(displayNameTaken("My-Notes", ["My Notes"])).toBe(true);
+    expect(displayNameTaken("My_Notes", ["My Notes"])).toBe(true);
+    expect(displayNameTaken("São Paulo", ["Sao-Paulo"])).toBe(true);
+    expect(displayNameTaken("!!!", ["vault"])).toBe(true);
+    expect(displayNameTaken("My Notes 2", ["My Notes"])).toBe(false);
+    expect(displayNameTaken("  ", ["My Notes"])).toBe(false);
+  });
 });
 
 describe("uniqueDisplayName", () => {
   it("keeps a free name and suffixes a taken one", () => {
     expect(uniqueDisplayName("example", [])).toBe("example");
     expect(uniqueDisplayName("example", ["Example"])).toBe("example 2");
+    expect(uniqueDisplayName("My-Notes", ["My Notes"])).toBe("My-Notes 2");
     expect(uniqueDisplayName("example", ["example", "example 2"])).toBe("example 3");
   });
 });

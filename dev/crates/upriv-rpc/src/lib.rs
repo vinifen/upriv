@@ -1333,6 +1333,7 @@ pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Val
         "backupSwitches": outcome.backup_switches,
         "backupReason": outcome.backup_reason,
         "backupFolder": outcome.backup_folder,
+        "backupKept": outcome.backup_kept,
         "plain": outcome.plain,
         "outsideBackups": outcome.outside_backups,
     })
@@ -1752,6 +1753,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultPathNotFound(_) => ("vault_path_not_found", None),
         upriv_core::UprivError::VaultPathExists(_) => ("vault_path_exists", None),
         upriv_core::UprivError::VaultHeldNotFound(_) => ("vault_held_not_found", None),
+        upriv_core::UprivError::VaultHeldInUse(_) => ("vault_held_in_use", None),
         upriv_core::UprivError::VaultFileTooLarge { path, .. } => {
             ("vault_file_too_large", Some(path.as_path()))
         }
@@ -2076,6 +2078,11 @@ mod error_mapping_tests {
             false,
         );
         assert_eq!(response.error.unwrap().code, "vault_held_not_found");
+        let response = super::map_core_err_response(
+            upriv_core::UprivError::VaultHeldInUse("x.blob".into()),
+            false,
+        );
+        assert_eq!(response.error.unwrap().code, "vault_held_in_use");
     }
 
     #[test]

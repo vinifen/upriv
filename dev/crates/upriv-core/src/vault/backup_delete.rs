@@ -497,11 +497,12 @@ mod tests {
         unrenamed.load(Ordering::Relaxed)
     }
 
-    /// A second name for `file`, so a test reads what the delete left in it.
+    /// An open read handle for `file`, so a test reads what the delete left in it.
     #[cfg(unix)]
-    fn linked(file: &Path, link: &Path) -> Vec<u8> {
-        std::fs::hard_link(file, link).unwrap();
-        std::fs::read(file).unwrap()
+    fn linked(file: &Path) -> (crate::test_support::KeptFile, Vec<u8>) {
+        let kept = crate::test_support::keep_file(file);
+        let before = kept.read();
+        (kept, before)
     }
 
     /// Each mode of the vault's setting reaches what it names, with no
@@ -510,12 +511,11 @@ mod tests {
     #[test]
     fn each_mode_of_the_setting_reaches_what_it_names_and_the_zip_goes() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
-            let (tmp, root) = notes(&[]);
+            let (_tmp, root) = notes(&[]);
             set_mode(&root, mode);
             let first = backup(&root);
             let second = backup(&root);
-            let link = tmp.path().join("link");
-            let before = linked(&first.path, &link);
+            let (link, before) = linked(&first.path);
             let expected = match mode {
                 DeleteMode::Keys => keys_zeroed(&first.path, &before),
                 DeleteMode::All => vec![0; before.len()],
@@ -535,7 +535,7 @@ mod tests {
                 .backups_written
                 .iter()
                 .any(|written| written.name == file_name(&first)));
-            assert_eq!(std::fs::read(&link).unwrap(), expected, "{mode:?}");
+            assert_eq!(link.read(), expected, "{mode:?}");
         }
     }
 
@@ -545,14 +545,13 @@ mod tests {
     #[test]
     fn delete_now_removes_the_zips_with_no_overwrite() {
         for mode in [DeleteMode::Keys, DeleteMode::All] {
-            let (tmp, root) = notes(&[]);
+            let (_tmp, root) = notes(&[]);
             set_mode(&root, mode);
             let written = backup(&root);
-            let link = tmp.path().join("link");
-            let before = linked(&written.path, &link);
+            let (link, before) = linked(&written.path);
             delete_backups(&root, "notes", &[key(&written)], true, &test_job_id()).unwrap();
             assert!(!written.path.host_exists());
-            assert_eq!(std::fs::read(&link).unwrap(), before, "{mode:?}");
+            assert_eq!(link.read(), before, "{mode:?}");
         }
     }
 
@@ -562,19 +561,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn overwrite_everything_reaches_what_opens_every_zip_before_any_other_byte() {
-        let (tmp, root) = notes(&[]);
+        let (_tmp, root) = notes(&[]);
         set_mode(&root, DeleteMode::All);
         let zips = [backup(&root), backup(&root)];
         let mut seen = Vec::new();
-        for (at, written) in zips.iter().enumerate() {
-            let link = tmp.path().join(format!("link-{at}"));
-            let before = linked(&written.path, &link);
+        for written in &zips {
+            let (link, before) = linked(&written.path);
             seen.push((link, keys_zeroed(&written.path, &before)));
         }
         let at_cut = seen.clone();
         after_first_pass(move || {
             for (link, expected) in &at_cut {
-                assert_eq!(&std::fs::read(link).unwrap(), expected);
+                assert_eq!(&link.read(), expected);
             }
             true
         });
@@ -586,7 +584,7 @@ mod tests {
         delete(&root, &keys).unwrap();
         assert!(records(&root).is_empty());
         for (link, _) in &seen {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
     }
 
@@ -595,11 +593,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn delete_now_in_the_second_pass_leaves_the_bodies_and_nothing_that_opens() {
-        let (tmp, root) = notes(&[]);
+        let (_tmp, root) = notes(&[]);
         set_mode(&root, DeleteMode::All);
         let written = backup(&root);
-        let link = tmp.path().join("link");
-        let before = linked(&written.path, &link);
+        let (link, before) = linked(&written.path);
         let expected = keys_zeroed(&written.path, &before);
         let job = test_job_id();
         let hurried = job.clone();
@@ -609,7 +606,7 @@ mod tests {
         });
         delete_backups(&root, "notes", &[key(&written)], false, &job).unwrap();
         assert!(records(&root).is_empty());
-        assert_eq!(std::fs::read(&link).unwrap(), expected);
+        assert_eq!(link.read(), expected);
     }
 
     #[test]
@@ -694,11 +691,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_record_comes_before_the_rename_and_the_rename_before_the_overwrite() {
-        let (tmp, root) = notes(&[]);
+        let (_tmp, root) = notes(&[]);
         let written = backup(&root);
         let other = backup(&root);
-        let link = tmp.path().join("link");
-        let before = linked(&written.path, &link);
+        let (link, before) = linked(&written.path);
         let expected = keys_zeroed(&written.path, &before);
 
         let unrenamed = cut_short(&root, &[key(&written)], std::slice::from_ref(&written.path));
@@ -707,7 +703,7 @@ mod tests {
             .path
             .with_file_name(set_aside_name(&file_name(&written)));
         assert!(aside.host_is_file());
-        assert_eq!(std::fs::read(&link).unwrap(), before, "nothing overwritten");
+        assert_eq!(link.read(), before, "nothing overwritten");
         assert_eq!(records(&root).len(), 1);
 
         // It is no backup now: listed apart, and nothing else reaches it.
@@ -732,7 +728,7 @@ mod tests {
         assert!(!aside.host_exists());
         assert!(records(&root).is_empty());
         assert!(deleting_rows(&root).is_empty());
-        assert_eq!(std::fs::read(&link).unwrap(), expected);
+        assert_eq!(link.read(), expected);
     }
 
     /// Record `written` as a delete a crash cut off before its rename.

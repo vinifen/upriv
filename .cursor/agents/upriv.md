@@ -7,5 +7,5 @@ description: Upriv vault manager — Rust upriv-core, Electron desktop, Expo mob
 
 All agent context lives in **`.agent/`** — edit there, not here.
 
-- Read **[`.agent/AGENT.md`](../../.agent/AGENT.md)** first — product rules, layout, guardrails, current phase, `temp/` research snapshot (do not port).
+- Read **[`.agent/AGENT.md`](../../.agent/AGENT.md)** first — product rules, layout, guardrails, current phase, `temp/` local scratch policy (gitignored, never link into tracked code).
 - Rules: [`.agent/rules/`](../../.agent/rules/) · Git: [`.agent/GIT.md`](../../.agent/GIT.md) · Index: [`.agent/README.md`](../../.agent/README.md)

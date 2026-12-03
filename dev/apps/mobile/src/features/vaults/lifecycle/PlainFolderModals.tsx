@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   besideFolder,
   plainFolderClassI18nKey,
@@ -12,7 +12,7 @@ import {
   type VaultUnlockedChoice,
 } from "@upriv/shared";
 import { hereDevice, useDataFolderPath, useDeviceInfo } from "@upriv/shared/react";
-import { Button, Modal, ModalFooterActions } from "@/components/ui";
+import { Button, Checkbox, Modal, ModalFooterActions } from "@/components/ui";
 import { PathField } from "@/components/PathField";
 import { PolicyRadioOption } from "@/components/settings";
 import { problemKey, shownPath } from "@/components/folder-list";
@@ -326,7 +326,7 @@ interface PlainUnlockedConfirmModalProps {
   path: string;
   folderClass: PlainFolderClass | null;
   submitting: boolean;
-  onApprove: () => void;
+  onApprove: (dontAskAgain: boolean) => void;
   onReject: () => void;
 }
 
@@ -341,6 +341,12 @@ export function PlainUnlockedConfirmModal({
 }: PlainUnlockedConfirmModalProps) {
   const { t } = useTranslation();
   const { typography, colors } = useTheme();
+  const [dontAskAgain, setDontAskAgain] = useState(false);
+
+  useEffect(() => {
+    setDontAskAgain(false);
+  }, [open, path]);
+
   const warningKey = folderClass ? plainFolderClassI18nKey(folderClass) : null;
   return (
     <Modal
@@ -366,7 +372,7 @@ export function PlainUnlockedConfirmModal({
             variant="primary"
             size="sm"
             disabled={submitting}
-            onPress={onApprove}
+            onPress={() => onApprove(dontAskAgain)}
           />
         </ModalFooterActions>
       }
@@ -374,9 +380,29 @@ export function PlainUnlockedConfirmModal({
       <View style={styles.stack}>
         <Text style={typography.bodyMuted}>{t("unlocked_folder.confirm.body_plain")}</Text>
         <Text style={typography.mono}>{shownPath(path)}</Text>
+        <Text style={typography.caption}>{t("unlocked_folder.confirm.detail_plain")}</Text>
         {warningKey ? (
           <Text style={[typography.caption, { color: colors.onSurface }]}>{t(warningKey)}</Text>
         ) : null}
+        <View style={styles.dontAskBlock}>
+          <Pressable
+            onPress={() => {
+              if (!submitting) setDontAskAgain((prev) => !prev);
+            }}
+            style={styles.dontAskRow}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: dontAskAgain, disabled: submitting }}
+            accessibilityLabel={t("unlocked_folder.confirm.dont_ask")}
+          >
+            <Checkbox checked={dontAskAgain} interactive={false} />
+            <Text style={[typography.body, { color: colors.onSurfaceVariant, flex: 1 }]}>
+              {t("unlocked_folder.confirm.dont_ask")}
+            </Text>
+          </Pressable>
+          {dontAskAgain ? (
+            <Text style={typography.caption}>{t("unlocked_folder.confirm.dont_ask_hint")}</Text>
+          ) : null}
+        </View>
       </View>
     </Modal>
   );
@@ -386,4 +412,6 @@ const styles = StyleSheet.create({
   stack: { gap: spacing.md },
   actions: { gap: spacing.sm },
   pathEditor: { gap: spacing.sm },
+  dontAskBlock: { gap: spacing.xs },
+  dontAskRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
 });

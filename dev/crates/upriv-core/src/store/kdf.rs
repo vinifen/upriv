@@ -4,6 +4,7 @@ use argon2::{Algorithm, Argon2, Block, Params, Version};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
+use super::locked::LockedPage;
 use crate::error::{Result, UprivError};
 
 /// Argon2's working memory (~`m` bytes), wiped when it drops, whether the
@@ -144,7 +145,8 @@ pub const KEK_LEN: usize = 32;
 pub const SALT_LEN: usize = 16;
 
 /// The key a password derives to lock and open one header block's keyring.
-pub type Kek = Zeroizing<[u8; KEK_LEN]>;
+/// Stored in a page-locked, zeroized region so the kernel does not swap it.
+pub type Kek = LockedPage<[u8; KEK_LEN]>;
 
 /// Shipping min `m` (32 MiB preset). Smaller header values are refuse-closed (not a cheaper wrap).
 pub const MIN_KDF_MEMORY_KIB: u32 = 32 * 1024;
@@ -160,7 +162,43 @@ pub fn kdf_params_in_bounds(memory_kib: u32, time_cost: u32, parallelism: u32) -
         && parallelism == 1
 }
 
-/// Derive the wrap KEK. Password bytes are used **exactly as given** (no trim).
+/// Password bytes normalized to Unicode NFC when valid UTF-8, with zero
+/// extra allocation on the ASCII / already-NFC fast path.
+pub(crate) enum NormalizedPassword<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Zeroizing<Vec<u8>>),
+}
+
+impl<'a> NormalizedPassword<'a> {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Owned(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
+/// Normalize UTF-8 passwords to Unicode NFC so accented characters typed on
+/// macOS/iOS (NFD) and Linux/Windows (NFC) derive the exact same KEK.
+/// Non-UTF-8 byte slices pass through verbatim. Never trims whitespace.
+pub(crate) fn normalize_password(password: &[u8]) -> NormalizedPassword<'_> {
+    use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
+    if let Ok(text) = std::str::from_utf8(password) {
+        if !text.is_ascii() && is_nfc_quick(text.chars()) != IsNormalized::Yes {
+            let normalized: String = text.nfc().collect();
+            return NormalizedPassword::Owned(Zeroizing::new(normalized.into_bytes()));
+        }
+    }
+    NormalizedPassword::Borrowed(password)
+}
+
+/// Whether two passwords normalize to the same KDF input bytes.
+pub(crate) fn passwords_equal(a: &[u8], b: &[u8]) -> bool {
+    normalize_password(a).as_bytes() == normalize_password(b).as_bytes()
+}
+
+/// Derive the wrap KEK. Valid UTF-8 passwords are normalized to Unicode NFC
+/// (no whitespace trim); empty passwords are rejected.
 pub fn derive_kek(
     password: &[u8],
     salt: &[u8],
@@ -168,12 +206,16 @@ pub fn derive_kek(
     time_cost: u32,
     p: u32,
 ) -> Result<Kek> {
+    if password.is_empty() {
+        return Err(UprivError::WrongPassword);
+    }
     if !kdf_params_in_bounds(memory_kib, time_cost, p) {
         return Err(UprivError::VaultStoreInvalid {
             path: std::path::PathBuf::from("header/vault.header"),
             detail: "KDF parameters out of bounds".into(),
         });
     }
+    let normalized = normalize_password(password);
     let params = Params::new(memory_kib, time_cost, p, Some(KEK_LEN)).map_err(|error| {
         UprivError::VaultStoreInvalid {
             path: std::path::PathBuf::from("header/vault.header"),
@@ -184,9 +226,9 @@ pub fn derive_kek(
     let block_count = params.block_count();
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut memory = Argon2Memory::try_new(block_count)?;
-    let mut kek = Zeroizing::new([0u8; KEK_LEN]);
+    let mut kek = Kek::new([0u8; KEK_LEN]);
     match argon2.hash_password_into_with_memory(
-        password,
+        normalized.as_bytes(),
         salt,
         kek.as_mut(),
         memory.0.as_mut_slice(),
@@ -209,6 +251,31 @@ mod tests {
     #[test]
     fn argon2_version_is_hardcoded_0x13() {
         assert_eq!(Version::V0x13 as u32, 0x13);
+    }
+
+    #[test]
+    fn derive_kek_rejects_empty_password() {
+        let salt = [7u8; 16];
+        let err = derive_kek(b"", &salt, MIN_KDF_MEMORY_KIB, 1, 1).unwrap_err();
+        assert!(matches!(err, UprivError::WrongPassword));
+    }
+
+    #[test]
+    fn derive_kek_normalizes_nfc_and_nfd_identically_without_trim() {
+        let salt = [9u8; 16];
+        let nfc = "caf\u{00e9}-p\u{00e3}o".as_bytes();
+        let nfd = "cafe\u{0301}-pa\u{0303}o".as_bytes();
+        assert_ne!(nfc, nfd);
+        assert!(passwords_equal(nfc, nfd));
+        let k1 = derive_kek(nfc, &salt, MIN_KDF_MEMORY_KIB, 1, 1).unwrap();
+        let k2 = derive_kek(nfd, &salt, MIN_KDF_MEMORY_KIB, 1, 1).unwrap();
+        assert_eq!(k1.as_slice(), k2.as_slice());
+
+        // Leading/trailing whitespace is preserved (never trimmed).
+        let spaced = " caf\u{00e9}-p\u{00e3}o ".as_bytes();
+        assert!(!passwords_equal(nfc, spaced));
+        let k3 = derive_kek(spaced, &salt, MIN_KDF_MEMORY_KIB, 1, 1).unwrap();
+        assert_ne!(k1.as_slice(), k3.as_slice());
     }
 
     /// Every preset reads back from its header params, stays in bounds, and

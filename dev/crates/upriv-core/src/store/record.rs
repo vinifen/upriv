@@ -52,7 +52,7 @@
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -81,6 +81,14 @@ const MAX_RECORD_LEN: u64 = 64 * 1024 * 1024;
 const SCAN_WINDOW: u64 = 1024 * 1024;
 /// Bytes a seal adds to a record's plaintext: its nonce and its tag.
 const SEALED_RECORD_OVERHEAD: u64 = (XCHACHA_NONCE_LEN + XCHACHA_TAG_LEN) as u64;
+/// Smallest valid sealed JSON record (`nonce + tag + "{}"`).
+const MIN_RECORD_LEN: u64 = SEALED_RECORD_OVERHEAD + 2;
+/// Maximum chain links walked from the tail of one blob before stopping.
+const MAX_CHAIN_HOPS: usize = 256;
+/// Maximum failed `UPRR` scan candidates tried on one blob (bounds DoS).
+const MAX_SCAN_FAILED_CANDIDATES: usize = 256;
+/// Floor for total failed candidate bytes read during one blob scan.
+const MIN_SCAN_FAILED_BYTES: u64 = 64 * 1024 * 1024;
 /// Most filler written at a time.
 const FILLER_PIECE: u64 = 1024 * 1024;
 
@@ -113,7 +121,11 @@ impl Footer {
         let len = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
         let prev_end = u64::from_le_bytes(bytes[12..20].try_into().ok()?);
         let start = end.checked_sub(FOOTER_LEN + u64::from(len))?;
-        if seq == 0 || len == 0 || u64::from(len) > MAX_RECORD_LEN || prev_end > start {
+        if seq == 0
+            || u64::from(len) < MIN_RECORD_LEN
+            || u64::from(len) > MAX_RECORD_LEN
+            || prev_end > start
+        {
             return None;
         }
         Some(Self { seq, len, prev_end })
@@ -821,51 +833,104 @@ pub(crate) fn read_record(
     keys: &Keyring,
     scan: bool,
 ) -> Option<BlobRecord> {
-    let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
-    let len = file.metadata().ok()?.len();
+    read_record_cancellable(path, file_id, keys, scan, &mut || Ok(()))
+        .ok()
+        .flatten()
+}
+
+/// [`read_record`] that checks `step` during chain walks and backwards scans so
+/// a cancelled rebuild stops promptly even on large or adversarial blobs.
+pub(crate) fn read_record_cancellable(
+    path: &Path,
+    file_id: &str,
+    keys: &Keyring,
+    scan: bool,
+    step: &mut dyn FnMut() -> Result<()>,
+) -> Result<Option<BlobRecord>> {
+    let Ok(mut file) = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read) else {
+        return Ok(None);
+    };
+    let Ok(len) = file.metadata().map(|meta| meta.len()) else {
+        return Ok(None);
+    };
     let mut end = len;
-    while let Some(footer) = footer_at(&mut file, 0, end) {
+    let mut hops = 0usize;
+    while hops < MAX_CHAIN_HOPS {
+        step()?;
+        let Some(footer) = footer_at(&mut file, 0, end) else {
+            break;
+        };
         if let Some(record) = open_record(&mut file, end, footer, keys, file_id) {
-            return Some(record);
+            return Ok(Some(record));
         }
-        if footer.prev_end == 0 {
+        if footer.prev_end == 0 || footer.prev_end >= end {
             break;
         }
         end = footer.prev_end;
+        hops += 1;
     }
     if !scan {
-        return None;
+        return Ok(None);
     }
-    scan_back(&mut file, len, keys, file_id)
+    scan_back(&mut file, len, keys, file_id, step)
 }
 
 /// Search the blob from its end for a footer whose record opens.
+/// Caps failed candidate attempts and bytes read so crafted `UPRR` spam cannot
+/// trigger quadratic disk I/O or AEAD work.
 fn scan_back(
     file: &mut crate::host_fs::File,
     len: u64,
     keys: &Keyring,
     file_id: &str,
-) -> Option<BlobRecord> {
+    step: &mut dyn FnMut() -> Result<()>,
+) -> Result<Option<BlobRecord>> {
     let overlap = FOOTER_MAGIC.len() as u64 - 1;
+    let failed_bytes_budget = len.saturating_mul(2).max(MIN_SCAN_FAILED_BYTES);
+    let mut failed_candidates = 0usize;
+    let mut failed_bytes = 0u64;
     let mut window = Vec::new();
     let mut window_end = len;
     while window_end >= FOOTER_LEN {
+        step()?;
         let window_start = window_end.saturating_sub(SCAN_WINDOW);
         window.resize((window_end - window_start) as usize, 0);
-        file.seek(SeekFrom::Start(window_start)).ok()?;
-        file.read_exact(&mut window).ok()?;
+        if file.seek(SeekFrom::Start(window_start)).is_err()
+            || file.read_exact(&mut window).is_err()
+        {
+            return Ok(None);
+        }
         for at in (0..window.len().saturating_sub(overlap as usize)).rev() {
             if window[at..].starts_with(&FOOTER_MAGIC) {
                 let end = window_start + at as u64 + FOOTER_LEN;
                 if end > len {
                     continue;
                 }
-                let Some(footer) = footer_at(file, 0, end) else {
+                let footer = if at + FOOTER_LEN as usize <= window.len() {
+                    let raw: [u8; FOOTER_LEN as usize] = window[at..at + FOOTER_LEN as usize]
+                        .try_into()
+                        .expect("footer slice length");
+                    Footer::decode(&raw, end)
+                } else {
+                    footer_at(file, 0, end)
+                };
+                let Some(footer) = footer else {
                     continue;
                 };
-                if let Some(record) = open_record(file, end, footer, keys, file_id) {
-                    return Some(record);
+                if footer.record_start(end) < KEY_COPY_LEN {
+                    continue;
                 }
+                step()?;
+                if failed_candidates >= MAX_SCAN_FAILED_CANDIDATES
+                    || failed_bytes.saturating_add(u64::from(footer.len)) > failed_bytes_budget
+                {
+                    return Ok(None);
+                }
+                if let Some(record) = open_record(file, end, footer, keys, file_id) {
+                    return Ok(Some(record));
+                }
+                failed_candidates += 1;
+                failed_bytes = failed_bytes.saturating_add(u64::from(footer.len));
             }
         }
         if window_start == 0 {
@@ -873,7 +938,7 @@ fn scan_back(
         }
         window_end = window_start + overlap;
     }
-    None
+    Ok(None)
 }
 
 /// Decrypt the record before the footer ending at `end` with each key of
@@ -889,14 +954,16 @@ fn open_record(
     file_id: &str,
 ) -> Option<BlobRecord> {
     let start = footer.record_start(end);
+    if start < KEY_COPY_LEN {
+        return None;
+    }
     let mut sealed = vec![0u8; footer.len as usize];
     file.seek(SeekFrom::Start(start)).ok()?;
     file.read_exact(&mut sealed).ok()?;
     let aad = record_aad(keys.identity(), file_id, footer.seq).ok()?;
     let plain = keys
         .records_newest_first()
-        .find_map(|key| decrypt_xchacha(key, &sealed, &aad).ok())
-        .map(Zeroizing::new)?;
+        .find_map(|key| decrypt_xchacha(key, &sealed, &aad).ok())?;
     let payload: RecordPayload = serde_json::from_slice(&plain).ok()?;
     if payload.vault != keys.identity() {
         return None;
@@ -949,6 +1016,9 @@ pub(crate) struct RebuiltTree {
     pub left: usize,
     /// Blobs nothing names: no record opens, and no backup names them.
     pub unnamed: usize,
+    /// Folders and empty files the newest backup gave back: they have no
+    /// blob, so nothing else names them.
+    pub empties: usize,
 }
 
 /// What a rebuild reads to name a store's blobs.
@@ -980,9 +1050,11 @@ struct Named {
 /// path, and each folder above it is made. A path a newer file took, or one
 /// under a file, is left: that blob stays in `data/`, as does every blob
 /// nothing names, and the next unlock sets them aside in `held/`. Nothing is
-/// moved, rewritten, or deleted here. Empty folders and empty files have no
-/// blob, so they do not come back. The tree's save count goes on from the
-/// highest one it read.
+/// moved, rewritten, or deleted here. Folders and empty files have no blob:
+/// those of the newest backup whose index opens come back where their paths
+/// are free ([`place_empties`]), so a folder that was emptied or removed
+/// after that backup may come back too. The tree's save count goes on from
+/// the highest one it read.
 pub(crate) fn rebuild_tree(
     store_dir: &Path,
     sources: &RebuildSources<'_>,
@@ -992,13 +1064,19 @@ pub(crate) fn rebuild_tree(
     let mut records = Vec::with_capacity(blobs.len());
     for (path, file_id) in &blobs {
         step()?;
-        records.push(read_record(path, file_id, sources.keys, true));
+        records.push(read_record_cancellable(
+            path,
+            file_id,
+            sources.keys,
+            true,
+            step,
+        )?);
     }
     step()?;
     let backups = super::held::name_from_backups(&blobs, sources.keys, sources.backup_zips);
     let mut named: Vec<Named> = Vec::with_capacity(blobs.len());
     let mut unnamed = 0;
-    for (record, backup) in records.into_iter().zip(backups) {
+    for (record, backup) in records.into_iter().zip(backups.files) {
         let from_record = record.map(|record| Named {
             node: record.node,
             save: record.save,
@@ -1030,6 +1108,10 @@ pub(crate) fn rebuild_tree(
             left += 1;
         }
     }
+    let empties = backups
+        .newest
+        .as_ref()
+        .map_or(0, |tree| place_empties(&mut index, tree, &blobs));
     index
         .check_tree()
         .map_err(|problem| record_error(&format!("rebuilt tree: {problem}")))?;
@@ -1039,7 +1121,39 @@ pub(crate) fn rebuild_tree(
         from_backups,
         left,
         unnamed,
+        empties,
     })
+}
+
+/// Put each folder and empty file of `tree` into `index` where its path is
+/// free, with the folders above it. An empty file whose id another file or a
+/// blob of `blobs` holds stays out: an id names one file. Returns how many
+/// came back, the folders made on the way not counted.
+fn place_empties(index: &mut VaultIndex, tree: &VaultIndex, blobs: &[(PathBuf, String)]) -> usize {
+    let mut taken: HashSet<String> = blobs.iter().map(|(_, id)| id.clone()).collect();
+    taken.extend(
+        index
+            .nodes()
+            .iter()
+            .filter_map(|node| node.as_file().map(|(id, _, _)| id.to_string())),
+    );
+    let mut placed = 0;
+    for node in tree.nodes() {
+        let free = match node.as_file() {
+            Some((id, 0, _)) => taken.insert(id.to_string()),
+            Some(_) => false,
+            None => node.is_dir(),
+        };
+        if !free {
+            continue;
+        }
+        let mut node = node.clone();
+        node.problem = None;
+        if place(index, node) {
+            placed += 1;
+        }
+    }
+    placed
 }
 
 /// Put `node` in `index` with the folders above it, when its path is free and
@@ -1730,5 +1844,50 @@ mod tests {
             .unwrap();
             assert_eq!(body, vec![3u8; 70_000]);
         }
+    }
+
+    #[test]
+    fn scan_back_is_cancellable_and_caps_fake_footer_spam() {
+        let mut store = Store::new();
+        let (blob, id) = store.write("a.txt", b"hello");
+        // Append 1,000 bogus UPRR footers claiming large records.
+        let mut raw = crate::host_fs::read(&blob).unwrap();
+        let base_len = raw.len() as u64;
+        for seq in 1..=1000u32 {
+            let fake = Footer {
+                seq,
+                len: 4096,
+                prev_end: 0,
+            };
+            raw.extend_from_slice(&fake.encode());
+        }
+        assert!(raw.len() as u64 > base_len);
+        crate::host_fs::write(&blob, &raw).unwrap();
+
+        // Cancellation stops scan_back promptly after a few candidate checks.
+        let mut ticks = 0usize;
+        let cancelled = read_record_cancellable(&blob, &id, &store.opened.keys, true, &mut || {
+            ticks += 1;
+            if ticks >= 5 {
+                Err(UprivError::JobCancelled)
+            } else {
+                Ok(())
+            }
+        });
+        assert!(matches!(cancelled, Err(UprivError::JobCancelled)));
+        assert!(ticks <= 10);
+
+        // Without cancellation, the failed-candidate cap stops well before all 1,000 fake footers.
+        let mut checks = 0usize;
+        let bounded = read_record_cancellable(&blob, &id, &store.opened.keys, true, &mut || {
+            checks += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert!(bounded.is_none());
+        assert!(
+            checks <= MAX_SCAN_FAILED_CANDIDATES + 10,
+            "checks={checks} exceeded candidate cap"
+        );
     }
 }

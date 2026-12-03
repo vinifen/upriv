@@ -1,7 +1,7 @@
 //! Plain-text `.zip` export: the vault's readable files in its package, so
-//! `My notes-plain-text.zip` unpacks to `My notes-plain-text/my-notes/` with
-//! the files directly inside. It is the person's way to take their data out with no app
-//! and no password.
+//! `My notes-plain-text.zip` holds `My notes-plain-text/my-notes/` with the
+//! files directly inside and `My notes-plain-text/.upriv-config/` beside it.
+//! It is the person's way to take their data out with no app and no password.
 //!
 //! This is the one export that puts readable vault bytes on ordinary disk, by
 //! the person's own choice and only behind the vault password. Each file is
@@ -68,9 +68,10 @@ pub(super) fn write_plain_zip(
     let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(create_owner_only(dest)?)));
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
     zip.set_comment(PLAIN_ZIP_COMMENT);
-    // The two folders go in first, so even an empty vault is its package.
-    for folder in [package.outer.clone(), package.root()] {
-        zip.add_directory(format!("{}/", archive_member_name(&folder)?), options)
+    // The package folders go in first, so even an empty vault is its package.
+    for folder in package.folders() {
+        let trimmed = folder.trim_end_matches('/');
+        zip.add_directory(format!("{}/", archive_member_name(trimmed)?), options)
             .map_err(|e| zip_err(dest, e))?;
     }
     for dir in dirs {

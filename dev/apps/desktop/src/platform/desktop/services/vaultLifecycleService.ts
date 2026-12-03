@@ -20,15 +20,11 @@ import {
   rpcVaultUnlockedFolderAttach,
 } from "@/lib/rpc";
 
-/** Session RAM only — never persist. */
+/** Short-lived handoff while an unlock starts — consumed before `vault_open` returns. */
 const vaultPasswordInRam = new Map<string, string>();
 
 /** Desktop → daemon `vault_open` / `vault_close`, and the unlocked folder after an open. */
 export const desktopVaultLifecycleService: VaultLifecycleService = {
-  hasPasswordInSession(vaultId) {
-    return vaultPasswordInRam.has(vaultId);
-  },
-
   setPasswordInSession(vaultId, password) {
     vaultPasswordInRam.set(vaultId, password);
   },
@@ -44,7 +40,6 @@ export const desktopVaultLifecycleService: VaultLifecycleService = {
     onStep(0);
     const password = borrowSessionRamPassword(vaultPasswordInRam, vaultId);
     const opened = await rpcVaultOpen(vaultId, password, job);
-    // Hooks put the string back after a successful open.
     onStep(1);
     return opened;
   },

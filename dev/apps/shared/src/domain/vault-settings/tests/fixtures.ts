@@ -22,7 +22,7 @@ export function vaultSettingsFixture(
       ...overrides.vault,
     },
     storage: { mode: storageMode, plain_files: "chosen" },
-    unlocked_folder: { encrypted: "inherit", devices: {} },
+    unlocked_folder: { encrypted: "inherit", confirm: true, devices: {} },
     backup: {
       enabled: true,
       mode: "keep_last",

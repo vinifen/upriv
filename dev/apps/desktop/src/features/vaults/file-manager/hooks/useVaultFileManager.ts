@@ -71,6 +71,7 @@ import {
   useFolderFallback,
   useOpenTabContents,
   useOsFolderReady,
+  useOsFolderSync,
   useToast,
   useTreeFolderPresence,
   useExplorerSearchResults,
@@ -105,6 +106,8 @@ type QueuedImportReport = ImportBlockedReport & {
 
 interface UseVaultFileManagerOptions {
   entry: FileManagerEntry;
+  /** True while this vault's file manager is shown on screen. */
+  active?: boolean;
   dispatch: (action: VaultWorkspaceAction) => void;
   onDismissConfirmed?: () => void;
 }
@@ -125,6 +128,7 @@ function desktopProcessorCount(): number {
 
 export function useVaultFileManager({
   entry,
+  active = true,
   dispatch,
   onDismissConfirmed,
 }: UseVaultFileManagerOptions) {
@@ -132,7 +136,7 @@ export function useVaultFileManager({
   const fs = useVaultFileSystemService();
   const vaultService = useVaultService();
   const jobs = useJobService();
-  const { setImportInFlight, handleImportCancel } = useFileManager();
+  const { setImportInFlight, handleImportCancel, handleRefresh } = useFileManager();
   const vaultId = entry.vaultId;
   const workspace = entry.workspace;
   const {
@@ -465,7 +469,12 @@ export function useVaultFileManager({
     },
     [showToast, syncTree, t],
   );
-  const { contents, contentOf, storeSavedText } = useOpenTabContents({
+  const {
+    contents,
+    contentOf,
+    storeSavedText,
+    reload: reloadOpenTabs,
+  } = useOpenTabContents({
     fs,
     vaultId,
     workspace,
@@ -480,14 +489,119 @@ export function useVaultFileManager({
     sendOneToFolder,
   );
 
-  /** The vault's folder in the OS — gates "Show in unlocked folder" / "Open in terminal". */
+  /** The vault's folder in the OS — gates "Show in unlocked folder" / "Open in terminal" / Refresh. */
   const osFolder = useOsFolderReady(
     (id, path) => fs.osPath(id, path),
     vaultId,
     isElectronRenderer(),
   );
   const osFolderAvailable = osFolder.ready;
-  const { lost: osFolderLost } = osFolder;
+  const { lost: osFolderLost, recheck: recheckOsFolder } = osFolder;
+
+  useOsFolderSync({
+    enabled: osFolderAvailable && active && !importBusy,
+    poll: folderPresence === null,
+    sync: syncTree,
+    isVisible: () => typeof document === "undefined" || !document.hidden,
+    subscribeForeground: (onForeground) => {
+      if (typeof window === "undefined" || typeof document === "undefined") return () => {};
+      const onVisibility = () => {
+        if (!document.hidden) onForeground();
+      };
+      window.addEventListener("focus", onForeground);
+      document.addEventListener("visibilitychange", onVisibility);
+      return () => {
+        window.removeEventListener("focus", onForeground);
+        document.removeEventListener("visibilitychange", onVisibility);
+      };
+    },
+  });
+
+  const refreshInFlightRef = useRef(false);
+  const refreshSpinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshMountedRef = useRef(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const searchRetryRef = useRef(searchResults.retry);
+  searchRetryRef.current = searchResults.retry;
+  const unresolvedImportPathsRef = useRef(unresolvedImportPaths);
+  unresolvedImportPathsRef.current = unresolvedImportPaths;
+  const explorerProblemsReloadRef = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    refreshMountedRef.current = true;
+    return () => {
+      refreshMountedRef.current = false;
+      if (refreshSpinTimerRef.current !== null) {
+        clearTimeout(refreshSpinTimerRef.current);
+        refreshSpinTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  /** Force a full sync with any unlocked folder, relist shown folders, prune gone tabs, and reload open tabs. */
+  const refreshExplorer = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    if (refreshSpinTimerRef.current !== null) {
+      clearTimeout(refreshSpinTimerRef.current);
+      refreshSpinTimerRef.current = null;
+    }
+    const startedAt = Date.now();
+    setRefreshing(true);
+    try {
+      await fs.syncPlainFolder(vaultId).catch(() => undefined);
+      dispatch({ type: "clear_clean_drafts" });
+      recheckOsFolder();
+
+      const snapshot = workspaceRef.current;
+      const cleanTabs = snapshot.openTabs.filter(
+        (path) =>
+          !snapshot.dirtyPaths.includes(path) &&
+          !unresolvedImportPathsRef.current.has(path) &&
+          !isImportWalkPlaceholderPath(path) &&
+          !isImportQueueSlotPath(path),
+      );
+      const [, kinds] = await Promise.all([
+        reloadTree(),
+        cleanTabs.length > 0 ? fs.statPaths(vaultId, cleanTabs).catch(() => null) : null,
+      ]);
+      const gone = new Set<string>();
+      if (kinds) {
+        const currentDirty = new Set(workspaceRef.current.dirtyPaths);
+        for (const path of cleanTabs) {
+          if (!currentDirty.has(path) && kinds.get(path) !== "file") {
+            gone.add(path);
+          }
+        }
+        if (gone.size > 0) {
+          dispatch({ type: "remove_paths", paths: [...gone] });
+        }
+      }
+      await reloadOpenTabs(gone.size > 0 ? gone : undefined);
+      explorerProblemsReloadRef.current();
+      if (workspaceRef.current.explorerSearchQuery.trim()) {
+        searchRetryRef.current();
+      }
+    } finally {
+      refreshInFlightRef.current = false;
+      if (refreshMountedRef.current) {
+        const remaining = Math.max(0, 500 - (Date.now() - startedAt));
+        if (remaining === 0) {
+          setRefreshing(false);
+        } else {
+          refreshSpinTimerRef.current = setTimeout(() => {
+            refreshSpinTimerRef.current = null;
+            if (refreshMountedRef.current) setRefreshing(false);
+          }, remaining);
+        }
+      }
+    }
+  }, [dispatch, fs, recheckOsFolder, reloadOpenTabs, reloadTree, vaultId]);
+
+  useEffect(
+    () => handleRefresh(vaultId, refreshExplorer),
+    [handleRefresh, refreshExplorer, vaultId],
+  );
 
   const openInSystemFileManager = useCallback(
     async (logicalPath: string) => {
@@ -615,6 +729,7 @@ export function useVaultFileManager({
     dispatch,
     explorerSearch.show,
   );
+  explorerProblemsReloadRef.current = explorerProblems.reload;
   const { run: runDelete, work: deleteWork, stop: stopDeletes } = useFileDeleteJobs(jobs);
   /** A delete's Stop ended its overwrite: what it had not reached waits for the next normal close. */
   const deleteStopped = useCallback(
@@ -1390,6 +1505,8 @@ export function useVaultFileManager({
     cancelImportAndDismiss,
     toast,
     osFolderAvailable,
+    refreshExplorer,
+    refreshing,
     openInSystemFileManager,
     openInTerminal,
     folderPresence,

@@ -5,7 +5,7 @@
 use crate::host_fs::File;
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -482,6 +482,35 @@ pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
     Some(ranges)
 }
 
+/// The length and CRC-32 of each blob the backup zip at `path` holds, by its
+/// file id, from the central directory alone. `None` when the zip does not
+/// read.
+pub(crate) fn backup_zip_blob_sums(path: &Path) -> Option<HashMap<String, (u64, u32)>> {
+    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
+    let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
+    let mut sums = HashMap::new();
+    for at in 0..archive.len() {
+        let entry = archive.by_index_raw(at).ok()?;
+        let file_id = entry
+            .name()
+            .strip_prefix(&data)
+            .and_then(|blob| blob_file_id(Path::new(blob)));
+        if let Some(file_id) = file_id.filter(|_| !entry.is_dir()) {
+            sums.insert(file_id.to_string(), (entry.size(), entry.crc32()));
+        }
+    }
+    Some(sums)
+}
+
+/// The positions list of the backup zip at `path`, when it counts for the
+/// index file the zip holds beside it.
+pub(crate) fn backup_zip_positions(path: &Path) -> Option<PositionsList> {
+    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
+    zip_positions(&mut archive)
+}
+
 /// The positions list of a backup zip, when it counts for the index file the
 /// zip holds beside it.
 fn zip_positions<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<PositionsList> {
@@ -587,7 +616,7 @@ fn read_zip_entry_checked(
     Ok(if keep { Some(kept) } else { None })
 }
 
-/// An export's package folders, then `README.md` and `config.toml` beside
+/// An export's vault folder, then `README.md` and `config.toml` beside
 /// `store/` in `envelope`.
 ///
 /// The warning file already in `store/` is copied with the tree, and each
@@ -861,15 +890,21 @@ impl<'a> ZipTree<'a> {
                 }
                 TreeEntry::File(rel) => {
                     let path = self.source_of(rel);
-                    zip.start_file(self.zip_name(rel), options)
+                    let input = open_regular_nofollow(&path)?;
+                    let large = entry_uses_large_file(input.metadata()?.len());
+                    zip.start_file(self.zip_name(rel), options.large_file(large))
                         .map_err(|e| zip_err(&path, e))?;
-                    let mut file = job.progress_reader(open_regular_nofollow(&path)?);
+                    let mut file = job.progress_reader(input);
                     copy_through(&mut file, zip, &mut buf).map_err(|e| zip_err(&path, e))?;
                 }
             }
         }
         Ok(())
     }
+}
+
+fn entry_uses_large_file(len: u64) -> bool {
+    len >= u64::from(u32::MAX)
 }
 
 pub(super) fn open_regular_nofollow(src: &Path) -> Result<File> {
@@ -889,44 +924,408 @@ pub(super) fn open_regular_nofollow(src: &Path) -> Result<File> {
     }
 }
 
-/// Copy one regular file to `dest`. Each write fails once `job` is asked to
-/// stop; its progress counts the bytes copied.
-pub(super) fn copy_file_to_path(src: &Path, dest: &Path, job: &Job) -> Result<u64> {
-    let mut input = job.progress_reader(open_regular_nofollow(src)?);
-    let mut output = job.writer(PacedFile::new(File::create(dest)?));
-    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
-    let copied = copy_through(&mut input, &mut output, &mut buf)?;
-    output.flush()?;
-    Ok(copied)
+fn is_single_zip_segment(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
-/// Stored zip whose entries are existing files (a bundle of backup `.zip`s).
-/// Each write fails once `job` is asked to stop; its progress counts the bytes
-/// of those files copied.
-pub(super) fn zip_files_to_path(
-    entries: &[(String, PathBuf)],
+/// Stored zip whose entries sit under `<bundle_folder>/` and hold packaged
+/// backups, streamed directly into each entry of `dest` without temp files or
+/// buffering a full archive in RAM. Each `(entry_name, src, vault_id)` becomes
+/// a valid Stored `.zip` holding `<entry_stem>/<vault_id>/{README.md,
+/// config.toml, store/...}`.
+pub(super) fn zip_packaged_backups_to_path(
+    bundle_folder: &str,
+    entries: &[(String, PathBuf, String)],
     dest: &Path,
     job: &Job,
 ) -> Result<u64> {
-    let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(File::create(dest)?)));
-    let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
-    for (name, src) in entries {
-        job.ensure_running()?;
-        if name.contains("..") || name.contains('/') || name.contains('\\') {
+    if !is_single_zip_segment(bundle_folder) {
+        return Err(UprivError::VaultStoreInvalid {
+            path: dest.to_path_buf(),
+            detail: "refusing a backup bundle folder name that is not a single folder".into(),
+        });
+    }
+    let mut planned = Vec::with_capacity(entries.len());
+    let mut total_payload = 0u64;
+    for (name, src, vault_id) in entries {
+        if !is_single_zip_segment(name) {
             return Err(UprivError::VaultStoreInvalid {
                 path: src.to_path_buf(),
                 detail: "refusing a zip entry name that is not a single file".into(),
             });
         }
-        let input = open_regular_nofollow(src)?;
-        let large = input.metadata()?.len() >= u64::from(u32::MAX);
-        zip.start_file(name, options.large_file(large))
+        let inner_stem = name.strip_suffix(".zip").unwrap_or(name);
+        let plan = plan_repackaged_store_zip(src, &Package::new(inner_stem, vault_id))?;
+        total_payload = total_payload.saturating_add(plan.payload_bytes);
+        planned.push((name.as_str(), src.as_path(), plan));
+    }
+    job.set_total(total_payload);
+
+    let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(File::create(dest)?)));
+    let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+    zip.add_directory(format!("{bundle_folder}/"), options)
+        .map_err(|e| zip_err(dest, e))?;
+    for (name, src, plan) in &planned {
+        job.ensure_running()?;
+        let large = entry_uses_large_file(plan.total_zip_bytes);
+        let member = format!("{bundle_folder}/{name}");
+        zip.start_file(member, options.large_file(large))
             .map_err(|e| zip_err(src, e))?;
-        let mut input = job.progress_reader(input);
-        copy_through(&mut input, &mut zip, &mut buf).map_err(|e| zip_err(src, e))?;
+        let written = write_repackaged_store_zip(src, plan, &mut zip, job)?;
+        if written != plan.total_zip_bytes {
+            return Err(zip_err(src, "packaged backup zip size mismatch"));
+        }
     }
     finish_zip_file(zip, dest)
+}
+
+/// Repackage one backup store zip into `dest` inside `package`, streamed
+/// directly with no temp files or plaintext. Its progress counts the payload
+/// bytes copied from `src`.
+pub(super) fn repackage_store_zip_to_path(
+    src: &Path,
+    package: &Package,
+    dest: &Path,
+    job: &Job,
+) -> Result<u64> {
+    let plan = plan_repackaged_store_zip(src, package)?;
+    job.set_total(plan.payload_bytes);
+    let mut out = job_zip_file(job, PacedFile::new(File::create(dest)?));
+    let written = write_repackaged_store_zip(src, &plan, &mut out, job)?;
+    if written != plan.total_zip_bytes {
+        return Err(zip_err(src, "packaged backup zip size mismatch"));
+    }
+    out.flush()?;
+    written_len(out, dest)
+}
+
+const ZIP64_BYTES_THR: u64 = u32::MAX as u64;
+const ZIP64_ENTRY_THR: usize = u16::MAX as usize;
+const LOCAL_FILE_HEADER_SIG: u32 = 0x0403_4b50;
+const CENTRAL_DIR_HEADER_SIG: u32 = 0x0201_4b50;
+const ZIP64_EOCD_SIG: u32 = 0x0606_4b50;
+const ZIP64_EOCD_LOCATOR_SIG: u32 = 0x0706_4b50;
+const EOCD_SIG: u32 = 0x0605_4b50;
+const DEFAULT_DOS_TIME: u16 = 0;
+const DEFAULT_DOS_DATE: u16 = 0x0021;
+const UNIX_SYSTEM: u16 = 3;
+
+struct PlannedRepackEntry {
+    name: String,
+    is_dir: bool,
+    src_index: Option<usize>,
+    crc32: u32,
+    size: u64,
+    dos_time: u16,
+    dos_date: u16,
+    local_offset: u64,
+}
+
+struct RepackPlan {
+    entries: Vec<PlannedRepackEntry>,
+    payload_bytes: u64,
+    cd_offset: u64,
+    cd_size: u64,
+    total_zip_bytes: u64,
+}
+
+fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan> {
+    let file = open_regular_nofollow(src)?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
+    let source_envelope = StoreEnvelope::find(&archive)
+        .ok_or_else(|| zip_err(src, "zip holds no store/header/vault.header"))?;
+    let dest_envelope = StoreEnvelope::export(package.clone());
+
+    let mut entries = Vec::with_capacity(archive.len() + 1);
+    for folder in dest_envelope.folders() {
+        if u16::try_from(folder.len()).is_err() {
+            return Err(zip_err(src, "zip entry name exceeds 65535 bytes"));
+        }
+        entries.push(PlannedRepackEntry {
+            name: folder,
+            is_dir: true,
+            src_index: None,
+            crc32: 0,
+            size: 0,
+            dos_time: DEFAULT_DOS_TIME,
+            dos_date: DEFAULT_DOS_DATE,
+            local_offset: 0,
+        });
+    }
+    for i in 0..archive.len() {
+        let raw = archive.by_index_raw(i).map_err(|e| zip_err(src, e))?;
+        let name = raw.name().replace('\\', "/");
+        let Some(rest) = source_envelope.inside(&name) else {
+            continue;
+        };
+        if enclosed_path(rest).is_none() {
+            return Err(zip_err(src, "refusing a zip path that leaves the archive"));
+        }
+        let is_dir = raw.is_dir();
+        let dest_name = if is_dir {
+            format!("{}/", dest_envelope.member(rest))
+        } else {
+            dest_envelope.member(rest)
+        };
+        if u16::try_from(dest_name.len()).is_err() {
+            return Err(zip_err(src, "zip entry name exceeds 65535 bytes"));
+        }
+        let size = if is_dir { 0 } else { raw.size() };
+        let crc32 = if is_dir { 0 } else { raw.crc32() };
+        let dt = raw.last_modified();
+        entries.push(PlannedRepackEntry {
+            name: dest_name,
+            is_dir,
+            src_index: (!is_dir).then_some(i),
+            crc32,
+            size,
+            dos_time: dt.timepart(),
+            dos_date: dt.datepart(),
+            local_offset: 0,
+        });
+    }
+
+    let mut offset = 0u64;
+    let mut payload_bytes = 0u64;
+    for entry in &mut entries {
+        entry.local_offset = offset;
+        let local_extra = if entry_uses_large_file(entry.size) {
+            20
+        } else {
+            0
+        };
+        offset = offset
+            .saturating_add(30)
+            .saturating_add(entry.name.len() as u64)
+            .saturating_add(local_extra)
+            .saturating_add(entry.size);
+        payload_bytes = payload_bytes.saturating_add(entry.size);
+    }
+    let cd_offset = offset;
+    let mut cd_size = 0u64;
+    for entry in &entries {
+        let cd_extra = central_zip64_extra_len(entry.size, entry.local_offset);
+        cd_size = cd_size
+            .saturating_add(46)
+            .saturating_add(entry.name.len() as u64)
+            .saturating_add(cd_extra as u64);
+    }
+    let need_zip64 = entries.len() >= ZIP64_ENTRY_THR
+        || cd_size >= ZIP64_BYTES_THR
+        || cd_offset >= ZIP64_BYTES_THR;
+    let zip64_eocd_bytes = if need_zip64 { 56 + 20 } else { 0 };
+    let total_zip_bytes = cd_offset
+        .saturating_add(cd_size)
+        .saturating_add(zip64_eocd_bytes)
+        .saturating_add(22);
+
+    Ok(RepackPlan {
+        entries,
+        payload_bytes,
+        cd_offset,
+        cd_size,
+        total_zip_bytes,
+    })
+}
+
+fn central_zip64_extra_len(size: u64, local_offset: u64) -> u16 {
+    let mut fields = 0u16;
+    if size >= ZIP64_BYTES_THR {
+        fields += 16;
+    }
+    if local_offset >= ZIP64_BYTES_THR {
+        fields += 8;
+    }
+    if fields > 0 {
+        4 + fields
+    } else {
+        0
+    }
+}
+
+fn write_repackaged_store_zip<W: Write>(
+    src: &Path,
+    plan: &RepackPlan,
+    out: &mut W,
+    job: &Job,
+) -> Result<u64> {
+    let file = open_regular_nofollow(src)?;
+    let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
+    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+    let mut written = 0u64;
+
+    for entry in &plan.entries {
+        job.ensure_running()?;
+        written += write_stored_local_header(out, entry).map_err(|e| zip_err(src, e))?;
+        if let Some(src_index) = entry.src_index {
+            let src_entry = archive.by_index(src_index).map_err(|e| zip_err(src, e))?;
+            let mut reader = job.progress_reader(src_entry);
+            let copied = copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
+            if copied != entry.size {
+                return Err(zip_err(src, "backup zip entry size mismatch"));
+            }
+            written += copied;
+        }
+    }
+
+    for entry in &plan.entries {
+        job.ensure_running()?;
+        written += write_stored_central_header(out, entry).map_err(|e| zip_err(src, e))?;
+    }
+
+    job.ensure_running()?;
+    written += write_stored_eocd(out, plan.entries.len(), plan.cd_offset, plan.cd_size)
+        .map_err(|e| zip_err(src, e))?;
+    Ok(written)
+}
+
+fn write_stored_local_header<W: Write>(
+    out: &mut W,
+    entry: &PlannedRepackEntry,
+) -> std::io::Result<u64> {
+    let large = entry_uses_large_file(entry.size);
+    let version: u16 = if large { 45 } else { 20 };
+    let flags: u16 = if !entry.name.is_ascii() { 1 << 11 } else { 0 };
+    let size_u32: u32 = if large { u32::MAX } else { entry.size as u32 };
+    let extra_len: u16 = if large { 20 } else { 0 };
+
+    let mut header = [0u8; 30];
+    header[0..4].copy_from_slice(&LOCAL_FILE_HEADER_SIG.to_le_bytes());
+    header[4..6].copy_from_slice(&version.to_le_bytes());
+    header[6..8].copy_from_slice(&flags.to_le_bytes());
+    header[8..10].copy_from_slice(&0u16.to_le_bytes()); // Stored
+    header[10..12].copy_from_slice(&entry.dos_time.to_le_bytes());
+    header[12..14].copy_from_slice(&entry.dos_date.to_le_bytes());
+    header[14..18].copy_from_slice(&entry.crc32.to_le_bytes());
+    header[18..22].copy_from_slice(&size_u32.to_le_bytes());
+    header[22..26].copy_from_slice(&size_u32.to_le_bytes());
+    header[26..28].copy_from_slice(&(entry.name.len() as u16).to_le_bytes());
+    header[28..30].copy_from_slice(&extra_len.to_le_bytes());
+    out.write_all(&header)?;
+    out.write_all(entry.name.as_bytes())?;
+    if large {
+        let mut extra = [0u8; 20];
+        extra[0..2].copy_from_slice(&0x0001u16.to_le_bytes());
+        extra[2..4].copy_from_slice(&16u16.to_le_bytes());
+        extra[4..12].copy_from_slice(&entry.size.to_le_bytes());
+        extra[12..20].copy_from_slice(&entry.size.to_le_bytes());
+        out.write_all(&extra)?;
+    }
+    Ok(30 + entry.name.len() as u64 + extra_len as u64)
+}
+
+fn write_stored_central_header<W: Write>(
+    out: &mut W,
+    entry: &PlannedRepackEntry,
+) -> std::io::Result<u64> {
+    let need_size = entry_uses_large_file(entry.size);
+    let need_offset = entry.local_offset >= ZIP64_BYTES_THR;
+    let extra_len = central_zip64_extra_len(entry.size, entry.local_offset);
+    let version_needed: u16 = if extra_len > 0 { 45 } else { 20 };
+    let version_made_by: u16 = (UNIX_SYSTEM << 8) | version_needed;
+    let flags: u16 = if !entry.name.is_ascii() { 1 << 11 } else { 0 };
+    let size_u32: u32 = if need_size {
+        u32::MAX
+    } else {
+        entry.size as u32
+    };
+    let offset_u32: u32 = if need_offset {
+        u32::MAX
+    } else {
+        entry.local_offset as u32
+    };
+    let external_attrs: u32 = if entry.is_dir {
+        0o040_755 << 16
+    } else {
+        0o100_644 << 16
+    };
+
+    let mut header = [0u8; 46];
+    header[0..4].copy_from_slice(&CENTRAL_DIR_HEADER_SIG.to_le_bytes());
+    header[4..6].copy_from_slice(&version_made_by.to_le_bytes());
+    header[6..8].copy_from_slice(&version_needed.to_le_bytes());
+    header[8..10].copy_from_slice(&flags.to_le_bytes());
+    header[10..12].copy_from_slice(&0u16.to_le_bytes()); // Stored
+    header[12..14].copy_from_slice(&entry.dos_time.to_le_bytes());
+    header[14..16].copy_from_slice(&entry.dos_date.to_le_bytes());
+    header[16..20].copy_from_slice(&entry.crc32.to_le_bytes());
+    header[20..24].copy_from_slice(&size_u32.to_le_bytes());
+    header[24..28].copy_from_slice(&size_u32.to_le_bytes());
+    header[28..30].copy_from_slice(&(entry.name.len() as u16).to_le_bytes());
+    header[30..32].copy_from_slice(&extra_len.to_le_bytes());
+    header[32..34].copy_from_slice(&0u16.to_le_bytes()); // comment len
+    header[34..36].copy_from_slice(&0u16.to_le_bytes()); // disk start
+    header[36..38].copy_from_slice(&0u16.to_le_bytes()); // internal attrs
+    header[38..42].copy_from_slice(&external_attrs.to_le_bytes());
+    header[42..46].copy_from_slice(&offset_u32.to_le_bytes());
+    out.write_all(&header)?;
+    out.write_all(entry.name.as_bytes())?;
+    if extra_len > 0 {
+        let mut extra = [0u8; 28];
+        let mut pos = 4usize;
+        if need_size {
+            extra[pos..pos + 8].copy_from_slice(&entry.size.to_le_bytes());
+            pos += 8;
+            extra[pos..pos + 8].copy_from_slice(&entry.size.to_le_bytes());
+            pos += 8;
+        }
+        if need_offset {
+            extra[pos..pos + 8].copy_from_slice(&entry.local_offset.to_le_bytes());
+            pos += 8;
+        }
+        extra[0..2].copy_from_slice(&0x0001u16.to_le_bytes());
+        extra[2..4].copy_from_slice(&((pos - 4) as u16).to_le_bytes());
+        out.write_all(&extra[..pos])?;
+    }
+    Ok(46 + entry.name.len() as u64 + extra_len as u64)
+}
+
+fn write_stored_eocd<W: Write>(
+    out: &mut W,
+    count: usize,
+    cd_offset: u64,
+    cd_size: u64,
+) -> std::io::Result<u64> {
+    let need_zip64 =
+        count >= ZIP64_ENTRY_THR || cd_size >= ZIP64_BYTES_THR || cd_offset >= ZIP64_BYTES_THR;
+    let mut written = 0u64;
+    if need_zip64 {
+        let mut eocd64 = [0u8; 56];
+        eocd64[0..4].copy_from_slice(&ZIP64_EOCD_SIG.to_le_bytes());
+        eocd64[4..12].copy_from_slice(&44u64.to_le_bytes());
+        eocd64[12..14].copy_from_slice(&((UNIX_SYSTEM << 8) | 45u16).to_le_bytes());
+        eocd64[14..16].copy_from_slice(&45u16.to_le_bytes());
+        eocd64[16..20].copy_from_slice(&0u32.to_le_bytes());
+        eocd64[20..24].copy_from_slice(&0u32.to_le_bytes());
+        eocd64[24..32].copy_from_slice(&(count as u64).to_le_bytes());
+        eocd64[32..40].copy_from_slice(&(count as u64).to_le_bytes());
+        eocd64[40..48].copy_from_slice(&cd_size.to_le_bytes());
+        eocd64[48..56].copy_from_slice(&cd_offset.to_le_bytes());
+        out.write_all(&eocd64)?;
+
+        let mut locator = [0u8; 20];
+        locator[0..4].copy_from_slice(&ZIP64_EOCD_LOCATOR_SIG.to_le_bytes());
+        locator[4..8].copy_from_slice(&0u32.to_le_bytes());
+        locator[8..16].copy_from_slice(&(cd_offset + cd_size).to_le_bytes());
+        locator[16..20].copy_from_slice(&1u32.to_le_bytes());
+        out.write_all(&locator)?;
+        written += 76;
+    }
+
+    let entries_u16 = count.min(ZIP64_ENTRY_THR) as u16;
+    let cd_size_u32 = cd_size.min(ZIP64_BYTES_THR) as u32;
+    let cd_offset_u32 = cd_offset.min(ZIP64_BYTES_THR) as u32;
+    let mut eocd = [0u8; 22];
+    eocd[0..4].copy_from_slice(&EOCD_SIG.to_le_bytes());
+    eocd[4..6].copy_from_slice(&0u16.to_le_bytes());
+    eocd[6..8].copy_from_slice(&0u16.to_le_bytes());
+    eocd[8..10].copy_from_slice(&entries_u16.to_le_bytes());
+    eocd[10..12].copy_from_slice(&entries_u16.to_le_bytes());
+    eocd[12..16].copy_from_slice(&cd_size_u32.to_le_bytes());
+    eocd[16..20].copy_from_slice(&cd_offset_u32.to_le_bytes());
+    eocd[20..22].copy_from_slice(&0u16.to_le_bytes());
+    out.write_all(&eocd)?;
+    Ok(written + 22)
 }
 
 /// Extract a `.zip` of `store/` into `dest`. Rejects path escape. Each read
@@ -960,10 +1359,12 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
     })?;
     let mut unpacked: u64 = 0;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+    let mut seen_files: HashSet<String> = HashSet::new();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| zip_err(dest, e))?;
         let name = file.name().replace('\\', "/");
-        // An export's package folders, and what a system leaves beside them.
+        // An export's vault folder, and what a system leaves beside it.
         let Some(rest) = envelope.inside(&name) else {
             continue;
         };
@@ -990,9 +1391,23 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
                 detail: "zip entry escapes destination".into(),
             });
         }
+        let norm_key = normalized_store_entry_key(&enclosed);
         if file.is_dir() {
+            if seen_files.contains(&norm_key) {
+                return Err(UprivError::VaultStoreInvalid {
+                    path: out,
+                    detail: "zip entry collides with an earlier file".into(),
+                });
+            }
+            seen_dirs.insert(norm_key);
             crate::host_fs::create_dir_all(&out)?;
             continue;
+        }
+        if seen_dirs.contains(&norm_key) || !seen_files.insert(norm_key) {
+            return Err(UprivError::VaultStoreInvalid {
+                path: out,
+                detail: "zip holds duplicate store entry".into(),
+            });
         }
         let entry_len = file.size();
         if unpacked.saturating_add(entry_len) > expand_limit {
@@ -1018,6 +1433,16 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
         }
     }
     Ok(())
+}
+
+fn normalized_store_entry_key(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn strip_store_envelope(path: PathBuf) -> PathBuf {
@@ -1074,9 +1499,10 @@ impl StoreEnvelope {
         Self::find_in(archive.file_names())
     }
 
-    /// The envelope zip entries `names` hold: an export's package whose
-    /// vault folder holds `store/header/vault.header`, or that file at the zip
-    /// root.
+    /// The envelope zip entries `names` hold: an export's two-folder package
+    /// (`<outer>/<vault>/store/header/vault.header`), a single-folder package
+    /// (`<vault>/store/header/vault.header`), or `store/header/vault.header` at
+    /// the zip root (a backup).
     pub(crate) fn find_in<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let names: Vec<String> = names
             .into_iter()
@@ -1084,7 +1510,12 @@ impl StoreEnvelope {
             .collect();
         let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{HEADER_FILE_NAME}");
         let holds = |member: &str| names.iter().any(|name| name == member);
-        if let Some(package) = Package::find_in_zip(names.iter().map(String::as_str)) {
+        if let Some(package) = Package::find_two_folder_in_zip(names.iter().map(String::as_str)) {
+            if holds(&package.member(&header)) {
+                return Some(Self::export(package));
+            }
+        }
+        if let Some(package) = Package::find_one_folder_in_zip(names.iter().map(String::as_str)) {
             if holds(&package.member(&header)) {
                 return Some(Self::export(package));
             }
@@ -1106,7 +1537,7 @@ impl StoreEnvelope {
     }
 
     /// The path in the envelope that the member `name` is. `None` for an
-    /// export's two package folders and what a system leaves beside them.
+    /// export's package folders and what a system leaves beside them.
     fn inside<'a>(&self, name: &'a str) -> Option<&'a str> {
         match &self.package {
             Some(package) => package.inside(name),
@@ -1117,13 +1548,10 @@ impl StoreEnvelope {
         }
     }
 
-    /// An export's two package folders, as zip folder entries.
+    /// An export's package folders, as zip folder entries, outer first.
     fn folders(&self) -> Vec<String> {
         match &self.package {
-            Some(package) => vec![
-                format!("{}/", package.outer),
-                format!("{}/", package.root()),
-            ],
+            Some(package) => package.folders(),
             None => Vec::new(),
         }
     }
@@ -1402,7 +1830,7 @@ mod tests {
         assert_eq!(zip_names(&out), envelope);
 
         // An export holds the same envelope in its package.
-        let package = Package::new("Notes-upriv_2", "Notes");
+        let package = Package::new("Notes-upriv", "notes");
         zip_store_with_config_to_path(
             &src,
             &StoreEnvelope::export(package),
@@ -1413,14 +1841,11 @@ mod tests {
             &Job::untracked(),
         )
         .unwrap();
-        let mut packaged = vec![
-            "Notes-upriv_2/".to_string(),
-            "Notes-upriv_2/Notes/".to_string(),
-        ];
+        let mut packaged = vec!["Notes-upriv/".to_string(), "Notes-upriv/notes/".to_string()];
         packaged.extend(
             envelope
                 .iter()
-                .map(|name| format!("Notes-upriv_2/Notes/{name}")),
+                .map(|name| format!("Notes-upriv/notes/{name}")),
         );
         assert_eq!(zip_names(&out), packaged);
     }
@@ -1471,6 +1896,10 @@ mod tests {
             (StoreEnvelope::BACKUP, None),
             (
                 StoreEnvelope::export(Package::new("Notes-upriv", "notes")),
+                Some("notes"),
+            ),
+            (
+                StoreEnvelope::export(Package::single_folder("notes")),
                 Some("notes"),
             ),
         ] {
@@ -1686,11 +2115,11 @@ mod tests {
     }
 
     #[test]
-    fn a_store_in_one_folder_is_no_store_zip() {
+    fn a_store_in_three_folders_is_no_store_zip() {
         let mut cursor = Cursor::new(Vec::new());
         let mut zip = ZipWriter::new(&mut cursor);
         let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("Notes/store/header/vault.header", options)
+        zip.start_file("Top/Outer/notes/store/header/vault.header", options)
             .unwrap();
         zip.write_all(b"header-bytes").unwrap();
         zip.finish().unwrap();
@@ -2021,5 +2450,48 @@ mod tests {
         want.extend_from_slice(&big);
         want.extend_from_slice(b"tail");
         assert_eq!(out.inner.into_inner(), want);
+    }
+
+    #[test]
+    fn large_file_flag_triggers_at_4_gib_boundary() {
+        assert!(!entry_uses_large_file(0));
+        assert!(!entry_uses_large_file(u64::from(u32::MAX) - 1));
+        assert!(entry_uses_large_file(u64::from(u32::MAX)));
+        assert!(entry_uses_large_file(u64::from(u32::MAX) + 1));
+    }
+
+    #[test]
+    fn unzip_store_rejects_duplicate_entries() {
+        let mut raw = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut raw);
+            let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("store/header/vault.header", opts).unwrap();
+            zip.write_all(b"first").unwrap();
+            zip.start_file("store/index/root.idx.enc", opts).unwrap();
+            zip.write_all(b"idx-1").unwrap();
+            zip.start_file("store/index/root.idx.enc", opts).unwrap();
+            zip.write_all(b"idx-2").unwrap();
+            zip.finish().unwrap();
+        }
+        let dest = tempfile::tempdir().unwrap();
+        let err = unzip_store_bytes(&raw.into_inner(), dest.path(), &Job::untracked()).unwrap_err();
+        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+
+        // Also reject case-colliding duplicate entries (e.g. for macOS/Windows).
+        let mut raw_case = Cursor::new(Vec::new());
+        {
+            let mut zip = ZipWriter::new(&mut raw_case);
+            let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("store/header/vault.header", opts).unwrap();
+            zip.write_all(b"first").unwrap();
+            zip.start_file("store/header/VAULT.HEADER", opts).unwrap();
+            zip.write_all(b"second").unwrap();
+            zip.finish().unwrap();
+        }
+        let dest2 = tempfile::tempdir().unwrap();
+        let err2 =
+            unzip_store_bytes(&raw_case.into_inner(), dest2.path(), &Job::untracked()).unwrap_err();
+        assert!(matches!(err2, UprivError::VaultStoreInvalid { .. }));
     }
 }

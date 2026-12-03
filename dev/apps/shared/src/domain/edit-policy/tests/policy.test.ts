@@ -297,4 +297,24 @@ describe("vaultConfigEditAllowed", () => {
     const pipeline = { queuedVaultIds: ["notes"], queuedOpenVaultIds: [] as string[] };
     expect(vaultConfigEditAllowed("unlocked_folder", open, pipeline)).toBe(false);
   });
+
+  it("allows unlocked_folder.confirm only when the vault status is open", () => {
+    const closed = vaultRowFixture({ id: "notes" });
+    const open = vaultRowFixture({ id: "notes", session: "open" });
+    const closing = vaultRowFixture({ id: "notes", session: "closing" });
+    const recovery = vaultRowFixture({ id: "notes", session: "recovery" });
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm", open)).toBe(true);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm", closed)).toBe(false);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm", closing)).toBe(false);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm", recovery)).toBe(false);
+    expect(
+      vaultConfigEditAllowed("unlocked_folder.confirm", open, {
+        queuedVaultIds: ["notes"],
+        queuedOpenVaultIds: [],
+      }),
+    ).toBe(false);
+    expect(requireVaultConfigEditLockedI18nKey("unlocked_folder.confirm")).toBe(
+      "modal.settings.field.unlocked_folder.confirm_locked",
+    );
+  });
 });

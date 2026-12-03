@@ -40,6 +40,11 @@ export interface CloseVaultOutcome {
   backupReason: CloseBackupReason | null;
   /** The folder the close's zip went to; null when it wrote none. */
   backupFolder: string | null;
+  /**
+   * Older backups the close's rotation kept as saves instead of deleting
+   * them: they hold data the vault lost on the disk outside Upriv.
+   */
+  backupKept: number;
   plain: PlainCloseSummary | null;
   /**
    * Zips of the vault are recorded outside the data folder once the close is
@@ -70,6 +75,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupSwitches?: unknown;
     backupReason?: unknown;
     backupFolder?: unknown;
+    backupKept?: unknown;
     plain?: unknown;
     outsideBackups?: unknown;
   };
@@ -80,6 +86,12 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupSwitches: parseSwitches(body.backupSwitches),
     backupReason: parseCloseBackupReason(body.backupReason),
     backupFolder: typeof body.backupFolder === "string" ? body.backupFolder : null,
+    backupKept:
+      typeof body.backupKept === "number" &&
+      Number.isInteger(body.backupKept) &&
+      body.backupKept > 0
+        ? body.backupKept
+        : 0,
     plain: parsePlainCloseSummary(body.plain),
     outsideBackups: body.outsideBackups === true,
   };
@@ -107,9 +119,8 @@ export function backupCloseFailureToastKey(
   return "toast.backup_on_close_failed";
 }
 
-/** Vault session password and open/close pipelines (mock or desktop → upriv-core). */
+/** Vault unlock password handoff and open/close pipelines (mock or core). */
 export interface VaultLifecycleService {
-  hasPasswordInSession(vaultId: string): boolean;
   setPasswordInSession(vaultId: string, password: string): void;
   clearPasswordInSession(vaultId: string): void;
 

@@ -13,7 +13,7 @@ import {
 } from "..";
 import { createVaultDraftFixture, vaultSettingsFixture } from "./fixtures";
 
-const EMPTY_CONTEXT: CreateVaultWizardContext = { existingVaultIds: [], knownGroupIds: [] };
+const EMPTY_CONTEXT: CreateVaultWizardContext = { existingDisplayNames: [], knownGroupIds: [] };
 
 function reduce(
   state: CreateVaultWizardState,

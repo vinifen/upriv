@@ -120,4 +120,32 @@ describe("useAppRefresh", () => {
     expect(applyGroups).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
   });
+
+  it("syncs open vaults before listing and still refreshes if vault sync rejects", async () => {
+    const order: string[] = [];
+    const syncOpenVaults = vi.fn(async () => {
+      order.push("sync");
+    });
+    listVaults.mockImplementation(async () => {
+      order.push("list");
+      return ROWS;
+    });
+    listGroups.mockResolvedValue(GROUPS);
+    const applyVaultList = vi.fn();
+    const applyGroups = vi.fn();
+    const onError = vi.fn();
+    const { result } = renderHook(() =>
+      useAppRefresh({ syncOpenVaults, applyVaultList, applyGroups, onError }),
+    );
+
+    await act(() => result.current.refresh());
+    expect(order).toEqual(["sync", "list"]);
+    expect(applyVaultList).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+
+    syncOpenVaults.mockRejectedValueOnce(new Error("sync_failed"));
+    await act(() => result.current.refresh());
+    expect(applyVaultList).toHaveBeenCalledTimes(2);
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

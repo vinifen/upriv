@@ -60,7 +60,7 @@ pub(crate) fn spawn(
         )
     };
     if raw.is_null() {
-        return Err(UprivError::VaultMountFailed(error_text(&error)));
+        return Err(mount_error(&error_text(&error)));
     }
     let mounted = super::MountedVault {
         mount_point,
@@ -80,13 +80,23 @@ pub(crate) fn library_beside(exe: &Path) -> PathBuf {
     }
 }
 
-/// A helper that cannot load because the system's `libfuse3` is missing is
+/// A helper that cannot load because a system FUSE library is missing is
 /// a missing driver; any other load failure is the helper's own.
 pub(crate) fn library_error(detail: &str) -> UprivError {
     if detail.to_ascii_lowercase().contains("libfuse") {
         UprivError::MountDriverMissing
     } else {
         UprivError::VaultMountFailed(format!("FUSE mount helper failed to load: {detail}"))
+    }
+}
+
+/// Map a mount-time helper error into [`UprivError::MountDriverMissing`] when
+/// `/dev/fuse` or `fusermount3`/`fusermount` is absent on the host.
+pub(crate) fn mount_error(detail: &str) -> UprivError {
+    if detail.to_ascii_lowercase().contains("fuse driver missing") {
+        UprivError::MountDriverMissing
+    } else {
+        UprivError::VaultMountFailed(detail.to_string())
     }
 }
 
@@ -207,7 +217,8 @@ const HOST: FuseHost = FuseHost {
 
 fn io_errno(error: &UprivError) -> i32 {
     match error {
-        UprivError::VaultPathNotFound(_) | UprivError::VaultNotOpen(_) => libc::ENOENT,
+        UprivError::VaultPathNotFound(_) => libc::ENOENT,
+        UprivError::VaultNotOpen(_) => libc::ENOTCONN,
         UprivError::VaultPathExists(_) => libc::EEXIST,
         UprivError::VaultFileTooLarge { .. } => libc::EFBIG,
         UprivError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => libc::ENOSPC,
@@ -285,11 +296,13 @@ unsafe extern "C" fn host_stat(
             return Ok(());
         };
         stat.found = 1;
-        stat.modified_ms = node.modified_at;
         if node.is_dir() {
             stat.is_dir = 1;
+            stat.modified_ms = node.modified_at;
         } else {
-            stat.size = node.as_file().map(|(_, size, _)| size).unwrap_or(0);
+            let (size, modified_at) = session.file_size_and_mtime(node);
+            stat.size = size;
+            stat.modified_ms = modified_at;
         }
         Ok(())
     }) {
@@ -469,9 +482,8 @@ unsafe extern "C" fn host_delete(
     vault_id: *const c_char,
     logical: *const c_char,
 ) -> i32 {
-    // The system's own delete window is all that shows: no job to stop.
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
-        vfs::fs_delete(root, vault_id, &[to_ui_path(logical)], None).map(|_| ())
+        vfs::fs_unlink(root, vault_id, &to_ui_path(logical)).map(|_| ())
     })
 }
 
@@ -553,7 +565,7 @@ fn call_logical(
 
 #[cfg(test)]
 mod tests {
-    use super::{io_errno, library_beside, library_error, relocate_refused};
+    use super::{io_errno, library_beside, library_error, mount_error, relocate_refused};
     use crate::error::UprivError;
     use std::path::Path;
 
@@ -574,6 +586,18 @@ mod tests {
         assert!(matches!(
             library_error("libupriv_fuse.so: undefined symbol"),
             UprivError::VaultMountFailed(detail) if detail.contains("failed to load")
+        ));
+    }
+
+    #[test]
+    fn a_missing_fuse_driver_at_mount_is_the_install_message() {
+        assert!(matches!(
+            mount_error("FUSE driver missing: No such file or directory (os error 2)"),
+            UprivError::MountDriverMissing
+        ));
+        assert!(matches!(
+            mount_error("FUSE mount failed at /tmp/vault: Device or resource busy"),
+            UprivError::VaultMountFailed(detail) if detail.contains("Device or resource busy")
         ));
     }
 
@@ -623,6 +647,14 @@ mod tests {
                 detail: "not a directory".into(),
             }),
             libc::ENOTDIR
+        );
+        assert_eq!(
+            io_errno(&UprivError::VaultPathNotFound("missing.txt".into())),
+            libc::ENOENT
+        );
+        assert_eq!(
+            io_errno(&UprivError::VaultNotOpen("vault".into())),
+            libc::ENOTCONN
         );
         assert_eq!(
             io_errno(&UprivError::VaultStoreInvalid {

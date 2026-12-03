@@ -5,6 +5,7 @@ import {
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   vaultPublicText,
   displayNameErrorI18nKey,
+  displayNameTaken,
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
   isHiddenGroup,
@@ -127,6 +128,8 @@ interface VaultSettingsModalProps {
   onChangeStorage?: (vaultId: string, password: string, storage: VaultStorage) => boolean;
   onStopStorageChange?: () => void;
   groups?: readonly VaultGroup[];
+  /** Display names of the other vaults. A rename that slugs to one of them is refused. */
+  otherDisplayNames?: readonly string[];
   onCommitGroupAssignment?: (
     vaultId: string,
     assignment: CreateVaultGroupAssignment,
@@ -156,6 +159,7 @@ export function VaultSettingsModal({
   onChangeStorage,
   onStopStorageChange,
   groups = NO_VAULT_GROUPS,
+  otherDisplayNames = [],
   onCommitGroupAssignment,
 }: VaultSettingsModalProps) {
   const { t } = useTranslation();
@@ -176,6 +180,8 @@ export function VaultSettingsModal({
   const displayNameLocked = !editAllowed("vault.display_name");
   /** This device's unlocked folder group and the encrypted switch — `vault_quiet`. */
   const unlockedLocked = !editAllowed("unlocked_folder");
+  /** Sealed unlocked-folder confirmation toggle — `vault_open` (needs session key). */
+  const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm");
   /** The password change, unlock RAM, and storage — `vault_closed`. */
   const changeBlocked = !editAllowed("action.change_password");
   /** Finish also runs on the recovery row an unfinished change makes. */
@@ -277,6 +283,13 @@ export function VaultSettingsModal({
   const preferencesDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
     [draft, baseline],
+  );
+  const displayNameTakenByAnother = Boolean(
+    draft &&
+    baseline &&
+    normalizeStoredName(draft.vault.display_name) !==
+      normalizeStoredName(baseline.vault.display_name) &&
+    displayNameTaken(draft.vault.display_name, otherDisplayNames),
   );
 
   const dismissFooterConfirm = useCallback(() => {
@@ -483,6 +496,9 @@ export function VaultSettingsModal({
         if (section === "unlocked_folder" && "encrypted" in patch && unlockedLocked) {
           return current;
         }
+        if (section === "unlocked_folder" && "confirm" in patch && unlockedConfirmLocked) {
+          return current;
+        }
 
         return {
           ...current,
@@ -490,7 +506,7 @@ export function VaultSettingsModal({
         };
       });
     },
-    [displayNameLocked, unlockedLocked],
+    [displayNameLocked, unlockedLocked, unlockedConfirmLocked],
   );
 
   const submitLimit = useOperationLimit(busy);
@@ -553,6 +569,10 @@ export function VaultSettingsModal({
       const nameDirty =
         toSave.vault.display_name !== normalizeStoredName(baseline.vault.display_name);
       if (nameDirty) {
+        if (displayNameTaken(toSave.vault.display_name, otherDisplayNames)) {
+          failure = t("vault.create.error.duplicate");
+          return;
+        }
         const validation = validateDisplayName(toSave.vault.display_name);
         if (validation) {
           failure = t(
@@ -662,6 +682,7 @@ export function VaultSettingsModal({
     flashSaved,
     showToast,
     t,
+    otherDisplayNames,
     unlockedLocked,
   ]);
 
@@ -775,7 +796,7 @@ export function VaultSettingsModal({
     if (!activeArea || !areaDirty || busy) return;
     if (activeArea === "preferences" && draft) {
       const validation = validateDisplayName(draft.vault.display_name);
-      if (validation) return;
+      if (validation || displayNameTakenByAnother) return;
     }
     if (activeArea === "group" && pendingGroupName) {
       const validation = validateDisplayName(pendingGroupName);
@@ -1010,9 +1031,15 @@ export function VaultSettingsModal({
               draft={draft}
               patchDraft={patchDraft}
               displayNameLocked={displayNameLocked}
+              displayNameTaken={displayNameTakenByAnother}
               unlockedLockedHint={
                 unlockedLocked
                   ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder", editHold))
+                  : null
+              }
+              unlockedConfirmLockedHint={
+                unlockedConfirmLocked
+                  ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder.confirm", editHold))
                   : null
               }
               editHold={editHold}

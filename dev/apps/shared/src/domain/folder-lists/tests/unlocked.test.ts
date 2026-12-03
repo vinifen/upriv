@@ -38,6 +38,7 @@ function app(encrypted_vaults: boolean, selected?: "beside" | 1): AppUnlockedFol
 function vault(encrypted: VaultUnlockedFolder["encrypted"], ownRow = false): VaultUnlockedFolder {
   return {
     encrypted,
+    confirm: true,
     devices: ownRow
       ? {
           [HERE]: {

@@ -61,7 +61,7 @@ use super::closed_store::{
 };
 use super::header_commit::{commit_header, next_generation, record_commit, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
-use super::persistence::record_store_rewritten;
+use super::persistence::{record_store_rewritten, recorded_files_bytes};
 use super::release::release_setting;
 use super::wipe::PreviousCopies;
 
@@ -350,6 +350,7 @@ fn tree_step(
         ("from_backups", rebuilt.from_backups),
         ("left", rebuilt.left),
         ("unnamed", rebuilt.unnamed),
+        ("empties", rebuilt.empties),
     ]
     .map(|(field, count)| (field, count.to_string()));
     let mut fields = vec![("id", vault_id)];
@@ -406,10 +407,13 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
     let Ok(mut config) = crate::config::load_vault_config(vault_dir) else {
         return false;
     };
-    if config.storage.is_default() {
+    let storage_reset = !config.storage.is_default();
+    let confirm_reset = !config.unlocked_folder.confirm;
+    if !storage_reset && !confirm_reset {
         return false;
     }
     config.storage = VaultStorage::default();
+    config.unlocked_folder.confirm = true;
     if crate::config::save_vault_config(vault_dir, &config).is_err() {
         log_event(
             LogLevel::Warn,
@@ -417,7 +421,7 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
             &[("id", vault_id)],
         );
     }
-    true
+    storage_reset
 }
 
 /// The store's new hash, so the list does not read the rebuild as a crash,
@@ -432,7 +436,10 @@ fn record_rebuild(vault_dir: &Path, vault_id: &str, files_bytes: u64) {
             vault_id,
             &config.vault.display_name,
             &hash,
-            Some(files_bytes),
+            Some(recorded_files_bytes(
+                files_bytes,
+                config.security.hide_sizes,
+            )),
         )
     });
     if recorded.is_err() {
@@ -594,13 +601,81 @@ mode = "encrypted_dir"
             big
         );
         assert_eq!(fs_read_file(&root, "notes", "/b.txt").unwrap(), b"second");
-        // An empty folder has no blob, so no record.
         let tree = fs_full_tree(&root, "notes").unwrap();
         let top = tree.children.unwrap_or_default();
         assert!(top.iter().any(|child| child.name == "docs"));
-        assert!(!top.iter().any(|child| child.name == "empty"));
         assert!(fs_held_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
+    }
+
+    /// The names of the top folder of `notes`, opened with `PW`.
+    fn top_names(root: &VaultRoot) -> Vec<String> {
+        open_vault(root, "notes", PW).unwrap();
+        let tree = fs_full_tree(root, "notes").unwrap();
+        close_vault(root, "notes").unwrap();
+        tree.children
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| child.name)
+            .collect()
+    }
+
+    /// `notes` with an empty folder, an empty file, and `a.txt`, closed, and
+    /// its index lost. Its close writes a backup when `backups` is true.
+    fn empties_then_lost_index(backups: bool) -> (tempfile::TempDir, VaultRoot) {
+        let (tmp, root) = vault_root_with(&[]);
+        let mut config = sample_config("notes", "Notes");
+        config.backup.enabled = backups;
+        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        fs_mkdir(&root, "notes", "/empty").unwrap();
+        fs_mkdir(&root, "notes", "/empty/inner").unwrap();
+        fs_write_file(&root, "notes", "/zero.txt", b"").unwrap();
+        fs_write_file(&root, "notes", "/a.txt", b"kept").unwrap();
+        close_vault(&root, "notes").unwrap();
+        lose_index(&root);
+        (tmp, root)
+    }
+
+    #[test]
+    fn folders_and_empty_files_come_back_from_the_newest_backup() {
+        let (_tmp, root) = empties_then_lost_index(true);
+
+        rebuild_now(&root, PW).unwrap();
+
+        let names = top_names(&root);
+        for name in ["a.txt", "empty", "zero.txt"] {
+            assert!(
+                names.iter().any(|found| found == name),
+                "{name} in {names:?}"
+            );
+        }
+        open_vault(&root, "notes", PW).unwrap();
+        assert_eq!(fs_read_file(&root, "notes", "/zero.txt").unwrap(), b"");
+        let tree = fs_full_tree(&root, "notes").unwrap();
+        let empty = tree
+            .children
+            .unwrap_or_default()
+            .into_iter()
+            .find(|child| child.name == "empty")
+            .unwrap();
+        let inner: Vec<String> = empty
+            .children
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| child.name)
+            .collect();
+        assert_eq!(inner, ["inner"]);
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn with_no_backup_only_the_files_with_data_come_back() {
+        let (_tmp, root) = empties_then_lost_index(false);
+
+        rebuild_now(&root, PW).unwrap();
+
+        assert_eq!(top_names(&root), ["a.txt"]);
     }
 
     /// The rebuilt tree is encrypted; the copy follows it, so the open after

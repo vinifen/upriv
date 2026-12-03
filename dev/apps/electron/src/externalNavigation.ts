@@ -36,3 +36,31 @@ export function externalNavigationUrl(raw: string): string | null {
   }
   return null;
 }
+
+/**
+ * Canonical page identity (scheme + authority + pathname, without query or hash)
+ * used to lock renderer navigation (`will-navigate`, `will-redirect`) to the
+ * app's own entry document.
+ */
+export function appPageKey(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "file:" && parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  if (parsed.username || parsed.password) return null;
+  parsed.hash = "";
+  parsed.search = "";
+  return parsed.href;
+}
+
+export function isSameAppPage(candidateUrl: string, expectedPageKey: string | null): boolean {
+  if (expectedPageKey === null) return false;
+  const candidate = appPageKey(candidateUrl);
+  return candidate !== null && candidate === expectedPageKey;
+}

@@ -18,12 +18,15 @@ function explorerTargetPath(fm: FileManagerApi): string {
 /** Spread across their own row once the explorer toolbar wraps (`FileTreePanel`). */
 const EXPLORER_TOOL_PAIR_CLASS =
   "flex shrink-0 [@container(width<9.5rem)]:flex-1 [@container(width<9.5rem)]:justify-around";
+const EXPLORER_TOOL_PAIR_WIDE_CLASS =
+  "flex shrink-0 [@container(width<11rem)]:flex-1 [@container(width<11rem)]:justify-around";
 
 export function ExplorerToolButton({
   icon,
   label,
   pressed,
   active = false,
+  spinning = false,
   onClick,
 }: {
   icon: IconName;
@@ -32,6 +35,8 @@ export function ExplorerToolButton({
   pressed?: boolean;
   /** Still at work with its panel closed. */
   active?: boolean;
+  /** Spin the icon while a manual refresh runs. */
+  spinning?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -50,7 +55,11 @@ export function ExplorerToolButton({
       aria-pressed={pressed}
       title={label}
     >
-      <Icon name={icon} size={14} />
+      <Icon
+        name={icon}
+        size={14}
+        className={spinning ? "[animation:spin_0.5s_linear_infinite]" : undefined}
+      />
     </button>
   );
 }
@@ -162,7 +171,12 @@ export function ExplorerActions({
       />
       {pairs.map((pair, index) =>
         variant === "toolbar" ? (
-          <div key={index} className={EXPLORER_TOOL_PAIR_CLASS}>
+          <div
+            key={index}
+            className={
+              fm.osFolderAvailable ? EXPLORER_TOOL_PAIR_WIDE_CLASS : EXPLORER_TOOL_PAIR_CLASS
+            }
+          >
             {pair.map((action) => (
               <ExplorerToolButton
                 key={action.icon}

@@ -63,21 +63,23 @@ FILE=$DIR/$(basename "$SOURCE")
 OFFSET_TEXT=${offset}
 # Decimal. $((0000000008)) is an octal error in /bin/sh.
 PAYLOAD_OFFSET=$(expr "$OFFSET_TEXT" + 0)
-if [ -n "\${XDG_CACHE_HOME:-}" ]; then
-  CACHE=$XDG_CACHE_HOME
-elif [ -n "\${HOME:-}" ]; then
-  CACHE=$HOME/.cache
-else
-  CACHE=/tmp
-fi
-DEST_DIR=$CACHE/upriv/appimage
-mkdir -p "$DEST_DIR"
 SIZE=$(stat -c %s "$FILE")
 MTIME=$(stat -c %Y "$FILE")
 PAYLOAD_SIZE=$((SIZE - PAYLOAD_OFFSET))
+USE_TEMP=0
+if [ -n "\${XDG_CACHE_HOME:-}" ]; then
+  DEST_DIR=$XDG_CACHE_HOME/upriv/appimage
+elif [ -n "\${HOME:-}" ]; then
+  DEST_DIR=$HOME/.cache/upriv/appimage
+else
+  USE_TEMP=1
+  DEST_DIR=$(mktemp -d "\${TMPDIR:-/tmp}/upriv-appimage.XXXXXX")
+fi
+mkdir -p "$DEST_DIR"
+chmod 700 "$DEST_DIR"
 DEST=$DEST_DIR/\${SIZE}-\${MTIME}.AppImage
 NEED=0
-if [ ! -f "$DEST" ]; then
+if [ "$USE_TEMP" = 1 ] || [ ! -f "$DEST" ] || [ -L "$DEST" ]; then
   NEED=1
 else
   DEST_SIZE=$(stat -c %s "$DEST")
@@ -90,6 +92,13 @@ if [ "$NEED" = 1 ]; then
   tail -c +$((PAYLOAD_OFFSET + 1)) "$FILE" > "$TMP"
   chmod 700 "$TMP"
   mv -f "$TMP" "$DEST"
+  if [ "$USE_TEMP" = 0 ]; then
+    for OLD in "$DEST_DIR"/*.AppImage; do
+      if [ -e "$OLD" ] && [ "$OLD" != "$DEST" ]; then
+        rm -f "$OLD"
+      fi
+    done
+  fi
 fi
 chmod 700 "$DEST"
 if [ -n "\${UPRIV_PORTABLE_TEST_ECHO:-}" ]; then
@@ -99,6 +108,12 @@ if [ -n "\${UPRIV_PORTABLE_TEST_ECHO:-}" ]; then
 fi
 export UPRIV_PORTABLE_FILE=$FILE
 export APPIMAGE_EXTRACT_AND_RUN=1
+if [ "$USE_TEMP" = 1 ]; then
+  trap 'rm -rf "$DEST_DIR"' EXIT HUP INT TERM
+  STATUS=0
+  "$DEST" "$@" || STATUS=$?
+  exit "$STATUS"
+fi
 exec "$DEST" "$@"
 `;
 }

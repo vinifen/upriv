@@ -75,10 +75,10 @@ The bridge is **code inside the same package** (same `.exe` or same APK) — not
 | Layer | Control |
 |-------|---------|
 | Renderer | `contextIsolation`, `sandbox: true`, no `nodeIntegration`; CSP in production (`default-src 'self'`) |
-| Preload | Exposes only `invoke` + `onEvent` — no raw `ipcRenderer` |
+| Preload | Exposes `window.upriv` (`invoke`, `onEvent`, `getPathForFile`, `readDroppedPaths`, `classifyDroppedPath`, `statDroppedPaths`, `readDroppedPathRange`, `retrievePortalDrop`, `logicalProcessors`, `reportWork`, `quitNow`) — no raw `ipcRenderer` |
 | Main process | Handles `SHELL_ONLY_RPC_COMMANDS` (`app_exit`, dialogs, reveal, terminal, WinFsp, FUSE); forwards the rest of the allowlist to the daemon; `upriv-rpc` rejects unknown methods |
 | `upriv-daemon` | Child process; **stdio pipes only** (no TCP port); env whitelist (`PATH`, `HOME`, `LANG`, `XDG_*`); graceful `app_shutdown` before SIGTERM |
-| Linux shell | `--no-sandbox` on Chromium process (AppArmor); renderer sandbox remains enabled |
+| Linux shell | `.deb` keeps `chrome-sandbox`; AppImage keeps Chromium's user-namespace sandbox when the kernel allows it and falls back to `--no-sandbox` only when restricted (e.g. Ubuntu 23.10+ AppArmor). Under `--no-sandbox`, Chromium's OS renderer sandbox is off and `webPreferences.sandbox: true` keeps only the sandboxed preload |
 
 Vault crypto and disk I/O never run in the renderer. When vault RPCs ship, passwords pass main → daemon → `upriv-core` only.
 

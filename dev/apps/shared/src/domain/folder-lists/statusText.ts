@@ -98,6 +98,13 @@ export function dataFolderStatusLine(
   }
 }
 
+/** Non-blocking warning key when the selected data folder lives in a cloud-synced directory. */
+export function dataFolderVolumeWarning(status: DataFolderStatus | null): I18nKey | null {
+  if (!status || status.state !== "ok") return null;
+  if (status.class === "cloud") return "modal.data_folder.cloud_warning";
+  return null;
+}
+
 const SWITCH_KEYS = {
   data_folder: { app: "folder_list.switch.data_folder_app", vault: null },
   unlocked_folder: {

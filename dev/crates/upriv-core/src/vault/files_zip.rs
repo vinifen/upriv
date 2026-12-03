@@ -124,9 +124,9 @@ fn entry_parts(name: &str) -> Vec<&str> {
 }
 
 /// `store/header/vault.header` at the zip root or inside one folder: a zip of
-/// a vault's ciphertext that is no store zip (one folder is neither a backup
-/// nor an export's package). A document that is merely named `vault.header`,
-/// or a `store/` deeper in a folder of documents, is not a vault.
+/// a vault's ciphertext that cannot be imported as ordinary documents. A
+/// document that is merely named `vault.header`, or a `store/` deeper in a
+/// folder of documents, is not a vault.
 fn is_upriv_store_entry(name: &str) -> bool {
     let parts = entry_parts(name);
     let n = parts.len();
@@ -136,23 +136,31 @@ fn is_upriv_store_entry(name: &str) -> bool {
         && parts[n - 1] == HEADER_FILE_NAME
 }
 
-/// The package of a plain-text export: the zip's comment says it is one, or
-/// `.upriv-config/` sits beside its vault folder. Its vault folder is the
-/// vault's root. A zip of documents a person packed has no such package, even
-/// when it has the same shape.
+/// The package of a plain-text export: a two-folder export package
+/// (`<outer>/<vault>/` + optional `<outer>/.upriv-config/`) or a re-packed
+/// single-folder package (`<vault>/` + `.upriv-config/`), when the zip's
+/// comment says it is one or `.upriv-config/` sits beside its vault folder.
+/// Its vault folder is the vault's root. A zip of documents a person packed
+/// has no such package, even when it has the same shape.
 fn plain_text_package(entries: &[ZipEntryMeta], exported: bool) -> Option<Package> {
-    let package = Package::find(
+    let members = || {
         entries
             .iter()
             .filter(|entry| !entry.symlink)
-            .map(|entry| (entry.name.as_str(), entry.is_dir)),
-    )?;
-    let config_folder = package.beside(EXPORT_CONFIG_DIR);
-    let carries_config = entries.iter().any(|entry| {
-        let name = normalize_entry_name(&entry.name);
-        name == config_folder || package.config(&name).is_some()
-    });
-    (exported || carries_config).then_some(package)
+            .map(|entry| (entry.name.as_str(), entry.is_dir))
+    };
+    let check = |package: Package| {
+        let config_folder = package.beside(EXPORT_CONFIG_DIR);
+        let carries_config = entries.iter().any(|entry| {
+            let name = normalize_entry_name(&entry.name);
+            name == config_folder || package.config(&name).is_some()
+        });
+        (exported || carries_config).then_some(package)
+    };
+    if let Some(package) = Package::find_two_folder(members()).and_then(check) {
+        return Some(package);
+    }
+    Package::find_one_folder(members()).and_then(check)
 }
 
 /// One shared top folder is removed when every entry lives under it, so a zip
@@ -649,7 +657,7 @@ mod tests {
 
     #[test]
     fn the_config_folder_is_read_only_beside_a_plain_text_exports_vault_folder() {
-        let planned = plan(
+        let two_folder = plan(
             &[
                 meta(0, "Notes-plain-text/.upriv-config/", true, 0),
                 meta(1, "Notes-plain-text/.upriv-config/config.toml", false, 5),
@@ -680,7 +688,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            logicals(&planned),
+            logicals(&two_folder),
+            vec![
+                "<settings>".to_string(),
+                "<workspace>".to_string(),
+                "docs/hi.txt".to_string()
+            ]
+        );
+        // Re-packed without the outer folder: `.upriv-config/` at root beside the vault folder.
+        let one_folder = plan(
+            &[
+                meta(0, ".upriv-config/", true, 0),
+                meta(1, ".upriv-config/config.toml", false, 5),
+                meta(2, ".upriv-config/.upriv-workspace.json", false, 5),
+                meta(3, ".upriv-config/README.md", false, 5),
+                meta(4, "notes/.upriv-config/config.toml", false, 5),
+                meta(5, "notes/docs/hi.txt", false, 5),
+            ],
+            100,
+        )
+        .unwrap();
+        assert_eq!(
+            logicals(&one_folder),
             vec![
                 "<settings>".to_string(),
                 "<workspace>".to_string(),
@@ -707,12 +736,12 @@ mod tests {
     fn a_plain_text_export_is_named_after_its_vault_folder() {
         let exported = [
             meta(0, "Notes-plain-text_2/", true, 0),
-            meta(1, "Notes-plain-text_2/My notes/", true, 0),
-            meta(2, "Notes-plain-text_2/My notes/docs/hi.txt", false, 5),
+            meta(1, "Notes-plain-text_2/notes/", true, 0),
+            meta(2, "Notes-plain-text_2/notes/docs/hi.txt", false, 5),
         ];
         assert_eq!(
             plain_text_package(&exported, true).map(|package| package.vault),
-            Some("My notes".to_string())
+            Some("notes".to_string())
         );
         assert_eq!(
             logicals(&plan_files_zip(&exported, 100, true).unwrap()),
@@ -722,26 +751,33 @@ mod tests {
         assert_eq!(plain_text_package(&exported, false), None);
         assert_eq!(
             logicals(&plan(&exported, 100).unwrap()),
-            vec!["My notes".to_string(), "My notes/docs/hi.txt".to_string()]
+            vec!["notes".to_string(), "notes/docs/hi.txt".to_string()]
         );
     }
 
     #[test]
     fn a_vault_copy_inside_a_plain_text_export_is_a_document() {
-        let entries = [
-            meta(0, "Notes-plain-text/.upriv-config/README.md", false, 5),
-            meta(
-                1,
-                "Notes-plain-text/notes/store/header/vault.header",
-                false,
-                5,
-            ),
-        ];
-        assert_eq!(classify(&entries, 100).unwrap(), ZipImportClass::Files);
-        assert_eq!(
-            logicals(&plan(&entries, 100).unwrap()),
-            vec!["store/header/vault.header".to_string()]
-        );
+        for entries in [
+            [
+                meta(0, "Notes-plain-text/.upriv-config/README.md", false, 5),
+                meta(
+                    1,
+                    "Notes-plain-text/notes/store/header/vault.header",
+                    false,
+                    5,
+                ),
+            ],
+            [
+                meta(0, ".upriv-config/README.md", false, 5),
+                meta(1, "notes/store/header/vault.header", false, 5),
+            ],
+        ] {
+            assert_eq!(classify(&entries, 100).unwrap(), ZipImportClass::Files);
+            assert_eq!(
+                logicals(&plan(&entries, 100).unwrap()),
+                vec!["store/header/vault.header".to_string()]
+            );
+        }
         // A store deeper in a folder of documents.
         let deeper = [
             meta(0, "Notes/backups/store/header/vault.header", false, 5),
@@ -789,7 +825,7 @@ mod tests {
             classify(
                 &[meta(
                     0,
-                    "Notes-upriv/Notes/store/header/vault.header",
+                    "Notes-upriv/notes/store/header/vault.header",
                     false,
                     4
                 )],
@@ -798,8 +834,20 @@ mod tests {
             .unwrap(),
             ZipImportClass::Store
         );
-        // A store in one folder is neither a backup nor an export's package.
-        assert!(classify(&[meta(0, "Notes/store/header/vault.header", false, 4)], 100).is_err());
+        assert_eq!(
+            classify(&[meta(0, "notes/store/header/vault.header", false, 4)], 100).unwrap(),
+            ZipImportClass::Store
+        );
+        // A stray file beside a single-folder store breaks the store package,
+        // and is refused as ordinary documents too.
+        assert!(classify(
+            &[
+                meta(0, "stray.txt", false, 4),
+                meta(1, "notes/store/header/vault.header", false, 4),
+            ],
+            100
+        )
+        .is_err());
         assert_eq!(
             classify(&[meta(0, "notes/vault.header", false, 4)], 100).unwrap(),
             ZipImportClass::Files

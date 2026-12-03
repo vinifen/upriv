@@ -29,5 +29,11 @@ export function rebaseQuietLockedVaultSettings(
       unlocked_folder: { ...next.unlocked_folder, encrypted: baseline.unlocked_folder.encrypted },
     };
   }
+  if (!vaultConfigEditAllowed("unlocked_folder.confirm", row, pipeline)) {
+    next = {
+      ...next,
+      unlocked_folder: { ...next.unlocked_folder, confirm: baseline.unlocked_folder.confirm },
+    };
+  }
   return next;
 }

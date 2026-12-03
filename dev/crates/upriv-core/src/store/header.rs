@@ -366,56 +366,99 @@ pub(crate) struct HeaderFile {
     pub header: Result<VaultHeader>,
 }
 
-/// Both header files of `store_dir`, primary first: `None` for one that is
-/// not there. A read error other than a missing file fails.
-pub(crate) fn read_header_files(store_dir: &Path) -> Result<[Option<HeaderFile>; 2]> {
-    let read = |slot: HeaderSlot| -> Result<Option<HeaderFile>> {
+/// Outcome of reading one header slot from disk.
+#[derive(Debug)]
+pub(crate) enum HeaderRead {
+    /// The file was read from disk (its bytes may or may not parse).
+    Present(Box<HeaderFile>),
+    /// The file does not exist (`NotFound`).
+    Missing,
+    /// An I/O error other than `NotFound` (`EIO`, `EACCES`, …) prevented reading it.
+    IoError(std::io::Error),
+}
+
+impl HeaderRead {
+    pub(crate) fn present(&self) -> Option<&HeaderFile> {
+        match self {
+            Self::Present(file) => Some(file),
+            Self::Missing | Self::IoError(_) => None,
+        }
+    }
+
+    pub(crate) fn is_io_error(&self) -> bool {
+        matches!(self, Self::IoError(_))
+    }
+
+    pub(crate) fn into_io_error(self) -> Option<std::io::Error> {
+        match self {
+            Self::IoError(error) => Some(error),
+            Self::Present(_) | Self::Missing => None,
+        }
+    }
+}
+
+/// Both header files of `store_dir`, primary first. Each slot records whether
+/// the file was read, is missing, or hit an I/O error (`EIO`, `EACCES`, …), so
+/// a read failure on one slot still allows fallback to its twin without
+/// overwriting the unreadable slot.
+pub(crate) fn read_header_files(store_dir: &Path) -> [HeaderRead; 2] {
+    let read = |slot: HeaderSlot| -> HeaderRead {
         let path = slot.path(store_dir);
-        Ok(read_bytes(&path)?.map(|raw| HeaderFile {
-            slot,
-            header: parse_structural(&path, &raw),
-            raw,
-        }))
+        match crate::host_fs::read(&path) {
+            Ok(raw) => HeaderRead::Present(Box::new(HeaderFile {
+                slot,
+                header: parse_structural(&path, &raw),
+                raw,
+            })),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HeaderRead::Missing,
+            Err(error) => HeaderRead::IoError(error),
+        }
     };
-    Ok([read(HeaderSlot::Primary)?, read(HeaderSlot::Copy)?])
+    [read(HeaderSlot::Primary), read(HeaderSlot::Copy)]
 }
 
 /// The header of `store_dir` for code with no password: the newer of the two
 /// files that parse (the primary on a tie). Nothing is unwrapped or written.
 pub fn load_header(store_dir: impl AsRef<Path>) -> Result<VaultHeader> {
     let store_dir = store_dir.as_ref();
-    let files = read_header_files(store_dir)?;
+    let files = read_header_files(store_dir);
     let mut newest: Option<VaultHeader> = None;
     let mut first_error = None;
-    for file in files.into_iter().flatten() {
-        match file.header {
-            Ok(header) => {
-                if newest
-                    .as_ref()
-                    .is_none_or(|kept| header.newest_generation() > kept.newest_generation())
-                {
-                    newest = Some(header);
+    let mut first_io = None;
+    for slot in files {
+        match slot {
+            HeaderRead::Present(file) => match file.header {
+                Ok(header) => {
+                    if newest
+                        .as_ref()
+                        .is_none_or(|kept| header.newest_generation() > kept.newest_generation())
+                    {
+                        newest = Some(header);
+                    }
                 }
-            }
-            Err(error) => {
-                first_error.get_or_insert(error);
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            },
+            HeaderRead::Missing => {}
+            HeaderRead::IoError(error) => {
+                first_io.get_or_insert(error);
             }
         }
     }
-    newest.ok_or_else(|| {
-        first_error.unwrap_or_else(|| UprivError::VaultStoreInvalid {
-            path: VaultHeader::path(store_dir),
-            detail: "missing vault.header".into(),
-        })
-    })
-}
-
-fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
-    match crate::host_fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+    if let Some(header) = newest {
+        return Ok(header);
     }
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    if let Some(error) = first_io {
+        return Err(error.into());
+    }
+    Err(UprivError::VaultStoreInvalid {
+        path: VaultHeader::path(store_dir),
+        detail: "missing vault.header".into(),
+    })
 }
 
 /// Read `raw` as the header of a copy of a store held elsewhere, such as a

@@ -580,6 +580,15 @@ pub fn create_vault_group_with_sort(
     if display_name.is_empty() {
         return Err(groups_invalid(root, "id and display_name are required"));
     }
+    if crate::paths::display_name_exceeds_limit(&display_name) {
+        return Err(groups_invalid(
+            root,
+            format!(
+                "display_name is too long (max {})",
+                crate::paths::VAULT_NAME_MAX_LEN
+            ),
+        ));
+    }
     let mut groups = load_vault_groups_for_mutate(root)?;
     if groups.iter().any(|g| g.id == id) {
         return Err(groups_invalid(root, format!("group already exists: {id}")));
@@ -732,6 +741,15 @@ fn update_vault_group_locked(
         let name = crate::paths::normalize_stored_name(name);
         if name.is_empty() {
             return Err(groups_invalid(root, "display_name is empty"));
+        }
+        if crate::paths::display_name_exceeds_limit(&name) {
+            return Err(groups_invalid(
+                root,
+                format!(
+                    "display_name is too long (max {})",
+                    crate::paths::VAULT_NAME_MAX_LEN
+                ),
+            ));
         }
         groups[idx].display_name = name;
     }
@@ -943,6 +961,25 @@ mod tests {
         assert!(!body.contains("members ="));
         assert!(body.contains("grouped_vault_sort"));
         assert!(!body.contains("member_sort"));
+    }
+
+    #[test]
+    fn group_display_name_stops_at_the_id_length() {
+        let (_tmp, root) = root_with_vaults(&["notes"]);
+        let max = crate::paths::VAULT_NAME_MAX_LEN;
+        let ok = "a".repeat(max);
+        create_vault_group(&root, &ok, &ok, &[]).unwrap();
+        let long = "b".repeat(max + 1);
+        assert!(create_vault_group(&root, "long", &long, &[]).is_err());
+        assert!(update_vault_group(
+            &root,
+            &ok,
+            UpdateVaultGroupParams {
+                display_name: Some(&long),
+                ..Default::default()
+            },
+        )
+        .is_err());
     }
 
     #[test]

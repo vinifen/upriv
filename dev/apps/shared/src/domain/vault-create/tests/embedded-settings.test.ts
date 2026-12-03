@@ -19,7 +19,7 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
       hidden: true,
     },
     storage: { mode: "encrypted_dir", plain_files: "whole" },
-    unlocked_folder: { encrypted: "on", devices: {} },
+    unlocked_folder: { encrypted: "on", confirm: true, devices: {} },
     backup: {
       enabled: false,
       mode: "keep_all",

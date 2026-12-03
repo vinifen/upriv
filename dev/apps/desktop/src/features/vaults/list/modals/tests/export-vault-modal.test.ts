@@ -41,6 +41,7 @@ const ZIP_TITLE = "vault.export.option.store_zip";
 const SEVEN_ZIP_TITLE = "vault.export.option.seven_zip";
 const PLAIN_TITLE = "vault.export.option.plain_zip";
 const PASSWORD_LABEL = "vault.export.dialog.vault_password";
+const ARCHIVE_PASSWORD_LABEL = "vault.export.dialog.seven_zip_archive_password";
 
 interface HarnessProps {
   onConfirm: (request: VaultExportRequest, dir: string) => void;
@@ -108,6 +109,11 @@ function passwordInput(title = SEVEN_ZIP_TITLE): HTMLInputElement {
   return within(card(title)).getByLabelText(PASSWORD_LABEL);
 }
 
+/** The separate archive password field inside the `.7z` option. */
+function archivePasswordInput(): HTMLInputElement {
+  return within(card(SEVEN_ZIP_TITLE)).getByLabelText(ARCHIVE_PASSWORD_LABEL);
+}
+
 function includeSwitch(title: string, label: string): HTMLElement {
   return within(card(title)).getByLabelText(label);
 }
@@ -127,6 +133,10 @@ beforeAll(() => {
     addEventListener: () => {},
     removeEventListener: () => {},
   })) as unknown as typeof window.matchMedia;
+  // jsdom lays nothing out: without a box in the viewport, the Select popover
+  // reads its trigger as scrolled away and closes.
+  HTMLElement.prototype.getBoundingClientRect = () =>
+    ({ top: 100, left: 100, right: 200, bottom: 130, width: 100, height: 30 }) as DOMRect;
 });
 
 afterEach(() => {
@@ -177,19 +187,33 @@ describe("ExportVaultModal", () => {
     expect(inactive(folderInputs()[0])).toBe(true);
   });
 
-  it("takes the .7z folder under its password, and waits for both", async () => {
+  it("takes the .7z folder under its vault and archive passwords, and shows a neutral note when they match", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
     fireEvent.change(folderInputs()[0], { target: { value: "/media/zips" } });
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
 
     const below = Boolean(
-      passwordInput().compareDocumentPosition(folderInputs()[1]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      archivePasswordInput().compareDocumentPosition(folderInputs()[1]) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(below).toBe(true);
     expect(needsStep(SEVEN_ZIP_TITLE)).toBe(true);
 
     fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    // Still waits for the archive password and folder.
+    expect(exportButton().disabled).toBe(true);
+    expect(needsStep(SEVEN_ZIP_TITLE)).toBe(true);
+
+    fireEvent.change(archivePasswordInput(), { target: { value: "vault password" } });
+    expect(
+      within(card(SEVEN_ZIP_TITLE)).getByText("vault.export.dialog.seven_zip_same_password_note"),
+    ).toBeDefined();
+
+    fireEvent.change(archivePasswordInput(), { target: { value: "archive password" } });
+    expect(
+      within(card(SEVEN_ZIP_TITLE)).queryByText("vault.export.dialog.seven_zip_same_password_note"),
+    ).toBeNull();
     // The .zip folder does not stand in for the .7z one.
     expect(exportButton().disabled).toBe(true);
     expect(needsStep(SEVEN_ZIP_TITLE)).toBe(true);
@@ -198,12 +222,16 @@ describe("ExportVaultModal", () => {
     expect(needsStep(SEVEN_ZIP_TITLE)).toBe(false);
     act(() => exportButton().click());
     expect(onConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({ format: "seven_zip", password: "vault password" }),
+      expect.objectContaining({
+        format: "seven_zip",
+        password: "vault password",
+        archivePassword: "archive password",
+      }),
       "/media/sevens",
     );
   });
 
-  it("goes from the .7z password to its folder picker on Enter, then exports", async () => {
+  it("goes from vault password to archive password to folder picker on Enter, then exports", async () => {
     pickFolder.mockResolvedValue("/media/sevens");
     const onConfirm = show();
     await capabilitiesLoaded();
@@ -213,17 +241,26 @@ describe("ExportVaultModal", () => {
 
     fireEvent.change(passwordInput(), { target: { value: "vault password" } });
     fireEvent.keyDown(passwordInput(), { key: "Enter" });
+    expect(document.activeElement).toBe(archivePasswordInput());
+    expect(pickFolder).not.toHaveBeenCalled();
+
+    fireEvent.change(archivePasswordInput(), { target: { value: "archive password" } });
+    fireEvent.keyDown(archivePasswordInput(), { key: "Enter" });
     expect(pickFolder).toHaveBeenCalledWith(null, "vault.export.dialog.picker_title.seven_zip");
     expect(document.activeElement).toBe(folderInputs()[1]);
     expect(onConfirm).not.toHaveBeenCalled();
     await waitFor(() => expect(exportButton().disabled).toBe(false));
     expect(folderInputs()[1].value).toBe("/media/sevens");
 
-    fireEvent.keyDown(passwordInput(), { key: "Enter" });
+    fireEvent.keyDown(archivePasswordInput(), { key: "Enter" });
     expect(pickFolder).toHaveBeenCalledOnce();
     expect(onConfirm).toHaveBeenCalledOnce();
     expect(onConfirm).toHaveBeenCalledWith(
-      expect.objectContaining({ format: "seven_zip", password: "vault password" }),
+      expect.objectContaining({
+        format: "seven_zip",
+        password: "vault password",
+        archivePassword: "archive password",
+      }),
       "/media/sevens",
     );
   });
@@ -293,12 +330,7 @@ describe("ExportVaultModal", () => {
 
     const radios = Array.from(document.querySelectorAll('input[type="radio"]'));
     const formats = radios.map((input) => input.getAttribute("value"));
-    expect(formats.filter((value) => value?.endsWith("_zip"))).toEqual([
-      "store_zip",
-      "seven_zip",
-      "plain_zip",
-    ]);
-    expect(formats.at(-1)).toBe("plain_zip");
+    expect(formats).toEqual(["store_zip", "seven_zip", "plain_zip"]);
     expect(card(PLAIN_TITLE).textContent).toContain("modal.settings.badge.insecure");
     expect(card(PLAIN_TITLE).className).toContain("--danger-border");
 
@@ -335,6 +367,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
     fireEvent.click(includeSwitch(SEVEN_ZIP_TITLE, layout));
     fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(archivePasswordInput(), { target: { value: "archive password" } });
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
@@ -417,6 +450,47 @@ describe("ExportVaultModal", () => {
       "vault.export.dialog.measuring",
     );
     expect(within(card(SEVEN_ZIP_TITLE)).queryByRole("progressbar")).toBeNull();
+  });
+
+  it("picks the .7z compression level from a select and sends it on Export", async () => {
+    const onConfirm = show();
+    await capabilitiesLoaded();
+    const sevenZipCard = card(SEVEN_ZIP_TITLE);
+    const select = within(sevenZipCard).getByRole("combobox", {
+      name: "modal.settings.field.seven_zip.compression",
+    });
+    expect(inactive(select)).toBe(true);
+
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    expect(inactive(select)).toBe(false);
+    expect(select.textContent).toContain("modal.settings.option.seven_zip.compression.none");
+    expect(
+      within(sevenZipCard).getByText("modal.settings.option.seven_zip.compression.none_desc"),
+    ).toBeDefined();
+
+    fireEvent.click(select);
+    fireEvent.click(
+      screen.getByRole("option", { name: "modal.settings.option.seven_zip.compression.high" }),
+    );
+    expect(select.textContent).toContain("modal.settings.option.seven_zip.compression.high");
+    expect(
+      within(sevenZipCard).getByText("modal.settings.option.seven_zip.compression.high_desc"),
+    ).toBeDefined();
+
+    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
+    fireEvent.change(archivePasswordInput(), { target: { value: "archive password" } });
+    fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
+    fireEvent.click(exportButton());
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        format: "seven_zip",
+        sevenZip: expect.objectContaining({
+          archive_mode: "compress_encrypt",
+          compression_level: 9,
+        }),
+      }),
+      "/media/sevens",
+    );
   });
 
   it("refuses a relative folder", () => {

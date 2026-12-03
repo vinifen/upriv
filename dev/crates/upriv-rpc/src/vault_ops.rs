@@ -224,6 +224,8 @@ struct VaultExportParams {
     #[serde(default)]
     password: Option<SecretString>,
     #[serde(default)]
+    archive_password: Option<SecretString>,
+    #[serde(default)]
     seven_zip: Option<upriv_core::config::vault_config::VaultSevenZipSection>,
     /// `.upriv-config/` of a `.7z` or a plain-text `.zip` carries the file-manager layout.
     #[serde(default)]
@@ -992,15 +994,25 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
         settings: parsed.include_settings,
     };
     let exported = match parsed.format.as_deref().unwrap_or("store_zip") {
-        "seven_zip" => export_logical_seven_zip(
-            &root,
-            parsed.id.trim(),
-            secret_bytes(parsed.password.as_ref()),
-            parsed.seven_zip.as_ref(),
-            include,
-            &dest_dir,
-            &parsed.job,
-        ),
+        "seven_zip" => {
+            let archive_pw = secret_bytes(parsed.archive_password.as_ref());
+            if archive_pw.is_empty() {
+                return err(
+                    "invalid_request",
+                    "archivePassword is required for seven_zip export".into(),
+                );
+            }
+            export_logical_seven_zip(
+                &root,
+                parsed.id.trim(),
+                secret_bytes(parsed.password.as_ref()),
+                archive_pw,
+                parsed.seven_zip.as_ref(),
+                include,
+                &dest_dir,
+                &parsed.job,
+            )
+        }
         "plain_zip" => export_plain_zip(
             &root,
             parsed.id.trim(),
@@ -1392,7 +1404,7 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
             };
             probe_logical_seven_zip(&bytes, archive_pw, job)
         }
-        .map(|probe| (probe.settings, Some(probe.vault_name)))
+        .map(|probe| (probe.settings, probe.vault_name))
     } else if let Some(path) = path {
         if parse_backup_import_path(path).is_none() {
             match probe_import_zip_path(Path::new(path)) {

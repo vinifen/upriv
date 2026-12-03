@@ -43,17 +43,23 @@ describe("createDraftFromBackup", () => {
     expect(draft.displayName).toBe("Notes backup 2");
   });
 
-  it("points at the backup by its key, a pin in another folder too, never at a path", () => {
+  it("points at the backup by its key and uses its backup name when named", () => {
     const draft = createDraftFromBackup(
-      { key: "f1/saves/20260528120000-notes Trip.zip", fileName: "20260528120000-notes Trip.zip" },
+      {
+        key: "f1/saves/20260528120000-notes Trip.zip",
+        fileName: "20260528120000-notes Trip.zip",
+        name: "Trip",
+      },
       "notes",
       "Notes",
       [1],
+      ["Trip"],
     );
     expect(draft.importFileName).toBe("20260528120000-notes Trip.zip");
     expect(draft.importFilePath).toBe(
       "vaults/notes/backups/f1/saves/20260528120000-notes Trip.zip",
     );
+    expect(draft.displayName).toBe("Trip 2");
   });
 
   it("pre-selects the source vault group", () => {

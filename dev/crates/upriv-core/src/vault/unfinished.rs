@@ -51,6 +51,11 @@ fn creating_marker_path(vault_dir: &Path) -> PathBuf {
     vault_dir.join(CREATING_MARKER_FILE)
 }
 
+/// True when `vault_dir` holds the create/copy marker file.
+pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
+    creating_marker_path(vault_dir).host_exists()
+}
+
 /// Record the unfinished file `partial` that `job` is about to write, so a
 /// crash cannot leave it unknown. Without the record the job does not start.
 pub(super) fn record_file(

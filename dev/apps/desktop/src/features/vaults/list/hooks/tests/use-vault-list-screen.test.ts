@@ -83,7 +83,12 @@ const mocks = vi.hoisted(() => {
     empty: {},
     groups: { list: async () => ({ groups: [], invalid: false }) },
     refresh: { isRefreshing: false, refresh: async () => undefined },
-    fileManager: { openFromVault: () => {}, syncWithVaultList: () => {}, cancelImports: () => {} },
+    fileManager: {
+      openFromVault: () => {},
+      syncWithVaultList: () => {},
+      cancelImports: () => {},
+      refreshAll: async () => undefined,
+    },
     quitClose: {
       rowWork: {},
       closingVaultIds: [],

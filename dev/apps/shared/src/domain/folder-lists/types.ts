@@ -113,6 +113,8 @@ export interface AppUnlockedFolders {
 /** `[unlocked_folder]` of a vault's `config.toml`. */
 export interface VaultUnlockedFolder {
   encrypted: EncryptedFolderSwitch;
+  /** Display copy of `!VaultIndex::trust_unlocked_folder`; editable only while open. */
+  confirm: boolean;
   devices: DeviceGroups<VaultUnlockedChoice>;
 }
 

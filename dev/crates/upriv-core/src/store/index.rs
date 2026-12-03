@@ -105,6 +105,12 @@ pub struct VaultIndex {
     /// confirmation after unlock before mounting or writing plaintext.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
+    /// Skip unlocked-folder confirmation for every device on this vault.
+    /// Written only when `true` (default `false` = confirm new or changed
+    /// folders). `config.toml` holds a non-authoritative display copy
+    /// (`[unlocked_folder] confirm`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trust_unlocked_folder: bool,
     /// Every file and folder, in the order they joined the tree. Changed only
     /// through the methods below, which keep `lookup` in step with it.
     nodes: Vec<VaultNode>,
@@ -170,6 +176,8 @@ struct IndexFile {
     #[serde(default)]
     unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
     #[serde(default)]
+    trust_unlocked_folder: bool,
+    #[serde(default)]
     nodes: Vec<VaultNode>,
     #[serde(default)]
     held: Vec<HeldBlob>,
@@ -190,6 +198,7 @@ impl TryFrom<IndexFile> for VaultIndex {
             key_copies_due: file.key_copies_due,
             storage: file.storage,
             unlocked_folders: file.unlocked_folders,
+            trust_unlocked_folder: file.trust_unlocked_folder,
             nodes: file.nodes,
             held: file.held,
             released: file.released,
@@ -214,6 +223,7 @@ impl PartialEq for VaultIndex {
             && self.key_copies_due == other.key_copies_due
             && self.storage == other.storage
             && self.unlocked_folders == other.unlocked_folders
+            && self.trust_unlocked_folder == other.trust_unlocked_folder
             && self.nodes == other.nodes
             && self.held == other.held
             && self.released == other.released
@@ -227,6 +237,57 @@ impl PartialEq for VaultIndex {
 }
 
 impl Eq for VaultIndex {}
+
+impl Drop for VaultIndex {
+    fn drop(&mut self) {
+        fn zeroize_node(node: &mut VaultNode) {
+            node.path.zeroize();
+            if let Some(digest) = node.content_digest.as_mut() {
+                digest.sha256.zeroize();
+                digest.storage.zeroize();
+            }
+            if let VaultNodeKind::File { file_id, .. } = &mut node.kind {
+                file_id.zeroize();
+            }
+        }
+        for node in &mut self.nodes {
+            zeroize_node(node);
+        }
+        for held in &mut self.held {
+            held.name.zeroize();
+            if let Some(file) = held.file.as_mut() {
+                zeroize_node(file);
+            }
+        }
+        for released in &mut self.released {
+            released.name.zeroize();
+        }
+        // `BTreeMap` keys and `BTreeSet` elements are immutable in place, so
+        // move them out into owned strings to zeroize before dropping.
+        for (mut device, mut trusted) in std::mem::take(&mut self.unlocked_folders) {
+            device.zeroize();
+            for mut path in std::mem::take(&mut trusted.paths) {
+                path.zeroize();
+            }
+        }
+        for mut id in std::mem::take(&mut self.rewritten) {
+            id.zeroize();
+        }
+        for name in &mut self.released_unflushed {
+            name.zeroize();
+        }
+        for stream in &mut self.writes.streams {
+            stream.file_id.zeroize();
+            stream.path.zeroize();
+        }
+        for mut id in std::mem::take(&mut self.writes.rewritten_blobs) {
+            id.zeroize();
+        }
+        for (mut id, _) in std::mem::take(&mut self.writes.records) {
+            id.zeroize();
+        }
+    }
+}
 
 /// Where each node sits in [`VaultIndex`]'s list, so finding a path is one
 /// probe, not a scan of every node. It is keyed by a hash of the path and
@@ -849,6 +910,7 @@ impl VaultIndex {
             key_copies_due: false,
             storage: VaultStorage::default(),
             unlocked_folders: BTreeMap::new(),
+            trust_unlocked_folder: false,
             nodes: Vec::new(),
             held: Vec::new(),
             released: Vec::new(),
@@ -1497,8 +1559,11 @@ pub(crate) struct LoadedIndex {
     pub index: VaultIndex,
     slot: IndexSlot,
     raw: Vec<u8>,
-    /// The other index file does not hold these bytes: it is missing, does
-    /// not open, or holds another tree.
+    /// The other index file is confirmed missing, unreadable as ciphertext, or
+    /// holds another tree, and should be rewritten from this one. `false` when
+    /// the twin already matches or failed to read due to an I/O error (`EIO`,
+    /// `EACCES`, …), so a transient read failure never causes a newer file to
+    /// be overwritten by an older copy.
     twin_differs: bool,
 }
 
@@ -1529,6 +1594,14 @@ struct OpenedFile {
     raw: Vec<u8>,
 }
 
+/// Outcome of reading and unsealing one index slot.
+enum IndexRead {
+    Opened(Box<OpenedFile>),
+    Invalid(UprivError),
+    Missing,
+    IoError(std::io::Error),
+}
+
 /// Open the index files of `store_dir` under `pairs`, each file under the
 /// first pair that opens it. A tree with a chunk on a key `held` refuses does
 /// not open. When both files open and hold different trees, the one with the
@@ -1536,19 +1609,27 @@ struct OpenedFile {
 /// the copy first, so the copy is newer only after a crash between its two
 /// writes. Nothing is written here ([`LoadedIndex::repair_twin`]).
 ///
-/// When neither file opens, the error is [`UprivError::VaultIndexUnreadable`]
-/// with why the primary was refused (the copy's when there is no primary): a
-/// tag that fails, or a tree that breaks its rules. "Missing" only when
-/// neither file is there.
+/// An I/O error (`EIO`, `EACCES`, …) on one slot falls back to the other slot
+/// without marking the unreadable twin for repair. When neither file opens and
+/// no file was read with invalid ciphertext, an I/O error propagates as
+/// [`UprivError::Io`]; otherwise the error is [`UprivError::VaultIndexUnreadable`]
+/// with why the primary was refused (the copy's when there is no primary), or
+/// "missing index" when neither file exists.
 pub(crate) fn load_index_files(
     store_dir: &Path,
     pairs: &[IndexPair<'_>],
     held: &dyn Fn(KeyId) -> bool,
 ) -> Result<LoadedIndex> {
-    let mut refused: Option<UprivError> = None;
-    let mut open = |slot: IndexSlot| -> Option<OpenedFile> {
+    let open = |slot: IndexSlot| -> IndexRead {
         let path = slot.path(store_dir);
-        let raw = crate::host_fs::read(&path).ok()?;
+        let raw = match crate::host_fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return IndexRead::Missing;
+            }
+            Err(error) => return IndexRead::IoError(error),
+        };
+        let mut refused: Option<UprivError> = None;
         for pair in pairs {
             match unseal_index(&path, pair.key, &raw, &pair.aad).and_then(|index| {
                 index
@@ -1559,18 +1640,21 @@ pub(crate) fn load_index_files(
                     })?;
                 Ok(index)
             }) {
-                Ok(index) => return Some(OpenedFile { index, raw }),
+                Ok(index) => return IndexRead::Opened(Box::new(OpenedFile { index, raw })),
                 Err(error) => {
                     refused.get_or_insert(error);
                 }
             }
         }
-        None
+        IndexRead::Invalid(refused.unwrap_or_else(|| UprivError::VaultStoreInvalid {
+            path,
+            detail: "no index key pair available".into(),
+        }))
     };
     let primary = open(IndexSlot::Primary);
     let copy = open(IndexSlot::Copy);
     let (chosen, slot, twin_differs) = match (primary, copy) {
-        (Some(primary), Some(copy)) => {
+        (IndexRead::Opened(primary), IndexRead::Opened(copy)) => {
             let differ = primary.raw != copy.raw;
             if copy.index.saves > primary.index.saves {
                 (copy, IndexSlot::Copy, differ)
@@ -1578,15 +1662,34 @@ pub(crate) fn load_index_files(
                 (primary, IndexSlot::Primary, differ)
             }
         }
-        (Some(primary), None) => (primary, IndexSlot::Primary, true),
-        (None, Some(copy)) => (copy, IndexSlot::Copy, true),
-        (None, None) => {
-            let detail = match refused {
-                None => "missing index".to_string(),
-                Some(UprivError::VaultStoreInvalid { detail, .. }) => detail,
-                Some(other) => other.to_string(),
+        (IndexRead::Opened(primary), IndexRead::Missing | IndexRead::Invalid(_)) => {
+            (primary, IndexSlot::Primary, true)
+        }
+        (IndexRead::Missing | IndexRead::Invalid(_), IndexRead::Opened(copy)) => {
+            (copy, IndexSlot::Copy, true)
+        }
+        (IndexRead::Opened(primary), IndexRead::IoError(_)) => {
+            log_index_twin_unreadable(store_dir, IndexSlot::Copy.file_name());
+            (primary, IndexSlot::Primary, false)
+        }
+        (IndexRead::IoError(_), IndexRead::Opened(copy)) => {
+            log_index_twin_unreadable(store_dir, IndexSlot::Primary.file_name());
+            (copy, IndexSlot::Copy, false)
+        }
+        (IndexRead::Invalid(error), _) | (_, IndexRead::Invalid(error)) => {
+            let detail = match error {
+                UprivError::VaultStoreInvalid { detail, .. } => detail,
+                other => other.to_string(),
             };
             return Err(UprivError::VaultIndexUnreadable { detail });
+        }
+        (IndexRead::IoError(error), _) | (_, IndexRead::IoError(error)) => {
+            return Err(error.into());
+        }
+        (IndexRead::Missing, IndexRead::Missing) => {
+            return Err(UprivError::VaultIndexUnreadable {
+                detail: "missing index".to_string(),
+            });
         }
     };
     Ok(LoadedIndex {
@@ -1622,6 +1725,10 @@ fn unseal_index(
 
 fn log_index_restored(store_dir: &Path, file_name: &str) {
     log_store_event(store_dir, "vault_index_restored", Some(file_name));
+}
+
+fn log_index_twin_unreadable(store_dir: &Path, file_name: &str) {
+    log_store_event(store_dir, "vault_index_twin_unreadable", Some(file_name));
 }
 
 /// A save put its index in place, but the folder that names it did not flush.
@@ -2232,7 +2339,7 @@ mod tests {
         use crate::store::{
             create_empty_store, flush_index, open_store, KdfUnlockPreset, OpenedStore,
         };
-        use crate::test_support::hard_link;
+        use crate::test_support::{keep_file, KeptFile};
         use crate::vault::wipe::WipeOptions;
 
         const PW: &[u8] = b"previous-copies-ok";
@@ -2249,7 +2356,7 @@ mod tests {
             _tmp: tempfile::TempDir,
             dir: PathBuf,
             opened: OpenedStore,
-            links: [PathBuf; 2],
+            kept: [KeptFile; 2],
             before: [Vec<u8>; 2],
         }
 
@@ -2261,18 +2368,14 @@ mod tests {
                 let mut opened = open_store(&dir, PW).unwrap();
                 opened.index.push(VaultNode::dir("deleted-name"));
                 flush_index(&dir, &mut opened).unwrap();
-                let into = tmp.path().join("links");
-                let links =
-                    [index_copy_path(&dir), index_path(&dir)].map(|file| hard_link(&file, &into));
-                let before = links
-                    .clone()
-                    .map(|link| crate::host_fs::read(link).unwrap());
+                let kept = [index_copy_path(&dir), index_path(&dir)].map(|file| keep_file(&file));
+                let before = [kept[0].read(), kept[1].read()];
                 opened.index.remove("deleted-name");
                 Self {
                     _tmp: tmp,
                     dir,
                     opened,
-                    links,
+                    kept,
                     before,
                 }
             }
@@ -2288,7 +2391,7 @@ mod tests {
             }
 
             fn old(&self, at: usize) -> Vec<u8> {
-                crate::host_fs::read(&self.links[at]).unwrap()
+                self.kept[at].read()
             }
 
             /// The old file `at` still opens as an index of this vault.
@@ -2406,12 +2509,12 @@ mod tests {
             crate::host_fs::write(&left, crate::host_fs::read(&primary).unwrap()).unwrap();
             // As an earlier run's crash leaves it: the next launch looks again.
             crate::paths::new_run();
-            let seen = hard_link(&left, &copies.dir.parent().unwrap().join("left"));
+            let seen = keep_file(&left);
             open_store(&copies.dir, PW).unwrap();
 
             copies.save(erase()).unwrap();
             assert!(!left.host_exists());
-            let after = crate::host_fs::read(&seen).unwrap();
+            let after = seen.read();
             assert!(after[..after.len().min(4096)].iter().all(|byte| *byte == 0));
             assert!(copies.no_aside());
             crate::paths::write_aside(false);

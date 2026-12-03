@@ -17,6 +17,7 @@ export const JOB_STEPS = [
   "finishing",
   "updating_key_copies",
   "updating_sizes",
+  "checking_files",
   "overwriting_keys",
   "overwriting_all",
   "removing",

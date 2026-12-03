@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor } from "electron";
 import { nativeImage, powerSaveBlocker, session, shell } from "electron";
 import {
@@ -25,7 +26,7 @@ import { ELECTRON_IPC_METHODS } from "./ipcMethods";
 import { quitCopyForLocale } from "./quitCopy";
 import { retrievePortalTransferPaths } from "./portalFileTransfer";
 import { isAbsoluteOsPath, revealOsPathInFileManager } from "./revealInFileManager";
-import { externalNavigationUrl } from "./externalNavigation";
+import { appPageKey, externalNavigationUrl, isSameAppPage } from "./externalNavigation";
 import {
   runBundledWinFspInstaller,
   winfspInstallSucceeded,
@@ -43,34 +44,6 @@ import { createDefaultTerminalHost, openOsPathInTerminal } from "./openInTermina
 const isDev = process.argv.includes("--dev") || process.env.UPRIV_DEV === "1";
 /** Open detached DevTools in dev; pass `--no-devtools` to skip. */
 const openDevTools = isDev && !process.argv.includes("--no-devtools");
-
-/**
- * Linux AppImage FUSE (`nosuid`) breaks Chromium's SUID sandbox
- * (`setuid_sandbox_host.cc` → Trace/breakpoint trap under `/tmp/.mount_Upriv-*`).
- * Packaged AppImage also wraps the binary in `afterPack` so `--no-sandbox` is on
- * argv *before* Chromium starts when `$APPIMAGE` names a real file.
- * `.deb` installs keep the real sandbox (wrapper does not pass --no-sandbox).
- * Renderer `webPreferences.sandbox` stays enabled.
- *
- * Require `$APPIMAGE` to be an existing file (same as Rust) so a spoofed
- * `APPIMAGE=1` on a `.deb` install does not disable sandbox. Real AppImageKit
- * always points at the AppImage path on disk.
- */
-function isRealAppImageEnv(): boolean {
-  const appImage = process.env.APPIMAGE;
-  if (!appImage) return false;
-  try {
-    return fs.existsSync(appImage) && fs.statSync(appImage).isFile();
-  } catch {
-    return false;
-  }
-}
-
-if (isRealAppImageEnv()) {
-  process.env.ELECTRON_DISABLE_SANDBOX = "1";
-  app.commandLine.appendSwitch("no-sandbox");
-  app.commandLine.appendSwitch("disable-setuid-sandbox");
-}
 
 let mainWindow: BrowserWindow | null = null;
 let daemon: DaemonConnection | null = null;
@@ -140,6 +113,19 @@ function applyProductionCsp(): void {
       },
     });
   });
+}
+
+const ALLOWED_PERMISSIONS = new Set<string>(["clipboard-sanitized-write"]);
+
+function restrictPermissions(): void {
+  const ses = session.defaultSession;
+  ses.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(ALLOWED_PERMISSIONS.has(permission));
+  });
+  ses.setPermissionCheckHandler((_webContents, permission) => {
+    return ALLOWED_PERMISSIONS.has(permission);
+  });
+  ses.setDevicePermissionHandler(() => false);
 }
 
 function buildApplicationMenu(): Menu {
@@ -407,9 +393,15 @@ async function createWindow(): Promise<void> {
     if (allowed) void shell.openExternal(allowed);
     return { action: "deny" };
   });
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    const allowed = isDev ? "http://localhost:1420" : "file://";
-    if (!url.startsWith(allowed)) event.preventDefault();
+  const rendererEntryPath = path.join(__dirname, "../renderer/index.html");
+  let appPage = appPageKey(isDev ? "http://localhost:1420" : pathToFileURL(rendererEntryPath).href);
+  const blockUnexpectedNavigation = (event: Electron.Event, url: string): void => {
+    if (!isSameAppPage(url, appPage)) event.preventDefault();
+  };
+  mainWindow.webContents.on("will-navigate", blockUnexpectedNavigation);
+  mainWindow.webContents.on("will-redirect", blockUnexpectedNavigation);
+  mainWindow.webContents.on("will-attach-webview", (event) => {
+    event.preventDefault();
   });
 
   try {
@@ -419,8 +411,10 @@ async function createWindow(): Promise<void> {
         mainWindow.webContents.openDevTools({ mode: "detach" });
       }
     } else {
-      await mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+      await mainWindow.loadFile(rendererEntryPath);
     }
+    const loadedPage = appPageKey(mainWindow.webContents.getURL());
+    if (loadedPage) appPage = loadedPage;
   } finally {
     // `ready-to-show` never fires when the load fails; never leave the window hidden.
     if (!win.isDestroyed() && !win.isVisible()) win.show();
@@ -692,6 +686,7 @@ app.whenReady().then(() => {
     app.setAppUserModelId("com.upriv.desktop");
   }
   applyProductionCsp();
+  restrictPermissions();
   Menu.setApplicationMenu(isDev ? null : buildApplicationMenu());
   void createWindow().catch((error) => {
     console.error("failed to start Upriv", error);

@@ -48,6 +48,7 @@ const STATUS_FILE_IS_A_DIRECTORY: u32 = 0xC000_00BA;
 const STATUS_UNEXPECTED_IO_ERROR: u32 = 0xC000_00E9;
 const STATUS_DIRECTORY_NOT_EMPTY: u32 = 0xC000_0101;
 const STATUS_NOT_A_DIRECTORY: u32 = 0xC000_0103;
+const STATUS_VOLUME_DISMOUNTED: u32 = 0xC000_026E;
 const STATUS_FILE_TOO_LARGE: u32 = 0xC000_0904;
 
 const CASE_PRESERVED_NAMES: u32 = 1 << 1;
@@ -570,13 +571,13 @@ impl EncryptedFs {
                 .index
                 .find(&canon)
                 .ok_or_else(|| UprivError::VaultPathNotFound(canon.clone()))?;
-            let size = node.as_file().map(|(_, size, _)| size).unwrap_or(0);
+            let (size, modified_at) = session.file_size_and_mtime(node);
             Ok(NodeSnap {
                 logical: canon,
                 is_dir: node.is_dir(),
                 size,
                 created_at: node.created_at,
-                modified_at: node.modified_at,
+                modified_at,
             })
         })
         .map_err(map_err);
@@ -646,7 +647,7 @@ impl EncryptedFs {
                 if parent_logical(&node.path).unwrap_or("") != logical {
                     continue;
                 }
-                children.push(snap_from(node));
+                children.push(snap_from(node, session));
             }
             Ok((self_snap, parent_snap, children))
         })
@@ -789,8 +790,7 @@ impl EncryptedFs {
         if opened.is_dir {
             let _ = vfs::fs_rmdir(&self.root, &self.vault_id, &ui);
         } else {
-            // The system's own delete window is all that shows: no job to stop.
-            let _ = vfs::fs_delete(&self.root, &self.vault_id, &[ui], None);
+            let _ = vfs::fs_unlink(&self.root, &self.vault_id, &ui);
         }
     }
 
@@ -862,16 +862,17 @@ fn snap_in(
         .index
         .find(canon)
         .ok_or_else(|| UprivError::VaultPathNotFound(canon.to_string()))?;
-    Ok(snap_from(node))
+    Ok(snap_from(node, session))
 }
 
-fn snap_from(node: &crate::store::VaultNode) -> NodeSnap {
+fn snap_from(node: &crate::store::VaultNode, session: &crate::session::OpenSession) -> NodeSnap {
+    let (size, modified_at) = session.file_size_and_mtime(node);
     NodeSnap {
         logical: node.path.clone(),
         is_dir: node.is_dir(),
-        size: node.as_file().map(|(_, size, _)| size).unwrap_or(0),
+        size,
         created_at: node.created_at,
-        modified_at: node.modified_at,
+        modified_at,
     }
 }
 
@@ -899,9 +900,8 @@ fn index_number(logical: &str) -> u64 {
 
 fn map_err(error: UprivError) -> i32 {
     let code = match &error {
-        UprivError::VaultPathNotFound(_) | UprivError::VaultNotOpen(_) => {
-            STATUS_OBJECT_NAME_NOT_FOUND
-        }
+        UprivError::VaultPathNotFound(_) => STATUS_OBJECT_NAME_NOT_FOUND,
+        UprivError::VaultNotOpen(_) => STATUS_VOLUME_DISMOUNTED,
         UprivError::VaultPathExists(_) => STATUS_OBJECT_NAME_COLLISION,
         UprivError::VaultFileTooLarge { .. } => STATUS_FILE_TOO_LARGE,
         UprivError::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => {
@@ -1654,6 +1654,18 @@ mod tests {
         assert_eq!(already, r"C:\Users\me\workspace\test");
         let unc = decode_wide(&wide_z_os(Path::new(r"\\?\UNC\server\share\vault")));
         assert_eq!(unc, r"\\server\share\vault");
+    }
+
+    #[test]
+    fn closed_vault_reports_volume_dismounted_not_missing_file() {
+        assert_eq!(
+            map_err(UprivError::VaultPathNotFound("missing.txt".into())),
+            nt(STATUS_OBJECT_NAME_NOT_FOUND)
+        );
+        assert_eq!(
+            map_err(UprivError::VaultNotOpen("vault".into())),
+            nt(STATUS_VOLUME_DISMOUNTED)
+        );
     }
 
     fn decode_wide(wide: &[u16]) -> String {

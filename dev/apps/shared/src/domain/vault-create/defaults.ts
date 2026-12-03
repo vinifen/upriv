@@ -50,7 +50,7 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     kdf: { unlock_preset: DEFAULT_KDF_UNLOCK_PRESET },
     archiveUnlockPreset: null,
     storage: { mode: "encrypted_dir", plain_files: "chosen" },
-    unlocked_folder: { encrypted: "inherit", devices: {} },
+    unlocked_folder: { encrypted: "inherit", confirm: true, devices: {} },
     security: {
       wipe_passes: 1,
       wipe_pattern: "random",

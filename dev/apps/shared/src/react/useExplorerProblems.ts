@@ -16,6 +16,8 @@ export interface ExplorerProblems {
   only: boolean;
   /** Show only those files, or every file again. */
   show: (only: boolean) => void;
+  /** Fetch the problem list again when `problemCount > 0`. */
+  reload: () => void;
 }
 
 /**
@@ -35,6 +37,7 @@ export function useExplorerProblems(
   showSearch: ExplorerSearch["show"],
 ): ExplorerProblems {
   const [files, setFiles] = useState<{ vaultId: string; files: ProblemFileEntry[] } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const { treeRevision } = workspace;
   useEffect(() => {
     if (problemCount === 0) {
@@ -53,7 +56,8 @@ export function useExplorerProblems(
     return () => {
       cancelled = true;
     };
-  }, [fs, problemCount, treeRevision, vaultId]);
+  }, [attempt, fs, problemCount, treeRevision, vaultId]);
+  const reload = useCallback(() => setAttempt((current) => current + 1), []);
   const listed = problemCount > 0 && files?.vaultId === vaultId ? files.files : null;
   const problems = useMemo(() => (listed ? treeFileProblems(listed) : null), [listed]);
   const [only, setOnly] = useState(false);
@@ -81,5 +85,5 @@ export function useExplorerProblems(
     if (workspace.explorerSearchOpen) setOnly(false);
   }, [workspace.explorerSearchOpen]);
 
-  return { problems, only: only && problems !== null, show };
+  return { problems, only: only && problems !== null, show, reload };
 }

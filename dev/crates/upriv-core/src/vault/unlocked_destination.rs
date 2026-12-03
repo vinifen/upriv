@@ -132,6 +132,7 @@ mod tests {
         let (_tmp, root, _places) = notes(|config| {
             config.unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
                 encrypted: EncryptedSwitch::On,
+                confirm: true,
                 devices: Default::default(),
             };
         });

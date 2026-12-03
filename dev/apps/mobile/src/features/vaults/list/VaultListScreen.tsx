@@ -1524,6 +1524,9 @@ export function VaultListScreen() {
         onChangeStorage={changeStorage}
         onStopStorageChange={stopStorageChange}
         groups={groups}
+        otherDisplayNames={vaults
+          .filter((item) => item.id !== settingsVault?.id)
+          .map((item) => item.displayName)}
         onCommitGroupAssignment={handleCommitGroupAssignment}
         onPersistBusyChange={handlePersistBusyChange}
         onSaved={handleVaultSettingsSaved}

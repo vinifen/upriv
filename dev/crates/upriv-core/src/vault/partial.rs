@@ -247,12 +247,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let partial = dir.path().join("Notes plain text.zip.upriv-part");
         crate::host_fs::write(&partial, b"readable vault file").unwrap();
-        // A second name keeps the bytes readable after the first one goes.
-        let second = dir.path().join("second-name");
-        std::fs::hard_link(&partial, &second).unwrap();
+        // On Unix an open handle keeps the inode readable after unlink without
+        // bumping `nlink` (the wipe guard refuses to overwrite hard links).
+        #[cfg(unix)]
+        let kept = crate::test_support::keep_file(&partial);
         assert!(wipe_partial(&partial, PartialWork::VaultExport, &opts));
         assert!(!partial.host_exists());
-        assert_eq!(crate::host_fs::read(&second).unwrap(), vec![0u8; 19]);
+        #[cfg(unix)]
+        assert_eq!(kept.read(), vec![0u8; 19]);
         assert!(wipe_partial(&partial, PartialWork::VaultExport, &opts));
     }
 

@@ -19,7 +19,6 @@ import {
 import type {
   BackupService,
   FolderListService,
-  VaultLifecycleService,
   VaultRootService,
   VaultSecurityService,
   VaultService,
@@ -32,7 +31,6 @@ export interface UseVaultInfoDataOptions {
   locale: string;
   vaultService: VaultService;
   backupService: BackupService;
-  lifecycleService: VaultLifecycleService;
   vaultRootService: VaultRootService;
   folderListService: FolderListService;
   securityService: VaultSecurityService;
@@ -99,7 +97,6 @@ export function useVaultInfoData({
   locale,
   vaultService,
   backupService,
-  lifecycleService,
   vaultRootService,
   folderListService,
   securityService,
@@ -235,14 +232,13 @@ export function useVaultInfoData({
         filesBytes: landed.filesBytes,
         erasing: landed.erasing,
       },
-      passwordInSession: lifecycleService.hasPasswordInSession(vault.id),
       unlockedFolder: landed.unlockedFolder,
       keyStatus: landed.keyStatus,
       paths: landed.paths,
       locale,
       osNames,
     };
-  }, [open, vault, gone, read, groupName, groupHidden, lifecycleService, locale, osNames]);
+  }, [open, vault, gone, read, groupName, groupHidden, locale, osNames]);
 
   return {
     snapshot,

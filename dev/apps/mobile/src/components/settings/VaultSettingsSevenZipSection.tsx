@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import {
   COMPRESSION_PRESETS,
   compressionPresetFromSevenZip,
@@ -6,22 +6,19 @@ import {
   type CompressionPreset,
   type VaultSettingsConfig,
 } from "@upriv/shared";
+import { Select } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { spacing } from "@/theme/tokens";
-import { PolicyRadioOption } from "./PolicyRadioOption";
-import { FieldHint, FieldLabel, RadioGroup, SwitchRow } from "./settingsFields";
+import { FieldHint, FieldLabel, SwitchRow } from "./settingsFields";
 
 export function VaultSettingsSevenZipSection({
   config,
   onChange,
   disabled = false,
-  embedded = false,
 }: {
   config: VaultSettingsConfig["seven_zip"];
   onChange: (patch: Partial<VaultSettingsConfig["seven_zip"]>) => void;
   disabled?: boolean;
-  /** Nested under a parent radio (export format) — skip the standalone intro. */
-  embedded?: boolean;
 }) {
   const { t } = useTranslation();
   const preset = compressionPresetFromSevenZip(config);
@@ -31,27 +28,29 @@ export function VaultSettingsSevenZipSection({
   };
 
   return (
-    <View style={{ gap: spacing.sm }}>
-      {embedded ? null : (
-        <FieldHint disabled={disabled}>{t("modal.settings.section.seven_zip_intro")}</FieldHint>
-      )}
-      <FieldLabel disabled={disabled}>{t("modal.settings.field.seven_zip.compression")}</FieldLabel>
-      <FieldHint disabled={disabled}>
-        {t("modal.settings.field.seven_zip.compression_help")}
-      </FieldHint>
-      <RadioGroup>
-        {COMPRESSION_PRESETS.map((value) => (
-          <PolicyRadioOption
-            key={value}
-            value={value}
-            checked={preset === value}
-            disabled={disabled}
-            title={t(`modal.settings.option.seven_zip.compression.${value}`)}
-            description={t(`modal.settings.option.seven_zip.compression.${value}_desc`)}
-            onSelect={() => setPreset(value)}
-          />
-        ))}
-      </RadioGroup>
+    <View style={styles.root}>
+      <View style={styles.fieldGroup}>
+        <FieldLabel disabled={disabled}>
+          {t("modal.settings.field.seven_zip.compression")}
+        </FieldLabel>
+        <FieldHint disabled={disabled}>
+          {t("modal.settings.field.seven_zip.compression_help")}
+        </FieldHint>
+        <Select
+          value={preset}
+          disabled={disabled}
+          title={t("modal.settings.field.seven_zip.compression")}
+          accessibilityLabel={t("modal.settings.field.seven_zip.compression")}
+          options={COMPRESSION_PRESETS.map((value) => ({
+            value,
+            label: t(`modal.settings.option.seven_zip.compression.${value}`),
+          }))}
+          onChange={setPreset}
+        />
+        <FieldHint disabled={disabled}>
+          {t(`modal.settings.option.seven_zip.compression.${preset}_desc`)}
+        </FieldHint>
+      </View>
       <SwitchRow
         label={t("modal.settings.field.seven_zip.encrypt_file_names_label")}
         hint={t("modal.settings.field.seven_zip.encrypt_file_names_help")}
@@ -65,3 +64,8 @@ export function VaultSettingsSevenZipSection({
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { gap: spacing.md },
+  fieldGroup: { gap: spacing.xs },
+});

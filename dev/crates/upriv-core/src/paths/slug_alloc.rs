@@ -10,7 +10,7 @@
 use unicode_normalization::char::canonical_combining_class;
 use unicode_normalization::UnicodeNormalization;
 
-use super::slug_id_is_valid;
+use super::{slug_id_is_valid, VAULT_NAME_MAX_LEN};
 
 fn keep_slug_char(c: char) -> bool {
     canonical_combining_class(c) == 0
@@ -47,7 +47,7 @@ pub fn display_name_to_slug_base(display_name: &str) -> String {
     let base = if out.is_empty() {
         "vault".to_string()
     } else {
-        out.chars().take(64).collect()
+        out.chars().take(VAULT_NAME_MAX_LEN).collect()
     };
     base.trim_matches('-').to_string()
 }
@@ -61,7 +61,7 @@ pub fn display_name_to_vault_id(display_name: &str, existing_ids: &[String]) -> 
     let mut suffix = 2u32;
     while existing_ids.iter().any(|id| id == &candidate) || !slug_id_is_valid(&candidate) {
         let tail = format!("-{suffix}");
-        let keep = 64usize.saturating_sub(tail.len()).max(1);
+        let keep = VAULT_NAME_MAX_LEN.saturating_sub(tail.len()).max(1);
         let mut stem: String = base.chars().take(keep).collect();
         while stem.ends_with('-') {
             stem.pop();
@@ -111,6 +111,17 @@ mod tests {
     #[test]
     fn skips_windows_reserved_slug() {
         assert_eq!(display_name_to_vault_id("CON", &[]), "con-2");
+    }
+
+    #[test]
+    fn stops_the_id_at_its_limit_and_drops_a_trailing_hyphen() {
+        let room = VAULT_NAME_MAX_LEN - 1;
+        let name = format!("{} b", "a".repeat(room));
+        assert_eq!(display_name_to_vault_id(&name, &[]), "a".repeat(room));
+        assert_eq!(
+            display_name_to_vault_id(&name, &["a".repeat(room)]),
+            format!("{}-2", "a".repeat(room - 1))
+        );
     }
 
     #[test]

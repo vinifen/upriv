@@ -136,6 +136,9 @@ pub enum JobStep {
     /// Each blob padded, or its filler taken out, as the vault's Hide file
     /// sizes setting says.
     UpdatingSizes,
+    /// Each file whose blob changed on the disk outside Upriv read through,
+    /// so a part that no longer opens marks it.
+    CheckingFiles,
     /// A delete overwrites what lets a password open the files (`keys`).
     OverwritingKeys,
     /// A delete overwrites every byte of the files (`all`).
@@ -147,13 +150,14 @@ pub enum JobStep {
 }
 
 impl JobStep {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Unlocking,
         Self::BackingUp,
         Self::RewritingFiles,
         Self::Finishing,
         Self::UpdatingKeyCopies,
         Self::UpdatingSizes,
+        Self::CheckingFiles,
         Self::OverwritingKeys,
         Self::OverwritingAll,
         Self::Removing,
@@ -168,6 +172,7 @@ impl JobStep {
             Self::Finishing => "finishing",
             Self::UpdatingKeyCopies => "updating_key_copies",
             Self::UpdatingSizes => "updating_sizes",
+            Self::CheckingFiles => "checking_files",
             Self::OverwritingKeys => "overwriting_keys",
             Self::OverwritingAll => "overwriting_all",
             Self::Removing => "removing",

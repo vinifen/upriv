@@ -34,7 +34,7 @@ release/<semver>                 from develop → merge main + develop
 hotfix/<semver>-<slug>           from main    → merge main + develop
 ```
 
-Never `cursor/…`, `claude/…`, `@ai/…`. Never force-push `main` or `develop`.
+Never `cursor/…`, `claude/…`, `@ai/…`, or temporary `temp/` audit/review IDs in branch names. Never force-push `main` or `develop`.
 
 ---
 
@@ -59,7 +59,7 @@ fix(desktop): clear gate applying after resolve timeout
 docs: add contributing guide and github templates
 ```
 
-Do not commit secrets, vault material, `.env`, `target/`, `node_modules/`, `dist/`. Commit `Cargo.lock` in the workspace.
+Do not commit secrets, vault material, `.env`, `temp/`, `target/`, `node_modules/`, `dist/`. Commit `Cargo.lock` in the workspace. Never reference `temp/` files or temporary audit/review IDs (such as `P-01`, `F-04`) in commit messages or PR titles/bodies — describe the technical change directly.
 
 ### Procedure
 

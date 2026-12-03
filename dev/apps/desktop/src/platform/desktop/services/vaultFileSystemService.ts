@@ -23,6 +23,7 @@ import {
   rpcVaultFsTruncate,
   rpcVaultFsWrite,
   rpcVaultPlainSend,
+  rpcVaultPlainSync,
   rpcVaultPlainUnsend,
   rpcVaultFsWriteRange,
 } from "@/lib/rpc";
@@ -52,6 +53,7 @@ export const desktopVaultFileSystemService = createLiveVaultFileSystemService({
   previewFits: (id, path, kind) => rpcVaultFsPreviewFits(id, path, kind),
   plainSend: (id, paths) => rpcVaultPlainSend(id, paths),
   plainUnsend: (id, paths) => rpcVaultPlainUnsend(id, paths),
+  plainSync: (id) => rpcVaultPlainSync(id),
   held: (id) => rpcVaultFsHeld(id),
   heldRestore: (id, names) => rpcVaultFsHeldRestore(id, names),
   heldDelete: (id, names, job) => rpcVaultFsHeldDelete(id, names, job),

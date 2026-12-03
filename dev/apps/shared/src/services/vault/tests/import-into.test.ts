@@ -104,5 +104,14 @@ describe("importedIntoText", () => {
     const text = importedIntoText(failed, "Notes", t, nameOf);
     expect(text).toContain('toast.backup_on_close_failed.permission{"name":"Notes"}');
     expect(text).toContain("toast.import_into_storage_reset.unsaved");
+
+    const kept = parseImportedInto({
+      name: "Photos",
+      imported: 3,
+      close: { backupFailed: false, backupKept: 1 },
+    });
+    expect(importedIntoText(kept, "Notes", t, nameOf)).toContain(
+      'toast.backup_on_close.kept_lost_data{"name":"Notes"}',
+    );
   });
 });

@@ -27,6 +27,7 @@ interface DropdownPanelProps {
   label: string;
   align?: "left" | "right";
   minWidth?: string;
+  maxWidth?: number;
   children: ReactNode;
 }
 
@@ -45,6 +46,7 @@ export function DropdownPanel({
   label,
   align = "right",
   minWidth = "14rem",
+  maxWidth = 320,
   children,
 }: DropdownPanelProps) {
   const [open, setOpen] = useState(false);
@@ -76,6 +78,7 @@ export function DropdownPanel({
         onClose={close}
         triggerRef={triggerRef}
         align={align}
+        maxWidth={maxWidth}
         id={panelId}
         role="menu"
         aria-label={label}

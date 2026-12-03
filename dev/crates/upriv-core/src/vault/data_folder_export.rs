@@ -44,7 +44,6 @@ use super::backup_folder::BACKUPS_DIR;
 use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
 };
-use super::package::Package;
 use super::partial::{discard_partial, PartialWork};
 use super::unfinished::{forget_file, record_file};
 use super::zip_io::{
@@ -120,20 +119,37 @@ fn validate_data_folder_zip_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The two folders of a data-folder zip: `<name>` outside, the data folder's
+/// own name inside (`<name>/Upriv/.upriv/`).
+struct DataFolderPackage {
+    outer: String,
+    folder: String,
+}
+
+impl DataFolderPackage {
+    fn root(&self) -> String {
+        format!("{}/{}", self.outer, self.folder)
+    }
+
+    fn member(&self, path: &str) -> String {
+        format!("{}/{}", self.root(), path.trim_start_matches('/'))
+    }
+}
+
 /// Where one export writes: `<name>.zip`, which unzips to `<name>/`, holding
 /// the data folder under its own name (`<name>/Upriv/.upriv/`).
 struct ZipTarget {
     /// `<name>` outside, the data folder's own name inside.
-    package: Package,
+    package: DataFolderPackage,
     file: ExportFile,
 }
 
 impl ZipTarget {
     fn new(root: &VaultRoot, dest_dir: &Path, name: &str) -> Self {
         Self {
-            package: Package {
+            package: DataFolderPackage {
                 outer: name.to_string(),
-                vault: data_folder_name(root),
+                folder: data_folder_name(root),
             },
             file: ExportFile::new(dest_dir, &format!("{name}.zip")),
         }
@@ -280,7 +296,12 @@ fn write_data_folder_zip(
     })
 }
 
-fn write_zip(tree: &DataFolderTree<'_>, package: &Package, file: File, job: &Job) -> Result<usize> {
+fn write_zip(
+    tree: &DataFolderTree<'_>,
+    package: &DataFolderPackage,
+    file: File,
+    job: &Job,
+) -> Result<usize> {
     let mut sink = ZipSink {
         zip: ZipWriter::new(buffered_zip_file(PacedFile::new(file))),
         job,
@@ -299,7 +320,7 @@ fn write_zip(tree: &DataFolderTree<'_>, package: &Package, file: File, job: &Job
 
 /// Read back the central directory: every entry is listed and the data-folder
 /// marker is there. File bodies are not read a second time.
-fn verify_zip(path: &Path, package: &Package, entries: usize) -> Result<()> {
+fn verify_zip(path: &Path, package: &DataFolderPackage, entries: usize) -> Result<()> {
     let archive =
         ZipArchive::new(BufReader::new(File::open(path)?)).map_err(|error| zip_err(path, error))?;
     let marker = package.member(crate::paths::VAULT_ROOT_SETTINGS_REL);
@@ -370,7 +391,7 @@ impl DataFolderTree<'_> {
             && dir.parent().and_then(Path::parent) == Some(self.vaults_dir.as_path())
     }
 
-    fn walk(&self, package: &Package, sink: &mut impl Sink) -> Result<()> {
+    fn walk(&self, package: &DataFolderPackage, sink: &mut impl Sink) -> Result<()> {
         let meta = crate::host_fs::metadata(self.upriv)?;
         sink.dir(&format!("{}/", package.outer), &meta)?;
         sink.dir(&format!("{}/", package.root()), &meta)?;

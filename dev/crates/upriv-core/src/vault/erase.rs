@@ -305,6 +305,10 @@ impl<'a> Eraser<'a> {
             Err(error) if nofollow_reject(&error).is_some() => return self.remove(path),
             Err(error) => return Err(error.into()),
         };
+        if file.has_other_links()? {
+            drop(file);
+            return self.remove(path);
+        }
         let len = file.metadata()?.len();
         let (ranges, then) = match done {
             Some(done) => (complement(&done, len), Then::Remove),
@@ -352,6 +356,13 @@ impl<'a> Eraser<'a> {
             }
             Err(error) => return Err(error.into()),
         };
+        if file.has_other_links()? {
+            drop(file);
+            return match then {
+                Then::Stay => Ok(()),
+                _ => self.remove(path),
+            };
+        }
         let len = file.metadata()?.len();
         let ranges = within(ranges_of(&mut file, len), len);
         self.overwrite(path, file, &ranges, DeleteMode::Keys, then)
@@ -1027,19 +1038,13 @@ mod tests {
         bytes
     }
 
-    /// A second name for each of `files` in `into`, so a test reads what the
-    /// erase left in their bytes after their names are gone.
+    /// Open handles to each of `files`, so a test reads what the erase left in
+    /// their bytes after their names are gone without bumping `nlink`.
     #[cfg(unix)]
-    fn links(files: &[&Path], into: &Path) -> Vec<PathBuf> {
-        fs::create_dir_all(into).unwrap();
+    fn links(files: &[&Path], _into: &Path) -> Vec<crate::test_support::KeptFile> {
         files
             .iter()
-            .enumerate()
-            .map(|(at, file)| {
-                let link = into.join(at.to_string());
-                std::fs::hard_link(file, &link).unwrap();
-                link
-            })
+            .map(|file| crate::test_support::keep_file(file))
             .collect()
     }
 
@@ -1132,14 +1137,14 @@ mod tests {
         let seen = links(&fixture.all_files(), &fixture.links);
         let (id, _job) = fixture.erase(zeros(1), DeleteMode::Keys);
 
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob_by_slots());
+        assert_eq!(seen[0].read(), blob_by_slots());
         // No footer ends it: the whole file.
-        assert_eq!(std::fs::read(&seen[1]).unwrap(), [0; 100]);
-        assert_eq!(std::fs::read(&seen[2]).unwrap(), [0; 500]);
-        assert_eq!(std::fs::read(&seen[3]).unwrap(), [6; 50]);
-        assert_eq!(std::fs::read(&seen[4]).unwrap(), zip_after);
+        assert_eq!(seen[1].read(), [0; 100]);
+        assert_eq!(seen[2].read(), [0; 500]);
+        assert_eq!(seen[3].read(), [6; 50]);
+        assert_eq!(seen[4].read(), zip_after);
         // A zip whose central directory does not read goes whole.
-        assert_eq!(std::fs::read(&seen[5]).unwrap(), [0; 3000]);
+        assert_eq!(seen[5].read(), [0; 3000]);
 
         let by_slots = 2 * KEY_COPY_LEN + OLD_RECORD + NEW_RECORD;
         let keys_in_zip = 120 + 900 + 900 + 700 + positions_json().len() as u64 + by_slots + 1000;
@@ -1159,7 +1164,7 @@ mod tests {
         let seen = links(&fixture.all_files(), &fixture.links);
         let (id, _job) = fixture.erase(zeros(3), DeleteMode::All);
         for link in &seen {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
         let status = job_status(&id).unwrap();
         assert_eq!(status.bytes_done, status.bytes_total, "one pass counts");
@@ -1169,8 +1174,8 @@ mod tests {
         let before = std::fs::read(&fixture.zip).unwrap();
         let seen = links(&[&fixture.blob, &fixture.zip], &fixture.links);
         let (id, _job) = fixture.erase(zeros(1), DeleteMode::None);
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob_bytes());
-        assert_eq!(std::fs::read(&seen[1]).unwrap(), before);
+        assert_eq!(seen[0].read(), blob_bytes());
+        assert_eq!(seen[1].read(), before);
         let status = job_status(&id).unwrap();
         assert_eq!(status.bytes_total, 0, "a bar with no end");
         assert_eq!(status.step, Some(JobStep::Removing));
@@ -1191,9 +1196,9 @@ mod tests {
         let at_cut = std::rc::Rc::clone(&checked);
         let (blob, zip, notice) = (seen[0].clone(), seen[4].clone(), seen[3].clone());
         after_first_pass(move || {
-            assert_eq!(std::fs::read(&blob).unwrap(), blob_by_slots());
-            assert_eq!(std::fs::read(&zip).unwrap(), zip_after);
-            assert_eq!(std::fs::read(&notice).unwrap(), [6; 50]);
+            assert_eq!(blob.read(), blob_by_slots());
+            assert_eq!(zip.read(), zip_after);
+            assert_eq!(notice.read(), [6; 50]);
             at_cut.set(true);
             true
         });
@@ -1214,7 +1219,7 @@ mod tests {
             .unwrap();
         assert!(!fixture.vault.host_exists());
         for link in &seen {
-            assert!(std::fs::read(link).unwrap().iter().all(|byte| *byte == 0));
+            assert!(link.read().iter().all(|byte| *byte == 0));
         }
     }
 
@@ -1239,9 +1244,9 @@ mod tests {
             })
             .unwrap();
         assert!(!fixture.vault.host_exists());
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), blob_by_slots());
-        assert_eq!(std::fs::read(&seen[3]).unwrap(), [6; 50]);
-        assert_eq!(std::fs::read(&seen[4]).unwrap(), zip_after);
+        assert_eq!(seen[0].read(), blob_by_slots());
+        assert_eq!(seen[3].read(), [6; 50]);
+        assert_eq!(seen[4].read(), zip_after);
         assert_eq!(job_status(&id).unwrap().step, Some(JobStep::Removing));
     }
 
@@ -1292,8 +1297,8 @@ mod tests {
         assert!(!second.host_exists());
         eraser.settle().unwrap();
         assert!(!first.host_exists());
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), [0; 5000]);
-        assert_eq!(std::fs::read(&seen[1]).unwrap(), [2; 5000]);
+        assert_eq!(seen[0].read(), [0; 5000]);
+        assert_eq!(seen[1].read(), [2; 5000]);
         assert_eq!(job_status(&id).unwrap().step, Some(JobStep::Removing));
     }
 
@@ -1357,7 +1362,7 @@ mod tests {
     /// The waiting folder beside a store in `tmp`, with two items and a file
     /// of another name, each with a second name in `links`.
     #[cfg(unix)]
-    fn waiting(tmp: &Path) -> (PathBuf, Vec<PathBuf>, PathBuf) {
+    fn waiting(tmp: &Path) -> (PathBuf, Vec<crate::test_support::KeptFile>, PathBuf) {
         let store = tmp.join("vault").join(crate::paths::STORE_DIR_NAME);
         let dir = tmp.join("vault").join(crate::paths::ERASING_DIR_NAME);
         let first = dir.join(format!("{}.blob", uuid::Uuid::new_v4()));
@@ -1384,12 +1389,12 @@ mod tests {
         assert_eq!(cut, WaitingErased { items: 2, left: 2 });
         let mut first = vec![0u8; KEY_COPY_LEN as usize];
         first.resize(9000, 1);
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), first);
-        assert_eq!(std::fs::read(&seen[1]).unwrap(), [0; 100]);
+        assert_eq!(seen[0].read(), first);
+        assert_eq!(seen[1].read(), [0; 100]);
 
         let done = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), [0; 9000]);
+        assert_eq!(seen[0].read(), [0; 9000]);
         assert!(stray.host_exists(), "a file of another name is no item");
     }
 
@@ -1403,8 +1408,8 @@ mod tests {
         assert!(hurry_job(&id).unwrap());
         let done = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
-        assert_eq!(std::fs::read(&seen[0]).unwrap(), [1; 9000]);
-        assert_eq!(std::fs::read(&seen[1]).unwrap(), [2; 100]);
+        assert_eq!(seen[0].read(), [1; 9000]);
+        assert_eq!(seen[1].read(), [2; 100]);
     }
 
     /// A batch whose flush fails keeps every item it held, for the next erase.
@@ -1458,5 +1463,37 @@ mod tests {
         assert!(serde_json::from_str::<DeleteMode>("\"shred\"").is_err());
         assert_eq!(DeleteMode::default(), DeleteMode::Keys);
         assert!(!DeleteMode::None.overwrites());
+    }
+
+    #[test]
+    fn eraser_unlinks_hardlink_without_overwriting_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let victim = tmp.path().join("victim.bin");
+        write(&victim, &[9; 4096]);
+        let link = tmp.path().join("blob.bin");
+        std::fs::hard_link(&victim, &link).unwrap();
+
+        let (_id, job) = job();
+        let mut eraser = Eraser::new(zeros(1), &job);
+        eraser.file(&link, Reach::Whole, DeleteMode::All).unwrap();
+        eraser.settle().unwrap();
+
+        assert!(!link.exists());
+        assert_eq!(std::fs::read(&victim).unwrap(), vec![9u8; 4096]);
+    }
+
+    #[test]
+    fn dead_spans_skip_hardlinked_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let victim = tmp.path().join("victim.blob");
+        write(&victim, &[7; 10_000]);
+        let link = tmp.path().join("live.blob");
+        std::fs::hard_link(&victim, &link).unwrap();
+
+        let spans = vec![(link.clone(), vec![(100, 50), (9000, 500)])];
+        let (_id, running) = job();
+        assert!(erase_dead_spans(&spans, zeros(1), &running));
+        assert!(link.exists(), "Then::Stay keeps the link name");
+        assert_eq!(std::fs::read(&victim).unwrap(), vec![7u8; 10_000]);
     }
 }

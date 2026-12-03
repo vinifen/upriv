@@ -2,6 +2,7 @@
   "gates": [
     "anytime",
     "vault_quiet",
+    "vault_open",
     "vault_closed",
     "vault_closed_or_recovery",
     "vault_closed_recovery_or_deleting_backups",
@@ -24,6 +25,7 @@
     "seven_zip": "anytime",
     "vault.display_name": "vault_closed_or_recovery",
     "unlocked_folder": "vault_quiet",
+    "unlocked_folder.confirm": "vault_open",
     "unlocked_folder.other_devices": "anytime",
     "vault.id": "vault_closed_or_recovery",
     "action.change_password": "vault_closed",
@@ -47,6 +49,7 @@
   "lockedI18n": {
     "vault.display_name": "modal.settings.field.vault.display_name_locked",
     "unlocked_folder": "modal.settings.field.unlocked_folder.locked",
+    "unlocked_folder.confirm": "modal.settings.field.unlocked_folder.confirm_locked",
     "action.change_password": "vault.change_password.vault_open",
     "action.finish_password_change": "vault.change_password.vault_open",
     "action.change_kdf": "vault.change_kdf.vault_open",

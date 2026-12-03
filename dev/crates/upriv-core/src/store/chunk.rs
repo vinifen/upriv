@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::aead::{
     decrypt_xchacha, encrypt_xchacha_with_nonce, random_bytes, XCHACHA_NONCE_LEN, XCHACHA_TAG_LEN,
@@ -1151,6 +1151,17 @@ impl StagedBlobs {
         self.unrecorded.clear();
     }
 
+    /// Drop staged tracking for a blob whose file has been deleted before the
+    /// next seal, so the seal does not sync or append records to a dead blob.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    pub(crate) fn forget(&mut self, path: &Path) {
+        self.written.remove(path);
+        self.created.remove(path);
+        self.made.remove(path);
+        self.behind.remove(path);
+        self.failed.remove(path);
+    }
+
     /// The pass after an open or inside a change wrote to the blob at `path`
     /// (its key copy, [`super::pass`], or its size): flush it now, through
     /// this set, so a failed flush marks it like any other
@@ -1559,7 +1570,7 @@ impl<'a> ChunkReader<'a> {
             return Ok(None);
         };
         match decrypt_one_chunk(blob, self.keys, chunk) {
-            Ok(plain) => Ok(Some(Zeroizing::new(plain))),
+            Ok(plain) => Ok(Some(plain)),
             Err(error) => self.absorb(error).map(|()| None),
         }
     }
@@ -1683,7 +1694,7 @@ fn decrypt_one_chunk(
     blob: &mut BlobRead,
     keys: &Keyring,
     chunk: SealedChunk<'_>,
-) -> Result<Vec<u8>> {
+) -> Result<Zeroizing<Vec<u8>>> {
     let Some(content_key) = keys.content(chunk.key) else {
         return Err(unreadable(chunk.logical_path, FileProblem::Damaged));
     };
@@ -1729,7 +1740,7 @@ fn decrypt_from_open(
     blob: &mut OpenBlob,
     keys: &Keyring,
     chunk: SealedChunk<'_>,
-) -> Result<Vec<u8>> {
+) -> Result<Zeroizing<Vec<u8>>> {
     let mut read = BlobRead {
         file: blob.file.try_clone()?,
         path: blob.path.clone(),
@@ -2069,9 +2080,14 @@ pub fn write_logical_range(
                     let at = chunk_index as usize;
                     let existing = chunk_index < old_count;
                     let this_len = chunk_plain_len(new_size, chunk_index, chunk_size) as usize;
+                    let chunk_start = u64::from(chunk_index) * u64::from(chunk_size);
+                    let patch_from = offset.max(chunk_start);
+                    let patch_to = write_end.min(chunk_start + this_len as u64);
+                    let full_overwrite =
+                        patch_from == chunk_start && patch_to == chunk_start + this_len as u64;
                     let mut buf = Zeroizing::new(vec![0u8; this_len]);
-                    if existing {
-                        let old = Zeroizing::new(decrypt_from_open(
+                    if existing && !full_overwrite {
+                        let old = decrypt_from_open(
                             &mut blob,
                             keys,
                             SealedChunk {
@@ -2083,13 +2099,10 @@ pub fn write_logical_range(
                                 key: chunks.keys[at],
                                 offset: chunks.offsets[at],
                             },
-                        )?);
+                        )?;
                         let n = old.len().min(buf.len());
                         buf[..n].copy_from_slice(&old[..n]);
                     }
-                    let chunk_start = u64::from(chunk_index) * u64::from(chunk_size);
-                    let patch_from = offset.max(chunk_start);
-                    let patch_to = write_end.min(chunk_start + this_len as u64);
                     if patch_from < patch_to {
                         let src = (patch_from - offset) as usize;
                         let dst = (patch_from - chunk_start) as usize;
@@ -2201,6 +2214,542 @@ pub fn write_logical_range(
     Ok(mutation)
 }
 
+/// Most open files holding an in-RAM partial-chunk buffer and cached blob
+/// descriptor at once (at most 8 × 256 KiB = 2 MiB of buffered plaintext).
+const MAX_PENDING_WRITE_FILES: usize = 8;
+
+/// Coalesces sequential sub-chunk writes (such as 64 KiB OS file-manager
+/// copies) into full [`CHUNK_SIZE`] (256 KiB) chunks in RAM and keeps each
+/// active `.blob` descriptor open across consecutive chunks.
+///
+/// Every buffered plaintext slice lives inside [`Zeroizing`] and is wiped as
+/// soon as its chunk is sealed, discarded, or dropped.
+#[derive(Default)]
+pub(crate) struct PendingChunkWrites {
+    /// Active files, most recently touched at the back.
+    files: Vec<PendingFileWrite>,
+}
+
+struct PendingFileWrite {
+    file_id: Zeroizing<String>,
+    logical_path: Zeroizing<String>,
+    /// Index of the chunk currently being filled in `buf`.
+    chunk_index: u32,
+    /// Contiguous plaintext bytes starting at `chunk_index * CHUNK_SIZE`.
+    /// Always strictly shorter than `CHUNK_SIZE`.
+    buf: Zeroizing<Vec<u8>>,
+    modified_at: u64,
+    /// Cached open `.blob` descriptor for sequential chunk writes.
+    blob: Option<OpenBlob>,
+    /// True while `blob` is a newly created blob with strictly sequential
+    /// appends (no pre-existing spans or recovery records).
+    pure_append: bool,
+    /// True once `blob`'s mutation has been reported to `StagedBlobs`.
+    blob_staged: bool,
+}
+
+impl PendingFileWrite {
+    fn buffered_end(&self) -> Option<u64> {
+        if self.buf.is_empty() {
+            return None;
+        }
+        Some(u64::from(self.chunk_index) * u64::from(CHUNK_SIZE) + self.buf.len() as u64)
+    }
+}
+
+impl PendingChunkWrites {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    pub(crate) fn has_file(&self, file_id: &str) -> bool {
+        self.files
+            .iter()
+            .any(|entry| entry.file_id.as_str() == file_id)
+    }
+
+    /// Logical size and modification time of `node`, accounting for any
+    /// buffered tail bytes not yet flushed to its `.blob`.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    pub(crate) fn file_size_and_mtime(&self, node: &VaultNode) -> (u64, u64) {
+        let Some((file_id, size, _)) = node.as_file() else {
+            return (0, node.modified_at);
+        };
+        if let Some(entry) = self.files.iter().find(|e| e.file_id.as_str() == file_id) {
+            let effective_size = entry.buffered_end().map_or(size, |end| size.max(end));
+            return (effective_size, node.modified_at.max(entry.modified_at));
+        }
+        (size, node.modified_at)
+    }
+
+    /// Drop and zeroize buffered writes and close any cached blob handle for
+    /// `file_id` without writing to disk.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    pub(crate) fn discard_file(&mut self, file_id: &str) {
+        if let Some(pos) = self
+            .files
+            .iter()
+            .position(|entry| entry.file_id.as_str() == file_id)
+        {
+            let _ = self.files.remove(pos);
+        }
+    }
+
+    /// Buffer and/or commit a sequential range write to an existing file.
+    ///
+    /// Returns `Ok(false)` when the write is not sequential and chunk-aligned
+    /// (the caller then flushes any pending entry for this file and falls back
+    /// to [`write_logical_range`]).
+    ///
+    /// Returns `Ok(true)` when handled. Any `ChunkBlobMutation` produced before
+    /// an error (for example on `ENOSPC` mid-write) is pushed into
+    /// `out_mutations` so the session never loses track of written blobs. If an
+    /// LRU-evicted entry's blob became unreadable outside Upriv, it is reported
+    /// via `on_unreadable` and dropped so the new write still proceeds.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn write_sequential(
+        &mut self,
+        store_dir: &Path,
+        keys: &Keyring,
+        index: &mut VaultIndex,
+        logical_path: &str,
+        offset: u64,
+        data: &[u8],
+        out_mutations: &mut Vec<ChunkBlobMutation>,
+        mut on_unreadable: impl FnMut(&mut VaultIndex, &str, FileProblem),
+    ) -> Result<bool> {
+        if data.is_empty() {
+            return Ok(false);
+        }
+        let (file_id, committed_size) = {
+            let Some(node) = index.find(logical_path) else {
+                return Ok(false);
+            };
+            let Some((file_id, size, _)) = node.as_file() else {
+                return Ok(false);
+            };
+            (file_id.to_string(), size)
+        };
+        let chunk_u64 = u64::from(CHUNK_SIZE);
+        let existing_pos = self
+            .files
+            .iter()
+            .position(|entry| entry.file_id.as_str() == file_id);
+
+        let entry_pos = match existing_pos {
+            Some(pos) => {
+                let expected = u64::from(self.files[pos].chunk_index) * chunk_u64
+                    + self.files[pos].buf.len() as u64;
+                if offset == expected {
+                    pos
+                } else if self.files[pos].buf.is_empty()
+                    && offset.is_multiple_of(chunk_u64)
+                    && offset <= committed_size
+                {
+                    self.files[pos].chunk_index = (offset / chunk_u64) as u32;
+                    pos
+                } else {
+                    return Ok(false);
+                }
+            }
+            None => {
+                // Only start coalescing for page-aligned writes (4 KiB, 64 KiB,
+                // 128 KiB, ...), which is how OS file managers stream large
+                // files. Small unaligned writes go straight to the blob.
+                if !offset.is_multiple_of(chunk_u64)
+                    || offset > committed_size
+                    || data.len() < 4096
+                    || !data.len().is_multiple_of(4096)
+                {
+                    return Ok(false);
+                }
+                while self.files.len() >= MAX_PENDING_WRITE_FILES {
+                    match flush_pending_entry(&mut self.files[0], store_dir, keys, index) {
+                        Ok(Some(mutation)) => {
+                            out_mutations.push(mutation);
+                            self.files.remove(0);
+                        }
+                        Ok(None) => {
+                            self.files.remove(0);
+                        }
+                        Err(UprivError::VaultFileUnreadable { path, problem }) => {
+                            on_unreadable(index, &path, problem);
+                            self.files.remove(0);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                self.files.push(PendingFileWrite {
+                    file_id: Zeroizing::new(file_id),
+                    logical_path: Zeroizing::new(logical_path.to_string()),
+                    chunk_index: (offset / chunk_u64) as u32,
+                    buf: Zeroizing::new(Vec::new()),
+                    modified_at: crate::time::unix_millis(),
+                    blob: None,
+                    pure_append: false,
+                    blob_staged: false,
+                });
+                self.files.len() - 1
+            }
+        };
+
+        // Keep most recently written file at the back for LRU eviction.
+        let last = self.files.len() - 1;
+        if entry_pos != last {
+            let entry = self.files.remove(entry_pos);
+            self.files.push(entry);
+        }
+        let entry = self.files.last_mut().expect("non-empty");
+        if entry.logical_path.as_str() != logical_path {
+            entry.logical_path.zeroize();
+            entry.logical_path.push_str(logical_path);
+        }
+        entry.modified_at = crate::time::unix_millis();
+
+        let chunk_len = CHUNK_SIZE as usize;
+        let mut remaining = data;
+        while !remaining.is_empty() {
+            if entry.buf.is_empty() && remaining.len() >= chunk_len {
+                let (chunk_bytes, rest) = remaining.split_at(chunk_len);
+                if let Some(mutation) =
+                    commit_full_or_eof_chunk(entry, store_dir, keys, index, chunk_bytes)?
+                {
+                    out_mutations.push(mutation);
+                }
+                entry.chunk_index = entry.chunk_index.saturating_add(1);
+                remaining = rest;
+                continue;
+            }
+            let prev_len = entry.buf.len();
+            let space = chunk_len - prev_len;
+            let take = remaining.len().min(space);
+            if entry.buf.capacity() < chunk_len && prev_len + take >= 4096 {
+                let need = chunk_len - prev_len;
+                entry.buf.reserve(need);
+            }
+            entry.buf.extend_from_slice(&remaining[..take]);
+            remaining = &remaining[take..];
+            if entry.buf.len() == chunk_len {
+                if let Err(error) = commit_buffered_chunk(entry, store_dir, keys, index) {
+                    entry.buf[prev_len..].zeroize();
+                    entry.buf.truncate(prev_len);
+                    return Err(error);
+                }
+                if let Some(mutation) = take_entry_mutation_if_ready(entry) {
+                    out_mutations.push(mutation);
+                }
+                entry.chunk_index = entry.chunk_index.saturating_add(1);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Flush buffered bytes and close the cached blob handle for `file_id`.
+    pub(crate) fn flush_file(
+        &mut self,
+        file_id: &str,
+        store_dir: &Path,
+        keys: &Keyring,
+        index: &mut VaultIndex,
+    ) -> Result<Option<ChunkBlobMutation>> {
+        let Some(pos) = self
+            .files
+            .iter()
+            .position(|entry| entry.file_id.as_str() == file_id)
+        else {
+            return Ok(None);
+        };
+        let mutation = flush_pending_entry(&mut self.files[pos], store_dir, keys, index)?;
+        self.files.remove(pos);
+        Ok(mutation)
+    }
+
+    /// Flush all buffered files and close all cached blob handles.
+    ///
+    /// If a buffered file's blob became unreadable on disk (for example removed
+    /// outside Upriv before the seal), it is reported via `on_unreadable` and
+    /// skipped so the rest of the vault still seals cleanly.
+    pub(crate) fn flush_all(
+        &mut self,
+        store_dir: &Path,
+        keys: &Keyring,
+        index: &mut VaultIndex,
+        out_mutations: &mut Vec<ChunkBlobMutation>,
+        mut on_unreadable: impl FnMut(&mut VaultIndex, &str, FileProblem),
+    ) -> Result<()> {
+        while !self.files.is_empty() {
+            match flush_pending_entry(&mut self.files[0], store_dir, keys, index) {
+                Ok(Some(mutation)) => {
+                    out_mutations.push(mutation);
+                    self.files.remove(0);
+                }
+                Ok(None) => {
+                    self.files.remove(0);
+                }
+                Err(UprivError::VaultFileUnreadable { path, problem }) => {
+                    on_unreadable(index, &path, problem);
+                    self.files.remove(0);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
+
+fn resolve_entry_path(index: &VaultIndex, entry: &PendingFileWrite) -> Option<String> {
+    if let Some(node) = index.find(entry.logical_path.as_str()) {
+        if node
+            .as_file()
+            .is_some_and(|(id, _, _)| id == entry.file_id.as_str())
+        {
+            return Some(entry.logical_path.to_string());
+        }
+    }
+    index
+        .nodes()
+        .iter()
+        .find(|node| {
+            node.as_file()
+                .is_some_and(|(id, _, _)| id == entry.file_id.as_str())
+        })
+        .map(|node| node.path.clone())
+}
+
+fn take_entry_mutation_if_ready(entry: &mut PendingFileWrite) -> Option<ChunkBlobMutation> {
+    if entry.blob_staged {
+        return None;
+    }
+    let blob = entry.blob.as_ref()?;
+    entry.blob_staged = true;
+    Some(blob.mutation())
+}
+
+fn commit_buffered_chunk(
+    entry: &mut PendingFileWrite,
+    store_dir: &Path,
+    keys: &Keyring,
+    index: &mut VaultIndex,
+) -> Result<()> {
+    let mut bytes = Zeroizing::new(std::mem::take(&mut *entry.buf));
+    let outcome = commit_chunk_inner(entry, store_dir, keys, index, &bytes);
+    if outcome.is_ok() {
+        bytes.as_mut_slice().zeroize();
+        bytes.clear();
+    }
+    *entry.buf = std::mem::take(&mut *bytes);
+    outcome
+}
+
+fn commit_full_or_eof_chunk(
+    entry: &mut PendingFileWrite,
+    store_dir: &Path,
+    keys: &Keyring,
+    index: &mut VaultIndex,
+    chunk_bytes: &[u8],
+) -> Result<Option<ChunkBlobMutation>> {
+    commit_chunk_inner(entry, store_dir, keys, index, chunk_bytes)?;
+    Ok(take_entry_mutation_if_ready(entry))
+}
+
+fn commit_chunk_inner(
+    entry: &mut PendingFileWrite,
+    store_dir: &Path,
+    keys: &Keyring,
+    index: &mut VaultIndex,
+    chunk_bytes: &[u8],
+) -> Result<()> {
+    let Some(logical_path) = resolve_entry_path(index, entry) else {
+        return Err(UprivError::VaultPathNotFound(
+            entry.logical_path.to_string(),
+        ));
+    };
+    let chunk_size = CHUNK_SIZE;
+    let chunk_index = entry.chunk_index;
+    let chunk_start = u64::from(chunk_index) * u64::from(chunk_size);
+    let chunk_end = chunk_start.saturating_add(chunk_bytes.len() as u64);
+
+    let (old_size, mut chunks, created_at, mut filler_at) = {
+        let node = index.find(&logical_path).expect("checked");
+        let (Some((_, size, _)), Some(chunks)) = (node.as_file(), node.chunks()) else {
+            return Err(UprivError::VaultStoreInvalid {
+                path: PathBuf::from(&logical_path),
+                detail: "logical path is a directory".into(),
+            });
+        };
+        (size, chunks, node.created_at, node.filler_at)
+    };
+    let old_count = chunk_count(old_size, chunk_size);
+    require_chunk_lists(&logical_path, old_count, &chunks)?;
+    let new_size = old_size.max(chunk_end);
+
+    let opened_here = entry.blob.is_none();
+    if opened_here {
+        let blob = open_blob(
+            store_dir,
+            entry.file_id.as_str(),
+            old_count == 0,
+            &logical_path,
+            &mut index.writes,
+            keys,
+        )?;
+        entry.pure_append = blob.created;
+        if blob.created {
+            filler_at = None;
+        }
+        entry.blob = Some(blob);
+    }
+
+    let file_id = entry.file_id.as_str();
+    let existing = chunk_index < old_count;
+    let write_res = (|| -> Result<Option<(u64, u64)>> {
+        let blob = entry.blob.as_mut().expect("opened");
+        if entry.pure_append && !existing {
+            debug_assert_eq!(chunks.len(), chunk_index as usize);
+            let (version, key, chunk_offset) =
+                append_chunk(blob, keys, file_id, chunk_index, chunk_bytes)?;
+            chunks.push(version, key, chunk_offset);
+            Ok(None)
+        } else {
+            entry.pure_append = false;
+            let slot = cipher_len(chunk_size) as u64;
+            let plain_lens: Vec<u32> = (0..old_count)
+                .map(|idx| chunk_plain_len(old_size, idx, chunk_size))
+                .collect();
+            let mut occupied = occupied_spans(&chunks.offsets, &plain_lens, slot);
+            let abandoned = if existing {
+                let old_off = chunks.offsets[chunk_index as usize];
+                occupied.push((old_off, slot));
+                Some((old_off, slot))
+            } else {
+                None
+            };
+            protect_unsealed(index, file_id, &mut occupied);
+            blob.protect_record(&mut occupied);
+            let free = SlotCursor::new(occupied, slot).take();
+            let (version, key, chunk_offset) =
+                place_chunk(blob, keys, file_id, chunk_index, chunk_bytes, free)?;
+            filler_at = filler_after(filler_at, chunk_offset);
+            if existing {
+                let at = chunk_index as usize;
+                chunks.versions[at] = version;
+                chunks.keys[at] = key;
+                chunks.offsets[at] = chunk_offset;
+            } else {
+                debug_assert_eq!(chunks.len(), chunk_index as usize);
+                chunks.push(version, key, chunk_offset);
+            }
+            Ok(abandoned)
+        }
+    })();
+
+    let abandoned = match write_res {
+        Ok(abandoned) => abandoned,
+        Err(error) => {
+            if let Some(blob) = entry.blob.take() {
+                if opened_here && !entry.blob_staged && entry.pure_append {
+                    blob.mutation().discard_created();
+                }
+            }
+            return Err(error);
+        }
+    };
+
+    if let Some((old_off, len)) = abandoned {
+        index.note_rewritten(file_id);
+        index.dead_until_seal.push(DeadBlobSpan {
+            file_id: file_id.to_string(),
+            offset: old_off,
+            len,
+        });
+    }
+
+    let digest = if chunk_start == old_size && index.writes.track_digests {
+        let hasher = if old_size == 0 {
+            Some(Sha256::new())
+        } else {
+            index.writes.take_stream(file_id, old_size)
+        };
+        hasher.map(|mut hasher| {
+            hasher.update(chunk_bytes);
+            hasher
+        })
+    } else {
+        None
+    };
+    if digest.is_none() {
+        index.writes.forget_stream(file_id);
+    }
+
+    let file_id_owned = file_id.to_string();
+    if let Some(node) = index.find_mut(&logical_path) {
+        node.modified_at = entry.modified_at;
+        node.created_at = created_at;
+        node.kind = crate::store::index::VaultNodeKind::File {
+            file_id: file_id_owned.clone(),
+            size: new_size,
+            chunk_versions: chunks.versions,
+            chunk_keys: chunks.keys,
+            chunk_offsets: chunks.offsets,
+        };
+        node.filler_at = filler_at;
+        node.content_digest = None;
+    }
+    if let Some(hasher) = digest {
+        index.put_digest_stream(&file_id_owned, &logical_path, hasher, new_size);
+    }
+    Ok(())
+}
+
+fn flush_pending_entry(
+    entry: &mut PendingFileWrite,
+    store_dir: &Path,
+    keys: &Keyring,
+    index: &mut VaultIndex,
+) -> Result<Option<ChunkBlobMutation>> {
+    if entry.buf.is_empty() {
+        let mutation = take_entry_mutation_if_ready(entry);
+        entry.blob = None;
+        return Ok(mutation);
+    }
+    let Some(logical_path) = resolve_entry_path(index, entry) else {
+        entry.buf.as_mut_slice().zeroize();
+        entry.buf.clear();
+        entry.blob = None;
+        return Ok(None);
+    };
+    let chunk_start = u64::from(entry.chunk_index) * u64::from(CHUNK_SIZE);
+    let chunk_end = chunk_start.saturating_add(entry.buf.len() as u64);
+    let old_size = index
+        .find(&logical_path)
+        .and_then(|node| node.as_file())
+        .map_or(0, |(_, size, _)| size);
+    let old_count = chunk_count(old_size, CHUNK_SIZE);
+    let partial_overwrite_of_existing = entry.chunk_index < old_count
+        && chunk_end
+            < chunk_start + u64::from(chunk_plain_len(old_size, entry.chunk_index, CHUNK_SIZE));
+    if partial_overwrite_of_existing {
+        // Close the cached handle first so `write_logical_range` opens cleanly
+        // on Windows too and merges the partial prefix with the existing tail.
+        entry.blob = None;
+        let mutation = write_logical_range(
+            store_dir,
+            keys,
+            index,
+            &logical_path,
+            chunk_start,
+            &entry.buf,
+        )?;
+        entry.buf.as_mut_slice().zeroize();
+        entry.buf.clear();
+        return Ok(Some(mutation));
+    }
+    commit_buffered_chunk(entry, store_dir, keys, index)?;
+    let mutation = take_entry_mutation_if_ready(entry);
+    entry.blob = None;
+    Ok(mutation)
+}
+
 /// Refuse to fill a file with zeros from `old_size` to `new_size` when the
 /// drive that holds `store_dir` has no room for them. Every zero is written as
 /// ciphertext, so one small request (`truncate -s 1T`, a write far past the
@@ -2285,7 +2834,7 @@ pub fn truncate_logical_file(
                     keys,
                 )?;
                 let appended = (|| -> Result<()> {
-                    let mut buf = Zeroizing::new(decrypt_from_open(
+                    let mut buf = decrypt_from_open(
                         &mut blob,
                         keys,
                         SealedChunk {
@@ -2297,7 +2846,7 @@ pub fn truncate_logical_file(
                             key: chunks.keys[at],
                             offset: previous_offset,
                         },
-                    )?);
+                    )?;
                     buf.truncate(last_len as usize);
                     let plain_lens: Vec<u32> = (0..chunks.len() as u32)
                         .map(|index| {
@@ -2870,9 +3419,7 @@ pub(super) fn first_chunk_opens(path: &Path, keys: &Keyring, node: &VaultNode) -
         key,
         offset,
     };
-    decrypt_one_chunk(&mut blob, keys, chunk)
-        .map(Zeroizing::new)
-        .is_ok()
+    decrypt_one_chunk(&mut blob, keys, chunk).is_ok()
 }
 
 #[cfg(test)]
@@ -3227,7 +3774,7 @@ mod tests {
         )
         .unwrap();
         let plain = decrypt_xchacha(opened.keys.write_content(), &bytes, &aad).unwrap();
-        assert_eq!(plain, data[..CHUNK_SIZE as usize]);
+        assert_eq!(plain.as_slice(), &data[..CHUNK_SIZE as usize]);
     }
 
     /// Every blob starts with the key copy of the header it was written

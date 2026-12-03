@@ -5,9 +5,11 @@
 //! payload. Members stream into `store/` in waves. Each full wave seals the
 //! index; the tail is sealed after the last member.
 //! Plaintext is capped at 64 times the archive length, the same factor as a
-//! files zip. `.upriv-config/` beside the vault folder is optional: an export
-//! writes it as the archive's first block, so a password test reads the
-//! settings without decoding a vault file.
+//! files zip. An export holds a two-folder package (`<outer>/<vault>/…`, with
+//! optional `<outer>/.upriv-config/` as the first block, so a password test
+//! reads settings without decoding a vault file). Import also accepts a
+//! re-packed single-folder package (`<vault>/…` with optional `.upriv-config/`)
+//! or an ordinary `.7z` of loose files and folders.
 
 use crate::host_fs::File;
 use std::collections::HashSet;
@@ -21,7 +23,7 @@ use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::paths::VaultRoot;
 use crate::session::{Job, JobKind, ProgressReader};
-use crate::store::{is_reserved_logical, is_skipped_on_import, KdfUnlockPreset};
+use crate::store::{is_reserved_logical, is_skipped_on_import, KdfUnlockPreset, EXPORT_CONFIG_DIR};
 
 use super::config_folder::{
     config_member, read_carried_layout, read_carried_settings, ConfigMember, ImportExtras,
@@ -32,7 +34,7 @@ use super::fs::{
     fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
 };
 use super::import_job::{fill_new_vault, ImportedVault};
-use super::package::{imported_vault_name, Package, PackageWalk, Placed};
+use super::package::{imported_vault_name, is_os_junk, Package};
 use super::seven_zip_pack::{seven_zip_decode_threads, sevenz_member_name_unsafe, sevenz_password};
 
 const ARCHIVE_READ_BUFFER: usize = 1024 * 1024;
@@ -137,22 +139,42 @@ impl<R: Read> Read for BudgetReader<R> {
     }
 }
 
-fn normalize_member_name(name: &str) -> String {
-    name.replace('\\', "/").trim_start_matches('/').to_string()
+fn normalize_member_name(name: &str, is_dir: bool) -> String {
+    let normalized = name.replace('\\', "/");
+    let normalized = normalized.trim_start_matches('/');
+    let normalized = if is_dir {
+        normalized.strip_suffix('/').unwrap_or(normalized)
+    } else {
+        normalized
+    };
+    normalized.to_string()
+}
+
+/// How the archive's paths map into the new vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SevenZipLayout {
+    /// A Upriv package: two folders (`<outer>/<vault>/` + optional
+    /// `<outer>/.upriv-config/`) or one folder (`<vault>/` + optional
+    /// `.upriv-config/`).
+    Package(Package),
+    /// Ordinary documents packed directly in a `.7z` (loose files or multiple
+    /// top-level folders with no Upriv package wrapper).
+    LooseFiles,
 }
 
 #[derive(Debug)]
 enum ArchiveMember {
-    /// `None` is one of the package's folders. `Some` is a vault folder.
+    /// `None` is one of the package's folders (or a skipped folder). `Some` is
+    /// a vault folder.
     Directory(Option<String>),
-    /// Logical path under the package's vault folder.
+    /// Logical path in the new vault.
     File(String),
     /// `config.toml` of `.upriv-config/`, beside the vault folder.
     Settings,
     /// `.upriv-workspace.json` of `.upriv-config/`.
     Workspace,
-    /// A file that is not vault data: the rest of `.upriv-config/`, or a
-    /// name a vault never holds.
+    /// A file that is not vault data: the rest of `.upriv-config/`, OS junk,
+    /// or a name a vault never holds.
     Skipped,
 }
 
@@ -163,30 +185,113 @@ fn archive_layout_error(detail: impl Into<String>) -> UprivError {
     }
 }
 
-/// The package (`super::package`): one folder holding the vault folder, with
-/// the vault's documents, and an optional `.upriv-config/` beside it.
-fn classify_archive_member(entry: &ArchiveEntry, walk: &mut PackageWalk) -> Result<ArchiveMember> {
+fn missing_vault_folder() -> UprivError {
+    archive_layout_error("missing .7z vault folder")
+}
+
+/// Determine how a `.7z`'s members map into the vault from its header listing,
+/// validating every member path before decoding any bytes.
+fn resolve_archive_layout(entries: &[(&str, bool, bool)]) -> Result<SevenZipLayout> {
+    let mut usable: Vec<(String, bool)> = Vec::with_capacity(entries.len());
+    for &(raw_name, is_dir, is_anti_item) in entries {
+        if is_anti_item {
+            return Err(archive_layout_error("refusing a .7z anti-item"));
+        }
+        let name = normalize_member_name(raw_name, is_dir);
+        if sevenz_member_name_unsafe(&name) {
+            return Err(archive_layout_error("refusing an unsafe .7z member path"));
+        }
+        if is_os_junk(&name) {
+            continue;
+        }
+        usable.push((name, is_dir));
+    }
+    if usable.is_empty() {
+        return Err(missing_vault_folder());
+    }
+    let members = || usable.iter().map(|(name, is_dir)| (name.as_str(), *is_dir));
+    if let Some(package) = Package::find_two_folder(members()) {
+        return Ok(SevenZipLayout::Package(package));
+    }
+    // An archive holding only `.upriv-config/` (with or without its outer
+    // directory entry) has no vault content at all.
+    let has_vault_entry = usable.iter().any(|(name, is_dir)| {
+        if is_skipped_on_import(name) {
+            return false;
+        }
+        if *is_dir {
+            let prefix = format!("{name}/{EXPORT_CONFIG_DIR}");
+            let sub = format!("{prefix}/");
+            return !usable
+                .iter()
+                .any(|(other, _)| other == &prefix || other.starts_with(&sub));
+        }
+        true
+    });
+    if !has_vault_entry {
+        return Err(missing_vault_folder());
+    }
+    if let Some(package) = Package::find_one_folder(members()) {
+        return Ok(SevenZipLayout::Package(package));
+    }
+    Ok(SevenZipLayout::LooseFiles)
+}
+
+fn archive_layout<R: Read + Seek>(reader: &ArchiveReader<R>) -> Result<SevenZipLayout> {
+    let entries: Vec<(&str, bool, bool)> = reader
+        .archive()
+        .files
+        .iter()
+        .map(|entry| (entry.name(), entry.is_directory(), entry.is_anti_item))
+        .collect();
+    resolve_archive_layout(&entries)
+}
+
+/// Classify `entry` against the archive's resolved `layout`.
+fn classify_archive_member(entry: &ArchiveEntry, layout: &SevenZipLayout) -> Result<ArchiveMember> {
     if entry.is_anti_item {
         return Err(archive_layout_error("refusing a .7z anti-item"));
     }
-    let name = normalize_member_name(&entry.name);
+    let name = normalize_member_name(&entry.name, entry.is_directory);
     if sevenz_member_name_unsafe(&name) {
         return Err(archive_layout_error("refusing an unsafe .7z member path"));
     }
-    let logical = match walk.place(&name, entry.is_directory) {
-        Ok(Placed::Vault(logical)) => logical,
-        Ok(Placed::Folder) => return Ok(ArchiveMember::Directory(None)),
-        Ok(Placed::Config(_)) if entry.is_directory => return Ok(ArchiveMember::Directory(None)),
-        Ok(Placed::Config(file)) => {
-            return Ok(match config_member(&file) {
-                ConfigMember::Settings => ArchiveMember::Settings,
-                ConfigMember::Workspace => ArchiveMember::Workspace,
-                ConfigMember::Other => ArchiveMember::Skipped,
-            });
+    if is_os_junk(&name) {
+        return Ok(ArchiveMember::Skipped);
+    }
+    let logical = match layout {
+        SevenZipLayout::Package(package) => {
+            if package.is_package_folder(&name) {
+                if !entry.is_directory {
+                    return Err(archive_layout_error(
+                        "a file sits where a package folder belongs",
+                    ));
+                }
+                return Ok(ArchiveMember::Directory(None));
+            }
+            if let Some(file) = package.config(&name) {
+                if entry.is_directory {
+                    return Ok(ArchiveMember::Directory(None));
+                }
+                return Ok(match config_member(file) {
+                    ConfigMember::Settings => ArchiveMember::Settings,
+                    ConfigMember::Workspace => ArchiveMember::Workspace,
+                    ConfigMember::Other => ArchiveMember::Skipped,
+                });
+            }
+            let Some(logical) = package.inside(&name) else {
+                return Err(archive_layout_error(
+                    "an archive member sits outside the vault folder",
+                ));
+            };
+            logical.to_string()
         }
-        Err(detail) => return Err(archive_layout_error(detail)),
+        SevenZipLayout::LooseFiles => name.trim_end_matches('/').to_string(),
     };
     if entry.is_directory {
+        if is_skipped_on_import(&logical) {
+            return Ok(ArchiveMember::Directory(None));
+        }
         return Ok(ArchiveMember::Directory(Some(logical)));
     }
     if is_skipped_on_import(&logical) {
@@ -207,18 +312,18 @@ struct MemberIngest<'a> {
     root: &'a VaultRoot,
     vault_id: &'a str,
     keep_workspace: bool,
-    walk: PackageWalk,
+    layout: &'a SevenZipLayout,
     budget: u64,
     folders: HashSet<String>,
     /// The carried file-manager layout, when `keep_workspace` asked for it.
-    layout: Option<Zeroizing<Vec<u8>>>,
+    workspace: Option<Zeroizing<Vec<u8>>>,
 }
 
 impl MemberIngest<'_> {
     /// Stages the member. The caller seals each full wave, then the tail.
     /// Every member's bytes are read through: the decoder reads them in order.
     fn ingest(&mut self, entry: &ArchiveEntry, payload: &mut dyn Read) -> Result<()> {
-        let member = classify_archive_member(entry, &mut self.walk)?;
+        let member = classify_archive_member(entry, self.layout)?;
         match &member {
             ArchiveMember::Directory(None) => return Ok(()),
             ArchiveMember::Directory(Some(logical)) if is_reserved_logical(logical) => {
@@ -255,7 +360,7 @@ impl MemberIngest<'_> {
                 fs_write_staged(self.root, self.vault_id, &path, &mut limited)?;
             }
             ArchiveMember::Workspace if self.keep_workspace => {
-                self.layout = read_carried_layout(&mut limited)?;
+                self.workspace = read_carried_layout(&mut limited)?;
             }
             _ => {
                 std::io::copy(&mut limited, &mut std::io::sink())?;
@@ -273,23 +378,8 @@ pub struct SevenZipProbe {
     pub settings: Option<EmbeddedVaultSettings>,
     /// The name the new vault takes: the name those settings hold, or else
     /// its package's vault folder (`super::package::imported_vault_name`).
-    pub vault_name: String,
-}
-
-fn missing_vault_folder() -> UprivError {
-    archive_layout_error("missing .7z vault folder")
-}
-
-/// The package every member name of `reader` forms, read from the archive's
-/// listing without decoding a member.
-fn archive_package<R: Read + Seek>(reader: &ArchiveReader<R>) -> Result<Package> {
-    let mut walk = PackageWalk::default();
-    for entry in &reader.archive().files {
-        let name = normalize_member_name(entry.name());
-        walk.place(&name, entry.is_directory())
-            .map_err(archive_layout_error)?;
-    }
-    walk.package().ok_or_else(missing_vault_folder)
+    /// `None` for an ordinary `.7z` of loose files, which its file's name names.
+    pub vault_name: Option<String>,
 }
 
 /// Password check, the settings the archive carries, and its vault's name.
@@ -298,15 +388,13 @@ fn archive_package<R: Read + Seek>(reader: &ArchiveReader<R>) -> Result<Package>
 /// is read to its end, so its checksum is checked, or else one byte of the first
 /// file is decoded. An archive that is only its package's folders succeeds
 /// after they are classified. Only the first member is read, so no vault file
-/// is decoded for the settings. The vault folder comes from the names of
-/// every member, which the settings beside it do not carry.
+/// is decoded for the settings.
 fn probe_reader<R: Read + Seek>(
     reader: &mut ArchiveReader<R>,
     archive_len: u64,
 ) -> Result<SevenZipProbe> {
-    let package = archive_package(reader)?;
+    let layout = archive_layout(reader)?;
     let budget = plaintext_budget(archive_len);
-    let mut walk = PackageWalk::default();
     let mut settings = None;
     let mut layout_error: Option<UprivError> = None;
     reader
@@ -314,7 +402,7 @@ fn probe_reader<R: Read + Seek>(
             if layout_error.is_some() {
                 return Ok(false);
             }
-            match classify_archive_member(entry, &mut walk) {
+            match classify_archive_member(entry, &layout) {
                 Ok(ArchiveMember::Directory(_)) => Ok(true),
                 Ok(ArchiveMember::Settings) => {
                     settings = read_carried_settings(payload)?;
@@ -350,7 +438,10 @@ fn probe_reader<R: Read + Seek>(
     let carried = settings
         .as_ref()
         .map(|settings| settings.config.vault.display_name.as_str());
-    let vault_name = imported_vault_name(carried, &package);
+    let vault_name = match &layout {
+        SevenZipLayout::Package(package) => Some(imported_vault_name(carried, package)),
+        SevenZipLayout::LooseFiles => None,
+    };
     Ok(SevenZipProbe {
         settings,
         vault_name,
@@ -398,15 +489,16 @@ fn import_reader<R: Read + Seek>(
         return Err(UprivError::WrongPassword);
     }
     extras.check()?;
+    let layout = archive_layout(&reader)?;
     fill_new_vault(root, config, new_password, preset, job, |id| {
         let mut members = MemberIngest {
             root,
             vault_id: id,
             keep_workspace: extras.keep_workspace,
-            walk: PackageWalk::default(),
+            layout: &layout,
             budget: plaintext_budget(archive_len),
             folders: HashSet::new(),
-            layout: None,
+            workspace: None,
         };
         let mut write_error: Option<UprivError> = None;
         reader
@@ -432,11 +524,8 @@ fn import_reader<R: Read + Seek>(
         if let Some(error) = write_error {
             return Err(error);
         }
-        if std::mem::take(&mut members.walk).package().is_none() {
-            return Err(missing_vault_folder());
-        }
         fs_seal_staged_imports(root, id)?;
-        extras.seal(root, id, members.layout)
+        extras.seal(root, id, members.workspace)
     })
 }
 
@@ -502,80 +591,185 @@ mod import_mem_tests {
     }
 
     #[test]
-    fn classifies_the_package_layout() {
-        let mut walk = PackageWalk::default();
-        for folder in ["Notes-sevenzip", "Notes-sevenzip/Notes"] {
-            assert!(matches!(
-                classify_archive_member(&member(folder, true), &mut walk).unwrap(),
-                ArchiveMember::Directory(None)
-            ));
-        }
-        match classify_archive_member(
-            &member("Notes-sevenzip/Notes/config.toml", false),
-            &mut walk,
-        )
-        .unwrap()
+    fn classifies_the_two_folder_export_package_layout() {
+        let layout = resolve_archive_layout(&[
+            ("Notes-sevenzip", true, false),
+            ("Notes-sevenzip/notes", true, false),
+            ("Notes-sevenzip/notes/config.toml", false, false),
+            ("Notes-sevenzip/notes/docs/hi.txt", false, false),
+            ("Notes-sevenzip/.upriv-config/config.toml", false, false),
+            (
+                "Notes-sevenzip/.upriv-config/.upriv-workspace.json",
+                false,
+                false,
+            ),
+            ("Notes-sevenzip/.upriv-config/README.md", false, false),
+        ])
+        .unwrap();
+        assert_eq!(
+            layout,
+            SevenZipLayout::Package(Package::new("Notes-sevenzip", "notes"))
+        );
+
+        assert!(matches!(
+            classify_archive_member(&member("Notes-sevenzip", true), &layout).unwrap(),
+            ArchiveMember::Directory(None)
+        ));
+        assert!(matches!(
+            classify_archive_member(&member("Notes-sevenzip/notes", true), &layout).unwrap(),
+            ArchiveMember::Directory(None)
+        ));
+        match classify_archive_member(&member("Notes-sevenzip/notes/config.toml", false), &layout)
+            .unwrap()
         {
             ArchiveMember::File(logical) => assert_eq!(logical, "config.toml"),
             other => panic!("expected a file, got {other:?}"),
         }
-        match classify_archive_member(
-            &member("Notes-sevenzip/Notes/docs/hi.txt", false),
-            &mut walk,
-        )
-        .unwrap()
+        match classify_archive_member(&member("Notes-sevenzip/notes/docs/hi.txt", false), &layout)
+            .unwrap()
         {
             ArchiveMember::File(logical) => assert_eq!(logical, "docs/hi.txt"),
             other => panic!("expected a file, got {other:?}"),
         }
 
         for reserved in [
-            "Notes-sevenzip/Notes/docs/.upriv-workspace.json",
-            "Notes-sevenzip/Notes/.upriv-workspace.json",
+            "Notes-sevenzip/notes/docs/.upriv-workspace.json",
+            "Notes-sevenzip/notes/.upriv-workspace.json",
         ] {
-            assert!(classify_archive_member(&member(reserved, false), &mut walk).is_err());
+            assert!(classify_archive_member(&member(reserved, false), &layout).is_err());
         }
 
-        let carried = |name: &str, walk: &mut PackageWalk| {
-            classify_archive_member(&member(name, false), walk).unwrap()
-        };
-        // What the export carries sits beside the vault folder.
         assert!(matches!(
-            carried("Notes-sevenzip/.upriv-config/config.toml", &mut walk),
+            classify_archive_member(
+                &member("Notes-sevenzip/.upriv-config/config.toml", false),
+                &layout
+            )
+            .unwrap(),
             ArchiveMember::Settings
         ));
         assert!(matches!(
-            carried(
-                "Notes-sevenzip/.upriv-config/.upriv-workspace.json",
-                &mut walk
-            ),
+            classify_archive_member(
+                &member("Notes-sevenzip/.upriv-config/.upriv-workspace.json", false),
+                &layout
+            )
+            .unwrap(),
             ArchiveMember::Workspace
         ));
         assert!(matches!(
-            carried("Notes-sevenzip/.upriv-config/README.md", &mut walk),
+            classify_archive_member(
+                &member("Notes-sevenzip/.upriv-config/README.md", false),
+                &layout
+            )
+            .unwrap(),
             ArchiveMember::Skipped
         ));
-        // A vault never holds the name: inside the vault folder it is skipped.
+        // A vault never holds `.upriv-config/`: inside the vault folder it is skipped.
         for inside in [
-            "Notes-sevenzip/Notes/.upriv-config/config.toml",
-            "Notes-sevenzip/Notes/docs/.upriv-config/config.toml",
+            "Notes-sevenzip/notes/.upriv-config/config.toml",
+            "Notes-sevenzip/notes/docs/.upriv-config/config.toml",
         ] {
-            assert!(matches!(carried(inside, &mut walk), ArchiveMember::Skipped));
+            assert!(matches!(
+                classify_archive_member(&member(inside, false), &layout).unwrap(),
+                ArchiveMember::Skipped
+            ));
         }
+        assert!(matches!(
+            classify_archive_member(
+                &member("Notes-sevenzip/notes/docs/.upriv-config", true),
+                &layout
+            )
+            .unwrap(),
+            ArchiveMember::Directory(None)
+        ));
 
-        // Anything outside the package's vault folder breaks it.
+        // Anything outside the resolved package or using traversal is refused.
         for stray in [
-            ("Other/Notes/notes.txt", false),
+            ("Other/notes/notes.txt", false),
             ("Notes-sevenzip/Other/notes.txt", false),
             ("Notes-sevenzip/notes.txt", false),
-            ("Notes-sevenzip/Notes/../secret.txt", false),
+            ("Notes-sevenzip/notes/../secret.txt", false),
         ] {
             assert!(
-                classify_archive_member(&member(stray.0, stray.1), &mut walk).is_err(),
+                classify_archive_member(&member(stray.0, stray.1), &layout).is_err(),
                 "{stray:?}"
             );
         }
-        assert_eq!(walk.package().unwrap().vault, "Notes");
+    }
+
+    #[test]
+    fn resolves_repacked_single_folder_and_loose_files_layouts() {
+        let repacked = resolve_archive_layout(&[
+            ("notes", true, false),
+            ("notes/docs/hi.txt", false, false),
+            (".upriv-config/config.toml", false, false),
+        ])
+        .unwrap();
+        assert_eq!(
+            repacked,
+            SevenZipLayout::Package(Package::single_folder("notes"))
+        );
+        assert!(matches!(
+            classify_archive_member(&member(".upriv-config/config.toml", false), &repacked)
+                .unwrap(),
+            ArchiveMember::Settings
+        ));
+        match classify_archive_member(&member("notes/docs/hi.txt", false), &repacked).unwrap() {
+            ArchiveMember::File(logical) => assert_eq!(logical, "docs/hi.txt"),
+            other => panic!("expected a file, got {other:?}"),
+        }
+
+        let single_dir = resolve_archive_layout(&[
+            ("photos/a.jpg", false, false),
+            ("photos/sub/b.jpg", false, false),
+        ])
+        .unwrap();
+        assert_eq!(
+            single_dir,
+            SevenZipLayout::Package(Package::single_folder("photos"))
+        );
+
+        let loose = resolve_archive_layout(&[
+            ("readme.txt", false, false),
+            ("docs/hi.txt", false, false),
+            ("photos/a.jpg", false, false),
+        ])
+        .unwrap();
+        assert_eq!(loose, SevenZipLayout::LooseFiles);
+        match classify_archive_member(&member("docs/hi.txt", false), &loose).unwrap() {
+            ArchiveMember::File(logical) => assert_eq!(logical, "docs/hi.txt"),
+            other => panic!("expected a file, got {other:?}"),
+        }
+        assert!(classify_archive_member(&member(".upriv-workspace.json", false), &loose).is_err());
+
+        // Directory entries with a trailing slash (produced by some 7-Zip tools)
+        // normalize cleanly, while files ending in `/` stay refused.
+        let trailing = resolve_archive_layout(&[
+            ("Notes-sevenzip/", true, false),
+            ("Notes-sevenzip/notes/", true, false),
+            ("Notes-sevenzip/notes/docs/", true, false),
+            ("Notes-sevenzip/notes/docs/hi.txt", false, false),
+        ])
+        .unwrap();
+        assert_eq!(
+            trailing,
+            SevenZipLayout::Package(Package::new("Notes-sevenzip", "notes"))
+        );
+        assert!(matches!(
+            classify_archive_member(&member("Notes-sevenzip/notes/docs/", true), &trailing)
+                .unwrap(),
+            ArchiveMember::Directory(Some(ref d)) if d == "docs"
+        ));
+        assert!(resolve_archive_layout(&[("notes/file.txt/", false, false)]).is_err());
+
+        // Config-only archives or empty archives have no vault content.
+        assert!(resolve_archive_layout(&[]).is_err());
+        assert!(resolve_archive_layout(&[(".upriv-config/config.toml", false, false)]).is_err());
+        assert!(
+            resolve_archive_layout(&[("Outer/.upriv-config/config.toml", false, false)]).is_err()
+        );
+        // Traversal and anti-items are always refused.
+        assert!(resolve_archive_layout(&[("a/../b.txt", false, false)]).is_err());
+        assert!(resolve_archive_layout(&[("a.txt", false, true)]).is_err());
     }
 
     #[test]

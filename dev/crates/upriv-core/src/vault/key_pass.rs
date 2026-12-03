@@ -12,6 +12,12 @@
 //!   record ([`crate::store::append_record`]), or has its filler taken out
 //!   ([`crate::store::drop_filler`]); then one seal names them. A held blob
 //!   keeps its size.
+//! - **Checks**, after an open. Each file holding data in a blob a close's
+//!   rotation found changed on the disk outside Upriv (`persistence.json`
+//!   `changed_blobs`, [`super::lost_data`]) is read through, a part at a
+//!   time, and let go: a part that no longer opens marks the file, as any
+//!   read does, and the file manager shows it. Once every one is read, the
+//!   list goes.
 //!
 //! It runs in two places:
 //!
@@ -19,7 +25,8 @@
 //!   closed vault runs the key copies after its commit, on a local set of
 //!   staged blobs.
 //! - After an open ([`update_blobs`], `vault_blobs_update`): the key
-//!   copies, then the sizes, one blob at a time under the session's lock,
+//!   copies, then the sizes, then the checks, one blob or part at a time
+//!   under the session's lock,
 //!   through the session's staged blobs, so a read or a write waits at most
 //!   for one blob's writes and their flushes. A close stops it, and none
 //!   starts once a close began. Core decides whether anything is due.
@@ -40,10 +47,11 @@ use crate::paths::VaultRoot;
 use crate::session::{is_vault_closing_at, with_open_session, Job, JobKind, JobStep, OpenSession};
 use crate::store::{
     append_record, blob_path, drop_filler, pack_blob_waste, pass_one, pass_targets, BlobPackMode,
-    PassStep, PassTarget, Records, ReleasedBlob, StagedBlobs, VaultIndex, KEY_COPY_LEN,
+    PassStep, PassTarget, Records, ReleasedBlob, StagedBlobs, VaultIndex, CHUNK_SIZE, KEY_COPY_LEN,
 };
 
 use super::closed_store::ClosedStore;
+use super::persistence::{load_vault_persistence, update_vault_persistence};
 
 /// Where the key copies stand once a pass ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -65,13 +73,28 @@ pub enum Sizes {
     Waiting,
 }
 
+/// Where the checks of files whose blob changed outside Upriv stand once
+/// the pass after an open ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checks {
+    /// Every such file was read through, and the list is gone.
+    Done,
+    /// Some wait: the job after the next open reads them.
+    Waiting,
+}
+
 /// What the pass after an open left ([`update_blobs`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlobsUpdate {
     pub key_copies: KeyCopies,
     pub sizes: Sizes,
+    pub checks: Checks,
 }
+
+/// How much of a file one step of a check reads under the session's lock.
+const CHECK_STEP: u64 = 4 * CHUNK_SIZE as u64;
 
 /// Run the pass over a closed vault's store as part of `job`, which counts
 /// its blobs from zero ([`Job::start_over`]). A stop ends it with
@@ -182,19 +205,26 @@ pub fn update_blobs(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result<Bl
                 .key_copies_due
                 .then(|| pass_targets(&store, &session.index));
             let sizes = size_targets(&store, &session.index);
-            if keys.is_none() && sizes.is_empty() {
+            let changed = load_vault_persistence(&session.vault_dir)
+                .ok()
+                .flatten()
+                .map(|saved| saved.changed_blobs)
+                .unwrap_or_default();
+            if keys.is_none() && sizes.is_empty() && changed.is_empty() {
                 return Ok(None);
             }
             if session.blobs_update.is_some() {
                 return Err(UprivError::VaultBusy);
             }
             session.blobs_update = Some(job.stop_flag());
-            Ok(Some((keys, sizes)))
+            let checks = check_targets(&session.index, &changed);
+            Ok(Some((keys, sizes, checks, changed)))
         })?;
-        let Some((keys, sizes)) = due else {
+        let Some((keys, sizes, checks, changed)) = due else {
             return Ok(BlobsUpdate {
                 key_copies: KeyCopies::Done,
                 sizes: Sizes::Done,
+                checks: Checks::Done,
             });
         };
         let ended = (|| -> Result<BlobsUpdate> {
@@ -207,7 +237,16 @@ pub fn update_blobs(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result<Bl
             } else {
                 run_sizes(&vault_dir, &sizes, job)?
             };
-            Ok(BlobsUpdate { key_copies, sizes })
+            let checks = if changed.is_empty() {
+                Checks::Done
+            } else {
+                run_checks(&vault_dir, vault_id, &checks, &changed, job)?
+            };
+            Ok(BlobsUpdate {
+                key_copies,
+                sizes,
+                checks,
+            })
         })();
         // The session may be gone: a close took it, and the next open resumes.
         let _ = with_open_session(&vault_dir, |session| {
@@ -220,6 +259,9 @@ pub fn update_blobs(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result<Bl
         }
         if ended.sizes == Sizes::Waiting {
             log_event(LogLevel::Info, "vault_sizes_waiting", &[("id", vault_id)]);
+        }
+        if ended.checks == Checks::Waiting {
+            log_event(LogLevel::Info, "vault_checks_waiting", &[("id", vault_id)]);
         }
         Ok(ended)
     })
@@ -265,6 +307,9 @@ fn walk_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Resul
             return Ok(held_failed);
         }
         let flushed = with_open_session(vault_dir, |session| {
+            if let Some(file_id) = crate::store::blob_file_id(&target.path) {
+                let _ = super::fs::flush_pending_file(session, file_id);
+            }
             Ok(match pass_one(target, &session.keys) {
                 Ok(PassStep::Wrote) => session.staged_blobs.flush_now(&target.path).is_ok(),
                 Ok(PassStep::Good | PassStep::Skipped) => true,
@@ -352,6 +397,9 @@ fn run_sizes(vault_dir: &Path, targets: &[SizeTarget], job: &Job) -> Result<Size
 /// replaced, or emptied since the pass began, a blob whose flush failed
 /// before, and a write that fails are left as they are.
 fn fit_size(session: &mut OpenSession, target: &SizeTarget) -> bool {
+    if super::fs::flush_pending_file(session, &target.file_id).is_err() {
+        return false;
+    }
     let hide_sizes = session.index.hide_sizes;
     let Some(node) = session.index.find(&target.path) else {
         return false;
@@ -391,6 +439,92 @@ fn fit_size(session: &mut OpenSession, target: &SizeTarget) -> bool {
         node.filler_at = filler_at;
     }
     true
+}
+
+/// A file the checks read through: it holds data in a blob that changed.
+struct CheckTarget {
+    path: String,
+    file_id: String,
+    size: u64,
+}
+
+/// Each file of `index` with data in a blob of `changed`.
+fn check_targets(index: &VaultIndex, changed: &[String]) -> Vec<CheckTarget> {
+    index
+        .nodes()
+        .iter()
+        .filter_map(|node| {
+            let (file_id, size, _) = node.as_file()?;
+            (size > 0 && changed.iter().any(|id| id == file_id)).then(|| CheckTarget {
+                path: node.path.clone(),
+                file_id: file_id.to_string(),
+                size,
+            })
+        })
+        .collect()
+}
+
+/// Read each file of `targets` through, [`CHECK_STEP`] at a time under the
+/// session's lock, then take `changed`, the blobs they were picked for, off
+/// the list. A part that does not open marks its file and ends its read; a
+/// file moved, replaced, or deleted since is not read.
+fn run_checks(
+    vault_dir: &Path,
+    vault_id: &str,
+    targets: &[CheckTarget],
+    changed: &[String],
+    job: &Job,
+) -> Result<Checks> {
+    job.begin(
+        JobStep::CheckingFiles,
+        targets.iter().map(|target| target.size).sum(),
+    );
+    let mut damaged = 0usize;
+    for target in targets {
+        let mut offset = 0;
+        while offset < target.size {
+            if job.is_stopped() || is_vault_closing_at(vault_dir) {
+                return Ok(Checks::Waiting);
+            }
+            let len = (target.size - offset).min(CHECK_STEP);
+            let part = with_open_session(vault_dir, |session| {
+                super::fs::check_file_part(session, &target.path, &target.file_id, offset, len)
+            });
+            match part {
+                Ok(Some(true)) => {
+                    offset += len;
+                    job.advance(len);
+                }
+                Ok(found) => {
+                    damaged += usize::from(found == Some(false));
+                    job.advance(target.size - offset);
+                    break;
+                }
+                Err(UprivError::VaultNotOpen(_)) => return Ok(Checks::Waiting),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    let forgot = with_open_session(vault_dir, |session| {
+        update_vault_persistence(&session.vault_dir, vault_id, |saved| {
+            saved.changed_blobs.retain(|id| !changed.contains(id));
+        })
+    });
+    match forgot {
+        Ok(()) => {}
+        Err(UprivError::VaultNotOpen(_)) => return Ok(Checks::Waiting),
+        Err(error) => return Err(error),
+    }
+    log_event(
+        LogLevel::Warn,
+        "vault_changed_files_checked",
+        &[
+            ("id", vault_id),
+            ("files", targets.len().to_string().as_str()),
+            ("damaged", damaged.to_string().as_str()),
+        ],
+    );
+    Ok(Checks::Done)
 }
 
 /// Where an open vault's keys stand, for Info.
@@ -529,6 +663,7 @@ mod tests {
             BlobsUpdate {
                 key_copies: KeyCopies::Done,
                 sizes: Sizes::Done,
+                checks: Checks::Done,
             }
         );
         assert_eq!(crate::test_support::dir_bytes(&store(&root)), before);
@@ -735,6 +870,7 @@ mod tests {
         let done = BlobsUpdate {
             key_copies: KeyCopies::Done,
             sizes: Sizes::Done,
+            checks: Checks::Done,
         };
         assert_eq!(update_blobs(&root, "notes", &test_job_id()).unwrap(), done);
         close_vault(&root, "notes").unwrap();

@@ -80,6 +80,8 @@ import {
   type DeleteMode,
   type VaultDeleteRequest,
   DEFAULT_DELETE_MODE,
+  resolveVaultDisplayStatus,
+  storageModeIsPlaintext,
   vaultConfigEditAllowed,
   vaultRebuiltToast,
   vaultRowJobWork,
@@ -174,8 +176,13 @@ export function useVaultListScreen() {
   const appHeaderHeight = measuredHeaderHeight ?? headerHeightFallback;
   const { width: windowWidth } = useWindowDimensions();
   const { toast, show, dismiss } = useToast();
-  const { openFromVault, syncWithVaultList, purgeForVaultClose, flushWorkspaceSnapshot } =
-    useFileManager();
+  const {
+    openFromVault,
+    syncWithVaultList,
+    purgeForVaultClose,
+    flushWorkspaceSnapshot,
+    refreshAll,
+  } = useFileManager();
 
   const state = useVaultListState(
     settings.ui.vault_list_search,
@@ -529,17 +536,32 @@ export function useVaultListScreen() {
   });
 
   /**
-   * Refresh from the menu or a pull. A second ask while one runs joins it, so
-   * a pull during Refresh does not read the data folder twice.
+   * Refresh from the menu or a pull: sync open vaults' unlocked folders and
+   * mounted file managers, then reload the vault list and groups. A second ask
+   * while one runs joins it, so a pull during Refresh does not run twice.
    */
   const refresh = useCallback((): Promise<VaultListItem[]> => {
     if (!userRefreshRef.current) {
-      userRefreshRef.current = reload().finally(() => {
-        userRefreshRef.current = null;
-      });
+      const openPlainIds = vaultsRef.current
+        .filter(
+          (vault) =>
+            storageModeIsPlaintext(vault.storageMode) &&
+            resolveVaultDisplayStatus(vault) === "open",
+        )
+        .map((vault) => vault.id);
+      reloadsInFlightRef.current += 1;
+      setRefreshing(true);
+      userRefreshRef.current = refreshAll(openPlainIds)
+        .catch(() => undefined)
+        .then(() => reload())
+        .finally(() => {
+          reloadsInFlightRef.current -= 1;
+          if (reloadsInFlightRef.current === 0) setRefreshing(false);
+          userRefreshRef.current = null;
+        });
     }
     return userRefreshRef.current;
-  }, [reload]);
+  }, [refreshAll, reload, setRefreshing]);
 
   /** Drop a plain-text folder on record; its files stay where they are. */
   const forgetPlainRecord = useCallback(
@@ -591,10 +613,12 @@ export function useVaultListScreen() {
     key: "toast.password_changed" | "toast.password_change_finished" | "toast.unlock_ram_changed",
     vaultId: string,
     keyCopies: KeyCopies,
+    extra = "",
   ) => {
     const name = vaultName(vaultId);
     const waiting = keyCopies === "waiting" ? ` ${t("toast.key_copies_waiting", { name })}` : "";
-    show(`${t(key, { name })}${waiting}`);
+    const note = extra ? ` ${extra}` : "";
+    show(`${t(key, { name })}${waiting}${note}`);
   };
   const [passwordOutcome, setPasswordOutcome] = useState<PasswordChangeOutcome | null>(null);
   /** Hand the settings window how a password change or Finish ended. */
@@ -637,7 +661,11 @@ export function useVaultListScreen() {
   const unlockRamChange = useUnlockRamChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
       handleUnlockPresetSaved(target.vaultId, target.nextPreset);
-      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies);
+      const olderBackups =
+        result.lowerUnlockRamBackups > 0
+          ? t("toast.unlock_ram_older_backups", { count: String(result.lowerUnlockRamBackups) })
+          : "";
+      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies, olderBackups);
       unlockRamEnded({ ...target, result, error: null, stopped: false });
     },
     onFailed: (error, target) => {

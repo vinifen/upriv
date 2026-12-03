@@ -70,6 +70,7 @@ import {
   vaultListChanges,
   vaultPublicText,
   displayNameErrorI18nKey,
+  displayNameTaken,
   NO_VAULT_GROUPS,
   isVaultInHiddenGroup,
   isHiddenGroup,
@@ -115,6 +116,8 @@ interface VaultSettingsModalProps {
   /** List pipeline — gates quiet vs closed edits (see edit-policy). */
   pipelineListStatus?: VaultPipelineListStatus;
   groups?: readonly VaultGroup[];
+  /** Display names of the other vaults. A rename that slugs to one of them is refused. */
+  otherDisplayNames?: readonly string[];
   onVaultSettingsSaved?: (vaultId: string, patch: VaultSettingsListPatch) => void;
   /** Block Open/Unlock for these vault ids while preferences persist is in flight. */
   onPersistBusyChange?: (vaultIds: readonly string[] | null) => void;
@@ -153,6 +156,7 @@ export function VaultSettingsModal({
   onClose,
   pipelineListStatus = {},
   groups = NO_VAULT_GROUPS,
+  otherDisplayNames = [],
   onVaultSettingsSaved,
   onPersistBusyChange,
   onCommitGroupAssignment,
@@ -253,6 +257,8 @@ export function VaultSettingsModal({
   const displayNameLocked = !editAllowed("vault.display_name");
   /** This device's unlocked folder group and the encrypted switch — `vault_quiet`. */
   const unlockedLocked = !editAllowed("unlocked_folder");
+  /** Sealed unlocked-folder confirmation toggle — `vault_open` (needs session key). */
+  const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm");
   /** The password change, unlock RAM, and storage — `vault_closed`. */
   const changeBlocked = !editAllowed("action.change_password");
   /** Finish also runs on the recovery row an unfinished change makes. */
@@ -272,6 +278,13 @@ export function VaultSettingsModal({
   const preferencesDirty = useMemo(
     () => Boolean(draft && baseline && !vaultSettingsEqual(draft, baseline)),
     [draft, baseline],
+  );
+  const displayNameTakenByAnother = Boolean(
+    draft &&
+    baseline &&
+    normalizeStoredName(draft.vault.display_name) !==
+      normalizeStoredName(baseline.vault.display_name) &&
+    displayNameTaken(draft.vault.display_name, otherDisplayNames),
   );
 
   const dismissFooterConfirm = useCallback(() => {
@@ -463,6 +476,10 @@ export function VaultSettingsModal({
         const nameDirty =
           toSave.vault.display_name !== normalizeStoredName(baseline.vault.display_name);
         if (nameDirty) {
+          if (displayNameTaken(toSave.vault.display_name, otherDisplayNames)) {
+            show(t("vault.create.error.duplicate"));
+            return;
+          }
           const validation = validateDisplayName(toSave.vault.display_name);
           if (validation) {
             show(
@@ -582,6 +599,7 @@ export function VaultSettingsModal({
       showError,
       show,
       t,
+      otherDisplayNames,
       vaultService,
       flashSaved,
       unlockedLocked,
@@ -699,6 +717,9 @@ export function VaultSettingsModal({
         if (section === "unlocked_folder" && "encrypted" in patch && unlockedLocked) {
           return current;
         }
+        if (section === "unlocked_folder" && "confirm" in patch && unlockedConfirmLocked) {
+          return current;
+        }
 
         return {
           ...current,
@@ -706,7 +727,7 @@ export function VaultSettingsModal({
         };
       });
     },
-    [displayNameLocked, unlockedLocked],
+    [displayNameLocked, unlockedLocked, unlockedConfirmLocked],
   );
 
   const resetActiveAreaDraft = () => {
@@ -786,7 +807,7 @@ export function VaultSettingsModal({
 
     if (activeArea === "preferences" && draft) {
       const validation = validateDisplayName(draft.vault.display_name);
-      if (validation) return;
+      if (validation || displayNameTakenByAnother) return;
     }
     if (activeArea === "group" && pendingGroupName) {
       const validation = validateDisplayName(pendingGroupName);
@@ -1009,10 +1030,19 @@ export function VaultSettingsModal({
                       patchDraft,
                       {
                         displayNameLocked,
+                        displayNameTaken: displayNameTakenByAnother,
                         hiddenLocked,
                         editHold,
                         unlockedLockedHint: unlockedLocked
                           ? t(requireVaultConfigEditLockedI18nKey("unlocked_folder", editHold))
+                          : null,
+                        unlockedConfirmLockedHint: unlockedConfirmLocked
+                          ? t(
+                              requireVaultConfigEditLockedI18nKey(
+                                "unlocked_folder.confirm",
+                                editHold,
+                              ),
+                            )
                           : null,
                       },
                       {
@@ -1153,10 +1183,13 @@ function renderPreferenceSection(
   ) => void,
   locks: {
     displayNameLocked: boolean;
+    displayNameTaken: boolean;
     hiddenLocked: boolean;
     editHold: VaultConfigEditHold;
     /** Why this device's unlocked folder group cannot change now. */
     unlockedLockedHint: string | null;
+    /** Why `confirm` cannot change now (only editable while the vault is open). */
+    unlockedConfirmLockedHint: string | null;
   },
   lists: {
     app: AppSettingsConfig;
@@ -1173,6 +1206,7 @@ function renderPreferenceSection(
           config={draft.vault}
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
+          displayNameTaken={locks.displayNameTaken}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}
@@ -1189,6 +1223,7 @@ function renderPreferenceSection(
           appUnlocked={lists.app.unlocked_folders}
           plaintext={draft.storage.mode === "upriv_plain"}
           lockedHint={locks.unlockedLockedHint}
+          confirmLockedHint={locks.unlockedConfirmLockedHint}
           onChange={(patch) => patchDraft("unlocked_folder", patch)}
         />
       );
