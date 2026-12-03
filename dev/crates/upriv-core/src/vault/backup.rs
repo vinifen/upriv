@@ -58,7 +58,7 @@ use crate::session::{
     ensure_backups_not_read, ensure_data_folder_export_idle, try_with_vault_dir_lock,
     with_vault_dir_lock, BackupReadGuard, Job, JobKind,
 };
-use crate::store::{backup_zip_header, load_header};
+use crate::store::{load_header, KeyId, VaultHeader};
 use crate::time::utc_filename_stamp;
 
 pub(super) const SAVES_DIR: &str = "saves";
@@ -83,13 +83,21 @@ pub struct BackupEntry {
     pub file_name: String,
     /// The name the person gave it; empty when it has none.
     pub name: String,
+    /// Vault id recorded inside this backup zip (`config.toml`), or the zip
+    /// name's slug when absent.
+    pub vault_id: String,
     pub created_at: String,
     pub size_bytes: u64,
     pub saved: bool,
     pub path: PathBuf,
-    /// Its header unlocks with less RAM than the vault's does now: someone
+    /// Its header unlocks with less RAM than the vault's does: someone
     /// who has this zip guesses the password at that lower cost.
     pub lower_unlock_ram: bool,
+    /// Its header unlocks with more RAM than the vault's does.
+    pub higher_unlock_ram: bool,
+    /// Its header carries a different password generation (`since`) than the
+    /// vault's current header (for example, from before a password change).
+    pub different_password: bool,
 }
 
 /// Which folder a section of the listing shows.
@@ -209,6 +217,7 @@ pub struct SavedBackup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ZipName {
     pub(super) stamp: String,
+    pub(super) id: String,
     pub(super) name: String,
 }
 
@@ -224,6 +233,7 @@ pub(super) fn parse_zip_name(file: &str) -> Option<ZipName> {
     };
     (is_backup_stamp(stamp) && crate::paths::slug_id_is_valid(id)).then(|| ZipName {
         stamp: stamp.to_string(),
+        id: id.to_string(),
         name: name.to_string(),
     })
 }
@@ -425,10 +435,7 @@ pub fn backup_listing(root: &VaultRoot, vault_id: &str) -> Result<BackupListing>
     // A vault whose header is gone cannot tell its zips from another vault's
     // in a folder outside the data folder, and that is when it needs them most.
     let header = load_header(vault_dir.join(STORE_DIR_NAME)).ok();
-    let vault = ZipsOf {
-        identity: header.as_ref().map(|header| header.content_identity),
-        unlock_kib: header.as_ref().map(|header| header.top.kdf.memory_kib),
-    };
+    let vault = ZipsOf::from_header(header.as_ref());
     let in_use = targets(root, vault_id, &vault_dir).selected;
     let mut gone = Vec::new();
     let mut listed = |folder: String,
@@ -625,8 +632,23 @@ fn deleting_rows(
 #[derive(Debug, Clone, Copy)]
 struct ZipsOf {
     identity: Option<uuid::Uuid>,
+    /// When true, skip zips whose header does not carry `identity`.
+    filter_by_identity: bool,
     /// The RAM the vault's password unlocks with now, in KiB.
     unlock_kib: Option<u32>,
+    /// The password generation (`since`) of the vault's top header block.
+    password_since: Option<KeyId>,
+}
+
+impl ZipsOf {
+    fn from_header(header: Option<&VaultHeader>) -> Self {
+        Self {
+            identity: header.map(|header| header.content_identity),
+            filter_by_identity: true,
+            unlock_kib: header.map(|header| header.top.kdf.memory_kib),
+            password_since: header.map(|header| header.top.since),
+        }
+    }
 }
 
 /// One folder's section. `records` are the zips whose delete started there;
@@ -653,7 +675,7 @@ fn section(
     if readable {
         let checked = match kind {
             SectionKind::DataFolder => ZipsOf {
-                identity: None,
+                filter_by_identity: false,
                 ..vault
             },
             SectionKind::InUse | SectionKind::Other => vault,
@@ -691,10 +713,11 @@ fn section(
     }
 }
 
-/// With `vault.identity`, only zips of that vault: a folder outside the data
-/// folder can hold another vault's backups under the same name. Without it,
-/// every zip that holds a vault store. Each zip's header is read once, which
-/// also tells whether it unlocks with less RAM than the vault.
+/// With `vault.filter_by_identity` and `vault.identity`, only zips of that
+/// vault: a folder outside the data folder can hold another vault's backups
+/// under the same name. Without filtering, every zip that holds a vault store.
+/// Each zip's header is read once, which also checks its unlock RAM and
+/// password generation against the vault.
 fn collect_backup_dir(
     dir: &Path,
     folder: &str,
@@ -720,12 +743,12 @@ fn collect_backup_dir(
             continue;
         }
         let path = entry.path();
-        let header = backup_zip_header(&path);
-        let is_this_vaults = match vault.identity {
-            Some(identity) => header
+        let (header, embedded_id) = backup_zip_meta(&path);
+        let is_this_vaults = match (vault.filter_by_identity, vault.identity) {
+            (true, Some(identity)) => header
                 .as_ref()
                 .is_some_and(|header| header.content_identity == identity),
-            None => header.is_some() || super::zip_io::zip_contains_store_header(&path),
+            _ => header.is_some() || super::zip_io::zip_contains_store_header(&path),
         };
         if !is_this_vaults {
             continue;
@@ -734,19 +757,64 @@ fn collect_backup_dir(
             Some(len) => len,
             None => entry.metadata()?.len(),
         };
+        let entry_vault_id = embedded_id.unwrap_or_else(|| parsed.id.clone());
         out.push(BackupEntry {
             key: entry_key(folder, saved, &file_name),
             created_at: crate::time::filename_stamp_to_iso(&parsed.stamp).unwrap_or_default(),
             stamp: parsed.stamp,
             name: parsed.name,
+            vault_id: entry_vault_id,
             file_name,
             size_bytes: size,
             saved,
             path,
             lower_unlock_ram: lower_unlock_ram(header.as_ref(), vault.unlock_kib),
+            higher_unlock_ram: higher_unlock_ram(header.as_ref(), vault.unlock_kib),
+            different_password: different_password(header.as_ref(), vault),
         });
     }
     Ok(())
+}
+
+/// Read the backup zip's header and embedded `[vault].id` in a single open.
+fn backup_zip_meta(path: &Path) -> (Option<VaultHeader>, Option<String>) {
+    let Ok(file) = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read) else {
+        return (None, None);
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(std::io::BufReader::new(file)) else {
+        return (None, None);
+    };
+    let header_name = format!(
+        "{STORE_DIR_NAME}/{}/{}",
+        crate::store::HEADER_DIR_NAME,
+        crate::store::HEADER_FILE_NAME
+    );
+    let header = read_small_zip_entry(&mut archive, &header_name, 64 * 1024)
+        .and_then(|raw| crate::store::parse_header_bytes(&raw).ok());
+    let embedded_id = read_small_zip_entry(
+        &mut archive,
+        super::embedded_settings::ZIP_CONFIG_ENTRY,
+        64 * 1024,
+    )
+    .and_then(|raw| super::embedded_settings::parse_embedded_settings(&raw).ok())
+    .map(|settings| settings.config.vault.id)
+    .filter(|id| !id.trim().is_empty());
+    (header, embedded_id)
+}
+
+fn read_small_zip_entry<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    name: &str,
+    max: u64,
+) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let entry = archive.by_name(name).ok()?;
+    if entry.size() > max {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    entry.take(max + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= max).then_some(bytes)
 }
 
 /// True when the zip's header unlocks with less RAM than `vault_kib`. A zip or
@@ -754,6 +822,27 @@ fn collect_backup_dir(
 fn lower_unlock_ram(header: Option<&crate::store::VaultHeader>, vault_kib: Option<u32>) -> bool {
     match (header, vault_kib) {
         (Some(header), Some(vault_kib)) => header.top.kdf.memory_kib < vault_kib,
+        _ => false,
+    }
+}
+
+/// True when the zip's header unlocks with more RAM than `vault_kib`. A zip or
+/// a vault whose header does not read says nothing.
+fn higher_unlock_ram(header: Option<&crate::store::VaultHeader>, vault_kib: Option<u32>) -> bool {
+    match (header, vault_kib) {
+        (Some(header), Some(vault_kib)) => header.top.kdf.memory_kib > vault_kib,
+        _ => false,
+    }
+}
+
+/// True when the zip belongs to the same vault (`content_identity`) and its
+/// header's password generation (`since`) differs from the vault's. A zip or
+/// a vault whose header does not read says nothing.
+fn different_password(header: Option<&VaultHeader>, vault: ZipsOf) -> bool {
+    match (header, vault.identity, vault.password_since) {
+        (Some(header), Some(identity), Some(since)) => {
+            header.content_identity == identity && header.top.since != since
+        }
         _ => false,
     }
 }
@@ -1019,11 +1108,14 @@ pub fn save_backup_now(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result
                     size_bytes: crate::host_fs::metadata(&written.path)?.len(),
                     file_name,
                     name: String::new(),
+                    vault_id: vault_id.to_string(),
                     stamp: written.stamp,
                     saved: true,
                     path: written.path,
-                    // A copy of the vault as it is now unlocks as it does.
+                    // A copy of the vault as it is unlocks as it does.
                     lower_unlock_ram: false,
+                    higher_unlock_ram: false,
+                    different_password: false,
                 },
                 switches: written.switches,
                 outside_backups,
@@ -1781,14 +1873,11 @@ pub fn rename_backup(
         let zip =
             parse_zip_name(parsed.file).ok_or_else(|| UprivError::VaultPathNotFound(key.into()))?;
         let src = locate_backup_zip(root, vault_id, key)?;
-        let id = parsed
-            .file
-            .strip_prefix(&format!("{}-", zip.stamp))
-            .and_then(|rest| rest.strip_suffix(".zip"))
-            .map(|rest| rest.split_once(' ').map_or(rest, |(id, _)| id))
-            .ok_or_else(|| UprivError::VaultPathNotFound(key.into()))?
-            .to_string();
-        let file = named_zip_filename(&zip.stamp, &id, name)?;
+        let file = if name.trim().is_empty() && zip.name.is_empty() {
+            parsed.file.to_string()
+        } else {
+            named_zip_filename(&zip.stamp, &zip.id, name)?
+        };
         let dest = move_into_saves(vault_dir, &src, &file)?;
         let previous = parsed.file.to_string();
         update_vault_persistence(vault_dir, vault_id, |persistence| {
@@ -1804,20 +1893,23 @@ pub fn rename_backup(
         let named = parse_zip_name(&file)
             .map(|parsed| parsed.name)
             .unwrap_or_default();
-        let vault_kib = load_header(vault_dir.join(STORE_DIR_NAME))
-            .ok()
-            .map(|header| header.top.kdf.memory_kib);
-        let lower = lower_unlock_ram(backup_zip_header(&dest).as_ref(), vault_kib);
+        let vault_header = load_header(vault_dir.join(STORE_DIR_NAME)).ok();
+        let vault = ZipsOf::from_header(vault_header.as_ref());
+        let (header, embedded_id) = backup_zip_meta(&dest);
+        let entry_vault_id = embedded_id.unwrap_or_else(|| zip.id.clone());
         Ok(BackupEntry {
             key: entry_key(parsed.folder, true, &file),
             created_at: crate::time::filename_stamp_to_iso(&zip.stamp).unwrap_or_default(),
             stamp: zip.stamp,
             file_name: file,
             name: named,
+            vault_id: entry_vault_id,
             size_bytes,
             saved: true,
             path: dest,
-            lower_unlock_ram: lower,
+            lower_unlock_ram: lower_unlock_ram(header.as_ref(), vault.unlock_kib),
+            higher_unlock_ram: higher_unlock_ram(header.as_ref(), vault.unlock_kib),
+            different_password: different_password(header.as_ref(), vault),
         })
     })
 }
@@ -2049,13 +2141,17 @@ pub(super) fn set_aside_name(name: &str) -> String {
     format!("{name}{SET_ASIDE_SUFFIX}")
 }
 
-/// Copy backups of this vault into `dest_dir` as the job `job_id`. One keeps
-/// its own file name; several go into one Stored zip, `upriv-backups-<id>.zip`.
-/// A name already in the folder is never replaced: the file takes the next
-/// free number after an underscore (`<stamp>-<id>_2.zip`,
-/// `upriv-backups-<id>_2.zip`), which no vault id holds, so the copy never
-/// reads as a backup of another vault, and the export logs
-/// `backup_export_numbered`. A stopped or failed export leaves no file.
+/// Export backups of this vault into `dest_dir` as the job `job_id`. Each
+/// exported backup is a Stored `.zip` holding its vault in
+/// `<stem>/<backup_vault_id>/` (the same two-folder package a vault export
+/// writes). One backup is written as `<name>-backup.zip` when named or
+/// `<stamp>-<id>-backup.zip` when unnamed; several go into one Stored zip,
+/// `upriv-backups-<id>.zip`, holding each backup as its own packaged
+/// `-backup.zip` inside `upriv-backups-<id>/`. A name already in the folder
+/// is never replaced: the file takes the next free number after an underscore
+/// (`<stem>_2.zip`, `upriv-backups-<id>_2.zip`, with its outer folder named
+/// the same) and the export logs `backup_export_numbered`. A stopped or failed
+/// export leaves no file.
 ///
 /// Backups are frozen files, so this vault may be open and every other export
 /// stays free. Until the export ends, delete and rename of this vault refuse,
@@ -2093,29 +2189,78 @@ fn write_backup_export(
         // The close of the core of an app that went away writes and prunes these zips.
         refuse_if_held_elsewhere(root, vault_id)?;
         let sources = backup_export_sources(root, vault_id, keys)?;
-        let zips = sources.iter().map(|(_, path)| path.clone()).collect();
+        let zips = sources.iter().map(|source| source.path.clone()).collect();
         Ok((BackupReadGuard::enter(&vault_dir, zips)?, sources))
     })?;
-    let mut total = 0u64;
-    for (_, path) in &sources {
-        total = total.saturating_add(crate::host_fs::metadata(path)?.len());
-    }
-    job.set_total(total);
     let stem = match sources.as_slice() {
-        [(name, _)] => name.strip_suffix(".zip").unwrap_or(name).to_string(),
+        [single] => single_backup_export_stem(&single.file),
         _ => format!("upriv-backups-{vault_id}"),
     };
     let target = NumberedExportTarget::new(dest_dir, NumberedExportName::new(&stem, "zip"))?;
+    let outer_stem = target.stem();
     target.write(
         root,
         job,
         UnfinishedWork::BackupExport,
         Some(vault_id),
         |partial| match sources.as_slice() {
-            [(_, source)] => super::zip_io::copy_file_to_path(source, partial, job),
-            bundle => super::zip_io::zip_files_to_path(bundle, partial, job),
+            [single] => super::zip_io::repackage_store_zip_to_path(
+                &single.path,
+                &super::package::Package::new(&outer_stem, &single.vault_id),
+                partial,
+                job,
+            ),
+            bundle => {
+                let entries: Vec<(String, PathBuf, String)> = bundle
+                    .iter()
+                    .map(|item| {
+                        (
+                            item.bundle_name.clone(),
+                            item.path.clone(),
+                            item.vault_id.clone(),
+                        )
+                    })
+                    .collect();
+                super::zip_io::zip_packaged_backups_to_path(&outer_stem, &entries, partial, job)
+            }
         },
     )
+}
+
+/// Export file stem for a single backup zip: `<name>-backup` when named, or
+/// `<stamp>-<id>-backup` when unnamed.
+fn single_backup_export_stem(file_name: &str) -> String {
+    if let Some(parsed) = parse_zip_name(file_name) {
+        let named = parsed.name.trim();
+        if !named.is_empty() && named != "." && named != ".." && !named.contains(['/', '\\']) {
+            return format!("{named}-backup");
+        }
+    }
+    let base = file_name.strip_suffix(".zip").unwrap_or(file_name);
+    format!("{base}-backup")
+}
+
+/// The vault folder id written inside an exported backup zip: `[vault].id`
+/// from the backup's own `config.toml`, falling back to its filename id, then
+/// the current vault's id.
+fn backup_export_vault_id(
+    source: &Path,
+    file_name: &str,
+    current_vault_id: &str,
+) -> Result<String> {
+    let (_, embedded_id) = backup_zip_meta(source);
+    if let Some(id) = embedded_id.and_then(|id| {
+        let trimmed = id.trim();
+        crate::paths::slug_id_is_valid(trimmed).then(|| trimmed.to_string())
+    }) {
+        return Ok(id);
+    }
+    if let Some(parsed) = parse_zip_name(file_name) {
+        if crate::paths::slug_id_is_valid(&parsed.id) {
+            return Ok(parsed.id);
+        }
+    }
+    Ok(crate::paths::vault_id_component(current_vault_id)?.to_string())
 }
 
 /// `backup_export_numbered` when the name was taken and the file got a number.
@@ -2133,58 +2278,84 @@ fn log_backup_export_numbered(vault_id: &str, written: &Result<ExportedFile>) {
     log_event(LogLevel::Info, "backup_export_numbered", &fields);
 }
 
-/// Each backup to export once, with the name it takes in a bundle. Zips that
-/// share a file name are told apart by their folder: `saves-<file>` for a
-/// pin, `<folder>-<file>` for a zip outside the data folder.
+struct BackupExportSource {
+    file: String,
+    bundle_name: String,
+    path: PathBuf,
+    vault_id: String,
+}
+
+/// Each backup to export once, with the `-backup.zip` name it takes in a
+/// bundle and its internal vault id. Zips that share a name are told apart by
+/// their folder (`saves-<stem>.zip` when the same file sits in standard and
+/// `saves/`, `<folder>-<stem>.zip` outside the data folder), or numbered
+/// (`<stem>_2.zip`, …) when two distinct backups share a display name.
 fn backup_export_sources(
     root: &VaultRoot,
     vault_id: &str,
     keys: &[String],
-) -> Result<Vec<(String, PathBuf)>> {
+) -> Result<Vec<BackupExportSource>> {
     if keys.is_empty() {
         return Err(UprivError::VaultPathNotFound(vault_id.into()));
     }
     let mut seen = std::collections::BTreeSet::new();
-    let mut rows: Vec<(String, String, bool, PathBuf)> = Vec::new();
+    let mut rows: Vec<(String, String, bool, PathBuf, String)> = Vec::new();
     for key in keys {
         let parsed = parse_backup_key(key)?;
         let path = locate_backup_zip(root, vault_id, key)?;
         if !seen.insert(path.clone()) {
             continue;
         }
+        let entry_vault_id = backup_export_vault_id(&path, parsed.file, vault_id)?;
         rows.push((
             parsed.file.to_string(),
             parsed.folder.to_string(),
             parsed.saved,
             path,
+            entry_vault_id,
         ));
     }
     // The zips that keep their plain name come first: the data folder, standard ones.
-    rows.sort_by_key(|(_, folder, saved, _)| (folder != DATA_FOLDER_REF, *saved));
+    rows.sort_by_key(|(_, folder, saved, _, _)| (folder != DATA_FOLDER_REF, *saved));
+    let non_saved_files: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter(|(_, _, saved, _, _)| !*saved)
+        .map(|(file, _, _, _, _)| file.clone())
+        .collect();
     let mut used = std::collections::BTreeSet::new();
-    let mut entries: Vec<(String, PathBuf)> = Vec::new();
-    for (file, folder, saved, path) in rows {
-        let mut candidates = vec![file.clone()];
-        if saved {
-            candidates.push(format!("saves-{file}"));
+    let mut entries: Vec<BackupExportSource> = Vec::new();
+    for (file, folder, saved, path, entry_vault_id) in rows {
+        let stem = single_backup_export_stem(&file);
+        let mut candidates = vec![format!("{stem}.zip")];
+        if saved && non_saved_files.contains(&file) {
+            candidates.push(format!("saves-{stem}.zip"));
         }
         if folder != DATA_FOLDER_REF {
-            candidates.push(format!("{folder}-{file}"));
+            candidates.push(format!("{folder}-{stem}.zip"));
             if saved {
-                candidates.push(format!("{folder}-saves-{file}"));
+                candidates.push(format!("{folder}-saves-{stem}.zip"));
             }
         }
-        let Some(entry_name) = candidates
+        let bundle_name = match candidates
             .into_iter()
             .find(|candidate| !used.contains(candidate))
-        else {
-            return Err(UprivError::VaultStoreInvalid {
-                path,
-                detail: "two backups share an export name".into(),
-            });
+        {
+            Some(name) => name,
+            None => (2u32..)
+                .map(|n| format!("{stem}_{n}.zip"))
+                .find(|candidate| !used.contains(candidate))
+                .ok_or_else(|| UprivError::VaultStoreInvalid {
+                    path: path.clone(),
+                    detail: "two backups share an export name".into(),
+                })?,
         };
-        used.insert(entry_name.clone());
-        entries.push((entry_name, path));
+        used.insert(bundle_name.clone());
+        entries.push(BackupExportSource {
+            file,
+            bundle_name,
+            path,
+            vault_id: entry_vault_id,
+        });
     }
     Ok(entries)
 }
@@ -2999,9 +3170,14 @@ mode = "encrypted_dir"
             &test_job_id(),
         )
         .unwrap();
+        let expected_name = format!("{}-backup.zip", name.strip_suffix(".zip").unwrap());
         assert_eq!(
             zip_entry_names(&bundle.path),
-            vec![name.clone(), format!("saves-{name}")]
+            vec![
+                "upriv-backups-notes/".to_string(),
+                format!("upriv-backups-notes/{expected_name}"),
+                format!("upriv-backups-notes/saves-{expected_name}"),
+            ]
         );
         let key = format!("data/{name}");
         delete_keys(&root, &[key.clone(), key]).unwrap();
@@ -3099,18 +3275,54 @@ mode = "encrypted_dir"
         key.rsplit('/').next().unwrap()
     }
 
+    fn backup_export_name(key: &str) -> String {
+        format!("{}.zip", single_backup_export_stem(file_of(key)))
+    }
+
+    fn zip_payload_bytes(path: &Path) -> u64 {
+        let archive = zip::ZipArchive::new(crate::host_fs::File::open(path).unwrap()).unwrap();
+        let mut total = 0u64;
+        let mut archive = archive;
+        for index in 0..archive.len() {
+            let entry = archive.by_index_raw(index).unwrap();
+            if !entry.is_dir() {
+                total += entry.size();
+            }
+        }
+        total
+    }
+
     #[test]
-    fn one_backup_is_copied_under_its_own_name() {
+    fn one_backup_exports_packaged_under_its_vault_id() {
         let (_tmp, root, name, _) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
         let stamps = std::slice::from_ref(&name);
         let written = export_backups(&root, "notes", stamps, out.path(), &test_job_id()).unwrap();
-        assert_eq!(written.path, out.path().join(file_of(&name)));
+        assert_eq!(written.path, out.path().join(backup_export_name(&name)));
         assert_eq!(written.number, 1);
-        let source = locate_backup_zip(&root, "notes", &name).unwrap();
         let bytes = crate::host_fs::read(&written.path).unwrap();
-        assert_eq!(bytes, crate::host_fs::read(&source).unwrap());
         assert_eq!(written.size, bytes.len() as u64);
+
+        let stem = single_backup_export_stem(file_of(&name));
+        let names = zip_entry_names(&written.path);
+        assert!(names.contains(&format!("{stem}/")));
+        assert!(names.contains(&format!("{stem}/notes/")));
+        assert!(names.contains(&format!("{stem}/notes/README.md")));
+        assert!(names.contains(&format!("{stem}/notes/config.toml")));
+        assert!(names.contains(&format!("{stem}/notes/store/header/vault.header")));
+
+        // Imports cleanly and preserves settings and store contents.
+        let carried = crate::vault::read_import_zip_bytes_settings(&bytes).unwrap();
+        assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
+        let imported = crate::vault::import_store_zip(
+            &root,
+            sample_config("from-export", "From export"),
+            &bytes,
+            &test_job_id(),
+        )
+        .unwrap();
+        crate::vault::open_vault(&root, &imported, b"pass-word-ok").unwrap();
+        crate::vault::close_vault(&root, &imported).unwrap();
     }
 
     #[test]
@@ -3119,11 +3331,11 @@ mode = "encrypted_dir"
         let out = tempfile::tempdir().unwrap();
         let stamps = [name.clone(), name.clone()];
         let written = export_backups(&root, "notes", &stamps, out.path(), &test_job_id()).unwrap();
-        assert_eq!(written.path, out.path().join(file_of(&name)));
+        assert_eq!(written.path, out.path().join(backup_export_name(&name)));
     }
 
     #[test]
-    fn several_backups_are_one_stored_zip_named_for_the_vault() {
+    fn several_backups_are_one_stored_zip_holding_packaged_backup_zips() {
         let (_tmp, root, first, second) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
         let stamps = [first.clone(), second.clone()];
@@ -3134,21 +3346,51 @@ mode = "encrypted_dir"
             crate::host_fs::metadata(&written.path).unwrap().len()
         );
 
+        let single_dir = tempfile::tempdir().unwrap();
+        let single_first = export_backups(
+            &root,
+            "notes",
+            std::slice::from_ref(&first),
+            single_dir.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let single_first_bytes = crate::host_fs::read(&single_first.path).unwrap();
+
         let mut archive =
             zip::ZipArchive::new(crate::host_fs::File::open(&written.path).unwrap()).unwrap();
         let mut names = Vec::new();
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).unwrap();
             assert_eq!(entry.compression(), zip::CompressionMethod::Stored);
+            if entry.is_dir() {
+                assert_eq!(entry.name(), "upriv-backups-notes/");
+                continue;
+            }
+            let entry_name = entry.name().to_string();
+            let file_only = entry_name
+                .strip_prefix("upriv-backups-notes/")
+                .expect("bundle outer folder");
+            let inner_stem = file_only.strip_suffix(".zip").unwrap();
             let mut body = Vec::new();
             std::io::Read::read_to_end(&mut entry, &mut body).unwrap();
-            let source =
-                locate_backup_zip(&root, "notes", &format!("data/{}", entry.name())).unwrap();
-            assert_eq!(body, crate::host_fs::read(&source).unwrap());
-            names.push(entry.name().to_string());
+            if file_only == backup_export_name(&first) {
+                assert_eq!(body, single_first_bytes);
+            }
+            let inner = zip::ZipArchive::new(std::io::Cursor::new(&body)).unwrap();
+            let inner_names: Vec<String> = inner.file_names().map(str::to_string).collect();
+            assert!(inner_names.contains(&format!("{inner_stem}/")));
+            assert!(inner_names.contains(&format!("{inner_stem}/notes/")));
+            assert!(inner_names.contains(&format!("{inner_stem}/notes/store/header/vault.header")));
+            let carried = crate::vault::read_import_zip_bytes_settings(&body).unwrap();
+            assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
+            names.push(entry_name);
         }
         names.sort();
-        let mut expected = vec![file_of(&first).to_string(), file_of(&second).to_string()];
+        let mut expected = vec![
+            format!("upriv-backups-notes/{}", backup_export_name(&first)),
+            format!("upriv-backups-notes/{}", backup_export_name(&second)),
+        ];
         expected.sort();
         assert_eq!(names, expected);
     }
@@ -3157,11 +3399,12 @@ mode = "encrypted_dir"
     fn a_taken_name_gets_the_next_free_number_and_nothing_is_replaced() {
         let (_tmp, root, first, second) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
-        let older = out.path().join(file_of(&first));
+        let expected_file = backup_export_name(&first);
+        let older = out.path().join(&expected_file);
         crate::host_fs::write(&older, b"older").unwrap();
         let stamps = std::slice::from_ref(&first);
         let written = export_backups(&root, "notes", stamps, out.path(), &test_job_id()).unwrap();
-        let stem = file_of(&first).strip_suffix(".zip").unwrap();
+        let stem = expected_file.strip_suffix(".zip").unwrap();
         assert_eq!(written.path, out.path().join(format!("{stem}_2.zip")));
         assert_eq!(written.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older");
@@ -3239,7 +3482,7 @@ mode = "encrypted_dir"
             .iter()
             .map(|name| {
                 let path = locate_backup_zip(&root, "notes", name).unwrap();
-                crate::host_fs::metadata(path).unwrap().len()
+                zip_payload_bytes(&path)
             })
             .sum();
         // Every byte is in, so the job is in its last step.
@@ -3895,6 +4138,7 @@ mode = "encrypted_dir"
             parse_zip_name("20260101000000-notes Trip 2.zip"),
             Some(ZipName {
                 stamp: "20260101000000".into(),
+                id: "notes".into(),
                 name: "Trip 2".into(),
             })
         );
@@ -3990,9 +4234,14 @@ mode = "encrypted_dir"
             &test_job_id(),
         )
         .unwrap();
+        let expected_name = format!("{}-backup.zip", name.strip_suffix(".zip").unwrap());
         assert_eq!(
             zip_entry_names(&bundle.path),
-            vec![name.clone(), format!("{}-{name}", written.folder)]
+            vec![
+                "upriv-backups-notes/".to_string(),
+                format!("upriv-backups-notes/{expected_name}"),
+                format!("upriv-backups-notes/{}-{expected_name}", written.folder),
+            ]
         );
     }
 
@@ -4434,5 +4683,243 @@ mode = "encrypted_dir"
             .unwrap()
             .unwrap();
         assert!(saved.backups_deleting.is_empty());
+    }
+
+    #[test]
+    fn backup_entry_reports_lower_and_higher_unlock_ram_against_the_vault() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            PASSWORD,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", PASSWORD).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/doc.txt", b"secret content").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        let original_m32 = list_backups(&root, "notes").unwrap().remove(0);
+        assert!(!original_m32.lower_unlock_ram);
+        assert!(!original_m32.higher_unlock_ram);
+
+        // Raise vault RAM M32 -> M64: earlier M32 backup reports lower_unlock_ram.
+        crate::vault::change_vault_kdf(
+            &root,
+            "notes",
+            PASSWORD,
+            KdfUnlockPreset::M64,
+            &test_job_id(),
+        )
+        .unwrap();
+        let saved_m64 = save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        assert!(!saved_m64.entry.lower_unlock_ram);
+        assert!(!saved_m64.entry.higher_unlock_ram);
+
+        let listed_m64 = list_backups(&root, "notes").unwrap();
+        let low = listed_m64
+            .iter()
+            .find(|e| e.key == original_m32.key)
+            .unwrap();
+        assert!(low.lower_unlock_ram);
+        assert!(!low.higher_unlock_ram);
+
+        // Lower vault RAM M64 -> M32: the M64 save reports higher_unlock_ram.
+        crate::vault::change_vault_kdf(
+            &root,
+            "notes",
+            PASSWORD,
+            KdfUnlockPreset::M32,
+            &test_job_id(),
+        )
+        .unwrap();
+        let listed_m32 = list_backups(&root, "notes").unwrap();
+        let same = listed_m32
+            .iter()
+            .find(|e| e.key == original_m32.key)
+            .unwrap();
+        let high = listed_m32
+            .iter()
+            .find(|e| e.key == saved_m64.entry.key)
+            .unwrap();
+        assert!(!same.lower_unlock_ram);
+        assert!(!same.higher_unlock_ram);
+        assert!(!high.lower_unlock_ram);
+        assert!(high.higher_unlock_ram);
+    }
+
+    #[test]
+    fn backup_entry_reports_vault_id_from_inside_each_zip_across_renames() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            PASSWORD,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", PASSWORD).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/a.txt", b"v1").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        let original = list_backups(&root, "notes").unwrap().remove(0);
+        assert_eq!(original.vault_id, "notes");
+
+        crate::vault::rename_vault(&root, "notes", "Journal").unwrap();
+        let after_rename = save_backup_now(&root, "journal", &test_job_id()).unwrap();
+        assert_eq!(after_rename.entry.vault_id, "journal");
+
+        let listed = list_backups(&root, "journal").unwrap();
+        let old_in_list = listed
+            .iter()
+            .find(|e| e.file_name == original.file_name)
+            .unwrap();
+        let new_in_list = listed
+            .iter()
+            .find(|e| e.file_name == after_rename.entry.file_name)
+            .unwrap();
+        assert_eq!(old_in_list.vault_id, "notes");
+        assert_eq!(new_in_list.vault_id, "journal");
+    }
+
+    #[test]
+    fn named_backup_exports_under_its_backup_name_with_its_vault_id_folder() {
+        let (_tmp, root, first, second) = vault_with_two_backups();
+        let renamed_first = rename_backup(&root, "notes", &first, "Before trip").unwrap();
+        let renamed_second = rename_backup(&root, "notes", &second, "Before trip").unwrap();
+        // Rename the vault so the exported backup proves it uses its own internal id ("notes").
+        crate::vault::rename_vault(&root, "notes", "Journal").unwrap();
+
+        let out = tempfile::tempdir().unwrap();
+        let exported = export_backups(
+            &root,
+            "journal",
+            std::slice::from_ref(&renamed_first.key),
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(exported.path, out.path().join("Before trip-backup.zip"));
+        let names = zip_entry_names(&exported.path);
+        assert!(names.contains(&"Before trip-backup/".to_string()));
+        assert!(names.contains(&"Before trip-backup/notes/".to_string()));
+        assert!(names.contains(&"Before trip-backup/notes/store/header/vault.header".to_string()));
+
+        let collision = export_backups(
+            &root,
+            "journal",
+            std::slice::from_ref(&renamed_first.key),
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(collision.path, out.path().join("Before trip-backup_2.zip"));
+        let collision_names = zip_entry_names(&collision.path);
+        assert!(collision_names.contains(&"Before trip-backup_2/notes/".to_string()));
+
+        // Two distinct backups sharing a display name get distinct entries in a bundle.
+        let bundle = export_backups(
+            &root,
+            "journal",
+            &[renamed_first.key.clone(), renamed_second.key.clone()],
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(bundle.path, out.path().join("upriv-backups-journal.zip"));
+        assert_eq!(
+            zip_entry_names(&bundle.path),
+            vec![
+                "upriv-backups-journal/".to_string(),
+                "upriv-backups-journal/Before trip-backup.zip".to_string(),
+                "upriv-backups-journal/Before trip-backup_2.zip".to_string(),
+            ]
+        );
+
+        // A backup name containing `..` inside its label (e.g. `Jan..Feb`) is a
+        // valid single file segment and exports in a multi-backup bundle too.
+        let dotted = rename_backup(&root, "journal", &renamed_second.key, "Jan..Feb").unwrap();
+        let dotted_bundle = export_backups(
+            &root,
+            "journal",
+            &[renamed_first.key, dotted.key],
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(
+            zip_entry_names(&dotted_bundle.path),
+            vec![
+                "upriv-backups-journal_2/".to_string(),
+                "upriv-backups-journal_2/Before trip-backup.zip".to_string(),
+                "upriv-backups-journal_2/Jan..Feb-backup.zip".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn backup_entry_marks_backups_from_a_different_password_generation() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            PASSWORD,
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        open_vault(&root, "notes", PASSWORD).unwrap();
+        crate::vault::fs_write_file(&root, "notes", "/secret.txt", b"payload").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        let before = list_backups(&root, "notes").unwrap().remove(0);
+        assert!(!before.different_password);
+
+        // Changing unlock RAM alone keeps the same password generation.
+        crate::vault::change_vault_kdf(
+            &root,
+            "notes",
+            PASSWORD,
+            KdfUnlockPreset::M64,
+            &test_job_id(),
+        )
+        .unwrap();
+        let after_ram = list_backups(&root, "notes").unwrap().remove(0);
+        assert!(after_ram.lower_unlock_ram);
+        assert!(!after_ram.different_password);
+
+        // Changing the password advances `since`: earlier backups and Back up first are marked.
+        let changed = crate::vault::change_vault_password(
+            &root,
+            "notes",
+            PASSWORD,
+            b"new-password-ok",
+            true,
+            "",
+            &test_job_id(),
+        )
+        .unwrap();
+        let back_up_first_name = changed.backup.expect("Back up first save written");
+        let after_pw_save = save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        assert!(!after_pw_save.entry.different_password);
+
+        let listed = list_backups(&root, "notes").unwrap();
+        let old_entry = listed.iter().find(|e| e.key == before.key).unwrap();
+        let pre_change_save = listed
+            .iter()
+            .find(|e| e.file_name == back_up_first_name)
+            .unwrap();
+        let post_change_save = listed
+            .iter()
+            .find(|e| e.key == after_pw_save.entry.key)
+            .unwrap();
+        assert!(old_entry.different_password);
+        assert!(old_entry.lower_unlock_ram);
+        assert!(pre_change_save.different_password);
+        assert!(!pre_change_save.lower_unlock_ram);
+        assert!(!post_change_save.different_password);
+
+        // Renaming an earlier-password backup preserves its different_password flag.
+        let renamed = rename_backup(&root, "notes", &before.key, "Old snapshot").unwrap();
+        assert!(renamed.different_password);
     }
 }

@@ -20,17 +20,32 @@ function keyFileName(key: string): string {
   return key.slice(key.lastIndexOf("/") + 1);
 }
 
+const NAMED_BACKUP_FILE_RE = /^\d{14}-[a-z0-9-]+ (.+)\.zip$/;
+
 /**
- * The file an export of the backups `keys` writes into its folder: one keeps
- * its own name, several go into `upriv-backups-<id>.zip`. While that name is
- * taken core adds the next free `number` after an underscore
- * (`{name}_2.zip`, `export_backups`), which no vault id holds, so the copy
- * never reads as a backup of another vault.
+ * Stem for exporting a single backup: `<name>-backup` when named, or
+ * `<stamp>-<id>-backup` when unnamed.
+ */
+function singleBackupExportStem(fileName: string): string {
+  const named = NAMED_BACKUP_FILE_RE.exec(fileName)?.[1]?.trim() ?? "";
+  const base =
+    named && named !== "." && named !== ".." && !named.includes("/") && !named.includes("\\")
+      ? named
+      : fileName.replace(/\.zip$/, "");
+  return `${base}-backup`;
+}
+
+/**
+ * The file an export of the backups `keys` writes into its folder: one named
+ * backup exports as `<name>-backup.zip`, one unnamed backup exports as
+ * `<stamp>-<id>-backup.zip`, and several go into `upriv-backups-<id>.zip`.
+ * While that name is taken core adds the next free `number` after an
+ * underscore (`{stem}_2.zip`, `export_backups`).
  */
 export function backupExportFilename(keys: readonly string[], vaultId: string, number = 1): string {
   const stem =
     keys.length === 1
-      ? keyFileName(keys[0]).replace(/\.zip$/, "")
+      ? singleBackupExportStem(keyFileName(keys[0]))
       : `upriv-backups-${vaultId.trim()}`;
   return number > 1 ? `${stem}_${number}.zip` : `${stem}.zip`;
 }

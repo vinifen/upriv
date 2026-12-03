@@ -234,43 +234,71 @@ pub(crate) struct VaultListEntry {
 
 /// List vaults under `root` by scanning `.upriv/vaults/*/config.toml`.
 ///
-/// Directories without a valid `config.toml` (or with `[vault].id` ≠ folder name)
-/// are **skipped** and reported on stderr. Invalid `[mount]` is logged as a warning
-/// but the vault is still listed (strict mount validation runs on open/save).
+/// A directory that holds a real `store/` (and is not an unfinished create)
+/// whose `config.toml` is corrupt/missing or whose directory was renamed on
+/// disk is recovered automatically: corrupt `config.toml` is quarantined as
+/// `config.toml.corrupt.<stamp>` and replaced with a safe `encrypted_dir`
+/// default (unlocked folder off); a renamed folder is normalized to a valid
+/// slug id and its `[vault].id` synced. Non-vault directories (no `store/`)
+/// are skipped.
 /// Sort is by `[vault].order` ascending, then `display_name` (casefold), then `id`
 /// (casefold) for a stable tie-break.
-///
-/// Id ↔ dirname matching is **exact** (see `vault_config`); sort casefold is display-only.
-///
 pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>> {
     let vaults_dir = root.vaults_dir();
     if !vaults_dir.host_is_dir() {
         return Ok(Vec::new());
     }
 
-    let mut entries = Vec::new();
-    let mut skipped = 0usize;
+    // Snapshot child directories before any recovery rename so a renamed
+    // directory is never visited twice in one scan.
+    let mut dirs = Vec::new();
     for entry in crate::host_fs::read_dir(&vaults_dir)? {
         let entry = entry?;
-        if !entry.file_type()?.host_is_dir() {
+        let ft = entry.file_type()?;
+        if ft.is_symlink() || !ft.host_is_dir() {
             continue;
         }
-        let vault_dir = entry.path();
+        dirs.push(entry.path());
+    }
+    dirs.sort();
+
+    let mut entries = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut skipped = 0usize;
+    for vault_dir in dirs {
         match load_vault_config(&vault_dir) {
             Ok(config) => {
-                entries.push(VaultListEntry {
-                    id: config.vault.id.clone(),
-                    display_name: config.vault.display_name.clone(),
-                    order: config.vault.order,
-                    note: config.vault.note.clone(),
-                    hidden: config.vault.hidden,
-                    password_hint: config.vault.password_hint.clone(),
-                    storage_mode: config.storage_mode(),
-                    vault_dir,
-                    config,
-                });
+                if seen_ids.insert(config.vault.id.clone()) {
+                    entries.push(VaultListEntry {
+                        id: config.vault.id.clone(),
+                        display_name: config.vault.display_name.clone(),
+                        order: config.vault.order,
+                        note: config.vault.note.clone(),
+                        hidden: config.vault.hidden,
+                        password_hint: config.vault.password_hint.clone(),
+                        storage_mode: config.storage_mode(),
+                        vault_dir,
+                        config,
+                    });
+                }
             }
             Err(error) => {
+                if let Some((recovered_dir, config)) = recover_vault_dir(&vaults_dir, &vault_dir) {
+                    if seen_ids.insert(config.vault.id.clone()) {
+                        entries.push(VaultListEntry {
+                            id: config.vault.id.clone(),
+                            display_name: config.vault.display_name.clone(),
+                            order: config.vault.order,
+                            note: config.vault.note.clone(),
+                            hidden: config.vault.hidden,
+                            password_hint: config.vault.password_hint.clone(),
+                            storage_mode: config.storage_mode(),
+                            vault_dir: recovered_dir,
+                            config,
+                        });
+                    }
+                    continue;
+                }
                 skipped += 1;
                 let id = vault_dir
                     .file_name()
@@ -308,6 +336,101 @@ pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>
     });
 
     Ok(entries)
+}
+
+/// Recover a vault directory whose `config.toml` is missing/corrupt or whose
+/// directory name differs from `[vault].id`. Only touches directories that
+/// hold a real `store/` and do not carry an unfinished-create marker.
+fn recover_vault_dir(vaults_dir: &Path, vault_dir: &Path) -> Option<(PathBuf, VaultConfig)> {
+    let store_dir = vault_dir.join(crate::paths::STORE_DIR_NAME);
+    let store_meta = crate::host_fs::symlink_metadata(&store_dir).ok()?;
+    if store_meta.file_type().is_symlink() || !store_meta.host_is_dir() {
+        return None;
+    }
+    if unfinished::has_creating_marker(vault_dir) {
+        return None;
+    }
+    let orig_name = vault_dir.file_name()?.to_str()?.to_string();
+    let (final_dir, final_id) = if crate::paths::slug_id_is_valid(&orig_name) {
+        (vault_dir.to_path_buf(), orig_name.clone())
+    } else {
+        let base = crate::paths::slug_from_name(&orig_name);
+        let mut renamed = None;
+        for n in 1u32..1000 {
+            let candidate = if n == 1 {
+                base.clone()
+            } else {
+                let suffix = format!("-{n}");
+                let max_prefix = crate::paths::VAULT_NAME_MAX_LEN.saturating_sub(suffix.len());
+                let prefix = base[..base.len().min(max_prefix)].trim_end_matches('-');
+                let prefix = if prefix.is_empty() { "vault" } else { prefix };
+                format!("{prefix}{suffix}")
+            };
+            let target = vaults_dir.join(&candidate);
+            match crate::host_fs::rename_no_replace(vault_dir, &target) {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    let _ = crate::paths::sync_dir_durable(vaults_dir);
+                    renamed = Some((target, candidate));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return None,
+            }
+        }
+        renamed?
+    };
+
+    if let Some(mut parsed) = crate::config::vault_config::parse_vault_config_any_id(&final_dir) {
+        parsed.vault.id = final_id.clone();
+        if crate::config::vault_config::normalize_and_validate_display_name(
+            &parsed.vault.display_name,
+        )
+        .is_err()
+        {
+            parsed.vault.display_name = recovered_display_name(&final_dir, &orig_name, &final_id);
+        }
+        if crate::config::save_vault_config(&final_dir, &parsed).is_ok() {
+            crate::logging::log_event(
+                crate::logging::LogLevel::Warn,
+                "vault_config_id_repaired",
+                &[("id", final_id.as_str())],
+            );
+            return Some((final_dir, parsed));
+        }
+        return None;
+    }
+
+    let cfg_path = crate::config::vault_config::vault_config_path(&final_dir);
+    let _ = crate::paths::quarantine_corrupt_file(&cfg_path);
+    let display_name = recovered_display_name(&final_dir, &orig_name, &final_id);
+    let recovered =
+        crate::config::vault_config::default_recovered_config(final_id.clone(), display_name);
+    if crate::config::save_vault_config(&final_dir, &recovered).is_ok() {
+        crate::logging::log_event(
+            crate::logging::LogLevel::Warn,
+            "vault_config_recovered",
+            &[("id", final_id.as_str())],
+        );
+        return Some((final_dir, recovered));
+    }
+    None
+}
+
+fn recovered_display_name(vault_dir: &Path, orig_dir_name: &str, fallback_id: &str) -> String {
+    if let Ok(Some(saved)) = persistence::load_vault_persistence(vault_dir) {
+        if let Ok(valid) =
+            crate::config::vault_config::normalize_and_validate_display_name(&saved.display_name)
+        {
+            return valid;
+        }
+    }
+    if let Ok(valid) =
+        crate::config::vault_config::normalize_and_validate_display_name(orig_dir_name)
+    {
+        return valid;
+    }
+    fallback_id.to_string()
 }
 
 fn listed_persistence(
@@ -1066,5 +1189,98 @@ mode = "encrypted_dir"
                 crate::host_fs::copy(entry.path(), to).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn corrupt_vault_config_is_quarantined_and_recovered_as_encrypted() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        crate::host_fs::write(vault_dir.join("config.toml"), b"[vault\nbroken =").unwrap();
+
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "notes");
+        assert_eq!(listed[0].display_name, "My Notes");
+        assert_eq!(listed[0].storage_mode, VaultStorageMode::EncryptedDir);
+
+        let quarantined: Vec<_> = std::fs::read_dir(&vault_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("config.toml.corrupt."))
+            })
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(
+            std::fs::read(quarantined[0].path()).unwrap(),
+            b"[vault\nbroken ="
+        );
+
+        let recovered_cfg = load_vault_config(&vault_dir).unwrap();
+        assert_eq!(
+            recovered_cfg.unlocked_folder.encrypted,
+            crate::folder_list::unlocked::EncryptedSwitch::Off
+        );
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn os_renamed_vault_folder_is_listed_and_unlockable() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "My Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
+
+        // Case 1: renamed to another valid slug.
+        let orig = root.vaults_dir().join("notes");
+        let slug_renamed = root.vaults_dir().join("work-notes");
+        std::fs::rename(&orig, &slug_renamed).unwrap();
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "work-notes");
+        assert_eq!(listed[0].display_name, "My Notes");
+        open_vault(&root, "work-notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "work-notes").unwrap();
+
+        // Case 2: renamed with spaces and uppercase letters.
+        let free_renamed = root.vaults_dir().join("My Renamed Vault");
+        std::fs::rename(&slug_renamed, &free_renamed).unwrap();
+        let listed = list_vaults(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "my-renamed-vault");
+        assert_eq!(listed[0].display_name, "My Notes");
+        open_vault(&root, "my-renamed-vault", b"pass-word-ok").unwrap();
+        close_vault(&root, "my-renamed-vault").unwrap();
+    }
+
+    #[test]
+    fn non_vault_and_unfinished_create_dirs_are_not_auto_recovered() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let stray = root.vaults_dir().join("random-dir");
+        std::fs::create_dir_all(&stray).unwrap();
+
+        let creating = root.vaults_dir().join("in-progress");
+        std::fs::create_dir_all(creating.join("store")).unwrap();
+        std::fs::write(creating.join(".upriv-creating"), b"token").unwrap();
+
+        let listed = list_vaults(&root).unwrap();
+        assert!(listed.is_empty());
+        assert!(!stray.join("config.toml").exists());
+        assert!(!creating.join("config.toml").exists());
     }
 }

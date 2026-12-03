@@ -85,14 +85,14 @@ The close writes its zip after the keys are gone: the plain closing pass, releas
 
 ### Import / export
 
-Export offers **two** payloads. Import offers the same two choices. A chosen `.zip` is classified from its central directory: `store/header/vault.header` at the zip root (a backup) or in the vault folder of an export's package is the store-zip copy; otherwise the documents are wrapped into a new `store/`. A file merely named `vault.header`, a `store/` in one folder, or a root `config.toml` alone, is not that marker. A documents `.zip` is never sent through the store-zip copy, and a store `.zip` is never encrypted as documents. Files stay **outside** `.upriv`.
+Export offers **two** payloads. Import offers the same two choices. A chosen `.zip` is classified from its central directory: `store/header/vault.header` at the zip root (an internal backup) or in the vault folder of an export's package (`<vault_id>/store/header/vault.header`) is the store-zip copy; otherwise the documents are wrapped into a new `store/`. A file merely named `vault.header`, a `store/` nested two folders deep, or a root `config.toml` alone, is not that marker. A documents `.zip` is never sent through the store-zip copy, and a store `.zip` is never encrypted as documents. Files stay **outside** `.upriv`.
 
-**The package.** Every export holds its vault in a package: one folder named like the export file (without its extension), which carries the vault's name as the person typed it, holding one folder named after the vault's id, which holds the vault: `My notes-upriv/my-notes/…`. An import names the new vault after the name the settings it carries hold (a store zip always carries them; a `.7z` or plain-text `.zip` while its settings toggle was on), or after that inner folder when it carries none, so renaming the file (`My notes-upriv_2.zip`) never renames the vault. Backups are not exports: a backup zip keeps its envelope at the zip root, and its settings name the vault.
+**The package.** Every vault and single-backup export holds its vault in a two-folder package: an outer folder named like the archive file (`My notes-upriv/`, `My notes-plain-text/`, `My notes-sevenzip/`, `Before trip-backup/`), holding a vault folder named after the vault's id (`my-notes/…`), with optional `.upriv-config/` beside the vault folder inside the outer folder. Multi-backup bundles (`upriv-backups-<id>.zip`) hold their packaged `-backup.zip` entries inside `upriv-backups-<id>/`. Import accepts both the two-folder package and a single-folder re-packed archive (`my-notes/…` + optional `.upriv-config/`), and names the new vault after the name the settings it carries hold (a store zip always carries them; a `.7z` or plain-text `.zip` while its settings toggle was on), or after that vault folder when it carries none, so renaming the file (`My notes-upriv_2.zip`) never renames the vault. Internal backups inside `backups/` keep their envelope at the zip root, and their settings name the vault.
 
 | Format | What it is | Security | Password to export | Opens in | UI |
 |--------|------------|----------|--------------------|----------|-----|
 | **`.zip` of `store/`** | Ordinary zip envelope (**no zip password**): in the package's vault folder, `README.md` and `config.toml` beside `store/` (`header/`, `index/`, `data/`, `positions.json`, and `DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md`). Not a custom file type. | Same as the vault (Argon2id + AEAD) | **None** (copy ciphertext). This vault must be closed. | Any zip tool lists ciphertext; Upriv decrypts | **Recommended** |
-| **Portable `.7z`** | The package, with the vault's files directly inside its vault folder and `.upriv-config/` beside that folder when a toggle asks for it. 7-Zip AES + SHA-256 KDF; files in blocks of up to 64 MiB, each block and the header with its own random salt and IV. Not a copy of ciphertext `store/`. | Weaker **offline guessing** than the store zip (honest copy — not “Upriv beats 7-Zip”) | Vault password (decrypts `store/`, packs in RAM). This vault must be closed. | 7-Zip / ZArchiver | Versatile; warn about guessing |
+| **Portable `.7z`** | The package, with the vault's files directly inside its vault folder and `.upriv-config/` beside that folder when a toggle asks for it. 7-Zip AES + SHA-256 KDF; files in blocks of up to 64 MiB, each block and the header with its own random salt and IV. Not a copy of ciphertext `store/`. | Weaker **offline guessing** than the store zip (honest copy — not “Upriv beats 7-Zip”) | Vault password (decrypts `store/`) + a separate archive password (encrypts the `.7z`; UI warns if they match). This vault must be closed. | 7-Zip / ZArchiver | Versatile; warn about guessing and password reuse |
 | **Plain-text `.zip`** | Stored zip of the vault's readable files (no zip password) in the package's vault folder, with `.upriv-config/` beside that folder when a toggle asks for it. A zip comment, or a `.upriv-config/` beside it, marks that folder as the vault root on import. | **None.** Anyone who gets the file reads the vault | Vault password (decrypts `store/`, one chunk at a time, straight into the zip). This vault must be closed. | Any zip tool | **Insecure**: red card and warning. A stop, failure, or crash wipes the `.upriv-part` (SECURITY-PLAINTEXT) |
 | **Files `.zip`** | Ordinary zip of documents (no zip password), arranged as the person chose. Same import option as a store `.zip`; the central directory decides. One shared top folder is stripped, and the file's name names the vault. | New Argon2id wrap, chosen at create | None on the zip. The new vault password wraps `store/`. | Any zip tool | Documents in. It carries no settings or layout |
 
@@ -102,7 +102,7 @@ Export offers **two** payloads. Import offers the same two choices. A chosen `.z
 
 **Create from `.7z`:** stream logical content into **new** `store/` (Argon2id wrap). Do not keep that `.7z` in the vault. Never pack `.enc` blobs into `.7z`. Decrypt only in RAM (SECURITY-PLAINTEXT).
 
-**`.upriv-config/`:** a folder in the package folder of a `.7z` or a plain-text `.zip`, beside the vault folder, which holds the vault's own files and nothing else (`My notes-plain-text/.upriv-config/` beside `My notes-plain-text/my-notes/`). It holds `config.toml` (the same bytes a store zip carries), `.upriv-workspace.json` (the file manager workspace, under its name in the vault), and a `README.md` that explains the folder. An export writes each file only when its toggle is on (both start on), and writes no folder when neither is. In a `.7z` it is the first block, with its own salt and IV, so a password test reads the settings without decoding a vault file, and finds the vault folder from the names of every member; `config.toml` is read to its end, so its checksum also checks the password when file names are not encrypted. Importing works with any of it missing. Settings reach the new vault through the create wizard: a `.zip` shows them when it is picked, and a `.7z` when its password test passes, so the fields they can fill stay locked until then. The workspace goes back to `.upriv-workspace.json`, and a kept workspace means no welcome note. The folder is never stored: the name is reserved in a vault at any depth, and every import skips it anywhere but beside a package's vault folder, also in an unpacked export brought in as a folder.
+**`.upriv-config/`:** a folder at the archive root of a `.7z` or a plain-text `.zip`, beside the vault folder, which holds the vault's own files and nothing else (`.upriv-config/` beside `my-notes/`). It holds `config.toml` (the same bytes a store zip carries), `.upriv-workspace.json` (the file manager workspace, under its name in the vault), and a `README.md` that explains the folder. An export writes each file only when its toggle is on (both start on), and writes no folder when neither is. In a `.7z` it is the first block, with its own salt and IV, so a password test reads the settings without decoding a vault file, and finds the vault folder from the names of every member; `config.toml` is read to its end, so its checksum also checks the password when file names are not encrypted. Importing works with any of it missing. Settings reach the new vault through the create wizard: a `.zip` shows them when it is picked, and a `.7z` when its password test passes, so the fields they can fill stay locked until then. The workspace goes back to `.upriv-workspace.json`, and a kept workspace means no welcome note. The folder is never stored: the name is reserved in a vault at any depth, and every import skips it anywhere but beside a package's vault folder, also in an unpacked export brought in as a folder.
 
 **Create from a files `.zip`:** stream each document into a **new** `store/` (Argon2id wrap). No zip password. Do not unpack the zip onto disk. Skip `__MACOSX` and `.DS_Store`. Reject `.upriv-workspace.json` outside `.upriv-config/`, the seed file, links, and path escape. The person's `.zip` stays where it is, readable: the wizard says so.
 
@@ -112,11 +112,12 @@ Export UI: user **chooses**; default / badge = `.zip` of encrypted vault.
 
 | Format | File in the chosen folder | Package inside |
 |--------|---------------------------|----------------|
-| `.zip` of `store/` | `{display_name}-upriv.zip` | `{display_name}-upriv/{vault_id}/` |
-| Portable `.7z` | `{display_name}-sevenzip.7z` | `{display_name}-sevenzip/{vault_id}/` |
-| Plain-text `.zip` | `{display_name}-plain-text.zip` | `{display_name}-plain-text/{vault_id}/` |
+| `.zip` of `store/` | `{display_name}-upriv.zip` | `{vault_id}/` |
+| Portable `.7z` | `{display_name}-sevenzip.7z` | `{vault_id}/` (+ optional `.upriv-config/`) |
+| Plain-text `.zip` | `{display_name}-plain-text.zip` | `{vault_id}/` (+ optional `.upriv-config/`) |
+| Backup export (single) | `{backup_name}-backup.zip` or `{stamp}-{id}-backup.zip` | `{backup_vault_id}/` |
 
-Characters a system refuses become `_` in the **file and package folder names only** — the vault’s `display_name` does not change. The file is written as `<file>.upriv-part` and renamed into place once complete. A file already using that name, or a partial one, is never replaced: the export takes the next free number after an underscore (`{display_name}-upriv_2.zip`), and its package folder takes the same name. A backup export numbers its file the same way (`<stamp>-<id>_2.zip`, `upriv-backups-<id>_2.zip`): no vault id holds an underscore, so a numbered copy never reads as a backup of another vault. A folder inside a `.upriv` is refused (`export_destination_reserved`). Import: the name the file's settings hold → the new vault's name, or else the package's vault folder (`vaultName` of `vault_import_probe`; a `.7z` gives it with its password test); a backup zip's settings name it; a documents `.zip` or a folder proposes its own file or folder name.
+Characters a system refuses become `_` in the **file name only** — the vault’s `display_name` does not change. The file is written as `<file>.upriv-part` and renamed into place once complete. A file already using that name, or a partial one, is never replaced: the export takes the next free number after an underscore (`{display_name}-upriv_2.zip`). A backup export numbers its file the same way (`<name>-backup_2.zip`, `<stamp>-<id>-backup_2.zip`, `upriv-backups-<id>_2.zip`): no vault id holds an underscore, so a numbered copy never reads as a backup of another vault. A folder inside a `.upriv` is refused (`export_destination_reserved`). Import: the name the file's settings hold → the new vault's name, or else the package's vault folder (`vaultName` of `vault_import_probe`; a `.7z` gives it with its password test); an internal backup zip's settings name it; a documents `.zip` or a folder proposes its own file or folder name.
 
 ### Create vault from backup (RF-56)
 
@@ -284,11 +285,65 @@ This is the only store format (`format_version` 1).
 | Hide file sizes | `[security] hide_sizes`, on by default, read at the open or at a closed-vault job's start. Each blob ends on a Padmé length (`L` rounded up to a multiple of `2^(⌊log2 L⌋ − ⌊log2 ⌊log2 L⌋⌋ − 1)`: at most 6.25% more under 64 KiB, 3.1% up to 4 GiB, 1.6% above): random filler before its newest record, whose start the node records (`filler_at`). Each record's plaintext and the index plaintext are padded so the sealed record and the index file have Padmé lengths. New chunks take the filler's slots before the blob grows, moving `filler_at` past them, so the filler never holds a chunk. A close that wrote a padded blob whose new record fits replaces the old record in place in three flushed steps (append the new record; overwrite the old one and write a copy that ends where the blob ended, linked past it; cut the temporary record), so the blob keeps its size and no record leaks an earlier size. A first step that cannot write (a drive with no room left) cuts the blob back to its length, so it keeps its old record and is unrecorded, as a blob whose record append failed: the close goes on, and the positions list marks it `old`. The waste measure counts the filler with the newest record, never as waste. The pass after an open pads (on) or unpads (off: the newest record written again at `filler_at`, then the cut) each blob of the tree; backups keep what they were written with. What stays visible: the number of files, their dates, and each blob's rounded size. |
 | Previous copies | Every write of a header or index file writes a new file and renames it over the old one. In `keys` and `all`, it then overwrites the copy it replaced, once the new name is surely on disk: an index copy's first 4096 bytes (its nonce and synthetic IV, without which it does not decrypt), a header copy whole. Linux and macOS open the old file before the rename and overwrite it through that handle after a folder flush that succeeded, in one batch flush (a failed folder flush closes it with nothing overwritten, logged `vault_copy_kept`). Windows and storage-access folders rename the old file aside first (`<name>.old.<pid>.<nonce>`), put the new file in place, then overwrite the aside file and remove it; an error before the new file is in renames it back, and an aside file a crash left is erased by its file's first save of the next run (a run looks beside each file once), and one this run could not erase by the next save of its file. The rebuild keeps every previous copy. `none` overwrites none. |
 | Wrap | Argon2id (`m`/`t`/`p` + 16-byte salt from the block, version **0x13** hardcoded) → 32-byte KEK → XChaCha unwrap of the keyring: `generation` u32 LE ‖ `since` u32 LE ‖ for each key `id` u32 LE ‖ key 32. `wrapped_keys_b64` = nonce(24) ‖ ct ‖ tag(16); its AAD is `HeaderAad` with kind `wrap`, built from its own block's `kdf` |
-| HKDF | SHA-256, `salt=None` (IKM is a CSPRNG key), per key, info `upriv-content-key-v1` (32 B) / `upriv-index-key-v1` (64 B) / `upriv-record-key-v1` (32 B) |
-| AAD JSON | Compact `serde_json` of a dedicated struct in **field order**. Not pretty `vault.header`, not RFC 8785. Golden vector in `header.rs`. Chunk AAD omits KDF params and `file_size` |
+| HKDF | SHA-256, `salt=None` (IKM is a CSPRNG key), per key, info `upriv-content-key-v1` (32 B) / `upriv-index-key-v1` (64 B) / `upriv-record-key-v1` (32 B) / `upriv-logical-hash-v1` (32 B) |
+| AAD JSON | Compact `serde_json` of a dedicated struct in **field order**. Not pretty `vault.header`, not RFC 8785. Golden vector in `header.rs` and exact field specs in [Wire format reference](#wire-format-reference-format_version-1). Chunk AAD omits KDF params and `file_size` |
 | KDF bounds on open | `m` **32 MiB..=4 GiB**, `t` **1..=16**, `p` **= 1**. Out of range → fail closed **before** Argon2 (malicious header DoS) |
-| Argon2 version | **0x13** hardcoded; not in header/AAD. Changing it is a format bump |
+| Argon2 version | **0x13** hardcoded, 32-byte tag, empty secret and associated data; not in header/AAD. Changing it is a format bump |
+| Twin I/O errors | An I/O error (`EIO`, `EACCES`, …) reading one header or index slot falls back to its twin without overwriting the unreadable slot (`repair_twin` only writes when a twin is confirmed missing, structurally/cryptographically invalid, or holds a different valid tree) |
 | Unknown `format_version` | Fail closed |
+
+### Wire format reference (`format_version` 1)
+
+Everything needed to implement an independent decoder from `store/` bytes and the user's password without reading the source tree:
+
+#### 1. Password encoding & Argon2id KEK
+- **Password bytes:** valid UTF-8 strings normalized to **Unicode NFC** (never trimmed); non-UTF-8 byte slices pass through verbatim; empty passwords are rejected.
+- **KDF:** Argon2id, version `0x13` (19), 32-byte output tag, empty secret key (`""`), empty associated data (`""`).
+- **Inputs from `vault.header` block `kdf`:** `memory_kib` (KiB, `32768..=4194304`), `time_cost` (`1..=16`), `parallelism` (`1`), and 16-byte raw salt decoded from standard base64 `salt_b64`.
+
+#### 2. Exact AAD JSON schemas (compact JSON, fixed struct field order, no whitespace)
+- **Wrap AAD (`kind = "wrap"`):**
+  ```json
+  {"v":1,"cid":"<uuid>","kdf":"argon2id","m":<u32>,"t":<u32>,"p":<u32>,"salt":"<salt_b64>","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"wrap"}
+  ```
+- **Index AAD (`kind = "index"`):**
+  ```json
+  {"v":1,"cid":"<uuid>","kdf":"argon2id","m":<u32>,"t":<u32>,"p":<u32>,"salt":"<salt_b64>","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"index"}
+  ```
+- **Chunk AAD (`kind = "chunk"`):**
+  ```json
+  {"v":1,"cid":"<uuid>","aead":"xchacha20poly1305","chunk":262144,"kind":"chunk","file_id":"<uuid>","chunk_index":<u32>,"chunk_len":<u32>,"version":"<16 lowercase hex>"}
+  ```
+- **Recovery record AAD (`kind = "record"`):**
+  ```json
+  {"v":1,"cid":"<uuid>","aead":"xchacha20poly1305","kind":"record","file_id":"<uuid>","seq":<u32>}
+  ```
+  - `cid` and `file_id` are hyphenated lowercase UUID strings (`8-4-4-4-12`).
+  - `chunk_len` is the chunk's **plaintext** length in bytes (`1..=262144`).
+  - `version` is the first 8 bytes of `SHA-256("upriv-chunk-version-v1" || nonce_24)` encoded as 16 lowercase hex digits.
+
+#### 3. Keyring wrap & HKDF subkeys
+- `wrapped_keys_b64` decodes to `nonce(24) || ciphertext || tag(16)` sealed with XChaCha20-Poly1305 under the 32-byte Argon2id KEK and Wrap AAD.
+- Keyring plaintext bytes: `generation: u32 LE || since: u32 LE || n × (key_id: u32 LE || key: [u8; 32])`, with `1 <= n <= 8`. The last entry is the write key.
+- For each 32-byte key, HKDF-SHA256 (`IKM = key`, `salt = None` / RFC 5869 32 zero bytes):
+  - `info = "upriv-content-key-v1"` → 32 bytes (XChaCha20-Poly1305 chunk key)
+  - `info = "upriv-index-key-v1"` → 64 bytes (AES-256-SIV index key)
+  - `info = "upriv-record-key-v1"` → 32 bytes (XChaCha20-Poly1305 recovery-record key)
+  - `info = "upriv-logical-hash-v1"` → 32 bytes (HMAC-SHA256 logical content hash key)
+
+#### 4. Sealed index (`store/index/root.idx.enc` & `.copy`)
+- **Ciphertext layout:** `nonce(16) || siv_tag(16) || ciphertext` using RFC 5297 AES-256-SIV (`Aes256SivAead`, 64-byte index key of the write key) with the 2-element associated-data vector `[index_aad_bytes, nonce_16]`.
+- **Plaintext:** UTF-8 JSON (with optional trailing ASCII spaces `0x20` for Padmé length padding):
+  - Root object: `format_version` (`1`), `saves` (`u64`), optional `key_copies_due` (`bool`), optional `storage` (`{"mode":"encrypted_dir"|"upriv_plain","plain_files":"chosen"|"whole"}`), optional `unlocked_folders` (`{ "<device_key>": { "encrypted"?: bool, "paths"?: [string] } }`), optional `trust_unlocked_folder` (`bool`), `nodes` (`VaultNode[]`), optional `held`, optional `released`, optional `rewritten`.
+  - `VaultNode`: `{"path": string, "kind": VaultNodeKind, "created_at": u64, "modified_at": u64, "content_digest"?: {"sha256": "sha256:<hex>", "storage": "sha256:<hex>"}, "problem"?: "missing"|"damaged", "filler_at"?: u64}`.
+  - `VaultNodeKind`: `{"type":"dir"}` or `{"type":"file","file_id":"<uuid>","size":u64,"chunk_versions":[hex16],"chunk_keys":[u32],"chunk_offsets":[u64]}`.
+  - `content_digest.storage`: `"sha256:"` + lowercase hex of `SHA-256(file_id_utf8 || size_u64_le || for v in chunk_versions { 0x00 || v_hex16_ascii } || for off in chunk_offsets { off_u64_le })`.
+
+#### 5. Blobs, chunks, and recovery records (`store/data/<hh>/<file_id>.blob`)
+- **Empty files (`size == 0`):** 0 chunks and no `.blob` file on disk.
+- **Chunk count & lengths:** for `size > 0`, `count = ceil(size / 262144)`; chunk `i` has plaintext length `262144` for `i < count - 1` and `size - (count - 1) * 262144` for `i == count - 1`.
+- **Chunk wire bytes:** chunk `i` starts at byte offset `chunk_offsets[i]` (`>= 4096`) and spans `24 + chunk_plain_len + 16` bytes: `nonce(24) || ciphertext(chunk_plain_len) || tag(16)`, decrypted with XChaCha20-Poly1305 using the content key of `chunk_keys[i]` and Chunk AAD.
+- **Recovery record (`UPRR`):** followed immediately by its 20-byte footer `b"UPRR" || seq: u32 LE || len: u32 LE || prev_end: u64 LE`. The record occupies the `len` bytes ending at the footer start as `nonce(24) || ciphertext || tag(16)` under XChaCha20-Poly1305 with a keyring's record key and Record AAD. Plaintext is UTF-8 JSON (optionally space-padded): `{"vault":"<uuid>","save":u64,"written_at":u64,"node":<VaultNode>}`.
 
 **Open session (same `store/`, different presentation):**
 

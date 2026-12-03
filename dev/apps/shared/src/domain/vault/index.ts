@@ -69,6 +69,7 @@ export {
 export {
   backupVaultDisplayName,
   displayNameFromImportFilename,
+  displayNameTaken,
   displayNameToVaultId,
   importDisplayNameFromFilename,
   suggestedImportDisplayName,

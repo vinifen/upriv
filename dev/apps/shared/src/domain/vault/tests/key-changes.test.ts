@@ -90,11 +90,20 @@ describe("passwordChangeReportLines", () => {
 describe("unlockRamChangeReportLines", () => {
   it("says the change is made, or that key copies wait, or that it stopped", () => {
     expect(
-      unlockRamChangeReportLines({ result: { keyCopies: "done" }, stopped: false })?.[0].key,
-    ).toBe("vault.change_kdf.success");
+      unlockRamChangeReportLines({
+        result: { keyCopies: "done", lowerUnlockRamBackups: 0 },
+        stopped: false,
+      })?.map((line) => line.key),
+    ).toEqual(["vault.change_kdf.success"]);
     expect(
-      unlockRamChangeReportLines({ result: { keyCopies: "waiting" }, stopped: false })?.[0].key,
-    ).toBe("vault.change_kdf.success_key_copies_waiting");
+      unlockRamChangeReportLines({
+        result: { keyCopies: "waiting", lowerUnlockRamBackups: 2 },
+        stopped: false,
+      }),
+    ).toEqual([
+      { key: "vault.change_kdf.success_key_copies_waiting" },
+      { key: "vault.change_kdf.older_backups_lower_ram", params: { count: "2" } },
+    ]);
     expect(unlockRamChangeReportLines({ result: null, stopped: true })?.[0].key).toBe(
       "vault.change_kdf.stopped",
     );
@@ -126,7 +135,14 @@ describe("key change results", () => {
       unreadable: 2,
       keyCopies: "done",
     });
-    expect(parseUnlockRamChangeResult({ keyCopies: "waiting" })).toEqual({ keyCopies: "waiting" });
+    expect(parseUnlockRamChangeResult({ keyCopies: "waiting", lowerUnlockRamBackups: 3 })).toEqual({
+      keyCopies: "waiting",
+      lowerUnlockRamBackups: 3,
+    });
+    expect(parseUnlockRamChangeResult({ keyCopies: "waiting" })).toEqual({
+      keyCopies: "waiting",
+      lowerUnlockRamBackups: 0,
+    });
   });
 
   it("reads where the pass after an open left the key copies and the sizes", () => {

@@ -111,6 +111,8 @@ pub struct DataFolderStatus {
     pub state: FolderState,
     pub content: Option<DataFolderContent>,
     pub details: Option<DataFolderDetails>,
+    /// Where the folder lives (`local`, `removable`, `network`, `cloud`) when it answers.
+    pub class: Option<super::plain::PlainFolderClass>,
 }
 
 /// The check behind a status and a search: whether the folder answers and
@@ -119,6 +121,7 @@ pub struct DataFolderStatus {
 struct DataFolderCheck {
     state: FolderState,
     content: Option<DataFolderContent>,
+    class: Option<super::plain::PlainFolderClass>,
 }
 
 impl DataFolderCheck {
@@ -126,6 +129,7 @@ impl DataFolderCheck {
         Self {
             state,
             content: None,
+            class: None,
         }
     }
 }
@@ -141,6 +145,7 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
                     state: FolderState::Refused,
                     content: None,
                     details: None,
+                    class: None,
                 });
             }
             (row_folder(path), false)
@@ -162,6 +167,7 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
         state: check.state,
         content: check.content,
         details,
+        class: check.class,
     })
 }
 
@@ -186,6 +192,7 @@ fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
         return DataFolderCheck {
             state: FolderState::Ok,
             content: Some(DataFolderContent::Empty),
+            class: Some(super::plain::classify_folder(folder)),
         };
     }
     if !state.is_ok() {
@@ -200,6 +207,7 @@ fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
     DataFolderCheck {
         state,
         content: Some(content),
+        class: Some(super::plain::classify_folder(folder)),
     }
 }
 
@@ -986,5 +994,27 @@ mod tests {
             search_data_folder(&job),
             Err(UprivError::JobCancelled)
         ));
+    }
+
+    #[test]
+    fn data_folder_status_flags_cloud_synced_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let synced = tmp.path().join("Dropbox").join("UprivData");
+        std::fs::create_dir_all(&synced).unwrap();
+        let status = data_folder_status(Some(&synced.display().to_string())).unwrap();
+        assert_eq!(status.state, FolderState::Ok);
+        assert_eq!(
+            status.class,
+            Some(super::super::plain::PlainFolderClass::Cloud)
+        );
+
+        let marker_dir = tmp.path().join("SyncedLocal");
+        std::fs::create_dir_all(marker_dir.join(".stfolder")).unwrap();
+        let marked = data_folder_status(Some(&marker_dir.display().to_string())).unwrap();
+        assert_eq!(marked.state, FolderState::Ok);
+        assert_eq!(
+            marked.class,
+            Some(super::super::plain::PlainFolderClass::Cloud)
+        );
     }
 }

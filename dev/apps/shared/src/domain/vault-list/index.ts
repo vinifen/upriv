@@ -60,6 +60,7 @@ export {
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
+  sevenZipReusesVaultPassword,
   vaultExportPending,
   vaultExportToast,
 } from "./export";

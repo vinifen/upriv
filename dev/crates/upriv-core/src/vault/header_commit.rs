@@ -162,13 +162,18 @@ pub(crate) fn commit_files(
 /// above every generation either header file holds, `change`'s included, and
 /// above `header`'s.
 pub(crate) fn next_generation(store: &Path, header: &VaultHeader) -> Result<u32> {
-    let on_disk = read_header_files(store)?
-        .iter()
-        .flatten()
-        .filter_map(|file| file.header.as_ref().ok())
-        .map(VaultHeader::newest_generation)
-        .max()
-        .unwrap_or(0);
+    let mut on_disk = 0u32;
+    for slot in read_header_files(store) {
+        match slot {
+            crate::store::HeaderRead::Present(file) => {
+                if let Ok(parsed) = file.header {
+                    on_disk = on_disk.max(parsed.newest_generation());
+                }
+            }
+            crate::store::HeaderRead::Missing => {}
+            crate::store::HeaderRead::IoError(error) => return Err(error.into()),
+        }
+    }
     on_disk
         .max(header.newest_generation())
         .checked_add(1)

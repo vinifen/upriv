@@ -59,12 +59,12 @@ pub use header::{
     VaultHeader, CHUNK_SIZE, FORMAT_VERSION, HEADER_DIR_NAME, HEADER_FILE_NAME,
     STORE_DANGER_FILE_NAME,
 };
-pub(crate) use header::{read_header_files, save_header};
+pub(crate) use header::{parse_header_bytes, read_header_files, save_header, HeaderRead};
 #[cfg(test)]
 pub(crate) use held::held_blob_paths;
 pub(crate) use held::{
-    backup_zip_header, held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held,
-    restore_held, settle_held,
+    held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held, restore_held,
+    settle_held,
 };
 pub(crate) use index::{index_file_hash, sha256_hex, INDEX_FILE_PART};
 pub use index::{
@@ -292,10 +292,10 @@ pub struct HeaderProbe {
 /// generation ([`HeaderProbe`]). `None` when no header file parses. Nothing
 /// is written.
 pub fn probe_header(store_dir: impl AsRef<Path>) -> Option<HeaderProbe> {
-    let files = read_header_files(store_dir.as_ref()).ok()?;
+    let files = read_header_files(store_dir.as_ref());
     let headers: Vec<&VaultHeader> = files
         .iter()
-        .flatten()
+        .filter_map(HeaderRead::present)
         .filter_map(|file| file.header.as_ref().ok())
         .collect();
     let newest = headers
@@ -391,23 +391,26 @@ pub(crate) fn index_files_missing(store_dir: impl AsRef<Path>) -> bool {
 /// files only.
 pub fn content_hash_with_index(store_dir: impl AsRef<Path>, sealed_index: &[u8]) -> Result<String> {
     let store_dir = store_dir.as_ref();
-    let files = read_header_files(store_dir)?;
-    if files.iter().all(Option::is_none) {
-        return Err(UprivError::VaultStoreInvalid {
-            path: VaultHeader::path(store_dir),
-            detail: "missing vault.header".into(),
-        });
-    }
+    let files = read_header_files(store_dir);
+    let mut present_any = false;
     let mut hasher = Sha256::new();
-    for file in &files {
-        match file {
-            Some(file) => {
+    for slot in files {
+        match slot {
+            HeaderRead::Present(file) => {
+                present_any = true;
                 hasher.update(b"present\0");
                 hasher.update((file.raw.len() as u64).to_le_bytes());
                 hasher.update(&file.raw);
             }
-            None => hasher.update(b"missing\0"),
+            HeaderRead::Missing => hasher.update(b"missing\0"),
+            HeaderRead::IoError(error) => return Err(error.into()),
         }
+    }
+    if !present_any {
+        return Err(UprivError::VaultStoreInvalid {
+            path: VaultHeader::path(store_dir),
+            detail: "missing vault.header".into(),
+        });
     }
     hasher.update(sealed_index);
     Ok(format!("sha256:{:x}", hasher.finalize()))

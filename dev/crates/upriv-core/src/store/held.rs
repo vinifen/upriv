@@ -45,7 +45,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::chunk::{blob_path, first_chunk_opens, StagedBlobs, BLOB_FILE_SUFFIX};
-use super::header::{parse_header_bytes, VaultHeader, HEADER_DIR_NAME, HEADER_FILE_NAME};
+use super::header::{parse_header_bytes, HEADER_DIR_NAME, HEADER_FILE_NAME};
 use super::index::{
     open_sealed_index, FileProblem, HeldBlob, IndexPair, ReleasedBlob, VaultIndex, VaultNode,
     DATA_DIR_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
@@ -760,17 +760,6 @@ fn name_held(
         });
     }
     (index.held.len() - recorded + released, named)
-}
-
-/// The header a backup zip carries, readable with no password: its content
-/// identity and its unlock settings. `None` when it holds no vault header that
-/// reads.
-pub(crate) fn backup_zip_header(zip: &Path) -> Option<VaultHeader> {
-    let file = crate::paths::open_nofollow(zip, crate::paths::NofollowMode::Read).ok()?;
-    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
-    let header_name = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{HEADER_FILE_NAME}");
-    let raw = zip_entry(&mut archive, &header_name, MAX_SOURCE_HEADER_BYTES)?;
-    parse_header_bytes(&raw).ok()
 }
 
 /// The index of the backup zip at `zip`, when it is a copy of this vault and

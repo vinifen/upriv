@@ -67,7 +67,7 @@ export interface UseCreateVaultWizardOptions {
   open: boolean;
   existingVaultIds: readonly string[];
   existingOrders: readonly number[];
-  /** Display names already on the vault list, for ` N` and ` backup` suggestions. */
+  /** Display names already on the vault list: a taken one is refused, and suggestions add ` N` or ` backup`. */
   existingDisplayNames?: readonly string[];
   groups?: readonly VaultGroup[];
   /** The folder lists the new vault joins, as this device sees them. Keep it stable between renders. */
@@ -124,11 +124,11 @@ export function useCreateVaultWizard<
 
   const context = useMemo(
     () => ({
-      existingVaultIds,
+      existingDisplayNames,
       knownGroupIds: groups.map((group) => group.id),
       lists,
     }),
-    [existingVaultIds, groups, lists],
+    [existingDisplayNames, groups, lists],
   );
   const view = useMemo(() => selectCreateVaultWizardView(state, context), [state, context]);
 
@@ -381,7 +381,12 @@ export function useCreateVaultWizard<
     // Decided from the draft, not from `view`: the render that produced `view`
     // predates this dispatch, so reading it would couple submit to render order.
     if (
-      !canSubmitCreateVault(state.draft, existingVaultIds, context.knownGroupIds, context.lists)
+      !canSubmitCreateVault(
+        state.draft,
+        context.existingDisplayNames,
+        context.knownGroupIds,
+        context.lists,
+      )
     ) {
       return;
     }
@@ -401,6 +406,7 @@ export function useCreateVaultWizard<
     state.weaknessNoticeOpen,
     passwordWeakness,
     existingVaultIds,
+    context.existingDisplayNames,
     context.knownGroupIds,
     context.lists,
     onCreate,
@@ -452,7 +458,7 @@ export function useCreateVaultWizard<
         validateCreateVaultStep(
           step,
           state.draft,
-          context.existingVaultIds,
+          context.existingDisplayNames,
           context.knownGroupIds,
           context.lists,
         );

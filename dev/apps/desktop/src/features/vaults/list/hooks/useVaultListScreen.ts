@@ -610,9 +610,7 @@ export function useVaultListScreen() {
       showToast(switched ? `${done} ${switched}` : done);
       setBackupListRefresh((token) => token + 1);
     },
-    onFailed: (_vaultId, error) => {
-      showError(error, "toast.backup_now_failed");
-    },
+    onFailed: (_vaultId, error) => showError(error, "toast.backup_now_failed"),
     onCancelled: () => {
       showToast(t("toast.backup_now_cancelled"));
     },
@@ -643,10 +641,12 @@ export function useVaultListScreen() {
     key: "toast.password_changed" | "toast.password_change_finished" | "toast.unlock_ram_changed",
     vaultId: string,
     keyCopies: KeyCopies,
+    extra = "",
   ) => {
     const name = vaultName(vaultId);
     const waiting = keyCopies === "waiting" ? ` ${t("toast.key_copies_waiting", { name })}` : "";
-    showToast(`${t(key, { name })}${waiting}`);
+    const note = extra ? ` ${extra}` : "";
+    showToast(`${t(key, { name })}${waiting}${note}`);
   };
   const [passwordOutcome, setPasswordOutcome] = useState<PasswordChangeOutcome | null>(null);
   /** Hand the settings window how a password change or Finish ended. */
@@ -688,7 +688,11 @@ export function useVaultListScreen() {
   const unlockRamChange = useUnlockRamChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
       updateVaultUnlockPreset(target.vaultId, target.nextPreset);
-      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies);
+      const olderBackups =
+        result.lowerUnlockRamBackups > 0
+          ? t("toast.unlock_ram_older_backups", { count: String(result.lowerUnlockRamBackups) })
+          : "";
+      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies, olderBackups);
       unlockRamEnded({ ...target, result, error: null, stopped: false });
     },
     onFailed: (error, target) => {
@@ -2310,6 +2314,9 @@ export function useVaultListScreen() {
       onChangeStorage: storageChange.changeStorage,
       onStopStorageChange: storageChange.stop,
       groups,
+      otherDisplayNames: vaults
+        .filter((item) => item.id !== modals.settingsVault?.id)
+        .map((item) => item.displayName),
       onCommitGroupAssignment: async (vaultId: string, assignment: CreateVaultGroupAssignment) => {
         if (assignment.kind === "create") {
           await handleCreateGroup(assignment.displayName, [vaultId]);

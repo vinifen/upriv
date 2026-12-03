@@ -15,11 +15,14 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     stamp: fileName.slice(0, 14),
     fileName,
     name: "",
+    vaultId: "notes",
     createdAt,
     sizeBytes,
     saved: false,
     path: `/data/.upriv/vaults/notes/backups/${fileName}`,
     lowerUnlockRam: false,
+    higherUnlockRam: false,
+    differentPassword: false,
   };
 }
 

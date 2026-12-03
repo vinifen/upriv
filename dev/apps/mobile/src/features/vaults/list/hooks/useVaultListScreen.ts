@@ -613,10 +613,12 @@ export function useVaultListScreen() {
     key: "toast.password_changed" | "toast.password_change_finished" | "toast.unlock_ram_changed",
     vaultId: string,
     keyCopies: KeyCopies,
+    extra = "",
   ) => {
     const name = vaultName(vaultId);
     const waiting = keyCopies === "waiting" ? ` ${t("toast.key_copies_waiting", { name })}` : "";
-    show(`${t(key, { name })}${waiting}`);
+    const note = extra ? ` ${extra}` : "";
+    show(`${t(key, { name })}${waiting}${note}`);
   };
   const [passwordOutcome, setPasswordOutcome] = useState<PasswordChangeOutcome | null>(null);
   /** Hand the settings window how a password change or Finish ended. */
@@ -659,7 +661,11 @@ export function useVaultListScreen() {
   const unlockRamChange = useUnlockRamChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
       handleUnlockPresetSaved(target.vaultId, target.nextPreset);
-      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies);
+      const olderBackups =
+        result.lowerUnlockRamBackups > 0
+          ? t("toast.unlock_ram_older_backups", { count: String(result.lowerUnlockRamBackups) })
+          : "";
+      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies, olderBackups);
       unlockRamEnded({ ...target, result, error: null, stopped: false });
     },
     onFailed: (error, target) => {

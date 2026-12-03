@@ -182,31 +182,35 @@ impl RuntimeState {
 }
 
 pub fn load_runtime_state(root: &VaultRoot) -> Result<RuntimeState> {
+    with_state_lock(|| load_runtime_state_locked(root))
+}
+
+fn load_runtime_state_locked(root: &VaultRoot) -> Result<RuntimeState> {
     let path = root.state_path();
-    if !path.host_is_file() {
-        return Ok(RuntimeState::closed());
-    }
-    let raw = crate::host_fs::read_to_string(&path)?;
+    let raw = match crate::host_fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RuntimeState::closed());
+        }
+        Err(error) => return Err(error.into()),
+    };
     // A write torn by a pulled drive leaves an empty file. The records are
     // volatile, and dirty-close detection also uses the lock files.
     if raw.trim().is_empty() {
         return Ok(RuntimeState::closed());
     }
-    let state: RuntimeState =
-        serde_json::from_str(&raw).map_err(|error| UprivError::VaultStoreInvalid {
-            path: path.clone(),
-            detail: format!("invalid state.json: {error}"),
-        })?;
-    if state.format_version != STATE_FORMAT {
-        return Err(UprivError::VaultStoreInvalid {
-            path,
-            detail: format!(
-                "state.json format_version is {}, not {STATE_FORMAT}",
-                state.format_version
-            ),
-        });
+    match serde_json::from_str::<RuntimeState>(&raw) {
+        Ok(state) if state.format_version == STATE_FORMAT => Ok(state),
+        _ => {
+            let _ = paths::quarantine_corrupt_file(&path);
+            crate::logging::log_event(
+                crate::logging::LogLevel::Warn,
+                "runtime_state_quarantined",
+                &[],
+            );
+            Ok(RuntimeState::closed())
+        }
     }
-    Ok(state)
 }
 
 pub fn save_runtime_state(root: &VaultRoot, state: &RuntimeState) -> Result<()> {
@@ -243,7 +247,7 @@ fn mark_session_open_locked(
     vault_id: &str,
     mount_point: Option<String>,
 ) -> Result<()> {
-    let mut state = load_runtime_state(root)?;
+    let mut state = load_runtime_state_locked(root)?;
     let plain = state
         .vaults
         .remove(vault_id)
@@ -332,7 +336,7 @@ pub fn release_recorded_mount(root: &VaultRoot, vault_id: &str) {
 
 /// The session is over. A plaintext record outlives it, so its entry stays.
 fn mark_session_closed_locked(root: &VaultRoot, vault_id: &str) -> Result<()> {
-    let mut state = load_runtime_state(root)?;
+    let mut state = load_runtime_state_locked(root)?;
     let keep_plain = state
         .vaults
         .get(vault_id)
@@ -357,7 +361,7 @@ pub(crate) fn add_plain_record(
     record: PlainRecord,
 ) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         let entry = state
             .vaults
             .get_mut(vault_id)
@@ -376,7 +380,7 @@ pub(crate) fn adopt_plain_record(
     record: PlainRecord,
 ) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         let entry = state
             .vaults
             .entry(vault_id.to_string())
@@ -398,7 +402,7 @@ pub(crate) fn adopt_plain_record(
 /// and no other folder goes away.
 pub(crate) fn remove_plain_record(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         let Some(entry) = state.vaults.get_mut(vault_id) else {
             return Ok(());
         };
@@ -414,7 +418,7 @@ pub(crate) fn remove_plain_record(root: &VaultRoot, vault_id: &str, token: &str)
 /// found here with its marker.
 pub(crate) fn follow_plain_record(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         let Some(entry) = state.vaults.get_mut(vault_id) else {
             return Ok(());
         };
@@ -453,7 +457,7 @@ pub(crate) fn reachable_plain_record(
 /// Record a file before any of it is written.
 pub(crate) fn add_unfinished_file(root: &VaultRoot, record: UnfinishedFileRecord) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         state
             .unfinished_files
             .retain(|item| item.path != record.path);
@@ -465,7 +469,7 @@ pub(crate) fn add_unfinished_file(root: &VaultRoot, record: UnfinishedFileRecord
 /// Forget a file once it is gone or complete.
 pub(crate) fn remove_unfinished_file(root: &VaultRoot, path: &str) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         let before = state.unfinished_files.len();
         state.unfinished_files.retain(|item| item.path != path);
         if state.unfinished_files.len() != before {
@@ -491,7 +495,7 @@ pub(crate) fn add_unfinished_import(root: &VaultRoot, vault_id: &str, token: &st
         token: token.to_string(),
     };
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         state
             .unfinished_imports
             .retain(|existing| existing.vault_id != vault_id);
@@ -503,7 +507,7 @@ pub(crate) fn add_unfinished_import(root: &VaultRoot, vault_id: &str, token: &st
 /// Forget an import once its vault is complete or removed.
 pub(crate) fn remove_unfinished_import(root: &VaultRoot, vault_id: &str) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         let before = state.unfinished_imports.len();
         state
             .unfinished_imports
@@ -538,7 +542,7 @@ pub(crate) fn unfinished_import_token(root: &VaultRoot, vault_id: &str) -> Optio
 /// Drop every record of a deleted vault.
 pub(crate) fn forget_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
     with_state_lock(|| {
-        let mut state = load_runtime_state(root)?;
+        let mut state = load_runtime_state_locked(root)?;
         if state.vaults.remove(vault_id).is_some() {
             save_runtime_state(root, &state)?;
         }
@@ -692,24 +696,41 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn a_garbage_state_file_is_an_error() {
+    fn corrupt_state_file_is_quarantined_and_does_not_block_vault_open() {
         let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            KdfUnlockPreset::M32,
+        )
+        .unwrap();
         crate::host_fs::write(root.state_path(), b"{not json").unwrap();
-        assert!(matches!(
-            load_runtime_state(&root),
-            Err(UprivError::VaultStoreInvalid { .. })
-        ));
+
+        assert!(load_runtime_state(&root).unwrap().vaults.is_empty());
+        let quarantined: Vec<_> = std::fs::read_dir(root.upriv_dir())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("state.json.corrupt."))
+            })
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(std::fs::read(quarantined[0].path()).unwrap(), b"{not json");
+
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        close_vault(&root, "notes").unwrap();
     }
 
     #[test]
-    fn a_state_file_of_another_format_is_an_error() {
+    fn state_file_of_unknown_format_is_quarantined() {
         let (_tmp, root) = vault_root_with(&[]);
         for body in [r#"{"format_version":2,"vaults":{}}"#, r#"{"vaults":{}}"#] {
             crate::host_fs::write(root.state_path(), body.as_bytes()).unwrap();
-            assert!(matches!(
-                load_runtime_state(&root),
-                Err(UprivError::VaultStoreInvalid { .. })
-            ));
+            assert!(load_runtime_state(&root).unwrap().vaults.is_empty());
+            assert!(!root.state_path().host_exists());
         }
     }
 

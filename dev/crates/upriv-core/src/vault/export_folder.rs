@@ -179,9 +179,9 @@ impl NumberedExportTarget {
         })
     }
 
-    /// The free name this export plans, without its extension: the package
-    /// folder inside it. A file that takes that name while the export is
-    /// written moves the export to the next number, and only the file name
+    /// The free name this export plans, without its extension: the outer
+    /// package folder inside it. A file that takes that name while the export
+    /// is written moves the export to the next number, and only the file name
     /// changes.
     pub(super) fn stem(&self) -> String {
         self.name.stem(self.number)

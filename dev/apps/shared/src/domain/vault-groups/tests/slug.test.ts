@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { displayNameToGroupId, selectedGroupIdAfterAssignment } from "../slug";
+import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../../vault/constants";
 import { slugIdIsValid } from "../slugId";
 import { normalizeVaultGroup } from "../normalize";
 
@@ -13,7 +14,8 @@ describe("slugIdIsValid", () => {
     expect(slugIdIsValid("-notes")).toBe(false);
     expect(slugIdIsValid("notes-")).toBe(false);
     expect(slugIdIsValid("Notes")).toBe(false);
-    expect(slugIdIsValid("a".repeat(65))).toBe(false);
+    expect(slugIdIsValid("a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH))).toBe(true);
+    expect(slugIdIsValid("a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH + 1))).toBe(false);
   });
 });
 

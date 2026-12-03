@@ -13,6 +13,7 @@ export function MenuPanelHeader({ title, onClose }: MenuPanelHeaderProps) {
   return (
     <div className="flex items-center gap-1 pl-4 pr-1.5 pt-0.5 pb-0.5">
       <p
+        title={title}
         className="min-w-0 flex-1 truncate font-mono text-[10px] font-medium uppercase tracking-widest text-on-surface-variant"
         aria-hidden
       >

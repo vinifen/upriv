@@ -853,6 +853,7 @@ export async function rpcVaultExportToFolder(
     id,
     format: request.format,
     password: request.password,
+    archivePassword: request.archivePassword,
     sevenZip: request.sevenZip,
     includeWorkspace: request.include?.workspace,
     includeSettings: request.include?.settings,

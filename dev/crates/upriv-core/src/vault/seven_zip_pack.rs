@@ -579,7 +579,7 @@ pub(super) fn export_dir_nodes<'a>(
 }
 
 /// A vault path as its archive member, under `vault_folder`: the package's
-/// vault folder (`Notes-sevenzip/Notes`).
+/// vault folder (`Notes-sevenzip/notes`).
 pub(super) fn logical_member(vault_folder: &str, logical: &str) -> String {
     let logical = logical.trim_start_matches('/');
     format!("{vault_folder}/{logical}")
@@ -604,8 +604,9 @@ pub(crate) struct LogicalSource<'a> {
     pub keys: &'a crate::store::Keyring,
 }
 
-/// The shape of a `.7z`: the package folder, which holds the vault folder
-/// with the vault's files and, beside it, the files of `.upriv-config/`.
+/// The shape of a `.7z`: the package folder holding the vault folder with the
+/// vault's files and, beside the vault folder inside the package folder, the
+/// files of `.upriv-config/`.
 #[derive(Clone, Copy)]
 pub(crate) struct ArchiveLayout<'a> {
     pub package_folder: &'a str,
@@ -964,7 +965,7 @@ mod tests {
             opts,
             ArchiveLayout {
                 package_folder: "Notes-sevenzip",
-                vault_folder: "Notes-sevenzip/Notes",
+                vault_folder: "Notes-sevenzip/notes",
                 config_files: &[],
             },
             &plan,

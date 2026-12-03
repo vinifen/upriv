@@ -42,6 +42,8 @@ export interface PasswordChangeFinishResult {
 /** What an unlock-RAM change did (`vault_change_kdf`). */
 export interface UnlockRamChangeResult {
   keyCopies: KeyCopies;
+  /** Existing backups of this vault whose unlock RAM is below the new setting. */
+  lowerUnlockRamBackups: number;
 }
 
 /** Where an open vault's keys stand (`vault_key_status`), for Info. */
@@ -96,7 +98,11 @@ export function parsePasswordChangeFinishResult(raw: unknown): PasswordChangeFin
 }
 
 export function parseUnlockRamChangeResult(raw: unknown): UnlockRamChangeResult {
-  return { keyCopies: parseKeyCopies(body(raw).keyCopies) };
+  const record = body(raw);
+  return {
+    keyCopies: parseKeyCopies(record.keyCopies),
+    lowerUnlockRamBackups: count(record.lowerUnlockRamBackups),
+  };
 }
 
 /** `vault_blobs_update`: `{ keyCopies, sizes }`. */
@@ -173,7 +179,7 @@ export function unlockRamChangeReportLines(outcome: {
   stopped: boolean;
 }): KeyChangeReportLine[] | null {
   if (outcome.result) {
-    return [
+    const lines: KeyChangeReportLine[] = [
       {
         key:
           outcome.result.keyCopies === "waiting"
@@ -181,6 +187,13 @@ export function unlockRamChangeReportLines(outcome: {
             : "vault.change_kdf.success",
       },
     ];
+    if (outcome.result.lowerUnlockRamBackups > 0) {
+      lines.push({
+        key: "vault.change_kdf.older_backups_lower_ram",
+        params: { count: String(outcome.result.lowerUnlockRamBackups) },
+      });
+    }
+    return lines;
   }
   return outcome.stopped ? [{ key: "vault.change_kdf.stopped" }] : null;
 }

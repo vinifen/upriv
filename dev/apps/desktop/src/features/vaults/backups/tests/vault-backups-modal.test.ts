@@ -120,6 +120,7 @@ interface HarnessProps {
   changeBackup?: PasswordChangeBackupStep | null;
   onStopChangeBackup?: () => void;
   onCreateVaultFromBackup?: (backup: VaultBackupEntry) => void;
+  canSaveNow?: boolean;
   exportJob?: BackupExportJob | null;
   onExport: (keys: readonly string[], destDir: string) => void;
   onExportBusy?: () => void;
@@ -139,6 +140,7 @@ function Harness({
   changeBackup = null,
   onStopChangeBackup = () => {},
   onCreateVaultFromBackup,
+  canSaveNow = true,
   exportJob = null,
   onExport,
   onExportBusy = () => {},
@@ -153,7 +155,7 @@ function Harness({
   return createElement(VaultBackupsModal, {
     vault: vaultRow,
     open: true,
-    canSaveNow: true,
+    canSaveNow,
     saveJob: null,
     closeBackup,
     onSaveNow: () => {},
@@ -827,5 +829,24 @@ describe("VaultBackupsModal rename", () => {
       target: { value: "x".repeat(81) },
     });
     expect(rowButton(PLAIN, "modal.backup.rename_save").disabled).toBe(true);
+  });
+});
+
+describe("VaultBackupsModal row metadata and notices", () => {
+  it("shows each backup's vault id and unlock-RAM and password notices", async () => {
+    const HIGHER = backupEntry("20260405120000", { higherUnlockRam: true });
+    const LOWER_AND_PW = backupEntry("20260404120000", {
+      lowerUnlockRam: true,
+      differentPassword: true,
+    });
+    listing(dataSection([PLAIN, HIGHER, LOWER_AND_PW]));
+    await show();
+
+    expect(within(row(PLAIN)).getByText("notes")).toBeTruthy();
+    expect(within(row(PLAIN)).queryByText("modal.backup.different_password")).toBeNull();
+    expect(within(row(HIGHER)).getByText("modal.backup.higher_unlock_ram")).toBeTruthy();
+    expect(within(row(HIGHER)).queryByText("modal.backup.different_password")).toBeNull();
+    expect(within(row(LOWER_AND_PW)).getByText("modal.backup.lower_unlock_ram")).toBeTruthy();
+    expect(within(row(LOWER_AND_PW)).getByText("modal.backup.different_password")).toBeTruthy();
   });
 });

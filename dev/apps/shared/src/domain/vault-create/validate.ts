@@ -1,5 +1,5 @@
 import {
-  displayNameToVaultId,
+  displayNameTaken,
   validateDisplayName,
   type DisplayNameValidationCode,
 } from "../vault/displayName";
@@ -118,7 +118,7 @@ function importSourcePathAccepted(draft: CreateVaultDraft): boolean {
 export function validateCreateVaultStep(
   stepId: CreateVaultStepId,
   draft: CreateVaultDraft,
-  existingIds: readonly string[],
+  existingDisplayNames: readonly string[],
   /** When set, `existing` group assignment must reference a live group id. */
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
@@ -151,8 +151,7 @@ export function validateCreateVaultStep(
       const errors: CreateVaultValidationCode[] = [];
       const nameError = validateDisplayName(draft.displayName);
       if (nameError) errors.push(nameError);
-      const nextId = displayNameToVaultId(draft.displayName, []);
-      if (draft.displayName.trim() && existingIds.includes(nextId)) errors.push("duplicate");
+      if (displayNameTaken(draft.displayName, existingDisplayNames)) errors.push("duplicate");
       return errors;
     }
     case "password": {
@@ -213,13 +212,19 @@ export function validateCreateVaultStep(
 
 export function validateAllCreateVaultSteps(
   draft: CreateVaultDraft,
-  existingIds: readonly string[],
+  existingDisplayNames: readonly string[],
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): Partial<Record<CreateVaultStepId, CreateVaultValidationCode[]>> {
   const result: Partial<Record<CreateVaultStepId, CreateVaultValidationCode[]>> = {};
   for (const stepId of ["source", "identity", "password", "general", "advanced"] as const) {
-    const errors = validateCreateVaultStep(stepId, draft, existingIds, knownGroupIds, lists);
+    const errors = validateCreateVaultStep(
+      stepId,
+      draft,
+      existingDisplayNames,
+      knownGroupIds,
+      lists,
+    );
     if (errors.length > 0) result[stepId] = errors;
   }
   return result;
@@ -228,13 +233,13 @@ export function validateAllCreateVaultSteps(
 export function getCreateVaultStepStatus(
   stepId: CreateVaultStepId,
   draft: CreateVaultDraft,
-  existingIds: readonly string[],
+  existingDisplayNames: readonly string[],
   attemptedSteps: ReadonlySet<CreateVaultStepId>,
   submitAttempted: boolean,
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): CreateVaultStepStatus {
-  const errors = validateCreateVaultStep(stepId, draft, existingIds, knownGroupIds, lists);
+  const errors = validateCreateVaultStep(stepId, draft, existingDisplayNames, knownGroupIds, lists);
   if (errors.length === 0) {
     const locks = stepId === "identity" || stepId === "general" || stepId === "advanced";
     return locks && createVaultSettingsLocked(draft) ? "waiting" : "ready";
@@ -245,11 +250,12 @@ export function getCreateVaultStepStatus(
 
 export function canSubmitCreateVault(
   draft: CreateVaultDraft,
-  existingIds: readonly string[],
+  existingDisplayNames: readonly string[],
   knownGroupIds: readonly string[] = [],
   lists: CreateVaultLists = NO_CREATE_VAULT_LISTS,
 ): boolean {
   return (
-    Object.keys(validateAllCreateVaultSteps(draft, existingIds, knownGroupIds, lists)).length === 0
+    Object.keys(validateAllCreateVaultSteps(draft, existingDisplayNames, knownGroupIds, lists))
+      .length === 0
   );
 }

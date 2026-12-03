@@ -900,10 +900,20 @@ pub(crate) fn is_windows_reserved_device_name(name: &str) -> bool {
     )
 }
 
-/// Vault / group slug ids (TS `displayNameToVaultId`): `[a-z0-9-]+`, 1–64,
-/// no leading/trailing hyphen, not a Windows reserved device name.
+/// Shared length of a display name and of the vault or group id made from it.
+/// The name is counted in UTF-16 code units, the same count the field uses.
+/// The id is ASCII, so its byte length is the same limit.
+pub(crate) const VAULT_NAME_MAX_LEN: usize = 64;
+
+/// True when `name` is past [`VAULT_NAME_MAX_LEN`] UTF-16 code units.
+pub(crate) fn display_name_exceeds_limit(name: &str) -> bool {
+    name.encode_utf16().count() > VAULT_NAME_MAX_LEN
+}
+
+/// Vault / group slug ids (TS `displayNameToVaultId`): `[a-z0-9-]+`,
+/// 1–[`VAULT_NAME_MAX_LEN`], no leading/trailing hyphen, not a Windows reserved device name.
 pub(crate) fn slug_id_is_valid(id: &str) -> bool {
-    if id.is_empty() || id.len() > 64 {
+    if id.is_empty() || id.len() > VAULT_NAME_MAX_LEN {
         return false;
     }
     if id.starts_with('-') || id.ends_with('-') {
@@ -916,6 +926,66 @@ pub(crate) fn slug_id_is_valid(id: &str) -> bool {
         return false;
     }
     !is_windows_reserved_device_name(id)
+}
+
+/// Convert an arbitrary folder or display name into a valid vault slug id
+/// (`[a-z0-9-]+`, 1–[`VAULT_NAME_MAX_LEN`], not a Windows reserved device name).
+/// Falls back to `"vault"`.
+pub(crate) fn slug_from_name(raw: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_hyphen = true;
+    for ch in raw.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+            slug.push(lower);
+            prev_hyphen = false;
+        } else if !prev_hyphen {
+            slug.push('-');
+            prev_hyphen = true;
+        }
+        if slug.len() >= VAULT_NAME_MAX_LEN {
+            break;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug_id_is_valid(&slug) {
+        slug
+    } else {
+        "vault".to_string()
+    }
+}
+
+/// Move a corrupt regular (non-symlink) metadata file aside as
+/// `<name>.corrupt.<stamp>` (with `.<n>` on collision) so evidence is preserved
+/// without overwriting any earlier quarantine. Returns the quarantined path.
+pub(crate) fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
+    let meta = crate::host_fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.host_is_file() {
+        return None;
+    }
+    let parent = path.parent()?;
+    let file_name = path.file_name()?.to_str()?;
+    let stamp = crate::time::utc_filename_stamp();
+    for attempt in 0..1000u32 {
+        let name = if attempt == 0 {
+            format!("{file_name}.corrupt.{stamp}")
+        } else {
+            format!("{file_name}.corrupt.{stamp}.{attempt}")
+        };
+        let target = parent.join(name);
+        match crate::host_fs::rename_no_replace(path, &target) {
+            Ok(()) => {
+                #[cfg(unix)]
+                let _ = sync_dir_durable(parent);
+                return Some(target);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]

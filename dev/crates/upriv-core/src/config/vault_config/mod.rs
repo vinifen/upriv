@@ -73,6 +73,48 @@ pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
     Ok(parsed)
 }
 
+/// Parse `vaults/<id>/config.toml` without requiring `[vault].id` to match the
+/// directory name. Returns `None` when the file is missing, is a symlink, or
+/// does not parse cleanly.
+pub(crate) fn parse_vault_config_any_id(vault_dir: &Path) -> Option<VaultConfig> {
+    let path = vault_config_path(vault_dir);
+    let meta = crate::host_fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.host_is_file() {
+        return None;
+    }
+    let raw = crate::host_fs::read_to_string(&path).ok()?;
+    parse_vault_config_toml(&raw, &path).ok()
+}
+
+/// Minimal safe `VaultConfig` written when recovering a vault whose
+/// `config.toml` is missing or corrupt: always `encrypted_dir` with unlocked
+/// folder attachment off.
+pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
+    let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
+        encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,
+        ..Default::default()
+    };
+    VaultConfig {
+        vault: VaultIdentitySection {
+            id,
+            display_name,
+            order: 0,
+            note: String::new(),
+            hidden: false,
+            password_hint: String::new(),
+        },
+        storage: crate::store::VaultStorage::default(),
+        unlocked_folder,
+        backup: VaultBackupSection::default(),
+        security: VaultSecuritySection::default(),
+        auto_close: VaultAutoCloseSection::default(),
+        file_manager: VaultFileManagerSection::default(),
+        seven_zip: VaultSevenZipSection::default(),
+        deleting: None,
+        importing: None,
+    }
+}
+
 /// Parse `config.toml` text. A key this config does not define is invalid.
 pub(crate) fn parse_vault_config_toml(raw: &str, path: &Path) -> Result<VaultConfig> {
     let mut parsed: VaultConfig =
@@ -115,10 +157,13 @@ pub(crate) fn normalize_and_validate_display_name(raw: &str) -> Result<String> {
             detail: "[vault].display_name is empty".into(),
         });
     }
-    if name.encode_utf16().count() > 128 {
+    if crate::paths::display_name_exceeds_limit(&name) {
         return Err(UprivError::VaultConfigInvalid {
             path: PathBuf::from("config.toml"),
-            detail: "[vault].display_name is too long (max 128)".into(),
+            detail: format!(
+                "[vault].display_name is too long (max {})",
+                crate::paths::VAULT_NAME_MAX_LEN
+            ),
         });
     }
     if name.ends_with('.') {
@@ -197,6 +242,17 @@ mod tests {
         let vaults = root.join(".upriv").join("vaults");
         crate::host_fs::create_dir_all(&vaults).unwrap();
         write_vault_dir(&vaults, &VaultSpec::encrypted("notes", "Notes", 1))
+    }
+
+    #[test]
+    fn display_name_stops_at_the_id_length() {
+        let max = crate::paths::VAULT_NAME_MAX_LEN;
+        assert!(normalize_and_validate_display_name(&"a".repeat(max)).is_ok());
+        let err = normalize_and_validate_display_name(&"a".repeat(max + 1)).unwrap_err();
+        let crate::error::UprivError::VaultConfigInvalid { detail, .. } = err else {
+            panic!("expected VaultConfigInvalid");
+        };
+        assert!(detail.contains(&format!("max {max}")));
     }
 
     #[test]

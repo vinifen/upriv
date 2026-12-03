@@ -12,11 +12,14 @@ export function backupEntry(
     stamp,
     fileName,
     name: "",
+    vaultId: "notes",
     createdAt: "2026-01-01T00:00:00.000Z",
     sizeBytes: 1,
     saved,
     path: `/data/.upriv/vaults/notes/backups/${saved ? "saves/" : ""}${fileName}`,
     lowerUnlockRam: false,
+    higherUnlockRam: false,
+    differentPassword: false,
     ...patch,
   };
 }

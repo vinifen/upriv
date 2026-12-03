@@ -19,7 +19,7 @@ import { shouldShowCreateVaultInlineErrors } from "./wizard";
 
 /** Everything the wizard needs from the vault list to validate a draft. */
 export interface CreateVaultWizardContext {
-  existingVaultIds: readonly string[];
+  existingDisplayNames: readonly string[];
   knownGroupIds: readonly string[];
   /** The folder lists the new vault joins, as this device sees them. */
   lists?: CreateVaultLists;
@@ -200,7 +200,7 @@ export function createVaultWizardReducer(
       const errors = validateCreateVaultStep(
         state.currentStep,
         state.draft,
-        action.context.existingVaultIds,
+        action.context.existingDisplayNames,
         action.context.knownGroupIds,
         action.context.lists,
       );
@@ -339,13 +339,13 @@ export function selectCreateVaultWizardView(
   state: CreateVaultWizardState,
   context: CreateVaultWizardContext,
 ): CreateVaultWizardView {
-  const { existingVaultIds, knownGroupIds, lists } = context;
+  const { existingDisplayNames, knownGroupIds, lists } = context;
   const stepStatuses = {} as Record<CreateVaultStepId, CreateVaultStepStatus>;
   for (const stepId of CREATE_VAULT_STEPS) {
     stepStatuses[stepId] = getCreateVaultStepStatus(
       stepId,
       state.draft,
-      existingVaultIds,
+      existingDisplayNames,
       state.attemptedSteps,
       state.submitAttempted,
       knownGroupIds,
@@ -365,14 +365,14 @@ export function selectCreateVaultWizardView(
       ? validateCreateVaultStep(
           state.currentStep,
           state.draft,
-          existingVaultIds,
+          existingDisplayNames,
           knownGroupIds,
           lists,
         )
       : [],
     isFirstStep: state.currentStep === CREATE_VAULT_STEPS[0],
     isLastStep: state.currentStep === CREATE_VAULT_STEPS[CREATE_VAULT_STEPS.length - 1],
-    canCreate: canSubmitCreateVault(state.draft, existingVaultIds, knownGroupIds, lists),
+    canCreate: canSubmitCreateVault(state.draft, existingDisplayNames, knownGroupIds, lists),
     isDirty: !createVaultDraftEqual(state.draft, state.baseline),
   };
 }

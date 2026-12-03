@@ -6,6 +6,7 @@ import {
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
+  sevenZipReusesVaultPassword,
   vaultExportPending,
   vaultExportToast,
 } from "..";
@@ -101,11 +102,26 @@ describe("vaultExportPending", () => {
     expect(vaultExportPending("plain_zip", "/media/usb", "secret")).toBeNull();
   });
 
-  it("asks a .7z for its password before its folder", () => {
+  it("asks a .7z for its vault password, archive password, then folder", () => {
     expect(vaultExportPending("seven_zip", null, "")).toBe("password");
-    expect(vaultExportPending("seven_zip", "/media/usb", "   ")).toBe("password");
-    expect(vaultExportPending("seven_zip", null, "vault password")).toBe("folder");
-    expect(vaultExportPending("seven_zip", "/media/usb", " spaced ")).toBeNull();
+    expect(vaultExportPending("seven_zip", "/media/usb", "   ", "archive")).toBe("password");
+    expect(vaultExportPending("seven_zip", null, "vault password", "")).toBe("archive_password");
+    expect(vaultExportPending("seven_zip", "/media/usb", "vault password", "   ")).toBe(
+      "archive_password",
+    );
+    expect(vaultExportPending("seven_zip", null, "vault password", "archive password")).toBe(
+      "folder",
+    );
+    expect(vaultExportPending("seven_zip", "/media/usb", " spaced ", " archive ")).toBeNull();
+  });
+});
+
+describe("sevenZipReusesVaultPassword", () => {
+  it("flags matching passwords including NFC/NFD equivalents", () => {
+    expect(sevenZipReusesVaultPassword("secret", "secret")).toBe(true);
+    expect(sevenZipReusesVaultPassword("caf\u00e9", "cafe\u0301")).toBe(true);
+    expect(sevenZipReusesVaultPassword("secret", "other")).toBe(false);
+    expect(sevenZipReusesVaultPassword("", "")).toBe(false);
   });
 });
 

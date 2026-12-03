@@ -123,11 +123,14 @@ function mockBackup(
     stamp,
     fileName,
     name: "",
+    vaultId,
     createdAt: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`,
     sizeBytes,
     saved,
     path: `${MOCK_VAULT_ROOT_URI}/.upriv/vaults/${vaultId}/backups/${place}`,
     lowerUnlockRam: false,
+    higherUnlockRam: false,
+    differentPassword: false,
   };
 }
 

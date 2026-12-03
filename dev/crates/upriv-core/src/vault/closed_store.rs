@@ -462,13 +462,11 @@ pub(crate) fn spans_overwritten_save(vault_dir: &Path) -> Option<u64> {
 /// password change. Reads the header files only, so it needs no password.
 pub(crate) fn change_pending(vault_dir: &Path) -> bool {
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
-    crate::store::read_header_files(&store).is_ok_and(|files| {
-        files
-            .iter()
-            .flatten()
-            .filter_map(|file| file.header.as_ref().ok())
-            .any(|header| header.change.is_some())
-    })
+    crate::store::read_header_files(&store)
+        .iter()
+        .filter_map(crate::store::HeaderRead::present)
+        .filter_map(|file| file.header.as_ref().ok())
+        .any(|header| header.change.is_some())
 }
 
 /// A flow on a closed vault ended a step with something left for later: log

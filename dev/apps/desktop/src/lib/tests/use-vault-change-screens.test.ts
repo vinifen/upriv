@@ -265,7 +265,7 @@ describe("useVaultChangeScreens", () => {
           vaultId: "notes",
           nextPreset: "1gib",
           seq: 1,
-          result: { keyCopies: "done" },
+          result: { keyCopies: "done", lowerUnlockRamBackups: 0 },
           error: null,
           stopped: false,
         },

@@ -344,8 +344,10 @@ fn reset_settings_in_place(
             detail: ".upriv is not a directory; rename or delete it instead".into(),
         });
     }
+    let settings_path = dir.join(VAULT_ROOT_SETTINGS_REL);
+    let _ = crate::paths::quarantine_corrupt_file(&settings_path);
     let bytes = initial_settings_toml_for(prefs)?;
-    crate::paths::write_bytes_atomic_existing_parent(&dir.join(VAULT_ROOT_SETTINGS_REL), &bytes)?;
+    crate::paths::write_bytes_atomic_existing_parent(&settings_path, &bytes)?;
     ensure_standard_dirs(dir)?;
     VaultRoot::discover(dir)
 }
@@ -902,5 +904,39 @@ version =a broken
         assert!(opened.created);
         let raw = crate::host_fs::read_to_string(opened.root.settings_path()).unwrap();
         assert!(raw.contains("locale = \"es\""));
+    }
+
+    #[test]
+    fn reset_settings_quarantines_corrupt_settings_before_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = initialize_vault_root(dir.path()).unwrap();
+        crate::host_fs::write(root.settings_path(), b"[ui\nbroken =").unwrap();
+        assert_eq!(
+            inspect_vault_root_at(dir.path()),
+            VaultRootDirStatus::Incomplete
+        );
+
+        let opened = open_or_initialize_vault_root_with_policy(
+            dir.path(),
+            Some(IncompleteReplacePolicy::ResetSettings),
+        )
+        .unwrap();
+        assert!(!opened.created);
+        assert_eq!(inspect_vault_root_at(dir.path()), VaultRootDirStatus::Valid);
+
+        let quarantined: Vec<_> = std::fs::read_dir(root.upriv_dir())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with("settings.toml.corrupt."))
+            })
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(
+            std::fs::read(quarantined[0].path()).unwrap(),
+            b"[ui\nbroken ="
+        );
     }
 }

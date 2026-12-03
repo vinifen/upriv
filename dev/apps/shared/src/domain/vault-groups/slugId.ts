@@ -1,6 +1,9 @@
+import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../vault/constants";
+
 /**
  * Vault / group slug ids — mirrors Rust `slug_id_is_valid`:
- * `[a-z0-9-]+`, 1–64, no leading/trailing hyphen, not a Windows reserved name.
+ * `[a-z0-9-]+`, 1–64, the same limit as the display name, no leading/trailing
+ * hyphen, not a Windows reserved name.
  */
 const WINDOWS_RESERVED = new Set([
   "con",
@@ -28,7 +31,7 @@ const WINDOWS_RESERVED = new Set([
 ]);
 
 export function slugIdIsValid(id: string): boolean {
-  if (!id || id.length > 64) return false;
+  if (!id || id.length > VAULT_DISPLAY_NAME_MAX_LENGTH) return false;
   if (id.startsWith("-") || id.endsWith("-")) return false;
   if (!/^[a-z0-9-]+$/.test(id)) return false;
   return !WINDOWS_RESERVED.has(id);

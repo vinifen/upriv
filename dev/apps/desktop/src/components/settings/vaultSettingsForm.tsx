@@ -80,7 +80,7 @@ export function SettingsField({
   children,
 }: SettingsFieldProps) {
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <label
         htmlFor={htmlFor}
         className={[
@@ -93,7 +93,7 @@ export function SettingsField({
       {hint ? (
         <p
           className={[
-            "text-xs leading-relaxed",
+            "text-xs leading-relaxed [overflow-wrap:anywhere]",
             disabled ? "text-on-surface-variant opacity-60" : "text-on-surface-variant",
           ].join(" ")}
         >
@@ -139,6 +139,8 @@ interface VaultSettingsVaultSectionProps {
   hiddenLocked?: boolean;
   /** `vault.display_name` requires closed or recovery. */
   displayNameLocked?: boolean;
+  /** The typed name slugs to another vault. */
+  displayNameTaken?: boolean;
   /** Work beside the vault's status that locks fields (`vaultConfigEditHold`). */
   editHold?: VaultConfigEditHold;
   fileManager: VaultSettingsConfig["file_manager"];
@@ -150,6 +152,7 @@ export function VaultSettingsVaultSection({
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
+  displayNameTaken = false,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -183,13 +186,30 @@ export function VaultSettingsVaultSection({
           autoComplete="off"
           spellCheck={false}
           aria-invalid={
-            !displayNameLocked && liveDisplayNameError(config.display_name) ? true : undefined
+            !displayNameLocked && (displayNameTaken || liveDisplayNameError(config.display_name))
+              ? true
+              : undefined
           }
           onChange={(e) => onChange({ display_name: e.target.value })}
           className={settingsControlClass}
         />
         {displayNameLocked ? null : <DisplayNameFieldError name={config.display_name} />}
+        {displayNameLocked || !displayNameTaken ? null : (
+          <p role="alert" aria-live="polite" className="text-xs text-on-error-container">
+            {t("vault.create.error.duplicate")}
+          </p>
+        )}
       </SettingsField>
+      {config.id ? (
+        <SettingsField
+          label={t("modal.settings.field.vault.id")}
+          hint={t("modal.settings.field.vault.id_help")}
+        >
+          <p className="select-all break-all rounded-lg border border-outline-variant/20 bg-surface-container px-3 py-2 font-mono text-xs text-on-surface-variant">
+            {config.id}
+          </p>
+        </SettingsField>
+      ) : null}
       <SettingsField
         label={t("modal.settings.field.vault.order")}
         hint={t("modal.settings.field.vault.order_help")}
@@ -911,18 +931,15 @@ export function VaultSettingsBackupSection({
 
 interface VaultSettingsSevenZipSectionProps extends SectionPatchProps<"seven_zip"> {
   disabled?: boolean;
-  /** Nested under a parent radio (export format) — skip the standalone intro. */
-  embedded?: boolean;
 }
 
 export function VaultSettingsSevenZipSection({
   config,
   onChange,
   disabled = false,
-  embedded = false,
 }: VaultSettingsSevenZipSectionProps) {
   const { t } = useTranslation();
-  const compressionGroup = useId();
+  const compressionId = useId();
   const encryptId = useId();
   const preset = compressionPresetFromSevenZip(config);
 
@@ -932,35 +949,33 @@ export function VaultSettingsSevenZipSection({
 
   return (
     <SettingsFormGrid>
-      {embedded ? null : (
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("modal.settings.section.seven_zip_intro")}
-        </p>
-      )}
-
       <SettingsField
         label={t("modal.settings.field.seven_zip.compression")}
+        htmlFor={compressionId}
         hint={t("modal.settings.field.seven_zip.compression_help")}
         disabled={disabled}
       >
-        <div
-          role="radiogroup"
+        <Select
+          id={compressionId}
+          value={preset}
+          disabled={disabled}
           aria-label={t("modal.settings.field.seven_zip.compression")}
-          className="grid gap-2"
+          options={COMPRESSION_PRESETS.map((value) => ({
+            value,
+            label: t(`modal.settings.option.seven_zip.compression.${value}`),
+          }))}
+          onChange={setPreset}
+        />
+        <p
+          className={[
+            "text-xs leading-relaxed text-on-surface-variant",
+            disabled ? "opacity-60" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
         >
-          {COMPRESSION_PRESETS.map((value) => (
-            <PolicyRadioOption
-              key={value}
-              groupName={compressionGroup}
-              value={value}
-              checked={preset === value}
-              disabled={disabled}
-              title={t(`modal.settings.option.seven_zip.compression.${value}`)}
-              description={t(`modal.settings.option.seven_zip.compression.${value}_desc`)}
-              onSelect={() => setPreset(value)}
-            />
-          ))}
-        </div>
+          {t(`modal.settings.option.seven_zip.compression.${preset}_desc`)}
+        </p>
       </SettingsField>
 
       <SwitchRow

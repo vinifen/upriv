@@ -1,5 +1,5 @@
 import type { VaultBackupEntry } from "../backups";
-import { backupVaultDisplayName } from "../vault/displayName";
+import { backupVaultDisplayName, uniqueDisplayName } from "../vault/displayName";
 import { createEmptyCreateVaultDraft } from "./defaults";
 import type { CreateVaultDraft } from "./types";
 
@@ -13,11 +13,11 @@ export function groupIdContainingVault(
 
 /**
  * Seed for the create-vault wizard when the person picks a backup (a new
- * vault, never an in-place restore). The backup's key names its folder, so
- * core finds it wherever it is.
+ * vault, never an in-place restore). Uses the backup's display name when it
+ * has one, otherwise `<vault> backup`.
  */
 export function createDraftFromBackup(
-  backup: Pick<VaultBackupEntry, "key" | "fileName">,
+  backup: Pick<VaultBackupEntry, "key" | "fileName"> & { name?: string },
   sourceVaultId: string,
   sourceDisplayName: string,
   existingOrders: readonly number[],
@@ -25,7 +25,10 @@ export function createDraftFromBackup(
   sourceGroupId?: string | null,
 ): CreateVaultDraft {
   const draft = createEmptyCreateVaultDraft(existingOrders);
-  const displayName = backupVaultDisplayName(sourceDisplayName, existingDisplayNames);
+  const customName = backup.name?.trim() ?? "";
+  const displayName = customName
+    ? uniqueDisplayName(customName, existingDisplayNames)
+    : backupVaultDisplayName(sourceDisplayName, existingDisplayNames);
   const groupId = sourceGroupId?.trim() ?? "";
 
   return {

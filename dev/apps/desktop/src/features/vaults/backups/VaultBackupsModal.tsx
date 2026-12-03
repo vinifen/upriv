@@ -376,8 +376,8 @@ export function VaultBackupsModal({
     );
   };
 
-  // The backup this vault is writing, Back up now's, a close's, or a password
-  // change's Back up first, with its Stop where Back up now was.
+  // The backup this vault is writing (Back up now, a close's backup, or a
+  // password change's Back up first), with its Stop where Back up now was.
   const running = saveJob
     ? { ...saveJob, label: t("modal.backup.backup_now"), onStop: onStopSave, hint: null }
     : closeBackup
@@ -608,7 +608,7 @@ export function VaultBackupsModal({
                   onPromoteToSave={handlePromoteToSave}
                   renaming={renaming}
                   busy={isBusy}
-                  onRenameStart={(key) => setRenaming(key)}
+                  onRenameStart={setRenaming}
                   onRenameCancel={() => setRenaming(null)}
                   onRename={handleRename}
                   onRetry={() => void resetBackups().catch(() => undefined)}
@@ -1097,7 +1097,7 @@ interface BackupRowProps {
 /**
  * One backup on one line, its name truncated: its actions in one ⋯ menu
  * (Create vault, Rename, Export, Open folder, Delete), then Save at the end
- * of a Standard backup's row, as a vault row ends with its main button.
+ * of a Standard backup's row.
  */
 function BackupRow({
   entry,
@@ -1230,16 +1230,39 @@ function BackupRow({
                 </span>
               ) : null}
             </p>
-            <p className="mt-0.5 text-xs text-on-surface-variant">
-              {formatBackupDate(entry.createdAt, locale)}
-              <span aria-hidden className="mx-1.5">
+            <p className="mt-0.5 flex min-w-0 items-center text-xs text-on-surface-variant">
+              <span className="shrink-0 whitespace-nowrap">
+                {formatBackupDate(entry.createdAt, locale)}
+              </span>
+              <span aria-hidden className="mx-1.5 shrink-0">
                 ·
               </span>
-              <span className="font-mono">{formatBytes(entry.sizeBytes)}</span>
+              <span className="shrink-0 whitespace-nowrap font-mono">
+                {formatBytes(entry.sizeBytes)}
+              </span>
+              {entry.vaultId ? (
+                <>
+                  <span aria-hidden className="mx-1.5 shrink-0">
+                    ·
+                  </span>
+                  <span title={entry.vaultId} className="min-w-0 truncate font-mono">
+                    {entry.vaultId}
+                  </span>
+                </>
+              ) : null}
             </p>
             {entry.lowerUnlockRam ? (
               <p className="mt-0.5 text-xs text-vault-recovery">
                 {t("modal.backup.lower_unlock_ram")}
+              </p>
+            ) : entry.higherUnlockRam ? (
+              <p className="mt-0.5 text-xs text-on-surface-variant">
+                {t("modal.backup.higher_unlock_ram")}
+              </p>
+            ) : null}
+            {entry.differentPassword ? (
+              <p className="mt-0.5 text-xs text-on-surface-variant">
+                {t("modal.backup.different_password")}
               </p>
             ) : null}
             {queued ? (

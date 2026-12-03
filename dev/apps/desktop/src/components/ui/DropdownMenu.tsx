@@ -85,11 +85,14 @@ export function DropdownMenu({
         onClose={() => setOpen(false)}
         triggerRef={triggerRef}
         align={align}
+        maxWidth={320}
         id={menuId}
         role="menu"
         aria-label={label}
         zIndex={aboveModal ? ABOVE_MODAL_Z_INDEX : undefined}
-        className={["min-w-[12rem] py-1", menuPanelClass].join(" ")}
+        className={["min-w-[12rem] max-w-[min(20rem,calc(100vw-2rem))] py-1", menuPanelClass].join(
+          " ",
+        )}
       >
         <MenuPanelHeader title={label} onClose={() => setOpen(false)} />
         <ul>

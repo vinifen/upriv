@@ -1,24 +1,24 @@
-//! The package every vault archive holds: one folder named like the archive
-//! file, which carries the vault's name as the person typed it, holding one
-//! folder named after the vault's id, which holds the vault
-//! (`My notes-upriv/my-notes/…`). Import names the new vault after the name
-//! its settings carry ([`imported_vault_name`]), so the archive file can be
-//! renamed (`My notes-upriv_2.zip`) and the vault keeps its name.
+//! The package every vault and single-backup export writes: an outer folder
+//! named like the archive file (`My notes-upriv`, `My notes-plain-text`,
+//! `My notes-sevenzip`, or `Before trip-backup`), holding a vault folder
+//! named after the vault's id (`my-notes/`). Import names the new vault after
+//! the name its settings carry ([`imported_vault_name`]), so renaming the
+//! archive file keeps the vault's name.
 //!
-//! The vault folder holds the vault's own files and nothing else. What an
-//! export carries about the vault, the `.upriv-config/` of a `.7z` or a
-//! plain-text `.zip`, sits beside it in the package folder
+//! The vault folder holds the vault's own files and nothing else. What a
+//! `.7z` or plain-text `.zip` export carries about the vault,
+//! `.upriv-config/`, sits beside it inside the outer package folder
 //! (`My notes-plain-text/.upriv-config/`).
 //!
-//! A store zip, a backup zip, a `.7z`, and a plain-text `.zip` are packages.
-//! A `.zip` of documents Upriv did not write may hold anything: it is a
-//! package only when it has that shape.
+//! When importing, a package may also appear without its outer folder
+//! (`my-notes/` and optional `.upriv-config/` at the archive root) when an
+//! archive was extracted and re-packed without the outer wrapper.
 
 use crate::paths::vault_folder_name;
 
 use crate::store::EXPORT_CONFIG_DIR;
 
-/// What an export holds, as its file and package folder say.
+/// What an export holds, as its archive file and package folder say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PackageKind {
     /// A `.zip` of `store/`: the vault's ciphertext.
@@ -53,28 +53,57 @@ pub(crate) fn export_stem(display_name: &str, kind: PackageKind) -> String {
     format!("{}-{}", vault_folder_name(display_name), kind.suffix())
 }
 
-/// The two folders of a package.
+/// The folder structure of a package: an outer folder (`Some`) holding the
+/// vault folder (every export), or the vault folder directly at the archive
+/// root (`None`, when an imported archive was re-packed without the outer
+/// folder).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Package {
     /// Named like the archive file, without its extension.
-    pub(crate) outer: String,
+    pub(crate) outer: Option<String>,
     /// Named after the vault's id.
     pub(crate) vault: String,
 }
 
 impl Package {
-    /// The package of the archive file `stem` plus its extension, holding the
-    /// vault `vault_id`.
+    /// The export package of the archive file `stem` plus its extension,
+    /// holding the vault `vault_id`.
     pub(crate) fn new(stem: &str, vault_id: &str) -> Self {
         Self {
-            outer: stem.to_string(),
+            outer: Some(stem.to_string()),
             vault: vault_id.to_string(),
         }
     }
 
-    /// The folder the vault's own files sit in: `My notes-upriv/my-notes`.
+    /// A package with no outer wrapper: `vault_id/` directly at the archive
+    /// root, with optional `.upriv-config/` beside it.
+    pub(crate) fn single_folder(vault_id: &str) -> Self {
+        Self {
+            outer: None,
+            vault: vault_id.to_string(),
+        }
+    }
+
+    /// The outer package folder (`My notes-upriv`), when present.
+    pub(crate) fn outer(&self) -> Option<&str> {
+        self.outer.as_deref()
+    }
+
+    /// The folder the vault's own files sit in: `My notes-upriv/my-notes`,
+    /// or `my-notes` when there is no outer folder.
     pub(crate) fn root(&self) -> String {
-        format!("{}/{}", self.outer, self.vault)
+        match &self.outer {
+            Some(outer) => format!("{outer}/{}", self.vault),
+            None => self.vault.clone(),
+        }
+    }
+
+    /// The package's directory entries as zip folder names, outer first.
+    pub(crate) fn folders(&self) -> Vec<String> {
+        match &self.outer {
+            Some(outer) => vec![format!("{outer}/"), format!("{outer}/{}/", self.vault)],
+            None => vec![format!("{}/", self.vault)],
+        }
     }
 
     /// `path` under the vault folder (a vault path, its leading `/` dropped)
@@ -97,40 +126,117 @@ impl Package {
     }
 
     /// `path`, relative to the package folder, as an archive member beside
-    /// the vault folder: `My notes-upriv/.upriv-config/config.toml`.
+    /// the vault folder: `My notes-plain-text/.upriv-config/config.toml` (or
+    /// `.upriv-config/config.toml` without an outer folder).
     pub(crate) fn beside(&self, path: &str) -> String {
-        format!("{}/{}", self.outer, path.trim_start_matches('/'))
+        let path = path.trim_start_matches('/');
+        match &self.outer {
+            Some(outer) => format!("{outer}/{path}"),
+            None => path.to_string(),
+        }
     }
 
     fn under<'a>(&self, name: &'a str, folder: &str) -> Option<&'a str> {
-        let rest = name
-            .trim_start_matches('/')
-            .strip_prefix(self.outer.as_str())?
-            .strip_prefix('/')?
+        let rest = name.trim_start_matches('/');
+        let rest = match &self.outer {
+            Some(outer) => rest.strip_prefix(outer.as_str())?.strip_prefix('/')?,
+            None => rest,
+        };
+        let rest = rest
             .strip_prefix(folder)?
             .strip_prefix('/')?
             .trim_end_matches('/');
         (!rest.is_empty()).then_some(rest)
     }
 
-    /// The package the archive members `members` (name, is a folder) form,
-    /// when they form one. What a system leaves in an archive (`__MACOSX`,
-    /// `.DS_Store`) does not count.
-    pub(crate) fn find<'a>(members: impl IntoIterator<Item = (&'a str, bool)>) -> Option<Self> {
-        let mut walk = PackageWalk::default();
+    /// The two-folder export package (`<outer>/<vault>/…`, plus optional
+    /// `<outer>/.upriv-config/…`) formed by `members`, when they form one.
+    /// What a system leaves in an archive (`__MACOSX`, `.DS_Store`) does not
+    /// count.
+    pub(crate) fn find_two_folder<'a>(
+        members: impl IntoIterator<Item = (&'a str, bool)>,
+    ) -> Option<Self> {
+        let mut outer: Option<String> = None;
+        let mut vault: Option<String> = None;
         for (name, is_dir) in members {
             let name = name.replace('\\', "/");
             if name.trim_matches('/').is_empty() || is_os_junk(&name) {
                 continue;
             }
-            walk.place(&name, is_dir).ok()?;
+            let parts = split_safe_parts(&name)?;
+            if parts[0] == EXPORT_CONFIG_DIR || !same(&mut outer, parts[0]) {
+                return None;
+            }
+            match parts.len() {
+                1 if !is_dir => return None,
+                1 => {}
+                2 if !is_dir => return None,
+                2 if parts[1] == EXPORT_CONFIG_DIR => {}
+                _ if parts[1] == EXPORT_CONFIG_DIR => {}
+                _ if !same(&mut vault, parts[1]) => return None,
+                _ => {}
+            }
         }
-        walk.package()
+        Some(Self::new(&outer?, &vault?))
     }
 
-    /// [`Self::find`] over zip entry names, where a folder ends with `/`.
-    pub(crate) fn find_in_zip<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        Self::find(names.into_iter().map(|name| (name, name.ends_with('/'))))
+    /// [`Self::find_two_folder`] over zip entry names, where a folder ends
+    /// with `/`.
+    pub(crate) fn find_two_folder_in_zip<'a>(
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Self> {
+        Self::find_two_folder(names.into_iter().map(|name| (name, name.ends_with('/'))))
+    }
+
+    /// The single-folder package (`<vault>/…`, plus optional
+    /// `.upriv-config/…` at the archive root) formed by `members`, when they
+    /// form one. What a system leaves in an archive (`__MACOSX`, `.DS_Store`)
+    /// does not count.
+    pub(crate) fn find_one_folder<'a>(
+        members: impl IntoIterator<Item = (&'a str, bool)>,
+    ) -> Option<Self> {
+        let mut vault: Option<String> = None;
+        for (name, is_dir) in members {
+            let name = name.replace('\\', "/");
+            if name.trim_matches('/').is_empty() || is_os_junk(&name) {
+                continue;
+            }
+            let parts = split_safe_parts(&name)?;
+            let top = parts[0];
+            match parts.len() {
+                1 if !is_dir => return None,
+                1 if top == EXPORT_CONFIG_DIR => {}
+                _ if top == EXPORT_CONFIG_DIR => {}
+                _ if !same(&mut vault, top) => return None,
+                _ => {}
+            }
+        }
+        Some(Self::single_folder(&vault?))
+    }
+
+    /// [`Self::find_one_folder`] over zip entry names, where a folder ends
+    /// with `/`.
+    pub(crate) fn find_one_folder_in_zip<'a>(
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Self> {
+        Self::find_one_folder(names.into_iter().map(|name| (name, name.ends_with('/'))))
+    }
+
+    /// True when `name` is the package's outer folder, vault folder, or
+    /// `.upriv-config/` folder itself (not a file or subfolder inside them).
+    pub(crate) fn is_package_folder(&self, name: &str) -> bool {
+        let trimmed = name.trim_matches('/');
+        if trimmed.is_empty() {
+            return false;
+        }
+        match &self.outer {
+            Some(outer) => {
+                trimmed == outer
+                    || trimmed == format!("{outer}/{}", self.vault)
+                    || trimmed == format!("{outer}/{EXPORT_CONFIG_DIR}")
+            }
+            None => trimmed == self.vault || trimmed == EXPORT_CONFIG_DIR,
+        }
     }
 }
 
@@ -143,62 +249,12 @@ pub(crate) fn imported_vault_name(carried: Option<&str>, package: &Package) -> S
         .map_or_else(|| package.vault.clone(), str::to_string)
 }
 
-/// Where a member of a package sits.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Placed {
-    /// The package folder, its vault folder, or its `.upriv-config/`.
-    Folder,
-    /// A path under the vault folder: one of the vault's files or folders.
-    Vault(String),
-    /// A path under `.upriv-config/`, beside the vault folder.
-    Config(String),
-}
-
-/// The members of an archive met one by one, as a `.7z` stream gives them.
-#[derive(Debug, Default)]
-pub(crate) struct PackageWalk {
-    outer: Option<String>,
-    vault: Option<String>,
-}
-
-impl PackageWalk {
-    /// Where the member `name` sits. `Err` says how it breaks the package.
-    pub(crate) fn place(
-        &mut self,
-        name: &str,
-        is_dir: bool,
-    ) -> std::result::Result<Placed, &'static str> {
-        let parts: Vec<&str> = name.split('/').filter(|part| !part.is_empty()).collect();
-        let Some(outer) = parts.first() else {
-            return Err("an archive member has no name");
-        };
-        if parts.iter().any(|part| *part == "." || *part == "..") {
-            return Err("an archive member leaves its folder");
-        }
-        if !same(&mut self.outer, outer) {
-            return Err("the archive must hold one folder");
-        }
-        match parts.len() {
-            1 if is_dir => Ok(Placed::Folder),
-            1 => Err("a file sits beside the package folder"),
-            2 if !is_dir => Err("a file sits beside the vault folder"),
-            2 if parts[1] == EXPORT_CONFIG_DIR => Ok(Placed::Folder),
-            _ if parts[1] == EXPORT_CONFIG_DIR => Ok(Placed::Config(parts[2..].join("/"))),
-            _ if !same(&mut self.vault, parts[1]) => {
-                Err("the package folder must hold one vault folder")
-            }
-            2 => Ok(Placed::Folder),
-            _ => Ok(Placed::Vault(parts[2..].join("/"))),
-        }
+fn split_safe_parts(name: &str) -> Option<Vec<&str>> {
+    let parts: Vec<&str> = name.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() || parts.iter().any(|part| *part == "." || *part == "..") {
+        return None;
     }
-
-    /// The package, once a vault folder was met.
-    pub(crate) fn package(self) -> Option<Package> {
-        Some(Package {
-            outer: self.outer?,
-            vault: self.vault?,
-        })
-    }
+    Some(parts)
 }
 
 fn same(slot: &mut Option<String>, part: &str) -> bool {
@@ -229,17 +285,23 @@ mod tests {
             "Notes_ 2026-plain-text"
         );
         assert_eq!(export_stem("CON", PackageKind::SevenZip), "vault-sevenzip");
-        let package = Package::new("Notes_ 2026-upriv_2", "notes-2026");
-        assert_eq!(package.root(), "Notes_ 2026-upriv_2/notes-2026");
+        let package = Package::new("Notes-upriv", "notes-2026");
+        assert_eq!(package.outer(), Some("Notes-upriv"));
+        assert_eq!(package.root(), "Notes-upriv/notes-2026");
         assert_eq!(
-            package.member("a/b.txt"),
-            "Notes_ 2026-upriv_2/notes-2026/a/b.txt"
+            package.folders(),
+            ["Notes-upriv/", "Notes-upriv/notes-2026/"]
+        );
+        assert_eq!(package.member("a/b.txt"), "Notes-upriv/notes-2026/a/b.txt");
+        assert_eq!(
+            package.beside(".upriv-config/config.toml"),
+            "Notes-upriv/.upriv-config/config.toml"
         );
     }
 
     #[test]
     fn an_import_takes_the_name_its_settings_carry_or_else_the_vault_folder() {
-        let package = Package::new("My notes-upriv_2", "my-notes");
+        let package = Package::new("My notes-upriv", "my-notes");
         assert_eq!(
             imported_vault_name(Some("My notes: 2026"), &package),
             "My notes: 2026"
@@ -249,66 +311,63 @@ mod tests {
     }
 
     #[test]
-    fn a_package_is_one_folder_holding_one_vault_folder() {
-        let found = Package::find_in_zip([
+    fn find_two_folder_matches_outer_and_vault_with_optional_config() {
+        let found = Package::find_two_folder_in_zip([
             "Notes-upriv/",
-            "Notes-upriv/Notes/",
-            "Notes-upriv/Notes/config.toml",
-            "Notes-upriv/Notes/store/header/vault.header",
-            "__MACOSX/Notes-upriv/._config.toml",
+            "Notes-upriv/notes/",
+            "Notes-upriv/notes/config.toml",
+            "Notes-upriv/notes/store/header/vault.header",
+            "__MACOSX/Notes-upriv/._notes",
         ])
         .unwrap();
-        assert_eq!(found, Package::new("Notes-upriv", "Notes"));
-        assert_eq!(found.inside("Notes-upriv/Notes/store/x"), Some("store/x"));
-        assert_eq!(found.inside("Notes-upriv/Notes/"), None);
-        assert_eq!(found.inside("Notes-upriv/"), None);
-        assert_eq!(found.inside("Other/Notes/a"), None);
-        assert_eq!(found.inside("Notes-upriv/Notesx/a"), None);
-        // An empty vault is the two folders.
+        assert_eq!(found, Package::new("Notes-upriv", "notes"));
+        assert_eq!(found.inside("Notes-upriv/notes/store/x"), Some("store/x"));
+        assert_eq!(found.inside("Notes-upriv/notes/"), None);
+        assert_eq!(found.inside("Other/notes/store/x"), None);
+        assert_eq!(found.inside("Notes-upriv/notesx/a"), None);
+        // An empty vault is the two package folders.
         assert_eq!(
-            Package::find([("P", true), ("P/V", true)]),
-            Some(Package::new("P", "V"))
+            Package::find_two_folder([("O", true), ("O/V", true)]),
+            Some(Package::new("O", "V"))
         );
-    }
 
-    #[test]
-    fn the_settings_folder_sits_beside_the_vault_folder() {
-        let found = Package::find_in_zip([
-            "P/.upriv-config/config.toml",
-            "P/.upriv-config/README.md",
-            "P/v/notes.txt",
+        let with_config = Package::find_two_folder_in_zip([
+            "Notes-plain-text/.upriv-config/config.toml",
+            "Notes-plain-text/.upriv-config/README.md",
+            "Notes-plain-text/notes/docs/hi.txt",
         ])
         .unwrap();
-        assert_eq!(found, Package::new("P", "v"));
+        assert_eq!(with_config, Package::new("Notes-plain-text", "notes"));
         assert_eq!(
-            found.config("P/.upriv-config/config.toml"),
+            with_config.config("Notes-plain-text/.upriv-config/config.toml"),
             Some("config.toml")
         );
-        assert_eq!(found.config("P/.upriv-config/"), None);
-        assert_eq!(found.config("P/v/.upriv-config/config.toml"), None);
-        assert_eq!(found.inside("P/.upriv-config/config.toml"), None);
+        assert_eq!(with_config.config("Notes-plain-text/.upriv-config/"), None);
         assert_eq!(
-            found.beside(".upriv-config/config.toml"),
-            "P/.upriv-config/config.toml"
+            with_config.config("Notes-plain-text/notes/.upriv-config/config.toml"),
+            None
         );
-        // That folder alone names no vault folder.
-        assert_eq!(Package::find_in_zip(["P/.upriv-config/config.toml"]), None);
-    }
-
-    #[test]
-    fn anything_else_is_no_package() {
+        assert_eq!(
+            with_config.inside("Notes-plain-text/.upriv-config/config.toml"),
+            None
+        );
+        // Config folder alone names no vault folder.
+        assert_eq!(
+            Package::find_two_folder_in_zip(["O/.upriv-config/config.toml"]),
+            None
+        );
+        // Anything outside breaks the two-folder package.
         for names in [
-            &["Notes/a.txt"][..],
-            &["a.txt", "Notes/V/b.txt"],
-            &["P/", "P/a.txt", "P/V/b.txt"],
-            &["P/V/a.txt", "P/W/b.txt"],
-            &["P/V/a.txt", "Q/V/b.txt"],
-            &["P/"],
-            &["P/../V/a.txt"],
-            &["P/.upriv-config", "P/V/a.txt"],
+            &["a.txt"][..],
+            &["O/a.txt"][..],
+            &["O/a.txt", "O/V/b.txt"][..],
+            &["O/V/a.txt", "O/W/b.txt"][..],
+            &["O/V/a.txt", "P/V/b.txt"][..],
+            &["O/V/../W/a.txt"][..],
+            &[".upriv-config/config.toml", "V/a.txt"][..],
         ] {
             assert_eq!(
-                Package::find_in_zip(names.iter().copied()),
+                Package::find_two_folder_in_zip(names.iter().copied()),
                 None,
                 "{names:?}"
             );
@@ -316,23 +375,42 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_places_each_member_as_it_comes() {
-        let mut walk = PackageWalk::default();
-        assert_eq!(walk.place("P", true), Ok(Placed::Folder));
-        assert_eq!(walk.place("P/.upriv-config", true), Ok(Placed::Folder));
+    fn find_one_folder_matches_repacked_vault_with_optional_config() {
+        let found = Package::find_one_folder_in_zip([
+            ".upriv-config/config.toml",
+            "notes/",
+            "notes/docs/hi.txt",
+        ])
+        .unwrap();
+        assert_eq!(found, Package::single_folder("notes"));
+        assert_eq!(found.outer(), None);
+        assert_eq!(found.root(), "notes");
+        assert_eq!(found.folders(), ["notes/"]);
+        assert_eq!(found.inside("notes/docs/hi.txt"), Some("docs/hi.txt"));
         assert_eq!(
-            walk.place("P/.upriv-config/config.toml", false),
-            Ok(Placed::Config("config.toml".into()))
+            found.config(".upriv-config/config.toml"),
+            Some("config.toml")
         );
-        assert_eq!(walk.place("P/V", true), Ok(Placed::Folder));
         assert_eq!(
-            walk.place("P/V/docs/a.txt", false),
-            Ok(Placed::Vault("docs/a.txt".into()))
+            found.beside(".upriv-config/config.toml"),
+            ".upriv-config/config.toml"
         );
-        assert!(walk.place("P/W/b.txt", false).is_err());
-        assert!(walk.place("Q/V/b.txt", false).is_err());
-        assert!(walk.place("P/stray.txt", false).is_err());
-        assert_eq!(walk.package(), Some(Package::new("P", "V")));
-        assert_eq!(PackageWalk::default().package(), None);
+        assert!(found.is_package_folder("notes/"));
+        assert!(found.is_package_folder(".upriv-config/"));
+        assert!(!found.is_package_folder("notes/docs/"));
+
+        for names in [
+            &["a.txt"][..],
+            &["a.txt", "V/b.txt"][..],
+            &["V/a.txt", "W/b.txt"][..],
+            &[".upriv-config/config.toml"][..],
+            &["V/../W/a.txt"][..],
+        ] {
+            assert_eq!(
+                Package::find_one_folder_in_zip(names.iter().copied()),
+                None,
+                "{names:?}"
+            );
+        }
     }
 }

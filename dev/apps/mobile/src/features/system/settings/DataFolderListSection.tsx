@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from "react-native";
 import {
   DATA_FOLDER_LIST,
   dataFolderStatusLine,
+  dataFolderVolumeWarning,
   selectionHere,
   type FolderRow,
   type HereDevice,
@@ -89,6 +90,13 @@ export function DataFolderListSection({
       : selectedRow
         ? shownPath(selectedRow.path)
         : null;
+  const selectedStatus =
+    list.selection === "default"
+      ? list.defaultStatus
+      : selectedRow
+        ? list.rowStatus(selectedRow.path)
+        : null;
+  const volumeWarning = noneChecked ? null : dataFolderVolumeWarning(selectedStatus);
   const confirmDelete = (row: FolderRow) =>
     inUse === row.number ? t("modal.data_folder.delete_in_use") : null;
   // A phone checks Default only while it is the data folder, or nothing is; a
@@ -164,6 +172,7 @@ export function DataFolderListSection({
           }}
         />
       </DeviceNamesProvider>
+      {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
       {!noneChecked && list.selection === "default" && list.defaultStatus?.content === "empty" ? (
         <Text style={typography.caption}>{t("modal.data_folder.android_documents_note")}</Text>
       ) : null}

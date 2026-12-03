@@ -239,6 +239,7 @@ export function VaultListPage() {
         onChangeStorage={settings.onChangeStorage}
         onStopStorageChange={settings.onStopStorageChange}
         groups={settings.groups}
+        otherDisplayNames={settings.otherDisplayNames}
         onCommitGroupAssignment={settings.onCommitGroupAssignment}
       />
       <VaultGroupSettingsModal

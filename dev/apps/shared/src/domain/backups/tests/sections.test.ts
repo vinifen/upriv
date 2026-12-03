@@ -8,11 +8,14 @@ function entry(key: string, saved = false): VaultBackupEntry {
     stamp: "20260101000000",
     fileName: key.slice(key.lastIndexOf("/") + 1),
     name: "",
+    vaultId: "notes",
     createdAt: "",
     sizeBytes: 1,
     saved,
     path: `/x/${key}`,
     lowerUnlockRam: false,
+    higherUnlockRam: false,
+    differentPassword: false,
   };
 }
 

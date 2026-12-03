@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import {
   AUTO_CLOSE_WHEN_BUSY,
   IDLE_AUTO_CLOSE_MINUTES_MAX,
@@ -26,7 +26,8 @@ import {
 } from "@upriv/shared";
 import { LongTextInput } from "@/components/LongTextInput";
 import { useTranslation, type I18nKey } from "@/i18n";
-import { spacing } from "@/theme/tokens";
+import { useTheme } from "@/theme";
+import { radii, spacing } from "@/theme/tokens";
 import { Select } from "@/components/ui";
 import {
   IntegerInput,
@@ -69,6 +70,8 @@ interface VaultSettingsFormProps {
   draft: VaultSettingsConfig;
   patchDraft: PatchDraft;
   displayNameLocked?: boolean;
+  /** The typed name slugs to another vault. */
+  displayNameTaken?: boolean;
   /** Why this device's unlocked folder group cannot change now; `null` when it can. */
   unlockedLockedHint?: string | null;
   /** Why `confirm` cannot change now (only editable while the vault is open); `null` when it can. */
@@ -97,6 +100,7 @@ export function VaultSettingsForm({
   draft,
   patchDraft,
   displayNameLocked = false,
+  displayNameTaken = false,
   unlockedLockedHint = null,
   unlockedConfirmLockedHint = null,
   editHold = {},
@@ -106,6 +110,7 @@ export function VaultSettingsForm({
   const { t } = useTranslation();
   const locks = {
     displayNameLocked,
+    displayNameTaken,
     unlockedLockedHint,
     unlockedConfirmLockedHint,
     hiddenLocked,
@@ -132,6 +137,7 @@ function renderSection(
   patchDraft: PatchDraft,
   locks: {
     displayNameLocked: boolean;
+    displayNameTaken: boolean;
     unlockedLockedHint: string | null;
     unlockedConfirmLockedHint: string | null;
     hiddenLocked: boolean;
@@ -146,6 +152,7 @@ function renderSection(
           config={draft.vault}
           hiddenLocked={locks.hiddenLocked}
           displayNameLocked={locks.displayNameLocked}
+          displayNameTaken={locks.displayNameTaken}
           editHold={locks.editHold}
           onChange={(patch) => patchDraft("vault", patch)}
           fileManager={draft.file_manager}
@@ -197,6 +204,7 @@ function VaultSection({
   onChange,
   hiddenLocked = false,
   displayNameLocked = false,
+  displayNameTaken = false,
   editHold,
   fileManager,
   onFileManagerChange,
@@ -205,11 +213,13 @@ function VaultSection({
   onChange: (patch: Partial<VaultSettingsConfig["vault"]>) => void;
   hiddenLocked?: boolean;
   displayNameLocked?: boolean;
+  displayNameTaken?: boolean;
   editHold?: VaultConfigEditHold;
   fileManager: VaultSettingsConfig["file_manager"];
   onFileManagerChange: (patch: Partial<VaultSettingsConfig["file_manager"]>) => void;
 }) {
   const { t } = useTranslation();
+  const { colors, typography } = useTheme();
   return (
     <View style={styles.fields}>
       <FieldLabel disabled={displayNameLocked}>
@@ -229,6 +239,33 @@ function VaultSection({
         onChangeText={(display_name) => onChange({ display_name })}
       />
       {displayNameLocked ? null : <DisplayNameFieldError name={config.display_name} />}
+      {displayNameLocked || !displayNameTaken ? null : (
+        <Text
+          style={[typography.body, { color: colors.onErrorContainer }]}
+          accessibilityRole="alert"
+        >
+          {t("vault.create.error.duplicate")}
+        </Text>
+      )}
+      {config.id ? (
+        <View style={styles.fieldGroup}>
+          <FieldLabel>{t("modal.settings.field.vault.id")}</FieldLabel>
+          <FieldHint>{t("modal.settings.field.vault.id_help")}</FieldHint>
+          <View
+            style={[
+              styles.readOnlyBox,
+              {
+                backgroundColor: colors.surfaceContainer,
+                borderColor: colors.outlineVariant,
+              },
+            ]}
+          >
+            <Text selectable style={[typography.mono, { color: colors.onSurfaceVariant }]}>
+              {config.id}
+            </Text>
+          </View>
+        </View>
+      ) : null}
       <FieldLabel>{t("modal.settings.field.vault.order")}</FieldLabel>
       <FieldHint>{t("modal.settings.field.vault.order_help")}</FieldHint>
       <IntegerInput min={0} value={config.order} onChange={(order) => onChange({ order })} />
@@ -562,5 +599,11 @@ const styles = StyleSheet.create({
   root: { gap: spacing.sm },
   fields: { gap: spacing.md },
   fieldGroup: { gap: spacing.xs },
+  readOnlyBox: {
+    borderRadius: radii.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
   multiline: { minHeight: 88, textAlignVertical: "top" },
 });

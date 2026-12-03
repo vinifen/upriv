@@ -3,12 +3,12 @@
 //!
 //! An export writes `{display_name}-upriv.zip`, `{display_name}-sevenzip.7z`,
 //! or `{display_name}-plain-text.zip` into the folder the person chose. Each
-//! holds its package (`super::package`): one folder named like the file,
-//! holding one folder named after the vault's id. An import names the vault
+//! holds its package (`super::package`): an outer folder named like the file,
+//! holding a vault folder named after the vault's id. An import names the vault
 //! from the settings the file carries, so the file can be renamed. It never
 //! replaces a file already using that name: it takes the next free number
-//! instead (`{display_name}-upriv_2.zip`, with the package folder named the
-//! same) and logs `vault_export_numbered`. Each
+//! instead (`{display_name}-upriv_2.zip`, with its outer package folder named
+//! the same) and logs `vault_export_numbered`. Each
 //! export runs as a job the UI can stop by its id (`job_cancel`); a stopped or
 //! failed export removes the file it was writing, overwriting a plain-text one
 //! first, and returns the error ([`UprivError::JobCancelled`] for a stop).
@@ -305,15 +305,18 @@ fn with_logical_store<T>(
 
 /// Logical `.7z` of vault files (never `.enc` blobs), written into `dest_dir`
 /// as `{display_name}-sevenzip.7z` by the job `job_id`, in its package
-/// (`{display_name}-sevenzip/{vault_id}/`), with `.upriv-config/` beside
-/// the vault folder carrying what `include` asks for. Plaintext stays in RAM;
-/// the file is 7-Zip AES ciphertext. This vault must be closed; the password unlocks `store/` for
-/// the read. Every file goes in: one whose data is missing or damaged keeps
-/// its readable parts, with zeros for the rest, and is named in
-/// [`ExportedFile::unreadable`].
+/// (`{display_name}-sevenzip/{vault_id}/`), with `.upriv-config/` beside the
+/// vault folder inside the package folder carrying what `include` asks for.
+/// Plaintext stays in RAM; the file is 7-Zip AES ciphertext. This vault must
+/// be closed; `vault_password` unlocks `store/` for the read and
+/// `archive_password` encrypts the `.7z`. Every file goes in: one whose data
+/// is missing or damaged keeps its readable parts, with zeros for the rest,
+/// and is named in [`ExportedFile::unreadable`].
+#[allow(clippy::too_many_arguments)]
 pub fn export_logical_seven_zip(
     root: &VaultRoot,
     vault_id: &str,
+    vault_password: &[u8],
     archive_password: &[u8],
     options: Option<&VaultSevenZipSection>,
     include: ExportInclude,
@@ -322,8 +325,10 @@ pub fn export_logical_seven_zip(
 ) -> Result<ExportedFile> {
     let mut unreadable = Vec::new();
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
+        super::seven_zip_pack::sevenz_password(archive_password)?;
         let plan = export_target(root, vault_id, dest_dir, PackageKind::SevenZip)?;
         let opts = options.cloned().unwrap_or(plan.config.seven_zip);
+        let package_folder = plan.package.outer().unwrap_or(&plan.package.vault);
         let vault_folder = plan.package.root();
         plan.target.write(
             root,
@@ -334,11 +339,11 @@ pub fn export_logical_seven_zip(
                 with_logical_store(
                     root,
                     vault_id,
-                    archive_password,
+                    vault_password,
                     |vault_dir, source, index| {
                         let config_files = config_folder_files(vault_dir, source, index, include)?;
                         let layout = ArchiveLayout {
-                            package_folder: &plan.package.outer,
+                            package_folder,
                             vault_folder: &vault_folder,
                             config_files: &config_files,
                         };
@@ -366,11 +371,12 @@ pub fn export_logical_seven_zip(
 
 /// Readable `.zip` of vault files, written into `dest_dir` as
 /// `{display_name}-plain-text.zip` by the job `job_id`, in its package
-/// (`{display_name}-plain-text/{vault_id}/`), with `.upriv-config/` beside
-/// the vault folder carrying what `include` asks for. **Not encrypted:**
-/// anyone who gets the file reads the vault. This vault must be closed; the password unlocks
-/// `store/` for the read. A stop or a failure answers at once and overwrites
-/// the unfinished file behind it ([`wipe_partial_behind`]).
+/// (`{display_name}-plain-text/{vault_id}/`), with `.upriv-config/` beside the
+/// vault folder inside the package folder carrying what `include` asks for.
+/// **Not encrypted:** anyone who gets the file reads the vault. This vault must
+/// be closed; the password unlocks `store/` for the read. A stop or a failure
+/// answers at once and overwrites the unfinished file behind it
+/// ([`wipe_partial_behind`]).
 /// Every file goes in: one whose data is missing or damaged keeps its
 /// readable parts, with zeros for the rest, and is named in
 /// [`ExportedFile::unreadable`].
@@ -473,6 +479,7 @@ mod tests {
             root,
             vault_id,
             password,
+            password,
             None,
             EVERYTHING,
             out.path(),
@@ -527,6 +534,7 @@ mod tests {
             &root,
             "notes",
             b"pass-word-ok",
+            b"archive-pw-ok",
             None,
             EVERYTHING,
             out.path(),
@@ -537,7 +545,10 @@ mod tests {
         // An id with spaces around it names the same vault folder.
         let padded = export_store_zip(&root, " notes ", out.path(), &test_job_id()).unwrap();
         let members = zip_members(&padded.path);
-        assert_eq!(members[1], "My notes-upriv_2/notes/");
+        assert_eq!(
+            &members[..2],
+            ["My notes-upriv_2/", "My notes-upriv_2/notes/"]
+        );
         crate::host_fs::remove_file(&padded.path).unwrap();
         let plain = export_plain_zip(
             &root,
@@ -577,11 +588,10 @@ mod tests {
         assert_eq!(zip.path, out.path().join("My notes-upriv_2.zip"));
         assert_eq!(zip.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older export");
-        // The package folder is named like the file; the vault folder is the
-        // vault's id.
+        // The outer package folder matches the numbered file name and holds the vault folder.
         let members = zip_members(&zip.path);
         assert_eq!(
-            members[..2],
+            &members[..2],
             ["My notes-upriv_2/", "My notes-upriv_2/notes/"]
         );
         assert!(members.contains(&"My notes-upriv_2/notes/store/header/vault.header".into()));
@@ -593,6 +603,7 @@ mod tests {
             &root,
             "notes",
             b"pass-word-ok",
+            b"archive-pw-ok",
             None,
             EVERYTHING,
             out.path(),
@@ -633,6 +644,7 @@ mod tests {
                 &root,
                 "notes",
                 b"wrong",
+                b"archive-pw-ok",
                 None,
                 EVERYTHING,
                 out.path(),
@@ -661,7 +673,8 @@ mod tests {
     /// The package an export zip holds.
     fn zip_package(bytes: &[u8]) -> Package {
         let archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        Package::find_in_zip(archive.file_names()).expect("an export holds its package")
+        Package::find_two_folder_in_zip(archive.file_names())
+            .expect("an export holds its two-folder package")
     }
 
     /// Each entry of an export zip's vault folder and its bytes, named as a
@@ -813,6 +826,7 @@ mode = "encrypted_dir"
                 &root,
                 "notes",
                 password,
+                b"archive-pw-ok",
                 None,
                 EVERYTHING,
                 out.path(),
@@ -1088,7 +1102,7 @@ mode = "encrypted_dir"
             Package::new("My notes-plain-text", "notes")
         );
         // The vault folder holds the vault's files; what the export carries
-        // about the vault sits beside it.
+        // about the vault sits beside it inside the package folder.
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
         assert_eq!(
             config_names(&zip),
@@ -1391,6 +1405,7 @@ mode = "encrypted_dir"
                     &root,
                     "notes",
                     b"pass-word-ok",
+                    b"archive-pw-ok",
                     None,
                     EVERYTHING,
                     out.path(),
@@ -1434,7 +1449,7 @@ mode = "encrypted_dir"
                 keys: &opened.keys,
             },
             &opened.index,
-            &Package::new("Notes-plain-text", "Notes"),
+            &Package::new("Notes-plain-text", "notes"),
             &[],
             &dest,
             &job,
@@ -1604,7 +1619,7 @@ mode = "encrypted_dir"
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
         let probe = probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).unwrap();
         // The settings it carries name the vault.
-        assert_eq!(probe.vault_name, "My notes");
+        assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
         let settings = probe.settings.expect("settings");
         assert_eq!(settings.config.vault.display_name, "My notes");
         assert_eq!(settings.unlock_preset, Some(KdfUnlockPreset::M32));
@@ -1615,13 +1630,177 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn every_renamed_export_probes_and_imports_by_path() {
+        let (_tmp, root) = vault_with_a_layout();
+        let out = tempfile::tempdir().unwrap();
+
+        // 1. Vault store zip export, renamed on disk.
+        let store_exported = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let renamed_store = out.path().join("renamed-store.zip");
+        crate::host_fs::rename(&store_exported.path, &renamed_store).unwrap();
+        let probed_store = crate::vault::probe_import_zip_path(&renamed_store).unwrap();
+        assert_eq!(probed_store.class, crate::vault::ZipImportClass::Store);
+        let store_settings =
+            crate::vault::read_import_zip_settings(&root, renamed_store.to_str().unwrap()).unwrap();
+        assert_eq!(store_settings.vault_name.as_deref(), Some("My notes"));
+        let imported_store = crate::vault::import_store_from_archive_path(
+            &root,
+            sample_config("imp-store", "Imp store"),
+            renamed_store.to_str().unwrap(),
+            &test_job_id(),
+        )
+        .unwrap();
+        open_vault(&root, &imported_store, b"pass-word-ok").unwrap();
+        assert_eq!(
+            crate::vault::fs::fs_read_file(&root, &imported_store, "/docs/hi.txt").unwrap(),
+            b"hello-export"
+        );
+        close_vault(&root, &imported_store).unwrap();
+
+        // 2. Single backup export, renamed on disk.
+        let backups = crate::vault::list_backups(&root, "notes").unwrap();
+        let backup_exported = crate::vault::export_backups(
+            &root,
+            "notes",
+            std::slice::from_ref(&backups[0].key),
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let renamed_backup = out.path().join("renamed-backup.zip");
+        crate::host_fs::rename(&backup_exported.path, &renamed_backup).unwrap();
+        let probed_backup = crate::vault::probe_import_zip_path(&renamed_backup).unwrap();
+        assert_eq!(probed_backup.class, crate::vault::ZipImportClass::Store);
+        let backup_settings =
+            crate::vault::read_import_zip_settings(&root, renamed_backup.to_str().unwrap())
+                .unwrap();
+        assert_eq!(backup_settings.vault_name.as_deref(), Some("My notes"));
+        let imported_backup = crate::vault::import_store_from_archive_path(
+            &root,
+            sample_config("imp-backup", "Imp backup"),
+            renamed_backup.to_str().unwrap(),
+            &test_job_id(),
+        )
+        .unwrap();
+        open_vault(&root, &imported_backup, b"pass-word-ok").unwrap();
+        assert_eq!(
+            crate::vault::fs::fs_read_file(&root, &imported_backup, "/docs/hi.txt").unwrap(),
+            b"hello-export"
+        );
+        close_vault(&root, &imported_backup).unwrap();
+
+        // 3. Plain-text zip export, renamed on disk.
+        let plain_exported = export_plain_zip(
+            &root,
+            "notes",
+            b"pass-word-ok",
+            EVERYTHING,
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let renamed_plain = out.path().join("renamed-plain.zip");
+        crate::host_fs::rename(&plain_exported.path, &renamed_plain).unwrap();
+        let probed_plain = crate::vault::probe_import_zip_path(&renamed_plain).unwrap();
+        assert_eq!(probed_plain.class, crate::vault::ZipImportClass::Files);
+        assert_eq!(probed_plain.vault_name.as_deref(), Some("My notes"));
+        assert!(probed_plain.workspace);
+        let imported_plain = crate::vault::import_logical_files_zip_path(
+            &root,
+            sample_config("imp-plain", "Imp plain"),
+            b"new-password",
+            KdfUnlockPreset::M32,
+            &renamed_plain,
+            KEEP_LAYOUT,
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported_plain, b"new-password").unwrap();
+        assert_eq!(
+            crate::vault::fs::fs_read_file(&root, &imported_plain, "/docs/hi.txt").unwrap(),
+            b"hello-export"
+        );
+        assert_eq!(read_layout(&root, &imported_plain), LAYOUT);
+        close_vault(&root, &imported_plain).unwrap();
+
+        // 4. Portable .7z export, renamed on disk, also checking raw member layout.
+        let seven_exported = export_logical_seven_zip(
+            &root,
+            "notes",
+            b"pass-word-ok",
+            b"archive-pw-ok",
+            None,
+            EVERYTHING,
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let renamed_seven = out.path().join("renamed-seven.7z");
+        crate::host_fs::rename(&seven_exported.path, &renamed_seven).unwrap();
+        {
+            let reader = sevenz_rust2::ArchiveReader::new(
+                crate::host_fs::File::open(&renamed_seven).unwrap(),
+                sevenz_rust2::Password::new("archive-pw-ok"),
+            )
+            .unwrap();
+            let raw_names: Vec<&str> = reader
+                .archive()
+                .files
+                .iter()
+                .map(|entry| entry.name())
+                .collect();
+            assert!(
+                raw_names.contains(&"My notes-sevenzip/.upriv-config/config.toml"),
+                "{raw_names:?}"
+            );
+            assert!(
+                raw_names.contains(&"My notes-sevenzip/notes/docs/hi.txt"),
+                "{raw_names:?}"
+            );
+            assert!(
+                raw_names
+                    .iter()
+                    .all(|name| name.starts_with("My notes-sevenzip/")),
+                "{raw_names:?}"
+            );
+        }
+        let probed_seven = crate::vault::probe_logical_seven_zip_path(
+            &renamed_seven,
+            b"archive-pw-ok",
+            &test_job_id(),
+        )
+        .unwrap();
+        assert_eq!(probed_seven.vault_name.as_deref(), Some("My notes"));
+        let imported_seven = crate::vault::import_logical_seven_zip_path(
+            &root,
+            sample_config("imp-seven", "Imp seven"),
+            b"new-password",
+            KdfUnlockPreset::M32,
+            &renamed_seven,
+            b"archive-pw-ok",
+            KEEP_LAYOUT,
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported_seven, b"new-password").unwrap();
+        assert_eq!(
+            crate::vault::fs::fs_read_file(&root, &imported_seven, "/docs/hi.txt").unwrap(),
+            b"hello-export"
+        );
+        assert_eq!(read_layout(&root, &imported_seven), LAYOUT);
+        close_vault(&root, &imported_seven).unwrap();
+    }
+
+    #[test]
     fn a_seven_zip_of_root_files_finds_its_vault_folder_from_every_member() {
         // No folder in the vault: the settings beside the vault folder are the
         // archive's first member, and they do not name that folder.
         let (_tmp, root) = notes_root();
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
         let probe = probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).unwrap();
-        assert_eq!(probe.vault_name, "My notes");
+        assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
         assert!(probe.settings.is_some());
     }
 
@@ -1641,6 +1820,7 @@ mode = "encrypted_dir"
             let file = export_logical_seven_zip(
                 &root,
                 "notes",
+                b"pass-word-ok",
                 b"pass-word-ok",
                 Some(&options),
                 EVERYTHING,
@@ -1673,6 +1853,7 @@ mode = "encrypted_dir"
         let file = export_logical_seven_zip(
             &root,
             "notes",
+            b"pass-word-ok",
             b"pass-word-ok",
             Some(&options),
             EVERYTHING,
@@ -1734,6 +1915,7 @@ mode = "encrypted_dir"
             &root,
             "notes",
             b"pass-word-ok",
+            b"pass-word-ok",
             None,
             VAULT_FILES_ONLY,
             out.path(),
@@ -1745,7 +1927,7 @@ mode = "encrypted_dir"
         // vault it came from.
         let probe = probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).unwrap();
         assert!(probe.settings.is_none());
-        assert_eq!(probe.vault_name, "notes");
+        assert_eq!(probe.vault_name.as_deref(), Some("notes"));
         let id = import_logical_seven_zip(
             &root,
             sample_config("copy", "Copy"),
@@ -1858,6 +2040,7 @@ mode = "encrypted_dir"
                 &root,
                 "notes",
                 b"pass-word-ok",
+                b"archive-pw-ok",
                 None,
                 EVERYTHING,
                 out.path(),
@@ -1901,7 +2084,7 @@ mode = "encrypted_dir"
             &VaultSevenZipSection::default(),
             ArchiveLayout {
                 package_folder: "Notes-sevenzip",
-                vault_folder: "Notes-sevenzip/Notes",
+                vault_folder: "Notes-sevenzip/notes",
                 config_files: &[],
             },
             &dest,
@@ -1996,6 +2179,7 @@ mode = "encrypted_dir"
                 &root,
                 "notes",
                 b"pass-word-ok",
+                b"archive-pw-ok",
                 None,
                 EVERYTHING,
                 out.path(),
@@ -2004,5 +2188,236 @@ mode = "encrypted_dir"
             .unwrap();
         });
         crate::vault::wait_for_partial_wipes();
+    }
+
+    #[test]
+    fn seven_zip_export_encrypts_with_separate_archive_password() {
+        let (_tmp, root) = notes_root();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        fs_write_file(&root, "notes", "/secret.txt", b"hello separate password").unwrap();
+        close_vault(&root, "notes").unwrap();
+
+        let out = tempfile::tempdir().unwrap();
+        let file = export_logical_seven_zip(
+            &root,
+            "notes",
+            b"pass-word-ok",
+            b"separate-7z-pass",
+            None,
+            EVERYTHING,
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let bytes = crate::host_fs::read(&file.path).unwrap();
+
+        assert!(probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).is_err());
+        let probed = probe_logical_seven_zip(&bytes, b"separate-7z-pass", &test_job_id()).unwrap();
+        assert_eq!(probed.vault_name.as_deref(), Some("My notes"));
+        import_logical_seven_zip(
+            &root,
+            sample_config("notes-copy", "Notes copy"),
+            b"new-vault-pass",
+            KdfUnlockPreset::M32,
+            &bytes,
+            b"separate-7z-pass",
+            NO_EXTRAS,
+            &test_job_id(),
+        )
+        .unwrap();
+        open_vault(&root, "notes-copy", b"new-vault-pass").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, "notes-copy", "/secret.txt").unwrap(),
+            b"hello separate password"
+        );
+        close_vault(&root, "notes-copy").unwrap();
+    }
+
+    #[test]
+    fn importers_accept_repacked_single_folder_and_loose_archives() {
+        use std::io::{Cursor, Write};
+        let (_tmp, root) = vault_with_a_layout();
+
+        // 1. Store zip re-packed as a single `<vault_id>/` folder without outer wrapper.
+        let store_dir = root.vault_store_dir("notes").unwrap();
+        let settings_bytes =
+            snapshot_settings_bytes(&root.vault_dir("notes").unwrap(), &store_dir).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let single_store_path = out.path().join("repacked-store.zip");
+        zip_store_with_config_to_path(
+            &store_dir,
+            &StoreEnvelope::export(Package::single_folder("notes")),
+            &settings_bytes,
+            "20261202190000",
+            &single_store_path,
+            &HashSet::new(),
+            &Job::untracked(),
+        )
+        .unwrap();
+        let probed_store = crate::vault::probe_import_zip_path(&single_store_path).unwrap();
+        assert_eq!(probed_store.class, crate::vault::ZipImportClass::Store);
+        let store_settings =
+            crate::vault::read_import_zip_settings(&root, single_store_path.to_str().unwrap())
+                .unwrap();
+        assert_eq!(store_settings.vault_name.as_deref(), Some("My notes"));
+        let imported_store = crate::vault::import_store_from_archive_path(
+            &root,
+            sample_config("repacked-store", "Repacked store"),
+            single_store_path.to_str().unwrap(),
+            &test_job_id(),
+        )
+        .unwrap();
+        open_vault(&root, &imported_store, b"pass-word-ok").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, &imported_store, "/docs/hi.txt").unwrap(),
+            b"hello-export"
+        );
+        close_vault(&root, &imported_store).unwrap();
+
+        // 2. Plain-text zip re-packed without outer folder or zip comment, keeping `.upriv-config/`.
+        let mut repacked_plain = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut repacked_plain);
+            let opts = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            zip.start_file(".upriv-config/config.toml", opts).unwrap();
+            zip.write_all(&settings_bytes).unwrap();
+            zip.start_file(".upriv-config/.upriv-workspace.json", opts)
+                .unwrap();
+            zip.write_all(LAYOUT).unwrap();
+            zip.start_file("notes/docs/hi.txt", opts).unwrap();
+            zip.write_all(b"repacked-plain").unwrap();
+            zip.finish().unwrap();
+        }
+        let repacked_plain = repacked_plain.into_inner();
+        let probed_plain = probe_import_zip_bytes(&repacked_plain).unwrap();
+        assert_eq!(probed_plain.class, crate::vault::ZipImportClass::Files);
+        assert_eq!(probed_plain.vault_name.as_deref(), Some("My notes"));
+        assert!(probed_plain.workspace);
+        let imported_plain = import_logical_files_zip(
+            &root,
+            sample_config("repacked-plain", "Repacked plain"),
+            b"new-password",
+            KdfUnlockPreset::M32,
+            &repacked_plain,
+            KEEP_LAYOUT,
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported_plain, b"new-password").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, &imported_plain, "/docs/hi.txt").unwrap(),
+            b"repacked-plain"
+        );
+        assert_eq!(read_layout(&root, &imported_plain), LAYOUT);
+        close_vault(&root, &imported_plain).unwrap();
+
+        // 3. `.7z` re-packed without outer folder, keeping `.upriv-config/`.
+        let mut repacked_7z = Cursor::new(Vec::new());
+        {
+            let mut writer = sevenz_rust2::ArchiveWriter::new(&mut repacked_7z).unwrap();
+            let pw = sevenz_rust2::Password::new("archive-pw");
+            writer.set_encrypt_header(true);
+            writer.set_content_methods(vec![
+                sevenz_rust2::encoder_options::AesEncoderOptions::new(pw.clone()).into(),
+                sevenz_rust2::EncoderMethod::COPY.into(),
+            ]);
+            writer
+                .push_archive_entries(
+                    vec![
+                        sevenz_rust2::ArchiveEntry::new_file(".upriv-config/config.toml"),
+                        sevenz_rust2::ArchiveEntry::new_file(".upriv-config/.upriv-workspace.json"),
+                        sevenz_rust2::ArchiveEntry::new_file("notes/docs/hi.txt"),
+                    ],
+                    vec![
+                        sevenz_rust2::SourceReader::new(Cursor::new(settings_bytes.as_slice())),
+                        sevenz_rust2::SourceReader::new(Cursor::new(LAYOUT)),
+                        sevenz_rust2::SourceReader::new(Cursor::new(b"repacked-7z".as_slice())),
+                    ],
+                )
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let repacked_7z = repacked_7z.into_inner();
+        let probed_repacked_7z =
+            probe_logical_seven_zip(&repacked_7z, b"archive-pw", &test_job_id()).unwrap();
+        assert_eq!(probed_repacked_7z.vault_name.as_deref(), Some("My notes"));
+        let imported_repacked_7z = import_logical_seven_zip(
+            &root,
+            sample_config("repacked-7z", "Repacked 7z"),
+            b"new-password",
+            KdfUnlockPreset::M32,
+            &repacked_7z,
+            b"archive-pw",
+            KEEP_LAYOUT,
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported_repacked_7z, b"new-password").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, &imported_repacked_7z, "/docs/hi.txt").unwrap(),
+            b"repacked-7z"
+        );
+        assert_eq!(read_layout(&root, &imported_repacked_7z), LAYOUT);
+        close_vault(&root, &imported_repacked_7z).unwrap();
+
+        // 4. Hand-made `.7z` with loose files and multiple folders at archive root.
+        let mut loose_7z = Cursor::new(Vec::new());
+        {
+            let mut writer = sevenz_rust2::ArchiveWriter::new(&mut loose_7z).unwrap();
+            let pw = sevenz_rust2::Password::new("loose-pw");
+            writer.set_encrypt_header(true);
+            writer.set_content_methods(vec![
+                sevenz_rust2::encoder_options::AesEncoderOptions::new(pw).into(),
+                sevenz_rust2::EncoderMethod::COPY.into(),
+            ]);
+            writer
+                .push_archive_entries(
+                    vec![
+                        sevenz_rust2::ArchiveEntry::new_file("readme.txt"),
+                        sevenz_rust2::ArchiveEntry::new_file("docs/a.txt"),
+                        sevenz_rust2::ArchiveEntry::new_file("photos/b.txt"),
+                    ],
+                    vec![
+                        sevenz_rust2::SourceReader::new(Cursor::new(b"root".as_slice())),
+                        sevenz_rust2::SourceReader::new(Cursor::new(b"doc".as_slice())),
+                        sevenz_rust2::SourceReader::new(Cursor::new(b"pic".as_slice())),
+                    ],
+                )
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let loose_7z = loose_7z.into_inner();
+        let probed_loose = probe_logical_seven_zip(&loose_7z, b"loose-pw", &test_job_id()).unwrap();
+        assert!(probed_loose.settings.is_none());
+        assert_eq!(probed_loose.vault_name, None);
+        let imported_loose = import_logical_seven_zip(
+            &root,
+            sample_config("loose-7z", "Loose 7z"),
+            b"new-password",
+            KdfUnlockPreset::M32,
+            &loose_7z,
+            b"loose-pw",
+            NO_EXTRAS,
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported_loose, b"new-password").unwrap();
+        assert_eq!(
+            crate::vault::fs_read_file(&root, &imported_loose, "/readme.txt").unwrap(),
+            b"root"
+        );
+        assert_eq!(
+            crate::vault::fs_read_file(&root, &imported_loose, "/docs/a.txt").unwrap(),
+            b"doc"
+        );
+        assert_eq!(
+            crate::vault::fs_read_file(&root, &imported_loose, "/photos/b.txt").unwrap(),
+            b"pic"
+        );
+        close_vault(&root, &imported_loose).unwrap();
     }
 }

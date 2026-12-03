@@ -44,6 +44,9 @@ use super::key_pass::{pass_closed, KeyCopies};
 #[serde(rename_all = "camelCase")]
 pub struct UnlockRamChangeResult {
     pub key_copies: KeyCopies,
+    /// Existing backups of this vault whose Argon2id unlock RAM is below the
+    /// vault's new setting.
+    pub lower_unlock_ram_backups: u32,
 }
 
 /// Change the unlock RAM of the closed vault `vault_id` to `preset`, as the
@@ -56,7 +59,7 @@ pub fn change_vault_kdf(
     job_id: &str,
 ) -> Result<UnlockRamChangeResult> {
     Job::run(job_id, JobKind::UnlockRamChange, Some(vault_id), |job| {
-        super::closed_store::with_closed_vault(root, vault_id, |vault_dir| {
+        let key_copies = super::closed_store::with_closed_vault(root, vault_id, |vault_dir| {
             let store_dir = vault_dir.join(crate::paths::STORE_DIR_NAME);
             // The header keeps its cost in the clear: the one it has is
             // refused before an unlock that can take seconds.
@@ -92,8 +95,21 @@ pub fn change_vault_kdf(
                 );
                 let key_copies = pass_closed(store, job)?;
                 store.erase_waiting(None);
-                Ok(UnlockRamChangeResult { key_copies })
+                Ok(key_copies)
             })
+        })?;
+        let lower_unlock_ram_backups = super::backup::list_backups(root, vault_id)
+            .map(|entries| {
+                entries
+                    .into_iter()
+                    .filter(|entry| entry.lower_unlock_ram)
+                    .count()
+                    .min(u32::MAX as usize) as u32
+            })
+            .unwrap_or(0);
+        Ok(UnlockRamChangeResult {
+            key_copies,
+            lower_unlock_ram_backups,
         })
     })
 }
@@ -296,7 +312,9 @@ mod tests {
         let before = crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
         assert!(!before.entry.lower_unlock_ram);
         let bytes = crate::host_fs::read(&before.entry.path).unwrap();
-        change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id()).unwrap();
+        let raised =
+            change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id()).unwrap();
+        assert_eq!(raised.lower_unlock_ram_backups, 1);
         let after = crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
 
         let listed = crate::vault::list_backups(&root, "notes").unwrap();
@@ -312,7 +330,9 @@ mod tests {
         assert_eq!(crate::host_fs::read(&before.entry.path).unwrap(), bytes);
 
         // Lowering it back leaves neither marked.
-        change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M32, &test_job_id()).unwrap();
+        let lowered_res =
+            change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M32, &test_job_id()).unwrap();
+        assert_eq!(lowered_res.lower_unlock_ram_backups, 0);
         let lowered = crate::vault::list_backups(&root, "notes").unwrap();
         assert!(lowered.iter().all(|entry| !entry.lower_unlock_ram));
     }

@@ -8,6 +8,7 @@ import {
   type CreateVaultLists,
 } from "..";
 import type { AppUnlockedFolders, DeviceGroups, HereDevice } from "../../folder-lists";
+import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../../vault/constants";
 import { createVaultDraftFixture } from "./fixtures";
 
 const HERE = "a".repeat(32);
@@ -235,14 +236,35 @@ describe("validateCreateVaultStep", () => {
     ).toEqual([]);
   });
 
-  it("rejects duplicate vault id on identity step", () => {
+  it("rejects a display name another vault already slugs to", () => {
     expect(
       validateCreateVaultStep(
         "identity",
-        createVaultDraftFixture([], { displayName: "My Vault" }),
-        ["my-vault"],
+        createVaultDraftFixture([], { displayName: "my  VAULT" }),
+        ["My Vault"],
       ),
     ).toContain("duplicate");
+    expect(
+      validateCreateVaultStep(
+        "identity",
+        createVaultDraftFixture([], { displayName: "My-Vault" }),
+        ["My Vault"],
+      ),
+    ).toContain("duplicate");
+  });
+
+  it("rejects a display name longer than the id", () => {
+    const name = "a".repeat(VAULT_DISPLAY_NAME_MAX_LENGTH);
+    expect(
+      validateCreateVaultStep("identity", createVaultDraftFixture([], { displayName: name }), []),
+    ).toEqual([]);
+    expect(
+      validateCreateVaultStep(
+        "identity",
+        createVaultDraftFixture([], { displayName: `${name}b` }),
+        [],
+      ),
+    ).toContain("too_long");
   });
 
   it("requires password match on scratch password step", () => {

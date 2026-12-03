@@ -249,10 +249,10 @@ describe("useUnlockRamChangeJob", () => {
       nextPreset: "1gib",
       job: result.current.job?.id,
     });
-    await act(async () => run.resolve({ keyCopies: "waiting" }));
+    await act(async () => run.resolve({ keyCopies: "waiting", lowerUnlockRamBackups: 0 }));
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onChanged).toHaveBeenCalledWith(
-      { keyCopies: "waiting" },
+      { keyCopies: "waiting", lowerUnlockRamBackups: 0 },
       { vaultId: "notes", nextPreset: "1gib" },
     );
   });

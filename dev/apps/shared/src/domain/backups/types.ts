@@ -11,6 +11,8 @@ export interface VaultBackupEntry {
   fileName: string;
   /** The name the person gave it; empty when it has none. Naming a backup pins it. */
   name: string;
+  /** Vault id recorded inside this backup zip (`config.toml`), or the zip name's slug when absent. */
+  vaultId: string;
   /** ISO-8601 from the stamp. */
   createdAt: string;
   sizeBytes: number;
@@ -19,11 +21,14 @@ export interface VaultBackupEntry {
   /** Where the zip is on this device. */
   path: string;
   /**
-   * Its header unlocks with less RAM than the vault's does now: someone who
-   * has the zip guesses the password at that lower cost. No row names a
-   * password.
+   * Its header unlocks with less RAM than the vault's does: someone who has
+   * the zip guesses the password at that lower cost.
    */
   lowerUnlockRam: boolean;
+  /** Its header unlocks with more RAM than the vault's does. */
+  higherUnlockRam: boolean;
+  /** Its header carries a different password generation than the vault's current header. */
+  differentPassword: boolean;
 }
 
 /** Which folder a section shows. */

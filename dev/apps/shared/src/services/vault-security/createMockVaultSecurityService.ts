@@ -57,7 +57,7 @@ export function createMockVaultSecurityService(
       await delayMs(MOCK_CHANGE_KDF_MS);
       rejectWrongPassword(input.currentPassword);
       setMockVaultUnlockPreset(vaultId, input.nextPreset);
-      return { keyCopies: "done" };
+      return { keyCopies: "done", lowerUnlockRamBackups: 0 };
     },
     async changeStorage(vaultId, input) {
       const current = hooks?.storageOf?.(vaultId);

@@ -14,11 +14,14 @@ const WIRE_ENTRY = {
   stamp: "20260528120000",
   fileName: "20260528120000-notes Trip.zip",
   name: "Trip",
+  vaultId: "notes",
   createdAt: "2026-05-28T12:00:00.000Z",
   sizeBytes: 10,
   saved: true,
   path: "/mnt/usb/upriv-notes-backups/saves/20260528120000-notes Trip.zip",
   lowerUnlockRam: true,
+  higherUnlockRam: false,
+  differentPassword: true,
 };
 
 describe("parseBackupListing", () => {

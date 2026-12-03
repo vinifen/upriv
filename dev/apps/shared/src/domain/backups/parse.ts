@@ -36,11 +36,14 @@ export function parseBackupEntry(raw: unknown): VaultBackupEntry {
     stamp: text(record.stamp),
     fileName: text(record.fileName),
     name: text(record.name),
+    vaultId: text(record.vaultId),
     createdAt: text(record.createdAt),
     sizeBytes: typeof record.sizeBytes === "number" ? record.sizeBytes : 0,
     saved: record.saved === true,
     path: text(record.path),
     lowerUnlockRam: record.lowerUnlockRam === true,
+    higherUnlockRam: record.higherUnlockRam === true,
+    differentPassword: record.differentPassword === true,
   };
 }
 

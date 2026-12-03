@@ -77,30 +77,50 @@ export function vaultExportUnreadableNames(unreadable: readonly string[]): strin
 export interface VaultExportRequest {
   format: VaultExportFormat;
   sevenZip?: VaultSettingsConfig["seven_zip"];
-  /**
-   * Unlocks `store/` so logical files can be decrypted. For a `.7z` it is also
-   * the 7-Zip AES password; a plain-text `.zip` has none.
-   */
+  /** Unlocks `store/` so logical files can be decrypted. */
   password?: string;
+  /** Encrypts the exported `.7z` file under 7-Zip AES, kept independent from the vault password. */
+  archivePassword?: string;
   include?: VaultExportInclude;
 }
 
 /** The step the chosen export option still needs, first one first. */
-export type VaultExportPending = "password" | ExportFolderIssue;
+export type VaultExportPending = "password" | "archive_password" | ExportFolderIssue;
 
 /**
  * What the chosen format still needs before Export can run: the vault
- * password for `.7z` and plain-text `.zip` (checked by the export itself), then
- * the folder the file goes into. While it is not `null` that option carries the
- * attention border and Export stays off.
+ * password for `.7z` and plain-text `.zip` (checked by the export itself),
+ * the `.7z` archive password for `.7z`, then the folder the file goes into.
+ * While it is not `null` that option carries the attention border and Export
+ * stays off.
  */
 export function vaultExportPending(
   format: VaultExportFormat,
   folder: string | null,
   password: string,
+  archivePassword = "",
 ): VaultExportPending | null {
   if (format !== "store_zip" && !isLifecyclePasswordPresent(password)) return "password";
+  if (format === "seven_zip" && !isLifecyclePasswordPresent(archivePassword)) {
+    return "archive_password";
+  }
   return exportFolderIssue(folder);
+}
+
+/**
+ * True when the `.7z` archive password matches the vault password after NFC
+ * normalization (informational note: reusing the vault password is allowed;
+ * a separate password is optional).
+ */
+export function sevenZipReusesVaultPassword(
+  vaultPassword: string,
+  archivePassword: string,
+): boolean {
+  return (
+    isLifecyclePasswordPresent(vaultPassword) &&
+    isLifecyclePasswordPresent(archivePassword) &&
+    vaultPassword.normalize("NFC") === archivePassword.normalize("NFC")
+  );
 }
 
 /** A vault export in flight, as its Export window shows it. */
@@ -141,10 +161,11 @@ const EXPORT_KIND_SUFFIX: Record<VaultExportFormat, string> = {
  * The file an export writes into its folder: the vault's folder name (from
  * the **display name**, not the registry id) and what it holds:
  * `{name}-upriv.zip`, `{name}-plain-text.zip`, `{name}-sevenzip.7z`. Inside,
- * a folder named like the file holds the vault's folder, which names the
- * vault when it is imported, so the file can be renamed. While that name is
- * taken core adds the next free `number` after an underscore
- * (`{name}-upriv_2.zip`), the same way (`export_stem`, `NumberedExportName`).
+ * an outer folder named like the file holds the vault in a folder named after
+ * its id (with optional `.upriv-config/` beside it), so renaming the file
+ * never renames the vault. While that name is taken core adds the next free
+ * `number` after an underscore (`{name}-upriv_2.zip`, `export_stem`,
+ * `NumberedExportName`).
  */
 export function vaultExportFilename(
   displayName: string,
