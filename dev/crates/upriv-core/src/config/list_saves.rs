@@ -100,7 +100,7 @@ pub(crate) fn apply_app_lists(
     settings.unlocked_folders.devices = saved.unlocked_folders.devices.clone();
     settings.backups.devices = saved.backups.devices.clone();
     if changes.unlocked_folders.touches_here(device)
-        && !crate::session::open_session_ids().is_empty()
+        && !crate::session::open_session_ids_under(&root.vaults_dir()).is_empty()
     {
         return Err(UprivError::VaultConfigBusy {
             target: "unlocked_folders".into(),
