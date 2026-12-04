@@ -7,7 +7,7 @@
  */
 const DEVICE_RECHECK_MS = 1_000;
 
-type Kept = Intl.DateTimeFormat | Intl.Collator;
+type Kept = Intl.DateTimeFormat | Intl.Collator | Intl.NumberFormat;
 
 const kept = new Map<string, Kept>();
 let device = "";
@@ -38,6 +38,21 @@ export function isoDateFormat(locale: string): Intl.DateTimeFormat {
   return keep(
     `iso-date\u0000${locale}`,
     () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
+  );
+}
+
+/**
+ * A number in `locale` with its decimal separator, at most `fractionDigits`
+ * decimals, and no grouping: 8192, 1.5, or 1,5.
+ */
+export function decimalFormat(locale: string, fractionDigits: number): Intl.NumberFormat {
+  return keep(
+    `decimal\u0000${locale}\u0000${fractionDigits}`,
+    () =>
+      new Intl.NumberFormat(locale, {
+        maximumFractionDigits: fractionDigits,
+        useGrouping: false,
+      }),
   );
 }
 

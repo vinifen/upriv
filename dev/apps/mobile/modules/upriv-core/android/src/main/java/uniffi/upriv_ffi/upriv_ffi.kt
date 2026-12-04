@@ -653,8 +653,33 @@ internal open class UniffiForeignFutureStructVoid(
 internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureStructVoid.UniffiByValue,)
 }
+internal interface UniffiCallbackInterfaceClipboardCallbackMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceClipboardCallbackMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`mark`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceSafFsCallbackMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`op`: RustBuffer.ByValue,`payload`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("writeSensitive", "clearIfCurrent", "uniffiFree")
+internal open class UniffiVTableCallbackInterfaceClipboardCallback(
+    @JvmField internal var `writeSensitive`: UniffiCallbackInterfaceClipboardCallbackMethod0? = null,
+    @JvmField internal var `clearIfCurrent`: UniffiCallbackInterfaceClipboardCallbackMethod1? = null,
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+) : Structure() {
+    class UniffiByValue(
+        `writeSensitive`: UniffiCallbackInterfaceClipboardCallbackMethod0? = null,
+        `clearIfCurrent`: UniffiCallbackInterfaceClipboardCallbackMethod1? = null,
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    ): UniffiVTableCallbackInterfaceClipboardCallback(`writeSensitive`,`clearIfCurrent`,`uniffiFree`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceClipboardCallback) {
+        `writeSensitive` = other.`writeSensitive`
+        `clearIfCurrent` = other.`clearIfCurrent`
+        `uniffiFree` = other.`uniffiFree`
+    }
+
 }
 @Structure.FieldOrder("dispatch", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceSafFsCallback(
@@ -752,6 +777,11 @@ internal open class UniffiVTableCallbackInterfaceSafFsCallback(
 
 
 
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -762,12 +792,15 @@ internal interface UniffiLib : Library {
             .also { lib: UniffiLib ->
                 uniffiCheckContractApiVersion(lib)
                 uniffiCheckApiChecksums(lib)
+                uniffiCallbackInterfaceClipboardCallback.register(lib)
                 uniffiCallbackInterfaceSafFsCallback.register(lib)
                 }
         }
         
     }
 
+    fun uniffi_upriv_ffi_fn_init_callback_vtable_clipboardcallback(`vtable`: UniffiVTableCallbackInterfaceClipboardCallback,
+    ): Unit
     fun uniffi_upriv_ffi_fn_init_callback_vtable_saffscallback(`vtable`: UniffiVTableCallbackInterfaceSafFsCallback,
     ): Unit
     fun uniffi_upriv_ffi_fn_func_app_version(uniffi_out_err: UniffiRustCallStatus, 
@@ -786,6 +819,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_upriv_ffi_fn_func_probe_saf_fs(uniffi_out_err: UniffiRustCallStatus, 
     ): Byte
+    fun uniffi_upriv_ffi_fn_func_set_clipboard(`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     fun uniffi_upriv_ffi_fn_func_unmount_saf_fs(uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_upriv_ffi_fn_func_unmount_saf_tree_fs(`treeUri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -918,9 +953,15 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_upriv_ffi_checksum_func_probe_saf_fs(
     ): Short
+    fun uniffi_upriv_ffi_checksum_func_set_clipboard(
+    ): Short
     fun uniffi_upriv_ffi_checksum_func_unmount_saf_fs(
     ): Short
     fun uniffi_upriv_ffi_checksum_func_unmount_saf_tree_fs(
+    ): Short
+    fun uniffi_upriv_ffi_checksum_method_clipboardcallback_write_sensitive(
+    ): Short
+    fun uniffi_upriv_ffi_checksum_method_clipboardcallback_clear_if_current(
     ): Short
     fun uniffi_upriv_ffi_checksum_method_saffscallback_dispatch(
     ): Short
@@ -965,10 +1006,19 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_upriv_ffi_checksum_func_probe_saf_fs() != 28953.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_upriv_ffi_checksum_func_set_clipboard() != 60495.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_upriv_ffi_checksum_func_unmount_saf_fs() != 28751.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_unmount_saf_tree_fs() != 16994.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_upriv_ffi_checksum_method_clipboardcallback_write_sensitive() != 32139.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_upriv_ffi_checksum_method_clipboardcallback_clear_if_current() != 64517.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_method_saffscallback_dispatch() != 56001.toShort()) {
@@ -1129,13 +1179,19 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 
 /**
- * Vault I/O for a user-chosen Android data folder.
+ * The phone's sensitive clipboard, in Kotlin: the bridge of upriv-core's
+ * `clipboard` for the copies a vault's file manager makes.
  *
- * `dispatch` returns JSON. Failures are `{"ok":false,...}`, not thrown.
+ * `write_sensitive` puts the text on the clipboard with the sensitive mark,
+ * beside a random id, and returns that id; empty when the write failed.
+ * `clear_if_current` clears the clipboard while the clip in place carries
+ * that id, and says whether it did. Neither throws.
  */
-public interface SafFsCallback {
+public interface ClipboardCallback {
     
-    fun `dispatch`(`op`: kotlin.String, `payload`: kotlin.String): kotlin.String
+    fun `writeSensitive`(`text`: kotlin.String): kotlin.String
+    
+    fun `clearIfCurrent`(`mark`: kotlin.String): kotlin.Boolean
     
     companion object
 }
@@ -1172,6 +1228,77 @@ public abstract class FfiConverterCallbackInterface<CallbackInterface: Any>: Ffi
         buf.putLong(lower(value))
     }
 }
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceClipboardCallback {
+    internal object `writeSensitive`: UniffiCallbackInterfaceClipboardCallbackMethod0 {
+        override fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeClipboardCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`writeSensitive`(
+                    FfiConverterString.lift(`text`),
+                )
+            }
+            val writeReturn = { value: kotlin.String -> uniffiOutReturn.setValue(FfiConverterString.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `clearIfCurrent`: UniffiCallbackInterfaceClipboardCallbackMethod1 {
+        override fun callback(`uniffiHandle`: Long,`mark`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeClipboardCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`clearIfCurrent`(
+                    FfiConverterString.lift(`mark`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeClipboardCallback.handleMap.remove(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceClipboardCallback.UniffiByValue(
+        `writeSensitive`,
+        `clearIfCurrent`,
+        uniffiFree,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_upriv_ffi_fn_init_callback_vtable_clipboardcallback(vtable)
+    }
+}
+
+/**
+ * The ffiConverter which transforms the Callbacks in to handles to pass to Rust.
+ *
+ * @suppress
+ */
+public object FfiConverterTypeClipboardCallback: FfiConverterCallbackInterface<ClipboardCallback>()
+
+
+
+
+
+/**
+ * Vault I/O for a user-chosen Android data folder.
+ *
+ * `dispatch` returns JSON. Failures are `{"ok":false,...}`, not thrown.
+ */
+public interface SafFsCallback {
+    
+    fun `dispatch`(`op`: kotlin.String, `payload`: kotlin.String): kotlin.String
+    
+    companion object
+}
+
+
 
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceSafFsCallback {
@@ -1346,6 +1473,17 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
+    
+
+        /**
+         * Send the copies of every vault's file manager to `callback`.
+         */ fun `setClipboard`(`callback`: ClipboardCallback)
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_set_clipboard(
+        FfiConverterTypeClipboardCallback.lower(`callback`),_status)
+}
+    
     
 
         /**

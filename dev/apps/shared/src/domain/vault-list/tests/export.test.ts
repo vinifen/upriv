@@ -252,7 +252,7 @@ describe("vaultCanExport", () => {
     expect(vaultCanExport(vault, { openingVaultIds: ["other"] })).toBe(true);
   });
 
-  it("blocks export, password change, and unlock-RAM change", () => {
+  it("blocks export, password change, and Unlock effort change", () => {
     const vault = vaultListItemFixture({ id: "a", session: null });
     expect(vaultCanExport(vault, { exportingVaultIds: ["a"] })).toBe(false);
     expect(vaultCanExport(vault, { passwordChangeVaultIds: ["a"] })).toBe(false);

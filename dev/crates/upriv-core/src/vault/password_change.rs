@@ -156,6 +156,7 @@ pub fn change_vault_password(
                 store.settle()?;
                 store.erase_waiting(Some(job));
                 free_keys(store, reserve, job)?;
+                job.begin(JobStep::ApplyingEffort, 0);
                 let kdf = store.keys.block().kdf.with_new_salt();
                 let new_kek = with_unlock_lock(|| kdf.derive_kek(new))?;
                 job.ensure_running()?;
@@ -872,10 +873,9 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::session::cancel_job;
-    use crate::store::{
-        open_store, read_key_copy, read_prefix, FileProblem, KdfUnlockPreset, CHUNK_SIZE,
-    };
+    use crate::store::{open_store, read_key_copy, read_prefix, FileProblem, CHUNK_SIZE};
     use crate::test_support::{copy_dir, dir_bytes, quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{FAST_KDF, OTHER_KDF};
     use crate::vault::{
         close_vault, create_vault, fs_held_list, fs_read_file, fs_write_file, list_backups,
         open_vault,
@@ -899,13 +899,7 @@ mod tests {
     /// [`OLD`]. Its closes write no backup.
     fn notes_with(files: &[(String, Vec<u8>)]) -> (tempfile::TempDir, VaultRoot) {
         let (tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            quiet_config("notes", "Notes"),
-            OLD,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, quiet_config("notes", "Notes"), OLD, FAST_KDF).unwrap();
         open_vault(&root, "notes", OLD).unwrap();
         for (path, body) in files {
             if let Some((folder, _)) = path.rsplit_once('/') {
@@ -1841,8 +1835,7 @@ mod tests {
                 (blob, bytes[..crate::store::KEY_COPY_LEN as usize].to_vec())
             })
             .collect();
-        crate::vault::change_vault_kdf(&root, "notes", OLD, KdfUnlockPreset::M64, &test_job_id())
-            .unwrap();
+        crate::vault::change_vault_kdf(&root, "notes", OLD, OTHER_KDF, &test_job_id()).unwrap();
         for (blob, copy) in &earlier {
             let mut bytes = crate::host_fs::read(blob).unwrap();
             bytes[..copy.len()].copy_from_slice(copy);
@@ -1871,8 +1864,7 @@ mod tests {
         let earlier = crate::host_fs::read(VaultHeader::copy_path(&store)).unwrap();
         change(&root, true).unwrap();
         assert_eq!(session(&root), None);
-        crate::vault::change_vault_kdf(&root, "notes", NEW, KdfUnlockPreset::M64, &test_job_id())
-            .unwrap();
+        crate::vault::change_vault_kdf(&root, "notes", NEW, OTHER_KDF, &test_job_id()).unwrap();
         assert_eq!(session(&root), None);
 
         let current = crate::host_fs::read(VaultHeader::copy_path(&store)).unwrap();

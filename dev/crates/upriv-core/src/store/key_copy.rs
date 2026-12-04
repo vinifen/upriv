@@ -133,9 +133,7 @@ pub(crate) fn decode_prefix(bytes: &[u8; KEY_COPY_PREFIX_LEN]) -> Option<KeyCopy
         parallelism: word(44),
         salt_b64: B64.encode(&bytes[48..64]),
     };
-    if !super::kdf::kdf_params_in_bounds(kdf.memory_kib, kdf.time_cost, kdf.parallelism) {
-        return None;
-    }
+    kdf.cost()?;
     Some(KeyCopyPrefix {
         identity: Uuid::from_slice(&bytes[4..20]).ok()?,
         file_id: Uuid::from_slice(&bytes[20..36]).ok()?,
@@ -169,10 +167,10 @@ mod tests {
     use super::*;
     use crate::store::header::HeaderKdf;
     use crate::store::keys::KeyId;
-    use crate::store::KdfUnlockPreset;
+    use crate::test_support::FAST_KDF;
 
     fn keyring() -> (Keyring, Kek) {
-        let kdf = HeaderKdf::fresh(KdfUnlockPreset::M32);
+        let kdf = HeaderKdf::fresh(FAST_KDF);
         let kek = Kek::new([3u8; 32]);
         (Keyring::create(Uuid::new_v4(), kdf, &kek).unwrap(), kek)
     }
@@ -242,5 +240,12 @@ mod tests {
         assert!(prefix(&|bytes| bytes[68..72].copy_from_slice(&0u32.to_le_bytes())).is_none());
         assert!(prefix(&|bytes| bytes[68..72].copy_from_slice(&9u32.to_le_bytes())).is_none());
         assert!(prefix(&|bytes| bytes[36..40].copy_from_slice(&1u32.to_le_bytes())).is_none());
+        // A key copy states its lanes: one on other than 4 lanes is none.
+        for lanes in [1u32, 2, 3, 5] {
+            assert!(
+                prefix(&|bytes| bytes[44..48].copy_from_slice(&lanes.to_le_bytes())).is_none(),
+                "{lanes} lanes"
+            );
+        }
     }
 }

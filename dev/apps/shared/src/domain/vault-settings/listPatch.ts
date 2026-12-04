@@ -1,7 +1,7 @@
 import type { StorageMode } from "../vault/types";
 import type { VaultGroup } from "../vault-groups/types";
 import type { VaultListItem } from "../vault-list/types";
-import type { KdfUnlockPreset } from "./kdf";
+import { kdfCostsEqual, type KdfCost } from "./kdf";
 import type { VaultSettingsConfig, VaultSettingsListPatch } from "./types";
 
 /**
@@ -33,13 +33,10 @@ export function vaultSettingsIdentityListPatch(
   });
 }
 
-/** List row after an unlock-RAM change. Other fields stay as they are on the row. */
-export function applyVaultUnlockPreset(
-  vault: VaultListItem,
-  unlockPreset: KdfUnlockPreset,
-): VaultListItem {
-  if (vault.unlockPreset === unlockPreset) return vault;
-  return { ...vault, unlockPreset };
+/** List row after an Unlock effort change. Other fields stay as they are on the row. */
+export function applyVaultKdfCost(vault: VaultListItem, kdf: KdfCost): VaultListItem {
+  if (vault.kdf && kdfCostsEqual(vault.kdf, kdf)) return vault;
+  return { ...vault, kdf };
 }
 
 /**
@@ -69,7 +66,7 @@ export function applyVaultSettingsListPatch(
     hidden: patch.hidden,
     passwordHint: patch.passwordHint,
     overwrite: patch.overwrite,
-    unlockPreset: patch.unlockPreset ?? vault.unlockPreset,
+    kdf: patch.kdf ?? vault.kdf,
   };
 }
 

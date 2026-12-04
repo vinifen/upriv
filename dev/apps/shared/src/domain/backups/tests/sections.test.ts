@@ -13,8 +13,8 @@ function entry(key: string, saved = false): VaultBackupEntry {
     sizeBytes: 1,
     saved,
     path: `/x/${key}`,
-    lowerUnlockRam: false,
-    higherUnlockRam: false,
+    weakerUnlock: false,
+    strongerUnlock: false,
     differentPassword: false,
   };
 }

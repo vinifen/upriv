@@ -1,30 +1,32 @@
 import { View } from "react-native";
 import {
+  changeKdfFormCost,
   changeKdfFormIsDowngrade,
+  kdfCostsEqual,
   requireVaultConfigEditLockedI18nKey,
   type ChangeKdfFieldsState,
-  type KdfUnlockPreset,
+  type KdfCost,
 } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { spacing } from "@/theme/tokens";
-import { KdfPresetChoice } from "./KdfPresetChoice";
+import { KdfCostFields } from "./KdfCostFields";
 import { FieldHint, FieldLabel, PasswordInput, Warning } from "./settingsFields";
 
 /**
- * The Unlock RAM screen, as every change screen lays out: what the change
+ * The Unlock effort screen, as every change screen lays out: what the change
  * does, the vault's password, then its choice. The footer's action takes
  * both.
  */
 export function VaultChangeKdfFields({
-  currentPreset,
+  current,
   blocked,
   fields,
   onChange,
   passwordFieldError,
   error,
 }: {
-  /** Current unlock cost from `store/header/vault.header`. */
-  currentPreset: KdfUnlockPreset;
+  /** The vault's effort, from `store/header/vault.header`. */
+  current: KdfCost;
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked: boolean;
   fields: ChangeKdfFieldsState;
@@ -33,8 +35,9 @@ export function VaultChangeKdfFields({
   error?: string | null;
 }) {
   const { t } = useTranslation();
-  const presetChanged = fields.nextPreset !== currentPreset;
-  const downgrade = changeKdfFormIsDowngrade(currentPreset, fields.nextPreset);
+  const next = changeKdfFormCost(fields);
+  const changed = !kdfCostsEqual(next, current);
+  const downgrade = changeKdfFormIsDowngrade(current, next);
 
   return (
     <View style={{ gap: spacing.md }}>
@@ -53,14 +56,13 @@ export function VaultChangeKdfFields({
         autoCorrect={false}
       />
       {passwordFieldError ? <Warning>{passwordFieldError}</Warning> : null}
-      <FieldLabel disabled={blocked}>{t("modal.settings.field.kdf.unlock_preset")}</FieldLabel>
-      <KdfPresetChoice
-        value={fields.nextPreset}
+      <KdfCostFields
+        value={fields}
         disabled={blocked}
-        onChange={(nextPreset) => onChange({ nextPreset })}
+        onChange={({ memory, passes }) => onChange({ memory, passes })}
       />
       {downgrade ? <FieldHint>{t("vault.change_kdf.downgrade_warn")}</FieldHint> : null}
-      {!presetChanged && fields.password.length > 0 ? (
+      {!changed && fields.password.length > 0 ? (
         <Warning>{t("vault.change_kdf.same_as_current")}</Warning>
       ) : null}
       {error ? <Warning>{error}</Warning> : null}

@@ -16,10 +16,17 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.150"
 upriv-core = { path = "../upriv-core" }
 upriv-rpc = { path = "../upriv-rpc" }
-zeroize = "=1.9.0"
+zeroize = "=1.9.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The sensitive clipboard (`src/clipboard.rs`): Wayland data-control or X11,
+# both in pure Rust, so no system library is linked.
+arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
 libc = "=0.2.186"
+
+[target.'cfg(windows)'.dependencies]
+# The sensitive clipboard (`src/clipboard.rs`).
+clipboard-win = "=5.4.3"
 
 [dev-dependencies]
 tempfile = "3"

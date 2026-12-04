@@ -93,6 +93,15 @@ export {
 export { isVaultErrorCode, VAULT_ERROR_CODES } from "./errors/codes";
 export type { VaultErrorCode } from "./errors/codes";
 export {
+  insufficientRam,
+  insufficientRamMessage,
+  insufficientRamText,
+  sizedErrorMessage,
+  type ErrorMessage,
+  type InsufficientRam,
+  type InsufficientRamOptions,
+} from "./errors/insufficientRam";
+export {
   errorOnPasswordField,
   isVaultCredentialChallengeI18nKey,
   offersVaultRebuild,
@@ -113,23 +122,23 @@ export {
 } from "./delete";
 export type { VaultRebuildResult } from "./rebuild";
 export {
+  kdfChangeReportLines,
   parseBackupSkip,
   parseBlobsUpdate,
+  parseKdfChangeResult,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
-  parseUnlockRamChangeResult,
   parseVaultKeyStatus,
   passwordChangeReportLines,
   passwordChangeSpaceShort,
-  unlockRamChangeReportLines,
   type BackupSkip,
   type BlobsUpdate,
+  type KdfChangeResult,
   type KeyChangeReportLine,
   type KeyCopies,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
   type PasswordChangeSpace,
   type Sizes,
-  type UnlockRamChangeResult,
   type VaultKeyStatus,
 } from "./keyChanges";

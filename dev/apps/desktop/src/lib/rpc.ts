@@ -98,7 +98,7 @@ import {
   parseBlobsUpdate,
   parsePasswordChangeFinishResult,
   parsePasswordChangeResult,
-  parseUnlockRamChangeResult,
+  parseKdfChangeResult,
   parseVaultDiskUsage,
   parseVaultKeyStatus,
   type BlobsUpdate,
@@ -108,7 +108,8 @@ import {
   type ImportIntoInput,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
-  type UnlockRamChangeResult,
+  type KdfChangeResult,
+  type KdfCost,
   type VaultDeleteInput,
   type VaultKeyStatus,
   type DataFolderApplyRequest,
@@ -541,7 +542,7 @@ export async function rpcVaultList(): Promise<VaultListItem[]> {
 export async function rpcVaultCreate(input: CreateVaultInput, job: string): Promise<VaultListItem> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_CREATE, {
     password: input.password,
-    unlockPreset: input.unlockPreset,
+    kdf: input.kdf,
     settings: input.settings,
     welcome: input.welcome,
     job,
@@ -645,20 +646,20 @@ export async function rpcVaultPasswordChangeFinish(
   return parsePasswordChangeFinishResult(raw);
 }
 
-/** Change the unlock RAM as the job `job`. */
+/** Change the unlock effort as the job `job`. */
 export async function rpcVaultChangeKdf(
   id: string,
   currentPassword: string,
-  unlockPreset: string,
+  kdf: KdfCost,
   job: string,
-): Promise<UnlockRamChangeResult> {
+): Promise<KdfChangeResult> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_CHANGE_KDF, {
     id,
     currentPassword,
-    unlockPreset,
+    kdf,
     job,
   });
-  return parseUnlockRamChangeResult(raw);
+  return parseKdfChangeResult(raw);
 }
 
 /** Seal a closed vault's storage value with its password, as the job `job`. */
@@ -917,7 +918,7 @@ export async function rpcVaultImport7z(
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_7Z, {
     settings: input.settings,
     password: input.password,
-    unlockPreset: input.unlockPreset,
+    kdf: input.kdf,
     archivePath: pkg?.archivePath,
     contentB64: pkg?.contentB64,
     archivePassword: pkg?.archivePassword ?? input.password,
@@ -936,7 +937,7 @@ export async function rpcVaultImportFilesZip(
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_FILES_ZIP, {
     settings: input.settings,
     password: input.password,
-    unlockPreset: input.unlockPreset,
+    kdf: input.kdf,
     archivePath: pkg?.archivePath,
     contentB64: pkg?.contentB64,
     keepWorkspace: pkg?.keepWorkspace,
@@ -954,7 +955,7 @@ export async function rpcVaultImportOsPath(
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_IMPORT_OS_PATH, {
     settings: input.settings,
     password: input.password,
-    unlockPreset: input.unlockPreset,
+    kdf: input.kdf,
     archivePath: pkg?.archivePath,
     welcome: input.welcome,
     leaveOut: pkg?.leaveOut === true,
@@ -1256,6 +1257,14 @@ export async function rpcVaultFsMove(
   return parseMovedPaths(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_MOVE, { id, fromPaths, toFolderPath }),
   );
+}
+
+/**
+ * Put text copied in the open vault `id`'s file manager on the system
+ * clipboard, marked sensitive and cleared at its close while still in place.
+ */
+export async function rpcVaultFsClipboardWrite(id: string, text: string): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_CLIPBOARD_WRITE, { id, text });
 }
 
 export async function rpcVaultFsOsPath(id: string, path: string): Promise<OsFolderAnswer> {

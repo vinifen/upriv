@@ -230,7 +230,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
         vault: { ...settings.vault, display_name: "Carried", note: "from the file" },
         backup: { ...settings.backup, keep_last: 9 },
       },
-      unlockPreset: "1gib",
+      kdf: { memoryMib: 1024, passes: 4 },
     };
   };
   const picked = (overrides: Partial<CreateVaultDraft> = {}) =>
@@ -265,8 +265,9 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     expect(draft.displayName).toBe("Notes");
     expect(draft.note).toBe("from the file");
     expect(draft.backup.keep_last).toBe(9);
-    expect(draft.kdf.unlock_preset).toBe("1gib");
-    expect(draft.archiveUnlockPreset).toBe("1gib");
+    expect(draft.kdf.memory.radio).toBe(1024);
+    expect(draft.kdf.passes.radio).toBe(4);
+    expect(draft.archiveKdf).toEqual({ memoryMib: 1024, passes: 4 });
     expect(draft.importCarriesSettings).toBe(true);
   });
 
@@ -306,7 +307,9 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     // The name is the file's vault folder, not one of the settings.
     expect(off.draft.displayName).toBe("Carried");
     expect(off.draft.note).toBe("");
-    expect(off.draft.archiveUnlockPreset).toBeNull();
+    expect(off.draft.archiveKdf).toBeNull();
+    expect(off.draft.kdf.memory.radio).toBe(256);
+    expect(off.draft.kdf.passes.radio).toBe(8);
     expect(off.draft.importCarriesSettings).toBe(true);
 
     const on = reduce(off, { type: "draftPatched", patch: { importKeepSettings: true } });

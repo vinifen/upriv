@@ -1,6 +1,6 @@
 import { parseDeleteMode, type DeleteMode } from "../delete-mode";
 import type { StorageMode } from "../vault/types";
-import type { KdfUnlockPreset } from "./kdf";
+import type { KdfCost } from "./kdf";
 import { normalizeStoredName } from "../format/storedName";
 import {
   ENCRYPTED_FOLDER_SWITCHES,
@@ -12,23 +12,6 @@ import {
   type VaultBackupChoice,
   type VaultUnlockedFolder,
 } from "../folder-lists";
-
-export type { KdfParams, KdfUnlockPreset } from "./kdf";
-export {
-  CONFIG_TOML_KDF_ANNOTATION,
-  CONFIG_TOML_GROUPS_ANNOTATION,
-  createVaultChoosesStoreSettings,
-  DEFAULT_KDF_OTHER_PRESET,
-  DEFAULT_KDF_UNLOCK_PRESET,
-  KDF_UNLOCK_MAIN_PRESETS,
-  KDF_UNLOCK_OTHER_PRESETS,
-  KDF_UNLOCK_PRESETS,
-  kdfParamsFromPreset,
-  kdfPresetIsDowngrade,
-  kdfPresetIsOther,
-  normalizeKdfUnlockPreset,
-  parseKdfUnlockPreset,
-} from "./kdf";
 
 /**
  * Preference sections of vault settings, Backup before Auto-close as the
@@ -267,6 +250,6 @@ export interface VaultSettingsListPatch {
   hidden: boolean;
   passwordHint?: string;
   overwrite: DeleteMode;
-  /** Set after an unlock-RAM change. Omitted saves leave the list row's preset. */
-  unlockPreset?: KdfUnlockPreset;
+  /** Set after an Unlock effort change. Omitted saves leave the list row's effort. */
+  kdf?: KdfCost;
 }

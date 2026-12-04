@@ -5,15 +5,15 @@ import {
   type VaultListViewMode,
   type VaultRuntimePatch,
   type VaultSettingsListPatch,
-  type KdfUnlockPreset,
+  type KdfCost,
   type StorageMode,
   type VaultListItem,
   type VaultGroup,
   type VaultListRootRow,
+  applyVaultKdfCost,
   applyVaultListHierarchySort,
   applyVaultSettingsListPatch,
   applyVaultStorageMode,
-  applyVaultUnlockPreset,
   remapVaultIdInGroups,
   mergeVaultListSnapshot,
   withOutsideBackups,
@@ -269,11 +269,9 @@ export function useVaultListState(
     setDragOverId((id) => (dragKeyRefersToVaultId(id, vaultId) ? null : id));
   }, []);
 
-  const updateVaultUnlockPreset = useCallback((vaultId: string, unlockPreset: KdfUnlockPreset) => {
+  const updateVaultKdf = useCallback((vaultId: string, kdf: KdfCost) => {
     setVaults((current) =>
-      current.map((vault) =>
-        vault.id === vaultId ? applyVaultUnlockPreset(vault, unlockPreset) : vault,
-      ),
+      current.map((vault) => (vault.id === vaultId ? applyVaultKdfCost(vault, kdf) : vault)),
     );
   }, []);
 
@@ -489,7 +487,7 @@ export function useVaultListState(
     touchSessionWrite,
     setVaultRuntimeState,
     updateVaultSettings,
-    updateVaultUnlockPreset,
+    updateVaultKdf,
     updateVaultStorageMode,
     updateVaultOutsideBackups,
     markVaultsHidden,

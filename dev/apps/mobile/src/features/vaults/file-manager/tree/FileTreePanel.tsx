@@ -10,7 +10,6 @@ import {
 import {
   Animated,
   BackHandler,
-  Clipboard,
   Easing,
   FlatList,
   Pressable,
@@ -144,6 +143,8 @@ interface FileTreeRowActions {
   /** A tap on a folder's chevron while selecting: it still opens and closes. */
   toggleFolder: (path: string) => void;
   showToast: (message: string) => void;
+  /** Copy text out of the vault (`copyFromVault`); rejects when nothing was copied. */
+  copyText: (text: string) => Promise<void>;
   /** A drag is running, so a touch on a row is not a tap. */
   isDragging: () => boolean;
 }
@@ -243,6 +244,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
     toggleSelected: (path) => fmRef.current.dispatch({ type: "toggle_selected", path }),
     toggleFolder: (path) => toggleFolderRef.current(path),
     showToast: (message) => fmRef.current.showToast(message),
+    copyText: (text) => fmRef.current.copyText(text),
     isDragging: () => dragSourceRef.current !== null,
   }));
 
@@ -1259,12 +1261,10 @@ const FileTreeRow = memo(function FileTreeRow({
   };
 
   const copyPath = () => {
-    try {
-      Clipboard.setString(path);
-      actions.showToast(t("modal.file_manager.toast.copied"));
-    } catch {
-      actions.showToast(t("modal.file_manager.toast.copy_failed"));
-    }
+    actions.copyText(path).then(
+      () => actions.showToast(t("modal.file_manager.toast.copied")),
+      () => actions.showToast(t("modal.file_manager.toast.copy_failed")),
+    );
   };
 
   const iconColor =

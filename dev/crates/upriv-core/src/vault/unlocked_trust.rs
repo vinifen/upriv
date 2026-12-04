@@ -237,9 +237,8 @@ mod tests {
     use crate::folder_list::unlocked::{AppUnlockedChoice, EncryptedSwitch};
     use crate::folder_list::Selection;
     use crate::host_fs::HostFsQuery;
-    use crate::store::{
-        open_store, KdfUnlockPreset, VaultPlainFiles, VaultStorage, VaultStorageMode,
-    };
+    use crate::store::{open_store, VaultPlainFiles, VaultStorage, VaultStorageMode};
+    use crate::test_support::FAST_KDF;
     use crate::test_support::{test_job_id, vault_root_with};
     use crate::vault::{
         attach_unlocked_folder, attach_unlocked_folder_with_decision, close_vault, create_vault,
@@ -307,7 +306,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", VaultStorageMode::EncryptedDir),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
 
@@ -351,7 +350,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", VaultStorageMode::UprivPlain),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
 
@@ -395,7 +394,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", VaultStorageMode::UprivPlain),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
 
@@ -510,7 +509,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", VaultStorageMode::UprivPlain),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
 
@@ -554,7 +553,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", VaultStorageMode::UprivPlain),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
 

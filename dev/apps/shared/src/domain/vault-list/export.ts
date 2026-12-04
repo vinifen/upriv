@@ -241,7 +241,7 @@ export type VaultExportPipelineStatus = VaultPipelineListStatus;
  * Single-vault export (`.zip` of `store/`, `.7z`, or plain-text `.zip`). This
  * vault must be closed: core lists it with no session (none open, closing,
  * in recovery, deleting, creating, or importing), and no open, close,
- * create, import, export, backup, delete, or password, unlock-RAM, or Storage
+ * create, import, export, backup, delete, or password, Unlock effort, or Storage
  * change of it runs or waits here. Neither can any vault while the data
  * folder is exported. Other vaults may stay open.
  */

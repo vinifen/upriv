@@ -7,6 +7,7 @@
 //! `config.toml`), `store` (header + index + chunk I/O), `vault` (list /
 //! create / open / close / fs / backup / delete / import / data folder).
 
+pub mod clipboard;
 pub mod config;
 pub mod device;
 pub mod error;
@@ -22,6 +23,7 @@ pub mod paths;
 pub mod runtime_state;
 pub mod session;
 pub mod store;
+mod sys_memory;
 pub mod time;
 pub mod vault;
 
@@ -61,7 +63,7 @@ pub use session::{
     ClosePhase, JobStatus, JobStop,
 };
 pub use store::{
-    harden_process_memory, KdfUnlockPreset, PasswordChangeState, VaultPlainFiles, VaultStorage,
+    harden_process_memory, KdfCost, PasswordChangeState, VaultPlainFiles, VaultStorage,
     VaultStorageMode, FORMAT_VERSION as STORE_FORMAT_VERSION,
 };
 pub use time::{utc_filename_stamp, utc_timestamp_iso_millis, utc_ymdhms};
@@ -97,14 +99,14 @@ pub use vault::{
     DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings,
     ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, HeldFile,
     HeldItem, ImportEnd, ImportExtras, ImportUnreadable, ImportZipProbe, ImportedInto,
-    ImportedVault, KeyCopies, KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult,
-    PasswordChangeResult, PlainCloseSummary, PlainFolderClass, PlainLeftover, PlainObserver,
-    PlainRecordState, PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend,
-    PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice, SectionKind, SevenZipProbe,
-    Sizes, StatusList, StorageChangeResult, StorageReset, StoreZipSettings, UnlockRamChangeResult,
-    UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo, VaultDeleteOutcome,
-    VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult,
-    VaultWelcome, ZipImportClass, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
+    ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
+    PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary, PlainFolderClass,
+    PlainLeftover, PlainObserver, PlainRecordState, PlainRecordView, PlainStatus, PlainSyncReport,
+    PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice,
+    SectionKind, SevenZipProbe, Sizes, StatusList, StorageChangeResult, StorageReset,
+    StoreZipSettings, UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo,
+    VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild,
+    VaultRenameResult, VaultWelcome, ZipImportClass, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
     WELCOME_README_LOGICAL_PATH,
 };
 

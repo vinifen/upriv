@@ -47,6 +47,6 @@ export interface AppServices {
   filesystem: VaultFileSystemService;
   lifecycle: VaultLifecycleService;
   createVault: CreateVaultService;
-  /** The password change, Finish, the unlock-RAM change, the pass, and the rebuild. */
+  /** The password change, Finish, the Unlock effort change, the pass, and the rebuild. */
   vaultSecurity: VaultSecurityService;
 }

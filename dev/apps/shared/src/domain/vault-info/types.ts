@@ -3,7 +3,7 @@ import type { OsNames } from "../device";
 import type { UnlockedFolderInfo } from "../folder-lists";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultListItem } from "../vault-list";
-import type { KdfUnlockPreset, VaultSettingsConfig } from "../vault-settings";
+import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
 import type { VaultErasingUsage } from "./diskUsage";
 
 export interface VaultRuntimeStats {
@@ -40,7 +40,8 @@ export interface VaultInfoSnapshot {
   vault: VaultListItem;
   /** `config.toml`; `"reading"` while it is read, `null` when it could not be. */
   settings: VaultSettingsConfig | null | "reading";
-  kdfPreset: KdfUnlockPreset | null;
+  /** The unlock effort the header states; `null` when it does not read. */
+  kdf: KdfCost | null;
   groupName: string | null;
   /** True when the vault’s current group is hidden (locks the vault hidden switch). */
   groupHidden: boolean;

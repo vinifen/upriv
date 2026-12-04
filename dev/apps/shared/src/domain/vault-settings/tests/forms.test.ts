@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   changeKdfFormCanSubmit,
+  changeKdfFormCost,
   changeKdfFormIsDirty,
   changeKdfFormIsDowngrade,
   changePasswordFormCanSubmit,
@@ -9,6 +10,7 @@ import {
   changeStorageFormIsDirty,
   EMPTY_CHANGE_PASSWORD_FIELDS,
 } from "../forms";
+import { kdfChoiceFromCost } from "../kdfInput";
 
 const ENCRYPTED = { mode: "encrypted_dir", plain_files: "chosen" } as const;
 const PLAIN = { mode: "upriv_plain", plain_files: "chosen" } as const;
@@ -52,82 +54,56 @@ describe("the Storage form", () => {
   });
 });
 
-describe("changeKdfFormIsDirty", () => {
-  it("is dirty when the password is filled or the preset changes", () => {
+describe("the Unlock effort form", () => {
+  const current = { memoryMib: 256, passes: 8 };
+  const same = kdfChoiceFromCost(current);
+  const more = kdfChoiceFromCost({ memoryMib: 1024, passes: 8 });
+
+  it("saves what its fields read, the radios and the inputs alike", () => {
+    expect(changeKdfFormCost(same)).toEqual(current);
+    expect(
+      changeKdfFormCost({
+        memory: { radio: null, text: "1,5", last: 512 },
+        passes: { radio: null, text: "100", last: 12 },
+      }),
+    ).toEqual({ memoryMib: 1536, passes: 64 });
+  });
+
+  it("is dirty once the password is typed or the effort differs from the vault's", () => {
+    expect(changeKdfFormIsDirty({ password: "", ...same, current })).toBe(false);
+    expect(changeKdfFormIsDirty({ password: "x", ...same, current })).toBe(true);
+    expect(changeKdfFormIsDirty({ password: "", ...more, current })).toBe(true);
     expect(
       changeKdfFormIsDirty({
         password: "",
-        nextPreset: "256mib",
-        currentPreset: "256mib",
-      }),
-    ).toBe(false);
-    expect(
-      changeKdfFormIsDirty({
-        password: "x",
-        nextPreset: "256mib",
-        currentPreset: "256mib",
-      }),
-    ).toBe(true);
-    expect(
-      changeKdfFormIsDirty({
-        password: "",
-        nextPreset: "1gib",
-        currentPreset: "256mib",
+        memory: same.memory,
+        passes: { radio: null, text: "9", last: 12 },
+        current,
       }),
     ).toBe(true);
   });
-});
 
-describe("changeKdfFormCanSubmit", () => {
-  it("requires password, closed vault, and a different preset", () => {
-    expect(
-      changeKdfFormCanSubmit({
-        password: "secret",
-        nextPreset: "1gib",
-        currentPreset: "256mib",
-        vaultListStatus: "closed",
-      }),
-    ).toBe(true);
-    expect(
-      changeKdfFormCanSubmit({
-        password: "secret",
-        nextPreset: "256mib",
-        currentPreset: "256mib",
-        vaultListStatus: "closed",
-      }),
-    ).toBe(false);
-    expect(
-      changeKdfFormCanSubmit({
-        password: "secret",
-        nextPreset: "1gib",
-        currentPreset: "256mib",
-        vaultListStatus: "open",
-      }),
-    ).toBe(false);
-    expect(
-      changeKdfFormCanSubmit({
-        password: "secret",
-        nextPreset: "1gib",
-        currentPreset: "256mib",
-        vaultListStatus: "recovery",
-      }),
-    ).toBe(false);
-    expect(
-      changeKdfFormCanSubmit({
-        password: "",
-        nextPreset: "1gib",
-        currentPreset: "256mib",
-        vaultListStatus: "closed",
-      }),
-    ).toBe(false);
+  it("submits a different effort with the password, on a closed vault, once", () => {
+    const form = { password: "secret", ...more, current };
+    expect(changeKdfFormCanSubmit({ ...form, vaultListStatus: "closed" })).toBe(true);
+    expect(changeKdfFormCanSubmit({ ...form, ...same, vaultListStatus: "closed" })).toBe(false);
+    expect(changeKdfFormCanSubmit({ ...form, password: "", vaultListStatus: "closed" })).toBe(
+      false,
+    );
+    for (const vaultListStatus of ["open", "recovery", "closing"] as const) {
+      expect(changeKdfFormCanSubmit({ ...form, vaultListStatus })).toBe(false);
+    }
+    expect(changeKdfFormCanSubmit({ ...form, vaultListStatus: "closed", submitting: true })).toBe(
+      false,
+    );
   });
-});
 
-describe("changeKdfFormIsDowngrade", () => {
-  it("flags weaker presets only", () => {
-    expect(changeKdfFormIsDowngrade("2gib", "256mib")).toBe(true);
-    expect(changeKdfFormIsDowngrade("256mib", "1gib")).toBe(false);
-    expect(changeKdfFormIsDowngrade("256mib", "256mib")).toBe(false);
+  it("warns when either number goes down, even while the other goes up", () => {
+    expect(changeKdfFormIsDowngrade(current, { memoryMib: 128, passes: 8 })).toBe(true);
+    expect(changeKdfFormIsDowngrade(current, { memoryMib: 2048, passes: 4 })).toBe(true);
+    expect(changeKdfFormIsDowngrade(current, { memoryMib: 1024, passes: 8 })).toBe(false);
+    expect(changeKdfFormIsDowngrade(current, { memoryMib: 256, passes: 16 })).toBe(false);
+    expect(changeKdfFormIsDowngrade(current, current)).toBe(false);
   });
 });
 

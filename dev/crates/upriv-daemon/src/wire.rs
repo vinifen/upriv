@@ -69,7 +69,7 @@ pub fn is_lifecycle_io_method(method: &str) -> bool {
 }
 
 /// The work that unlocks a closed vault to change it: the password change
-/// and its Finish, the unlock-RAM change, the Storage change, and the
+/// and its Finish, the Unlock effort change, the Storage change, and the
 /// rebuild. Own worker: rewriting every file must not sit ahead of another
 /// vault's close, and two changes of one vault never run side by side.
 /// Argon2 inside the call still takes `with_unlock_lock` only for the derive.

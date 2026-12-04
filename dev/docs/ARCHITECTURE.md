@@ -243,6 +243,8 @@ Desktop and mobile share the same vault logic. `upriv-core` reaches disk through
 
 See SDD §9.4 for Android SAF flow.
 
+The system clipboard is reached the same way, through one bridge the host sets in `upriv-core` `clipboard` (`ClipboardBridge`): `upriv-daemon` sets its own on Windows (`clipboard-win`) and Linux (`arboard`, on X11 or through Wayland's data-control, with the `DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY`, and `XDG_RUNTIME_DIR` Electron passes to the daemon), and the Android module sets the Kotlin `SensitiveClipboard` through UniFFI `set_clipboard`. A file manager copy (`vault_fs_clipboard_write`) writes through it with the system's sensitive mark and keeps a mark of that copy, never its text, in the vault's open session; the session's end clears the clipboard while the copy is still in place. macOS has no bridge yet, so the app copies there plainly (SDD §8.2).
+
 ---
 
 ## 7. Recorded decisions (ADR)

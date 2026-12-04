@@ -60,7 +60,8 @@ mod tests {
 
     use super::*;
     use crate::store::padme::padme;
-    use crate::store::{KdfUnlockPreset, BLOB_FILE_SUFFIX, DATA_DIR_NAME};
+    use crate::store::{BLOB_FILE_SUFFIX, DATA_DIR_NAME};
+    use crate::test_support::FAST_KDF;
     use crate::test_support::{quiet_config, vault_root_with};
 
     /// FAT32's limit: no file of 4 GiB or more.
@@ -146,7 +147,7 @@ mod tests {
             let password = b"pass-word-ok";
             let mut config = quiet_config("notes", "Notes");
             config.security.hide_sizes = hide_sizes;
-            crate::vault::create_vault(&root, config, password, KdfUnlockPreset::M32).unwrap();
+            crate::vault::create_vault(&root, config, password, FAST_KDF).unwrap();
             crate::open_vault(&root, "notes", password).unwrap();
             let bytes = vec![7u8; 3 * CHUNK_SIZE as usize + 11];
             crate::vault::fs_write_file(&root, "notes", "/big.bin", &bytes).unwrap();

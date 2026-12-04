@@ -309,8 +309,7 @@ mod tests {
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::runtime_state::{load_runtime_state, save_runtime_state};
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::{test_job_id, vault_root_with};
+    use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
 
     fn record(
         path: &Path,
@@ -472,13 +471,8 @@ mode = "encrypted_dir"
     }
 
     fn create_notes(root: &VaultRoot) {
-        crate::vault::create_vault(
-            root,
-            sample_config("notes"),
-            b"pass-word-ok",
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        crate::vault::create_vault(root, sample_config("notes"), b"pass-word-ok", FAST_KDF)
+            .unwrap();
     }
 
     /// Simulates a create or store copy cut off mid-flight: `config.toml` and
@@ -568,7 +562,7 @@ mode = "encrypted_dir"
             root,
             sample_config("notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &test_job_id(),
@@ -619,7 +613,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &test_job_id(),
@@ -641,7 +635,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &test_job_id(),
@@ -697,7 +691,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &test_job_id(),

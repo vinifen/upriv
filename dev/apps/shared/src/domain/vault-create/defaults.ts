@@ -1,5 +1,5 @@
 import { DEFAULT_DELETE_MODE } from "../delete-mode";
-import { DEFAULT_KDF_UNLOCK_PRESET, DEFAULT_SEVEN_ZIP } from "../vault-settings";
+import { DEFAULT_KDF_COST, DEFAULT_SEVEN_ZIP, kdfChoiceFromCost } from "../vault-settings";
 import type { CreateVaultDraft } from "./types";
 
 export function createVaultDraftEqual(a: CreateVaultDraft, b: CreateVaultDraft): boolean {
@@ -47,8 +47,8 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
       keep_current: true,
       devices: {},
     },
-    kdf: { unlock_preset: DEFAULT_KDF_UNLOCK_PRESET },
-    archiveUnlockPreset: null,
+    kdf: kdfChoiceFromCost(DEFAULT_KDF_COST),
+    archiveKdf: null,
     storage: { mode: "encrypted_dir", plain_files: "chosen" },
     unlocked_folder: { encrypted: "inherit", confirm: true, devices: {} },
     security: {

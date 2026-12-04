@@ -125,7 +125,7 @@ export type VaultPipelineListStatus = {
   recoveringVaultIds?: readonly string[];
   /** Closed vault whose password change, or its Finish, is in flight. */
   passwordChangeVaultIds?: readonly string[];
-  /** Closed vault whose unlock-RAM change is in flight. */
+  /** Closed vault whose Unlock effort change is in flight. */
   kdfChangeVaultIds?: readonly string[];
   /** Closed vault whose Storage change is in flight. */
   storageChangeVaultIds?: readonly string[];

@@ -12,7 +12,7 @@ import {
   isVaultPipelineError,
   NO_LISTS_SAVED,
   runTimedPipeline,
-  DEFAULT_KDF_UNLOCK_PRESET,
+  DEFAULT_KDF_COST,
   displayNameToVaultId,
   normalizeStoredName,
   parseCloseVaultOutcome,
@@ -39,15 +39,15 @@ import {
   cloneJson,
   remapVaultWorkspaceSnapshot,
   createAsyncVaultFileSystemService,
-  clearMockVaultUnlockPreset,
+  clearMockVaultKdfCost,
   createMockVaultGroupService,
   createMockVaultSecurityService,
-  getMockVaultUnlockPreset,
+  getMockVaultKdfCost,
   importVaultFile,
   mockVaultExportBytes,
   resetVaultFileSession,
   resetVaultWorkspaceSnapshots,
-  setMockVaultUnlockPreset,
+  setMockVaultKdfCost,
   setVaultFileContent,
 } from "@upriv/shared/testing";
 import {
@@ -128,8 +128,8 @@ function mockBackup(
     sizeBytes,
     saved,
     path: `${MOCK_VAULT_ROOT_URI}/.upriv/vaults/${vaultId}/backups/${place}`,
-    lowerUnlockRam: false,
-    higherUnlockRam: false,
+    weakerUnlock: false,
+    strongerUnlock: false,
     differentPassword: false,
   };
 }
@@ -233,9 +233,9 @@ export function createMobileMockServices(): AppServices {
           app: { ...runtimeSettings.app, last_opened_vault: newId },
         };
       }
-      const preset = getMockVaultUnlockPreset(vaultId);
+      const kdf = getMockVaultKdfCost(vaultId);
       unregisterMockVaultSettings(vaultId);
-      clearMockVaultUnlockPreset(vaultId);
+      clearMockVaultKdfCost(vaultId);
       unregisterMockVaultId(vaultId);
 
       const createdIdx = extraCreatedVaults.findIndex((row) => row.id === vaultId);
@@ -266,7 +266,7 @@ export function createMobileMockServices(): AppServices {
           displayName: trimmed,
         });
       }
-      if (preset) setMockVaultUnlockPreset(newId, preset);
+      setMockVaultKdfCost(newId, kdf);
     } else {
       const createdIdx = extraCreatedVaults.findIndex((row) => row.id === vaultId);
       if (createdIdx >= 0) {
@@ -306,7 +306,7 @@ export function createMobileMockServices(): AppServices {
             storageMode: settings.storage.mode,
             order: settings.vault.order,
             hidden: settings.vault.hidden,
-            unlockPreset: getMockVaultUnlockPreset(v.id),
+            kdf: getMockVaultKdfCost(v.id),
           };
         });
       },
@@ -314,8 +314,8 @@ export function createMobileMockServices(): AppServices {
         const id = input.settings.vault.id.trim();
         const settings = { ...input.settings, vault: { ...input.settings.vault, id } };
         registerMockVaultSettings(settings);
-        const unlockPreset = input.unlockPreset ?? DEFAULT_KDF_UNLOCK_PRESET;
-        setMockVaultUnlockPreset(id, unlockPreset);
+        const kdf = input.kdf ?? DEFAULT_KDF_COST;
+        setMockVaultKdfCost(id, kdf);
         const item: VaultListItem = {
           id,
           displayName: settings.vault.display_name,
@@ -327,7 +327,7 @@ export function createMobileMockServices(): AppServices {
           note: settings.vault.note,
           passwordHint: settings.vault.password_hint || undefined,
           hidden: settings.vault.hidden,
-          unlockPreset,
+          kdf,
         };
         const existing = extraCreatedVaults.findIndex((row) => row.id === item.id);
         if (existing >= 0) extraCreatedVaults.splice(existing, 1);
@@ -387,7 +387,7 @@ export function createMobileMockServices(): AppServices {
       // A mock vault has no files to overwrite: the delete removes it at once.
       async deleteVault(vaultId: string) {
         unregisterMockVaultSettings(vaultId);
-        clearMockVaultUnlockPreset(vaultId);
+        clearMockVaultKdfCost(vaultId);
         const index = extraCreatedVaults.findIndex((row) => row.id === vaultId);
         if (index >= 0) extraCreatedVaults.splice(index, 1);
         unregisterMockVaultId(vaultId);

@@ -23,7 +23,7 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::{VaultRoot, STORE_DIR_NAME};
 use crate::session::{Job, JobKind};
 use crate::store::{
-    is_reserved_logical, is_skipped_on_import, KdfUnlockPreset, EXPORT_CONFIG_DIR, HEADER_DIR_NAME,
+    is_reserved_logical, is_skipped_on_import, KdfCost, EXPORT_CONFIG_DIR, HEADER_DIR_NAME,
     HEADER_FILE_NAME,
 };
 
@@ -469,7 +469,7 @@ fn import_reader<R: Read + Seek>(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     reader: R,
     source_len: u64,
     extras: ImportExtras<'_>,
@@ -491,7 +491,7 @@ fn import_reader<R: Read + Seek>(
             &[("count", links.to_string().as_str())],
         );
     }
-    fill_new_vault(root, config, new_password, preset, job, |id| {
+    fill_new_vault(root, config, new_password, cost, job, |id| {
         let layout = ingest_planned(
             root,
             id,
@@ -511,7 +511,7 @@ pub fn import_logical_files_zip(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     zip_bytes: &[u8],
     extras: ImportExtras<'_>,
     job_id: &str,
@@ -522,7 +522,7 @@ pub fn import_logical_files_zip(
             root,
             config,
             new_password,
-            preset,
+            cost,
             Cursor::new(zip_bytes),
             zip_bytes.len() as u64,
             extras,
@@ -536,7 +536,7 @@ pub fn import_logical_files_zip_path(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     zip_path: &Path,
     extras: ImportExtras<'_>,
     job_id: &str,
@@ -553,7 +553,7 @@ pub fn import_logical_files_zip_path(
             root,
             config,
             new_password,
-            preset,
+            cost,
             buffered_zip_reader(file)?,
             len,
             extras,
@@ -572,6 +572,7 @@ mod tests {
     use zip::{CompressionMethod, ZipWriter};
 
     use super::*;
+    use crate::test_support::FAST_KDF;
 
     fn plan(entries: &[ZipEntryMeta], source_len: u64) -> Result<Vec<PlannedZipEntry>> {
         plan_files_zip(entries, source_len, false)
@@ -897,7 +898,7 @@ mode = "encrypted_dir"
             &root,
             config.clone(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &rejected,
             ImportExtras::default(),
             &crate::test_support::test_job_id(),
@@ -910,7 +911,7 @@ mode = "encrypted_dir"
             &root,
             config,
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             ImportExtras::default(),
             &crate::test_support::test_job_id(),
@@ -956,7 +957,7 @@ mode = "encrypted_dir"
             &root,
             config,
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             ImportExtras::default(),
             &crate::test_support::test_job_id(),
@@ -993,7 +994,7 @@ mode = "encrypted_dir"
             &root,
             config("plain"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &docs,
             ImportExtras {
                 welcome: Some(welcome),
@@ -1015,7 +1016,7 @@ mode = "encrypted_dir"
             &root,
             config("own"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &has_readme,
             ImportExtras {
                 welcome: Some(welcome),

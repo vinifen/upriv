@@ -613,10 +613,10 @@ function CreateVaultGeneralStep({
       <VaultSettingsSection title={t("modal.settings.section.kdf")} defaultOpen>
         <SettingsLockedFields draft={draft}>
           <VaultSettingsKdfSection
-            config={draft.kdf}
-            choosesPreset={createVaultChoosesStoreSettings(draft)}
-            archivePreset={draft.archiveUnlockPreset}
-            onChange={(patch) => onChange({ kdf: { ...draft.kdf, ...patch } })}
+            value={draft.kdf}
+            choosesEffort={createVaultChoosesStoreSettings(draft)}
+            archiveKdf={draft.archiveKdf}
+            onChange={(kdf) => onChange({ kdf })}
           />
         </SettingsLockedFields>
       </VaultSettingsSection>

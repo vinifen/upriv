@@ -1251,13 +1251,13 @@ function BackupRow({
                 </>
               ) : null}
             </p>
-            {entry.lowerUnlockRam ? (
+            {entry.weakerUnlock ? (
               <p className="mt-0.5 text-xs text-vault-recovery">
-                {t("modal.backup.lower_unlock_ram")}
+                {t("modal.backup.weaker_unlock")}
               </p>
-            ) : entry.higherUnlockRam ? (
+            ) : entry.strongerUnlock ? (
               <p className="mt-0.5 text-xs text-on-surface-variant">
-                {t("modal.backup.higher_unlock_ram")}
+                {t("modal.backup.stronger_unlock")}
               </p>
             ) : null}
             {entry.differentPassword ? (

@@ -343,7 +343,7 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::store::KdfUnlockPreset;
+    use crate::test_support::FAST_KDF;
     use crate::test_support::{test_job_id, vault_root_with};
     use crate::vault::{close_vault, create_vault, list_backups, open_vault};
 
@@ -406,7 +406,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -465,13 +465,7 @@ mode = "encrypted_dir"
     fn a_vault_made_from_a_store_copy_keeps_a_positions_list_for_its_index() {
         const PW: &[u8] = b"pass-word-ok";
         let (_tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PW,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/a.txt", b"listed").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -516,7 +510,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -551,7 +545,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -644,14 +638,14 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         create_vault(
             &root,
             sample_config("other", "Other"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let out = tempfile::tempdir().unwrap();
@@ -672,7 +666,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let out = tempfile::tempdir().unwrap();
@@ -706,7 +700,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -732,14 +726,14 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         create_vault(
             &root,
             sample_config("other", "Other"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -767,7 +761,7 @@ mode = "encrypted_dir"
     fn plain_vault_zip(root: &VaultRoot) -> Vec<u8> {
         let mut config = sample_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
-        create_vault(root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
             crate::vault::export_store_zip(root, "notes", out.path(), &test_job_id()).unwrap();
@@ -799,7 +793,7 @@ mode = "encrypted_dir"
         let mut config = sample_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
         config.backup.enabled = true;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let key = crate::vault::save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry
@@ -839,7 +833,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let source = root.vault_store_dir("notes").unwrap();
         let id = import_store_from_archive_path(
             &root,

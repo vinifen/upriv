@@ -110,8 +110,7 @@ pub(crate) fn forget_data_folder_in_use() {
 mod tests {
     use super::*;
     use crate::session::is_vault_open_at;
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::{vault_root_with, FAST_KDF};
     use crate::vault::{create_vault, open_vault};
 
     /// A data folder holding the vault `id`, open: the data folder's root
@@ -126,7 +125,7 @@ mod tests {
              [storage]\nmode = \"encrypted_dir\"\n"
         ))
         .unwrap();
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         open_vault(&root, id, b"pass-word-ok").unwrap();
         let vault_dir = root.vault_dir(id).unwrap();
         (tmp, root.root().to_path_buf(), vault_dir)

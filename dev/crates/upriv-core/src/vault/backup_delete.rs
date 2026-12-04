@@ -349,7 +349,7 @@ mod tests {
     use crate::error::UprivError;
     use crate::paths::observe_atomic_writes;
     use crate::session::{cancel_job, PreparingGuard};
-    use crate::store::KdfUnlockPreset;
+    use crate::test_support::FAST_KDF;
     use crate::test_support::{backup_rows, quiet_config, test_job_id, vault_root_with};
     use crate::vault::backup::{
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
@@ -402,7 +402,7 @@ mod tests {
         if !rows.is_empty() {
             backup_rows(&mut config, rows);
         }
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 

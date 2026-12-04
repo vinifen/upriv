@@ -359,8 +359,7 @@ mod tests {
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::session::PreparingGuard;
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::{vault_root_with, VaultSpec};
+    use crate::test_support::{vault_root_with, VaultSpec, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
     fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
@@ -462,7 +461,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
@@ -487,7 +486,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");

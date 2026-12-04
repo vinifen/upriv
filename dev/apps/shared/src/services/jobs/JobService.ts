@@ -5,7 +5,7 @@ export type JobStopBy = "user" | "auto_close";
 
 /**
  * Progress and stop for long work (`newJobId`): opening, creating, importing,
- * the password and unlock-RAM change, exports, backups, file imports, and the
+ * the password and Unlock effort change, exports, backups, file imports, and the
  * rest the request names with its `job` id.
  */
 export interface JobService {

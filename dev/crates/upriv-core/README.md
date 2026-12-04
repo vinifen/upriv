@@ -18,9 +18,11 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 | `os_name` | The name this device's OS gives itself, and the `[os_names]` table each device writes its own line into |
 | `folder_list/` | Per-device folder lists: model, path rules, chains, the data folder list file, unlocked folder and backup layouts |
 | `folder_probe` | Time-limited folder checks, one thread per stuck folder |
-| `vault/` | List / create / open / close / rename / delete, in-app file manager (`fs`), export / import, backups, password and unlock-RAM rewrap, `plain/` (`upriv_plain` folders and their records), unlocked folder attach, data folder apply and search, in-RAM `.7z`, data-folder export |
-| `store/` | At-rest ciphertext: header (Argon2id wrap), sealed index (AES-SIV names), XChaCha20-Poly1305 chunks |
+| `vault/` | List / create / open / close / rename / delete, in-app file manager (`fs`), export / import, backups, password and Unlock effort rewrap, `plain/` (`upriv_plain` folders and their records), unlocked folder attach, data folder apply and search, in-RAM `.7z`, data-folder export |
+| `store/` | At-rest ciphertext: header (Argon2id wrap on 4 lanes, the Unlock effort in `kdf.rs`), sealed index (AES-SIV names), XChaCha20-Poly1305 chunks |
+| `sys_memory` | The free RAM the system reports, checked before an Argon2id derive and an in-RAM `.7z` |
 | `session/` | Open session keys in RAM, unlock throttle |
+| `clipboard` | The sensitive clipboard: the bridge the daemon or the phone sets, and each open vault's last copy, cleared at its close while still in place |
 | `mount/` | Linux FUSE host, Windows WinFsp |
 | `paths/` | Layout, launch resolution of the data folder, reserved paths, `initialize_vault_root` |
 | `logging/` | Structured `.upriv/logs/` writers |

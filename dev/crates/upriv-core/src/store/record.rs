@@ -1298,7 +1298,8 @@ mod tests {
     use super::*;
     use crate::store::chunk::{blob_path, write_logical_file};
     use crate::store::index::FileProblem;
-    use crate::store::{create_empty_store, open_store, KdfUnlockPreset, OpenedStore};
+    use crate::store::{create_empty_store, open_store, OpenedStore};
+    use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"records-ok";
 
@@ -1312,7 +1313,7 @@ mod tests {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-            create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+            create_empty_store(&dir, PW, FAST_KDF).unwrap();
             let opened = open_store(&dir, PW).unwrap();
             Self {
                 _tmp: tmp,

@@ -1,4 +1,4 @@
-import type { KdfUnlockPreset } from "../../domain/vault-settings/kdf";
+import type { KdfCost } from "../../domain/vault-settings/kdf";
 import type { VaultExportRequest, VaultExportResult, VaultListItem } from "../../domain/vault-list";
 import type { VaultSettingsConfig } from "../../domain/vault-settings";
 import type { ListsSaved, VaultListChanges } from "../../domain/folder-lists";
@@ -40,7 +40,11 @@ export interface CreatedVault extends ImportEnding {
 
 export interface CreateVaultInput {
   password: string;
-  unlockPreset?: KdfUnlockPreset;
+  /**
+   * The unlock effort a new store is sealed with. A store `.zip` or a backup
+   * keeps the one its header holds and sends none.
+   */
+  kdf?: KdfCost;
   settings: VaultSettingsConfig;
   importPackage?: VaultImportPackage;
   /**

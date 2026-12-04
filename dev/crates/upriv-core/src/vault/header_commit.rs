@@ -1,6 +1,6 @@
 //! The four-write commit every header write that changes the top block goes
 //! through: the finish and the stop of a password change, the settle and the
-//! cancel of a pending one, the unlock-RAM change, the open's removal of keys
+//! cancel of a pending one, the Unlock effort change, the open's removal of keys
 //! nothing uses, the key a change frees, and a header a rebuild brings back
 //! from the key copies.
 //!
@@ -276,9 +276,9 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::store::{
-        create_seeded_store, open_store, read_logical_file, HeaderKdf, KdfUnlockPreset,
-        SEED_LOGICAL_PATH,
+        create_seeded_store, open_store, read_logical_file, HeaderKdf, SEED_LOGICAL_PATH,
     };
+    use crate::test_support::{FAST_KDF, OTHER_KDF};
 
     const OLD: &[u8] = b"pass-word-ok";
 
@@ -302,14 +302,14 @@ mod tests {
         create_seeded_store(
             &store,
             OLD,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             crate::store::VaultStorage::default(),
             false,
             &[],
         )
         .unwrap();
         let mut opened = open_store(&store, OLD).unwrap();
-        let kdf = HeaderKdf::fresh(KdfUnlockPreset::M64);
+        let kdf = HeaderKdf::fresh(OTHER_KDF);
         let kek = kdf.derive_kek(OLD).unwrap();
         let next = opened
             .keys
@@ -340,17 +340,13 @@ mod tests {
             commit_files(&copy, &sealed, through, PreviousCopies::Keep).unwrap();
             let reopened = open_store(&copy, OLD).unwrap();
             let expected = if through == HeaderCommitStep::IndexCopy {
-                KdfUnlockPreset::M32
+                FAST_KDF
             } else {
-                KdfUnlockPreset::M64
+                OTHER_KDF
             };
             // The header primary step: the copy's old block is older, so the
             // primary's new block decides and opens the index copy.
-            assert_eq!(
-                reopened.header.unlock_preset(),
-                Some(expected),
-                "{through:?}"
-            );
+            assert_eq!(reopened.header.kdf_cost(), Some(expected), "{through:?}");
             read_logical_file(&copy, &reopened.keys, &reopened.index, SEED_LOGICAL_PATH).unwrap();
         }
     }
@@ -373,7 +369,7 @@ mod tests {
             assert!(!old.is_empty() && old.iter().all(|byte| *byte == 0));
         }
         let reopened = open_store(&store, OLD).unwrap();
-        assert_eq!(reopened.header.unlock_preset(), Some(KdfUnlockPreset::M64));
+        assert_eq!(reopened.header.kdf_cost(), Some(OTHER_KDF));
     }
 
     /// A step after the commit that fails leaves the commit standing, and
@@ -398,6 +394,6 @@ mod tests {
         assert!(!old.is_empty() && old.iter().all(|byte| *byte == 0));
         assert_eq!(crate::host_fs::read(&copy).unwrap(), copy_before);
         let reopened = open_store(&store, OLD).unwrap();
-        assert_eq!(reopened.header.unlock_preset(), Some(KdfUnlockPreset::M64));
+        assert_eq!(reopened.header.kdf_cost(), Some(OTHER_KDF));
     }
 }

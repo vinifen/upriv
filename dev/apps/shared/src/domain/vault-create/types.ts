@@ -1,4 +1,5 @@
-import type { KdfUnlockPreset } from "../vault-settings/kdf";
+import type { KdfCost } from "../vault-settings/kdf";
+import type { KdfChoice } from "../vault-settings/kdfInput";
 import type { VaultSettingsConfig } from "../vault-settings";
 
 export type CreateVaultSource = "import" | "scratch";
@@ -82,13 +83,14 @@ export interface CreateVaultDraft {
   auto_close: VaultSettingsConfig["auto_close"];
   /** The backup choices, with every device's group a file's settings carried. */
   backup: VaultSettingsConfig["backup"];
-  /** Create-time only — written to `vault.header`, not `config.toml`. */
-  kdf: { unlock_preset: KdfUnlockPreset };
+  /** The unlock effort the new store is sealed with — written to `vault.header`, not `config.toml`. */
+  kdf: KdfChoice;
   /**
-   * Preset already stored in an imported `vault.header`. Shown on the disabled
-   * KDF list. `null` means the archive did not say, so nothing is selected.
+   * The effort a store `.zip` or a backup already holds in its `vault.header`,
+   * shown on the disabled fields. `null` means the file did not say, so no
+   * option is chosen.
    */
-  archiveUnlockPreset: KdfUnlockPreset | null;
+  archiveKdf: KdfCost | null;
   storage: VaultSettingsConfig["storage"];
   /** The unlocked folder switch and every device's group a file's settings carried. */
   unlocked_folder: VaultSettingsConfig["unlocked_folder"];
@@ -115,8 +117,8 @@ export interface CreateVaultResult {
   order: number;
   storageMode: VaultSettingsConfig["storage"]["mode"];
   settings: VaultSettingsConfig;
-  /** Set when create chose unlock RAM — persisted to `vault.header` only. */
-  unlockPreset?: KdfUnlockPreset;
+  /** Set when the create seals a new store — persisted to `vault.header` only. */
+  kdf?: KdfCost;
   groupAssignment: CreateVaultGroupAssignment;
   source: CreateVaultSource;
   importKind: CreateVaultImportKind;

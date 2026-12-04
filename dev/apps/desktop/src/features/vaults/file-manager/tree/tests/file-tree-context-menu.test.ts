@@ -184,8 +184,7 @@ describe("FileTreeContextMenu", () => {
     const requestDelete = vi.fn();
     const saveFiles = vi.fn(async () => true);
     const sendToFolder = vi.fn(async () => undefined);
-    const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const copyText = vi.fn(async (_text: string) => undefined);
     renderMenu(
       true,
       "/note.md",
@@ -193,6 +192,7 @@ describe("FileTreeContextMenu", () => {
         requestDelete,
         saveFiles,
         sendToFolder,
+        copyText,
         folderPresence: new Map([
           ["/note.md", "all"],
           ["/docs", "none"],
@@ -214,7 +214,7 @@ describe("FileTreeContextMenu", () => {
     expect(sendToFolder).toHaveBeenCalledWith(["/note.md", "/docs"]);
     expect(screen.getByText("Remove from folder")).toBeTruthy();
     fireEvent.click(screen.getByText("Copy paths"));
-    expect(writeText).toHaveBeenCalledWith("/note.md\n/docs");
+    expect(copyText).toHaveBeenCalledWith("/note.md\n/docs");
     fireEvent.click(screen.getByText("Delete (2)"));
     expect(requestDelete).toHaveBeenCalledWith(["/note.md", "/docs"]);
   });

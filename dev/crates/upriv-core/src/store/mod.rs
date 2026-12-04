@@ -72,8 +72,10 @@ pub use index::{
     ReleasedBlob, Sealed, TrustedUnlockedFolders, VaultIndex, VaultNode, DATA_DIR_NAME,
     INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
+#[cfg(test)]
+pub(crate) use kdf::flip_derived_keks;
 pub(crate) use kdf::passwords_equal;
-pub use kdf::{KdfUnlockPreset, Kek};
+pub use kdf::{KdfCost, Kek, ARGON2_LANES};
 pub(crate) use key_copy::KEY_COPY_LEN;
 #[cfg(test)]
 pub(crate) use key_copy::{read_key_copy, read_prefix};
@@ -137,7 +139,7 @@ impl OpenedStore {
     }
 }
 
-/// Make `store_dir` with a new header under `password` at `preset` and persist
+/// Make `store_dir` with a new header under `password` at `cost` and persist
 /// it. Caller writes the sealed index once (empty store or seed + flush) so
 /// wrap stays in one place.
 ///
@@ -147,11 +149,11 @@ impl OpenedStore {
 fn create_store_core(
     store_dir: &Path,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
 ) -> Result<(VaultHeader, Keyring)> {
     crate::host_fs::create_dir_all(store_dir.join(INDEX_DIR_NAME))?;
     crate::host_fs::create_dir_all(store_dir.join(DATA_DIR_NAME))?;
-    let (header, keys) = create_header(password, preset)?;
+    let (header, keys) = create_header(password, cost)?;
     save_header(store_dir, &header)?;
     Ok((header, keys))
 }
@@ -160,10 +162,10 @@ fn create_store_core(
 pub fn create_empty_store(
     store_dir: impl AsRef<Path>,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
 ) -> Result<VaultHeader> {
     let store_dir = store_dir.as_ref();
-    let (header, keys) = create_store_core(store_dir, password, preset)?;
+    let (header, keys) = create_store_core(store_dir, password, cost)?;
     save_new_sealed_index(store_dir, &keys, &mut Index::empty())?;
     Ok(header)
 }
@@ -186,7 +188,7 @@ pub struct SeededStore {
 pub fn create_seeded_store(
     store_dir: impl AsRef<Path>,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     storage: VaultStorage,
     hide_sizes: bool,
     initial_files: &[(&str, &[u8])],
@@ -194,7 +196,7 @@ pub fn create_seeded_store(
     create_seeded_store_with_trust(
         store_dir,
         password,
-        preset,
+        cost,
         storage,
         hide_sizes,
         initial_files,
@@ -205,14 +207,14 @@ pub fn create_seeded_store(
 pub(crate) fn create_seeded_store_with_trust(
     store_dir: impl AsRef<Path>,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     storage: VaultStorage,
     hide_sizes: bool,
     initial_files: &[(&str, &[u8])],
     unlocked_folders: std::collections::BTreeMap<String, TrustedUnlockedFolders>,
 ) -> Result<SeededStore> {
     let store_dir = store_dir.as_ref();
-    let (header, keys) = create_store_core(store_dir, password, preset)?;
+    let (header, keys) = create_store_core(store_dir, password, cost)?;
     let mut index = Index::empty();
     index.storage = storage;
     index.unlocked_folders = unlocked_folders;
@@ -258,9 +260,9 @@ pub fn open_store(store_dir: impl AsRef<Path>, password: &[u8]) -> Result<Opened
     }
 }
 
-/// The unlock cost of the newest header of `store_dir` ([`probe_header`]).
-pub fn probe_unlock_preset(store_dir: impl AsRef<Path>) -> Option<KdfUnlockPreset> {
-    probe_header(store_dir).and_then(|probe| probe.unlock_preset)
+/// The unlock effort of the newest header of `store_dir` ([`probe_header`]).
+pub fn probe_kdf_cost(store_dir: impl AsRef<Path>) -> Option<KdfCost> {
+    probe_header(store_dir).and_then(|probe| probe.kdf_cost)
 }
 
 /// Where a vault's password change stands, as its header says in the clear.
@@ -280,8 +282,8 @@ pub enum PasswordChangeState {
 /// Info.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeaderProbe {
-    /// The unlock cost of the newest header.
-    pub unlock_preset: Option<KdfUnlockPreset>,
+    /// The unlock effort of the newest header.
+    pub kdf_cost: Option<KdfCost>,
     /// Keys the newest header's top block holds.
     pub keys: usize,
     pub password_change: PasswordChangeState,
@@ -309,7 +311,7 @@ pub fn probe_header(store_dir: impl AsRef<Path>) -> Option<HeaderProbe> {
         PasswordChangeState::None
     };
     Some(HeaderProbe {
-        unlock_preset: newest.unlock_preset(),
+        kdf_cost: newest.kdf_cost(),
         keys: top.key_ids.len(),
         password_change,
     })
@@ -543,12 +545,13 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
+    use crate::test_support::FAST_KDF;
 
     #[test]
     fn the_flushed_index_hashes_like_the_files_on_disk() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"correct-horse", KdfUnlockPreset::M32).expect("create");
+        create_empty_store(&dir, b"correct-horse", FAST_KDF).expect("create");
         let mut opened = open_store(&dir, b"correct-horse").expect("open");
         opened.index.push(VaultNode::dir("docs"));
         let (sealed, flushed) =
@@ -564,7 +567,7 @@ mod tests {
     fn either_header_file_put_back_changes_the_hash() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"correct-horse", KdfUnlockPreset::M32).expect("create");
+        create_empty_store(&dir, b"correct-horse", FAST_KDF).expect("create");
         let recorded = content_hash_hex(&dir).unwrap();
         for path in [VaultHeader::path(&dir), VaultHeader::copy_path(&dir)] {
             let bytes = crate::host_fs::read(&path).unwrap();
@@ -584,10 +587,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
         let password = b"correct-horse";
-        create_empty_store(&dir, password, KdfUnlockPreset::M32).expect("create");
+        create_empty_store(&dir, password, FAST_KDF).expect("create");
         let opened = open_store(&dir, password).expect("open");
         assert!(opened.index.nodes().is_empty());
-        assert_eq!(opened.header.unlock_preset(), Some(KdfUnlockPreset::M32));
+        assert_eq!(opened.header.kdf_cost(), Some(FAST_KDF));
+        assert_eq!(opened.header.top.kdf.parallelism, ARGON2_LANES);
         assert_eq!(opened.header.top.generation, 1);
         assert_eq!(opened.keys.write_id(), KeyId::new(1));
         assert!(!opened.repaired);
@@ -744,7 +748,7 @@ mod tests {
     fn wrong_password_yields_no_plaintext() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"right-password", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"right-password", FAST_KDF).unwrap();
         assert!(matches!(
             open_store(&dir, b"wrong-password"),
             Err(UprivError::WrongPassword)
@@ -767,7 +771,7 @@ mod tests {
     fn unknown_version_fails_closed() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"pw-ok-ok", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"pw-ok-ok", FAST_KDF).unwrap();
         patch_both_headers(&dir, |header| {
             header["format_version"] = serde_json::json!(99);
         });
@@ -782,8 +786,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
-        let ha = create_empty_store(&a, b"same-password-ok", KdfUnlockPreset::M32).unwrap();
-        let hb = create_empty_store(&b, b"same-password-ok", KdfUnlockPreset::M32).unwrap();
+        let ha = create_empty_store(&a, b"same-password-ok", FAST_KDF).unwrap();
+        let hb = create_empty_store(&b, b"same-password-ok", FAST_KDF).unwrap();
         assert_ne!(ha.top.kdf.salt_b64, hb.top.kdf.salt_b64);
         assert_ne!(ha.content_identity, hb.content_identity);
         assert_ne!(ha.top.wrapped_keys_b64, hb.top.wrapped_keys_b64);
@@ -793,7 +797,7 @@ mod tests {
     fn tamper_kdf_params_fails() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"pw-ok-ok-2", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"pw-ok-ok-2", FAST_KDF).unwrap();
         patch_both_headers(&dir, |header| {
             header["kdf"]["memory_kib"] = serde_json::json!(64 * 1024);
         });
@@ -807,7 +811,7 @@ mod tests {
     fn password_bytes_are_exact_no_trim() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"  padded  ", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"  padded  ", FAST_KDF).unwrap();
         assert!(open_store(&dir, b"padded").is_err());
         open_store(&dir, b"  padded  ").expect("spaces are part of the password");
     }
@@ -816,14 +820,31 @@ mod tests {
     fn load_header_rejects_huge_memory_before_argon2() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"pw-ok-ok-3", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"pw-ok-ok-3", FAST_KDF).unwrap();
         patch_both_headers(&dir, |header| {
-            header["kdf"]["memory_kib"] = serde_json::json!(kdf::MAX_KDF_MEMORY_KIB + 1024);
+            header["kdf"]["memory_kib"] = serde_json::json!((kdf::MAX_KDF_MEMORY_MIB + 1) * 1024);
         });
         assert!(matches!(
             load_header(&dir),
             Err(UprivError::VaultStoreInvalid { .. })
         ));
+    }
+
+    /// Every vault has 4 lanes: a header on any other count does not load,
+    /// and nothing derives from it.
+    #[test]
+    fn load_header_rejects_a_block_on_other_than_four_lanes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, b"pw-ok-ok-4", FAST_KDF).unwrap();
+        patch_both_headers(&dir, |header| {
+            header["kdf"]["parallelism"] = serde_json::json!(1);
+        });
+        assert!(matches!(
+            load_header(&dir),
+            Err(UprivError::VaultStoreInvalid { .. })
+        ));
+        assert!(open_store(&dir, b"pw-ok-ok-4").is_err());
     }
 
     #[test]
@@ -834,7 +855,7 @@ mod tests {
         create_seeded_store(
             &dir,
             password,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             VaultStorage::default(),
             false,
             &[],
@@ -857,15 +878,7 @@ mod tests {
             mode: VaultStorageMode::UprivPlain,
             plain_files: VaultPlainFiles::Whole,
         };
-        create_seeded_store(
-            &dir,
-            b"seed-plain-ok",
-            KdfUnlockPreset::M32,
-            storage,
-            false,
-            &[],
-        )
-        .expect("create");
+        create_seeded_store(&dir, b"seed-plain-ok", FAST_KDF, storage, false, &[]).expect("create");
         let opened = open_store(&dir, b"seed-plain-ok").expect("open");
         assert_eq!(opened.index.storage, storage);
     }
@@ -882,7 +895,7 @@ mod tests {
         create_seeded_store(
             &dir,
             password,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             VaultStorage::default(),
             true,
             &[("big.bin", &body)],
@@ -921,7 +934,7 @@ mod tests {
         create_seeded_store(
             &dir,
             password,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             VaultStorage::default(),
             false,
             &[("README.md", b"# Hello\n")],
@@ -938,7 +951,7 @@ mod tests {
     fn create_writes_matching_header_copy_and_danger_notice() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"copy-pair-ok", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"copy-pair-ok", FAST_KDF).unwrap();
         let primary = crate::host_fs::read(header::VaultHeader::path(&dir)).unwrap();
         let copy = crate::host_fs::read(header::VaultHeader::copy_path(&dir)).unwrap();
         assert_eq!(primary, copy);
@@ -951,9 +964,9 @@ mod tests {
     fn load_header_does_not_rewrite_a_missing_primary() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"list-reads-copy", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"list-reads-copy", FAST_KDF).unwrap();
         crate::host_fs::remove_file(header::VaultHeader::path(&dir)).unwrap();
-        let header = load_header(&dir).expect("preset comes from the copy");
+        let header = load_header(&dir).expect("the effort comes from the copy");
         assert_eq!(header.warning, header::HEADER_WARNING);
         assert!(!header::VaultHeader::path(&dir).host_exists());
     }
@@ -962,7 +975,7 @@ mod tests {
     fn broken_primary_reports_its_own_error_when_copy_is_absent() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, b"broken-primary", KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, b"broken-primary", FAST_KDF).unwrap();
         let path = header::VaultHeader::path(&dir);
         crate::host_fs::write(&path, b"not-json").unwrap();
         crate::host_fs::remove_file(header::VaultHeader::copy_path(&dir)).unwrap();

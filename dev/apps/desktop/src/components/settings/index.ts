@@ -4,6 +4,7 @@ export { DeleteModeChoice } from "./DeleteModeChoice";
 export { IntegerInput } from "./IntegerInput";
 export { VaultChangePasswordFields } from "./VaultChangePasswordFields";
 export { VaultChangeKdfFields } from "./VaultChangeKdfFields";
+export { KdfCostFields, VaultSettingsKdfSection } from "./KdfCostFields";
 export { VaultChangeStorageFields } from "./VaultChangeStorageFields";
 export { UnlockedFolderLineView } from "./UnlockedFolderLineView";
 export { UnlockedFolderDriverNotice, useUnlockedFolderDriver } from "./unlockedFolderDriver";
@@ -19,7 +20,6 @@ export {
   useRowStatuses,
   VaultSettingsBackupSection,
   VaultSettingsCloseSection,
-  VaultSettingsKdfSection,
   VaultSettingsUnlockedFolderSection,
   VaultSettingsSevenZipSection,
   VaultSettingsStorageSection,
