@@ -1,5 +1,5 @@
 //! Long work a person can stop: opening, creating, importing, the password and
-//! unlock-RAM change, the pass that brings every blob in line after an open,
+//! Unlock effort change, the pass that brings every blob in line after an open,
 //! the rebuild, exports, backups, file imports, the file manager's deletes,
 //! the copy of a data folder, the removal of a leftover folder, and the
 //! delete of a vault or of its backups.
@@ -51,8 +51,8 @@ pub(crate) enum JobKind {
     PasswordChange,
     /// The files an unfinished password change left on earlier keys, rewritten.
     PasswordChangeFinish,
-    /// The unlock-RAM change of a closed vault.
-    UnlockRamChange,
+    /// The Unlock effort change of a closed vault.
+    KdfChange,
     /// The Storage change of a closed vault: its storage value sealed in the
     /// index, then copied into `config.toml`.
     StorageChange,
@@ -91,7 +91,7 @@ impl JobKind {
             Self::FileDelete => "file_delete",
             Self::PasswordChange => "password_change",
             Self::PasswordChangeFinish => "password_change_finish",
-            Self::UnlockRamChange => "unlock_ram_change",
+            Self::KdfChange => "kdf_change",
             Self::StorageChange => "storage_change",
             Self::BlobsUpdate => "blobs_update",
             Self::Rebuild => "rebuild",
@@ -127,6 +127,10 @@ pub struct JobStatus {
 pub enum JobStep {
     Unlocking,
     BackingUp,
+    /// The key a change locks the vault's keys with, derived at the unlock
+    /// effort they will have: the new password's, or the new effort's. As
+    /// long as an unlock at that effort.
+    ApplyingEffort,
     /// Files rewritten onto a new key.
     RewritingFiles,
     /// The header written.
@@ -150,9 +154,10 @@ pub enum JobStep {
 }
 
 impl JobStep {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Unlocking,
         Self::BackingUp,
+        Self::ApplyingEffort,
         Self::RewritingFiles,
         Self::Finishing,
         Self::UpdatingKeyCopies,
@@ -168,6 +173,7 @@ impl JobStep {
         match self {
             Self::Unlocking => "unlocking",
             Self::BackingUp => "backing_up",
+            Self::ApplyingEffort => "applying_effort",
             Self::RewritingFiles => "rewriting_files",
             Self::Finishing => "finishing",
             Self::UpdatingKeyCopies => "updating_key_copies",
@@ -1179,10 +1185,10 @@ mod tests {
         assert!(matches!(ended_outcome(&done, true), Ok("stopped")));
         let stopped: Result<()> = Err(UprivError::JobCancelled);
         assert!(matches!(ended_outcome(&stopped, false), Ok("stopped")));
-        let failed: Result<()> = Err(UprivError::InsufficientRam);
+        let failed: Result<()> = Err(crate::test_support::short_of_ram());
         assert!(matches!(
             ended_outcome(&failed, false),
-            Err(UprivError::InsufficientRam)
+            Err(UprivError::InsufficientRam { .. })
         ));
     }
 

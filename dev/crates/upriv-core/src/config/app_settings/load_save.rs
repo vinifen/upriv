@@ -311,14 +311,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_save_applies_list_changes_to_the_file_as_it_is_now() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
-        let device = crate::device::this_device();
-        let Some(id) = device.id.clone() else {
-            return;
-        };
-        let drive = tempfile::tempdir().unwrap();
+    /// A change of this device's group in the app's unlocked folders: one row
+    /// on `drive`, selected.
+    fn ssd_row_here(id: &crate::device::DeviceId, drive: &Path) -> AppListChanges {
         let mut lists = AppListChanges::default();
         lists.unlocked_folders.groups.insert(
             id.clone(),
@@ -327,12 +322,24 @@ mod tests {
                 rows: Some(vec![crate::folder_list::Row {
                     number: 1,
                     name: "SSD".into(),
-                    path: drive.path().display().to_string(),
+                    path: drive.display().to_string(),
                 }]),
                 next_number: None,
                 selected: Some(crate::folder_list::Selection::Row(1)),
             },
         );
+        lists
+    }
+
+    #[test]
+    fn a_save_applies_list_changes_to_the_file_as_it_is_now() {
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let device = crate::device::this_device();
+        let Some(id) = device.id.clone() else {
+            return;
+        };
+        let drive = tempfile::tempdir().unwrap();
+        let lists = ssd_row_here(&id, drive.path());
         // The settings the window holds carry no list: the file's lists are kept.
         let settings = load_app_settings_at(root.root()).unwrap().settings;
         save_app_settings_at(root.root(), &settings, &lists).unwrap();
@@ -346,6 +353,30 @@ mod tests {
 
         // A save that changes no list keeps the rows.
         save_app_settings_at(root.root(), &settings, &AppListChanges::default()).unwrap();
+        let saved = load_app_settings_at(root.root()).unwrap().settings;
+        assert_eq!(saved.unlocked_folders.devices.rows_here(device).len(), 1);
+    }
+
+    #[test]
+    fn this_devices_unlocked_folders_wait_while_a_vault_of_this_data_folder_is_open() {
+        let device = crate::device::this_device();
+        let Some(id) = device.id.clone() else {
+            return;
+        };
+        let drive = tempfile::tempdir().unwrap();
+        let lists = ssd_row_here(&id, drive.path());
+        let (_tmp, root) =
+            crate::test_support::open_vault_overwriting(crate::vault::DeleteMode::Keys);
+        let settings = load_app_settings_at(root.root()).unwrap().settings;
+        assert!(matches!(
+            save_app_settings_at(root.root(), &settings, &lists),
+            Err(UprivError::VaultConfigBusy { ref target }) if target == "unlocked_folders"
+        ));
+        // The rest of the settings saves meanwhile.
+        save_app_settings(root.root(), &settings).unwrap();
+
+        crate::vault::close_vault(&root, "notes").unwrap();
+        save_app_settings_at(root.root(), &settings, &lists).unwrap();
         let saved = load_app_settings_at(root.root()).unwrap().settings;
         assert_eq!(saved.unlocked_folders.devices.rows_here(device).len(), 1);
     }

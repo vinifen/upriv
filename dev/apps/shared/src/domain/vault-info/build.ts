@@ -12,7 +12,7 @@ import {
   type InfoSection,
   type InfoTranslate,
 } from "../info";
-import { KDF_UNLOCK_OPTION_META } from "../vault-settings/kdf";
+import { ARGON2_LANES, formatKdfMemory } from "../vault-settings/kdf";
 import type { VaultSettingsConfig } from "../vault-settings";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultSession } from "../vault/types";
@@ -99,7 +99,7 @@ export function buildVaultInfoSections(
   const {
     vault,
     settings,
-    kdfPreset,
+    kdf,
     groupName,
     groupHidden,
     backupSections,
@@ -206,9 +206,9 @@ export function buildVaultInfoSections(
       value: formatBytes(runtime.sessionRamBytes ?? undefined),
     },
     {
-      id: "kdf_unlock_ram",
-      label: t("modal.info.field.kdf_unlock_ram"),
-      value: kdfPreset ? t(KDF_UNLOCK_OPTION_META[kdfPreset].titleKey) : "—",
+      id: "unlock_memory",
+      label: t("modal.info.field.kdf_memory"),
+      value: kdf ? formatKdfMemory(kdf.memoryMib, locale, t) : "—",
     },
     {
       id: "logical_file_count",
@@ -263,9 +263,19 @@ export function buildVaultInfoSections(
 
   const cryptoFields = [
     {
-      id: "kdf_preset",
-      label: t("modal.info.field.kdf_preset"),
-      value: kdfPreset ? t(KDF_UNLOCK_OPTION_META[kdfPreset].titleKey) : "—",
+      id: "kdf_memory",
+      label: t("modal.info.field.kdf_memory"),
+      value: kdf ? formatKdfMemory(kdf.memoryMib, locale, t) : "—",
+    },
+    {
+      id: "kdf_passes",
+      label: t("modal.info.field.kdf_passes"),
+      value: kdf ? String(kdf.passes) : "—",
+    },
+    {
+      id: "kdf_lanes",
+      label: t("modal.info.field.kdf_lanes"),
+      value: String(ARGON2_LANES),
     },
     settings === "reading"
       ? loadingField("password_changed_at", t("modal.info.field.password_changed_at"))

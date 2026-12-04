@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyVaultKdfCost,
   applyVaultSettingsListPatch,
   applyVaultStorageMode,
-  applyVaultUnlockPreset,
   remapVaultIdInGroups,
   vaultSettingsIdentityListPatch,
   vaultSettingsToListPatch,
@@ -72,22 +72,25 @@ describe("vaultSettingsToListPatch", () => {
     });
   });
 
-  it("updates only the unlock preset", () => {
+  it("updates only the unlock effort", () => {
     const row = vaultListItemFixture({
       id: "notes",
       displayName: "Notes",
       note: "keep",
       hidden: true,
-      unlockPreset: "256mib",
+      kdf: { memoryMib: 256, passes: 8 },
     });
-    expect(applyVaultUnlockPreset(row, "64mib")).toMatchObject({
+    expect(applyVaultKdfCost(row, { memoryMib: 1024, passes: 4 })).toMatchObject({
       id: "notes",
       displayName: "Notes",
       note: "keep",
       hidden: true,
-      unlockPreset: "64mib",
+      kdf: { memoryMib: 1024, passes: 4 },
     });
-    expect(applyVaultUnlockPreset(row, "256mib")).toBe(row);
+    expect(applyVaultKdfCost(row, { memoryMib: 256, passes: 8 })).toBe(row);
+    expect(
+      applyVaultKdfCost({ ...row, kdf: undefined }, { memoryMib: 256, passes: 8 }).kdf,
+    ).toEqual({ memoryMib: 256, passes: 8 });
   });
 
   it("remaps vault id inside groups", () => {

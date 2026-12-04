@@ -152,3 +152,4 @@ export {
   workspaceSnapshotToHydrate,
   type WorkspaceSnapshot,
 } from "./workspaceSnapshot";
+export { CLIPBOARD_UNAVAILABLE, copyMarkedOrPlain } from "./vaultClipboard";

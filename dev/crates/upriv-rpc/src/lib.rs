@@ -28,7 +28,7 @@ use upriv_core::{
     rename_vault, reorder_vault_group_grouped_vaults, reorder_vault_groups, repair_vault_groups,
     resolve_vault_root, save_app_settings_session, suggested_vault_root, update_blobs,
     update_vault_group, vault_disk_usage, vault_key_status, vault_list_item, AppSettings,
-    CloseState, ImportEnd, IncompleteReplacePolicy, KdfUnlockPreset, ResolveVaultRoot,
+    CloseState, ImportEnd, IncompleteReplacePolicy, KdfCost, ResolveVaultRoot,
     ResolveVaultRootOptions, UpdateVaultGroupParams, VaultConfig, VaultGroup, VaultListItem,
     VaultPlainFiles, VaultRootBootstrapPrefs, VaultRootDirStatus, VaultStorage, VaultStorageMode,
     VaultWelcome,
@@ -188,6 +188,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_fs_rename" => vault_ops::vault_fs_rename(req.params),
         "vault_fs_os_path" => vault_ops::vault_fs_os_path(req.params),
         "vault_fs_move" => vault_ops::vault_fs_move(req.params),
+        "vault_fs_clipboard_write" => vault_ops::vault_fs_clipboard_write(req.params),
         "backup_list" => vault_ops::backup_list(req.params),
         "backup_rename" => folder_ops::backup_rename(req.params),
         "backup_folder_forget" => folder_ops::backup_folder_forget(req.params),
@@ -940,9 +941,6 @@ fn vault_group_repair() -> RpcResponse {
 }
 
 fn vault_list_item_json(item: &VaultListItem) -> Value {
-    let unlock_preset = item
-        .unlock_preset
-        .and_then(|preset| serde_json::to_value(preset).ok());
     json!({
         "id": item.id,
         "displayName": item.display_name,
@@ -953,7 +951,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "hidden": item.hidden,
         "note": item.note,
         "lastAccessedAt": item.last_accessed_at,
-        "unlockPreset": unlock_preset,
+        "kdf": item.kdf,
         "keyCount": item.key_count,
         "passwordChange": item.password_change,
         "deleteUnfinished": item.delete_unfinished,
@@ -985,8 +983,8 @@ fn vault_list() -> RpcResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultCreateParams {
     password: SecretString,
-    #[serde(default)]
-    unlock_preset: Option<KdfUnlockPreset>,
+    /// The unlock effort the new store is sealed with. Every create sends it.
+    kdf: KdfCost,
     settings: VaultConfig,
     #[serde(default)]
     welcome: Option<VaultWelcomeParams>,
@@ -1030,7 +1028,6 @@ fn vault_create(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let preset = parsed.unlock_preset.unwrap_or(KdfUnlockPreset::M256);
     // Same trim `create_vault` persists — padded request ids still resolve via
     // `vault_dir`, but the returned row must be looked up with that folder id.
     let id = parsed.settings.vault.id.trim().to_string();
@@ -1038,7 +1035,7 @@ fn vault_create(params: Value) -> RpcResponse {
         &root,
         parsed.settings,
         parsed.password.as_bytes(),
-        preset,
+        parsed.kdf,
         parsed.welcome.as_ref().map(VaultWelcomeParams::as_core),
         parsed.for_import,
         &parsed.job,
@@ -1176,7 +1173,7 @@ fn vault_blobs_update(params: Value) -> RpcResponse {
 struct VaultChangeKdfParams {
     id: String,
     current_password: SecretString,
-    unlock_preset: KdfUnlockPreset,
+    kdf: KdfCost,
     job: String,
 }
 
@@ -1193,7 +1190,7 @@ fn vault_change_kdf(params: Value) -> RpcResponse {
         &root,
         parsed.id.trim(),
         parsed.current_password.as_bytes(),
-        parsed.unlock_preset,
+        parsed.kdf,
         &parsed.job,
     ) {
         Ok(changed) => ok(json!(changed)),
@@ -1712,7 +1709,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultAlreadyOpen(_) => ("vault_already_open", None),
         upriv_core::UprivError::VaultNotOpen(_) => ("vault_not_open", None),
         upriv_core::UprivError::VaultUnlockBlocked { .. } => ("vault_unlock_blocked", None),
-        upriv_core::UprivError::InsufficientRam => ("insufficient_ram", None),
+        upriv_core::UprivError::InsufficientRam { .. } => ("insufficient_ram", None),
+        upriv_core::UprivError::KeyNotReproducible => ("key_not_reproducible", None),
         upriv_core::UprivError::InsufficientRamExport => ("insufficient_ram_export", None),
         upriv_core::UprivError::VaultStoreInvalid { path, .. } => {
             ("vault_store_invalid", Some(path.as_path()))
@@ -1783,8 +1781,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultMustBeClosed => ("vault_must_be_closed", None),
         upriv_core::UprivError::VaultBusy => ("vault_busy", None),
         upriv_core::UprivError::PasswordUnchanged => ("password_unchanged", None),
-        upriv_core::UprivError::UnlockRamUnchanged => ("unlock_ram_unchanged", None),
+        upriv_core::UprivError::KdfUnchanged => ("kdf_unchanged", None),
         upriv_core::UprivError::StorageUnchanged => ("storage_unchanged", None),
+        upriv_core::UprivError::ClipboardUnavailable => ("clipboard_unavailable", None),
         upriv_core::UprivError::JobCancelled => ("job_cancelled", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
@@ -1820,8 +1819,10 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             | "password_change_interrupted"
             | "vault_unlock_blocked"
             | "password_unchanged"
-            | "unlock_ram_unchanged"
+            | "kdf_unchanged"
             | "storage_unchanged"
+            | "key_not_reproducible"
+            | "clipboard_unavailable"
             | "job_cancelled"
             | "job_not_stoppable"
             | "import_blocked" => LogLevel::Warn,
@@ -1868,6 +1869,10 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         | upriv_core::UprivError::DataFolderExportSpaceShort { needed, available }
         | upriv_core::UprivError::PasswordChangeSpaceShort { needed, available }
         | upriv_core::UprivError::ImportSpaceShort { needed, available } => {
+            Some(json!({ "needed": needed, "available": available }))
+        }
+        // `available` is null when the system reports no free RAM.
+        upriv_core::UprivError::InsufficientRam { needed, available } => {
             Some(json!({ "needed": needed, "available": available }))
         }
         upriv_core::UprivError::PlainFolderUnwritable { count } => Some(json!({ "count": count })),
@@ -2086,6 +2091,38 @@ mod error_mapping_tests {
     }
 
     #[test]
+    fn a_new_vault_that_does_not_open_has_its_own_code() {
+        let response =
+            super::map_core_err_response(upriv_core::UprivError::KeyNotReproducible, false);
+        assert_eq!(response.error.unwrap().code, "key_not_reproducible");
+    }
+
+    #[test]
+    fn a_copy_has_its_own_code_and_its_text_is_never_answered() {
+        let response =
+            super::map_core_err_response(upriv_core::UprivError::ClipboardUnavailable, false);
+        assert_eq!(response.error.unwrap().code, "clipboard_unavailable");
+        crate::isolate_app_home();
+        for params in [
+            json!({ "id": "notes", "text": "copied-secret", "extra": true }),
+            json!({ "id": "notes" }),
+            json!({ "id": "notes", "text": "copied-secret" }),
+        ] {
+            let response = super::handle_rpc(super::RpcRequest {
+                method: "vault_fs_clipboard_write".into(),
+                params,
+            });
+            let error = response.error.expect("refused");
+            assert!(
+                !error.message.contains("copied-secret"),
+                "{}",
+                error.message
+            );
+            assert!(!format!("{:?}", error.details).contains("copied-secret"));
+        }
+    }
+
+    #[test]
     fn held_calls_need_names() {
         crate::isolate_app_home();
         for method in ["vault_fs_held_restore", "vault_fs_held_delete"] {
@@ -2212,6 +2249,7 @@ mod contract_tests {
         "vault_fs_rename",
         "vault_fs_os_path",
         "vault_fs_move",
+        "vault_fs_clipboard_write",
         "backup_list",
         "backup_rename",
         "backup_folder_forget",
@@ -2637,7 +2675,7 @@ mod contract_tests {
             &root,
             cfg,
             b"pass-word-ok",
-            upriv_core::KdfUnlockPreset::M32,
+            upriv_core::KdfCost::new(32, 1).unwrap(),
         )
         .expect("create");
         upriv_core::open_vault(&root, "busy-root", b"pass-word-ok").expect("open");

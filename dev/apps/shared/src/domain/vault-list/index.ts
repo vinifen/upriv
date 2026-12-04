@@ -50,17 +50,20 @@ export type {
   VaultExportRun,
   VaultExportResult,
   ExportFilenameSanitizeKind,
+  SevenZipPasswordFields,
 } from "./export";
 export {
+  DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,
   DEFAULT_VAULT_EXPORT_FORMAT,
   DEFAULT_VAULT_EXPORT_INCLUDE,
   VAULT_EXPORT_PROGRESS_COPY,
   exportFilenameSanitizeKind,
   parseVaultExportResult,
+  sevenZipArchivePassword,
+  sevenZipNewPasswordPending,
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
-  sevenZipReusesVaultPassword,
   vaultExportPending,
   vaultExportToast,
 } from "./export";

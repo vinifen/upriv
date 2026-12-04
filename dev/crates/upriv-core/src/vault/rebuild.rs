@@ -460,10 +460,10 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::session::cancel_job;
     use crate::store::{
-        open_store, KdfUnlockPreset, VaultHeader, CHUNK_SIZE, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
+        open_store, VaultHeader, ARGON2_LANES, CHUNK_SIZE, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
         INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
     };
-    use crate::test_support::{backup_rows, test_job_id, vault_root_with};
+    use crate::test_support::{backup_rows, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF};
     use crate::vault::fs::fs_full_tree;
     use crate::vault::{
         change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete,
@@ -490,13 +490,7 @@ mode = "encrypted_dir"
 
     fn notes() -> (tempfile::TempDir, VaultRoot) {
         let (tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PW,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -626,7 +620,7 @@ mode = "encrypted_dir"
         let (tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.enabled = backups;
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_mkdir(&root, "notes", "/empty").unwrap();
         fs_mkdir(&root, "notes", "/empty/inner").unwrap();
@@ -689,7 +683,7 @@ mode = "encrypted_dir"
             mode: VaultStorageMode::UprivPlain,
             plain_files: VaultPlainFiles::Whole,
         };
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         lose_index(&root);
 
         let rebuilt = rebuild_now(&root, PW).unwrap();
@@ -992,7 +986,7 @@ mode = "encrypted_dir"
         let (tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         backup_rows(&mut config, &[drive]);
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -1074,11 +1068,11 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn the_header_comes_back_with_the_unlock_ram_chosen_last() {
+    fn the_header_comes_back_with_the_unlock_effort_chosen_last() {
         let (_tmp, root) = notes_with_a_file();
         let blob = blob_of(&root, "a.txt");
         let earlier = crate::host_fs::read(&blob).unwrap()[..KEY_COPY_LEN as usize].to_vec();
-        change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id()).unwrap();
+        change_vault_kdf(&root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
         // A pass that did not reach this blob: its key copy is the earlier cost.
         let mut bytes = crate::host_fs::read(&blob).unwrap();
         bytes[..KEY_COPY_LEN as usize].copy_from_slice(&earlier);
@@ -1086,18 +1080,17 @@ mode = "encrypted_dir"
         lose_header(&root);
 
         rebuild_now(&root, PW).unwrap();
-        assert_eq!(
-            crate::store::probe_unlock_preset(store(&root)),
-            Some(KdfUnlockPreset::M64)
-        );
+        assert_eq!(crate::store::probe_kdf_cost(store(&root)), Some(OTHER_KDF));
+        let header = crate::store::load_header(store(&root)).unwrap();
+        assert_eq!(header.top.kdf.parallelism, ARGON2_LANES);
         reads(&root, PW, "/a.txt", b"kept");
     }
 
     #[test]
-    fn a_header_from_before_an_unlock_ram_change_is_read_back_from_the_files() {
+    fn a_header_from_before_an_unlock_effort_change_is_read_back_from_the_files() {
         let (_tmp, root) = notes_with_a_file();
         let [earlier, _] = header_files(&root);
-        change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id()).unwrap();
+        change_vault_kdf(&root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
         crate::host_fs::write(VaultHeader::path(store(&root)), &earlier).unwrap();
         crate::host_fs::remove_file(VaultHeader::copy_path(store(&root))).unwrap();
 
@@ -1107,10 +1100,7 @@ mode = "encrypted_dir"
         ));
         let rebuilt = rebuild_now(&root, PW).unwrap();
         assert!(rebuilt.header_restored);
-        assert_eq!(
-            crate::store::probe_unlock_preset(store(&root)),
-            Some(KdfUnlockPreset::M64)
-        );
+        assert_eq!(crate::store::probe_kdf_cost(store(&root)), Some(OTHER_KDF));
         reads(&root, PW, "/a.txt", b"kept");
     }
 

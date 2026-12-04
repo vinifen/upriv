@@ -25,6 +25,7 @@ import uniffi.upriv_ffi.mountSafFs
 import uniffi.upriv_ffi.mountSafTreeFs
 import uniffi.upriv_ffi.mountedSafTrees
 import uniffi.upriv_ffi.probeSafFs
+import uniffi.upriv_ffi.setClipboard
 import uniffi.upriv_ffi.unmountSafFs
 import uniffi.upriv_ffi.unmountSafTreeFs
 
@@ -276,6 +277,9 @@ class UprivCoreModule : Module() {
       // Core names this phone in every folder list and record by an ID it
       // derives from ANDROID_ID. Set before any call can need it.
       invoke("device_identity_set", deviceIdentityJson(ctx))
+      // The copies a vault's file manager makes go on the clipboard marked
+      // sensitive, and its close clears them while still in place.
+      setClipboard(SensitiveClipboard(ctx))
       runtimeConfigured = true
     }
   }

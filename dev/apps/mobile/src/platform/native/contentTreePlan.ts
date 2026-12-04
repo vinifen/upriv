@@ -289,7 +289,7 @@ export async function importContentTree(
   const created = await io.createVault(
     {
       password: input.password,
-      unlockPreset: input.unlockPreset,
+      kdf: input.kdf,
       settings: input.settings,
       welcome: hasOwnReadme ? undefined : input.welcome,
     },

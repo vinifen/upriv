@@ -10,7 +10,7 @@ import {
 
 /**
  * Screens of the vault settings window. Each has its own footer action: Save,
- * Change password (or Finish), Change unlock RAM, or Change storage.
+ * Change password (or Finish), Change unlock effort, or Change storage.
  */
 const VAULT_SETTINGS_AREAS = ["preferences", "password", "kdf", "storage", "group"] as const;
 
@@ -43,7 +43,7 @@ export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
 }
 
 /**
- * The Settings menu of a vault row. Password, unlock RAM, and Storage need a
+ * The Settings menu of a vault row. Password, Unlock effort, and Storage need a
  * closed vault (`action.change_password` / `action.change_kdf` /
  * `action.change_storage`). Open, recovery, and a pipeline omit those three
  * entries, whatever the vault's mode.
@@ -84,13 +84,13 @@ export type VaultRowControls = {
   /** Note autosave, and the Note item while the menu itself is closed. */
   noteBlocked: boolean;
   /**
-   * Note is left out of the ⋯ menu: export, a backup, or a password / unlock-RAM
-   * change refuses the write, as Export is left out when it cannot run. While
+   * Note is left out of the ⋯ menu: export, a backup, or a password / Unlock
+   * effort change refuses the write, as Export is left out when it cannot run. While
    * the whole menu is closed it stays, greyed with the rest.
    */
   noteHidden: boolean;
   /**
-   * Settings gear. Open during a password or unlock-RAM change, and a delete,
+   * Settings gear. Open during a password or Unlock effort change, and a delete,
    * so that window can reopen with its progress.
    */
   settingsGearBlocked: boolean;
@@ -116,7 +116,7 @@ const SETTINGS_GEAR_BLOCKED = new Set<VaultDisplayStatus>([
 
 /**
  * `vault_config_save` returns `vault_busy` while export, a backup, a delete
- * of its backups, or a password, unlock-RAM, or Storage change holds the
+ * of its backups, or a password, Unlock effort, or Storage change holds the
  * vault, and `vault_deleting` once a delete of the vault began. Removing a
  * leftover folder ends with the folder gone, so its folder waits too. An
  * import that fills the vault holds its settings until it ends.

@@ -3,6 +3,7 @@ import type { I18nKey } from "../i18n/catalog";
 import type { I18nParams } from "../i18n/types";
 import {
   changeKdfFormCanSubmit,
+  changeKdfFormCost,
   changeKdfFormIsDirty,
   changePasswordFormCanSubmit,
   changePasswordFormIsDirty,
@@ -12,14 +13,17 @@ import {
   errorDisplayI18nKey,
   errorOnPasswordField,
   formatBytes,
+  insufficientRamText,
+  kdfChangeReportLines,
+  kdfChoiceFromCost,
+  leaveKdfChoice,
   passwordChangeReportLines,
   passwordChangeSpaceShort,
   storageChangeReportLines,
-  unlockRamChangeReportLines,
   type ChangeKdfFieldsState,
   type ChangePasswordFieldsState,
   type ChangeStorageFieldsState,
-  type KdfUnlockPreset,
+  type KdfCost,
   type KeyChangeReportLine,
   type VaultDisplayStatus,
   type VaultSettingsAreaId,
@@ -27,9 +31,9 @@ import {
 } from "../domain";
 import type { ChangeVaultPasswordInput } from "../services";
 import type { CoreJob } from "./useCoreJob";
+import type { KdfChangeJob, KdfChangeOutcome } from "./useKdfChangeJob";
 import type { PasswordChangeJob, PasswordChangeOutcome } from "./usePasswordChangeJob";
 import type { StorageChangeJob, StorageChangeOutcome } from "./useStorageChangeJob";
-import type { UnlockRamChangeJob, UnlockRamChangeOutcome } from "./useUnlockRamChangeJob";
 
 /** The settings screens whose change takes the vault's password and runs as a job. */
 export type VaultChangeArea = "password" | "kdf" | "storage";
@@ -78,10 +82,10 @@ export interface PasswordChangeScreen extends VaultChangeScreen {
   setBackUpFirst: (on: boolean) => void;
 }
 
-export interface UnlockRamChangeScreen extends VaultChangeScreen {
+export interface KdfChangeScreen extends VaultChangeScreen {
   area: "kdf";
-  /** The cost the list row read from the header; `undefined` until it is known. */
-  currentPreset: KdfUnlockPreset | undefined;
+  /** The effort the list row read from the header; `undefined` until it is known. */
+  current: KdfCost | undefined;
   /** `null` until the screen shows. */
   fields: ChangeKdfFieldsState | null;
   edit: (patch: Partial<ChangeKdfFieldsState>) => void;
@@ -108,8 +112,8 @@ export interface UseVaultChangeScreensOptions {
   area: VaultSettingsAreaId | null;
   /** Every change needs the vault closed. */
   vaultListStatus: VaultDisplayStatus;
-  /** The cost the list row read from the header. */
-  unlockPreset: KdfUnlockPreset | undefined;
+  /** The unlock effort the list row read from the header. */
+  kdf: KdfCost | undefined;
   /** The storage value's copy in `config.toml`. */
   storage: VaultStorage | null;
   /** A password change left files on an earlier key: the screen finishes it. */
@@ -122,10 +126,10 @@ export interface UseVaultChangeScreensOptions {
     finish?: (vaultId: string, password: string) => boolean;
     stop?: () => void;
   };
-  unlockRamChange: {
-    job: UnlockRamChangeJob | null;
-    outcome: UnlockRamChangeOutcome | null;
-    change?: (vaultId: string, password: string, nextPreset: KdfUnlockPreset) => boolean;
+  kdfChange: {
+    job: KdfChangeJob | null;
+    outcome: KdfChangeOutcome | null;
+    change?: (vaultId: string, password: string, kdf: KdfCost) => boolean;
     stop?: () => void;
   };
   storageChange: {
@@ -146,7 +150,7 @@ export interface UseVaultChangeScreensOptions {
 
 export interface VaultChangeScreens {
   password: PasswordChangeScreen;
-  kdf: UnlockRamChangeScreen;
+  kdf: KdfChangeScreen;
   storage: StorageChangeScreen;
   /** The screen the window shows, when it is a change screen. */
   active: VaultChangeScreen | null;
@@ -177,7 +181,7 @@ function jobFor<J extends { vaultId: string }>(job: J | null, vaultId: string | 
 
 /**
  * The settings window's three change screens: Change password (and Finish),
- * Unlock RAM, and Storage. Each takes the vault's password and starts a job
+ * Unlock effort, and Storage. Each takes the vault's password and starts a job
  * the vault list owns, so this keeps what outlives one render: each form,
  * the last failure and report, and the form of a change that runs or failed
  * when the window closes. The window draws the fields and the footer from
@@ -188,7 +192,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     open,
     vaultId,
     vaultListStatus,
-    unlockPreset,
+    kdf: currentKdf,
     storage: currentStorage,
     passwordChangeUnfinished: unfinished,
   } = options;
@@ -232,11 +236,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
   /** A change running, or one that failed, keeps its form: of any vault, or of `forVault`. */
   const changeHoldsForm = useCallback((forVault: string | null) => {
     const current = latest.current;
-    const jobs = [
-      current.passwordChange.job,
-      current.unlockRamChange.job,
-      current.storageChange.job,
-    ];
+    const jobs = [current.passwordChange.job, current.kdfChange.job, current.storageChange.job];
     if (forVault === null) return jobs.some((job) => job !== null) || failureRef.current !== null;
     return (
       jobs.some((job) => job?.vaultId === forVault) || failureRef.current?.vaultId === forVault
@@ -255,11 +255,13 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     if (!changeHoldsForm(vaultId)) resetAll();
   }, [open, vaultId, changeHoldsForm, resetAll]);
 
-  // Unlock RAM shows the header's cost and Storage the copy the list shows,
-  // until an edit: then the form keeps what was chosen, and a change made
-  // empties it, so it follows the vault again.
+  // Unlock effort shows the header's effort, each number as its radio when one
+  // has it, and Storage the copy the list shows, until an edit: then the form
+  // keeps what was chosen, and a change made empties it, so it follows the
+  // vault again.
   const kdfForm: ChangeKdfFieldsState | null =
-    kdfFields ?? (unlockPreset === undefined ? null : { password: "", nextPreset: unlockPreset });
+    kdfFields ??
+    (currentKdf === undefined ? null : { password: "", ...kdfChoiceFromCost(currentKdf) });
   const storageForm: ChangeStorageFieldsState | null =
     storageFields ?? (currentStorage ? { password: "", storage: currentStorage } : null);
 
@@ -278,6 +280,8 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
       const current = latest.current;
       if (error !== null) {
         const space = passwordChangeSpaceShort(error);
+        // The new effort of an Unlock effort change is the person's to lower.
+        const ram = insufficientRamText(error, current.t, { lower: changeArea === "kdf" });
         setFailure({
           vaultId: id,
           area: changeArea,
@@ -286,7 +290,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
                 needed: formatBytes(space.needed),
                 available: formatBytes(space.available),
               })
-            : current.t(current.errorKey(error)),
+            : (ram ?? current.t(current.errorKey(error))),
           onPasswordField: errorOnPasswordField(errorDisplayI18nKey(error)),
         });
         return;
@@ -322,17 +326,12 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     if (result) reportChange({ area: "password", vaultId: id });
   }, [passwordOutcome, applyOutcome, reportChange]);
 
-  const unlockRamOutcome = options.unlockRamChange.outcome;
+  const kdfOutcome = options.kdfChange.outcome;
   useEffect(() => {
-    if (!unlockRamOutcome) return;
-    // The new cost reaches the window through the list row.
-    applyOutcome(
-      unlockRamOutcome.vaultId,
-      "kdf",
-      unlockRamOutcome.error,
-      unlockRamChangeReportLines(unlockRamOutcome),
-    );
-  }, [unlockRamOutcome, applyOutcome]);
+    if (!kdfOutcome) return;
+    // The new effort reaches the window through the list row.
+    applyOutcome(kdfOutcome.vaultId, "kdf", kdfOutcome.error, kdfChangeReportLines(kdfOutcome));
+  }, [kdfOutcome, applyOutcome]);
 
   const storageOutcome = options.storageChange.outcome;
   useEffect(() => {
@@ -442,23 +441,23 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     },
   };
 
-  const kdfJob = jobFor(options.unlockRamChange.job, vaultId);
+  const kdfJob = jobFor(options.kdfChange.job, vaultId);
   const kdfState = screenState("kdf");
   const kdfCanSubmit =
     kdfForm !== null &&
-    unlockPreset !== undefined &&
+    currentKdf !== undefined &&
     changeKdfFormCanSubmit({
       ...kdfForm,
-      currentPreset: unlockPreset,
+      current: currentKdf,
       vaultListStatus,
       submitting: kdfJob !== null,
     });
-  const kdf: UnlockRamChangeScreen = {
+  const kdf: KdfChangeScreen = {
     area: "kdf",
     dirty:
       kdfFields !== null &&
-      unlockPreset !== undefined &&
-      changeKdfFormIsDirty({ ...kdfFields, currentPreset: unlockPreset }),
+      currentKdf !== undefined &&
+      changeKdfFormIsDirty({ ...kdfFields, current: currentKdf }),
     canSubmit: kdfCanSubmit,
     job: kdfJob,
     labelKey: kdfJob ? "vault.change_kdf.submitting" : "vault.change_kdf.submit",
@@ -466,18 +465,21 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
     submit: () => {
       const current = latest.current;
       if (!vaultId || !kdfForm || !kdfCanSubmit) return;
-      if (!current.unlockRamChange.change?.(vaultId, kdfForm.password, kdfForm.nextPreset)) {
-        current.notice(current.t("vault.unlock_ram_change.busy"));
+      // Save leaves both inputs first, so they show the numbers it sends.
+      const left = { ...kdfForm, ...leaveKdfChoice(kdfForm) };
+      setKdfFields(left);
+      if (!current.kdfChange.change?.(vaultId, left.password, changeKdfFormCost(left))) {
+        current.notice(current.t("vault.change_kdf.busy"));
         return;
       }
       started();
     },
-    stop: () => latest.current.unlockRamChange.stop?.(),
+    stop: () => latest.current.kdfChange.stop?.(),
     reset: resetKdf,
     passwordFieldError: kdfState.passwordFieldError,
     formError: kdfState.failureMessage,
     report: kdfState.report,
-    currentPreset: unlockPreset,
+    current: currentKdf,
     fields: kdfForm,
     edit: (patch) => {
       if (!kdfForm) return;

@@ -79,48 +79,72 @@ export interface VaultExportRequest {
   sevenZip?: VaultSettingsConfig["seven_zip"];
   /** Unlocks `store/` so logical files can be decrypted. */
   password?: string;
-  /** Encrypts the exported `.7z` file under 7-Zip AES, kept independent from the vault password. */
+  /** Encrypts the exported `.7z` file under 7-Zip AES (`sevenZipArchivePassword`). */
   archivePassword?: string;
   include?: VaultExportInclude;
 }
 
+/** The `.7z` option's own password, as its choice and fields hold it. */
+export interface SevenZipPasswordFields {
+  /** The `.7z` takes the vault's password, or a new one typed for it. */
+  choice: "vault" | "own";
+  /** The new password and its confirmation, read only while `choice` is `own`. */
+  password: string;
+  confirm: string;
+}
+
+/** A `.7z` takes the vault's password until the person chooses a new one. */
+export const DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS: SevenZipPasswordFields = {
+  choice: "vault",
+  password: "",
+  confirm: "",
+};
+
+/** The password that encrypts the `.7z`: the vault's, or the new one typed for it. */
+export function sevenZipArchivePassword(
+  vaultPassword: string,
+  fields: SevenZipPasswordFields,
+): string {
+  return fields.choice === "own" ? fields.password : vaultPassword;
+}
+
+/**
+ * What a `.7z`'s new password still needs: the password, then a confirmation
+ * that matches it. `null` once both are in, and while the `.7z` takes the
+ * vault's password.
+ */
+export function sevenZipNewPasswordPending(
+  fields: SevenZipPasswordFields,
+): "archive_password" | "archive_confirm" | null {
+  if (fields.choice !== "own") return null;
+  if (!isLifecyclePasswordPresent(fields.password)) return "archive_password";
+  if (fields.confirm !== fields.password) return "archive_confirm";
+  return null;
+}
+
 /** The step the chosen export option still needs, first one first. */
-export type VaultExportPending = "password" | "archive_password" | ExportFolderIssue;
+export type VaultExportPending =
+  "password" | "archive_password" | "archive_confirm" | ExportFolderIssue;
 
 /**
  * What the chosen format still needs before Export can run: the vault
  * password for `.7z` and plain-text `.zip` (checked by the export itself),
- * the `.7z` archive password for `.7z`, then the folder the file goes into.
- * While it is not `null` that option carries the attention border and Export
- * stays off.
+ * a `.7z`'s new password and its confirmation when it takes one of its own,
+ * then the folder the file goes into. While it is not `null` that option
+ * carries the attention border and Export stays off.
  */
 export function vaultExportPending(
   format: VaultExportFormat,
   folder: string | null,
   password: string,
-  archivePassword = "",
+  sevenZipPassword: SevenZipPasswordFields = DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,
 ): VaultExportPending | null {
   if (format !== "store_zip" && !isLifecyclePasswordPresent(password)) return "password";
-  if (format === "seven_zip" && !isLifecyclePasswordPresent(archivePassword)) {
-    return "archive_password";
+  if (format === "seven_zip") {
+    const pending = sevenZipNewPasswordPending(sevenZipPassword);
+    if (pending) return pending;
   }
   return exportFolderIssue(folder);
-}
-
-/**
- * True when the `.7z` archive password matches the vault password after NFC
- * normalization (informational note: reusing the vault password is allowed;
- * a separate password is optional).
- */
-export function sevenZipReusesVaultPassword(
-  vaultPassword: string,
-  archivePassword: string,
-): boolean {
-  return (
-    isLifecyclePasswordPresent(vaultPassword) &&
-    isLifecyclePasswordPresent(archivePassword) &&
-    vaultPassword.normalize("NFC") === archivePassword.normalize("NFC")
-  );
 }
 
 /** A vault export in flight, as its Export window shows it. */
@@ -241,7 +265,7 @@ export type VaultExportPipelineStatus = VaultPipelineListStatus;
  * Single-vault export (`.zip` of `store/`, `.7z`, or plain-text `.zip`). This
  * vault must be closed: core lists it with no session (none open, closing,
  * in recovery, deleting, creating, or importing), and no open, close,
- * create, import, export, backup, delete, or password, unlock-RAM, or Storage
+ * create, import, export, backup, delete, or password, Unlock effort, or Storage
  * change of it runs or waits here. Neither can any vault while the data
  * folder is exported. Other vaults may stay open.
  */

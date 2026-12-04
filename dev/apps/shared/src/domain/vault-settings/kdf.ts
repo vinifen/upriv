@@ -1,128 +1,148 @@
 /**
- * Argon2id unlock-cost presets (SECURITY-CRYPTO).
- * Chosen at vault create; stored in `store/header/vault.header`.
- * Labels = guessing cost + RAM to unlock — never device class.
+ * Argon2id unlock effort (SECURITY-CRYPTO): the memory to open a vault and the
+ * passes over that memory, chosen at create and stored in
+ * `store/header/vault.header`. Every vault computes its key on exactly
+ * `ARGON2_LANES` lanes. Each choice is explained by what a guess costs and
+ * what it takes to open — never by device class.
  */
 
 import type { I18nKey } from "../../i18n/catalog";
+import type { I18nParams } from "../../i18n/types";
+import { decimalFormat } from "../format/intl";
 import type { PolicyRadioBadge } from "./policyRadioBadge";
 
-export type KdfUnlockPreset =
-  | "32mib"
-  | "64mib"
-  | "128mib"
-  | "256mib"
-  | "512mib"
-  | "1gib"
-  | "1536mib"
-  | "2gib"
-  | "3gib"
-  | "4gib";
+type Translate = (key: I18nKey, params?: I18nParams) => string;
 
-/** Every preset, from the least RAM to the most (core `KdfUnlockPreset::ALL`). */
-export const KDF_UNLOCK_PRESETS = [
-  "32mib",
-  "64mib",
-  "128mib",
-  "256mib",
-  "512mib",
-  "1gib",
-  "1536mib",
-  "2gib",
-  "3gib",
-  "4gib",
-] as const satisfies readonly KdfUnlockPreset[];
-
-/** The presets the RAM choice shows as radios; the rest sit in its Other list. */
-export const KDF_UNLOCK_MAIN_PRESETS = [
-  "128mib",
-  "256mib",
-  "1gib",
-] as const satisfies readonly KdfUnlockPreset[];
-
-/** The Other list of the RAM choice, from the least RAM to the most. */
-export const KDF_UNLOCK_OTHER_PRESETS: readonly KdfUnlockPreset[] = KDF_UNLOCK_PRESETS.filter(
-  (preset) => !(KDF_UNLOCK_MAIN_PRESETS as readonly KdfUnlockPreset[]).includes(preset),
-);
-
-/** True when `preset` sits in the Other list, not among the radios. */
-export function kdfPresetIsOther(preset: KdfUnlockPreset): boolean {
-  return KDF_UNLOCK_OTHER_PRESETS.includes(preset);
+/** A vault's unlock effort: whole MiB of memory, and passes over it (core `KdfCost`). */
+export interface KdfCost {
+  memoryMib: number;
+  passes: number;
 }
 
-/** The Other list's pick when nothing there was chosen yet: the step above the default. */
-export const DEFAULT_KDF_OTHER_PRESET: KdfUnlockPreset = "512mib";
+/** Lanes of every vault (core `ARGON2_LANES`). Never on the wire: Info and Help name it. */
+export const ARGON2_LANES = 4;
+export const MIN_KDF_MEMORY_MIB = 32;
+/** 8 GiB. */
+export const MAX_KDF_MEMORY_MIB = 8192;
+export const MIN_KDF_PASSES = 1;
+export const MAX_KDF_PASSES = 64;
 
-/** Create-vault default (256 MiB / 3 passes). */
-export const DEFAULT_KDF_UNLOCK_PRESET: KdfUnlockPreset = "256mib";
+/** 256 MiB and 8 passes. */
+export const DEFAULT_KDF_COST: KdfCost = { memoryMib: 256, passes: 8 };
 
-/** Argon2id `m`/`t`/`p` for a shipping preset (`p` is always 1). */
-export interface KdfParams {
-  memoryKib: number;
-  timeCost: number;
-  parallelism: 1;
+/** The amounts Memory to open shows as radios, before Another amount. */
+export const KDF_MEMORY_RADIOS = [128, 256, 1024] as const;
+/** The counts Passes shows as radios, before Another number. */
+export const KDF_PASSES_RADIOS = [4, 8, 16] as const;
+/** What Another amount holds before anything is typed. */
+export const KDF_MEMORY_OTHER_START = 512;
+/** What Another number holds before anything is typed. */
+export const KDF_PASSES_OTHER_START = 12;
+
+export type KdfMemoryRadio = (typeof KDF_MEMORY_RADIOS)[number];
+export type KdfPassesRadio = (typeof KDF_PASSES_RADIOS)[number];
+
+export function kdfMemoryInRange(mib: number): boolean {
+  return Number.isInteger(mib) && mib >= MIN_KDF_MEMORY_MIB && mib <= MAX_KDF_MEMORY_MIB;
 }
 
-/** MiB of RAM each preset takes to unlock. */
-const KDF_PRESET_MIB: Record<KdfUnlockPreset, number> = {
-  "32mib": 32,
-  "64mib": 64,
-  "128mib": 128,
-  "256mib": 256,
-  "512mib": 512,
-  "1gib": 1024,
-  "1536mib": 1536,
-  "2gib": 2048,
-  "3gib": 3072,
-  "4gib": 4096,
-};
-
-/** Passes over the memory: 3 up to 256 MiB, 2 at 512 MiB, 1 from 1 GiB (core `time_cost`). */
-function kdfTimeCost(mib: number): number {
-  if (mib <= 256) return 3;
-  if (mib <= 512) return 2;
-  return 1;
+export function kdfPassesInRange(passes: number): boolean {
+  return Number.isInteger(passes) && passes >= MIN_KDF_PASSES && passes <= MAX_KDF_PASSES;
 }
 
-export function kdfParamsFromPreset(preset: KdfUnlockPreset): KdfParams {
-  const mib = KDF_PRESET_MIB[preset];
-  return { memoryKib: mib * 1024, timeCost: kdfTimeCost(mib), parallelism: 1 };
+/** A cost from the wire (`{ memoryMib, passes }`), or `null` unless both are whole and in range. */
+export function parseKdfCost(wire: unknown): KdfCost | null {
+  if (typeof wire !== "object" || wire === null) return null;
+  const { memoryMib, passes } = wire as { memoryMib?: unknown; passes?: unknown };
+  if (typeof memoryMib !== "number" || typeof passes !== "number") return null;
+  if (!kdfMemoryInRange(memoryMib) || !kdfPassesInRange(passes)) return null;
+  return { memoryMib, passes };
+}
+
+export function kdfCostsEqual(a: KdfCost, b: KdfCost): boolean {
+  return a.memoryMib === b.memoryMib && a.passes === b.passes;
 }
 
 /**
- * Reminder lines for `vaults/<id>/config.toml` (typically after `[storage]`).
- * Unlock cost is **never** a TOML section — only in `store/header/vault.header`.
+ * True when a guess costs less against `next` than against `current` in
+ * either number: less memory or fewer passes (core `KdfCost::weaker_than`).
  */
-export const CONFIG_TOML_KDF_ANNOTATION = `# Unlock RAM (Argon2id) lives in store/header/vault.header — not in config.toml.
-# There is no [kdf] section here; upriv-core reads KDF params from the header.`;
-
-/** Reminder for `vaults/<id>/config.toml` — group membership is a sibling file. */
-export const CONFIG_TOML_GROUPS_ANNOTATION =
-  "# Group membership is not here. If this vault is in a group, see .upriv/vault_groups.toml.";
-
-/** Known shipping slug, or `null` — never coerce a typo to 256 MiB. */
-export function parseKdfUnlockPreset(preset: string): KdfUnlockPreset | null {
-  return (KDF_UNLOCK_PRESETS as readonly string[]).includes(preset)
-    ? (preset as KdfUnlockPreset)
-    : null;
+export function kdfCostIsWeaker(next: KdfCost, current: KdfCost): boolean {
+  return next.memoryMib < current.memoryMib || next.passes < current.passes;
 }
 
-/** UI form default when the field is empty. Wire parse must use `parseKdfUnlockPreset`. */
-export function normalizeKdfUnlockPreset(preset: string | undefined): KdfUnlockPreset {
-  const trimmed = preset?.trim();
-  if (!trimmed) return DEFAULT_KDF_UNLOCK_PRESET;
-  return parseKdfUnlockPreset(trimmed) ?? DEFAULT_KDF_UNLOCK_PRESET;
+/**
+ * The memory as the screens name it: MiB below 1 GiB, and from 1 GiB the GiB
+ * value when it has at most two decimals (1 GiB, 1.5 GiB), MiB otherwise.
+ */
+export function formatKdfMemory(mib: number, locale: string, t: Translate): string {
+  const gib = mib / 1024;
+  if (mib >= 1024 && Number.isInteger(gib * 100)) {
+    return t("vault.kdf.memory_gib", { n: decimalFormat(locale, 2).format(gib) });
+  }
+  return t("vault.kdf.memory_mib", { n: String(mib) });
 }
+
+/** "256 MiB, 8 passes": the README of a new vault, the unlock window, and Info. */
+export function kdfCostLabel(cost: KdfCost, locale: string, t: Translate): string {
+  const memory = formatKdfMemory(cost.memoryMib, locale, t);
+  return cost.passes === 1
+    ? t("vault.kdf.cost_one_pass", { memory })
+    : t("vault.kdf.cost", { memory, passes: String(cost.passes) });
+}
+
+/** A radio of one effort field: its title, its text, and its badge. */
+export interface KdfRadioMeta {
+  titleKey: I18nKey;
+  descKey: I18nKey;
+  badge?: PolicyRadioBadge;
+}
+
+/** The Memory to open radios. Their texts are the texts of their ranges. */
+export const KDF_MEMORY_RADIO_META: Record<KdfMemoryRadio, KdfRadioMeta> = {
+  128: {
+    titleKey: "modal.settings.option.kdf.128mib",
+    descKey: "modal.settings.kdf.range.memory_low",
+  },
+  256: {
+    titleKey: "modal.settings.option.kdf.256mib",
+    descKey: "modal.settings.kdf.range.memory_default",
+    badge: "recommended",
+  },
+  1024: {
+    titleKey: "modal.settings.option.kdf.1gib",
+    descKey: "modal.settings.kdf.range.memory_much",
+    badge: "more-secure",
+  },
+};
+
+/** The Passes radios: each text carries at most a recommendation tied to the memory. */
+export const KDF_PASSES_RADIO_META: Record<KdfPassesRadio, KdfRadioMeta> = {
+  4: {
+    titleKey: "modal.settings.option.kdf_passes.4",
+    descKey: "modal.settings.option.kdf_passes.4_desc",
+  },
+  8: {
+    titleKey: "modal.settings.option.kdf_passes.8",
+    descKey: "modal.settings.option.kdf_passes.8_desc",
+    badge: "default",
+  },
+  16: {
+    titleKey: "modal.settings.option.kdf_passes.16",
+    descKey: "modal.settings.option.kdf_passes.16_desc",
+    badge: "more-secure",
+  },
+};
 
 /**
  * True when the create makes a **new** `store/`, so the person chooses what
- * it is sealed with: the unlock RAM and the storage value. Scratch, a
+ * it is sealed with: the unlock effort and the storage value. Scratch, a
  * documents `.zip`, and a `.7z` import make one. A Upriv `.zip` and
  * create-from-backup (`importKind: "backup"`) copy a store as it is, which
- * keeps the unlock RAM of its header and the storage value of its index, so
- * both show locked. A folder named `backups` is not that copy. A `.zip` whose
- * layout is still unknown stays locked, so a default is not shown as chosen.
- * Extract off stores that `.zip` as one file, in a new store.
+ * keeps the unlock effort of its header and the storage value of its index,
+ * so both show locked. A folder named `backups` is not that copy. A `.zip`
+ * whose layout is still unknown stays locked, so a default is not shown as
+ * chosen. Extract off stores that `.zip` as one file, in a new store.
  */
 export function createVaultChoosesStoreSettings(draft: {
   source: "import" | "scratch" | null;
@@ -145,72 +165,3 @@ export function createVaultChoosesStoreSettings(draft: {
   }
   return true;
 }
-
-/** True when `next` is weaker offline guessing than `current` (an unlock-RAM change still allows it). */
-export function kdfPresetIsDowngrade(current: KdfUnlockPreset, next: KdfUnlockPreset): boolean {
-  return KDF_PRESET_MIB[next] < KDF_PRESET_MIB[current];
-}
-
-export interface KdfUnlockOptionMeta {
-  titleKey: I18nKey;
-  descKey: I18nKey;
-  badge?: PolicyRadioBadge;
-  tone?: "default" | "less-secure";
-}
-
-/**
- * Unlock-cost labels + badges. A complete `Record` fails the typecheck when a
- * preset is added without copy — same guarantee as a desktop `switch` on keys.
- */
-export const KDF_UNLOCK_OPTION_META: Record<KdfUnlockPreset, KdfUnlockOptionMeta> = {
-  "32mib": {
-    titleKey: "modal.settings.option.kdf.32mib",
-    descKey: "modal.settings.option.kdf.32mib_desc",
-    badge: "less-secure",
-    tone: "less-secure",
-  },
-  "64mib": {
-    titleKey: "modal.settings.option.kdf.64mib",
-    descKey: "modal.settings.option.kdf.64mib_desc",
-    badge: "less-secure",
-    tone: "less-secure",
-  },
-  "128mib": {
-    titleKey: "modal.settings.option.kdf.128mib",
-    descKey: "modal.settings.option.kdf.128mib_desc",
-  },
-  "256mib": {
-    titleKey: "modal.settings.option.kdf.256mib",
-    descKey: "modal.settings.option.kdf.256mib_desc",
-    badge: "recommended",
-  },
-  "512mib": {
-    titleKey: "modal.settings.option.kdf.512mib",
-    descKey: "modal.settings.option.kdf.512mib_desc",
-  },
-  "1gib": {
-    titleKey: "modal.settings.option.kdf.1gib",
-    descKey: "modal.settings.option.kdf.1gib_desc",
-    badge: "more-secure",
-  },
-  "1536mib": {
-    titleKey: "modal.settings.option.kdf.1536mib",
-    descKey: "modal.settings.option.kdf.1536mib_desc",
-    badge: "more-secure",
-  },
-  "2gib": {
-    titleKey: "modal.settings.option.kdf.2gib",
-    descKey: "modal.settings.option.kdf.2gib_desc",
-    badge: "more-secure",
-  },
-  "3gib": {
-    titleKey: "modal.settings.option.kdf.3gib",
-    descKey: "modal.settings.option.kdf.3gib_desc",
-    badge: "more-secure",
-  },
-  "4gib": {
-    titleKey: "modal.settings.option.kdf.4gib",
-    descKey: "modal.settings.option.kdf.4gib_desc",
-    badge: "more-secure",
-  },
-};

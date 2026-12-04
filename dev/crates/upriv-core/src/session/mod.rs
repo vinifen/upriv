@@ -98,6 +98,11 @@ pub struct OpenSession {
     /// session, even when the reset could not be written.
     #[zeroize(skip)]
     pub storage_reset: bool,
+    /// The last copy this vault's file manager made. It drops with the
+    /// session, by every way a session ends, and then clears the clipboard
+    /// while the clipboard still holds that copy.
+    #[zeroize(skip)]
+    pub(crate) clip: crate::clipboard::ClipHold,
 }
 
 /// Where the unlocked folder attach of an open encrypted vault stands.
@@ -159,6 +164,7 @@ impl OpenSession {
             pending_layout: None,
             blobs_update: None,
             storage_reset: false,
+            clip: crate::clipboard::ClipHold::default(),
         }
     }
 
@@ -276,7 +282,7 @@ pub fn with_vault_dir_lock<T>(vault_dir: &Path, f: impl FnOnce() -> Result<T>) -
 }
 
 /// Same section as [`with_vault_dir_lock`], without waiting.
-/// A holder (a password or unlock-RAM change, open, rename) makes the caller
+/// A holder (a password or Unlock effort change, open, rename) makes the caller
 /// return [`UprivError::VaultBusy`].
 pub fn try_with_vault_dir_lock<T>(vault_dir: &Path, f: impl FnOnce() -> Result<T>) -> Result<T> {
     let gate = vault_dir_gate(vault_dir);
@@ -420,7 +426,7 @@ pub fn open_session_ids() -> Vec<String> {
     ids
 }
 
-/// Refuse export and the password and unlock-RAM changes while this vault is
+/// Refuse export and the password and Unlock effort changes while this vault is
 /// open, closing, or already held.
 pub fn ensure_vault_session_closed(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir) || is_vault_closing_at(vault_dir) {
@@ -433,12 +439,12 @@ pub fn ensure_vault_session_closed(vault_dir: &Path) -> Result<()> {
 }
 
 /// Refuse vault-root switch while any vault is open, mid-close, held for
-/// export / a password or unlock-RAM change / open / create, Argon2 is in
+/// export / a password or Unlock effort change / open / create, Argon2 is in
 /// flight, or the data folder is being exported.
 ///
 /// UI also blocks queued opening/creating rows before core work starts. This is
 /// the process-side backstop so setup RPCs cannot race unlock, flush, export,
-/// or a password / unlock-RAM rewrite.
+/// or a password / Unlock effort rewrite.
 pub fn vault_activity_blocks_root_switch() -> bool {
     if !open_session_ids().is_empty() {
         return true;
@@ -545,7 +551,7 @@ pub(crate) fn any_session_under(vaults_dir: &Path) -> bool {
 }
 
 /// True while a vault folder under `vaults_dir` is held for open, create,
-/// import, export, backup, or a password or unlock-RAM change.
+/// import, export, backup, or a password or Unlock effort change.
 pub(crate) fn any_preparing_under(vaults_dir: &Path) -> bool {
     lock_table(&PREPARING)
         .iter()
@@ -760,7 +766,7 @@ impl Drop for ClosingGuard {
 }
 
 /// Mark `vault_dir` as preparing until dropped (open, create, export, or a
-/// password or unlock-RAM change).
+/// password or Unlock effort change).
 pub(crate) struct PreparingGuard {
     vault_dir: PathBuf,
 }

@@ -86,7 +86,7 @@ pub struct BackupDeviceRecord {
     /// folder in use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    /// A password change, an unlock-RAM change, or a rebuild rewrote the
+    /// A password change, an Unlock effort change, or a rebuild rewrote the
     /// store after that zip, so no zip holds it as it is: with `[backup]
     /// keep_current` the next close writes one, and says why when the files
     /// match `index_hash`.
@@ -469,7 +469,7 @@ pub(super) fn recorded_files_bytes(bytes: u64, hide_sizes: bool) -> u64 {
     }
 }
 
-/// After `store/` was written with no session (a password or unlock-RAM
+/// After `store/` was written with no session (a password or Unlock effort
 /// change, a rebuild): the store's new content `hash` is recorded, so the list
 /// does not read the change as a crash, and every machine's last backup is
 /// marked rewritten, so with `[backup] keep_current` the next close writes a

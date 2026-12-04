@@ -158,6 +158,13 @@ export const CORE_RPC_COMMANDS = {
   VAULT_FS_RENAME: "vault_fs_rename",
   VAULT_FS_MOVE: "vault_fs_move",
   /**
+   * A copy made in an open vault's file manager: on the system clipboard
+   * with the system's sensitive mark, cleared at the vault's close while the
+   * clipboard still holds it. `clipboard_unavailable` where core has no
+   * clipboard bridge.
+   */
+  VAULT_FS_CLIPBOARD_WRITE: "vault_fs_clipboard_write",
+  /**
    * Where a logical item is in the OS: in a plain-text vault's folder or on
    * an encrypted vault's mounted unlocked folder. While the attach runs it
    * answers `attaching`; with no folder, why there is none.

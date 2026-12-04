@@ -24,7 +24,7 @@ export type BackupFailureReason = "disk_full" | "permission" | "other";
 /**
  * Why a close backed up files that did not change since this device's last
  * backup, or its first open of the vault: the store was rewritten (a password
- * change, an unlock-RAM change, a rebuild), the last zip is in another folder
+ * change, an Unlock effort change, a rebuild), the last zip is in another folder
  * than the one in use, it is no longer in its folder, or this device has
  * written none yet.
  */

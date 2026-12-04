@@ -341,7 +341,7 @@ describe("importZipClassificationFromProbe", () => {
   });
 
   it("keeps what a plain-text zip carries and the name of its vault folder", () => {
-    const embedded = { settings: vaultSettingsFixture(), unlockPreset: null };
+    const embedded = { settings: vaultSettingsFixture(), kdf: null };
     expect(
       importZipClassificationFromProbe({
         ok: true,
@@ -426,7 +426,7 @@ describe("createVaultSettingsLocked", () => {
 
   it("locks a .7z until its password test passes", () => {
     expect(createVaultSettingsLocked(sevenZip)).toBe(true);
-    expect(createVaultSettingsLocked({ ...sevenZip, passwordValidated: true })).toBe(false);
+    expect(createVaultSettingsLocked({ ...sevenZip, archivePasswordValidated: true })).toBe(false);
   });
 
   it("does not lock when the file's settings are turned off, or it is stored whole", () => {
@@ -451,7 +451,7 @@ describe("createVaultSettingsLocked", () => {
   it("lets the person walk past the locked name, then asks for it once it can be typed", () => {
     expect(validateCreateVaultStep("identity", sevenZip, [])).toEqual([]);
     expect(
-      validateCreateVaultStep("identity", { ...sevenZip, passwordValidated: true }, []),
+      validateCreateVaultStep("identity", { ...sevenZip, archivePasswordValidated: true }, []),
     ).toEqual(["empty"]);
     expect(canSubmitCreateVault(sevenZip, [])).toBe(false);
   });
@@ -463,6 +463,6 @@ describe("createVaultSettingsLocked", () => {
     expect(status("general", sevenZip)).toBe("waiting");
     expect(status("advanced", sevenZip)).toBe("waiting");
     expect(status("password", sevenZip)).toBe("incomplete");
-    expect(status("general", { ...sevenZip, passwordValidated: true })).toBe("ready");
+    expect(status("general", { ...sevenZip, archivePasswordValidated: true })).toBe("ready");
   });
 });

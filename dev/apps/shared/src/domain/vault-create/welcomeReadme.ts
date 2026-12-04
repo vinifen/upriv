@@ -5,8 +5,7 @@ import {
   serializeWorkspaceSnapshot,
   WORKSPACE_SNAPSHOT_FORMAT_VERSION,
 } from "../file-manager/workspaceSnapshot";
-import { DEFAULT_KDF_UNLOCK_PRESET, kdfParamsFromPreset } from "../vault-settings/kdf";
-import type { KdfUnlockPreset } from "../vault-settings/kdf";
+import { DEFAULT_KDF_COST, kdfCostLabel } from "../vault-settings/kdf";
 import { createVaultImportPackageKind, type ImportDecision } from "./importKind";
 import type { CreateVaultResult } from "./types";
 
@@ -49,11 +48,6 @@ function inlineMarkdownText(value: string): string {
     .replace(/[\\`*_[\]<>|~#]/g, "\\$&");
 }
 
-function unlockRamLabel(preset: KdfUnlockPreset): string {
-  const { memoryKib } = kdfParamsFromPreset(preset);
-  return memoryKib >= 1024 * 1024 ? `${memoryKib / (1024 * 1024)} GiB` : `${memoryKib / 1024} MiB`;
-}
-
 function createdLabel(now: Date, locale: string): string {
   try {
     return new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }).format(now);
@@ -83,7 +77,7 @@ export function vaultGetsWelcomeReadme(result: ImportDecision): boolean {
  * so a new locale needs no code. `undefined` when this create gets no note.
  */
 export function buildVaultWelcomeFiles(
-  result: ImportDecision & Pick<CreateVaultResult, "displayName" | "note" | "unlockPreset">,
+  result: ImportDecision & Pick<CreateVaultResult, "displayName" | "note" | "kdf">,
   { t, locale, now = new Date() }: VaultWelcomeContext,
 ): VaultWelcomeFiles | undefined {
   if (!vaultGetsWelcomeReadme(result)) return undefined;
@@ -100,8 +94,8 @@ export function buildVaultWelcomeFiles(
     field("vault.welcome_readme.field.name", inlineMarkdownText(result.displayName)),
     field("vault.welcome_readme.field.created", createdLabel(now, locale)),
     field(
-      "vault.welcome_readme.field.unlock_ram",
-      unlockRamLabel(result.unlockPreset ?? DEFAULT_KDF_UNLOCK_PRESET),
+      "vault.welcome_readme.field.unlock_effort",
+      kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, locale, t),
     ),
     ...(note ? [field("vault.welcome_readme.field.note", note)] : []),
     "",

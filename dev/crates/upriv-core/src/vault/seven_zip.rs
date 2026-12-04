@@ -23,7 +23,7 @@ use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::paths::VaultRoot;
 use crate::session::{Job, JobKind, ProgressReader};
-use crate::store::{is_reserved_logical, is_skipped_on_import, KdfUnlockPreset, EXPORT_CONFIG_DIR};
+use crate::store::{is_reserved_logical, is_skipped_on_import, KdfCost, EXPORT_CONFIG_DIR};
 
 use super::config_folder::{
     config_member, read_carried_layout, read_carried_settings, ConfigMember, ImportExtras,
@@ -479,7 +479,7 @@ fn import_reader<R: Read + Seek>(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     mut reader: ArchiveReader<R>,
     archive_len: u64,
     extras: ImportExtras<'_>,
@@ -490,7 +490,7 @@ fn import_reader<R: Read + Seek>(
     }
     extras.check()?;
     let layout = archive_layout(&reader)?;
-    fill_new_vault(root, config, new_password, preset, job, |id| {
+    fill_new_vault(root, config, new_password, cost, job, |id| {
         let mut members = MemberIngest {
             root,
             vault_id: id,
@@ -536,7 +536,7 @@ pub fn import_logical_seven_zip(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     archive_bytes: &[u8],
     archive_password: &[u8],
     extras: ImportExtras<'_>,
@@ -549,7 +549,7 @@ pub fn import_logical_seven_zip(
             root,
             config,
             new_password,
-            preset,
+            cost,
             reader,
             archive_bytes.len() as u64,
             extras,
@@ -565,7 +565,7 @@ pub fn import_logical_seven_zip_path(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     archive_path: &Path,
     archive_password: &[u8],
     extras: ImportExtras<'_>,
@@ -574,7 +574,7 @@ pub fn import_logical_seven_zip_path(
     let vault_id = config.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let (reader, len) = open_archive_path(archive_path, archive_password, job)?;
-        import_reader(root, config, new_password, preset, reader, len, extras, job)
+        import_reader(root, config, new_password, cost, reader, len, extras, job)
     })
 }
 
@@ -786,7 +786,13 @@ mode = "encrypted_dir"
 "#,
         )
         .expect("config");
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(
+            &root,
+            config,
+            b"pass-word-ok",
+            crate::test_support::FAST_KDF,
+        )
+        .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs::fs_create_named_file(&root, "notes", "/", "docs").unwrap();
         let err = crate::vault::fs::fs_ensure_folder_path_staged(

@@ -34,6 +34,7 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.vault_settings.1",
     "modal.help.body.vault_settings.2",
     "modal.help.body.vault_settings.3",
+    "modal.help.body.vault_settings.4",
   ],
   backups: ["modal.help.body.backups.1", "modal.help.body.backups.2"],
   system_settings: ["modal.help.body.system_settings.1", "modal.help.body.system_settings.2"],

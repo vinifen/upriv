@@ -1,7 +1,7 @@
 import { RpcError } from "../core-rpc/errors";
 import { parseDeleteMode } from "../delete-mode";
 import { normalizeStoredName } from "../format/storedName";
-import { parseKdfUnlockPreset, type KdfUnlockPreset } from "../vault-settings/kdf";
+import { parseKdfCost, type KdfCost } from "../vault-settings/kdf";
 import {
   STORAGE_MODES,
   type PasswordChangeState,
@@ -46,16 +46,12 @@ function parsePasswordChange(raw: unknown): PasswordChangeState {
   return raw === "pending" || raw === "unfinished" ? raw : "none";
 }
 
-function parseUnlockPreset(raw: unknown): KdfUnlockPreset | undefined {
-  if (raw == null || raw === "") return undefined;
-  if (typeof raw !== "string") {
-    throw new RpcError(INVALID_RESPONSE, "vault: invalid unlockPreset", raw);
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const parsed = parseKdfUnlockPreset(trimmed);
+/** `null` when the header does not read; core never sends a cost out of range. */
+function parseRowKdf(raw: unknown): KdfCost | undefined {
+  if (raw == null) return undefined;
+  const parsed = parseKdfCost(raw);
   if (!parsed) {
-    throw new RpcError(INVALID_RESPONSE, "vault: invalid unlockPreset", raw);
+    throw new RpcError(INVALID_RESPONSE, "vault: invalid kdf", raw);
   }
   return parsed;
 }
@@ -82,7 +78,7 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     lastAccessedWhen: "",
     lastAccessedAt,
     note: typeof r.note === "string" ? r.note : "",
-    unlockPreset: parseUnlockPreset(r.unlockPreset),
+    kdf: parseRowKdf(r.kdf),
     plainLeftover: r.plainLeftover === true,
     outsideBackups: r.outsideBackups === true,
     overwrite: parseDeleteMode(r.overwrite),

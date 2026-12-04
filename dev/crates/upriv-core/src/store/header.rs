@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::index::ChunkVersion;
-use super::kdf::{derive_kek, KdfUnlockPreset, Kek, SALT_LEN};
+use super::kdf::{derive_kek, KdfCost, Kek, ARGON2_LANES, SALT_LEN};
 use super::keys::{wrapped_len, KeyId, Keyring, MAX_KEYS};
 use crate::error::{Result, UprivError};
 use crate::paths;
@@ -105,9 +105,9 @@ impl VaultHeader {
         header_dir(store_dir).join(HEADER_COPY_FILE_NAME)
     }
 
-    /// The unlock cost of the vault's password, from the top block.
-    pub fn unlock_preset(&self) -> Option<KdfUnlockPreset> {
-        self.top.kdf.unlock_preset()
+    /// The unlock effort of the vault's password, from the top block.
+    pub fn kdf_cost(&self) -> Option<KdfCost> {
+        self.top.kdf.cost()
     }
 
     /// The highest generation this header holds, `change`'s included.
@@ -132,13 +132,13 @@ impl HeaderBlock {
 }
 
 impl HeaderKdf {
-    /// Settings at `preset` with a fresh random salt.
-    pub(crate) fn fresh(preset: KdfUnlockPreset) -> Self {
+    /// Settings at `cost`, on [`ARGON2_LANES`] lanes, with a fresh random salt.
+    pub(crate) fn fresh(cost: KdfCost) -> Self {
         Self {
             alg: KDF_ALG.to_string(),
-            memory_kib: preset.memory_kib(),
-            time_cost: preset.time_cost(),
-            parallelism: preset.parallelism(),
+            memory_kib: cost.memory_kib(),
+            time_cost: cost.passes(),
+            parallelism: ARGON2_LANES,
             salt_b64: B64.encode(super::aead::random_bytes::<SALT_LEN>()),
         }
     }
@@ -151,8 +151,10 @@ impl HeaderKdf {
         }
     }
 
-    pub fn unlock_preset(&self) -> Option<KdfUnlockPreset> {
-        KdfUnlockPreset::from_params(self.memory_kib, self.time_cost, self.parallelism)
+    /// The cost these settings state, when it is one Upriv opens with
+    /// ([`KdfCost::from_header`]).
+    pub fn cost(&self) -> Option<KdfCost> {
+        KdfCost::from_header(self.memory_kib, self.time_cost, self.parallelism)
     }
 
     /// True when one derive serves both: the same salt and cost.
@@ -168,22 +170,19 @@ impl HeaderKdf {
     }
 
     /// The KEK `password` derives under these settings. Password bytes are
-    /// used exactly as given.
+    /// used exactly as given. Settings whose cost Upriv does not open with
+    /// derive nothing.
     pub(crate) fn derive_kek(&self, password: &[u8]) -> Result<Kek> {
         let salt = self.salt().ok_or(UprivError::WrongPassword)?;
-        derive_kek(
-            password,
-            &salt,
-            self.memory_kib,
-            self.time_cost,
-            self.parallelism,
-        )
+        let cost = self.cost().ok_or_else(|| UprivError::VaultStoreInvalid {
+            path: PathBuf::from("header/vault.header"),
+            detail: "KDF parameters out of bounds".into(),
+        })?;
+        derive_kek(password, &salt, cost)
     }
 
     fn in_bounds(&self) -> bool {
-        self.alg == KDF_ALG
-            && super::kdf::kdf_params_in_bounds(self.memory_kib, self.time_cost, self.parallelism)
-            && self.salt().is_some()
+        self.alg == KDF_ALG && self.cost().is_some() && self.salt().is_some()
     }
 }
 
@@ -217,7 +216,7 @@ struct HeaderAad<'a> {
 ///
 /// Three fields are absent by design, and each omission is load-bearing:
 ///
-/// - **No `salt`/`m`/`t`/`p`.** An unlock-RAM change keeps the keys and seals
+/// - **No `salt`/`m`/`t`/`p`.** An Unlock effort change keeps the keys and seals
 ///   them under a new salt and cost; binding those here would rewrite every
 ///   chunk for nothing. Which key opens a chunk is the index's to say
 ///   (`chunk_keys`), not the unlock settings'.
@@ -553,10 +552,10 @@ pub fn save_header(store_dir: impl AsRef<Path>, header: &VaultHeader) -> Result<
 }
 
 /// The header of a new vault and its keyring: a new content identity, one
-/// key, generation 1, at `preset` under `password`.
-pub fn create_header(password: &[u8], preset: KdfUnlockPreset) -> Result<(VaultHeader, Keyring)> {
+/// key, generation 1, at `cost` under `password`.
+pub fn create_header(password: &[u8], cost: KdfCost) -> Result<(VaultHeader, Keyring)> {
     let identity = Uuid::new_v4();
-    let kdf = HeaderKdf::fresh(preset);
+    let kdf = HeaderKdf::fresh(cost);
     let kek = kdf.derive_kek(password)?;
     let keys = Keyring::create(identity, kdf, &kek)?;
     Ok((VaultHeader::new(identity, keys.block().clone()), keys))
@@ -580,7 +579,7 @@ mod aad_golden_tests {
             alg: KDF_ALG.into(),
             memory_kib: 32 * 1024,
             time_cost: 3,
-            parallelism: 1,
+            parallelism: ARGON2_LANES,
             salt_b64: "AAAAAAAAAAAAAAAAAAAAAA==".into(),
         }
     }
@@ -599,11 +598,11 @@ mod aad_golden_tests {
         .unwrap();
         assert_eq!(
             wrap,
-            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","kdf":"argon2id","m":32768,"t":3,"p":1,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"wrap"}"#
+            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","kdf":"argon2id","m":32768,"t":3,"p":4,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"wrap"}"#
         );
         assert_eq!(
             index,
-            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","kdf":"argon2id","m":32768,"t":3,"p":1,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"index"}"#
+            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","kdf":"argon2id","m":32768,"t":3,"p":4,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"index"}"#
         );
         assert_eq!(
             chunk,
@@ -618,7 +617,7 @@ mod aad_golden_tests {
 
     /// The three omissions in [`ChunkAad`] are load-bearing for this format —
     /// assert them directly so a future "let's bind more context" edit fails
-    /// here instead of silently making writes O(file) or every unlock-RAM
+    /// here instead of silently making writes O(file) or every Unlock effort
     /// change a rewrite of the vault.
     #[test]
     fn chunk_aad_omits_kdf_material_and_file_size() {
@@ -657,7 +656,7 @@ mod tests {
         let wrapped = vec![0u8; wrapped_len(ids.len())];
         HeaderBlock {
             generation,
-            kdf: HeaderKdf::fresh(KdfUnlockPreset::M32),
+            kdf: HeaderKdf::fresh(crate::test_support::FAST_KDF),
             key_ids: ids.iter().copied().map(KeyId::new).collect(),
             since: KeyId::new(since),
             wrapped_keys_b64: B64.encode(wrapped),
@@ -729,8 +728,11 @@ mod tests {
         short.wrapped_keys_b64 = B64.encode([0u8; 20]);
         assert!(!parses(&header(short, None)));
         let mut cost = block(3, &[1], 1);
-        cost.kdf.memory_kib = crate::store::kdf::MAX_KDF_MEMORY_KIB + 1024;
+        cost.kdf.memory_kib = (crate::store::kdf::MAX_KDF_MEMORY_MIB + 1) * 1024;
         assert!(!parses(&header(cost, None)));
+        let mut one_lane = block(3, &[1], 1);
+        one_lane.kdf.parallelism = 1;
+        assert!(!parses(&header(one_lane, None)));
     }
 
     #[test]

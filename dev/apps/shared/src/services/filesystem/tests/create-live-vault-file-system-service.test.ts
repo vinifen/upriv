@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { RpcError, VAULT_ERROR_CODES, type OsFolderAnswer } from "../../../domain";
+import {
+  CLIPBOARD_UNAVAILABLE,
+  RpcError,
+  VAULT_ERROR_CODES,
+  type OsFolderAnswer,
+} from "../../../domain";
 import {
   createLiveVaultFileSystemService,
   FilePreviewTooLargeError,
@@ -45,6 +50,7 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     held: async () => ({ items: [] }),
     heldRestore: async () => ({ paths: [], revision: 1 }),
     heldDelete: async () => ({ revision: 1, stopped: false }),
+    clipboardWrite: async () => undefined,
     ...overrides,
   };
 }
@@ -535,5 +541,21 @@ describe("tree listings", () => {
       ["/x.md", "file"],
       ["/gone", null],
     ]);
+  });
+
+  it("copies through core and passes its refusal on", async () => {
+    const clipboardWrite = vi.fn(async (_id: string, _text: string) => undefined);
+    await createLiveVaultFileSystemService(rpcStub({ clipboardWrite })).copyText("notes", "secret");
+    expect(clipboardWrite).toHaveBeenCalledWith("notes", "secret");
+
+    const none = new RpcError(CLIPBOARD_UNAVAILABLE, "no sensitive clipboard");
+    const refused = createLiveVaultFileSystemService(
+      rpcStub({
+        clipboardWrite: async () => {
+          throw none;
+        },
+      }),
+    );
+    await expect(refused.copyText("notes", "secret")).rejects.toBe(none);
   });
 });

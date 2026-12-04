@@ -24,9 +24,9 @@ export {
   createAsyncVaultFileSystemService,
 } from "./fileSystem";
 export {
-  clearMockVaultUnlockPreset,
-  getMockVaultUnlockPreset,
-  setMockVaultUnlockPreset,
+  clearMockVaultKdfCost,
+  getMockVaultKdfCost,
+  setMockVaultKdfCost,
 } from "../services/vault/mockVaultHeaderKdf";
 export { createMockVaultGroupService } from "../services/vault-groups/createMockVaultGroupService";
 export type {

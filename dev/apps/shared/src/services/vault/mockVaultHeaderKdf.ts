@@ -1,27 +1,22 @@
-import { DEFAULT_KDF_UNLOCK_PRESET, type KdfUnlockPreset } from "../../domain/vault-settings/kdf";
+import { DEFAULT_KDF_COST, type KdfCost } from "../../domain/vault-settings/kdf";
 
-/** Mock `store/header/vault.header` unlock preset — not persisted in `config.toml`. */
-const RUNTIME_PRESETS = new Map<string, KdfUnlockPreset>();
+/** Mock `store/header/vault.header` unlock effort — not persisted in `config.toml`. */
+const RUNTIME_COSTS = new Map<string, KdfCost>();
 
-const SEEDED_PRESETS: Record<string, KdfUnlockPreset> = {
-  "my-encrypted-notes": "256mib",
-  "vault-example-2": "256mib",
-  "cold-storage": "1gib",
-  "personal-photos": "256mib",
-  "work-documents": "256mib",
+/** Seeded vaults off the default effort; every other one has the default. */
+const SEEDED_COSTS: Record<string, KdfCost> = {
+  "cold-storage": { memoryMib: 1024, passes: 4 },
 };
 
-/** Always returns a preset — every vault header has unlock cost (default if unseeded). */
-export function getMockVaultUnlockPreset(vaultId: string): KdfUnlockPreset {
-  const runtime = RUNTIME_PRESETS.get(vaultId);
-  if (runtime) return runtime;
-  return SEEDED_PRESETS[vaultId] ?? DEFAULT_KDF_UNLOCK_PRESET;
+/** Always an effort — every vault header has one (the default when unseeded). */
+export function getMockVaultKdfCost(vaultId: string): KdfCost {
+  return RUNTIME_COSTS.get(vaultId) ?? SEEDED_COSTS[vaultId] ?? DEFAULT_KDF_COST;
 }
 
-export function setMockVaultUnlockPreset(vaultId: string, preset: KdfUnlockPreset): void {
-  RUNTIME_PRESETS.set(vaultId, preset);
+export function setMockVaultKdfCost(vaultId: string, cost: KdfCost): void {
+  RUNTIME_COSTS.set(vaultId, cost);
 }
 
-export function clearMockVaultUnlockPreset(vaultId: string): void {
-  RUNTIME_PRESETS.delete(vaultId);
+export function clearMockVaultKdfCost(vaultId: string): void {
+  RUNTIME_COSTS.delete(vaultId);
 }

@@ -141,7 +141,7 @@ pub enum PartialWork {
     VaultExport,
     /// Back up now.
     BackupSave,
-    /// The backup a close or a password / unlock-RAM change writes.
+    /// The backup a close or a password / Unlock effort change writes.
     Backup,
     /// A copy of backup zips into a chosen folder.
     BackupExport,

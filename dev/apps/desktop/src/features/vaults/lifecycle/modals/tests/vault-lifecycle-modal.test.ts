@@ -2,10 +2,16 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { VaultListItem, VaultRowWork } from "@upriv/shared";
+import type { ErrorMessage, VaultListItem, VaultRowWork } from "@upriv/shared";
 import { VaultLifecycleModal } from "../VaultLifecycleModal";
 
-vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      params ? `${key}${JSON.stringify(params)}` : key,
+    locale: "en",
+  }),
+}));
 vi.mock("@/platform/services", () => ({
   useVaultLifecycleService: () => ({ validateLifecyclePassword: (value: string) => value !== "" }),
 }));
@@ -70,5 +76,45 @@ describe("VaultLifecycleModal while an open runs", () => {
   it("drops the line once Stop waits for the open to end", () => {
     show({ ...running(Date.now()), stop: "stopping", stoppingSince: Date.now() });
     expect(screen.queryByText("unlock.step.unlock_keys")).toBeNull();
+  });
+});
+
+describe("VaultLifecycleModal before the password", () => {
+  function ask(vault: VaultListItem, verifyError: ErrorMessage | null = null) {
+    render(
+      createElement(VaultLifecycleModal, {
+        vault,
+        open: true,
+        verifyError,
+        destination: { outcome: "off" },
+        onClose: () => {},
+        onConfirm: () => {},
+        onStop: () => {},
+        onRebuild: () => {},
+      }),
+    );
+  }
+  const closed = { ...NOTES, session: null } as unknown as VaultListItem;
+
+  it("names the unlock effort the header states, and nothing when it did not read", () => {
+    ask({ ...closed, kdf: { memoryMib: 1536, passes: 4 } } as VaultListItem);
+    const line = screen.getByText(/^unlock\.effort/).textContent ?? "";
+    expect(line).toContain("vault.kdf.cost");
+    expect(line).toContain("vault.kdf.memory_gib");
+    expect(line).toContain("1.5");
+    cleanup();
+    ask(closed);
+    expect(screen.queryByText(/^unlock\.effort/)).toBeNull();
+  });
+
+  it("shows a refusal for lack of RAM with its sizes", () => {
+    ask(closed, {
+      key: "error.insufficient_ram_free",
+      params: { needed: "320.0 MB", available: "200.0 MB" },
+    });
+    expect(
+      screen.getByText('error.insufficient_ram_free{"needed":"320.0 MB","available":"200.0 MB"}'),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "unlock.rebuild" })).toBeNull();
   });
 });

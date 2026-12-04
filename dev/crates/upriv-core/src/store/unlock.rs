@@ -119,20 +119,28 @@ struct Keks<'a> {
 }
 
 impl Keks<'_> {
-    /// The KEK of `kdf`. `None` when its settings cannot derive one; a lack of
-    /// RAM fails the unlock.
+    /// The KEK of `kdf`. `None` when its settings cannot derive one.
     fn of(&mut self, kdf: &HeaderKdf) -> Result<Option<Kek>> {
         if let Some((_, kek)) = self.derived.iter().find(|(seen, _)| seen.same_lock(kdf)) {
             return Ok(Some(kek.clone()));
         }
-        match kdf.derive_kek(self.password) {
-            Ok(kek) => {
-                self.derived.push((kdf.clone(), kek.clone()));
-                Ok(Some(kek))
-            }
-            Err(UprivError::InsufficientRam) => Err(UprivError::InsufficientRam),
-            Err(_) => Ok(None),
+        let kek = block_kek(kdf.derive_kek(self.password))?;
+        if let Some(kek) = &kek {
+            self.derived.push((kdf.clone(), kek.clone()));
         }
+        Ok(kek)
+    }
+}
+
+/// What a block's derive means for the unlock: a lack of RAM, or a derive
+/// that could not run (its threads did not start), fails the unlock, so it
+/// never reads as a wrong password and never counts for the unlock limit.
+/// Any other error is a block whose settings derive nothing.
+fn block_kek(derive: Result<Kek>) -> Result<Option<Kek>> {
+    match derive {
+        Ok(kek) => Ok(Some(kek)),
+        Err(error @ (UprivError::InsufficientRam { .. } | UprivError::Io(_))) => Err(error),
+        Err(_) => Ok(None),
     }
 }
 
@@ -527,15 +535,45 @@ fn log_store_event(store_dir: &Path, event: &str, file_name: &str) {
 mod tests {
     use super::*;
     use crate::store::chunk::write_logical_file;
-    use crate::store::{create_empty_store, flush_index, open_store, KdfUnlockPreset};
+    use crate::store::{create_empty_store, flush_index, open_store};
+    use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"unlock-rule-ok";
+
+    /// A derive that cannot run fails the unlock as itself; only settings that
+    /// derive nothing let the unlock try the other blocks.
+    #[test]
+    fn a_derive_that_cannot_run_fails_the_unlock_and_never_reads_as_a_wrong_password() {
+        let no_threads = UprivError::Io(std::io::Error::other("the threads did not start"));
+        assert!(matches!(block_kek(Err(no_threads)), Err(UprivError::Io(_))));
+        let short = UprivError::InsufficientRam {
+            needed: 2,
+            available: Some(1),
+        };
+        assert!(matches!(
+            block_kek(Err(short)),
+            Err(UprivError::InsufficientRam {
+                needed: 2,
+                available: Some(1)
+            })
+        ));
+        let out_of_bounds = UprivError::VaultStoreInvalid {
+            path: "header/vault.header".into(),
+            detail: "KDF parameters out of bounds".into(),
+        };
+        assert!(matches!(block_kek(Err(out_of_bounds)), Ok(None)));
+        assert!(matches!(
+            block_kek(Err(UprivError::WrongPassword)),
+            Ok(None)
+        ));
+        assert!(matches!(block_kek(Ok(Kek::new([1u8; 32]))), Ok(Some(_))));
+    }
 
     #[test]
     fn a_failed_unlock_reads_four_blobs_at_most() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         for at in 0..10 {
             let path = format!("{at}.txt");
@@ -555,7 +593,7 @@ mod tests {
     fn the_other_files_are_written_only_from_a_header_and_index_that_opened() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let header_copy = VaultHeader::copy_path(&dir);
         let original = crate::host_fs::read(&header_copy).unwrap();
         crate::host_fs::write(&header_copy, b"torn").unwrap();
@@ -576,7 +614,7 @@ mod tests {
     fn a_twin_written_again_replaces_the_old_file_erased() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let header_copy = VaultHeader::copy_path(&dir);
         crate::host_fs::write(&header_copy, b"an older header").unwrap();
         let seen = crate::test_support::keep_file(&header_copy);
@@ -600,7 +638,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let primary = VaultHeader::path(&dir);
         let original = crate::host_fs::read(&primary).unwrap();
         std::fs::set_permissions(&primary, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -624,7 +662,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let primary = super::super::index::index_path(&dir);
         let copy = super::super::index::index_copy_path(&dir);
         let older_copy = crate::host_fs::read(&copy).unwrap();

@@ -20,7 +20,7 @@ use upriv_core::{
     promote_backup_save, read_import_archive_bytes, read_import_zip_bytes_settings,
     read_import_zip_settings, save_backup_now, seven_zip_export_available, sweep_unfinished,
     vault_list_item, BlockedItems, ChosenItem, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
-    ImportZipProbe, ImportedVault, KdfUnlockPreset, OsFolder, PreviewKind, VaultConfig, VaultRoot,
+    ImportZipProbe, ImportedVault, KdfCost, OsFolder, PreviewKind, VaultConfig, VaultRoot,
     ZipImportClass,
 };
 
@@ -153,6 +153,15 @@ struct VaultFsMoveParams {
     to_folder_path: String,
 }
 
+/// A copy made in an open vault's file manager. The text is wiped once it
+/// is on the clipboard, and never reaches a log or an error.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaultFsClipboardParams {
+    id: String,
+    text: SecretString,
+}
+
 /// A delete of files and folders, in one seal. The file manager names it
 /// with `job`, so `job_cancel` stops its overwrite; a delete with none (a
 /// phone dropping a file its import could not finish) runs with no job.
@@ -263,8 +272,8 @@ struct VaultImportZipParams {
 struct VaultImport7zParams {
     settings: VaultConfig,
     password: SecretString,
-    #[serde(default)]
-    unlock_preset: Option<KdfUnlockPreset>,
+    /// The unlock effort the new store is sealed with.
+    kdf: KdfCost,
     #[serde(default)]
     content_b64: Option<String>,
     #[serde(default)]
@@ -284,8 +293,8 @@ struct VaultImport7zParams {
 struct VaultImportFilesZipParams {
     settings: VaultConfig,
     password: SecretString,
-    #[serde(default)]
-    unlock_preset: Option<KdfUnlockPreset>,
+    /// The unlock effort the new store is sealed with.
+    kdf: KdfCost,
     #[serde(default)]
     content_b64: Option<String>,
     #[serde(default)]
@@ -303,8 +312,8 @@ struct VaultImportFilesZipParams {
 struct VaultImportOsPathParams {
     settings: VaultConfig,
     password: SecretString,
-    #[serde(default)]
-    unlock_preset: Option<KdfUnlockPreset>,
+    /// The unlock effort the new store is sealed with.
+    kdf: KdfCost,
     /// The chosen file or folder.
     archive_path: String,
     job: String,
@@ -863,6 +872,23 @@ pub(super) fn vault_fs_move(params: Value) -> RpcResponse {
     }
 }
 
+/// Put a copy made in an open vault's file manager on the system clipboard,
+/// marked sensitive and cleared at the vault's close while still in place.
+pub(super) fn vault_fs_clipboard_write(params: Value) -> RpcResponse {
+    let parsed: VaultFsClipboardParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_vault_root() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match upriv_core::clipboard::write_for_vault(&root, parsed.id.trim(), parsed.text.as_str()) {
+        Ok(()) => ok(Value::Null),
+        Err(error) => map_core_err(error),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VaultDeleteParams {
@@ -1085,7 +1111,6 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
         Err(response) => return response,
     };
     let archive_pw = secret_bytes(parsed.archive_password.as_ref());
-    let preset = parsed.unlock_preset.unwrap_or(KdfUnlockPreset::M256);
     let extras = ImportExtras {
         welcome: parsed
             .welcome
@@ -1103,7 +1128,7 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
             &root,
             parsed.settings,
             parsed.password.as_bytes(),
-            preset,
+            parsed.kdf,
             Path::new(path),
             archive_pw,
             extras,
@@ -1118,7 +1143,7 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
             &root,
             parsed.settings,
             parsed.password.as_bytes(),
-            preset,
+            parsed.kdf,
             &bytes,
             archive_pw,
             extras,
@@ -1178,7 +1203,6 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let preset = parsed.unlock_preset.unwrap_or(KdfUnlockPreset::M256);
     let extras = ImportExtras {
         welcome: parsed
             .welcome
@@ -1196,7 +1220,7 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
             &root,
             parsed.settings,
             parsed.password.as_bytes(),
-            preset,
+            parsed.kdf,
             Path::new(path),
             extras,
             &parsed.job,
@@ -1207,7 +1231,7 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
                 &root,
                 parsed.settings,
                 parsed.password.as_bytes(),
-                preset,
+                parsed.kdf,
                 &bytes,
                 extras,
                 &parsed.job,
@@ -1239,7 +1263,6 @@ pub(super) fn vault_import_os_path(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let preset = parsed.unlock_preset.unwrap_or(KdfUnlockPreset::M256);
     let blocked_items = if parsed.leave_out {
         BlockedItems::LeaveOut
     } else {
@@ -1249,7 +1272,7 @@ pub(super) fn vault_import_os_path(params: Value) -> RpcResponse {
         &root,
         parsed.settings,
         parsed.password.as_bytes(),
-        preset,
+        parsed.kdf,
         Path::new(path),
         parsed
             .welcome
@@ -1476,8 +1499,8 @@ fn probe_ok_body(
         }
         body["settings"] = value;
     }
-    if let Some(preset) = parsed.unlock_preset {
-        body["unlockPreset"] = serde_json::to_value(preset).unwrap_or(Value::Null);
+    if let Some(cost) = parsed.kdf {
+        body["kdf"] = json!(cost);
     }
     body
 }

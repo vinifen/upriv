@@ -29,7 +29,7 @@ export interface CoreJobEvents<Meta extends object, Result> {
 /**
  * One job that core runs and `job_status` measures: a vault export, Back up
  * now, a backup export, Export data folder, the removal of a leftover folder,
- * a password, unlock-RAM, or Storage change, the rebuild of a lost index, or
+ * a password, Unlock effort, or Storage change, the rebuild of a lost index, or
  * an import into a vault. The vault list owns it, so it keeps running when
  * the window that started it closes. One at a time. It has no time limit: it
  * ends when it is done, fails, or is stopped.

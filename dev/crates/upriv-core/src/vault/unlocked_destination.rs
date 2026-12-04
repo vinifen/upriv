@@ -63,8 +63,7 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::EncryptedSwitch;
     use crate::folder_list::UNLOCKED_CONTAINER;
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::{quiet_config, unlocked_rows, vault_root_with};
+    use crate::test_support::{quiet_config, unlocked_rows, vault_root_with, FAST_KDF};
     use crate::vault::create_vault;
 
     /// A closed vault `notes` whose unlocked folder row on this device is
@@ -78,7 +77,7 @@ mod tests {
         let mut config = quiet_config("notes", "Notes");
         unlocked_rows(&mut config, &[&places]);
         edit(&mut config);
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         (tmp, root, places)
     }
 

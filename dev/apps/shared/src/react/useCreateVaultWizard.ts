@@ -13,7 +13,8 @@ import {
   CREATE_VAULT_STEPS,
   createEmptyCreateVaultDraft,
   createVaultImportNeedsArchivePassword,
-  createVaultSetsPassword,
+  createVaultNewPassword,
+  createVaultPasswords,
   createVaultWizardInitialState,
   createVaultWizardReducer,
   firstInvalidCreateVaultField,
@@ -40,6 +41,7 @@ import {
   type EmbeddedVaultSettings,
   type ImportZipClassification,
   type CreateVaultFocusField,
+  type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
   type VaultGroup,
@@ -78,7 +80,7 @@ export interface UseCreateVaultWizardOptions {
    * Enqueue create (list row + pipeline). Must throw synchronously to keep the
    * wizard open (import / duplicate id). Do not await Argon2 here.
    */
-  onCreate: (result: CreateVaultResult, password: string) => void;
+  onCreate: (result: CreateVaultResult, passwords: CreateVaultPasswords) => void;
   onClose: () => void;
   /** A `.7z` test runs as the core job `job`; it has no time limit, and Stop ends it. */
   testImportPassword: (
@@ -132,13 +134,15 @@ export function useCreateVaultWizard<
   );
   const view = useMemo(() => selectCreateVaultWizardView(state, context), [state, context]);
 
-  const setsPassword = createVaultSetsPassword(state.draft);
-  const { password, displayName, passwordHint, note } = state.draft;
+  const { displayName, passwordHint, note } = state.draft;
   const vaultText = useMemo(
     () => vaultPublicText({ displayName, passwordHint, note }),
     [displayName, passwordHint, note],
   );
-  const passwordWeakness = usePasswordWeakness(setsPassword ? password : "", vaultText);
+  const passwordWeakness = usePasswordWeakness(
+    createVaultNewPassword(state.draft) ?? "",
+    vaultText,
+  );
   /** When the footer notice appeared: the second half of a double click must not answer it. */
   const weaknessNoticeAt = useRef(0);
 
@@ -316,7 +320,8 @@ export function useCreateVaultWizard<
     if (!createVaultImportNeedsArchivePassword(state.draft)) return;
     const generation = (passwordTestGen.current += 1);
     dispatch({ type: "importPasswordTestStarted" });
-    const password = state.draft.password;
+    const password = state.draft.archivePassword;
+    const path = state.draft.importFilePath;
     const job = newJobId();
     passwordTestJob.current = job;
     setPasswordTestStartedAt(Date.now());
@@ -330,7 +335,7 @@ export function useCreateVaultWizard<
         const probed = await testImportPassword(
           password,
           {
-            path: state.draft.importFilePath,
+            path,
             fileName: state.draft.importFileName,
             kind: state.draft.importKind,
           },
@@ -346,7 +351,9 @@ export function useCreateVaultWizard<
       if (passwordTestJob.current === job) passwordTestJob.current = null;
       if (passwordTestGen.current !== generation) return;
       setPasswordTestStartedAt(null);
-      if (stopped) {
+      // A password or a file changed while the test ran: its answer is not about them.
+      const current = draftRef.current;
+      if (stopped || current.archivePassword !== password || current.importFilePath !== path) {
         dispatch({ type: "importPasswordTestStopped" });
         return;
       }
@@ -399,7 +406,10 @@ export function useCreateVaultWizard<
       }
       if (Date.now() - weaknessNoticeAt.current < ROW_ROLE_GUARD_MS) return;
     }
-    void onCreate(buildCreateVaultResult(state.draft, existingVaultIds), state.draft.password);
+    void onCreate(
+      buildCreateVaultResult(state.draft, existingVaultIds),
+      createVaultPasswords(state.draft),
+    );
     handleClose();
   }, [
     state.draft,
@@ -493,6 +503,7 @@ export function useCreateVaultWizard<
             step,
             lastFocusByStep.current[step],
             visitedSteps.current.has(step),
+            draftRef.current,
           );
     visitedSteps.current.add(step);
     if (!target) return;

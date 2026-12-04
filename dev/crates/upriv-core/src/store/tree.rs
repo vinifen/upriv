@@ -409,9 +409,8 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::store::{
-        create_empty_store, flush_index, open_store, write_logical_file, KdfUnlockPreset,
-    };
+    use crate::store::{create_empty_store, flush_index, open_store, write_logical_file};
+    use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"tree-ops-password";
 
@@ -432,7 +431,7 @@ mod tests {
     fn mkdir_rename_move_delete_round_trip() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         mkdir_logical(&mut opened.index, "docs").unwrap();
         write_logical_file(&dir, &opened.keys, &mut opened.index, "docs/a.txt", b"hi").unwrap();
@@ -506,7 +505,7 @@ mod tests {
     fn rename_keeps_working_when_parent_dir_node_is_missing() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(&dir, &opened.keys, &mut opened.index, "docs/a.txt", b"hi").unwrap();
         assert!(opened.index.find("docs").is_none());

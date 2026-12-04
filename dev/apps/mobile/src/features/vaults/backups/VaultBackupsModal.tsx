@@ -1179,12 +1179,12 @@ function BackupRow({
                 </>
               ) : null}
             </Text>
-            {entry.lowerUnlockRam ? (
+            {entry.weakerUnlock ? (
               <Text style={[typography.caption, { color: colors.vaultStatusRecovery }]}>
-                {t("modal.backup.lower_unlock_ram")}
+                {t("modal.backup.weaker_unlock")}
               </Text>
-            ) : entry.higherUnlockRam ? (
-              <Text style={typography.caption}>{t("modal.backup.higher_unlock_ram")}</Text>
+            ) : entry.strongerUnlock ? (
+              <Text style={typography.caption}>{t("modal.backup.stronger_unlock")}</Text>
             ) : null}
             {entry.differentPassword ? (
               <Text style={typography.caption}>{t("modal.backup.different_password")}</Text>

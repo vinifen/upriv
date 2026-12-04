@@ -201,7 +201,8 @@ export function useVaultInfoData({
     vault?.lastAccessedWhen,
     vault?.lastAccessedAt,
     vault?.hidden,
-    vault?.unlockPreset,
+    vault?.kdf?.memoryMib,
+    vault?.kdf?.passes,
     vault?.keyCount,
     vault?.passwordChange,
     vaultService,
@@ -221,7 +222,7 @@ export function useVaultInfoData({
     return {
       vault,
       settings: landed.settings,
-      kdfPreset: vault.unlockPreset ?? null,
+      kdf: vault.kdf ?? null,
       groupName,
       groupHidden,
       backupSections: landed.backupSections,

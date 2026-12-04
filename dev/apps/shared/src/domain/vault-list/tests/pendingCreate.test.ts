@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCreateVaultResult } from "../../vault-create";
 import { createVaultDraftFixture } from "../../vault-create/tests/fixtures";
 import type { VaultGroup } from "../../vault-groups/types";
+import { kdfChoiceFromCost } from "../../vault-settings";
 import {
   applyPendingCreateGroupEffect,
   buildCreatingVaultListItem,
@@ -36,7 +37,7 @@ describe("buildCreatingVaultListItem", () => {
         note: "trips",
         passwordHint: "hint",
         hidden: true,
-        kdf: { unlock_preset: "128mib" },
+        kdf: kdfChoiceFromCost({ memoryMib: 128, passes: 12 }),
       }),
       [],
     );
@@ -50,7 +51,7 @@ describe("buildCreatingVaultListItem", () => {
       lastAccessedWhen: "",
       lastAccessedAt: "",
       note: "trips",
-      unlockPreset: "128mib",
+      kdf: { memoryMib: 128, passes: 12 },
     });
   });
 });

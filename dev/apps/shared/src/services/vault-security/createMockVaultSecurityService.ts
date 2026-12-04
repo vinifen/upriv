@@ -2,7 +2,7 @@ import { RpcError } from "../../domain/core-rpc/errors";
 import { delayMs } from "../../domain/timing/delay";
 import { VAULT_ERROR_CODES } from "../../domain/vault/errors/codes";
 import type { VaultStorage } from "../../domain/vault-settings";
-import { setMockVaultUnlockPreset } from "../vault/mockVaultHeaderKdf";
+import { setMockVaultKdfCost } from "../vault/mockVaultHeaderKdf";
 import type { VaultSecurityService } from "./VaultSecurityService";
 
 /**
@@ -53,11 +53,11 @@ export function createMockVaultSecurityService(
       rejectWrongPassword(input.password);
       return { unreadable: 0, keyCopies: "done" };
     },
-    async changeKdfPreset(vaultId, input) {
+    async changeKdf(vaultId, input) {
       await delayMs(MOCK_CHANGE_KDF_MS);
       rejectWrongPassword(input.currentPassword);
-      setMockVaultUnlockPreset(vaultId, input.nextPreset);
-      return { keyCopies: "done", lowerUnlockRamBackups: 0 };
+      setMockVaultKdfCost(vaultId, input.kdf);
+      return { keyCopies: "done", weakerUnlockBackups: 0 };
     },
     async changeStorage(vaultId, input) {
       const current = hooks?.storageOf?.(vaultId);

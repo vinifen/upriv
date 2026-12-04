@@ -44,6 +44,7 @@ describe("parseJobStatus", () => {
   it("reads the step of a job made of steps, and no other", () => {
     const status = (step: unknown) =>
       parseJobStatus({ running: true, bytesDone: 0, bytesTotal: 0, step })?.step;
+    expect(status("applying_effort")).toBe("applying_effort");
     expect(status("rewriting_files")).toBe("rewriting_files");
     expect(status("updating_key_copies")).toBe("updating_key_copies");
     expect(status("updating_sizes")).toBe("updating_sizes");

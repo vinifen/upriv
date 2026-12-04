@@ -31,6 +31,7 @@ import {
   UPRIV_WORKSPACE_PATH,
 } from "../domain/file-manager/workspaceSnapshot";
 import { RpcError } from "../domain/core-rpc/errors";
+import { CLIPBOARD_UNAVAILABLE } from "../domain/file-manager/vaultClipboard";
 import { VAULT_ERROR_CODES } from "../domain/vault/errors/codes";
 import { getMockFileContent, getMockVaultFileTree } from "./fileTree";
 import type {
@@ -550,6 +551,13 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
       throw new RpcError(VAULT_ERROR_CODES.HELD_NOT_FOUND, `not held: ${names.join(", ")}`);
     },
     deleteHeld: async () => ({ revision: 0, stopped: false }),
+    // The in-memory file manager has no core behind it: a copy goes the plain way.
+    copyText: async () => {
+      throw new RpcError(
+        CLIPBOARD_UNAVAILABLE,
+        "the in-memory file manager has no sensitive clipboard",
+      );
+    },
     previewFits: async (vaultId, path) => ({
       fits: true,
       size: mockFileBytes(vaultId, path).byteLength,

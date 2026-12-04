@@ -13,6 +13,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_already_exists: "error.vault_already_exists",
   vault_unlock_blocked: "error.vault_unlock_blocked",
   insufficient_ram: "error.insufficient_ram",
+  key_not_reproducible: "error.key_not_reproducible",
   insufficient_ram_export: "error.insufficient_ram_export",
   vault_store_invalid: "error.vault_store_invalid",
   vault_groups_invalid: "error.vault_groups_invalid",
@@ -48,7 +49,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_must_be_closed: "error.vault_must_be_closed",
   vault_busy: "error.vault_busy",
   password_unchanged: "vault.change_password.same_as_current",
-  unlock_ram_unchanged: "vault.change_kdf.same_as_current",
+  kdf_unchanged: "vault.change_kdf.same_as_current",
   storage_unchanged: "vault.change_storage.same_as_current",
   export_destination_reserved: "error.export_destination_reserved",
   backup_in_use: "error.backup_in_use",
@@ -108,7 +109,7 @@ export function offersVaultRebuild(key: I18nKey | null): boolean {
 /**
  * A refused vault password (wrong, an earlier one, one that cannot settle a
  * pending change, or the unlock limit): mark the password field, not the
- * form. Password and unlock-RAM change, Finish, and a `.7z` export.
+ * form. Password and Unlock effort change, Finish, and a `.7z` export.
  */
 export function errorOnPasswordField(key: I18nKey | null): boolean {
   return (

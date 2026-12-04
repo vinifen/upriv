@@ -1,14 +1,15 @@
 import { useEffect, useId, useState } from "react";
 import { Button, JobStepLine, JobStopButton, Modal, PasswordInput } from "@/components/ui";
 import { useTranslation } from "@/i18n";
-import type { I18nKey } from "@/i18n/types";
 import {
+  kdfCostLabel,
   lifecycleBusyLabelKey,
   offersVaultRebuild,
   requireVaultErrorI18nKey,
   resolveVaultPasswordHint,
   unlockFolderLine,
   VAULT_ERROR_CODES,
+  type ErrorMessage,
   type UnlockedDestination,
   type VaultListItem,
   type VaultRowWork,
@@ -29,7 +30,8 @@ interface VaultLifecycleModalProps {
   pipelineStep?: number;
   /** The open in flight for this vault: its clock and its Stop. */
   work?: VaultRowWork | null;
-  verifyErrorKey?: I18nKey | null;
+  /** Why the last try failed; a lack of RAM names its sizes. */
+  verifyError?: ErrorMessage | null;
   /** Prefill after a failed attempt — the field, not the session RAM map. */
   initialPassword?: string;
   /**
@@ -53,7 +55,8 @@ interface VaultLifecycleModalProps {
  * vault's own data. A password change that did not finish asks for the new
  * password. Before the password it names where the files will appear: a
  * plain-text vault's folder, or an encrypted vault's mount point while its
- * folder is on.
+ * folder is on; and the unlock effort its header states, which sets how long
+ * the unlock takes.
  */
 export function VaultLifecycleModal({
   vault,
@@ -61,7 +64,7 @@ export function VaultLifecycleModal({
   submitting = false,
   pipelineStep = 0,
   work = null,
-  verifyErrorKey = null,
+  verifyError = null,
   initialPassword,
   destination = null,
   onClose,
@@ -69,7 +72,7 @@ export function VaultLifecycleModal({
   onStop,
   onRebuild,
 }: VaultLifecycleModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const lifecycleService = useVaultLifecycleService();
   const passwordId = useId();
   const [password, setPassword] = useState("");
@@ -93,9 +96,9 @@ export function VaultLifecycleModal({
   }, [open, vault?.id, initialPassword]);
 
   useEffect(() => {
-    if (!verifyErrorKey) return;
-    setError(t(verifyErrorKey));
-  }, [t, verifyErrorKey]);
+    if (!verifyError) return;
+    setError(t(verifyError.key, verifyError.params));
+  }, [t, verifyError]);
 
   if (!open || !vault) return null;
 
@@ -111,9 +114,10 @@ export function VaultLifecycleModal({
   const canSubmit = !submitting && lifecycleService.validateLifecyclePassword(password);
   const passwordHint = resolveVaultPasswordHint(vault);
   // Shown for the password that found the index or header lost; editing it hides the offer.
-  const rebuildOffered = !submitting && error !== null && offersVaultRebuild(verifyErrorKey);
+  const rebuildOffered =
+    !submitting && error !== null && offersVaultRebuild(verifyError?.key ?? null);
   const headerLost =
-    verifyErrorKey === requireVaultErrorI18nKey(VAULT_ERROR_CODES.HEADER_UNREADABLE);
+    verifyError?.key === requireVaultErrorI18nKey(VAULT_ERROR_CODES.HEADER_UNREADABLE);
   const busyKey = lifecycleBusyLabelKey("unlock", pipelineStep);
 
   return (
@@ -155,6 +159,11 @@ export function VaultLifecycleModal({
           line={folderAnswer ? unlockFolderLine(folderAnswer, mode) : null}
           checkingKey="unlock.folder.checking"
         />
+        {vault.kdf ? (
+          <p className="text-xs leading-relaxed text-on-surface-variant">
+            {t("unlock.effort", { effort: kdfCostLabel(vault.kdf, locale, t) })}
+          </p>
+        ) : null}
         <div className="space-y-2">
           <SettingsField label={t("unlock.password")} htmlFor={passwordId}>
             <PasswordInput

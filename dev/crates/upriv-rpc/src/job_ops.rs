@@ -47,7 +47,7 @@ fn parse<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, RpcResponse> 
 /// How far the job got. `running: false` before it starts and once it ended;
 /// the request's own reply tells those apart. `stoppable: false` once the job
 /// is in its last step. `step` names what a job made of steps does now (a
-/// password change, an unlock-RAM change, a delete), `null` for the others.
+/// password change, an Unlock effort change, a delete), `null` for the others.
 pub(super) fn status(params: Value) -> RpcResponse {
     let parsed: JobParams = match parse(params) {
         Ok(parsed) => parsed,

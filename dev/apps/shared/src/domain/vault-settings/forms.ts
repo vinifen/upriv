@@ -1,6 +1,7 @@
 import { configEditGateAllows } from "../edit-policy/policy";
 import type { VaultDisplayStatus } from "../vault/types";
-import { kdfPresetIsDowngrade, type KdfUnlockPreset } from "./kdf";
+import { kdfCostIsWeaker, kdfCostsEqual, type KdfCost } from "./kdf";
+import { kdfCostFromChoice, type KdfField } from "./kdfInput";
 import type { VaultStorage } from "./types";
 
 export interface ChangePasswordFieldsState {
@@ -18,9 +19,11 @@ export const EMPTY_CHANGE_PASSWORD_FIELDS: ChangePasswordFieldsState = {
   passwordHint: "",
 };
 
+/** The Unlock effort screen: the password, then Memory to open and Passes. */
 export interface ChangeKdfFieldsState {
   password: string;
-  nextPreset: KdfUnlockPreset;
+  memory: KdfField;
+  passes: KdfField;
 }
 
 export function changePasswordFormIsDirty(fields: ChangePasswordFieldsState): boolean {
@@ -54,30 +57,35 @@ export function changePasswordFormCanSubmit(fields: {
   );
 }
 
-/** Unlock cost always comes from `store/header/vault.header` (never `config.toml`). */
-export function changeKdfFormIsDirty(fields: {
-  password: string;
-  nextPreset: KdfUnlockPreset;
-  currentPreset: KdfUnlockPreset;
-}): boolean {
-  if (fields.password.length > 0) return true;
-  return fields.nextPreset !== fields.currentPreset;
+/**
+ * The effort the screen's two fields save, read as Save reads them. The
+ * current effort comes from `store/header/vault.header` (never `config.toml`).
+ */
+export function changeKdfFormCost(
+  fields: Pick<ChangeKdfFieldsState, "memory" | "passes">,
+): KdfCost {
+  return kdfCostFromChoice(fields);
 }
 
-export function changeKdfFormCanSubmit(fields: {
-  password: string;
-  nextPreset: KdfUnlockPreset;
-  currentPreset: KdfUnlockPreset;
-  /** An unlock-RAM change requires `vault_closed`. */
-  vaultListStatus: VaultDisplayStatus;
-  submitting?: boolean;
-}): boolean {
+export function changeKdfFormIsDirty(fields: ChangeKdfFieldsState & { current: KdfCost }): boolean {
+  if (fields.password.length > 0) return true;
+  return !kdfCostsEqual(changeKdfFormCost(fields), fields.current);
+}
+
+export function changeKdfFormCanSubmit(
+  fields: ChangeKdfFieldsState & {
+    current: KdfCost;
+    /** An Unlock effort change requires `vault_closed`. */
+    vaultListStatus: VaultDisplayStatus;
+    submitting?: boolean;
+  },
+): boolean {
   if (fields.submitting) return false;
   if (!configEditGateAllows("vault_closed", { vaultStatus: fields.vaultListStatus })) {
     return false;
   }
   if (fields.password.length === 0) return false;
-  return fields.nextPreset !== fields.currentPreset;
+  return !kdfCostsEqual(changeKdfFormCost(fields), fields.current);
 }
 
 export interface ChangeStorageFieldsState {
@@ -113,9 +121,7 @@ export function changeStorageFormCanSubmit(fields: {
   return fields.password.length > 0 && !sameStorage(fields.storage, fields.current);
 }
 
-export function changeKdfFormIsDowngrade(
-  currentPreset: KdfUnlockPreset,
-  nextPreset: KdfUnlockPreset,
-): boolean {
-  return nextPreset !== currentPreset && kdfPresetIsDowngrade(currentPreset, nextPreset);
+/** True when the screen's choice opens with less effort than the vault's: less memory or fewer passes. */
+export function changeKdfFormIsDowngrade(current: KdfCost, next: KdfCost): boolean {
+  return kdfCostIsWeaker(next, current);
 }

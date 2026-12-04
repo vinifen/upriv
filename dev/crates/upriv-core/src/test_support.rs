@@ -6,7 +6,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
 
 use crate::paths::VaultRoot;
-use crate::store::VaultStorageMode;
+use crate::store::{KdfCost, VaultStorageMode};
+
+/// 32 MiB and 1 pass: the cheapest unlock effort, for every test that only
+/// needs a vault.
+pub const FAST_KDF: KdfCost = KdfCost::new(32, 1).unwrap();
+
+/// 64 MiB and 1 pass: a second effort, for the tests that change one or
+/// compare two.
+pub const OTHER_KDF: KdfCost = KdfCost::new(64, 1).unwrap();
 
 pub struct VaultSpec {
     pub id: &'static str,
@@ -107,6 +115,15 @@ pub fn test_job_id() -> String {
     format!("test-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// A derive's refusal for lack of RAM, for tests that need a failure that is
+/// not the vault's.
+pub fn short_of_ram() -> crate::error::UprivError {
+    crate::error::UprivError::InsufficientRam {
+        needed: 512 * 1024 * 1024,
+        available: Some(256 * 1024 * 1024),
+    }
+}
+
 /// The open vault `notes`, with no close backup, password `pass-word-ok`,
 /// whose Overwriting mode is `mode` and whose overwrites write zeros, so a
 /// test can tell what an overwrite reached.
@@ -115,13 +132,7 @@ pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, Vault
     let mut config = quiet_config("notes", "Notes");
     config.security.overwrite = mode;
     config.security.wipe_pattern = crate::config::vault_config::VaultWipePattern::Zeros;
-    crate::vault::create_vault(
-        &root,
-        config,
-        b"pass-word-ok",
-        crate::store::KdfUnlockPreset::M32,
-    )
-    .unwrap();
+    crate::vault::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
     crate::vault::open_vault(&root, "notes", b"pass-word-ok").unwrap();
     (tmp, root)
 }

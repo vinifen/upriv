@@ -161,6 +161,43 @@ pub fn mounted_saf_trees() -> Vec<String> {
     upriv_core::host_fs::mounted_trees()
 }
 
+/// The phone's sensitive clipboard, in Kotlin: the bridge of upriv-core's
+/// `clipboard` for the copies a vault's file manager makes.
+///
+/// `write_sensitive` puts the text on the clipboard with the sensitive mark,
+/// beside a random id, and returns that id; empty when the write failed.
+/// `clear_if_current` clears the clipboard while the clip in place carries
+/// that id, and says whether it did. Neither throws.
+#[uniffi::export(callback_interface)]
+pub trait ClipboardCallback: Send + Sync {
+    fn write_sensitive(&self, text: String) -> String;
+    fn clear_if_current(&self, mark: String) -> bool;
+}
+
+struct ClipboardAdapter(Box<dyn ClipboardCallback>);
+
+impl upriv_core::clipboard::ClipboardBridge for ClipboardAdapter {
+    fn write_sensitive(&self, text: &str) -> std::io::Result<upriv_core::clipboard::ClipMark> {
+        let id = self.0.write_sensitive(text.to_owned());
+        if id.is_empty() {
+            return Err(std::io::Error::other("the clipboard took no copy"));
+        }
+        Ok(upriv_core::clipboard::ClipMark::new(id.into_bytes()))
+    }
+
+    fn clear_if_current(&self, mark: &upriv_core::clipboard::ClipMark) -> std::io::Result<bool> {
+        let id = String::from_utf8_lossy(mark.as_bytes()).into_owned();
+        Ok(self.0.clear_if_current(id))
+    }
+}
+
+/// Send the copies of every vault's file manager to `callback`.
+#[uniffi::export]
+pub fn set_clipboard(callback: Box<dyn ClipboardCallback>) {
+    install_panic_hook();
+    upriv_core::clipboard::set_bridge(std::sync::Arc::new(ClipboardAdapter(callback)));
+}
+
 /// True when the mounted folder can store a vault file (write + exclusive lock).
 #[uniffi::export]
 pub fn probe_saf_fs() -> bool {

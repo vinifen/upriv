@@ -65,12 +65,12 @@ export {
   type PasswordChangeTarget,
 } from "./usePasswordChangeJob";
 export {
-  useUnlockRamChangeJob,
-  type UnlockRamChangeJob,
-  type UnlockRamChangeJobEvents,
-  type UnlockRamChangeOutcome,
-  type UnlockRamChangeTarget,
-} from "./useUnlockRamChangeJob";
+  useKdfChangeJob,
+  type KdfChangeJob,
+  type KdfChangeJobEvents,
+  type KdfChangeOutcome,
+  type KdfChangeTarget,
+} from "./useKdfChangeJob";
 export {
   useStorageChangeJob,
   type StorageChangeJob,
@@ -92,7 +92,7 @@ export {
   type PasswordChangeScreen,
   type PasswordScreenMode,
   type StorageChangeScreen,
-  type UnlockRamChangeScreen,
+  type KdfChangeScreen,
   type UseVaultChangeScreensOptions,
   type VaultChangeArea,
   type VaultChangeMade,

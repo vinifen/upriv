@@ -47,7 +47,7 @@ path = "../crypto-common-0.1.7"
 [dependencies.inout]
 path = "../inout-0.1.4"
 [dependencies.zeroize]
-path = "../zeroize-1.9.0"
+path = "../zeroize-1.9.2"
 default-features = false
 optional = true
 [features]

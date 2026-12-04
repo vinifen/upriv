@@ -41,7 +41,7 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{is_quitting, Job, JobKind};
 use crate::store::{
-    is_reserved_logical, is_skipped_on_import, largest_storable, stored_bytes, KdfUnlockPreset,
+    is_reserved_logical, is_skipped_on_import, largest_storable, stored_bytes, KdfCost,
 };
 
 use super::fs::{
@@ -1040,7 +1040,7 @@ pub fn import_logical_os_path(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     source: &Path,
     welcome: Option<VaultWelcome<'_>>,
     blocked_items: BlockedItems,
@@ -1060,7 +1060,7 @@ pub fn import_logical_os_path(
         let left_out = blocked_count(&planned);
         let mut unreadable = ImportUnreadable::default();
         let mut not_reached = 0;
-        let filled = fill_new_vault(root, config, new_password, preset, job, |id| {
+        let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
             let ingested = ingest_planned(root, id, &planned, import_slots(), job)?;
             // The stop answers through the unfinished fill, which keeps or
             // removes the vault. The files already left out, and the count
@@ -1104,12 +1104,15 @@ fn log_left_out(left_out: usize, unreadable: &ImportUnreadable) {
     }
 }
 
-/// Unlock a vault that was just created so files can be streamed in.
+/// Unlock a vault that was just created so files can be streamed in: its
+/// first open from the disk, before any file.
 ///
 /// Does not attach a desktop mount. The creating row stays up until
 /// [`crate::close_vault`] or [`abort_import_vault`].
 pub fn open_import_session(root: &VaultRoot, vault_id: &str, password: &[u8]) -> Result<()> {
-    open_vault_for_ingest(root, vault_id, password).map(|_| ())
+    open_vault_for_ingest(root, vault_id, password)
+        .map(|_| ())
+        .map_err(|error| super::create::new_vault_open_failure(root, vault_id, error))
 }
 
 /// Create one folder, including parents, inside an import session.
@@ -1212,6 +1215,7 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+    use crate::test_support::FAST_KDF;
 
     fn config() -> VaultConfig {
         toml::from_str(
@@ -1241,7 +1245,7 @@ mode = "encrypted_dir"
             &root,
             config(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &single,
             None,
             BlockedItems::Refuse,
@@ -1271,7 +1275,7 @@ mode = "encrypted_dir"
             &root,
             config(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &dir,
             Some(welcome),
             BlockedItems::Refuse,
@@ -1303,7 +1307,7 @@ mode = "encrypted_dir"
             root,
             config(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             source,
             None,
             blocked_items,
@@ -1628,7 +1632,7 @@ mode = "encrypted_dir"
             root,
             config(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &crate::test_support::test_job_id(),
@@ -2025,10 +2029,35 @@ mode = "encrypted_dir"
         assert!(!root.vault_dir("notes").unwrap().host_exists());
     }
 
+    /// The phone makes the vault, then opens it to stream the files: a key
+    /// that does not come out the same at that open says so, not "wrong
+    /// password", and the vault goes with the session's abort.
+    #[test]
+    fn an_import_session_whose_new_vault_does_not_open_says_why() {
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        crate::store::flip_derived_keks(1);
+        crate::create_vault_as_job(
+            &root,
+            config(),
+            b"pass-word-ok",
+            FAST_KDF,
+            None,
+            true,
+            &crate::test_support::test_job_id(),
+        )
+        .unwrap();
+        assert!(matches!(
+            open_import_session(&root, "notes", b"pass-word-ok"),
+            Err(UprivError::KeyNotReproducible)
+        ));
+        abort_import_vault(&root, "notes").unwrap();
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+    }
+
     #[test]
     fn a_streamed_tree_is_stored_then_closed() {
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         ingest_import_directory(&root, "notes", "empty").unwrap();
         ingest_import_directory(&root, "notes", "trip").unwrap();
@@ -2062,7 +2091,7 @@ mode = "encrypted_dir"
     #[test]
     fn the_discard_of_an_import_refuses_a_vault_no_import_fills() {
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         let dir = root.vault_dir("notes").unwrap();
         assert!(matches!(
             abort_import_vault(&root, "notes"),
@@ -2107,7 +2136,7 @@ mode = "encrypted_dir"
             }
         }
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let err = ingest_import_reader(&root, "notes", "db.bin", &mut Refused, &job()).unwrap_err();
         assert!(matches!(
@@ -2128,7 +2157,7 @@ mode = "encrypted_dir"
     #[test]
     fn a_stopped_file_import_leaves_no_file() {
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
-        crate::create_vault(&root, config(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let id = job();
         crate::session::cancel_job(&id).unwrap();
@@ -2148,7 +2177,7 @@ mode = "encrypted_dir"
             &root,
             config(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &job(),
@@ -2185,7 +2214,7 @@ mode = "encrypted_dir"
             &root,
             config(),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             true,
             &job(),
@@ -2239,7 +2268,7 @@ mode = "encrypted_dir"
         carried.importing = Some(crate::config::vault_config::VaultImportingSection {
             started_at: "2026-11-24T00:20:46.000Z".into(),
         });
-        crate::create_vault(&root, carried, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(&root, carried, b"pass-word-ok", FAST_KDF).unwrap();
         let made = crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
         assert_eq!(made.deleting, None);
         assert_eq!(made.importing, None);

@@ -46,7 +46,7 @@ type Translate = ReturnType<typeof useTranslation>["t"];
 
 async function copyText(fm: FileManagerApi, text: string, copied: string, t: Translate) {
   try {
-    await navigator.clipboard.writeText(text);
+    await fm.copyText(text);
     fm.showToast(copied);
   } catch {
     fm.showToast(t("modal.file_manager.toast.copy_failed"));

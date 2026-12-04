@@ -511,7 +511,7 @@ mod tests {
     use crate::config::vault_config::VaultWipePattern;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::store::KdfUnlockPreset;
+    use crate::test_support::FAST_KDF;
     use crate::test_support::{quiet_config, test_job_id, vault_root_with};
     use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
     #[cfg(unix)]
@@ -540,7 +540,7 @@ mod tests {
         let (tmp, root) = vault_root_with(&[]);
         let mut config = quiet_config("notes", "Notes");
         config.security.wipe_pattern = VaultWipePattern::Zeros;
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", &[1; 10_000]).unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
@@ -988,13 +988,7 @@ mod tests {
         assert!(!crate::config::known_vault_ids(&root)
             .unwrap()
             .contains("notes"));
-        create_vault(
-            &root,
-            quiet_config("notes", "Notes"),
-            PW,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         assert!(crate::config::load_vault_config(&dir).is_ok());
     }
 

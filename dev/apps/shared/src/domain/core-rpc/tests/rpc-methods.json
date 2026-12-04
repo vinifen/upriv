@@ -83,6 +83,7 @@
     "vault_fs_delete",
     "vault_fs_rename",
     "vault_fs_move",
+    "vault_fs_clipboard_write",
     "vault_fs_os_path",
     "backup_list",
     "backup_rename",

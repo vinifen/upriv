@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
+  kdfCostLabel,
   lifecycleBusyLabelKey,
   offersVaultRebuild,
   requireVaultErrorI18nKey,
@@ -8,6 +9,7 @@ import {
   storageModeIsPlaintext,
   unlockFolderLine,
   VAULT_ERROR_CODES,
+  type ErrorMessage,
   type UnlockedDestination,
   type VaultListItem,
   type VaultRowWork,
@@ -15,7 +17,7 @@ import {
 import { useUnlockedDestination } from "@upriv/shared/react";
 import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { useVaultLifecycleService } from "@/platform/services";
-import { useTranslation, type I18nKey } from "@/i18n";
+import { useTranslation } from "@/i18n";
 import { Button, JobStepLine, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
 import { UnlockedFolderLineView } from "@/components/settings";
 import { FieldLabel, PasswordInput } from "@/components/settings/settingsFields";
@@ -29,7 +31,8 @@ interface VaultLifecycleModalProps {
   pipelineStep?: number;
   /** The open in flight for this vault: its clock and its Stop. */
   work?: VaultRowWork | null;
-  verifyErrorKey?: I18nKey | null;
+  /** Why the last try failed; a lack of RAM names its sizes. */
+  verifyError?: ErrorMessage | null;
   /** Prefill after a failed attempt — the field, not the session RAM map. */
   initialPassword?: string;
   /**
@@ -53,7 +56,8 @@ interface VaultLifecycleModalProps {
  * vault's own data. A password change that did not finish asks for the new
  * password. Before the password a plain-text vault names the folder its
  * files will be written to; a phone mounts no encrypted vault's folder, so
- * an encrypted vault has no line.
+ * an encrypted vault has no line. Then the unlock effort its header states,
+ * which sets how long the unlock takes.
  */
 export function VaultLifecycleModal({
   vault,
@@ -61,7 +65,7 @@ export function VaultLifecycleModal({
   submitting = false,
   pipelineStep = 0,
   work = null,
-  verifyErrorKey = null,
+  verifyError = null,
   initialPassword,
   destination = null,
   onClose,
@@ -69,7 +73,7 @@ export function VaultLifecycleModal({
   onStop,
   onRebuild,
 }: VaultLifecycleModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { colors, typography } = useTheme();
   const lifecycleService = useVaultLifecycleService();
   const [password, setPassword] = useState("");
@@ -94,9 +98,9 @@ export function VaultLifecycleModal({
   }, [open, vault?.id, initialPassword]);
 
   useEffect(() => {
-    if (!verifyErrorKey) return;
-    setError(t(verifyErrorKey));
-  }, [t, verifyErrorKey]);
+    if (!verifyError) return;
+    setError(t(verifyError.key, verifyError.params));
+  }, [t, verifyError]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,9 +125,10 @@ export function VaultLifecycleModal({
   const canSubmit = !submitting && lifecycleService.validateLifecyclePassword(password);
   const passwordHint = resolveVaultPasswordHint(vault);
   // Shown for the password that found the index or header lost; editing it hides the offer.
-  const rebuildOffered = !submitting && error !== null && offersVaultRebuild(verifyErrorKey);
+  const rebuildOffered =
+    !submitting && error !== null && offersVaultRebuild(verifyError?.key ?? null);
   const headerLost =
-    verifyErrorKey === requireVaultErrorI18nKey(VAULT_ERROR_CODES.HEADER_UNREADABLE);
+    verifyError?.key === requireVaultErrorI18nKey(VAULT_ERROR_CODES.HEADER_UNREADABLE);
   const busyKey = lifecycleBusyLabelKey("unlock", pipelineStep);
 
   return (
@@ -170,6 +175,11 @@ export function VaultLifecycleModal({
         line={folderAnswer ? unlockFolderLine(folderAnswer, mode) : null}
         checkingKey="unlock.folder.checking"
       />
+      {vault.kdf ? (
+        <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
+          {t("unlock.effort", { effort: kdfCostLabel(vault.kdf, locale, t) })}
+        </Text>
+      ) : null}
       <View style={styles.passwordBlock}>
         <View style={styles.passwordField}>
           <FieldLabel>{t("unlock.password")}</FieldLabel>

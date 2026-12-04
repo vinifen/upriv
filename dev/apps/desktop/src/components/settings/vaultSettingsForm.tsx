@@ -1,13 +1,8 @@
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { useCallback, useId, type ReactNode } from "react";
 import { Select, SwitchRow } from "@/components/ui";
 import {
   AUTO_CLOSE_WHEN_BUSY,
   COMPRESSION_PRESETS,
-  DEFAULT_KDF_OTHER_PRESET,
-  KDF_UNLOCK_MAIN_PRESETS,
-  KDF_UNLOCK_OPTION_META,
-  KDF_UNLOCK_OTHER_PRESETS,
-  kdfPresetIsOther,
   ENCRYPTED_FOLDER_SWITCHES,
   POLICY_RADIO_BADGE_I18N,
   APP_BACKUP_LIST,
@@ -38,7 +33,6 @@ import {
   type FolderRow,
   type EncryptedFolderSwitch,
   type HereDevice,
-  type KdfUnlockPreset,
   type PolicyRadioBadge,
   type VaultBackupChoice,
   type VaultConfigEditHold,
@@ -588,128 +582,6 @@ export function VaultSettingsUnlockedFolderSection({
         />
       ) : null}
     </SettingsFormGrid>
-  );
-}
-
-interface VaultSettingsKdfSectionProps {
-  /** Create-time picker — preset is written to `vault.header`, not `config.toml`. */
-  config: { unlock_preset: KdfUnlockPreset };
-  onChange: (patch: Partial<{ unlock_preset: KdfUnlockPreset }>) => void;
-  /** `.zip` of `store/` import: header already has KDF params. */
-  choosesPreset?: boolean;
-  /** Header preset for a disabled list. `null` leaves every option unselected. */
-  archivePreset?: KdfUnlockPreset | null;
-}
-
-export function VaultSettingsKdfSection({
-  config,
-  onChange,
-  choosesPreset = true,
-  archivePreset = null,
-}: VaultSettingsKdfSectionProps) {
-  const { t } = useTranslation();
-
-  return (
-    <SettingsFormGrid>
-      <SettingsField
-        label={t("modal.settings.field.kdf.unlock_preset")}
-        hint={t("modal.settings.section.kdf_intro")}
-        disabled={!choosesPreset}
-      >
-        <KdfPresetChoice
-          value={choosesPreset ? config.unlock_preset : archivePreset}
-          disabled={!choosesPreset}
-          onChange={(unlock_preset) => onChange({ unlock_preset })}
-        />
-      </SettingsField>
-      {!choosesPreset ? (
-        <p className="text-sm leading-relaxed text-on-surface-variant">
-          {t("modal.settings.field.kdf.import_package")}
-        </p>
-      ) : null}
-    </SettingsFormGrid>
-  );
-}
-
-interface KdfPresetChoiceProps {
-  /** The chosen preset; `null` checks no option. */
-  value: KdfUnlockPreset | null;
-  disabled?: boolean;
-  onChange: (preset: KdfUnlockPreset) => void;
-}
-
-/**
- * The unlock RAM, at create and on the Unlock RAM screen: three presets as
- * radios, and Another amount, whose list holds every other step from 32 MiB
- * to 4 GiB. The list shows always and waits until its option is chosen;
- * choosing that option takes the amount the list shows.
- */
-export function KdfPresetChoice({ value, disabled = false, onChange }: KdfPresetChoiceProps) {
-  const { t } = useTranslation();
-  const groupName = useId();
-  const otherChosen = value !== null && kdfPresetIsOther(value);
-  /** What the list shows while another option is chosen: the last amount picked there. */
-  const [otherPick, setOtherPick] = useState<KdfUnlockPreset>(
-    value !== null && otherChosen ? value : DEFAULT_KDF_OTHER_PRESET,
-  );
-  const shownOther = value !== null && otherChosen ? value : otherPick;
-  const otherMeta = KDF_UNLOCK_OPTION_META[shownOther];
-
-  return (
-    <div
-      role="radiogroup"
-      aria-label={t("modal.settings.field.kdf.unlock_preset")}
-      className="grid gap-2"
-    >
-      {KDF_UNLOCK_MAIN_PRESETS.map((preset) => {
-        const meta = KDF_UNLOCK_OPTION_META[preset];
-        return (
-          <PolicyRadioOption
-            key={preset}
-            groupName={groupName}
-            value={preset}
-            checked={value === preset}
-            disabled={disabled}
-            title={t(meta.titleKey)}
-            description={t(meta.descKey)}
-            badge={meta.badge}
-            tone={meta.tone}
-            onSelect={() => onChange(preset)}
-          />
-        );
-      })}
-      <PolicyRadioOption
-        groupName={groupName}
-        value="other"
-        checked={otherChosen}
-        disabled={disabled}
-        title={t("modal.settings.option.kdf.other")}
-        description={t("modal.settings.option.kdf.other_desc")}
-        badge={otherChosen ? otherMeta.badge : undefined}
-        tone={otherChosen ? otherMeta.tone : undefined}
-        onSelect={() => onChange(shownOther)}
-        footer={
-          <div className="space-y-1.5">
-            <Select
-              value={shownOther}
-              disabled={disabled}
-              aria-label={t("modal.settings.option.kdf.other")}
-              options={KDF_UNLOCK_OTHER_PRESETS.map((preset) => ({
-                value: preset,
-                label: t(KDF_UNLOCK_OPTION_META[preset].titleKey),
-              }))}
-              onChange={(preset) => {
-                setOtherPick(preset);
-                onChange(preset);
-              }}
-            />
-            <p className="text-xs leading-relaxed text-on-surface-variant">
-              {t(otherMeta.descKey)}
-            </p>
-          </div>
-        }
-      />
-    </div>
   );
 }
 

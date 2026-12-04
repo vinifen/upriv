@@ -311,18 +311,76 @@ describe("validateCreateVaultStep", () => {
     ).toContain("password_empty");
   });
 
-  it("requires validated password on import password step", () => {
+  it("requires the .7z's password, tested, on the password step", () => {
+    const sevenZip = { source: "import", importFileName: "backup.7z" } as const;
+    expect(
+      validateCreateVaultStep(
+        "password",
+        createVaultDraftFixture([], { ...sevenZip, archivePassword: "", password: "" }),
+        [],
+      ),
+    ).toEqual(["archive_password_empty", "archive_password_untested"]);
     expect(
       validateCreateVaultStep(
         "password",
         createVaultDraftFixture([], {
-          source: "import",
-          importFileName: "backup.7z",
-          passwordValidated: false,
+          ...sevenZip,
+          archivePassword: "file-pass",
+          archivePasswordTestFailed: true,
         }),
         [],
       ),
-    ).toContain("password_not_validated");
+    ).toEqual(["archive_password_wrong"]);
+  });
+
+  /** The vault opens with the .7z's password, or with one of its own, typed twice. */
+  it("asks a vault made from a .7z for a password of its own only when it takes one", () => {
+    const tested = {
+      source: "import",
+      importFileName: "backup.7z",
+      archivePassword: "file-pass",
+      archivePasswordValidated: true,
+      password: "",
+      passwordConfirm: "",
+    } as const;
+    expect(
+      validateCreateVaultStep(
+        "password",
+        createVaultDraftFixture([], { ...tested, vaultPasswordChoice: "archive" }),
+        [],
+      ),
+    ).toEqual([]);
+    expect(
+      validateCreateVaultStep(
+        "password",
+        createVaultDraftFixture([], { ...tested, vaultPasswordChoice: "own" }),
+        [],
+      ),
+    ).toEqual(["password_empty"]);
+    expect(
+      validateCreateVaultStep(
+        "password",
+        createVaultDraftFixture([], {
+          ...tested,
+          vaultPasswordChoice: "own",
+          password: "vault-pass",
+          passwordConfirm: "vault-pas",
+        }),
+        [],
+      ),
+    ).toEqual(["password_mismatch"]);
+    expect(
+      validateCreateVaultStep(
+        "password",
+        createVaultDraftFixture([], {
+          ...tested,
+          vaultPasswordChoice: "own",
+          password: "vault-pass",
+          passwordConfirm: "vault-pass",
+        }),
+        [],
+      ),
+    ).toEqual([]);
   });
 
   it("skips archive password for a store zip and a backup, and requires one for documents", () => {
@@ -335,7 +393,7 @@ describe("validateCreateVaultStep", () => {
           importFileName: "notes.zip",
           zipLayout: "store",
           password: "",
-          passwordValidated: false,
+          archivePasswordValidated: false,
         }),
         [],
       ),
@@ -363,7 +421,7 @@ describe("validateCreateVaultStep", () => {
           importFileName: "20260528120000-notes.zip",
           importFilePath: "vaults/notes/backups/20260528120000-notes.zip",
           password: "",
-          passwordValidated: false,
+          archivePasswordValidated: false,
         }),
         [],
       ),
@@ -377,9 +435,9 @@ describe("validateCreateVaultStep", () => {
         createVaultDraftFixture([], {
           source: "import",
           importFileName: "notes.7z",
-          password: "secret",
-          passwordValidated: false,
-          passwordProbeUnavailable: true,
+          archivePassword: "secret",
+          archivePasswordValidated: false,
+          archiveProbeUnavailable: true,
         }),
         [],
       ),

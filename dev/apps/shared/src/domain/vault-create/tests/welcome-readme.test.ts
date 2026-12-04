@@ -24,7 +24,7 @@ const scratch = {
   source: "scratch" as const,
   displayName: "Tax papers",
   note: "",
-  unlockPreset: "1gib" as const,
+  kdf: { memoryMib: 1536, passes: 4 },
 };
 
 describe("vaultGetsWelcomeReadme", () => {
@@ -94,7 +94,7 @@ describe("buildVaultWelcomeFiles", () => {
       `- **${ptBR["vault.welcome_readme.field.name"]}:** Tax papers`,
     );
     expect(welcome?.readme).toContain(
-      `- **${ptBR["vault.welcome_readme.field.unlock_ram"]}:** 1 GiB`,
+      `- **${ptBR["vault.welcome_readme.field.unlock_effort"]}:** 1,5 GiB, 4 passadas`,
     );
     expect(welcome?.readme).toContain(`**${ptBR["modal.file_manager.markdown.preview"]}**`);
     expect(welcome?.readme).not.toContain("{read}");
@@ -145,6 +145,14 @@ describe("buildVaultWelcomeFiles", () => {
     );
     expect(welcome?.readme).toContain("# My \\*vault\\* \\[x\\]\n");
     expect(welcome?.readme).toContain("- **Note:** line one line \\<two\\>");
+  });
+
+  it("names the default effort when the create chose none", () => {
+    const welcome = buildVaultWelcomeFiles(
+      { ...scratch, kdf: undefined },
+      { t: translator(en), locale: "en", now: NOW },
+    );
+    expect(welcome?.readme).toContain("- **Unlock effort:** 256 MiB, 8 passes");
   });
 
   it("opens the README in Read view on first open", () => {

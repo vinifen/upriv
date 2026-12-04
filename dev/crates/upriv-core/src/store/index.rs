@@ -1779,7 +1779,7 @@ mod tests {
     fn a_primary_in_place_but_not_flushed_is_reported_as_such() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(&dir, b"unflushed-ok", super::super::KdfUnlockPreset::M32)
+        super::super::create_empty_store(&dir, b"unflushed-ok", crate::test_support::FAST_KDF)
             .unwrap();
         let opened = super::super::open_store(&dir, b"unflushed-ok").unwrap();
         let mut index = opened.index.clone();
@@ -1819,12 +1819,8 @@ mod tests {
     fn a_damaged_primary_index_is_restored_from_the_copy() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(
-            &dir,
-            b"index-copy-ok",
-            super::super::KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        super::super::create_empty_store(&dir, b"index-copy-ok", crate::test_support::FAST_KDF)
+            .unwrap();
         let primary = index_path(&dir);
         let copy = index_copy_path(&dir);
         let original = crate::host_fs::read(&primary).unwrap();
@@ -1852,12 +1848,8 @@ mod tests {
     fn the_index_file_with_more_saves_wins_and_the_primary_on_a_tie() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(
-            &dir,
-            b"other-copy-ok",
-            super::super::KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        super::super::create_empty_store(&dir, b"other-copy-ok", crate::test_support::FAST_KDF)
+            .unwrap();
         let opened = super::super::open_store(&dir, b"other-copy-ok").unwrap();
         let mut newer = opened.index.clone();
         newer.push(VaultNode::dir("docs"));
@@ -1902,10 +1894,10 @@ mod tests {
     fn an_index_sealed_under_another_pair_does_not_open() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(&dir, b"pair-ok-ok", super::super::KdfUnlockPreset::M32)
+        super::super::create_empty_store(&dir, b"pair-ok-ok", crate::test_support::FAST_KDF)
             .unwrap();
         let opened = super::super::open_store(&dir, b"pair-ok-ok").unwrap();
-        let kdf = super::super::HeaderKdf::fresh(super::super::KdfUnlockPreset::M32);
+        let kdf = super::super::HeaderKdf::fresh(crate::test_support::FAST_KDF);
         let kek = kdf.derive_kek(b"pair-ok-ok").unwrap();
         // The same keys under other unlock settings: another AAD.
         let same_keys = opened.keys.draft().seal(2, kdf.clone(), &kek).unwrap();
@@ -1956,12 +1948,8 @@ mod tests {
     fn a_missing_copy_does_not_repair_a_broken_primary() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(
-            &dir,
-            b"index-copy-ok",
-            super::super::KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        super::super::create_empty_store(&dir, b"index-copy-ok", crate::test_support::FAST_KDF)
+            .unwrap();
         let primary = index_path(&dir);
         let copy = index_copy_path(&dir);
         crate::host_fs::remove_file(&copy).unwrap();
@@ -2037,12 +2025,8 @@ mod tests {
     fn a_sealed_tree_that_breaks_its_rules_is_read_from_the_copy() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(
-            &dir,
-            b"tree-rules-ok",
-            super::super::KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        super::super::create_empty_store(&dir, b"tree-rules-ok", crate::test_support::FAST_KDF)
+            .unwrap();
         let opened = super::super::open_store(&dir, b"tree-rules-ok").unwrap();
         let primary = index_path(&dir);
         let copy = index_copy_path(&dir);
@@ -2134,7 +2118,7 @@ mod tests {
     fn a_seal_carries_the_storage_value_to_the_next_open() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("store");
-        super::super::create_empty_store(&dir, b"storage-ok", super::super::KdfUnlockPreset::M32)
+        super::super::create_empty_store(&dir, b"storage-ok", crate::test_support::FAST_KDF)
             .unwrap();
         let mut opened = super::super::open_store(&dir, b"storage-ok").unwrap();
         opened.index.storage.mode = super::super::VaultStorageMode::UprivPlain;
@@ -2336,9 +2320,8 @@ mod tests {
     mod previous_copies {
         use super::*;
         use crate::config::vault_config::VaultWipePattern;
-        use crate::store::{
-            create_empty_store, flush_index, open_store, KdfUnlockPreset, OpenedStore,
-        };
+        use crate::store::{create_empty_store, flush_index, open_store, OpenedStore};
+        use crate::test_support::FAST_KDF;
         use crate::test_support::{keep_file, KeptFile};
         use crate::vault::wipe::WipeOptions;
 
@@ -2364,7 +2347,7 @@ mod tests {
             fn new() -> Self {
                 let tmp = tempfile::tempdir().unwrap();
                 let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-                create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+                create_empty_store(&dir, PW, FAST_KDF).unwrap();
                 let mut opened = open_store(&dir, PW).unwrap();
                 opened.index.push(VaultNode::dir("deleted-name"));
                 flush_index(&dir, &mut opened).unwrap();

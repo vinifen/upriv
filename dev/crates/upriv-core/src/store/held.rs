@@ -1,7 +1,7 @@
 //! Blobs no file of the tree names.
 //!
 //! The unlock that starts a session, and the one before a password or
-//! unlock-RAM change, walks `data/` once and matches it with the index:
+//! Unlock effort change, walks `data/` once and matches it with the index:
 //!
 //! - a file whose blob is gone is marked [`FileProblem::Missing`], and loses
 //!   the mark once the blob is back;
@@ -1024,7 +1024,8 @@ mod tests {
     use crate::store::index::{index_copy_path, index_path};
     use crate::store::key_copy::KEY_COPY_LEN;
     use crate::store::tree::INTERNAL_WORKSPACE_FILE;
-    use crate::store::{create_empty_store, flush_index, open_store, KdfUnlockPreset, OpenedStore};
+    use crate::store::{create_empty_store, flush_index, open_store, OpenedStore};
+    use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"held-blobs-ok";
 
@@ -1037,7 +1038,7 @@ mod tests {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let dir = tmp.path().join("vault").join(STORE_DIR_NAME);
-            create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+            create_empty_store(&dir, PW, FAST_KDF).unwrap();
             Self { _tmp: tmp, dir }
         }
 

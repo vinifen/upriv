@@ -1,0 +1,145 @@
+/** @vitest-environment jsdom */
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { createElement, useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { kdfChoiceFromCost, type KdfChoice } from "@upriv/shared";
+import { KdfCostFields, VaultSettingsKdfSection } from "@/components/settings";
+
+vi.mock("@/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      params ? `${key}${JSON.stringify(params)}` : key,
+    locale: "en",
+  }),
+}));
+
+/** The fields as a window holds them: every change kept, every one recorded. */
+function show(start: KdfChoice = kdfChoiceFromCost({ memoryMib: 256, passes: 8 })) {
+  const changes: KdfChoice[] = [];
+  function Harness() {
+    const [value, setValue] = useState(start);
+    return createElement(KdfCostFields, {
+      value,
+      onChange: (next: KdfChoice) => {
+        changes.push(next);
+        setValue(next);
+      },
+    });
+  }
+  render(createElement(Harness));
+  return changes;
+}
+
+function group(label: string): HTMLElement {
+  return screen.getByRole("radiogroup", { name: label });
+}
+
+function radios(label: string): HTMLInputElement[] {
+  return Array.from(group(label).querySelectorAll<HTMLInputElement>("input[type=radio]"));
+}
+
+function input(label: string): HTMLInputElement {
+  return within(group(label)).getByRole("textbox") as HTMLInputElement;
+}
+
+const MEMORY = "modal.settings.field.kdf.memory";
+const PASSES = "modal.settings.field.kdf.passes";
+
+afterEach(cleanup);
+
+describe("KdfCostFields", () => {
+  it("offers three amounts and three counts, then Another, on the vault's effort", () => {
+    show();
+    expect(radios(MEMORY).map((radio) => radio.value)).toEqual(["128", "256", "1024", "other"]);
+    expect(radios(PASSES).map((radio) => radio.value)).toEqual(["4", "8", "16", "other"]);
+    expect(radios(MEMORY).find((radio) => radio.checked)?.value).toBe("256");
+    expect(radios(PASSES).find((radio) => radio.checked)?.value).toBe("8");
+    // Another's input always shows, holding its start, and waits until it is chosen.
+    expect(input(MEMORY).value).toBe("512");
+    expect(input(MEMORY).matches(":disabled")).toBe(true);
+    expect(input(PASSES).value).toBe("12");
+  });
+
+  it("chooses a radio, keeping what Another's input holds", () => {
+    const changes = show();
+    fireEvent.click(radios(MEMORY)[2]);
+    expect(changes.at(-1)?.memory).toEqual({ radio: 1024, text: "512", last: 512 });
+  });
+
+  it("reads what is typed in Another, says how, and holds it to the limits when left", () => {
+    const changes = show(kdfChoiceFromCost({ memoryMib: 2048, passes: 8 }));
+    const memory = input(MEMORY);
+    expect(memory.matches(":disabled")).toBe(false);
+
+    fireEvent.change(memory, { target: { value: "1,5 GiB" } });
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "1,5", last: 2048 });
+    expect(
+      screen.getByText('modal.settings.kdf.read.memory_gib_exact{"value":"1.5","mib":"1536"}'),
+    ).toBeTruthy();
+    expect(within(group(MEMORY)).getByText("modal.settings.kdf.unit_gib")).toBeTruthy();
+
+    fireEvent.change(memory, { target: { value: "16" } });
+    expect(
+      screen.getByText(
+        'modal.settings.kdf.read.memory_over_gib{"value":"16","mib":"8192","gib":"8"}',
+      ),
+    ).toBeTruthy();
+    fireEvent.blur(memory);
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "8192", last: 8192 });
+    expect(memory.value).toBe("8192");
+  });
+
+  it("brings an emptied input back to its last number when it is left", () => {
+    const changes = show(kdfChoiceFromCost({ memoryMib: 256, passes: 3 }));
+    const passes = input(PASSES);
+    fireEvent.change(passes, { target: { value: "" } });
+    expect(screen.getByText('modal.settings.kdf.read.passes_empty{"n":"3"}')).toBeTruthy();
+    fireEvent.blur(passes);
+    expect(changes.at(-1)?.passes).toEqual({ radio: null, text: "3", last: 3 });
+  });
+
+  it("wears the badge of the range Another's number falls in, only while it is chosen", () => {
+    show(kdfChoiceFromCost({ memoryMib: 64, passes: 8 }));
+    const other = radios(MEMORY)[3].closest("label");
+    expect(other?.textContent).toContain("modal.settings.badge.less_secure");
+    expect(other?.textContent).toContain("modal.settings.kdf.range.memory_least");
+    cleanup();
+    show();
+    expect(radios(MEMORY)[3].closest("label")?.textContent).not.toContain(
+      "modal.settings.badge.less_secure",
+    );
+  });
+});
+
+describe("VaultSettingsKdfSection", () => {
+  it("shows the effort a store's header holds, locked, and none when it is not known", () => {
+    const onChange = vi.fn();
+    const value = kdfChoiceFromCost({ memoryMib: 256, passes: 8 });
+    render(
+      createElement(VaultSettingsKdfSection, {
+        value,
+        onChange,
+        choosesEffort: false,
+        archiveKdf: { memoryMib: 1536, passes: 4 },
+      }),
+    );
+    expect(radios(MEMORY).every((radio) => radio.disabled)).toBe(true);
+    expect(radios(MEMORY).find((radio) => radio.checked)?.value).toBe("other");
+    expect(input(MEMORY).value).toBe("1536");
+    expect(radios(PASSES).find((radio) => radio.checked)?.value).toBe("4");
+    expect(screen.getByText("modal.settings.field.kdf.import_package")).toBeTruthy();
+    cleanup();
+
+    render(
+      createElement(VaultSettingsKdfSection, {
+        value,
+        onChange,
+        choosesEffort: false,
+        archiveKdf: null,
+      }),
+    );
+    expect(radios(MEMORY).some((radio) => radio.checked)).toBe(false);
+    expect(radios(PASSES).some((radio) => radio.checked)).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});

@@ -5,7 +5,8 @@ use std::fmt;
 use serde::{Deserialize, Deserializer};
 use zeroize::Zeroizing;
 
-/// A password from a request: wiped on drop and never printed.
+/// A secret from a request (a password, the text of a copy): wiped on drop
+/// and never printed.
 ///
 /// Deserialize from the parsed `serde_json::Value` (`from_value`), which moves
 /// the string out instead of copying it, so this holds the only copy left.
@@ -14,6 +15,10 @@ pub(crate) struct SecretString(Zeroizing<String>);
 impl SecretString {
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 
     pub(crate) fn is_empty(&self) -> bool {

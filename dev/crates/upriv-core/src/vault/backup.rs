@@ -59,7 +59,7 @@ use crate::session::{
     ensure_backups_not_read, ensure_data_folder_export_idle, try_with_vault_dir_lock,
     with_vault_dir_lock, BackupReadGuard, Job, JobKind,
 };
-use crate::store::{load_header, KeyId, VaultHeader};
+use crate::store::{load_header, KdfCost, KeyId, VaultHeader};
 use crate::time::utc_filename_stamp;
 
 pub(super) const SAVES_DIR: &str = "saves";
@@ -91,11 +91,13 @@ pub struct BackupEntry {
     pub size_bytes: u64,
     pub saved: bool,
     pub path: PathBuf,
-    /// Its header unlocks with less RAM than the vault's does: someone
-    /// who has this zip guesses the password at that lower cost.
-    pub lower_unlock_ram: bool,
-    /// Its header unlocks with more RAM than the vault's does.
-    pub higher_unlock_ram: bool,
+    /// Its header opens with less effort than the vault's: less memory or
+    /// fewer passes. Someone who has this zip guesses the password at that
+    /// lower cost.
+    pub weaker_unlock: bool,
+    /// Its header asks more memory or more passes than the vault's, and less
+    /// of neither.
+    pub stronger_unlock: bool,
     /// Its header carries a different password generation (`since`) than the
     /// vault's current header (for example, from before a password change).
     pub different_password: bool,
@@ -638,8 +640,8 @@ struct ZipsOf {
     identity: Option<uuid::Uuid>,
     /// When true, skip zips whose header does not carry `identity`.
     filter_by_identity: bool,
-    /// The RAM the vault's password unlocks with now, in KiB.
-    unlock_kib: Option<u32>,
+    /// The effort the vault's password opens it with now.
+    kdf: Option<KdfCost>,
     /// The password generation (`since`) of the vault's top header block.
     password_since: Option<KeyId>,
 }
@@ -649,7 +651,7 @@ impl ZipsOf {
         Self {
             identity: header.map(|header| header.content_identity),
             filter_by_identity: true,
-            unlock_kib: header.map(|header| header.top.kdf.memory_kib),
+            kdf: header.and_then(VaultHeader::kdf_cost),
             password_since: header.map(|header| header.top.since),
         }
     }
@@ -720,7 +722,7 @@ fn section(
 /// With `vault.filter_by_identity` and `vault.identity`, only zips of that
 /// vault: a folder outside the data folder can hold another vault's backups
 /// under the same name. Without filtering, every zip that holds a vault store.
-/// Each zip's header is read once, which also checks its unlock RAM and
+/// Each zip's header is read once, which also checks its unlock effort and
 /// password generation against the vault.
 fn collect_backup_dir(
     dir: &Path,
@@ -772,8 +774,8 @@ fn collect_backup_dir(
             size_bytes: size,
             saved,
             path,
-            lower_unlock_ram: lower_unlock_ram(header.as_ref(), vault.unlock_kib),
-            higher_unlock_ram: higher_unlock_ram(header.as_ref(), vault.unlock_kib),
+            weaker_unlock: weaker_unlock(header.as_ref(), vault.kdf),
+            stronger_unlock: stronger_unlock(header.as_ref(), vault.kdf),
             different_password: different_password(header.as_ref(), vault),
         });
     }
@@ -821,20 +823,22 @@ fn read_small_zip_entry<R: std::io::Read + std::io::Seek>(
     (bytes.len() as u64 <= max).then_some(bytes)
 }
 
-/// True when the zip's header unlocks with less RAM than `vault_kib`. A zip or
-/// a vault whose header does not read says nothing.
-fn lower_unlock_ram(header: Option<&crate::store::VaultHeader>, vault_kib: Option<u32>) -> bool {
-    match (header, vault_kib) {
-        (Some(header), Some(vault_kib)) => header.top.kdf.memory_kib < vault_kib,
+/// True when the zip's header opens with less effort than the vault's
+/// ([`KdfCost::weaker_than`]). A zip or a vault whose effort does not read
+/// says nothing.
+fn weaker_unlock(header: Option<&VaultHeader>, vault: Option<KdfCost>) -> bool {
+    match (header.and_then(VaultHeader::kdf_cost), vault) {
+        (Some(zip), Some(vault)) => zip.weaker_than(vault),
         _ => false,
     }
 }
 
-/// True when the zip's header unlocks with more RAM than `vault_kib`. A zip or
-/// a vault whose header does not read says nothing.
-fn higher_unlock_ram(header: Option<&crate::store::VaultHeader>, vault_kib: Option<u32>) -> bool {
-    match (header, vault_kib) {
-        (Some(header), Some(vault_kib)) => header.top.kdf.memory_kib > vault_kib,
+/// True when the zip's header asks more effort than the vault's
+/// ([`KdfCost::stronger_than`]). A zip or a vault whose effort does not read
+/// says nothing.
+fn stronger_unlock(header: Option<&VaultHeader>, vault: Option<KdfCost>) -> bool {
+    match (header.and_then(VaultHeader::kdf_cost), vault) {
+        (Some(zip), Some(vault)) => zip.stronger_than(vault),
         _ => false,
     }
 }
@@ -1125,9 +1129,9 @@ pub fn save_backup_now(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result
                     stamp: written.stamp,
                     saved: true,
                     path: written.path,
-                    // A copy of the vault as it is unlocks as it does.
-                    lower_unlock_ram: false,
-                    higher_unlock_ram: false,
+                    // A copy of the vault as it is opens as it does.
+                    weaker_unlock: false,
+                    stronger_unlock: false,
                     different_password: false,
                 },
                 switches: written.switches,
@@ -2005,8 +2009,8 @@ pub fn rename_backup(
             size_bytes,
             saved: true,
             path: dest,
-            lower_unlock_ram: lower_unlock_ram(header.as_ref(), vault.unlock_kib),
-            higher_unlock_ram: higher_unlock_ram(header.as_ref(), vault.unlock_kib),
+            weaker_unlock: weaker_unlock(header.as_ref(), vault.kdf),
+            stronger_unlock: stronger_unlock(header.as_ref(), vault.kdf),
             different_password: different_password(header.as_ref(), vault),
         })
     })
@@ -2625,8 +2629,7 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::{backup_rows, test_job_id, vault_root_with};
+    use crate::test_support::{backup_rows, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF};
     use crate::vault::create_vault;
 
     /// Delete the vault `notes` in `keys` mode, with the zips it wrote outside
@@ -2718,7 +2721,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let job = Job::start(&test_job_id()).unwrap();
@@ -2748,7 +2751,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let job = Job::start(&test_job_id()).unwrap();
@@ -2764,7 +2767,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -2854,7 +2857,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let notice = root
@@ -2950,7 +2953,7 @@ mode = "encrypted_dir"
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
         let parsed = carried.settings.expect("config.toml");
         assert_eq!(parsed.config.vault.display_name, "Notes");
-        assert_eq!(parsed.unlock_preset, Some(KdfUnlockPreset::M32));
+        assert_eq!(parsed.kdf, Some(FAST_KDF));
         promote_backup_save(&root, "notes", &format!("data/{stamp}-notes.zip")).unwrap();
         let saved = root
             .vault_dir("notes")
@@ -2978,7 +2981,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let saved = save_backup_now(&root, "notes", &test_job_id())
@@ -3016,7 +3019,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let saved = save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry;
@@ -3028,7 +3031,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let index = root
             .vault_store_dir("notes")
             .unwrap()
@@ -3061,7 +3064,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let saved = save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
             .entry;
@@ -3094,7 +3097,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let job = test_job_id();
@@ -3137,7 +3140,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -3185,7 +3188,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.enabled = false;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let err = save_backup_now(&root, "notes", &test_job_id()).unwrap_err();
         assert!(matches!(err, UprivError::VaultMustBeClosed));
@@ -3209,7 +3212,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let stamp = close_backup_zip(&root, "notes", &Job::untracked())
@@ -3241,7 +3244,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let stamp = close_backup_zip(&root, "notes", &Job::untracked())
@@ -3292,7 +3295,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let stamp = close_backup_zip(&root, "notes", &Job::untracked())
@@ -3318,7 +3321,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let stamp = close_backup_zip(&root, "notes", &Job::untracked())
@@ -3353,7 +3356,7 @@ mode = "encrypted_dir"
         let (tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.mode = VaultBackupMode::KeepAll;
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let first = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
             .stamp;
@@ -3747,7 +3750,7 @@ mode = "encrypted_dir"
         let mut config = sample_config("notes", "Notes");
         config.backup.keep_last = keep_last;
         backup_rows(&mut config, rows);
-        create_vault(&root, config, PASSWORD, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PASSWORD, FAST_KDF).unwrap();
         (tmp, root)
     }
 
@@ -3866,13 +3869,7 @@ mode = "encrypted_dir"
     fn an_app_row_keeps_each_vault_in_its_own_folder() {
         let drive = tempfile::tempdir().unwrap();
         let (_tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PASSWORD,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         crate::config::update_app_settings(root.root(), |settings| {
             let device = this_device();
             settings.backups.devices.0.insert(
@@ -4550,7 +4547,7 @@ mode = "encrypted_dir"
         config.backup.keep_last = 1;
         config.security.overwrite = mode;
         config.security.wipe_pattern = crate::config::vault_config::VaultWipePattern::Zeros;
-        create_vault(&root, config, PASSWORD, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         let file = crate::test_support::patterned(3 * u64::from(crate::store::CHUNK_SIZE), 6);
         crate::vault::fs_write_file(&root, "notes", "/a.bin", &file).unwrap();
@@ -4720,7 +4717,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.keep_last = 1;
-        create_vault(&root, config, PASSWORD, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PASSWORD, FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         let craft = || {
             let mut saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
@@ -4787,79 +4784,57 @@ mode = "encrypted_dir"
         assert!(saved.backups_deleting.is_empty());
     }
 
+    /// Each zip's effort is weighed against the vault's: less memory or fewer
+    /// passes is weaker, a mix of more and less is weaker too, and more of one
+    /// with less of neither is stronger.
     #[test]
-    fn backup_entry_reports_lower_and_higher_unlock_ram_against_the_vault() {
+    fn backup_entry_reports_weaker_and_stronger_unlock_against_the_vault() {
         let (_tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PASSWORD,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/doc.txt", b"secret content").unwrap();
         close_vault(&root, "notes").unwrap();
+        let change = |cost: KdfCost| {
+            crate::vault::change_vault_kdf(&root, "notes", PASSWORD, cost, &test_job_id()).unwrap();
+        };
+        let marks = |key: &str| {
+            let entry = list_backups(&root, "notes")
+                .unwrap()
+                .into_iter()
+                .find(|entry| entry.key == key)
+                .unwrap();
+            (entry.weaker_unlock, entry.stronger_unlock)
+        };
 
-        let original_m32 = list_backups(&root, "notes").unwrap().remove(0);
-        assert!(!original_m32.lower_unlock_ram);
-        assert!(!original_m32.higher_unlock_ram);
+        let at_fast = list_backups(&root, "notes").unwrap().remove(0).key;
+        assert_eq!(marks(&at_fast), (false, false));
 
-        // Raise vault RAM M32 -> M64: earlier M32 backup reports lower_unlock_ram.
-        crate::vault::change_vault_kdf(
-            &root,
-            "notes",
-            PASSWORD,
-            KdfUnlockPreset::M64,
-            &test_job_id(),
-        )
-        .unwrap();
-        let saved_m64 = save_backup_now(&root, "notes", &test_job_id()).unwrap();
-        assert!(!saved_m64.entry.lower_unlock_ram);
-        assert!(!saved_m64.entry.higher_unlock_ram);
+        // More memory: the backup from before has less of it.
+        change(OTHER_KDF);
+        let at_other = save_backup_now(&root, "notes", &test_job_id())
+            .unwrap()
+            .entry
+            .key;
+        assert_eq!(marks(&at_other), (false, false));
+        assert_eq!(marks(&at_fast), (true, false), "less memory");
 
-        let listed_m64 = list_backups(&root, "notes").unwrap();
-        let low = listed_m64
-            .iter()
-            .find(|e| e.key == original_m32.key)
-            .unwrap();
-        assert!(low.lower_unlock_ram);
-        assert!(!low.higher_unlock_ram);
+        // Less memory with more passes: a backup with fewer passes is weaker,
+        // and so is one with more memory and fewer passes.
+        change(KdfCost::new(FAST_KDF.memory_mib(), FAST_KDF.passes() + 1).unwrap());
+        assert_eq!(marks(&at_fast), (true, false), "fewer passes");
+        assert_eq!(marks(&at_other), (true, false), "a mix");
 
-        // Lower vault RAM M64 -> M32: the M64 save reports higher_unlock_ram.
-        crate::vault::change_vault_kdf(
-            &root,
-            "notes",
-            PASSWORD,
-            KdfUnlockPreset::M32,
-            &test_job_id(),
-        )
-        .unwrap();
-        let listed_m32 = list_backups(&root, "notes").unwrap();
-        let same = listed_m32
-            .iter()
-            .find(|e| e.key == original_m32.key)
-            .unwrap();
-        let high = listed_m32
-            .iter()
-            .find(|e| e.key == saved_m64.entry.key)
-            .unwrap();
-        assert!(!same.lower_unlock_ram);
-        assert!(!same.higher_unlock_ram);
-        assert!(!high.lower_unlock_ram);
-        assert!(high.higher_unlock_ram);
+        // Back to the first effort: the backup with more memory and the same
+        // passes is stronger.
+        change(FAST_KDF);
+        assert_eq!(marks(&at_fast), (false, false));
+        assert_eq!(marks(&at_other), (false, true), "more memory");
     }
 
     #[test]
     fn backup_entry_reports_vault_id_from_inside_each_zip_across_renames() {
         let (_tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PASSWORD,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/a.txt", b"v1").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -4962,13 +4937,7 @@ mode = "encrypted_dir"
     #[test]
     fn backup_entry_marks_backups_from_a_different_password_generation() {
         let (_tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PASSWORD,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/secret.txt", b"payload").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -4976,18 +4945,12 @@ mode = "encrypted_dir"
         let before = list_backups(&root, "notes").unwrap().remove(0);
         assert!(!before.different_password);
 
-        // Changing unlock RAM alone keeps the same password generation.
-        crate::vault::change_vault_kdf(
-            &root,
-            "notes",
-            PASSWORD,
-            KdfUnlockPreset::M64,
-            &test_job_id(),
-        )
-        .unwrap();
-        let after_ram = list_backups(&root, "notes").unwrap().remove(0);
-        assert!(after_ram.lower_unlock_ram);
-        assert!(!after_ram.different_password);
+        // Changing the unlock effort alone keeps the same password generation.
+        crate::vault::change_vault_kdf(&root, "notes", PASSWORD, OTHER_KDF, &test_job_id())
+            .unwrap();
+        let after_effort = list_backups(&root, "notes").unwrap().remove(0);
+        assert!(after_effort.weaker_unlock);
+        assert!(!after_effort.different_password);
 
         // Changing the password advances `since`: earlier backups and Back up first are marked.
         let changed = crate::vault::change_vault_password(
@@ -5015,9 +4978,9 @@ mode = "encrypted_dir"
             .find(|e| e.key == after_pw_save.entry.key)
             .unwrap();
         assert!(old_entry.different_password);
-        assert!(old_entry.lower_unlock_ram);
+        assert!(old_entry.weaker_unlock);
         assert!(pre_change_save.different_password);
-        assert!(!pre_change_save.lower_unlock_ram);
+        assert!(!pre_change_save.weaker_unlock);
         assert!(!post_change_save.different_password);
 
         // Renaming an earlier-password backup preserves its different_password flag.
@@ -5038,7 +5001,7 @@ mode = "encrypted_dir"
             let (tmp, root) = vault_root_with(&[]);
             let mut config = sample_config("notes", "Notes");
             config.backup.keep_last = 1;
-            create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+            create_vault(&root, config, PW, FAST_KDF).unwrap();
             open_vault(&root, "notes", PW).unwrap();
             fs_write_file(&root, "notes", "/a.txt", &[b'a'; 4000]).unwrap();
             fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();

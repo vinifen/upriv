@@ -8,7 +8,7 @@ import {
   type ForwardedRef,
   type ReactNode,
 } from "react";
-import { Clipboard, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   activeOutlineIndex,
   MARKDOWN_COPY_DOUBLE_TAP_MS,
@@ -36,6 +36,8 @@ const REVEAL_MARGIN = 8;
 interface MarkdownPreviewProps {
   markdown: string;
   parser: MarkdownParser;
+  /** Copies a block, a value, or a hidden note out of the vault (`copyFromVault`). */
+  copyText: (text: string) => Promise<void>;
   onCopyFailed: () => void;
   /** Task checkbox edits. Omit for a read-only note (checkboxes stay disabled). */
   onChange?: (markdown: string) => void;
@@ -83,6 +85,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
 function MarkdownPreviewBody({
   markdown,
   parser,
+  copyText,
   onCopyFailed,
   onChange,
   onActiveHeadingChange,
@@ -142,31 +145,39 @@ function MarkdownPreviewBody({
   // RAM only, and gone with the preview: another tab or Code view hides them again.
   const [shownSecrets, setShownSecrets] = useState<ReadonlySet<string>>(() => new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A copy's answer counts only while the preview still shows the note it was made in.
+  const copyGeneration = useRef(0);
   const lastTap = useRef<{ key: string; at: number } | null>(null);
 
   useEffect(
     () => () => {
+      copyGeneration.current += 1;
       if (timer.current) clearTimeout(timer.current);
     },
     [],
   );
 
   useEffect(() => {
+    copyGeneration.current += 1;
     setCopiedKey(null);
   }, [markdown]);
 
   const copy = (key: string, text: string) => {
-    try {
-      Clipboard.setString(text);
-    } catch {
-      onCopyFailed();
-      return;
-    }
-    setCopiedKey(key);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      setCopiedKey((current) => (current === key ? null : current));
-    }, COPIED_MS);
+    const generation = copyGeneration.current;
+    void copyText(text).then(
+      () => {
+        if (generation !== copyGeneration.current) return;
+        setCopiedKey(key);
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => {
+          setCopiedKey((current) => (current === key ? null : current));
+        }, COPIED_MS);
+      },
+      () => {
+        if (generation !== copyGeneration.current) return;
+        onCopyFailed();
+      },
+    );
   };
 
   const copyOnDoubleTap = (key: string, text: string) => {

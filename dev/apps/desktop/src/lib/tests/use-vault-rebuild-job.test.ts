@@ -35,7 +35,7 @@ function security(rebuildIndex: VaultSecurityService["rebuildIndex"]): VaultSecu
   return {
     changePassword: vi.fn(),
     finishPasswordChange: vi.fn(),
-    changeKdfPreset: vi.fn(),
+    changeKdf: vi.fn(),
     changeStorage: vi.fn(),
     updateBlobs: vi.fn(),
     keyStatus: vi.fn(),

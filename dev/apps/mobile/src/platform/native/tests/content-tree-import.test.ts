@@ -158,7 +158,7 @@ describe("importContentTree", () => {
   const JOB = "job-import";
   const input = {
     password: "secret",
-    unlockPreset: "256mib",
+    kdf: { memoryMib: 256, passes: 8 },
     settings: { vault: { id: "notes" } },
   } as unknown as CreateVaultInput;
   const tree = contentTreeFromFolderPick({

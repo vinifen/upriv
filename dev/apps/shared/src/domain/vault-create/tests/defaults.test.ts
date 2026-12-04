@@ -12,10 +12,12 @@ describe("defaultOrderAtEnd", () => {
 });
 
 describe("createEmptyCreateVaultDraft", () => {
-  it("defaults to encrypted_dir and 256 MiB unlock RAM", () => {
+  it("defaults to encrypted_dir and 256 MiB with 8 passes, each on its radio", () => {
     const draft = createEmptyCreateVaultDraft([2, 4]);
     expect(draft.storage.mode).toBe("encrypted_dir");
-    expect(draft.kdf.unlock_preset).toBe("256mib");
+    expect(draft.kdf.memory.radio).toBe(256);
+    expect(draft.kdf.passes.radio).toBe(8);
+    expect(draft.archiveKdf).toBeNull();
     expect(draft.order).toBe(5);
   });
 });

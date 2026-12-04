@@ -833,20 +833,20 @@ describe("VaultBackupsModal rename", () => {
 });
 
 describe("VaultBackupsModal row metadata and notices", () => {
-  it("shows each backup's vault id and unlock-RAM and password notices", async () => {
-    const HIGHER = backupEntry("20260405120000", { higherUnlockRam: true });
-    const LOWER_AND_PW = backupEntry("20260404120000", {
-      lowerUnlockRam: true,
+  it("shows each backup's vault id and unlock effort and password notices", async () => {
+    const STRONGER = backupEntry("20260405120000", { strongerUnlock: true });
+    const WEAKER_AND_PW = backupEntry("20260404120000", {
+      weakerUnlock: true,
       differentPassword: true,
     });
-    listing(dataSection([PLAIN, HIGHER, LOWER_AND_PW]));
+    listing(dataSection([PLAIN, STRONGER, WEAKER_AND_PW]));
     await show();
 
     expect(within(row(PLAIN)).getByText("notes")).toBeTruthy();
     expect(within(row(PLAIN)).queryByText("modal.backup.different_password")).toBeNull();
-    expect(within(row(HIGHER)).getByText("modal.backup.higher_unlock_ram")).toBeTruthy();
-    expect(within(row(HIGHER)).queryByText("modal.backup.different_password")).toBeNull();
-    expect(within(row(LOWER_AND_PW)).getByText("modal.backup.lower_unlock_ram")).toBeTruthy();
-    expect(within(row(LOWER_AND_PW)).getByText("modal.backup.different_password")).toBeTruthy();
+    expect(within(row(STRONGER)).getByText("modal.backup.stronger_unlock")).toBeTruthy();
+    expect(within(row(STRONGER)).queryByText("modal.backup.different_password")).toBeNull();
+    expect(within(row(WEAKER_AND_PW)).getByText("modal.backup.weaker_unlock")).toBeTruthy();
+    expect(within(row(WEAKER_AND_PW)).getByText("modal.backup.different_password")).toBeTruthy();
   });
 });

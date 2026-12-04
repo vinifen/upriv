@@ -10,7 +10,7 @@
 //! it.
 //!
 //! Every vault stays held until the zip is written: open, rename, delete,
-//! the password and unlock-RAM changes, export, and Back up now refuse with
+//! the password and Unlock effort changes, export, and Back up now refuse with
 //! `vault_busy`. A new vault, an import, and a backup delete or pin refuse with
 //! `data_folder_export_busy`. Settings, groups, and logs keep working: each
 //! write replaces its file whole or appends to it, so the copy holds one
@@ -586,8 +586,7 @@ mod tests {
     use super::*;
     use crate::config::VaultConfig;
     use crate::session::{cancel_job, ensure_data_folder_export_idle, job_status};
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::{test_job_id, vault_root_with};
+    use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
     use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
     use crate::vault::fs::{fs_read_file, fs_write_file};
@@ -607,13 +606,7 @@ mod tests {
     /// A data folder with one closed vault that holds `/secret.txt`.
     fn notes_root() -> (tempfile::TempDir, VaultRoot) {
         let (tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            sample_config("notes", "Notes"),
-            PASSWORD,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         fs_write_file(&root, "notes", "/secret.txt", b"kept-secret").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -830,12 +823,7 @@ mod tests {
             Err(UprivError::VaultBusy)
         ));
         assert!(matches!(
-            create_vault(
-                &root,
-                sample_config("more", "More"),
-                PASSWORD,
-                KdfUnlockPreset::M32
-            ),
+            create_vault(&root, sample_config("more", "More"), PASSWORD, FAST_KDF),
             Err(UprivError::DataFolderExportBusy)
         ));
         assert!(!root.vault_dir("more").unwrap().host_exists());

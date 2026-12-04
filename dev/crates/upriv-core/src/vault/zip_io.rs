@@ -1942,7 +1942,7 @@ mod tests {
     /// A backup of a vault holding a file of four pieces and a small one,
     /// and the zip's path.
     fn backup_of_two_files() -> (tempfile::TempDir, crate::paths::VaultRoot, PathBuf) {
-        use crate::store::KdfUnlockPreset;
+        use crate::test_support::FAST_KDF;
         use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
         const PW: &[u8] = b"pass-word-ok";
         let (tmp, root) = crate::test_support::vault_root_with(&[]);
@@ -1950,7 +1950,7 @@ mod tests {
             &root,
             crate::test_support::quiet_config("notes", "Notes"),
             PW,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", PW).unwrap();

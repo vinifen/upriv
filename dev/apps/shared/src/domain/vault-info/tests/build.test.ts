@@ -20,8 +20,8 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     sizeBytes,
     saved: false,
     path: `/data/.upriv/vaults/notes/backups/${fileName}`,
-    lowerUnlockRam: false,
-    higherUnlockRam: false,
+    weakerUnlock: false,
+    strongerUnlock: false,
     differentPassword: false,
   };
 }
@@ -50,7 +50,7 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       passwordHint: "hint",
     }),
     settings: vaultSettingsFixture(),
-    kdfPreset: "256mib",
+    kdf: { memoryMib: 1536, passes: 4 },
     groupName: "Work",
     groupHidden: false,
     backupSections: [
@@ -111,7 +111,10 @@ describe("buildVaultInfoSections", () => {
     expect(sections.flatMap((section) => section.fields).map((entry) => entry.id)).not.toContain(
       "plain_files",
     );
-    expect(field(sections, "kdf_preset")).toBe("modal.settings.option.kdf.256mib");
+    expect(field(sections, "unlock_memory")).toBe('vault.kdf.memory_gib:{"n":"1.5"}');
+    expect(field(sections, "kdf_memory")).toBe('vault.kdf.memory_gib:{"n":"1.5"}');
+    expect(field(sections, "kdf_passes")).toBe("4");
+    expect(field(sections, "kdf_lanes")).toBe("4");
     expect(field(sections, "file_manager")).toBe("modal.info.value.eligible");
     expect(field(sections, "backup_when")).toBe("modal.settings.option.backup.changed");
     expect(field(sections, "backup_keep_current")).toBe("modal.info.value.yes");
@@ -277,7 +280,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "display_status")).toBe("vault.status.delete_unfinished");
   });
 
-  it("labels export and the password and unlock-RAM changes on the closed vault", () => {
+  it("labels export and the password and Unlock effort changes on the closed vault", () => {
     const vault = snapshot({ vault: vaultListItemFixture({ id: "notes", session: null }) });
     expect(
       field(buildVaultInfoSections(vault, t, { exportingVaultIds: ["notes"] }), "display_status"),
@@ -297,7 +300,7 @@ describe("buildVaultInfoSections", () => {
     const sections = buildVaultInfoSections(
       snapshot({
         settings: null,
-        kdfPreset: null,
+        kdf: null,
         groupName: null,
         backupSections: [],
         vault: vaultListItemFixture({ session: null }),
@@ -305,7 +308,11 @@ describe("buildVaultInfoSections", () => {
       t,
     );
     expect(field(sections, "config_unavailable")).toBe("—");
-    expect(field(sections, "kdf_preset")).toBe("—");
+    expect(field(sections, "unlock_memory")).toBe("—");
+    expect(field(sections, "kdf_memory")).toBe("—");
+    expect(field(sections, "kdf_passes")).toBe("—");
+    // Every vault has 4 lanes, read or not.
+    expect(field(sections, "kdf_lanes")).toBe("4");
     expect(field(sections, "file_manager")).toBe("modal.info.value.not_eligible");
     expect(field(sections, "backup_latest")).toBe("—");
   });

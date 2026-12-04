@@ -47,11 +47,11 @@ export interface PasswordChangeFinishResult {
   keyCopies: KeyCopies;
 }
 
-/** What an unlock-RAM change did (`vault_change_kdf`). */
-export interface UnlockRamChangeResult {
+/** What an Unlock effort change did (`vault_change_kdf`). */
+export interface KdfChangeResult {
   keyCopies: KeyCopies;
-  /** Existing backups of this vault whose unlock RAM is below the new setting. */
-  lowerUnlockRamBackups: number;
+  /** Existing backups of this vault that open with less effort than the new one. */
+  weakerUnlockBackups: number;
 }
 
 /** Where an open vault's keys stand (`vault_key_status`), for Info. */
@@ -109,11 +109,11 @@ export function parsePasswordChangeFinishResult(raw: unknown): PasswordChangeFin
   return { unreadable: count(record.unreadable), keyCopies: parseKeyCopies(record.keyCopies) };
 }
 
-export function parseUnlockRamChangeResult(raw: unknown): UnlockRamChangeResult {
+export function parseKdfChangeResult(raw: unknown): KdfChangeResult {
   const record = body(raw);
   return {
     keyCopies: parseKeyCopies(record.keyCopies),
-    lowerUnlockRamBackups: count(record.lowerUnlockRamBackups),
+    weakerUnlockBackups: count(record.weakerUnlockBackups),
   };
 }
 
@@ -189,9 +189,9 @@ export function passwordChangeReportLines(outcome: {
   return lines;
 }
 
-/** What an unlock-RAM change that ended leaves in its window; `null` when it failed. */
-export function unlockRamChangeReportLines(outcome: {
-  result: UnlockRamChangeResult | null;
+/** What an Unlock effort change that ended leaves in its window; `null` when it failed. */
+export function kdfChangeReportLines(outcome: {
+  result: KdfChangeResult | null;
   stopped: boolean;
 }): KeyChangeReportLine[] | null {
   if (outcome.result) {
@@ -203,10 +203,10 @@ export function unlockRamChangeReportLines(outcome: {
             : "vault.change_kdf.success",
       },
     ];
-    if (outcome.result.lowerUnlockRamBackups > 0) {
+    if (outcome.result.weakerUnlockBackups > 0) {
       lines.push({
-        key: "vault.change_kdf.older_backups_lower_ram",
-        params: { count: String(outcome.result.lowerUnlockRamBackups) },
+        key: "vault.change_kdf.older_backups_weaker",
+        params: { count: String(outcome.result.weakerUnlockBackups) },
       });
     }
     return lines;

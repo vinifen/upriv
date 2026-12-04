@@ -2357,7 +2357,7 @@ mode = "encrypted_dir"
             &root,
             config,
             b"pass-word-ok",
-            crate::store::KdfUnlockPreset::M32,
+            crate::test_support::FAST_KDF,
         )
         .unwrap();
         let listed = crate::vault::list_vaults(&root).unwrap();

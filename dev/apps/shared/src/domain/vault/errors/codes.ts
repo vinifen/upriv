@@ -26,6 +26,11 @@ export const VAULT_ERROR_CODES = {
   VAULT_ALREADY_EXISTS: "vault_already_exists",
   VAULT_UNLOCK_BLOCKED: "vault_unlock_blocked",
   INSUFFICIENT_RAM: "insufficient_ram",
+  /**
+   * A vault made moments ago did not open from the disk with its password:
+   * the device did not derive the same key twice. Nothing was kept.
+   */
+  KEY_NOT_REPRODUCIBLE: "key_not_reproducible",
   /** Portable `.7z` export could not keep logical bytes in RAM. */
   INSUFFICIENT_RAM_EXPORT: "insufficient_ram_export",
   VAULT_STORE_INVALID: "vault_store_invalid",
@@ -104,14 +109,14 @@ export const VAULT_ERROR_CODES = {
    * drive was removed, or its share or tree went away. What got in stays.
    */
   IMPORT_SOURCE_GONE: "import_source_gone",
-  /** Export, a password or unlock-RAM change, or Finish refused while the vault is open or closing. */
+  /** Export, a password or Unlock effort change, or Finish refused while the vault is open or closing. */
   VAULT_MUST_BE_CLOSED: "vault_must_be_closed",
-  /** Open refused while export, a password change, or an unlock-RAM change holds the vault. */
+  /** Open refused while export, a password change, or an Unlock effort change holds the vault. */
   VAULT_BUSY: "vault_busy",
   /** New password matches the current one. Not a broken vault header. */
   PASSWORD_UNCHANGED: "password_unchanged",
-  /** Unlock RAM preset matches the header. Not a broken vault header. */
-  UNLOCK_RAM_UNCHANGED: "unlock_ram_unchanged",
+  /** The unlock effort asked matches the header's. Not a broken vault header. */
+  KDF_UNCHANGED: "kdf_unchanged",
   /** A Storage change asked for the value `config.toml` already shows; refused before the password. */
   STORAGE_UNCHANGED: "storage_unchanged",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */

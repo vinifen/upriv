@@ -1,5 +1,6 @@
 import { createLiveVaultFileSystemService } from "@upriv/shared";
 import {
+  rpcVaultFsClipboardWrite,
   rpcVaultFsCreateFile,
   rpcVaultFsCreateFolder,
   rpcVaultFsDelete,
@@ -57,4 +58,5 @@ export const desktopVaultFileSystemService = createLiveVaultFileSystemService({
   held: (id) => rpcVaultFsHeld(id),
   heldRestore: (id, names) => rpcVaultFsHeldRestore(id, names),
   heldDelete: (id, names, job) => rpcVaultFsHeldDelete(id, names, job),
+  clipboardWrite: (id, text) => rpcVaultFsClipboardWrite(id, text),
 });

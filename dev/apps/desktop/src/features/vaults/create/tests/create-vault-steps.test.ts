@@ -66,7 +66,7 @@ describe("the .7z field locks", () => {
   });
 
   it("unlocks them once the password test passes", () => {
-    show("identity", sevenZip({ passwordValidated: true }));
+    show("identity", sevenZip({ archivePasswordValidated: true }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(isDisabled("vault.name.label")).toBe(false);
   });
@@ -106,23 +106,79 @@ describe("the .7z field locks", () => {
     expect(isDisabled("modal.settings.field.group.new_name")).toBe(false);
   });
 
-  it("locks the hint on the password step and leaves the password itself open", () => {
+  it("locks the hint on the password step and leaves the .7z's password open", () => {
     show("password", sevenZip());
     expect(isDisabled("vault.create.password_hint")).toBe(true);
     expect(screen.getByText("vault.create.password_hint_locked")).toBeDefined();
-    expect(isDisabled("vault.create.password")).toBe(false);
+    expect(isDisabled("vault.create.archive_password")).toBe(false);
   });
 
   it("says what the password test found", () => {
     show(
       "password",
-      sevenZip({ passwordValidated: true, importCarriesSettings: true, password: "secret" }),
+      sevenZip({
+        archivePasswordValidated: true,
+        importCarriesSettings: true,
+        archivePassword: "secret",
+      }),
     );
     expect(screen.getByRole("status").textContent).toBe("vault.create.password_settings_read");
     cleanup();
-    show("password", sevenZip({ passwordValidated: true, password: "secret" }));
+    show("password", sevenZip({ archivePasswordValidated: true, archivePassword: "secret" }));
     expect(screen.getByRole("status").textContent).toBe("vault.create.password_no_settings");
     expect(isDisabled("vault.create.password_hint")).toBe(false);
+  });
+});
+
+describe("the vault password of a .7z", () => {
+  afterEach(cleanup);
+
+  function choice(value: "archive" | "own"): HTMLInputElement {
+    return screen.getByRole("radio", {
+      name: new RegExp(`^vault\\.create\\.vault_password_${value}\\b`),
+    });
+  }
+
+  it("starts on the .7z's password, with the fields of a new one dimmed", () => {
+    show("password", sevenZip());
+    expect(choice("archive").checked).toBe(true);
+    expect(isDisabled("vault.create.password")).toBe(true);
+    expect(isDisabled("vault.create.password_confirm")).toBe(true);
+  });
+
+  it("takes a password of its own when the person chooses one", () => {
+    const onChange = show("password", sevenZip());
+    fireEvent.click(choice("own"));
+    expect(onChange).toHaveBeenCalledWith({ vaultPasswordChoice: "own" });
+  });
+
+  it("types the vault's own password without touching the .7z's test", () => {
+    const onChange = show(
+      "password",
+      sevenZip({
+        vaultPasswordChoice: "own",
+        archivePassword: "file-pass",
+        archivePasswordValidated: true,
+      }),
+    );
+    expect(choice("own").checked).toBe(true);
+    expect(isDisabled("vault.create.password")).toBe(false);
+    fireEvent.change(input("vault.create.password"), { target: { value: "vault-pass" } });
+    expect(onChange).toHaveBeenLastCalledWith({ password: "vault-pass" });
+    fireEvent.change(input("vault.create.archive_password"), { target: { value: "other" } });
+    expect(onChange).toHaveBeenLastCalledWith({
+      archivePassword: "other",
+      archivePasswordValidated: false,
+      archivePasswordTestFailed: false,
+      archiveProbeUnavailable: false,
+    });
+  });
+
+  it("asks a new vault for one password and offers no choice", () => {
+    show("password", { ...createEmptyCreateVaultDraft([]), source: "scratch" });
+    expect(screen.queryByLabelText("vault.create.archive_password")).toBeNull();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(isDisabled("vault.create.password")).toBe(false);
   });
 });
 

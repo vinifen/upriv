@@ -9,7 +9,7 @@
 //!   whose vault the core of an app that went away still holds first waits
 //!   on an `upriv-open-wait` thread of its own, so it holds no lane.
 //! - `upriv-fs-io`: close and the quit (`app_shutdown`).
-//! - `upriv-keys`: the password change and its Finish, the unlock-RAM change,
+//! - `upriv-keys`: the password change and its Finish, the Unlock effort change,
 //!   and the rebuild: the work that changes a closed vault's keys or header.
 //! - `upriv-delete`: the delete of a vault or of its backups, one at a time.
 //! - `upriv-blobs-update`: the pass after an open that brings every blob in
@@ -36,6 +36,7 @@
 //! sent while a normal quit runs, which then answers at once. Electron ends
 //! stdin once the first one answers.
 
+mod clipboard;
 mod plain_watch;
 mod wire;
 
@@ -215,6 +216,7 @@ fn run() -> io::Result<()> {
     // Pin distribution once after spawn env is in place (Electron sets UPRIV_*).
     let _ = upriv_core::init_app_distribution();
     plain_watch::install();
+    clipboard::install();
 
     let stdout = Arc::new(Mutex::new(io::stdout()));
     let (argon2_tx, argon2_join) = spawn_named_worker("upriv-argon2", Arc::clone(&stdout));

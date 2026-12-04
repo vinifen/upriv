@@ -19,8 +19,10 @@ import {
   useWorkspacePersistence,
 } from "@upriv/shared/react";
 import { hasUnsavedEditableTabs, useVaultFileManager } from "../hooks/useVaultFileManager";
+import { useTranslation } from "@/i18n";
 import { useVaultFileSystemService } from "@/platform/services";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
+import { useVaultClipboardEvents } from "../lib/vaultClipboard";
 import { osFileImportParentPath } from "../lib/osFileImportTarget";
 import { useNativeOsFileDrop } from "../hooks/useNativeOsFileDrop";
 
@@ -45,6 +47,7 @@ function OpenFileManagerWorkspace({
   onDismissConfirmed,
 }: Omit<FileManagerWorkspaceProps, "vaultId"> & { entry: FileManagerEntry }) {
   const vaultId = entry.vaultId;
+  const { t } = useTranslation();
   const { dispatchWorkspace } = useFileManager();
   const fs = useVaultFileSystemService();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -118,6 +121,9 @@ function OpenFileManagerWorkspace({
   });
 
   const explorerCollapsed = entry.workspace.explorerCollapsed;
+  const clipboard = useVaultClipboardEvents(fm.copyText, () =>
+    fm.showToast(t("modal.file_manager.markdown.copy_failed")),
+  );
 
   useNativeOsFileDrop({
     enabled: active,
@@ -147,7 +153,9 @@ function OpenFileManagerWorkspace({
   };
 
   return (
-    <>
+    // Every copy and cut in this vault's file manager, its menus and dialogs
+    // included, goes through the vault's clipboard; `contents` keeps the layout.
+    <div className="contents" onCopy={clipboard.onCopy} onCut={clipboard.onCut}>
       <div
         ref={containerRef}
         className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-surface-container-high md:flex-row"
@@ -193,6 +201,6 @@ function OpenFileManagerWorkspace({
       </div>
       <FileTreeContextMenu fm={fm} />
       <FileManagerDialogs fm={fm} promptsOpen={active} />
-    </>
+    </div>
   );
 }

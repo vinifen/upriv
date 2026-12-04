@@ -145,7 +145,7 @@ fn stdio_light_rpc_completes_while_vault_create_runs() {
         "method": "vault_create",
         "params": {
             "password": "pass-word-ok",
-            "unlockPreset": "32mib",
+            "kdf": { "memoryMib": 32, "passes": 1 },
             "settings": {
                 "vault": {
                     "id": "concurrent-create",
@@ -276,7 +276,7 @@ fn daemon_with_open_vault(
             "method": "vault_create",
             "params": {
                 "password": "pass-word-ok",
-                "unlockPreset": "32mib",
+                "kdf": { "memoryMib": 32, "passes": 1 },
                 "settings": {
                     "vault": { "id": "left-open", "display_name": "Left Open", "order": 1 },
                     "storage": { "mode": "encrypted_dir" }
@@ -747,7 +747,7 @@ fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
             "method": "vault_create",
             "params": {
                 "password": "pass-word-ok",
-                "unlockPreset": "32mib",
+                "kdf": { "memoryMib": 32, "passes": 1 },
                 "settings": {
                     "vault": { "id": vault, "display_name": vault, "order": id },
                     "storage": { "mode": "encrypted_dir" }

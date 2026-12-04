@@ -17,10 +17,10 @@ import {
   useVaultChangeScreens,
   type PasswordChangeJob,
   type PasswordChangeOutcome,
+  type KdfChangeJob,
+  type KdfChangeOutcome,
   type StorageChangeJob,
   type StorageChangeOutcome,
-  type UnlockRamChangeJob,
-  type UnlockRamChangeOutcome,
   type VaultChangeMade,
 } from "@upriv/shared/react";
 import { hereDevice, useDeviceInfo } from "@upriv/shared/react";
@@ -53,7 +53,7 @@ import type {
   VaultSettingsListPatch,
   VaultSettingsSectionId,
   VaultPipelineListStatus,
-  KdfUnlockPreset,
+  KdfCost,
   AppSettingsConfig,
   HereDevice,
   VaultStorage,
@@ -135,12 +135,12 @@ interface VaultSettingsModalProps {
   onChangePassword?: (vaultId: string, input: Omit<ChangeVaultPasswordInput, "job">) => boolean;
   onFinishPasswordChange?: (vaultId: string, password: string) => boolean;
   onStopPasswordChange?: () => void;
-  /** The unlock-RAM change in flight; the list owns it. */
-  unlockRamJob?: UnlockRamChangeJob | null;
-  /** How the last unlock-RAM change ended. */
-  unlockRamOutcome?: UnlockRamChangeOutcome | null;
-  onChangeKdf?: (vaultId: string, currentPassword: string, nextPreset: KdfUnlockPreset) => boolean;
-  onStopUnlockRamChange?: () => void;
+  /** The Unlock effort change in flight; the list owns it. */
+  kdfJob?: KdfChangeJob | null;
+  /** How the last Unlock effort change ended. */
+  kdfOutcome?: KdfChangeOutcome | null;
+  onChangeKdf?: (vaultId: string, password: string, kdf: KdfCost) => boolean;
+  onStopKdfChange?: () => void;
   /** The Storage change in flight; the list owns it. */
   storageJob?: StorageChangeJob | null;
   /** How the last Storage change ended. */
@@ -166,10 +166,10 @@ export function VaultSettingsModal({
   onChangePassword,
   onFinishPasswordChange,
   onStopPasswordChange,
-  unlockRamJob = null,
-  unlockRamOutcome = null,
+  kdfJob = null,
+  kdfOutcome = null,
   onChangeKdf,
-  onStopUnlockRamChange,
+  onStopKdfChange,
   storageJob = null,
   storageOutcome = null,
   onChangeStorage,
@@ -259,7 +259,7 @@ export function VaultSettingsModal({
   const unlockedLocked = !editAllowed("unlocked_folder");
   /** Sealed unlocked-folder confirmation toggle — `vault_open` (needs session key). */
   const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm");
-  /** The password change, unlock RAM, and storage — `vault_closed`. */
+  /** The password change, Unlock effort, and storage — `vault_closed`. */
   const changeBlocked = !editAllowed("action.change_password");
   /** Finish also runs on the recovery row an unfinished change makes. */
   const finishBlocked = !editAllowed("action.finish_password_change");
@@ -330,8 +330,8 @@ export function VaultSettingsModal({
     vaultId,
     area,
     vaultListStatus,
-    // The list row already read `header/vault.header`; unknown is not 256 MiB.
-    unlockPreset: vault?.unlockPreset,
+    // The list row already read `header/vault.header`; unknown is not the default.
+    kdf: vault?.kdf,
     storage: baseline?.storage ?? null,
     passwordChangeUnfinished: vault?.passwordChange === "unfinished",
     passwordChange: {
@@ -341,11 +341,11 @@ export function VaultSettingsModal({
       finish: onFinishPasswordChange,
       stop: onStopPasswordChange,
     },
-    unlockRamChange: {
-      job: unlockRamJob,
-      outcome: unlockRamOutcome,
+    kdfChange: {
+      job: kdfJob,
+      outcome: kdfOutcome,
       change: onChangeKdf,
-      stop: onStopUnlockRamChange,
+      stop: onStopKdfChange,
     },
     storageChange: {
       job: storageJob,
@@ -1119,11 +1119,11 @@ export function VaultSettingsModal({
                 )}
               </div>
             ) : activeArea === "kdf" ? (
-              kdfScreen.fields && kdfScreen.currentPreset !== undefined ? (
+              kdfScreen.fields && kdfScreen.current !== undefined ? (
                 <div className="space-y-3">
                   <ChangeReportLines lines={kdfScreen.report} />
                   <VaultChangeKdfFields
-                    currentPreset={kdfScreen.currentPreset}
+                    current={kdfScreen.current}
                     blocked={changeBlocked}
                     fields={kdfScreen.fields}
                     passwordFieldError={kdfScreen.passwordFieldError}

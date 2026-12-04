@@ -1,5 +1,5 @@
 //! A closed vault's store, unlocked by a job that changes it with no session:
-//! the password change and its Finish, the unlock-RAM change, and the
+//! the password change and its Finish, the Unlock effort change, and the
 //! rebuild. The job holds the vault's directory lock, so no session opens
 //! meanwhile.
 //!

@@ -23,8 +23,8 @@ export const desktopVaultSecurityService: VaultSecurityService = {
     return rpcVaultPasswordChangeFinish(vaultId, input.password, input.job);
   },
 
-  changeKdfPreset(vaultId, input) {
-    return rpcVaultChangeKdf(vaultId, input.currentPassword, input.nextPreset, input.job);
+  changeKdf(vaultId, input) {
+    return rpcVaultChangeKdf(vaultId, input.currentPassword, input.kdf, input.job);
   },
 
   changeStorage(vaultId, input) {

@@ -13,6 +13,7 @@ export interface JobBytes {
 export const JOB_STEPS = [
   "unlocking",
   "backing_up",
+  "applying_effort",
   "rewriting_files",
   "finishing",
   "updating_key_copies",
