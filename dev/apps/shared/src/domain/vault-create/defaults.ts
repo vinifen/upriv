@@ -2,6 +2,28 @@ import { DEFAULT_DELETE_MODE } from "../delete-mode";
 import { DEFAULT_KDF_COST, DEFAULT_SEVEN_ZIP, kdfChoiceFromCost } from "../vault-settings";
 import type { CreateVaultDraft } from "./types";
 
+/**
+ * A `.7z`'s password, its test, and the vault password choice, as a new draft
+ * holds them. They belong to the chosen file: a new source, file, or Extract
+ * clears them.
+ */
+export const CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED: Readonly<
+  Pick<
+    CreateVaultDraft,
+    | "archivePassword"
+    | "archivePasswordValidated"
+    | "archivePasswordTestFailed"
+    | "archiveProbeUnavailable"
+    | "vaultPasswordChoice"
+  >
+> = {
+  archivePassword: "",
+  archivePasswordValidated: false,
+  archivePasswordTestFailed: false,
+  archiveProbeUnavailable: false,
+  vaultPasswordChoice: "archive",
+};
+
 export function createVaultDraftEqual(a: CreateVaultDraft, b: CreateVaultDraft): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -31,9 +53,7 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     password: "",
     passwordConfirm: "",
     passwordHint: "",
-    passwordValidated: false,
-    passwordTestFailed: false,
-    passwordProbeUnavailable: false,
+    ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
     auto_close: {
       enabled: false,
       idle_minutes: 15,

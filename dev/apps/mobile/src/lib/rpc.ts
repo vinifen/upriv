@@ -993,7 +993,7 @@ export async function rpcVaultImport7z(
     kdf: input.kdf,
     archivePath: pkg?.archivePath,
     contentB64: pkg?.contentB64,
-    archivePassword: pkg?.archivePassword ?? input.password,
+    archivePassword: pkg?.archivePassword,
     keepWorkspace: pkg?.keepWorkspace,
     welcome: input.welcome,
     job,

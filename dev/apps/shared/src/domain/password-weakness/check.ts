@@ -56,8 +56,9 @@ function worthLeft(lower: readonly string[], coverage: Coverage): number {
  * vault's public text, the current password, a common word, or a pattern gives
  * it away, and a password is flagged when too little is left, when it uses too
  * few different characters, or when it is one word with a number or symbol stuck
- * on it. `currentPassword` is empty unless the password is being changed. It runs
- * on the value the field already holds and keeps nothing.
+ * on it. `currentPassword` is the one it must stay apart from: the current
+ * password on a change, the vault's for a `.7z` export's new password, and
+ * empty otherwise. It runs on the value the field already holds and keeps nothing.
  */
 export function findPasswordWeakness(
   password: string,

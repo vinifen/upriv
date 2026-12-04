@@ -4,7 +4,11 @@ import {
   applyImportVaultName,
   revertEmbeddedVaultSettings,
 } from "./applyEmbeddedVaultSettings";
-import { createEmptyCreateVaultDraft, createVaultDraftEqual } from "./defaults";
+import {
+  CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
+  createEmptyCreateVaultDraft,
+  createVaultDraftEqual,
+} from "./defaults";
 import { importUsesCarriedSettings } from "./importKind";
 import { CREATE_VAULT_STEPS } from "./types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
@@ -231,9 +235,9 @@ export function createVaultWizardReducer(
         testingPassword: false,
         draft: {
           ...state.draft,
-          passwordValidated: action.ok,
-          passwordTestFailed: !action.ok && !action.unavailable,
-          passwordProbeUnavailable: action.unavailable === true,
+          archivePasswordValidated: action.ok,
+          archivePasswordTestFailed: !action.ok && !action.unavailable,
+          archiveProbeUnavailable: action.unavailable === true,
         },
       };
 
@@ -300,9 +304,7 @@ export function createVaultWizardReducer(
           ...state.draft,
           password: "",
           passwordConfirm: "",
-          passwordValidated: false,
-          passwordTestFailed: false,
-          passwordProbeUnavailable: false,
+          ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
         },
         testingPassword: false,
         ...NOTHING_IN_FOOTER,

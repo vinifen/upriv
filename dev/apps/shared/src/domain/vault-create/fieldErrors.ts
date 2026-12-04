@@ -3,6 +3,7 @@ import type { CreateVaultValidationCode } from "./validate";
 export type CreateVaultErrorField =
   | "source"
   | "displayName"
+  | "archivePassword"
   | "password"
   | "passwordConfirm"
   | "group"
@@ -14,12 +15,13 @@ export type CreateVaultErrorField =
 const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationCode[]> = {
   source: ["source_missing", "import_file_missing", "import_zip_pending", "import_zip_rejected"],
   displayName: ["empty", "invalid_chars", "trailing", "reserved", "too_long", "duplicate"],
-  password: [
-    "password_empty",
-    "password_not_validated",
-    "password_wrong",
+  archivePassword: [
+    "archive_password_empty",
+    "archive_password_untested",
+    "archive_password_wrong",
     "import_probe_unavailable",
   ],
+  password: ["password_empty"],
   passwordConfirm: ["password_mismatch"],
   group: ["group_missing"],
   groupName: ["group_name_empty", "group_name_too_long", "group_name_invalid"],

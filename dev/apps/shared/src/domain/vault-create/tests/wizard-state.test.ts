@@ -96,8 +96,8 @@ describe("createVaultWizardReducer / import password test", () => {
 
     const done = reduce(state, { type: "importPasswordTestFinished", ok: true });
     expect(done.testingPassword).toBe(false);
-    expect(done.draft.passwordValidated).toBe(true);
-    expect(done.draft.passwordTestFailed).toBe(false);
+    expect(done.draft.archivePasswordValidated).toBe(true);
+    expect(done.draft.archivePasswordTestFailed).toBe(false);
   });
 
   it("records a failing check", () => {
@@ -106,9 +106,9 @@ describe("createVaultWizardReducer / import password test", () => {
       { type: "importPasswordTestStarted" },
       { type: "importPasswordTestFinished", ok: false },
     );
-    expect(done.draft.passwordValidated).toBe(false);
-    expect(done.draft.passwordTestFailed).toBe(true);
-    expect(done.draft.passwordProbeUnavailable).toBe(false);
+    expect(done.draft.archivePasswordValidated).toBe(false);
+    expect(done.draft.archivePasswordTestFailed).toBe(true);
+    expect(done.draft.archiveProbeUnavailable).toBe(false);
   });
 
   it("records a probe that could not run (not a wrong password)", () => {
@@ -117,9 +117,9 @@ describe("createVaultWizardReducer / import password test", () => {
       { type: "importPasswordTestStarted" },
       { type: "importPasswordTestFinished", ok: false, unavailable: true },
     );
-    expect(done.draft.passwordValidated).toBe(false);
-    expect(done.draft.passwordTestFailed).toBe(false);
-    expect(done.draft.passwordProbeUnavailable).toBe(true);
+    expect(done.draft.archivePasswordValidated).toBe(false);
+    expect(done.draft.archivePasswordTestFailed).toBe(false);
+    expect(done.draft.archiveProbeUnavailable).toBe(true);
   });
 
   it("leaves the step as it was when the test is stopped", () => {
@@ -161,15 +161,21 @@ describe("createVaultWizardReducer / submit and close", () => {
       openedAt("password"),
       {
         type: "draftPatched",
-        patch: { password: "hunter2", passwordConfirm: "hunter2", passwordHint: "pet" },
+        patch: {
+          archivePassword: "file-pass",
+          password: "hunter2",
+          passwordConfirm: "hunter2",
+          passwordHint: "pet",
+        },
       },
       { type: "importPasswordTestStarted" },
       { type: "importPasswordTestFinished", ok: true },
       { type: "closed" },
     );
+    expect(state.draft.archivePassword).toBe("");
     expect(state.draft.password).toBe("");
     expect(state.draft.passwordConfirm).toBe("");
-    expect(state.draft.passwordValidated).toBe(false);
+    expect(state.draft.archivePasswordValidated).toBe(false);
     expect(state.testingPassword).toBe(false);
     expect(state.draft.passwordHint).toBe("pet");
   });

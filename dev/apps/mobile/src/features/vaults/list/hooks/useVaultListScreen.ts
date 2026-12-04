@@ -62,6 +62,7 @@ import {
   createVaultImportPackageKind,
   type CreateVaultDraft,
   type CreateVaultGroupAssignment,
+  type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
   type PendingCreateGroupEffect,
@@ -821,13 +822,14 @@ export function useVaultListScreen() {
   const [leftOutImport, setLeftOutImport] = useState<ImportBlockedReport | null>(null);
   /**
    * What "Import without them" runs again while that window is open, with no
-   * password when nothing can be imported without them. Kept out of render
+   * passwords when nothing can be imported without them. Kept out of render
    * state since it holds the new vault's password; dropped when the window
    * closes, which also lets a picked folder's listing go.
    */
-  const refusedRetryRef = useRef<{ result: CreateVaultResult; password: string | null } | null>(
-    null,
-  );
+  const refusedRetryRef = useRef<{
+    result: CreateVaultResult;
+    passwords: CreateVaultPasswords | null;
+  } | null>(null);
   /** The vault whose Import into vault window is open. */
   const [importIntoVaultId, setImportIntoVaultId] = useState<string | null>(null);
   /** What that window opens with after core refused its password. */
@@ -1943,7 +1945,11 @@ export function useVaultListScreen() {
    * Run the create of a vault whose row is listed. `leaveOut`: the person
    * chose to import without the items that cannot be imported.
    */
-  const runCreate = (result: CreateVaultResult, password: string, leaveOut: boolean) => {
+  const runCreate = (
+    result: CreateVaultResult,
+    passwords: CreateVaultPasswords,
+    leaveOut: boolean,
+  ) => {
     // Take the picked folder now: the wizard lets go of it when it closes, and
     // this create may wait behind another.
     const claim = claimsContentTree(result)
@@ -1952,14 +1958,14 @@ export function useVaultListScreen() {
     claim.catch(() => undefined);
 
     const welcome = buildVaultWelcomeFiles(result, { t, locale });
-    const importPackage = createVaultImportPackage(result, password);
+    const importPackage = createVaultImportPackage(result, passwords.archive);
     lifecycle.startCreatePipeline(
       result.vaultId,
       async (job) => {
         await claim;
         const created = await vaultService.createVault(
           {
-            password,
+            password: passwords.vault,
             kdf: result.kdf,
             settings: result.settings,
             importPackage:
@@ -2008,7 +2014,7 @@ export function useVaultListScreen() {
           reloadVaults();
         },
         onBlocked: (blocked) => {
-          refusedRetryRef.current = { result, password: blocked.whole ? null : password };
+          refusedRetryRef.current = { result, passwords: blocked.whole ? null : passwords };
           setRefusedImport({
             vaultId: result.vaultId,
             vaultName: result.displayName,
@@ -2020,7 +2026,7 @@ export function useVaultListScreen() {
     );
   };
 
-  const handleCreateVault = (result: CreateVaultResult, password: string) => {
+  const handleCreateVault = (result: CreateVaultResult, passwords: CreateVaultPasswords) => {
     // Another vault being created only queues this one. The same id still in
     // flight is taken.
     if (
@@ -2047,7 +2053,7 @@ export function useVaultListScreen() {
       pendingCreateGroupsRef.current.set(result.vaultId, groupEffect);
       setGroups((current) => applyPendingCreateGroupEffect(current, groupEffect));
     }
-    runCreate(result, password, false);
+    runCreate(result, passwords, false);
   };
 
   return {
@@ -2064,7 +2070,7 @@ export function useVaultListScreen() {
         const retry = refusedRetryRef.current;
         refusedRetryRef.current = null;
         setRefusedImport(null);
-        if (retry?.password != null) runCreate(retry.result, retry.password, true);
+        if (retry?.passwords != null) runCreate(retry.result, retry.passwords, true);
         else if (retry) dropCreatePlaceholder(retry.result);
         return;
       }

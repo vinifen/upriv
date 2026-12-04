@@ -26,6 +26,21 @@ export type CreateVaultStepId = (typeof CREATE_VAULT_STEPS)[number];
 /** `waiting`: this step's fields are locked until the `.7z` password test passes. */
 export type CreateVaultStepStatus = "ready" | "incomplete" | "error" | "waiting";
 
+/**
+ * What a vault made from a `.7z` opens with: `archive`, the password that
+ * opens the `.7z`; `own`, a password of its own, typed with its confirmation.
+ */
+export type CreateVaultPasswordChoice = "archive" | "own";
+
+/**
+ * The passwords a finished wizard hands over, never kept with its result: the
+ * new vault's, and the one that opens a `.7z` (absent for any other source).
+ */
+export interface CreateVaultPasswords {
+  vault: string;
+  archive?: string;
+}
+
 /** How the new vault joins a group — applied only on Create (not while drafting). */
 export type CreateVaultGroupMode = "none" | "existing" | "create";
 
@@ -73,13 +88,18 @@ export interface CreateVaultDraft {
   importZipProbeFailed: boolean;
   displayName: string;
   note: string;
+  /** The new vault's own password, with its confirmation. */
   password: string;
   passwordConfirm: string;
   passwordHint: string;
-  passwordValidated: boolean;
-  passwordTestFailed: boolean;
+  /** The password that opens the chosen `.7z`, tested before the steps after it. */
+  archivePassword: string;
+  archivePasswordValidated: boolean;
+  archivePasswordTestFailed: boolean;
   /** Probe threw (SAF / missing method) — not a wrong archive password. */
-  passwordProbeUnavailable: boolean;
+  archiveProbeUnavailable: boolean;
+  /** What a vault made from a `.7z` opens with. */
+  vaultPasswordChoice: CreateVaultPasswordChoice;
   auto_close: VaultSettingsConfig["auto_close"];
   /** The backup choices, with every device's group a file's settings carried. */
   backup: VaultSettingsConfig["backup"];

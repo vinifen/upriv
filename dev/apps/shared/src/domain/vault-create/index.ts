@@ -26,8 +26,13 @@ export {
   createDraftFromImportPackage,
   createVaultImportNeedsRename,
 } from "./createDraftFromImportPackage";
-export { createEmptyCreateVaultDraft, createVaultDraftEqual, defaultOrderAtEnd } from "./defaults";
-export { createVaultSetsPassword } from "./password";
+export {
+  CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
+  createEmptyCreateVaultDraft,
+  createVaultDraftEqual,
+  defaultOrderAtEnd,
+} from "./defaults";
+export { createVaultNewPassword, createVaultPasswords, createVaultSetsPassword } from "./password";
 export {
   importZipClassificationFromProbe,
   type ImportZipClassification,
@@ -71,7 +76,6 @@ export {
   type CreateVaultValidationCode,
 } from "./validate";
 export {
-  CREATE_VAULT_DEFAULT_FOCUS,
   firstInvalidCreateVaultField,
   resolveCreateVaultFocusTarget,
   resolveCreateVaultNextKeyField,
@@ -108,6 +112,8 @@ export {
   type CreateVaultGroupMode,
   type CreateVaultImportKind,
   type CreateVaultImportShape,
+  type CreateVaultPasswordChoice,
+  type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultSource,
   type CreateVaultStepId,

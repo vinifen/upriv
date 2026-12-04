@@ -6,6 +6,7 @@ import {
   PASSWORD_WEAKNESS_I18N_KEYS,
   type CreateVaultDraft,
   type CreateVaultLists,
+  type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
   type VaultGroup,
@@ -42,7 +43,7 @@ interface CreateVaultModalProps {
   groups?: readonly VaultGroup[];
   initialDraft?: CreateVaultDraft | null;
   initialStep?: CreateVaultStepId | null;
-  onCreate: (result: CreateVaultResult, password: string) => void;
+  onCreate: (result: CreateVaultResult, passwords: CreateVaultPasswords) => void;
 }
 
 /** Create-vault wizard — same step flow as desktop `CreateVaultModal`. */
@@ -111,8 +112,8 @@ export function CreateVaultModal({
     lists: wizardLists,
     initialDraft,
     initialStep,
-    onCreate: (result, password) => {
-      onCreate(result, password);
+    onCreate: (result, passwords) => {
+      onCreate(result, passwords);
       keepImportCopy.current = retainsPendingImport(result.importFilePath ?? "");
     },
     onClose: () => {

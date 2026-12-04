@@ -68,7 +68,7 @@ describe("useCreateVaultWizard / password weakness", () => {
 
     now.mockReturnValue(10_000 + ROW_ROLE_GUARD_MS);
     act(() => result.current.handleCreate());
-    expect(onCreate).toHaveBeenCalledWith(expect.anything(), "password1");
+    expect(onCreate).toHaveBeenCalledWith(expect.anything(), { vault: "password1" });
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -106,5 +106,83 @@ describe("useCreateVaultWizard / password weakness", () => {
     });
     const { result } = wizard(backup);
     expect(result.current.passwordWeakness).toBeNull();
+  });
+});
+
+describe("useCreateVaultWizard / the vault password of a .7z", () => {
+  const RIVER = "the quiet river behind us";
+
+  function sevenZipDraft(overrides: Partial<CreateVaultDraft> = {}) {
+    return scratchDraft("", {
+      source: "import",
+      importFileName: "Ledger-sevenzip.7z",
+      importFilePath: "/home/me/Ledger-sevenzip.7z",
+      archivePassword: RIVER,
+      archivePasswordValidated: true,
+      ...overrides,
+    });
+  }
+
+  it("seals the vault with the .7z's password by default", () => {
+    const { result, onCreate } = wizard(sevenZipDraft());
+    act(() => result.current.handleCreate());
+    expect(onCreate).toHaveBeenCalledWith(expect.anything(), { vault: RIVER, archive: RIVER });
+  });
+
+  it("seals it with a new password when the person types one", () => {
+    const own = "a lantern on the far shore";
+    const { result, onCreate } = wizard(
+      sevenZipDraft({ vaultPasswordChoice: "own", password: own, passwordConfirm: own }),
+    );
+    act(() => result.current.handleCreate());
+    expect(onCreate).toHaveBeenCalledWith(expect.anything(), { vault: own, archive: RIVER });
+  });
+
+  it("judges the password the vault takes", () => {
+    const { result } = wizard(sevenZipDraft({ archivePassword: "password1" }));
+    expect(result.current.passwordWeakness).toBe("common");
+    act(() =>
+      result.current.patchDraft({
+        vaultPasswordChoice: "own",
+        password: RIVER,
+        passwordConfirm: RIVER,
+      }),
+    );
+    expect(result.current.passwordWeakness).toBeNull();
+  });
+
+  it("waits for a new password once the person chose one", () => {
+    const { result, onCreate } = wizard(sevenZipDraft({ vaultPasswordChoice: "own" }));
+    act(() => result.current.handleCreate());
+    expect(onCreate).not.toHaveBeenCalled();
+  });
+
+  it("drops a test's answer when the .7z's password changed while it ran", async () => {
+    let answer: (probe: { ok: boolean; embedded: null; vaultName: null }) => void = () => {};
+    const testImportPassword = vi.fn(
+      () =>
+        new Promise<{ ok: boolean; embedded: null; vaultName: null }>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const { result } = renderHook(() =>
+      useCreateVaultWizard({
+        open: true,
+        existingVaultIds: [],
+        existingOrders: [],
+        initialDraft: sevenZipDraft({ archivePassword: "first", archivePasswordValidated: false }),
+        initialStep: "password",
+        onCreate: vi.fn(),
+        onClose: vi.fn(),
+        testImportPassword,
+        stopJob: vi.fn(async () => undefined),
+      }),
+    );
+    act(() => result.current.handleTestImportPassword());
+    expect(testImportPassword).toHaveBeenCalledWith("first", expect.anything(), expect.anything());
+    act(() => result.current.patchDraft({ archivePassword: "second" }));
+    await act(async () => answer({ ok: true, embedded: null, vaultName: null }));
+    expect(result.current.testingPassword).toBe(false);
+    expect(result.current.draft.archivePasswordValidated).toBe(false);
   });
 });

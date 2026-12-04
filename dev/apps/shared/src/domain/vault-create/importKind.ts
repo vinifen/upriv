@@ -2,6 +2,7 @@ import { RpcError } from "../core-rpc/errors";
 import { suggestedImportDisplayName } from "../vault/displayName";
 import { VAULT_ERROR_CODES } from "../vault/errors/codes";
 import { isAbsoluteOsFilesystemPath, isContentUri } from "../folder-lists";
+import { CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED } from "./defaults";
 import type { CreateVaultDraft, CreateVaultImportKind, CreateVaultImportShape } from "./types";
 
 export type CreateVaultImportDraft = Pick<
@@ -102,18 +103,20 @@ export function importUsesCarriedSettings(draft: ImportDecision): boolean {
  * imports read their settings when the file is picked.
  */
 export function createVaultSettingsLocked(
-  draft: ImportDecision & { passwordValidated: boolean },
+  draft: ImportDecision & { archivePasswordValidated: boolean },
 ): boolean {
   return (
     createVaultImportNeedsArchivePassword(draft) &&
     draft.importKeepSettings !== false &&
-    !draft.passwordValidated
+    !draft.archivePasswordValidated
   );
 }
 
 /**
- * The import encrypts documents with a new vault password.
- * A store copy and an extracted `.7z` (archive password) do not.
+ * The import makes a new store, sealed with a password the wizard gives (for
+ * an extracted `.7z`, the `.7z`'s or a new one, as `createVaultSetsPassword`
+ * decides). A store copy or a backup keeps the password it has, and a `.zip`
+ * gets none until the wizard knows what it holds.
  */
 export function importSetsVaultPassword(draft: ImportDecision): boolean {
   if (draft.source !== "import" || draft.importKind === "backup") return false;
@@ -124,9 +127,6 @@ export function importSetsVaultPassword(draft: ImportDecision): boolean {
     !draft.zipLayout &&
     !draft.importZipRejected
   ) {
-    return false;
-  }
-  if (importExtractEnabled(draft) && archiveKind(draft.importFileName ?? "") === "seven_zip") {
     return false;
   }
   return true;
@@ -171,10 +171,13 @@ export function createVaultImportPackageKind(
   return "os_tree";
 }
 
-/** Wire payload for vault import from a finished wizard. */
+/**
+ * Wire payload for vault import from a finished wizard. `archivePassword`
+ * opens a `.7z` (`CreateVaultPasswords.archive`).
+ */
 export function createVaultImportPackage(
   result: ImportDecision & { importFilePath?: string },
-  password: string,
+  archivePassword: string | undefined,
 ):
   | {
       kind: "store_zip" | "seven_zip" | "files_zip" | "os_tree";
@@ -195,7 +198,7 @@ export function createVaultImportPackage(
   return {
     kind,
     archivePath,
-    archivePassword: kind === "seven_zip" ? password : undefined,
+    archivePassword: kind === "seven_zip" ? archivePassword : undefined,
     keepWorkspace:
       kind === "seven_zip" || kind === "files_zip"
         ? result.importKeepWorkspace === true
@@ -218,9 +221,7 @@ export function createVaultImportSelectionPatch(
     displayName: suggestedImportDisplayName(picked.fileName, existingDisplayNames),
     password: "",
     passwordConfirm: "",
-    passwordValidated: false,
-    passwordTestFailed: false,
-    passwordProbeUnavailable: false,
+    ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
     importKind: "file",
     ...(picked.path !== previousPath
       ? { zipLayout: null, importZipRejected: false, importZipProbeFailed: false }
