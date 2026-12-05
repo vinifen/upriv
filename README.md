@@ -103,12 +103,24 @@ Guide: [`dev/docs/WINDOWS-BUILD.md`](dev/docs/WINDOWS-BUILD.md).
 ### Mobile (Android release APK)
 
 ```bash
-cd dev/apps/mobile/android
+cd dev/apps/mobile
+npx expo prebuild --platform android   # applies app.json and plugins/ to android/
+cd android
 ./gradlew assembleRelease
 # → app/build/outputs/apk/release/app-release.apk
 ```
 
 Needs a linked native FFI build for real vault I/O (dev-client / release), not Expo Go alone.
+
+A release is signed with the Upriv release key, never with the debug key every React Native project shares. The key lives outside the repository, in `~/.upriv-signing/`: `upriv-release.p12`, with its password in `upriv-release.properties`. The first release build that finds neither makes the key with a random password and prints its SHA-256, and every later build prints the SHA-256 of the key it signs with. The SHA-256 can be published; the folder cannot. Back up the folder and keep it private: every later version must be signed with the same key to install over the one people already have. To build on another machine, copy the folder to the same place.
+
+To keep the password in a password manager instead, delete `upriv-release.properties` and type the password for each build:
+
+```bash
+( read -rs -p 'Key password: ' ORG_GRADLE_PROJECT_uprivReleaseStorePassword; echo; export ORG_GRADLE_PROJECT_uprivReleaseStorePassword; ./gradlew assembleRelease )
+```
+
+A build that finds a password and no key stops rather than make a new key. `-PuprivReleaseKeyDir=<absolute path>` uses another folder. Debug builds keep the shared debug key.
 
 ---
 

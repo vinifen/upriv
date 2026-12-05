@@ -484,7 +484,7 @@ Vault **format** is cross-platform from day one; **v1 desktop app** ships on **L
 
 ## Mobile packaging
 
-One **APK** = JS bundle + RN runtime + **`libupriv_ffi.so`** (UniFFI; `.7z` via `sevenz-rust2` inside) + the `modules/upriv-core` Expo module, with the PDF viewer's page in its assets (`npm run build:pdf-viewer`, which `npm run android` runs first; the module's build stops without it). Mobile uses React Native, not Electron. Expo Go does **not** load custom Rust; it runs on mocks.
+One **APK** = JS bundle + RN runtime + **`libupriv_ffi.so`** (UniFFI; `.7z` via `sevenz-rust2` inside) + the `modules/upriv-core` Expo module, with the PDF viewer's page in its assets (`npm run build:pdf-viewer`, which `npm run android` runs first; the module's build stops without it). A release is signed with the Upriv release key in `~/.upriv-signing/`, never with the template's debug key: `plugins/withReleaseSigning.js` applies `plugins/release-signing.gradle`, and the first release build that finds neither the key nor a password for it makes one with a random password beside it, while a build that finds a password and no key stops. Mobile uses React Native, not Electron. Expo Go does **not** load custom Rust; it runs on mocks.
 
 ### Android data folder
 
