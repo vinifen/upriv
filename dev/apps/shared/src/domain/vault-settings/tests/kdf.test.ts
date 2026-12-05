@@ -1,103 +1,148 @@
 import { describe, expect, it } from "vitest";
+import en from "../../../../locales/en.json";
+import ptBR from "../../../../locales/pt-BR.json";
+import type { I18nKey } from "../../../i18n/catalog";
+import { interpolate } from "../../../i18n/interpolate";
+import type { I18nParams } from "../../../i18n/types";
 import {
   createVaultChoosesStoreSettings,
-  DEFAULT_KDF_OTHER_PRESET,
-  DEFAULT_KDF_UNLOCK_PRESET,
-  KDF_UNLOCK_MAIN_PRESETS,
-  KDF_UNLOCK_OTHER_PRESETS,
-  KDF_UNLOCK_PRESETS,
-  kdfParamsFromPreset,
-  kdfPresetIsDowngrade,
-  kdfPresetIsOther,
-  normalizeKdfUnlockPreset,
-  parseKdfUnlockPreset,
+  DEFAULT_KDF_COST,
+  formatKdfMemory,
+  KDF_MEMORY_OTHER_START,
+  KDF_MEMORY_RADIO_META,
+  KDF_MEMORY_RADIOS,
+  KDF_PASSES_OTHER_START,
+  KDF_PASSES_RADIOS,
+  kdfCostIsWeaker,
+  kdfCostLabel,
+  kdfCostsEqual,
+  kdfMemoryInRange,
+  kdfPassesInRange,
+  MAX_KDF_MEMORY_MIB,
+  MAX_KDF_PASSES,
+  MIN_KDF_MEMORY_MIB,
+  MIN_KDF_PASSES,
+  parseKdfCost,
 } from "../kdf";
+import { memoryRange } from "../kdfInput";
 
-describe("kdfParamsFromPreset", () => {
-  it("maps shipping presets (p = 1)", () => {
-    expect(kdfParamsFromPreset("32mib")).toEqual({
-      memoryKib: 32768,
-      timeCost: 3,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("64mib")).toEqual({
-      memoryKib: 65536,
-      timeCost: 3,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("128mib")).toEqual({
-      memoryKib: 131072,
-      timeCost: 3,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("256mib")).toEqual({
-      memoryKib: 262144,
-      timeCost: 3,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("1gib")).toEqual({
-      memoryKib: 1048576,
-      timeCost: 1,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("2gib")).toEqual({
-      memoryKib: 2097152,
-      timeCost: 1,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("512mib")).toEqual({
-      memoryKib: 524288,
-      timeCost: 2,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("1536mib")).toEqual({
-      memoryKib: 1572864,
-      timeCost: 1,
-      parallelism: 1,
-    });
-    expect(kdfParamsFromPreset("4gib")).toEqual({
-      memoryKib: 4194304,
-      timeCost: 1,
-      parallelism: 1,
-    });
+function translator(catalog: Record<string, string>) {
+  return (key: I18nKey, params?: I18nParams) => interpolate(catalog[key] ?? key, params);
+}
+
+const tEn = translator(en);
+const tPt = translator(ptBR);
+
+describe("the limits", () => {
+  it("hold memory from 32 MiB to 8 GiB and passes from 1 to 64, whole numbers only", () => {
+    expect([MIN_KDF_MEMORY_MIB, MAX_KDF_MEMORY_MIB]).toEqual([32, 8192]);
+    expect([MIN_KDF_PASSES, MAX_KDF_PASSES]).toEqual([1, 64]);
+    expect(kdfMemoryInRange(32)).toBe(true);
+    expect(kdfMemoryInRange(8192)).toBe(true);
+    expect(kdfMemoryInRange(31)).toBe(false);
+    expect(kdfMemoryInRange(8193)).toBe(false);
+    expect(kdfMemoryInRange(256.5)).toBe(false);
+    expect(kdfPassesInRange(1)).toBe(true);
+    expect(kdfPassesInRange(64)).toBe(true);
+    expect(kdfPassesInRange(0)).toBe(false);
+    expect(kdfPassesInRange(65)).toBe(false);
+    expect(kdfPassesInRange(2.5)).toBe(false);
   });
 
-  it("lists every preset by growing RAM", () => {
-    const memory = KDF_UNLOCK_PRESETS.map((preset) => kdfParamsFromPreset(preset).memoryKib);
-    expect(memory).toEqual([...memory].sort((a, b) => a - b));
-    expect(KDF_UNLOCK_PRESETS).toHaveLength(10);
+  it("start at 256 MiB and 8 passes, both among the radios", () => {
+    expect(DEFAULT_KDF_COST).toEqual({ memoryMib: 256, passes: 8 });
+    expect(KDF_MEMORY_RADIOS).toContain(DEFAULT_KDF_COST.memoryMib);
+    expect(KDF_PASSES_RADIOS).toContain(DEFAULT_KDF_COST.passes);
+  });
+
+  it("start the other inputs on a number no radio has, within the limits", () => {
+    expect(KDF_MEMORY_RADIOS).not.toContain(KDF_MEMORY_OTHER_START);
+    expect(KDF_PASSES_RADIOS).not.toContain(KDF_PASSES_OTHER_START);
+    expect(kdfMemoryInRange(KDF_MEMORY_OTHER_START)).toBe(true);
+    expect(kdfPassesInRange(KDF_PASSES_OTHER_START)).toBe(true);
   });
 });
 
-describe("the RAM choice", () => {
-  it("shows three presets as radios and the rest in Other, default among the radios", () => {
-    expect(KDF_UNLOCK_MAIN_PRESETS).toContain(DEFAULT_KDF_UNLOCK_PRESET);
-    expect([...KDF_UNLOCK_MAIN_PRESETS, ...KDF_UNLOCK_OTHER_PRESETS].sort()).toEqual(
-      [...KDF_UNLOCK_PRESETS].sort(),
-    );
-    expect(kdfPresetIsOther("4gib")).toBe(true);
-    expect(kdfPresetIsOther("256mib")).toBe(false);
-    expect(kdfPresetIsOther(DEFAULT_KDF_OTHER_PRESET)).toBe(true);
+describe("parseKdfCost", () => {
+  it("reads the wire's memory and passes", () => {
+    expect(parseKdfCost({ memoryMib: 256, passes: 8 })).toEqual({ memoryMib: 256, passes: 8 });
+    expect(parseKdfCost({ memoryMib: 8192, passes: 64 })).toEqual({
+      memoryMib: 8192,
+      passes: 64,
+    });
+  });
+
+  it("reads nothing out of range, fractional, or of another type", () => {
+    for (const wire of [
+      { memoryMib: 31, passes: 8 },
+      { memoryMib: 8193, passes: 8 },
+      { memoryMib: 256, passes: 0 },
+      { memoryMib: 256, passes: 65 },
+      { memoryMib: 256.5, passes: 8 },
+      { memoryMib: "256", passes: 8 },
+      { memoryMib: 256 },
+      null,
+      "256mib",
+      undefined,
+    ]) {
+      expect(parseKdfCost(wire)).toBeNull();
+    }
   });
 });
 
-describe("parseKdfUnlockPreset", () => {
-  it("accepts shipping slugs and rejects typos", () => {
-    expect(parseKdfUnlockPreset("64mib")).toBe("64mib");
-    expect(parseKdfUnlockPreset("256MiB")).toBeNull();
-    expect(parseKdfUnlockPreset("phone")).toBeNull();
+describe("comparing costs", () => {
+  const current = { memoryMib: 256, passes: 8 };
+
+  it("is equal only when both numbers are", () => {
+    expect(kdfCostsEqual(current, { memoryMib: 256, passes: 8 })).toBe(true);
+    expect(kdfCostsEqual(current, { memoryMib: 256, passes: 9 })).toBe(false);
+    expect(kdfCostsEqual(current, { memoryMib: 512, passes: 8 })).toBe(false);
+  });
+
+  it("is weaker with less of either number, even with more of the other", () => {
+    expect(kdfCostIsWeaker({ memoryMib: 128, passes: 8 }, current)).toBe(true);
+    expect(kdfCostIsWeaker({ memoryMib: 256, passes: 4 }, current)).toBe(true);
+    expect(kdfCostIsWeaker({ memoryMib: 4096, passes: 1 }, current)).toBe(true);
+    expect(kdfCostIsWeaker({ memoryMib: 256, passes: 8 }, current)).toBe(false);
+    expect(kdfCostIsWeaker({ memoryMib: 512, passes: 8 }, current)).toBe(false);
+    expect(kdfCostIsWeaker({ memoryMib: 256, passes: 16 }, current)).toBe(false);
   });
 });
 
-describe("normalizeKdfUnlockPreset", () => {
-  it("defaults empty UI values to 256 MiB", () => {
-    expect(normalizeKdfUnlockPreset(undefined)).toBe(DEFAULT_KDF_UNLOCK_PRESET);
-    expect(normalizeKdfUnlockPreset("   ")).toBe(DEFAULT_KDF_UNLOCK_PRESET);
-    expect(normalizeKdfUnlockPreset("phone")).toBe("256mib");
-    expect(normalizeKdfUnlockPreset(" 64mib ")).toBe("64mib");
-    expect(normalizeKdfUnlockPreset("64mib")).toBe("64mib");
-    expect(normalizeKdfUnlockPreset("32mib")).toBe("32mib");
-    expect(normalizeKdfUnlockPreset("128mib")).toBe("128mib");
+describe("formatKdfMemory", () => {
+  it("names MiB below 1 GiB, and GiB from it while the GiB has at most two decimals", () => {
+    expect(formatKdfMemory(32, "en", tEn)).toBe("32 MiB");
+    expect(formatKdfMemory(256, "en", tEn)).toBe("256 MiB");
+    expect(formatKdfMemory(1023, "en", tEn)).toBe("1023 MiB");
+    expect(formatKdfMemory(1024, "en", tEn)).toBe("1 GiB");
+    expect(formatKdfMemory(1280, "en", tEn)).toBe("1.25 GiB");
+    expect(formatKdfMemory(1536, "en", tEn)).toBe("1.5 GiB");
+    expect(formatKdfMemory(8192, "en", tEn)).toBe("8 GiB");
+    expect(formatKdfMemory(1100, "en", tEn)).toBe("1100 MiB");
+    expect(formatKdfMemory(2402, "en", tEn)).toBe("2402 MiB");
+  });
+
+  it("writes the decimal separator of the locale", () => {
+    expect(formatKdfMemory(1536, "pt-BR", tPt)).toBe("1,5 GiB");
+    expect(formatKdfMemory(1280, "pt-BR", tPt)).toBe("1,25 GiB");
+  });
+});
+
+describe("kdfCostLabel", () => {
+  it("names the memory and the passes, one pass in the singular", () => {
+    expect(kdfCostLabel({ memoryMib: 256, passes: 8 }, "en", tEn)).toBe("256 MiB, 8 passes");
+    expect(kdfCostLabel({ memoryMib: 1024, passes: 1 }, "en", tEn)).toBe("1 GiB, 1 pass");
+    expect(kdfCostLabel({ memoryMib: 1536, passes: 4 }, "pt-BR", tPt)).toBe("1,5 GiB, 4 passadas");
+  });
+});
+
+describe("the Memory to open radios", () => {
+  it("say what the range of their amount says, with its badge", () => {
+    for (const mib of KDF_MEMORY_RADIOS) {
+      const range = memoryRange(mib);
+      expect(KDF_MEMORY_RADIO_META[mib].descKey).toBe(range.text.key);
+      expect(KDF_MEMORY_RADIO_META[mib].badge).toBe(range.badge);
+    }
   });
 });
 
@@ -161,15 +206,5 @@ describe("createVaultChoosesStoreSettings", () => {
         zipLayout: "files",
       }),
     ).toBe(true);
-  });
-});
-
-describe("kdfPresetIsDowngrade", () => {
-  it("detects weaker presets", () => {
-    expect(kdfPresetIsDowngrade("2gib", "256mib")).toBe(true);
-    expect(kdfPresetIsDowngrade("256mib", "128mib")).toBe(true);
-    expect(kdfPresetIsDowngrade("64mib", "32mib")).toBe(true);
-    expect(kdfPresetIsDowngrade("256mib", "1gib")).toBe(false);
-    expect(kdfPresetIsDowngrade("256mib", "256mib")).toBe(false);
   });
 });

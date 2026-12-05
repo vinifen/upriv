@@ -102,8 +102,10 @@ fn change_storage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::{open_store, KdfUnlockPreset, VaultPlainFiles, VaultStorageMode};
-    use crate::test_support::{quiet_config, test_job_id, unlocked_rows, vault_root_with};
+    use crate::store::{open_store, VaultPlainFiles, VaultStorageMode};
+    use crate::test_support::{
+        quiet_config, test_job_id, unlocked_rows, vault_root_with, FAST_KDF, OTHER_KDF,
+    };
     use crate::vault::{close_vault, create_vault, open_vault, StorageReset};
 
     const PW: &[u8] = b"pass-word-ok";
@@ -121,7 +123,7 @@ mod tests {
         crate::host_fs::create_dir_all(&places).unwrap();
         let mut config = quiet_config("notes", "Notes");
         unlocked_rows(&mut config, &[&places]);
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         let folder = places
             .join(crate::folder_list::UNLOCKED_CONTAINER)
             .join("Notes");
@@ -274,7 +276,7 @@ mod tests {
         ));
     }
 
-    /// The password change and the unlock-RAM change reseal the index with
+    /// The password change and the Unlock effort change reseal the index with
     /// the value it holds, so a plain-text vault still opens plain after both.
     #[test]
     fn the_key_changes_carry_the_storage_value() {
@@ -283,8 +285,7 @@ mod tests {
         let next: &[u8] = b"next-pass-ok";
         crate::vault::change_vault_password(&root, "notes", PW, next, false, "", &test_job_id())
             .unwrap();
-        crate::vault::change_vault_kdf(&root, "notes", next, KdfUnlockPreset::M64, &test_job_id())
-            .unwrap();
+        crate::vault::change_vault_kdf(&root, "notes", next, OTHER_KDF, &test_job_id()).unwrap();
         let opened = open_vault(&root, "notes", next).unwrap();
         assert_eq!(opened.storage_reset, None);
         assert!(folder.is_dir());

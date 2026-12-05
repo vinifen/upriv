@@ -1,5 +1,4 @@
-import type { I18nKey } from "@/i18n/types";
-import type { VaultClosePrompt, VaultListItem, VaultRowWork } from "@upriv/shared";
+import type { ErrorMessage, VaultClosePrompt, VaultListItem, VaultRowWork } from "@upriv/shared";
 import { CloseNowModal } from "./modals/CloseNowModal";
 import { PlainHeldModal, PlainPlaceModal } from "./modals/PlainFolderModals";
 import { VaultLifecycleModal } from "./modals/VaultLifecycleModal";
@@ -29,7 +28,8 @@ interface VaultLifecycleLayerProps {
   lifecycleSubmitting?: boolean;
   lifecyclePipelineStep?: number;
   lifecycleWork?: VaultRowWork | null;
-  lifecycleVerifyErrorKey?: I18nKey | null;
+  /** Why the unlock window's last try failed; a lack of RAM names its sizes. */
+  lifecycleVerifyError?: ErrorMessage | null;
   lifecycleFieldPassword?: string;
   /** Where the files will appear, when the step before the window looked it up. */
   lifecycleDestination?: UnlockedDestination | null;
@@ -96,7 +96,7 @@ export function VaultLifecycleLayer({
   lifecycleSubmitting = false,
   lifecyclePipelineStep = 0,
   lifecycleWork = null,
-  lifecycleVerifyErrorKey = null,
+  lifecycleVerifyError = null,
   lifecycleFieldPassword,
   lifecycleDestination = null,
   onLifecycleClose,
@@ -156,7 +156,7 @@ export function VaultLifecycleLayer({
         submitting={lifecycleSubmitting}
         pipelineStep={lifecyclePipelineStep}
         work={lifecycleWork}
-        verifyErrorKey={lifecycleVerifyErrorKey}
+        verifyError={lifecycleVerifyError}
         initialPassword={lifecycleFieldPassword}
         destination={lifecycleDestination}
         onClose={onLifecycleClose}

@@ -47,13 +47,13 @@ path = "../cipher-0.4.4"
 hazmat = []
 
 [target."cfg(all(aes_armv8, target_arch = \"aarch64\"))".dependencies.zeroize]
-path = "../zeroize-1.9.0"
+path = "../zeroize-1.9.2"
 features = ["aarch64"]
 optional = true
 [target."cfg(any(target_arch = \"aarch64\", target_arch = \"x86_64\", target_arch = \"x86\"))".dependencies.cpufeatures]
 path = "../cpufeatures-0.2.17"
 [target."cfg(not(all(aes_armv8, target_arch = \"aarch64\")))".dependencies.zeroize]
-path = "../zeroize-1.9.0"
+path = "../zeroize-1.9.2"
 optional = true
 [lints.rust]
 unexpected_cfgs = "allow"

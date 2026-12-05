@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCreateVaultResult } from "..";
+import { kdfChoiceFromCost } from "../../vault-settings";
 import { createVaultDraftFixture } from "./fixtures";
 
 describe("buildCreateVaultResult", () => {
@@ -22,75 +23,88 @@ describe("buildCreateVaultResult", () => {
     expect(result.storageMode).toBe("upriv_plain");
     expect(result.settings.storage.mode).toBe("upriv_plain");
     expect(result.settings.vault.display_name).toBe("My Vault");
-    expect(result.unlockPreset).toBe("256mib");
+    expect(result.kdf).toEqual({ memoryMib: 256, passes: 8 });
     expect(result.settings.vault.order).toBe(3);
     expect(result.groupAssignment).toEqual({ kind: "none" });
     expect(result.source).toBe("scratch");
   });
 
-  it("carries unlock preset for a `.7z` import (new store/ is wrapped here)", () => {
+  it("carries the unlock effort for a `.7z` import (new store/ is wrapped here)", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "backup.7z",
-        kdf: { unlock_preset: "1gib" },
+        kdf: kdfChoiceFromCost({ memoryMib: 1024, passes: 4 }),
       }),
       [],
     );
-    expect(result.unlockPreset).toBe("1gib");
+    expect(result.kdf).toEqual({ memoryMib: 1024, passes: 4 });
   });
 
-  it("writes no unlock preset for a Upriv `.zip` (vault.header owns the cost)", () => {
+  it("saves what the other inputs read, held to the limits", () => {
+    const result = buildCreateVaultResult(
+      createVaultDraftFixture([], {
+        kdf: {
+          memory: { radio: null, text: "1,5", last: 512 },
+          passes: { radio: null, text: "100", last: 12 },
+        },
+      }),
+      [],
+    );
+    expect(result.kdf).toEqual({ memoryMib: 1536, passes: 64 });
+  });
+
+  it("writes no unlock effort for a Upriv `.zip` (vault.header owns the cost)", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "notes.zip",
         zipLayout: "store",
-        kdf: { unlock_preset: "64mib" },
+        kdf: kdfChoiceFromCost({ memoryMib: 64, passes: 8 }),
       }),
       [],
     );
-    expect(result.unlockPreset).toBeUndefined();
+    expect(result.kdf).toBeUndefined();
   });
 
-  it("carries unlock preset when the .zip is ordinary files", () => {
+  it("carries the unlock effort when the .zip is ordinary files", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "Photos.zip",
         zipLayout: "files",
-        kdf: { unlock_preset: "128mib" },
+        kdf: kdfChoiceFromCost({ memoryMib: 128, passes: 8 }),
       }),
       [],
     );
-    expect(result.unlockPreset).toBe("128mib");
+    expect(result.kdf).toEqual({ memoryMib: 128, passes: 8 });
   });
 
-  it("writes no unlock preset for create-from-backup (copy store/; do not rewrite KDF)", () => {
+  it("writes no unlock effort for create-from-backup (copy store/; do not rewrite KDF)", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         source: "import",
         importKind: "backup",
         importFileName: "20260528120000-notes.zip",
         importFilePath: "vaults/notes/backups/20260528120000-notes.zip",
-        kdf: { unlock_preset: "64mib" },
+        kdf: kdfChoiceFromCost({ memoryMib: 64, passes: 8 }),
       }),
       [],
     );
-    expect(result.unlockPreset).toBeUndefined();
+    expect(result.kdf).toBeUndefined();
   });
 
-  it("still chooses a preset when the file only lives under a folder named backups", () => {
+  it("still chooses an effort when the file only lives under a folder named backups", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "Photos.7z",
         importFilePath: "vaults/notes/backups/Photos.7z",
-        kdf: { unlock_preset: "64mib" },
+        kdf: kdfChoiceFromCost({ memoryMib: 64, passes: 8 }),
       }),
       [],
     );
-    expect(result.unlockPreset).toBe("64mib");
+    expect(result.kdf).toEqual({ memoryMib: 64, passes: 8 });
   });
 
   it("carries deferred existing-group assignment", () => {

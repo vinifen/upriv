@@ -17,11 +17,8 @@ import {
 } from "../folder-lists";
 import { storageModeIsPlaintext } from "../vault/types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
-import {
-  createVaultImportNeedsArchivePassword,
-  createVaultSettingsLocked,
-  importSetsVaultPassword,
-} from "./importKind";
+import { createVaultImportNeedsArchivePassword, createVaultSettingsLocked } from "./importKind";
+import { createVaultSetsPassword } from "./password";
 
 export type CreateVaultValidationCode =
   | DisplayNameValidationCode
@@ -32,8 +29,10 @@ export type CreateVaultValidationCode =
   | "import_zip_rejected"
   | "password_empty"
   | "password_mismatch"
-  | "password_not_validated"
-  | "password_wrong"
+  /** The `.7z`'s own password: missing, not tested yet, or refused by its test. */
+  | "archive_password_empty"
+  | "archive_password_untested"
+  | "archive_password_wrong"
   | "import_probe_unavailable"
   | "group_missing"
   | "group_name_empty"
@@ -88,7 +87,7 @@ function unlockedFolderUnchosen(draft: CreateVaultDraft, lists: CreateVaultLists
 /** Mock lifecycle unlock (`trim().length >= 4`). Live create and open refuse only an empty one. */
 const MOCK_LIFECYCLE_PASSWORD_MIN_LENGTH = 4;
 
-/** Mock unlock and password or unlock-RAM changes reject this word. Live create does not. */
+/** Mock unlock and password or Unlock effort changes reject this word. Live create does not. */
 const MOCK_LIFECYCLE_WRONG_PASSWORD = "wrong";
 
 /** Prototype mock unlock — still trims. Not used on live create. */
@@ -156,25 +155,21 @@ export function validateCreateVaultStep(
     }
     case "password": {
       const errors: CreateVaultValidationCode[] = [];
-      const password = draft.password;
-      if (draft.source === "scratch" || importSetsVaultPassword(draft)) {
-        if (!password.trim()) errors.push("password_empty");
-        if (draft.password !== draft.passwordConfirm) errors.push("password_mismatch");
-      } else if (draft.source === "import") {
-        if (createVaultImportNeedsArchivePassword(draft)) {
-          if (!password.trim()) errors.push("password_empty");
-          if (draft.passwordProbeUnavailable) {
-            errors.push("import_probe_unavailable");
-          } else if (!draft.passwordValidated) {
-            if (draft.passwordTestFailed) {
-              if (!errors.includes("password_wrong")) errors.push("password_wrong");
-            } else {
-              errors.push("password_not_validated");
-            }
-          }
+      if (createVaultImportNeedsArchivePassword(draft)) {
+        if (!draft.archivePassword.trim()) errors.push("archive_password_empty");
+        if (draft.archiveProbeUnavailable) {
+          errors.push("import_probe_unavailable");
+        } else if (!draft.archivePasswordValidated) {
+          errors.push(
+            draft.archivePasswordTestFailed
+              ? "archive_password_wrong"
+              : "archive_password_untested",
+          );
         }
-      } else if (!password.trim()) {
-        errors.push("password_empty");
+      }
+      if (createVaultSetsPassword(draft)) {
+        if (!draft.password.trim()) errors.push("password_empty");
+        if (draft.password !== draft.passwordConfirm) errors.push("password_mismatch");
       }
       return errors;
     }

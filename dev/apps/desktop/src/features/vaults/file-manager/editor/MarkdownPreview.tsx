@@ -29,6 +29,8 @@ const COPIED_MS = 1600;
 interface MarkdownPreviewProps {
   markdown: string;
   parser: MarkdownParser;
+  /** Copies a block, a value, or a hidden note out of the vault (`copyFromVault`). */
+  copyText: (text: string) => Promise<void>;
   onCopyFailed: () => void;
   /** Task checkbox edits. Omit for a read-only note (checkboxes stay disabled). */
   onChange?: (markdown: string) => void;
@@ -106,6 +108,7 @@ export const MarkdownPreview = forwardRef<MarkdownPreviewHandle, MarkdownPreview
 function MarkdownPreviewBody({
   markdown,
   parser,
+  copyText,
   onCopyFailed,
   onChange,
   searchQuery,
@@ -233,7 +236,7 @@ function MarkdownPreviewBody({
 
   const copy = (key: string, text: string) => {
     const generation = copyGeneration.current;
-    void navigator.clipboard.writeText(text).then(
+    void copyText(text).then(
       () => {
         if (generation !== copyGeneration.current) return;
         setCopiedKey(key);

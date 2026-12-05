@@ -9,6 +9,7 @@ import {
   PASSWORD_WEAKNESS_I18N_KEYS,
   type CreateVaultDraft,
   type CreateVaultLists,
+  type CreateVaultPasswords,
   type CreateVaultResult,
   type CreateVaultStepId,
   type VaultGroup,
@@ -30,7 +31,7 @@ interface CreateVaultModalProps {
   initialDraft?: CreateVaultDraft | null;
   initialStep?: CreateVaultStepId | null;
   onClose: () => void;
-  onCreate: (result: CreateVaultResult, password: string) => void;
+  onCreate: (result: CreateVaultResult, passwords: CreateVaultPasswords) => void;
 }
 
 export function CreateVaultModal({

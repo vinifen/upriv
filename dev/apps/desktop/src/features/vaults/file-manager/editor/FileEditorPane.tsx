@@ -983,6 +983,7 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
               besideOutline={showOutline}
               onMatchCountChange={setPreviewMatchesCount}
               onActiveHeadingChange={followHeading}
+              copyText={fm.copyText}
               onCopyFailed={() => fm.showToast(t("modal.file_manager.markdown.copy_failed"))}
               onChange={(next) =>
                 dispatch({ type: "set_editor_draft", path: activeTabPath, content: next })

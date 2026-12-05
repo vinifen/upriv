@@ -19,8 +19,8 @@ const WIRE_ENTRY = {
   sizeBytes: 10,
   saved: true,
   path: "/mnt/usb/upriv-notes-backups/saves/20260528120000-notes Trip.zip",
-  lowerUnlockRam: true,
-  higherUnlockRam: false,
+  weakerUnlock: true,
+  strongerUnlock: false,
   differentPassword: true,
 };
 

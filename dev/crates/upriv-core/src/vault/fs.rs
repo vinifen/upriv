@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::seven_zip_pack::mem_available_bytes;
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
@@ -38,6 +37,7 @@ use crate::store::{
     ProblemFile, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
     INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
 };
+use crate::sys_memory::mem_available_bytes;
 
 use super::release::{release_setting, take_out_released, ReleaseSetting};
 
@@ -2825,8 +2825,8 @@ mod tests {
 
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::store::{open_store, KdfUnlockPreset};
-    use crate::test_support::{test_job_id, vault_root_with};
+    use crate::store::open_store;
+    use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
     #[test]
@@ -2915,7 +2915,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -2958,7 +2958,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             Some(crate::vault::VaultWelcome { readme, workspace }),
             crate::vault::create::NewVault::Complete,
         )
@@ -2995,7 +2995,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -3011,7 +3011,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -3055,7 +3055,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             Some(crate::vault::VaultWelcome {
                 readme: &readme,
                 workspace: "{}",
@@ -3074,7 +3074,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -3423,7 +3423,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -3451,7 +3451,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -3501,7 +3501,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4216,7 +4216,7 @@ mode = "encrypted_dir"
                     // Its close writes no backup, which the report would not time.
                     let (_tmp, root) = vault_root_with(&[]);
                     let config = crate::test_support::quiet_config("notes", "Notes");
-                    create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+                    create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
                     open_vault(&root, "notes", b"pass-word-ok").unwrap();
                     let started = Instant::now();
                     ingest_planned(&root, "notes", &planned, workers, &Job::untracked()).unwrap();
@@ -4268,7 +4268,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4351,7 +4351,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4390,7 +4390,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4480,7 +4480,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4528,7 +4528,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4735,7 +4735,10 @@ mode = "encrypted_dir"
     fn an_import_batch_waits_for_the_pace_and_a_range_write_brings_it_forward() {
         let (_tmp, root) = open_notes();
         fs_write_file(&root, "notes", "/notes.txt", b"generation-one").unwrap();
-        // A quick seal: the batch's timer keeps its usual delay.
+        // A quick seal, whose pace has passed: the batch's timer keeps its
+        // usual delay. Set here, so a disk that flushed that seal slowly
+        // cannot stand in for a slow seal.
+        pace_seals(&root, Some(Instant::now()));
         let before = Instant::now();
         import_files(&root, &["quick.txt".to_string()]);
         let (pending, timer) = batch_due(&root);
@@ -5018,7 +5021,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -5066,7 +5069,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -5119,7 +5122,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let closed = fs_os_path(&root, "notes", "/").unwrap_err();

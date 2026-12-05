@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => {
     listVaults: vi.fn<() => Promise<VaultListItem[]>>(),
     getSettings: vi.fn(),
     sweepUnfinished: vi.fn(async () => ({ removedVaults: [] as string[] })),
+    createVault: vi.fn(async (_input: unknown, _job: string) => ({})),
     importInto:
       vi.fn<
         (
@@ -213,7 +214,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
       { ...createEmptyCreateVaultDraft([]), source: "scratch", displayName: "Trip" },
       [],
     );
-    act(() => hook.result.current.createVault.onCreate(result, "secret"));
+    act(() => hook.result.current.createVault.onCreate(result, { vault: "secret" }));
     expect(hook.result.current.list.vaults.map((vault) => vault.id)).toEqual(["trip"]);
 
     const kept: VaultListItem = {
@@ -236,7 +237,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
       { ...createEmptyCreateVaultDraft([]), source: "scratch", displayName: "Trip" },
       [],
     );
-    act(() => hook.result.current.createVault.onCreate(result, "secret"));
+    act(() => hook.result.current.createVault.onCreate(result, { vault: "secret" }));
     expect(hook.result.current.list.vaults.map((vault) => vault.id)).toEqual(["trip"]);
 
     act(() =>
@@ -259,6 +260,42 @@ describe("useVaultListScreen: a create that did not complete", () => {
       notReached: 4,
       removed: true,
     });
+  });
+});
+
+describe("useVaultListScreen: the passwords of a create", () => {
+  it("seals a .7z's vault with the vault's password and opens the .7z with its own", async () => {
+    const hook = await renderScreen([]);
+    const result = buildCreateVaultResult(
+      {
+        ...createEmptyCreateVaultDraft([]),
+        source: "import",
+        displayName: "Ledger",
+        importFileName: "Ledger-sevenzip.7z",
+        importFilePath: "/home/me/Ledger-sevenzip.7z",
+      },
+      [],
+    );
+    act(() =>
+      hook.result.current.createVault.onCreate(result, {
+        vault: "a lantern on the far shore",
+        archive: "the quiet river behind us",
+      }),
+    );
+    const run = mocks.lifecycle.startCreatePipeline.mock.lastCall?.[1] as (
+      job: string,
+    ) => Promise<unknown>;
+    await run("create-job");
+    expect(mocks.vaultService.createVault).toHaveBeenCalledWith(
+      expect.objectContaining({
+        password: "a lantern on the far shore",
+        importPackage: expect.objectContaining({
+          kind: "seven_zip",
+          archivePassword: "the quiet river behind us",
+        }),
+      }),
+      "create-job",
+    );
   });
 });
 

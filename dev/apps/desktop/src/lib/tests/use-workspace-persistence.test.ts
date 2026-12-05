@@ -50,6 +50,7 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     getHeld: async () => [],
     restoreHeld: async () => ({ paths: [], revision: 0 }),
     deleteHeld: async () => ({ revision: 0, stopped: false }),
+    copyText: async () => undefined,
     previewFits: async () => ({ fits: true, size: 0, stamp: "" }),
     languageFromPath: () => "text",
     ...overrides,

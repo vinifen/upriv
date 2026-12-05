@@ -1,4 +1,8 @@
-import { createVaultChoosesStoreSettings, normalizeVaultSettingsConfig } from "../vault-settings";
+import {
+  createVaultChoosesStoreSettings,
+  kdfCostFromChoice,
+  normalizeVaultSettingsConfig,
+} from "../vault-settings";
 import { normalizeStoredName } from "../format/storedName";
 import { displayNameToVaultId } from "../vault/displayName";
 import type { CreateVaultDraft, CreateVaultGroupAssignment, CreateVaultResult } from "./types";
@@ -48,7 +52,7 @@ export function buildCreateVaultResult(
     order: draft.order,
     storageMode: settings.storage.mode,
     settings,
-    unlockPreset: createVaultChoosesStoreSettings(draft) ? draft.kdf.unlock_preset : undefined,
+    kdf: createVaultChoosesStoreSettings(draft) ? kdfCostFromChoice(draft.kdf) : undefined,
     groupAssignment: resolveCreateVaultGroupAssignment(draft),
     source: draft.source ?? "scratch",
     importKind: draft.importKind,

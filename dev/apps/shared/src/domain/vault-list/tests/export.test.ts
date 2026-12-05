@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,
   DEFAULT_VAULT_EXPORT_FORMAT,
   exportFilenameSanitizeKind,
   parseVaultExportResult,
+  sevenZipArchivePassword,
+  sevenZipNewPasswordPending,
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
-  sevenZipReusesVaultPassword,
   vaultExportPending,
   vaultExportToast,
 } from "..";
@@ -102,26 +104,57 @@ describe("vaultExportPending", () => {
     expect(vaultExportPending("plain_zip", "/media/usb", "secret")).toBeNull();
   });
 
-  it("asks a .7z for its vault password, archive password, then folder", () => {
+  it("asks a .7z that takes the vault's password for that password, then its folder", () => {
     expect(vaultExportPending("seven_zip", null, "")).toBe("password");
-    expect(vaultExportPending("seven_zip", "/media/usb", "   ", "archive")).toBe("password");
-    expect(vaultExportPending("seven_zip", null, "vault password", "")).toBe("archive_password");
-    expect(vaultExportPending("seven_zip", "/media/usb", "vault password", "   ")).toBe(
+    expect(vaultExportPending("seven_zip", "/media/usb", "   ")).toBe("password");
+    expect(vaultExportPending("seven_zip", null, "vault password")).toBe("folder");
+    expect(vaultExportPending("seven_zip", "/media/usb", " spaced ")).toBeNull();
+  });
+
+  it("asks a .7z with a new password for it and a matching confirmation before its folder", () => {
+    const own = (password: string, confirm: string) =>
+      ({ choice: "own", password, confirm }) as const;
+    expect(vaultExportPending("seven_zip", null, "", own("", ""))).toBe("password");
+    expect(vaultExportPending("seven_zip", null, "vault password", own("", ""))).toBe(
       "archive_password",
     );
-    expect(vaultExportPending("seven_zip", null, "vault password", "archive password")).toBe(
+    expect(vaultExportPending("seven_zip", null, "vault password", own("   ", "   "))).toBe(
+      "archive_password",
+    );
+    expect(vaultExportPending("seven_zip", null, "vault password", own("lantern", "lanter"))).toBe(
+      "archive_confirm",
+    );
+    expect(vaultExportPending("seven_zip", null, "vault password", own("lantern", "lantern"))).toBe(
       "folder",
     );
-    expect(vaultExportPending("seven_zip", "/media/usb", " spaced ", " archive ")).toBeNull();
+    expect(
+      vaultExportPending("seven_zip", "/media/usb", "vault password", own("lantern", "lantern")),
+    ).toBeNull();
+  });
+
+  it("asks nothing of a new password that only the .7z would take", () => {
+    const fields = { choice: "own", password: "", confirm: "" } as const;
+    expect(vaultExportPending("plain_zip", "/media/usb", "vault password", fields)).toBeNull();
   });
 });
 
-describe("sevenZipReusesVaultPassword", () => {
-  it("flags matching passwords including NFC/NFD equivalents", () => {
-    expect(sevenZipReusesVaultPassword("secret", "secret")).toBe(true);
-    expect(sevenZipReusesVaultPassword("caf\u00e9", "cafe\u0301")).toBe(true);
-    expect(sevenZipReusesVaultPassword("secret", "other")).toBe(false);
-    expect(sevenZipReusesVaultPassword("", "")).toBe(false);
+describe("sevenZipArchivePassword", () => {
+  it("encrypts the .7z with the vault's password until a new one is chosen", () => {
+    const typed = { ...DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS, password: "lantern", confirm: "lantern" };
+    expect(sevenZipArchivePassword("vault password", typed)).toBe("vault password");
+    expect(sevenZipArchivePassword("vault password", { ...typed, choice: "own" })).toBe("lantern");
+  });
+});
+
+describe("sevenZipNewPasswordPending", () => {
+  it("waits for nothing while the .7z takes the vault's password", () => {
+    expect(sevenZipNewPasswordPending(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS)).toBeNull();
+  });
+
+  it("compares the confirmation exactly as typed", () => {
+    const fields = { choice: "own", password: "caf\u00e9", confirm: "cafe\u0301" } as const;
+    expect(sevenZipNewPasswordPending(fields)).toBe("archive_confirm");
+    expect(sevenZipNewPasswordPending({ ...fields, confirm: "caf\u00e9" })).toBeNull();
   });
 });
 
@@ -252,7 +285,7 @@ describe("vaultCanExport", () => {
     expect(vaultCanExport(vault, { openingVaultIds: ["other"] })).toBe(true);
   });
 
-  it("blocks export, password change, and unlock-RAM change", () => {
+  it("blocks export, password change, and Unlock effort change", () => {
     const vault = vaultListItemFixture({ id: "a", session: null });
     expect(vaultCanExport(vault, { exportingVaultIds: ["a"] })).toBe(false);
     expect(vaultCanExport(vault, { passwordChangeVaultIds: ["a"] })).toBe(false);

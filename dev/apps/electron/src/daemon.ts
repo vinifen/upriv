@@ -219,6 +219,16 @@ function daemonEnv(): NodeJS.ProcessEnv {
       if (value !== undefined) env[key] = value;
     }
   }
+  if (process.platform === "linux") {
+    // The sensitive clipboard reaches the desktop's display: Wayland's
+    // data-control where the compositor has it, X11 (or XWayland) otherwise.
+    // A WAYLAND_DISPLAY that is a name, as it usually is, is a socket in
+    // XDG_RUNTIME_DIR.
+    for (const key of ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"] as const) {
+      const value = process.env[key];
+      if (value !== undefined) env[key] = value;
+    }
+  }
   if (process.platform === "linux" && process.env.LD_LIBRARY_PATH !== undefined) {
     env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH;
   }

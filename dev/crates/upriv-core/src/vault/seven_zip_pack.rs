@@ -29,6 +29,7 @@ use crate::config::vault_config::{VaultArchiveMode, VaultSevenZipSection};
 use crate::error::{Result, UprivError};
 use crate::session::Job;
 use crate::store::{read_file_chunks_keeping, VaultIndex, VaultNode, CHUNK_SIZE};
+use crate::sys_memory::mem_available_bytes;
 
 use super::config_folder::ConfigFile;
 
@@ -85,18 +86,6 @@ pub(crate) fn sevenz_member_name_unsafe(name: &str) -> bool {
         .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn parse_mem_available_bytes(meminfo: &str) -> Option<u64> {
-    for line in meminfo.lines() {
-        let Some(rest) = line.strip_prefix("MemAvailable:") else {
-            continue;
-        };
-        let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
-        return Some(kb.saturating_mul(1024));
-    }
-    None
-}
-
 /// Working space for a `.7z` decoder beyond the compressed archive.
 const SEVEN_ZIP_DECODE_SLACK: u64 = 64 * 1024 * 1024;
 
@@ -150,103 +139,6 @@ fn decode_threads_in(cores: u32, available: Option<u64>) -> Result<u32> {
         SEVEN_ZIP_DECODE_SLACK.saturating_mul(u64::from(threads)),
     )?;
     Ok(threads)
-}
-
-pub(crate) fn mem_available_bytes() -> Option<u64> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        let text = crate::host_fs::read_to_string("/proc/meminfo").ok()?;
-        parse_mem_available_bytes(&text)
-    }
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    {
-        apple_mem_available_bytes()
-    }
-    #[cfg(windows)]
-    {
-        windows_mem_available_bytes()
-    }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        target_os = "ios",
-        windows
-    )))]
-    {
-        None
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-fn apple_mem_available_bytes() -> Option<u64> {
-    // libSystem. `libc` deprecates its own Mach port bindings.
-    extern "C" {
-        static mach_task_self_: libc::mach_port_t;
-        fn mach_host_self() -> libc::host_t;
-        fn mach_port_deallocate(
-            task: libc::mach_port_t,
-            name: libc::mach_port_t,
-        ) -> libc::kern_return_t;
-    }
-    let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
-    let mut count = libc::HOST_VM_INFO64_COUNT;
-    let host = unsafe { mach_host_self() };
-    let rc = unsafe {
-        libc::host_statistics64(
-            host,
-            libc::HOST_VM_INFO64,
-            &mut stats as *mut libc::vm_statistics64 as libc::host_info64_t,
-            &mut count,
-        )
-    };
-    // Each `mach_host_self` call adds a reference to the host port.
-    unsafe { mach_port_deallocate(mach_task_self_, host) };
-    if rc != libc::KERN_SUCCESS {
-        return None;
-    }
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if page <= 0 {
-        return None;
-    }
-    let pages = u64::from(stats.free_count)
-        .saturating_add(u64::from(stats.inactive_count))
-        .saturating_add(u64::from(stats.speculative_count));
-    Some(pages.saturating_mul(page as u64))
-}
-
-#[cfg(windows)]
-fn windows_mem_available_bytes() -> Option<u64> {
-    #[repr(C)]
-    struct MemoryStatusEx {
-        length: u32,
-        memory_load: u32,
-        total_phys: u64,
-        avail_phys: u64,
-        total_page_file: u64,
-        avail_page_file: u64,
-        total_virtual: u64,
-        avail_virtual: u64,
-        avail_extended_virtual: u64,
-    }
-    extern "system" {
-        fn GlobalMemoryStatusEx(lpbuffer: *mut MemoryStatusEx) -> i32;
-    }
-    let mut status = MemoryStatusEx {
-        length: std::mem::size_of::<MemoryStatusEx>() as u32,
-        memory_load: 0,
-        total_phys: 0,
-        avail_phys: 0,
-        total_page_file: 0,
-        avail_page_file: 0,
-        total_virtual: 0,
-        avail_virtual: 0,
-        avail_extended_virtual: 0,
-    };
-    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
-        return None;
-    }
-    Some(status.avail_phys)
 }
 
 /// Window of an LZMA2 encoder at `level`, which is also the chunk each
@@ -861,8 +753,8 @@ mod tests {
     use std::io::{Cursor, SeekFrom};
 
     use crate::session::{cancel_job, job_status};
-    use crate::store::{blob_path, is_reserved_logical, open_store, KdfUnlockPreset};
-    use crate::test_support::{test_job_id, vault_root_with, write_with_folders};
+    use crate::store::{blob_path, is_reserved_logical, open_store};
+    use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
     use crate::vault::config_folder::ImportExtras;
     use crate::vault::create::create_vault;
     use crate::vault::fs::fs_read_file;
@@ -931,7 +823,7 @@ mod tests {
     /// A closed vault `notes` holding `files`.
     fn closed_vault(files: &[(&str, &[u8])]) -> (tempfile::TempDir, crate::paths::VaultRoot) {
         let (tmp, root) = vault_root_with(&[]);
-        create_vault(&root, vault_config("notes"), PASSWORD, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, vault_config("notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         for (path, bytes) in files {
             write_with_folders(&root, "notes", path, bytes);
@@ -1175,13 +1067,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_mem_available_reads_kib() {
-        let text = "MemTotal:        8000000 kB\nMemAvailable:    2048 kB\n";
-        assert_eq!(parse_mem_available_bytes(text), Some(2048 * 1024));
-        assert_eq!(parse_mem_available_bytes("MemTotal: 1 kB\n"), None);
-    }
-
-    #[test]
     fn archive_member_name_rejects_dotdot() {
         assert!(archive_member_name("docs/hi.txt").is_ok());
         assert!(archive_member_name("../x").is_err());
@@ -1233,7 +1118,7 @@ mod tests {
             &root,
             vault_config("copy"),
             PASSWORD,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &packed,
             PASSWORD,
             ImportExtras::default(),
@@ -1296,7 +1181,7 @@ mod tests {
                 &root,
                 vault_config(&format!("lzma-{cores}")),
                 PASSWORD,
-                KdfUnlockPreset::M32,
+                FAST_KDF,
                 &packed,
                 PASSWORD,
                 ImportExtras::default(),
@@ -1356,7 +1241,7 @@ mod tests {
             &root,
             vault_config("kept"),
             PASSWORD,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &packed.into_inner(),
             PASSWORD,
             ImportExtras::default(),

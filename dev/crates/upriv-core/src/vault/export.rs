@@ -435,8 +435,8 @@ mod tests {
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::session::cancel_job;
-    use crate::store::{KdfUnlockPreset, SEED_LOGICAL_PATH};
-    use crate::test_support::{test_job_id, vault_root_with, write_with_folders};
+    use crate::store::SEED_LOGICAL_PATH;
+    use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
     use crate::vault::config_folder::ImportExtras;
     use crate::vault::create::create_vault;
     use crate::vault::files_zip::{import_logical_files_zip, probe_import_zip_bytes};
@@ -508,7 +508,7 @@ mod tests {
             &root,
             sample_config("notes", "My notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         (tmp, root)
@@ -742,7 +742,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -761,7 +761,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let notice = root
@@ -792,7 +792,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let bytes = store_zip(&root, "notes").unwrap();
@@ -803,7 +803,7 @@ mode = "encrypted_dir"
         assert_eq!(carried.vault_name.as_deref(), Some("Notes"));
         let parsed = carried.settings.expect("config.toml");
         assert_eq!(parsed.config.vault.display_name, "Notes");
-        assert_eq!(parsed.unlock_preset, Some(KdfUnlockPreset::M32));
+        assert_eq!(parsed.kdf, Some(FAST_KDF));
         let readme = super::super::zip_io::read_zip_root_entry(
             std::io::Cursor::new(on_disk),
             super::super::embedded_settings::ZIP_README_ENTRY,
@@ -859,7 +859,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let err = seven_zip(&root, "notes", b"").unwrap_err();
@@ -878,7 +878,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -914,7 +914,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes-7z", "Notes 7z"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             NO_EXTRAS,
@@ -945,7 +945,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
@@ -953,7 +953,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes-7z", "Notes 7z"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             NO_EXTRAS,
@@ -978,7 +978,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             Some(first),
             crate::vault::create::NewVault::Complete,
         )
@@ -992,7 +992,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes-7z", "Notes 7z"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             ImportExtras {
@@ -1027,7 +1027,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -1043,7 +1043,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes-7z", "Notes 7z"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             NO_EXTRAS,
@@ -1128,7 +1128,7 @@ mode = "encrypted_dir"
         let settings = body("config.toml");
         let parsed = crate::vault::embedded_settings::parse_embedded_settings(&settings).unwrap();
         assert_eq!(parsed.config.vault.display_name, "My notes");
-        assert_eq!(parsed.unlock_preset, Some(KdfUnlockPreset::M32));
+        assert_eq!(parsed.kdf, Some(FAST_KDF));
     }
 
     #[test]
@@ -1500,7 +1500,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &zip,
             ImportExtras {
                 welcome: Some(welcome),
@@ -1528,7 +1528,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &zip,
             ImportExtras {
                 welcome: Some(welcome),
@@ -1552,7 +1552,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &zip,
             NO_EXTRAS,
             &test_job_id(),
@@ -1575,7 +1575,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &zip,
             NO_EXTRAS,
             &test_job_id(),
@@ -1598,7 +1598,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &zip,
             NO_EXTRAS,
             &test_job_id(),
@@ -1622,7 +1622,7 @@ mode = "encrypted_dir"
         assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
         let settings = probe.settings.expect("settings");
         assert_eq!(settings.config.vault.display_name, "My notes");
-        assert_eq!(settings.unlock_preset, Some(KdfUnlockPreset::M32));
+        assert_eq!(settings.kdf, Some(FAST_KDF));
         assert!(matches!(
             probe_logical_seven_zip(&bytes, b"not-the-password", &test_job_id()),
             Err(UprivError::WrongPassword)
@@ -1709,7 +1709,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("imp-plain", "Imp plain"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &renamed_plain,
             KEEP_LAYOUT,
             &test_job_id(),
@@ -1776,7 +1776,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("imp-seven", "Imp seven"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &renamed_seven,
             b"archive-pw-ok",
             KEEP_LAYOUT,
@@ -1872,7 +1872,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             KEEP_LAYOUT,
@@ -1893,7 +1893,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             KEEP_LAYOUT,
@@ -1932,7 +1932,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("copy", "Copy"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"pass-word-ok",
             KEEP_LAYOUT,
@@ -1965,7 +1965,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -1981,7 +1981,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -1999,14 +1999,14 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         create_vault(
             &root,
             sample_config("other", "Other"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "other", b"pass-word-ok").unwrap();
@@ -2022,7 +2022,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let out = tempfile::tempdir().unwrap();
@@ -2061,7 +2061,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -2218,7 +2218,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes-copy", "Notes copy"),
             b"new-vault-pass",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &bytes,
             b"separate-7z-pass",
             NO_EXTRAS,
@@ -2298,7 +2298,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("repacked-plain", "Repacked plain"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &repacked_plain,
             KEEP_LAYOUT,
             &test_job_id(),
@@ -2347,7 +2347,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("repacked-7z", "Repacked 7z"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &repacked_7z,
             b"archive-pw",
             KEEP_LAYOUT,
@@ -2397,7 +2397,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("loose-7z", "Loose 7z"),
             b"new-password",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &loose_7z,
             b"loose-pw",
             NO_EXTRAS,

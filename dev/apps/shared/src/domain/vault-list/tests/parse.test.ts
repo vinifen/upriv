@@ -3,7 +3,7 @@ import { RpcError } from "../../core-rpc/errors";
 import { parseVaultListItemWire, parseVaultListResult } from "../parse";
 
 describe("parseVaultListItemWire", () => {
-  it("maps camelCase list rows including session and unlock preset", () => {
+  it("maps camelCase list rows including session and unlock effort", () => {
     const item = parseVaultListItemWire({
       id: "notes",
       displayName: "Notes",
@@ -14,7 +14,7 @@ describe("parseVaultListItemWire", () => {
       hidden: true,
       note: "hello",
       lastAccessedAt: "2026-09-11T12:00:00.000Z",
-      unlockPreset: "32mib",
+      kdf: { memoryMib: 1536, passes: 4 },
     });
     expect(item).toMatchObject({
       id: "notes",
@@ -27,7 +27,7 @@ describe("parseVaultListItemWire", () => {
       note: "hello",
       lastAccessedAt: "2026-09-11T12:00:00.000Z",
       lastAccessedWhen: "",
-      unlockPreset: "32mib",
+      kdf: { memoryMib: 1536, passes: 4 },
     });
   });
 
@@ -87,14 +87,14 @@ describe("parseVaultListItemWire", () => {
     ).toThrow(RpcError);
   });
 
-  it("rejects an unknown unlock preset instead of defaulting to 256mib", () => {
-    expect(() =>
-      parseVaultListItemWire({
-        id: "notes",
-        displayName: "Notes",
-        unlockPreset: "256MiB",
-      }),
-    ).toThrow(RpcError);
+  it("reads no effort from a header that did not read, and refuses one out of range", () => {
+    const row = (kdf: unknown) =>
+      parseVaultListItemWire({ id: "notes", displayName: "Notes", kdf });
+    expect(row(null).kdf).toBeUndefined();
+    expect(row(undefined).kdf).toBeUndefined();
+    for (const kdf of [{ memoryMib: 16, passes: 8 }, { memoryMib: 256, passes: 0 }, "256mib"]) {
+      expect(() => row(kdf)).toThrow(RpcError);
+    }
   });
 
   it("trims vault id padding to match persisted folder ids", () => {

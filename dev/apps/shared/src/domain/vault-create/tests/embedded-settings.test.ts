@@ -6,7 +6,11 @@ import {
   parseEmbeddedVaultSettings,
   revertEmbeddedVaultSettings,
 } from "../applyEmbeddedVaultSettings";
-import type { VaultSettingsConfig } from "../../vault-settings";
+import {
+  kdfChoiceFromCost,
+  kdfCostFromChoice,
+  type VaultSettingsConfig,
+} from "../../vault-settings";
 
 function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig {
   return {
@@ -68,7 +72,7 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const next = applyEmbeddedVaultSettings(
       draft,
-      { settings: settings(), unlockPreset: "128mib" },
+      { settings: settings(), kdf: { memoryMib: 2048, passes: 3 } },
       snapshot,
     );
     expect(next.displayName).toBe("Renamed");
@@ -83,7 +87,9 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.security.hide_sizes).toBe(false);
     expect(next.seven_zip.solid).toBe(true);
     expect(next.file_manager.confirm_delete).toBe(false);
-    expect(next.kdf.unlock_preset).toBe("128mib");
+    expect(kdfCostFromChoice(next.kdf)).toEqual({ memoryMib: 2048, passes: 3 });
+    expect(next.kdf.memory.radio).toBeNull();
+    expect(next.archiveKdf).toEqual({ memoryMib: 2048, passes: 3 });
     expect(next.groupMode).toBe("none");
     expect(next.storage.plain_files).toBe("whole");
   });
@@ -108,12 +114,28 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const next = applyEmbeddedVaultSettings(
       draft,
-      { settings: settings(), unlockPreset: "1gib" },
+      { settings: settings(), kdf: { memoryMib: 1024, passes: 8 } },
       snapshot,
     );
     expect(next.backup.mode).toBe("keep_last");
     expect(next.note).toBe("tax year");
-    expect(next.archiveUnlockPreset).toBe("1gib");
+    expect(next.archiveKdf).toEqual({ memoryMib: 1024, passes: 8 });
+  });
+
+  it("keeps an effort the user already changed", () => {
+    const snapshot = {
+      ...createEmptyCreateVaultDraft([]),
+      source: "import" as const,
+      importFileName: "Notes.7z",
+      importFilePath: "/tmp/Notes.7z",
+    };
+    const typed = kdfChoiceFromCost({ memoryMib: 4096, passes: 2 });
+    const next = applyEmbeddedVaultSettings(
+      { ...snapshot, kdf: typed },
+      { settings: settings(), kdf: { memoryMib: 1024, passes: 8 } },
+      snapshot,
+    );
+    expect(next.kdf).toEqual(typed);
   });
 
   it("brings every device's groups a file carried, and lets go of them with its settings", () => {
@@ -128,7 +150,7 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const applied = applyEmbeddedVaultSettings(
       snapshot,
-      { settings: settings({ backup: { ...settings().backup, devices } }), unlockPreset: null },
+      { settings: settings({ backup: { ...settings().backup, devices } }), kdf: null },
       snapshot,
     );
     expect(applied.backup.devices).toEqual(devices);
@@ -146,16 +168,15 @@ describe("applyEmbeddedVaultSettings", () => {
       importFileName: "20260528120000",
       importFilePath: "vaults/notes/backups/20260528120000",
       displayName: "Notes backup",
-      kdf: { unlock_preset: "256mib" as const },
     };
     const next = applyEmbeddedVaultSettings(
       draft,
-      { settings: settings(), unlockPreset: "2gib" },
+      { settings: settings(), kdf: { memoryMib: 2048, passes: 1 } },
       draft,
     );
     expect(next.displayName).toBe("Notes backup");
-    expect(next.kdf.unlock_preset).toBe("256mib");
-    expect(next.archiveUnlockPreset).toBe("2gib");
+    expect(next.kdf).toEqual(draft.kdf);
+    expect(next.archiveKdf).toEqual({ memoryMib: 2048, passes: 1 });
   });
 
   it("leaves the name to the file's vault folder", () => {
@@ -167,11 +188,7 @@ describe("applyEmbeddedVaultSettings", () => {
       importFilePath: "/tmp/test-plain-text.zip",
       displayName: "test-plain-text",
     };
-    const next = applyEmbeddedVaultSettings(
-      draft,
-      { settings: settings(), unlockPreset: null },
-      draft,
-    );
+    const next = applyEmbeddedVaultSettings(draft, { settings: settings(), kdf: null }, draft);
     expect(next.displayName).toBe("test-plain-text");
   });
 });
@@ -206,13 +223,17 @@ describe("applyImportVaultName", () => {
 });
 
 describe("parseEmbeddedVaultSettings", () => {
-  it("reads a probe record and drops an unknown preset", () => {
+  it("reads a probe record's effort and drops one out of range", () => {
+    expect(
+      parseEmbeddedVaultSettings({ kdf: { memoryMib: 512, passes: 4 }, settings: settings() })?.kdf,
+    ).toEqual({ memoryMib: 512, passes: 4 });
     const parsed = parseEmbeddedVaultSettings({
-      unlockPreset: "nope",
+      kdf: { memoryMib: 16, passes: 4 },
       settings: settings(),
     });
-    expect(parsed?.unlockPreset).toBeNull();
+    expect(parsed?.kdf).toBeNull();
     expect(parsed?.settings.vault.note).toBe("tax year");
+    expect(parseEmbeddedVaultSettings({ settings: settings() })?.kdf).toBeNull();
   });
 
   it("ignores a record without settings", () => {

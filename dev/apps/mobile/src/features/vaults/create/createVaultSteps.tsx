@@ -1,6 +1,7 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
 import {
+  CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   createVaultChoosesStoreSettings,
   createVaultErrorI18nKey,
   createVaultErrorsForField,
@@ -290,9 +291,7 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               importExtract,
               password: "",
               passwordConfirm: "",
-              passwordValidated: false,
-              passwordTestFailed: false,
-              passwordProbeUnavailable: false,
+              ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
             })
           }
         />
@@ -369,9 +368,7 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               zipLayout: null,
               importZipRejected: false,
               importZipProbeFailed: false,
-              passwordValidated: false,
-              passwordTestFailed: false,
-              passwordProbeUnavailable: false,
+              ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
             })
           }
         />
@@ -396,9 +393,7 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               importZipProbeFailed: false,
               password: "",
               passwordConfirm: "",
-              passwordValidated: false,
-              passwordTestFailed: false,
-              passwordProbeUnavailable: false,
+              ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
             });
           }}
         />
@@ -496,12 +491,69 @@ function CreateVaultPasswordStep({
 }: StepProps & PasswordTestProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
+  const ownPasswordRef = useRef<TextInput | null>(null);
+  /** Set by choosing a new password: its field takes the focus once it is enabled. */
+  const focusOwnPassword = useRef(false);
   const isImport = draft.source === "import";
   const wrapsDocuments = importZipWrapsDocuments(draft);
   const setsVaultPassword = createVaultSetsPassword(draft);
   const needsArchivePassword = createVaultImportNeedsArchivePassword(draft);
-  const showPassword = setsVaultPassword || needsArchivePassword;
+  /** The vault takes the `.7z`'s password: the weakness line sits under that field. */
+  const sealsWithArchivePassword = needsArchivePassword && draft.vaultPasswordChoice === "archive";
+  const ownPasswordMissing = validateCreateVaultStep("password", draft, []).some(
+    (code) => code === "password_empty" || code === "password_mismatch",
+  );
   const hintLocked = createVaultSettingsLocked(draft);
+  const bindPassword = bindFieldRef?.("password");
+
+  useEffect(() => {
+    if (draft.vaultPasswordChoice !== "own" || !focusOwnPassword.current) return;
+    focusOwnPassword.current = false;
+    ownPasswordRef.current?.focus();
+  }, [draft.vaultPasswordChoice]);
+
+  const chooseOwnPassword = () => {
+    if (draft.vaultPasswordChoice === "own") {
+      ownPasswordRef.current?.focus();
+      return;
+    }
+    focusOwnPassword.current = true;
+    onChange({ vaultPasswordChoice: "own" });
+  };
+
+  /** The new vault's own password and its confirmation. */
+  const vaultPasswordFields = (
+    <View style={styles.fields}>
+      <FieldLabel>{t("vault.create.password")}</FieldLabel>
+      <PasswordInput
+        value={draft.password}
+        ref={(node) => {
+          ownPasswordRef.current = node;
+          bindPassword?.(node);
+        }}
+        autoComplete="password-new"
+        onFocus={() => onFieldFocus?.("password")}
+        onSubmitEditing={() => onFieldSubmit?.("password")}
+        returnKeyType="next"
+        submitBehavior="submit"
+        onChangeText={(password) => onChange({ password })}
+      />
+      {setsVaultPassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
+      <FieldErrors errors={createVaultErrorsForField(errors, "password")} />
+      <FieldLabel>{t("vault.create.password_confirm")}</FieldLabel>
+      <PasswordInput
+        value={draft.passwordConfirm}
+        ref={bindFieldRef?.("passwordConfirm")}
+        autoComplete="password-new"
+        onFocus={() => onFieldFocus?.("passwordConfirm")}
+        onSubmitEditing={() => onFieldSubmit?.("passwordConfirm")}
+        returnKeyType="next"
+        submitBehavior="submit"
+        onChangeText={(passwordConfirm) => onChange({ passwordConfirm })}
+      />
+      <FieldErrors errors={createVaultErrorsForField(errors, "passwordConfirm")} />
+    </View>
+  );
 
   return (
     <View style={styles.fields}>
@@ -516,82 +568,87 @@ function CreateVaultPasswordStep({
                 : t("vault.create.password_scratch_intro")
               : t("vault.create.password_import_copy_intro")}
       </Text>
-      {showPassword ? (
+      {needsArchivePassword ? (
         <>
-          <FieldLabel>{t("vault.create.password")}</FieldLabel>
+          <FieldLabel>{t("vault.create.archive_password")}</FieldLabel>
           <PasswordInput
-            value={draft.password}
-            ref={bindFieldRef?.("password")}
-            autoComplete="password-new"
-            onFocus={() => onFieldFocus?.("password")}
-            onSubmitEditing={() => onFieldSubmit?.("password")}
+            value={draft.archivePassword}
+            ref={bindFieldRef?.("archivePassword")}
+            autoComplete="password"
+            onFocus={() => onFieldFocus?.("archivePassword")}
+            onSubmitEditing={() => onFieldSubmit?.("archivePassword")}
             returnKeyType="next"
             submitBehavior="submit"
-            onChangeText={(password) =>
+            onChangeText={(archivePassword) =>
               onChange({
-                password,
-                passwordValidated: false,
-                passwordTestFailed: false,
-                passwordProbeUnavailable: false,
+                archivePassword,
+                archivePasswordValidated: false,
+                archivePasswordTestFailed: false,
+                archiveProbeUnavailable: false,
               })
             }
           />
-          {setsVaultPassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
-        </>
-      ) : null}
-      <FieldErrors errors={createVaultErrorsForField(errors, "password")} />
-      {setsVaultPassword ? (
-        <>
-          <FieldLabel>{t("vault.create.password_confirm")}</FieldLabel>
-          <PasswordInput
-            value={draft.passwordConfirm}
-            ref={bindFieldRef?.("passwordConfirm")}
-            autoComplete="password-new"
-            onFocus={() => onFieldFocus?.("passwordConfirm")}
-            onSubmitEditing={() => onFieldSubmit?.("passwordConfirm")}
-            returnKeyType="next"
-            submitBehavior="submit"
-            onChangeText={(passwordConfirm) => onChange({ passwordConfirm })}
-          />
-          <FieldErrors errors={createVaultErrorsForField(errors, "passwordConfirm")} />
-        </>
-      ) : needsArchivePassword ? (
-        <View style={styles.row}>
-          {testingPassword ? (
-            <>
-              <Text style={typography.bodyMuted} accessibilityLiveRegion="polite">
-                {t("vault.create.action.testing_password")}
-              </Text>
-              <ElapsedTime startedAt={passwordTestStartedAt} layout="inline" />
-              <JobStopButton
-                stoppingSince={null}
-                stoppable
-                onStop={() => onStopTestImportPassword?.()}
+          {sealsWithArchivePassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
+          <FieldErrors errors={createVaultErrorsForField(errors, "archivePassword")} />
+          <View style={styles.row}>
+            {testingPassword ? (
+              <>
+                <Text style={typography.bodyMuted} accessibilityLiveRegion="polite">
+                  {t("vault.create.action.testing_password")}
+                </Text>
+                <ElapsedTime startedAt={passwordTestStartedAt} layout="inline" />
+                <JobStopButton
+                  stoppingSince={null}
+                  stoppable
+                  onStop={() => onStopTestImportPassword?.()}
+                />
+              </>
+            ) : (
+              <Button
+                label={t("vault.create.action.test_password")}
+                variant="ghost"
+                disabled={!draft.archivePassword.trim()}
+                onPress={onTestImportPassword}
               />
-            </>
-          ) : (
-            <Button
-              label={t("vault.create.action.test_password")}
-              variant="ghost"
-              disabled={!draft.password.trim()}
-              onPress={onTestImportPassword}
-            />
-          )}
-          {draft.passwordValidated ? (
-            <Text style={[typography.body, { color: colors.vaultStatusOpen }]}>
-              {t("vault.create.password_validated")}
+            )}
+            {draft.archivePasswordValidated ? (
+              <Text style={[typography.body, { color: colors.vaultStatusOpen }]}>
+                {t("vault.create.password_validated")}
+              </Text>
+            ) : null}
+          </View>
+          {draft.archivePasswordValidated && draft.importKeepSettings ? (
+            <Text accessibilityRole="alert" style={typography.bodyMuted}>
+              {t(
+                draft.importCarriesSettings
+                  ? "vault.create.password_settings_read"
+                  : "vault.create.password_no_settings",
+              )}
             </Text>
           ) : null}
-        </View>
-      ) : null}
-      {needsArchivePassword && draft.passwordValidated && draft.importKeepSettings ? (
-        <Text accessibilityRole="alert" style={typography.bodyMuted}>
-          {t(
-            draft.importCarriesSettings
-              ? "vault.create.password_settings_read"
-              : "vault.create.password_no_settings",
-          )}
-        </Text>
+          <FieldLabel>{t("vault.create.vault_password")}</FieldLabel>
+          <RadioGroup>
+            <PolicyRadioOption
+              value="archive"
+              checked={draft.vaultPasswordChoice === "archive"}
+              title={t("vault.create.vault_password_archive")}
+              description={t("vault.create.vault_password_archive_desc")}
+              badge="default"
+              onSelect={() => onChange({ vaultPasswordChoice: "archive" })}
+            />
+            <PolicyRadioOption
+              value="own"
+              checked={draft.vaultPasswordChoice === "own"}
+              title={t("vault.create.vault_password_own")}
+              description={t("vault.create.vault_password_own_desc")}
+              attention={ownPasswordMissing}
+              onSelect={chooseOwnPassword}
+              footer={vaultPasswordFields}
+            />
+          </RadioGroup>
+        </>
+      ) : setsVaultPassword ? (
+        vaultPasswordFields
       ) : null}
       <FieldLabel>{t("vault.create.password_hint")}</FieldLabel>
       <FieldHint>
@@ -641,10 +698,10 @@ function CreateVaultGeneralStep({
       <SettingsAccordionSection title={t("modal.settings.section.kdf")} defaultOpen>
         <SettingsLockedFields draft={draft}>
           <KdfSection
-            config={draft.kdf}
-            choosesPreset={createVaultChoosesStoreSettings(draft)}
-            archivePreset={draft.archiveUnlockPreset}
-            onChange={(patch) => onChange({ kdf: { ...draft.kdf, ...patch } })}
+            value={draft.kdf}
+            choosesEffort={createVaultChoosesStoreSettings(draft)}
+            archiveKdf={draft.archiveKdf}
+            onChange={(kdf) => onChange({ kdf })}
           />
         </SettingsLockedFields>
       </SettingsAccordionSection>

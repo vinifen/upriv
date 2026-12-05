@@ -115,7 +115,8 @@ mod tests {
     use super::*;
     use crate::store::chunk::write_logical_file;
     use crate::store::key_copy::KEY_COPY_LEN;
-    use crate::store::{create_empty_store, flush_index, open_store, KdfUnlockPreset};
+    use crate::store::{create_empty_store, flush_index, open_store};
+    use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"pass-blobs-ok";
 
@@ -123,7 +124,7 @@ mod tests {
     fn a_pass_writes_only_key_copies_that_are_behind() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(&dir, &opened.keys, &mut opened.index, "a.txt", b"body").unwrap();
         flush_index(&dir, &mut opened).unwrap();

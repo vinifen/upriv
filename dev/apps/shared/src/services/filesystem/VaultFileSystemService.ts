@@ -154,5 +154,12 @@ export interface VaultFileSystemService {
    * does.
    */
   deleteHeld(vaultId: string, names: string[], job: string): Promise<FsDeleted>;
+  /**
+   * Put `text` on the system clipboard with the system's sensitive mark
+   * (`vault_fs_clipboard_write`); the vault's close clears it while the
+   * clipboard still holds it. Rejects with `clipboard_unavailable` where
+   * there is no such clipboard, and `copyMarkedOrPlain` then copies it plainly.
+   */
+  copyText(vaultId: string, text: string): Promise<void>;
   languageFromPath(path: string): VaultFileLanguage;
 }

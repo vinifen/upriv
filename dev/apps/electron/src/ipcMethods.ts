@@ -94,6 +94,7 @@ export const ELECTRON_IPC_METHODS = [
   "vault_fs_delete",
   "vault_fs_rename",
   "vault_fs_move",
+  "vault_fs_clipboard_write",
   "vault_fs_os_path",
   "vault_unlocked_folder_attach",
   "vault_unlocked_folder_info",

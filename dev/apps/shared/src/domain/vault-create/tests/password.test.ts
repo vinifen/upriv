@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createVaultSetsPassword } from "../password";
+import { createVaultNewPassword, createVaultPasswords, createVaultSetsPassword } from "../password";
 import { createVaultDraftFixture } from "./fixtures";
 
 describe("createVaultSetsPassword", () => {
@@ -26,12 +26,46 @@ describe("createVaultSetsPassword", () => {
     expect(createVaultSetsPassword(storeZip)).toBe(false);
   });
 
-  it("leaves a .7z to its own password", () => {
+  it("asks a .7z's vault for a password of its own only when it takes one", () => {
     const sevenZip = createVaultDraftFixture([], {
       source: "import",
       importFileName: "Notes-sevenzip.7z",
       importFilePath: "/home/me/Notes-sevenzip.7z",
     });
     expect(createVaultSetsPassword(sevenZip)).toBe(false);
+    expect(createVaultSetsPassword({ ...sevenZip, vaultPasswordChoice: "own" })).toBe(true);
+  });
+});
+
+describe("the passwords a finished wizard hands over", () => {
+  const sevenZip = createVaultDraftFixture([], {
+    source: "import",
+    importFileName: "Notes-sevenzip.7z",
+    importFilePath: "/home/me/Notes-sevenzip.7z",
+    archivePassword: "file-pass",
+    password: "vault-pass",
+    passwordConfirm: "vault-pass",
+  });
+
+  it("seals a .7z's vault with the .7z's password, or with its own", () => {
+    expect(createVaultPasswords(sevenZip)).toEqual({ vault: "file-pass", archive: "file-pass" });
+    expect(createVaultNewPassword(sevenZip)).toBe("file-pass");
+    const own = { ...sevenZip, vaultPasswordChoice: "own" } as const;
+    expect(createVaultPasswords(own)).toEqual({ vault: "vault-pass", archive: "file-pass" });
+    expect(createVaultNewPassword(own)).toBe("vault-pass");
+  });
+
+  it("gives every other source one password, and a copy none of its own", () => {
+    const scratch = createVaultDraftFixture([], { password: "vault-pass" });
+    expect(createVaultPasswords(scratch)).toEqual({ vault: "vault-pass" });
+    const storeZip = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Notes-upriv.zip",
+      importFilePath: "/home/me/Notes-upriv.zip",
+      zipLayout: "store",
+      password: "",
+    });
+    expect(createVaultNewPassword(storeZip)).toBeNull();
+    expect(createVaultPasswords(storeZip)).toEqual({ vault: "" });
   });
 });

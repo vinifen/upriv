@@ -331,10 +331,10 @@ export function VaultListScreen() {
     changePassword,
     finishPasswordChange,
     stopPasswordChange,
-    unlockRamJob,
-    unlockRamOutcome,
+    kdfJob,
+    kdfOutcome,
     changeKdf,
-    stopUnlockRamChange,
+    stopKdfChange,
     storageJob,
     storageOutcome,
     changeStorage,
@@ -640,8 +640,8 @@ export function VaultListScreen() {
       show(t("vault.password_change.busy"));
       return;
     }
-    if (area === "kdf" && unlockRamJob && unlockRamJob.vaultId !== rowVault.id) {
-      show(t("vault.unlock_ram_change.busy"));
+    if (area === "kdf" && kdfJob && kdfJob.vaultId !== rowVault.id) {
+      show(t("vault.change_kdf.busy"));
       return;
     }
     if (area === "storage" && storageJob && storageJob.vaultId !== rowVault.id) {
@@ -1444,7 +1444,7 @@ export function VaultListScreen() {
             ? (pipelineStatus.rowWork[lifecycle.lifecycleVault.id] ?? null)
             : null
         }
-        verifyErrorKey={lifecycle.credentialErrorKey}
+        verifyError={lifecycle.credentialError}
         initialPassword={lifecycle.credentialFieldPassword}
         destination={lifecycleRequest?.destination ?? null}
         onClose={lifecycle.cancelLifecycle}
@@ -1515,10 +1515,10 @@ export function VaultListScreen() {
         onChangePassword={changePassword}
         onFinishPasswordChange={finishPasswordChange}
         onStopPasswordChange={stopPasswordChange}
-        unlockRamJob={unlockRamJob}
-        unlockRamOutcome={unlockRamOutcome}
+        kdfJob={kdfJob}
+        kdfOutcome={kdfOutcome}
         onChangeKdf={changeKdf}
-        onStopUnlockRamChange={stopUnlockRamChange}
+        onStopKdfChange={stopKdfChange}
         storageJob={storageJob}
         storageOutcome={storageOutcome}
         onChangeStorage={changeStorage}

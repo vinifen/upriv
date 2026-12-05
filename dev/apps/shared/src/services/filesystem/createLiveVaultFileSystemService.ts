@@ -95,6 +95,8 @@ export interface LiveVaultFileSystemRpc {
   held(id: string): Promise<unknown>;
   heldRestore(id: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
   heldDelete(id: string, names: string[], job: string): Promise<FsDeleted>;
+  /** `vault_fs_clipboard_write`. */
+  clipboardWrite(id: string, text: string): Promise<void>;
 }
 
 function b64ToBytes(b64: string): Uint8Array {
@@ -457,6 +459,8 @@ export function createLiveVaultFileSystemService(
     restoreHeld: (vaultId, names) => rpc.heldRestore(vaultId, names),
 
     deleteHeld: (vaultId, names, job) => rpc.heldDelete(vaultId, names, job),
+
+    copyText: (vaultId, text) => rpc.clipboardWrite(vaultId, text),
 
     languageFromPath(path): VaultFileLanguage {
       return vaultFileLanguageFromPath(path);

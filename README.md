@@ -9,7 +9,7 @@
 | **Mobile** | Expo / React Native + UniFFI (`upriv-ffi`) |
 | **UI languages** | English · Português (Brasil) · Español |
 
-> **Today:** greenfield. One store format (`format_version` 1). Data folder setup, settings, per-device folder lists, vault list, create, groups, open/close, the in-app file manager, unlocked folders (Linux FUSE, Windows WinFsp, installed when they are turned on), zip and `.7z` import/export, and backups talk to live `upriv-core`. Password change and unlock-RAM change are live on a closed vault.
+> **Today:** greenfield. One store format (`format_version` 1). Data folder setup, settings, per-device folder lists, vault list, create, groups, open/close, the in-app file manager, unlocked folders (Linux FUSE, Windows WinFsp, installed when they are turned on), zip and `.7z` import/export, and backups talk to live `upriv-core`. Password change and Unlock effort change are live on a closed vault.
 
 ---
 

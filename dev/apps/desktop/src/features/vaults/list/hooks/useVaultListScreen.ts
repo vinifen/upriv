@@ -11,7 +11,11 @@ import {
 } from "@/platform/services";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useAppRefresh } from "@/features/system/refresh";
-import type { CreateVaultGroupAssignment, CreateVaultResult } from "@upriv/shared";
+import type {
+  CreateVaultGroupAssignment,
+  CreateVaultPasswords,
+  CreateVaultResult,
+} from "@upriv/shared";
 import {
   APP_SETTINGS_ERROR_I18N_KEYS,
   DEFAULT_DELETE_MODE,
@@ -61,6 +65,7 @@ import {
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
   type DeleteMode,
+  type InsufficientRamOptions,
   type KeyCopies,
   type VaultBackupEntry,
   type VaultDeleteRequest,
@@ -86,19 +91,19 @@ import {
   useDataFolderExportJob,
   useFileManagerSelector,
   useImportIntoJob,
+  useKdfChangeJob,
   useOperationLimit,
   usePasswordChangeJob,
   useOrphanedVaultJobs,
   useRefreshWhileImporting,
   useStorageChangeJob,
   useUnfinishedSweep,
-  useUnlockRamChangeJob,
   useVaultBackupJob,
   useDeleteQueue,
   useVaultRebuildJob,
+  type KdfChangeOutcome,
   type PasswordChangeOutcome,
   type StorageChangeOutcome,
-  type UnlockRamChangeOutcome,
 } from "@upriv/shared/react";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useDaemonReady } from "@/lib/useDaemonReady";
@@ -147,12 +152,12 @@ export function useVaultListScreen() {
     dismiss: dismissToast,
   } = useErrorToast();
   const showError = useCallback(
-    (error: unknown, fallback: I18nKey = "error.unexpected") => {
+    (error: unknown, fallback: I18nKey = "error.unexpected", options?: InsufficientRamOptions) => {
       if (shouldBumpVaultRootEpoch(error)) {
         void reportVaultRootIntegrityFailure(error);
         return;
       }
-      baseShowError(error, fallback);
+      baseShowError(error, fallback, options);
     },
     [baseShowError, reportVaultRootIntegrityFailure],
   );
@@ -398,7 +403,7 @@ export function useVaultListScreen() {
     touchSessionWrite,
     setVaultRuntimeState,
     updateVaultSettings,
-    updateVaultUnlockPreset,
+    updateVaultKdf,
     updateVaultStorageMode,
     updateVaultOutsideBackups,
     markVaultsHidden,
@@ -593,13 +598,14 @@ export function useVaultListScreen() {
   >(null);
   /**
    * What "Import without them" runs again while that window is open, with no
-   * password when nothing can be imported without them. Kept out of render
+   * passwords when nothing can be imported without them. Kept out of render
    * state since it holds the new vault's password; dropped when the window
    * closes.
    */
-  const refusedRetryRef = useRef<{ result: CreateVaultResult; password: string | null } | null>(
-    null,
-  );
+  const refusedRetryRef = useRef<{
+    result: CreateVaultResult;
+    passwords: CreateVaultPasswords | null;
+  } | null>(null);
   /** The files an import left out on its way into a vault, until their window is closed. */
   const [leftOutImport, setLeftOutImport] = useState<ImportBlockedReport | null>(null);
   const backupJob = useVaultBackupJob(backupService, jobs, {
@@ -638,7 +644,7 @@ export function useVaultListScreen() {
     modals.settingsVaultId === vaultId && modals.settingsArea === area;
   /** A change's toast, saying when the key copies of its files wait for the next open. */
   const changedToast = (
-    key: "toast.password_changed" | "toast.password_change_finished" | "toast.unlock_ram_changed",
+    key: "toast.password_changed" | "toast.password_change_finished" | "toast.kdf_changed",
     vaultId: string,
     keyCopies: KeyCopies,
     extra = "",
@@ -681,27 +687,29 @@ export function useVaultListScreen() {
     },
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
-  const [unlockRamOutcome, setUnlockRamOutcome] = useState<UnlockRamChangeOutcome | null>(null);
-  /** Hand the settings window how an unlock-RAM change ended. */
-  const unlockRamEnded = (outcome: Omit<UnlockRamChangeOutcome, "seq">) =>
-    setUnlockRamOutcome({ ...outcome, seq: ++changeSeqRef.current });
-  const unlockRamChange = useUnlockRamChangeJob(securityService, jobs, {
+  const [kdfOutcome, setKdfOutcome] = useState<KdfChangeOutcome | null>(null);
+  /** Hand the settings window how an Unlock effort change ended. */
+  const kdfEnded = (outcome: Omit<KdfChangeOutcome, "seq">) =>
+    setKdfOutcome({ ...outcome, seq: ++changeSeqRef.current });
+  const kdfChange = useKdfChangeJob(securityService, jobs, {
     onChanged: (result, target) => {
-      updateVaultUnlockPreset(target.vaultId, target.nextPreset);
+      updateVaultKdf(target.vaultId, target.kdf);
       const olderBackups =
-        result.lowerUnlockRamBackups > 0
-          ? t("toast.unlock_ram_older_backups", { count: String(result.lowerUnlockRamBackups) })
+        result.weakerUnlockBackups > 0
+          ? t("toast.kdf_older_backups", { count: String(result.weakerUnlockBackups) })
           : "";
-      changedToast("toast.unlock_ram_changed", target.vaultId, result.keyCopies, olderBackups);
-      unlockRamEnded({ ...target, result, error: null, stopped: false });
+      changedToast("toast.kdf_changed", target.vaultId, result.keyCopies, olderBackups);
+      kdfEnded({ ...target, result, error: null, stopped: false });
     },
     onFailed: (error, target) => {
-      unlockRamEnded({ ...target, result: null, error, stopped: false });
-      if (!settingsShows(target.vaultId, "kdf")) showError(error, "error.settings_save_failed");
+      kdfEnded({ ...target, result: null, error, stopped: false });
+      if (!settingsShows(target.vaultId, "kdf")) {
+        showError(error, "error.settings_save_failed", { lower: true });
+      }
     },
     onCancelled: (target) => {
-      unlockRamEnded({ ...target, result: null, error: null, stopped: true });
-      showToast(t("toast.unlock_ram_change_stopped", { name: vaultName(target.vaultId) }));
+      kdfEnded({ ...target, result: null, error: null, stopped: true });
+      showToast(t("toast.kdf_change_stopped", { name: vaultName(target.vaultId) }));
     },
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
@@ -916,7 +924,7 @@ export function useVaultListScreen() {
   blockOpenVaultIdsRef.current = new Set(
     [
       passwordChange.job?.vaultId,
-      unlockRamChange.job?.vaultId,
+      kdfChange.job?.vaultId,
       storageChange.job?.vaultId,
       rebuild.job?.vaultId,
       backupJob.job?.vaultId,
@@ -942,7 +950,7 @@ export function useVaultListScreen() {
     rebuild.job,
     setLifecycleRequest,
     storageChange.job,
-    unlockRamChange.job,
+    kdfChange.job,
   ]);
 
   const lifecycle = useVaultLifecycleActions({
@@ -1020,7 +1028,7 @@ export function useVaultListScreen() {
     }
     changeBackupSeenRef.current = changeBackupVaultId;
   }, [changeBackupVaultId]);
-  const unlockRamJob = unlockRamChange.job;
+  const kdfJob = kdfChange.job;
   const storageJob = storageChange.job;
   const rebuildJob = rebuild.job;
   const backupNowJob = backupJob.job;
@@ -1053,14 +1061,7 @@ export function useVaultListScreen() {
       ...quitClose.rowWork,
       ...lifecycle.pipelineListStatus.rowWork,
     };
-    for (const job of [
-      passwordJob,
-      unlockRamJob,
-      storageJob,
-      rebuildJob,
-      backupNowJob,
-      importIntoJob,
-    ]) {
+    for (const job of [passwordJob, kdfJob, storageJob, rebuildJob, backupNowJob, importIntoJob]) {
       if (!job) continue;
       rowWork[job.vaultId] = vaultRowJobWork({
         startedAt: job.startedAt,
@@ -1114,7 +1115,7 @@ export function useVaultListScreen() {
         ...(rebuildJob ? [rebuildJob.vaultId] : []),
       ],
       passwordChangeVaultIds: passwordJob ? [passwordJob.vaultId] : undefined,
-      kdfChangeVaultIds: unlockRamJob ? [unlockRamJob.vaultId] : undefined,
+      kdfChangeVaultIds: kdfJob ? [kdfJob.vaultId] : undefined,
       storageChangeVaultIds: storageJob ? [storageJob.vaultId] : undefined,
       deletingVaultIds: deletePipeline.deletingVaultIds,
       deletingBackupsVaultIds: deletePipeline.deletingBackupsVaultIds,
@@ -1146,7 +1147,7 @@ export function useVaultListScreen() {
     rebuildJob,
     refusedImport,
     storageJob,
-    unlockRamJob,
+    kdfJob,
   ]);
 
   useRefreshWhileImporting(vaults, ownIngestVaultIds, reloadVaults);
@@ -1171,7 +1172,7 @@ export function useVaultListScreen() {
         return;
       }
       if (passwordJob?.vaultId === vaultId) passwordChange.stop();
-      else if (unlockRamJob?.vaultId === vaultId) unlockRamChange.stop();
+      else if (kdfJob?.vaultId === vaultId) kdfChange.stop();
       else if (storageJob?.vaultId === vaultId) storageChange.stop();
       else if (rebuildJob?.vaultId === vaultId) rebuild.stop();
       else if (backupNowJob?.vaultId === vaultId) backupJob.stop();
@@ -1195,8 +1196,8 @@ export function useVaultListScreen() {
       rebuildJob,
       storageChange,
       storageJob,
-      unlockRamChange,
-      unlockRamJob,
+      kdfChange,
+      kdfJob,
       waitingDeletes,
     ],
   );
@@ -1310,16 +1311,16 @@ export function useVaultListScreen() {
    * chose to import without the items that cannot be imported.
    */
   const runCreate = useCallback(
-    (result: CreateVaultResult, password: string, leaveOut: boolean) => {
+    (result: CreateVaultResult, passwords: CreateVaultPasswords, leaveOut: boolean) => {
       const welcome = buildVaultWelcomeFiles(result, { t, locale });
-      const importPackage = createVaultImportPackage(result, password);
+      const importPackage = createVaultImportPackage(result, passwords.archive);
       lifecycle.startCreatePipeline(
         result.vaultId,
         async (job) => {
           const created = await vaultService.createVault(
             {
-              password,
-              unlockPreset: result.unlockPreset,
+              password: passwords.vault,
+              kdf: result.kdf,
               settings: result.settings,
               importPackage:
                 importPackage && leaveOut ? { ...importPackage, leaveOut } : importPackage,
@@ -1415,7 +1416,7 @@ export function useVaultListScreen() {
             reloadVaults();
           },
           onBlocked: (blocked) => {
-            refusedRetryRef.current = { result, password: blocked.whole ? null : password };
+            refusedRetryRef.current = { result, passwords: blocked.whole ? null : passwords };
             setRefusedImport({
               vaultId: result.vaultId,
               vaultName: result.displayName,
@@ -1444,7 +1445,7 @@ export function useVaultListScreen() {
   );
 
   const handleCreateVault = useCallback(
-    (result: CreateVaultResult, password: string) => {
+    (result: CreateVaultResult, passwords: CreateVaultPasswords) => {
       // Another vault being created only queues this one. The same id still in
       // flight is taken.
       if (
@@ -1470,7 +1471,7 @@ export function useVaultListScreen() {
         pendingCreateGroupsRef.current.set(result.vaultId, groupEffect);
         setGroups((current) => applyPendingCreateGroupEffect(current, groupEffect));
       }
-      runCreate(result, password, false);
+      runCreate(result, passwords, false);
     },
     [addVault, lifecycle.pipeline, runCreate, setGroups, vaults],
   );
@@ -1924,8 +1925,8 @@ export function useVaultListScreen() {
       showToast(t("vault.password_change.busy"));
       return;
     }
-    if (area === "kdf" && unlockRamJob && unlockRamJob.vaultId !== vaultId) {
-      showToast(t("vault.unlock_ram_change.busy"));
+    if (area === "kdf" && kdfJob && kdfJob.vaultId !== vaultId) {
+      showToast(t("vault.change_kdf.busy"));
       return;
     }
     if (area === "storage" && storageJob && storageJob.vaultId !== vaultId) {
@@ -2085,7 +2086,7 @@ export function useVaultListScreen() {
       lifecycleWork: modals.lifecycleVault
         ? (pipelineListStatus.rowWork?.[modals.lifecycleVault.id] ?? null)
         : null,
-      lifecycleVerifyErrorKey: lifecycle.credentialErrorKey,
+      lifecycleVerifyError: lifecycle.credentialError,
       lifecycleFieldPassword: lifecycle.credentialFieldPassword,
       lifecycleDestination: modals.lifecycleRequest?.destination ?? null,
       onLifecycleClose: () => {
@@ -2174,7 +2175,7 @@ export function useVaultListScreen() {
           const retry = refusedRetryRef.current;
           refusedRetryRef.current = null;
           setRefusedImport(null);
-          if (retry?.password != null) runCreate(retry.result, retry.password, true);
+          if (retry?.passwords != null) runCreate(retry.result, retry.passwords, true);
           else if (retry) dropCreatePlaceholder(retry.result.vaultId);
           return;
         }
@@ -2305,10 +2306,10 @@ export function useVaultListScreen() {
       onChangePassword: passwordChange.changePassword,
       onFinishPasswordChange: passwordChange.finish,
       onStopPasswordChange: passwordChange.stop,
-      unlockRamJob,
-      unlockRamOutcome,
-      onChangeKdf: unlockRamChange.changeKdf,
-      onStopUnlockRamChange: unlockRamChange.stop,
+      kdfJob,
+      kdfOutcome,
+      onChangeKdf: kdfChange.changeKdf,
+      onStopKdfChange: kdfChange.stop,
       storageJob,
       storageOutcome,
       onChangeStorage: storageChange.changeStorage,

@@ -51,7 +51,7 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("vault_busy", "held"))).toBe("error.vault_busy");
   });
 
-  it("maps insufficient_ram to the unlock-preset RAM key", () => {
+  it("maps insufficient_ram to the free memory key", () => {
     expect(errorDisplayI18nKey(new RpcError("insufficient_ram", "oom"))).toBe(
       "error.insufficient_ram",
     );
@@ -78,11 +78,11 @@ describe("errorDisplayI18nKey", () => {
     );
   });
 
-  it("maps an unchanged password or unlock RAM to the must-be-different copy", () => {
+  it("maps an unchanged password or unlock effort to the must-be-different copy", () => {
     expect(errorDisplayI18nKey(new RpcError("password_unchanged", "same"))).toBe(
       "vault.change_password.same_as_current",
     );
-    expect(errorDisplayI18nKey(new RpcError("unlock_ram_unchanged", "same"))).toBe(
+    expect(errorDisplayI18nKey(new RpcError("kdf_unchanged", "same"))).toBe(
       "vault.change_kdf.same_as_current",
     );
     expect(errorDisplayI18nKey(new RpcError("vault_config_invalid", "changes nothing"))).toBe(null);

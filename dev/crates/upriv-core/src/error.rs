@@ -27,7 +27,7 @@ pub enum UprivError {
 
     /// A vault is open, opening, closing, or being created, or the data
     /// folder is being exported: the data folder in use cannot change.
-    #[error("wait until open, close, create, export, password change, and unlock-RAM change finish before switching data folder")]
+    #[error("wait until open, close, create, export, password change, and Unlock effort change finish before switching data folder")]
     VaultRootBusy,
 
     /// No vault directory / id under the vault-root (vault layer — not Gate).
@@ -86,9 +86,19 @@ pub enum UprivError {
     #[error("vault unlock blocked for {retry_after_secs}s")]
     VaultUnlockBlocked { retry_after_secs: u64 },
 
-    /// Argon2id could not allocate the header `m` cost.
-    #[error("insufficient RAM to derive vault key")]
-    InsufficientRam,
+    /// The free RAM cannot hold an Argon2id derive: `needed` is its memory
+    /// plus the margin left to the system, in bytes, and `available` the free
+    /// RAM read before it, short of `needed`. `None` when the reservation
+    /// itself failed: the system reported no free RAM, or reported enough and
+    /// still did not give it.
+    #[error("insufficient RAM to derive vault key: {needed} bytes needed")]
+    InsufficientRam { needed: u64, available: Option<u64> },
+
+    /// A vault made moments ago did not open from the disk with the password
+    /// it was made with: this device did not derive the same key from it
+    /// twice, most likely through faulty RAM. The vault is not kept.
+    #[error("this device did not derive the same key twice from the password")]
+    KeyNotReproducible,
 
     /// Portable `.7z` export could not keep logical bytes in RAM.
     #[error("insufficient RAM to export portable .7z")]
@@ -245,12 +255,12 @@ pub enum UprivError {
     #[error("the chosen file or folder no longer answers")]
     ImportSourceGone,
 
-    /// This vault must be closed first (export, a password or unlock-RAM
+    /// This vault must be closed first (export, a password or Unlock effort
     /// change, Finish, or a rebuild).
     #[error("close this vault first")]
     VaultMustBeClosed,
 
-    /// Export, a password or unlock-RAM change, Finish, or a rebuild already
+    /// Export, a password or Unlock effort change, Finish, or a rebuild already
     /// holds this vault.
     #[error("vault is busy")]
     VaultBusy,
@@ -259,15 +269,20 @@ pub enum UprivError {
     #[error("the new password is the current one")]
     PasswordUnchanged,
 
-    /// An unlock-RAM change was asked for the cost already in the header. Not
-    /// a broken `config.toml` and not a broken `vault.header`.
-    #[error("the unlock RAM is already this one")]
-    UnlockRamUnchanged,
+    /// An Unlock effort change was asked for the cost already in the header.
+    /// Not a broken `config.toml` and not a broken `vault.header`.
+    #[error("the unlock effort is already this one")]
+    KdfUnchanged,
 
     /// A Storage change was asked for the storage value `config.toml`
     /// already shows. Refused before the password is checked.
     #[error("the storage is already this one")]
     StorageUnchanged,
+
+    /// A copy in a vault's file manager found no clipboard bridge to mark it
+    /// sensitive: the app copies it on its own, unmarked.
+    #[error("no sensitive clipboard on this system")]
+    ClipboardUnavailable,
 
     /// A vault in this data folder is open, closing, or held by other work, so
     /// the data folder cannot be exported now.

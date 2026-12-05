@@ -13,7 +13,8 @@ import {
   type HereDevice,
   type VaultBackupChoice,
   type VaultUnlockedChoice,
-  type KdfUnlockPreset,
+  type KdfChoice,
+  type KdfCost,
   type PolicyRadioBadge,
   type StorageMode,
   type VaultConfigEditHold,
@@ -22,6 +23,7 @@ import {
   type VaultSettingsSectionId,
   groupsForAssignmentPicker,
   groupAssignmentClearOption,
+  kdfChoiceFromCost,
   requireVaultConfigEditLockedI18nKey,
 } from "@upriv/shared";
 import { LongTextInput } from "@/components/LongTextInput";
@@ -31,7 +33,7 @@ import { radii, spacing } from "@/theme/tokens";
 import { Select } from "@/components/ui";
 import {
   IntegerInput,
-  KdfPresetChoice,
+  KdfCostFields,
   PolicyRadioOption,
   SettingsAccordionSection,
   VaultBackupFolderField,
@@ -517,31 +519,29 @@ export function VaultSettingsBackupSection({
   );
 }
 
+/** The create wizard's Unlock effort section. */
 export function KdfSection({
-  config,
+  value,
   onChange,
-  choosesPreset = true,
-  archivePreset = null,
+  choosesEffort = true,
+  archiveKdf = null,
 }: {
-  config: { unlock_preset: KdfUnlockPreset };
-  onChange: (patch: Partial<{ unlock_preset: KdfUnlockPreset }>) => void;
-  choosesPreset?: boolean;
-  archivePreset?: KdfUnlockPreset | null;
+  /** The effort the new store is sealed with: `vault.header`, not `config.toml`. */
+  value: KdfChoice;
+  onChange: (next: KdfChoice) => void;
+  /** False for a store `.zip` or a backup, whose header already holds the effort. */
+  choosesEffort?: boolean;
+  /** The effort that header holds, shown locked; `null` checks no option. */
+  archiveKdf?: KdfCost | null;
 }) {
   const { t } = useTranslation();
+  const shown = choosesEffort ? value : archiveKdf ? kdfChoiceFromCost(archiveKdf) : null;
 
   return (
     <View style={styles.fields}>
-      <FieldLabel disabled={!choosesPreset}>
-        {t("modal.settings.field.kdf.unlock_preset")}
-      </FieldLabel>
-      <FieldHint disabled={!choosesPreset}>{t("modal.settings.section.kdf_intro")}</FieldHint>
-      <KdfPresetChoice
-        value={choosesPreset ? config.unlock_preset : archivePreset}
-        disabled={!choosesPreset}
-        onChange={(unlock_preset) => onChange({ unlock_preset })}
-      />
-      {!choosesPreset ? (
+      <FieldHint disabled={!choosesEffort}>{t("modal.settings.section.kdf_intro")}</FieldHint>
+      <KdfCostFields value={shown} disabled={!choosesEffort} onChange={onChange} />
+      {!choosesEffort ? (
         <FieldHint>{t("modal.settings.field.kdf.import_package")}</FieldHint>
       ) : null}
     </View>

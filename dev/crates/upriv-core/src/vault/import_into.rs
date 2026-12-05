@@ -323,9 +323,8 @@ mod tests {
     use crate::config::VaultConfig;
     use crate::folder_list::unlocked::EncryptedSwitch;
     use crate::folder_list::UNLOCKED_CONTAINER;
-    use crate::store::{
-        is_reserved_logical, KdfUnlockPreset, VaultPlainFiles, VaultStorage, VaultStorageMode,
-    };
+    use crate::store::{is_reserved_logical, VaultPlainFiles, VaultStorage, VaultStorageMode};
+    use crate::test_support::FAST_KDF;
     use crate::test_support::{quiet_config, test_job_id, unlocked_rows, vault_root_with};
     use crate::vault::create::{create_vault_with_welcome, NewVault};
     use crate::vault::fs::{fs_ensure_folder_path_staged, fs_read_file, fs_write_staged};
@@ -348,15 +347,7 @@ mod tests {
     /// A closed vault `notes` made with `config`, holding no file.
     fn closed_vault(config: VaultConfig) -> (tempfile::TempDir, VaultRoot) {
         let (tmp, root) = vault_root_with(&[]);
-        create_vault_with_welcome(
-            &root,
-            config,
-            PW,
-            KdfUnlockPreset::M32,
-            None,
-            NewVault::Complete,
-        )
-        .unwrap();
+        create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
         (tmp, root)
     }
 
@@ -670,7 +661,7 @@ mod tests {
             &root,
             quiet_config("notes", "Notes"),
             PW,
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             NewVault::ForImport,
         )
@@ -694,15 +685,7 @@ mod tests {
         let mut config = quiet_config("notes", "Notes");
         config.unlocked_folder.encrypted = EncryptedSwitch::On;
         unlocked_rows(&mut config, &[&places]);
-        create_vault_with_welcome(
-            &root,
-            config,
-            PW,
-            KdfUnlockPreset::M32,
-            None,
-            NewVault::Complete,
-        )
-        .unwrap();
+        create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
         staged(&root, &["a.txt"]);
         assert_eq!(session(&root), Some("importing"));
         let refused = open_vault(&root, "notes", PW);
@@ -811,12 +794,12 @@ mod tests {
             &root,
             "notes",
             album_landed(),
-            Err(UprivError::InsufficientRam),
+            Err(crate::test_support::short_of_ram()),
             false,
             &Job::untracked(),
         );
         assert!(
-            matches!(failed, Err(UprivError::InsufficientRam)),
+            matches!(failed, Err(UprivError::InsufficientRam { .. })),
             "{failed:?}"
         );
         assert_eq!(session(&root), None, "closed, and not in recovery");
@@ -854,7 +837,7 @@ mod tests {
         for failure in [
             None,
             Some(UprivError::JobCancelled),
-            Some(UprivError::InsufficientRam),
+            Some(crate::test_support::short_of_ram()),
         ] {
             let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
             staged(&root, &["a.txt"]);
@@ -903,15 +886,7 @@ mod tests {
             plain_files: VaultPlainFiles::Whole,
         };
         unlocked_rows(&mut config, &[&places]);
-        create_vault_with_welcome(
-            &root,
-            config,
-            PW,
-            KdfUnlockPreset::M32,
-            None,
-            NewVault::Complete,
-        )
-        .unwrap();
+        create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
 
         staged(&root, &["a.txt"]);
         let unlocked = places.join(UNLOCKED_CONTAINER);

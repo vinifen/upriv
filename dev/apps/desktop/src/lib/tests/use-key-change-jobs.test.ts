@@ -6,19 +6,19 @@ import {
   RpcError,
   type JobProgress,
   type JobService,
+  type KdfChangeResult,
   type PasswordChangeFinishResult,
   type PasswordChangeResult,
   type StorageChangeResult,
-  type UnlockRamChangeResult,
   type VaultSecurityService,
 } from "@upriv/shared";
 import {
+  useKdfChangeJob,
   usePasswordChangeJob,
   useStorageChangeJob,
-  useUnlockRamChangeJob,
+  type KdfChangeJobEvents,
   type PasswordChangeJobEvents,
   type StorageChangeJobEvents,
-  type UnlockRamChangeJobEvents,
 } from "@upriv/shared/react";
 
 function deferred<T>() {
@@ -53,7 +53,7 @@ function security(change: Partial<VaultSecurityService>): VaultSecurityService {
   return {
     changePassword: vi.fn(),
     finishPasswordChange: vi.fn(),
-    changeKdfPreset: vi.fn(),
+    changeKdf: vi.fn(),
     changeStorage: vi.fn(),
     updateBlobs: vi.fn(),
     keyStatus: vi.fn(),
@@ -72,13 +72,13 @@ function passwordEvents() {
   } satisfies PasswordChangeJobEvents;
 }
 
-function unlockRamEvents() {
+function kdfEvents() {
   return {
     onChanged: vi.fn(),
     onFailed: vi.fn(),
     onCancelled: vi.fn(),
     onStopRefused: vi.fn(),
-  } satisfies UnlockRamChangeJobEvents;
+  } satisfies KdfChangeJobEvents;
 }
 
 const CHANGED: PasswordChangeResult = {
@@ -234,43 +234,46 @@ describe("usePasswordChangeJob", () => {
   });
 });
 
-describe("useUnlockRamChangeJob", () => {
-  it("sends the new preset as a job and reports where the key copies stand", async () => {
-    const run = deferred<UnlockRamChangeResult>();
-    const service = security({ changeKdfPreset: vi.fn(() => run.promise) });
-    const on = unlockRamEvents();
-    const { result } = renderHook(() => useUnlockRamChangeJob(service, jobs(), on));
+describe("useKdfChangeJob", () => {
+  const MORE = { memoryMib: 1024, passes: 8 };
+  const LESS = { memoryMib: 64, passes: 4 };
+
+  it("sends the new effort as a job and reports where the key copies stand", async () => {
+    const run = deferred<KdfChangeResult>();
+    const service = security({ changeKdf: vi.fn(() => run.promise) });
+    const on = kdfEvents();
+    const { result } = renderHook(() => useKdfChangeJob(service, jobs(), on));
 
     act(() => {
-      expect(result.current.changeKdf("notes", "pw", "1gib")).toBe(true);
+      expect(result.current.changeKdf("notes", "pw", MORE)).toBe(true);
     });
-    expect(service.changeKdfPreset).toHaveBeenCalledWith("notes", {
+    expect(service.changeKdf).toHaveBeenCalledWith("notes", {
       currentPassword: "pw",
-      nextPreset: "1gib",
+      kdf: MORE,
       job: result.current.job?.id,
     });
-    await act(async () => run.resolve({ keyCopies: "waiting", lowerUnlockRamBackups: 0 }));
+    await act(async () => run.resolve({ keyCopies: "waiting", weakerUnlockBackups: 0 }));
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onChanged).toHaveBeenCalledWith(
-      { keyCopies: "waiting", lowerUnlockRamBackups: 0 },
-      { vaultId: "notes", nextPreset: "1gib" },
+      { keyCopies: "waiting", weakerUnlockBackups: 0 },
+      { vaultId: "notes", kdf: MORE },
     );
   });
 
   it("reports a stop before the header write as a stop", async () => {
-    const run = deferred<UnlockRamChangeResult>();
-    const on = unlockRamEvents();
+    const run = deferred<KdfChangeResult>();
+    const on = kdfEvents();
     const { result } = renderHook(() =>
-      useUnlockRamChangeJob(security({ changeKdfPreset: vi.fn(() => run.promise) }), jobs(), on),
+      useKdfChangeJob(security({ changeKdf: vi.fn(() => run.promise) }), jobs(), on),
     );
 
     act(() => {
-      result.current.changeKdf("notes", "pw", "64mib");
+      result.current.changeKdf("notes", "pw", LESS);
     });
     act(() => result.current.stop());
     await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped")));
     await waitFor(() => expect(result.current.job).toBeNull());
-    expect(on.onCancelled).toHaveBeenCalledWith({ vaultId: "notes", nextPreset: "64mib" });
+    expect(on.onCancelled).toHaveBeenCalledWith({ vaultId: "notes", kdf: LESS });
   });
 });
 

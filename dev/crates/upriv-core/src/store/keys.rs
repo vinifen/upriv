@@ -426,14 +426,14 @@ fn block_mismatch() -> UprivError {
 mod tests {
     use super::*;
     use crate::store::header::HeaderKdf;
-    use crate::store::KdfUnlockPreset;
+    use crate::test_support::FAST_KDF;
 
     fn kek(byte: u8) -> Kek {
         Kek::new([byte; 32])
     }
 
     fn kdf() -> HeaderKdf {
-        HeaderKdf::fresh(KdfUnlockPreset::M32)
+        HeaderKdf::fresh(FAST_KDF)
     }
 
     #[test]

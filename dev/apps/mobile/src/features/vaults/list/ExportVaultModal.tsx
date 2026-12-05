@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
   DEFAULT_SEVEN_ZIP,
+  DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,
   DEFAULT_VAULT_EXPORT_FORMAT,
   DEFAULT_VAULT_EXPORT_INCLUDE,
   VAULT_EXPORT_PROGRESS_COPY,
+  createVaultErrorI18nKey,
   exportFilenameSanitizeKind,
-  sevenZipReusesVaultPassword,
+  sevenZipArchivePassword,
+  sevenZipNewPasswordPending,
   vaultExportFilename,
   vaultExportPending,
+  vaultPublicText,
   type VaultExportFormat,
   type VaultExportInclude,
   type VaultExportPasswordFormat,
@@ -17,6 +21,7 @@ import {
   type VaultListItem,
   type VaultSettingsConfig,
 } from "@upriv/shared";
+import { usePasswordWeakness } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -28,8 +33,16 @@ import {
   SwitchRow,
   VaultSettingsSevenZipSection,
 } from "@/components/settings";
+import { RadioGroup } from "@/components/settings/settingsFields";
 import { ExportFolderField } from "@/components/ExportFolderField";
-import { Button, JobProgressBar, JobStopButton, Modal, ModalFooterActions } from "@/components/ui";
+import {
+  Button,
+  JobProgressBar,
+  JobStopButton,
+  Modal,
+  ModalFooterActions,
+  PasswordWeaknessNotice,
+} from "@/components/ui";
 import { useVaultService } from "@/platform/services";
 import type { VaultExportFolders } from "./hooks/useVaultExportFolders";
 
@@ -44,11 +57,13 @@ interface ExportPasswordFieldProps {
   inputRef: RefObject<TextInput>;
   label?: string;
   autoComplete?: "password" | "password-new";
-  hint: string;
+  hint?: string;
   value: string;
   error: string | null;
   editable: boolean;
   submitsExport: boolean;
+  /** A line under the field, such as the weakness notice. */
+  children?: ReactNode;
   onChange: (value: string) => void;
   onEnter: () => void;
 }
@@ -63,6 +78,7 @@ function ExportPasswordField({
   error,
   editable,
   submitsExport,
+  children,
   onChange,
   onEnter,
 }: ExportPasswordFieldProps) {
@@ -71,7 +87,7 @@ function ExportPasswordField({
   return (
     <View style={styles.passwordBlock}>
       <FieldLabel>{label ?? t("vault.export.dialog.vault_password")}</FieldLabel>
-      <FieldHint>{hint}</FieldHint>
+      {hint ? <FieldHint>{hint}</FieldHint> : null}
       <PasswordInput
         ref={inputRef}
         value={value}
@@ -84,6 +100,7 @@ function ExportPasswordField({
         onSubmitEditing={onEnter}
         onChangeText={onChange}
       />
+      {children}
       {error ? (
         <Text
           accessibilityRole="alert"
@@ -165,13 +182,16 @@ export function ExportVaultModal({
   const [chosenFormat, setChosenFormat] = useState<VaultExportFormat>(DEFAULT_VAULT_EXPORT_FORMAT);
   const [sevenZip, setSevenZip] = useState<VaultSettingsConfig["seven_zip"]>(DEFAULT_SEVEN_ZIP);
   const [passwords, setPasswords] = useState(NO_PASSWORDS);
-  const [sevenZipArchivePassword, setSevenZipArchivePassword] = useState("");
+  const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
   const sevenZipPasswordRef = useRef<TextInput>(null);
-  const sevenZipArchivePasswordRef = useRef<TextInput>(null);
+  const archivePasswordRef = useRef<TextInput>(null);
+  const archiveConfirmRef = useRef<TextInput>(null);
   const plainPasswordRef = useRef<TextInput>(null);
   const passwordRefs = { seven_zip: sevenZipPasswordRef, plain_zip: plainPasswordRef };
   const focusPasswordRef = useRef<VaultExportPasswordFormat | null>(null);
+  /** Set by choosing a new `.7z` password: its field takes the focus once it is enabled. */
+  const focusArchivePasswordRef = useRef(false);
   const [sevenZipAvailable, setSevenZipAvailable] = useState(false);
   const exporting = running !== null;
   const exportingRef = useRef(exporting);
@@ -184,6 +204,24 @@ export function ExportVaultModal({
   const { cancelPick: cancelSevenZipPick } = folders.seven_zip;
   const { cancelPick: cancelPlainPick } = folders.plain_zip;
   const vaultId = vault?.id ?? null;
+  const vaultText = useMemo(
+    () =>
+      vaultPublicText({
+        displayName: vault?.displayName ?? "",
+        passwordHint: vault?.passwordHint ?? "",
+        note: vault?.note ?? "",
+      }),
+    [vault?.displayName, vault?.passwordHint, vault?.note],
+  );
+  /**
+   * Only a new password is judged, and against the vault's as well: a `.7z`
+   * password close to it is not a password of its own.
+   */
+  const archiveWeakness = usePasswordWeakness(
+    archiveFields.choice === "own" ? archiveFields.password : "",
+    vaultText,
+    passwords.seven_zip,
+  );
 
   // Opening the window for a vault starts its choices over, unless it shows that
   // vault's export still running. An export that ends while the window is open
@@ -194,7 +232,7 @@ export function ExportVaultModal({
       setChosenFormat(DEFAULT_VAULT_EXPORT_FORMAT);
       setSevenZip(DEFAULT_SEVEN_ZIP);
       setPasswords(NO_PASSWORDS);
-      setSevenZipArchivePassword("");
+      setArchiveFields(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
       setIncludes(DEFAULT_INCLUDES);
       setSevenZipAvailable(false);
     }
@@ -233,7 +271,7 @@ export function ExportVaultModal({
   useEffect(() => {
     if (open) return;
     setPasswords(NO_PASSWORDS);
-    setSevenZipArchivePassword("");
+    setArchiveFields(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
     cancelZipPick();
     cancelSevenZipPick();
     cancelPlainPick();
@@ -245,6 +283,12 @@ export function ExportVaultModal({
     (chosenFormat === "seven_zip" ? sevenZipPasswordRef : plainPasswordRef).current?.focus();
   }, [chosenFormat]);
 
+  useEffect(() => {
+    if (archiveFields.choice !== "own" || !focusArchivePasswordRef.current) return;
+    focusArchivePasswordRef.current = false;
+    archivePasswordRef.current?.focus();
+  }, [archiveFields.choice]);
+
   if (!open || !vault) return null;
 
   // While an export runs, the window shows the format being written.
@@ -253,16 +297,11 @@ export function ExportVaultModal({
   const filename = vaultExportFilename(vault.displayName, format);
   const zipPending = vaultExportPending("store_zip", folders.store_zip.path, "");
   const passwordPending = (option: VaultExportPasswordFormat) =>
-    vaultExportPending(
-      option,
-      folders[option].path,
-      passwords[option],
-      option === "seven_zip" ? sevenZipArchivePassword : "",
-    );
-  const reusesVaultPassword = sevenZipReusesVaultPassword(
-    passwords.seven_zip,
-    sevenZipArchivePassword,
-  );
+    vaultExportPending(option, folders[option].path, passwords[option], archiveFields);
+  const archiveMismatch =
+    archiveFields.choice === "own" &&
+    archiveFields.confirm.length > 0 &&
+    archiveFields.confirm !== archiveFields.password;
   const folder = folders[format];
   const formatReady =
     format === "store_zip"
@@ -279,19 +318,22 @@ export function ExportVaultModal({
         format,
         sevenZip,
         password: format === "store_zip" ? undefined : passwords[format],
-        archivePassword: format === "seven_zip" ? sevenZipArchivePassword : undefined,
+        archivePassword:
+          format === "seven_zip"
+            ? sevenZipArchivePassword(passwords.seven_zip, archiveFields)
+            : undefined,
         include: format === "store_zip" ? undefined : includes[format],
       },
       folder.path.trim(),
     );
   };
 
-  /** Return in the vault password: on to the archive password or folder picker, then Export. */
+  /** Return in the vault password: on to the `.7z`'s new password or the folder picker, then Export. */
   const passwordEntered = (option: VaultExportPasswordFormat) => {
     const pending = passwordPending(option);
     if (pending === "password" || passwordError !== null) return;
-    if (option === "seven_zip" && pending === "archive_password") {
-      sevenZipArchivePasswordRef.current?.focus();
+    if (pending === "archive_password" || pending === "archive_confirm") {
+      (pending === "archive_password" ? archivePasswordRef : archiveConfirmRef).current?.focus();
       return;
     }
     if (folders[option].chooseIfMissing()) {
@@ -301,19 +343,37 @@ export function ExportVaultModal({
     confirm();
   };
 
-  /** Return in the .7z archive password: back to vault password or on to folder picker, then Export. */
-  const archivePasswordEntered = () => {
-    const pending = passwordPending("seven_zip");
-    if (pending === "archive_password") return;
-    if (pending === "password" || passwordError !== null) {
+  /**
+   * Return in the `.7z`'s new password or its confirmation: stays while that
+   * field's own step is missing, then on to the other one, the vault password,
+   * and the folder picker while missing, then Export.
+   */
+  const archiveFieldEntered = (field: "archive_password" | "archive_confirm") => {
+    const fieldRef = field === "archive_password" ? archivePasswordRef : archiveConfirmRef;
+    const pending = sevenZipNewPasswordPending(archiveFields);
+    if (pending === field) return;
+    if (pending !== null) {
+      (pending === "archive_password" ? archivePasswordRef : archiveConfirmRef).current?.focus();
+      return;
+    }
+    if (passwordPending("seven_zip") === "password" || passwordError !== null) {
       sevenZipPasswordRef.current?.focus();
       return;
     }
     if (folders.seven_zip.chooseIfMissing()) {
-      sevenZipArchivePasswordRef.current?.blur();
+      fieldRef.current?.blur();
       return;
     }
     confirm();
+  };
+
+  const chooseArchiveOwn = () => {
+    if (archiveFields.choice === "own") {
+      archivePasswordRef.current?.focus();
+      return;
+    }
+    focusArchivePasswordRef.current = true;
+    setArchiveFields((current) => ({ ...current, choice: "own" }));
   };
 
   const folderHint = (option: VaultExportFormat) =>
@@ -357,6 +417,36 @@ export function ExportVaultModal({
         onPasswordEdited?.();
       }}
     />
+  );
+
+  /** The `.7z`'s own password and its confirmation, under A new password. */
+  const archiveOwnFields = (
+    <View style={styles.footer}>
+      <ExportPasswordField
+        inputRef={archivePasswordRef}
+        label={t("vault.export.dialog.seven_zip_new_password")}
+        autoComplete="password-new"
+        value={archiveFields.password}
+        error={null}
+        editable={!exporting}
+        submitsExport={ready}
+        onEnter={() => archiveFieldEntered("archive_password")}
+        onChange={(password) => setArchiveFields((current) => ({ ...current, password }))}
+      >
+        <PasswordWeaknessNotice weakness={archiveWeakness} />
+      </ExportPasswordField>
+      <ExportPasswordField
+        inputRef={archiveConfirmRef}
+        label={t("vault.export.dialog.seven_zip_new_password_confirm")}
+        autoComplete="password-new"
+        value={archiveFields.confirm}
+        error={archiveMismatch ? t(createVaultErrorI18nKey("password_mismatch")) : null}
+        editable={!exporting}
+        submitsExport={ready}
+        onEnter={() => archiveFieldEntered("archive_confirm")}
+        onChange={(confirm) => setArchiveFields((current) => ({ ...current, confirm }))}
+      />
+    </View>
   );
 
   const includeSwitches = (option: VaultExportPasswordFormat) => (
@@ -473,23 +563,30 @@ export function ExportVaultModal({
               ) : (
                 <View style={styles.footer}>
                   {passwordField("seven_zip", t("vault.export.dialog.seven_zip_password_help"))}
-                  <ExportPasswordField
-                    inputRef={sevenZipArchivePasswordRef}
-                    label={t("vault.export.dialog.seven_zip_archive_password")}
-                    autoComplete="password-new"
-                    hint={t("vault.export.dialog.seven_zip_archive_password_help")}
-                    value={sevenZipArchivePassword}
-                    error={null}
-                    editable={!exporting}
-                    submitsExport={ready}
-                    onEnter={archivePasswordEntered}
-                    onChange={setSevenZipArchivePassword}
-                  />
-                  {reusesVaultPassword ? (
-                    <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-                      {t("vault.export.dialog.seven_zip_same_password_note")}
-                    </Text>
-                  ) : null}
+                  <FieldLabel>{t("vault.export.dialog.seven_zip_archive_password")}</FieldLabel>
+                  <RadioGroup>
+                    <PolicyRadioOption
+                      value="vault"
+                      checked={archiveFields.choice === "vault"}
+                      title={t("vault.export.dialog.seven_zip_archive_same")}
+                      description={t("vault.export.dialog.seven_zip_archive_same_desc")}
+                      badge="default"
+                      disabled={exporting}
+                      onSelect={() =>
+                        setArchiveFields((current) => ({ ...current, choice: "vault" }))
+                      }
+                    />
+                    <PolicyRadioOption
+                      value="own"
+                      checked={archiveFields.choice === "own"}
+                      title={t("vault.export.dialog.seven_zip_archive_own")}
+                      description={t("vault.export.dialog.seven_zip_archive_own_desc")}
+                      disabled={exporting}
+                      attention={sevenZipNewPasswordPending(archiveFields) !== null}
+                      onSelect={chooseArchiveOwn}
+                      footer={archiveOwnFields}
+                    />
+                  </RadioGroup>
                   <ExportFolderField
                     folder={folders.seven_zip}
                     hint={folderHint("seven_zip")}

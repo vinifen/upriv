@@ -1,15 +1,17 @@
 //! Public vault settings carried inside a store `.zip`, a backup zip, or the
 //! `.upriv-config/` of a `.7z` or a plain-text `.zip`.
-//! The bytes are `config.toml` plus one comment naming the unlock preset.
-//! That comment is not a `[kdf]` section and is not written back to the new
-//! vault's `config.toml`. `README.md` sits beside it and records when the
+//! The bytes are `config.toml` plus one comment naming the unlock effort of
+//! the vault's header: `# upriv-export-kdf: memory_mib=<n> passes=<n>`. That
+//! comment is not a `[kdf]` section and is not written back to the new
+//! vault's `config.toml`; one missing or unreadable names no effort, and the
+//! create shows the default. `README.md` sits beside it and records when the
 //! copy was written, plus the rounded size of the files in `store/`.
 
 use std::path::Path;
 
 use crate::config::{vault_config_path, VaultConfig};
 use crate::error::{Result, UprivError};
-use crate::store::{probe_unlock_preset, KdfUnlockPreset};
+use crate::store::{probe_kdf_cost, KdfCost};
 
 /// Zip path of the public settings. Beside `store/`, not inside it.
 pub const ZIP_CONFIG_ENTRY: &str = "config.toml";
@@ -19,28 +21,32 @@ pub const ZIP_README_ENTRY: &str = "README.md";
 
 const README_TEMPLATE: &str = include_str!("STORE-ZIP-README.md");
 
-const PRESET_MARK: &str = "upriv-export-unlock-preset:";
+const KDF_MARK: &str = "upriv-export-kdf:";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddedVaultSettings {
     pub config: VaultConfig,
-    pub unlock_preset: Option<KdfUnlockPreset>,
+    pub kdf: Option<KdfCost>,
 }
 
-/// Settings bytes an export or a backup carries: on-disk `config.toml` plus the header preset.
+/// Settings bytes an export or a backup carries: on-disk `config.toml` plus the header's effort.
 pub(crate) fn snapshot_settings_bytes(vault_dir: &Path, store_dir: &Path) -> Result<Vec<u8>> {
     let raw = crate::host_fs::read_to_string(vault_config_path(vault_dir))?;
-    Ok(settings_archive_bytes(&raw, probe_unlock_preset(store_dir)))
+    Ok(settings_archive_bytes(&raw, probe_kdf_cost(store_dir)))
 }
 
-/// `config.toml` as stored on disk, plus the header's unlock preset as a comment.
-pub fn settings_archive_bytes(config_toml: &str, preset: Option<KdfUnlockPreset>) -> Vec<u8> {
+/// `config.toml` as stored on disk, plus the header's unlock effort as a comment.
+pub fn settings_archive_bytes(config_toml: &str, kdf: Option<KdfCost>) -> Vec<u8> {
     let mut out = config_toml.to_string();
     if !out.ends_with('\n') {
         out.push('\n');
     }
-    if let Some(preset) = preset {
-        out.push_str(&format!("# {PRESET_MARK} {}\n", preset.as_str()));
+    if let Some(cost) = kdf {
+        out.push_str(&format!(
+            "# {KDF_MARK} memory_mib={} passes={}\n",
+            cost.memory_mib(),
+            cost.passes()
+        ));
     }
     out.into_bytes()
 }
@@ -91,24 +97,36 @@ pub fn parse_embedded_settings(bytes: &[u8]) -> Result<EmbeddedVaultSettings> {
     )?;
     Ok(EmbeddedVaultSettings {
         config,
-        unlock_preset: unlock_preset_comment(text),
+        kdf: kdf_comment(text),
     })
 }
 
-fn unlock_preset_comment(text: &str) -> Option<KdfUnlockPreset> {
+/// The effort the last readable mark of `text` names.
+fn kdf_comment(text: &str) -> Option<KdfCost> {
     let mut found = None;
     for line in text.lines() {
         let Some(rest) = line.trim().strip_prefix('#') else {
             continue;
         };
-        let Some(id) = rest.trim().strip_prefix(PRESET_MARK) else {
+        let Some(mark) = rest.trim().strip_prefix(KDF_MARK) else {
             continue;
         };
-        if let Some(preset) = KdfUnlockPreset::from_id(id.trim()) {
-            found = Some(preset);
+        if let Some(cost) = kdf_mark(mark) {
+            found = Some(cost);
         }
     }
     found
+}
+
+/// `memory_mib=<n> passes=<n>`, naming a cost in range, and nothing else.
+fn kdf_mark(mark: &str) -> Option<KdfCost> {
+    let mut words = mark.split_whitespace();
+    let memory_mib = words.next()?.strip_prefix("memory_mib=")?.parse().ok()?;
+    let passes = words.next()?.strip_prefix("passes=")?.parse().ok()?;
+    if words.next().is_some() {
+        return None;
+    }
+    KdfCost::new(memory_mib, passes)
 }
 
 #[cfg(test)]
@@ -116,7 +134,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_keeps_note_and_preset_without_a_kdf_section() {
+    fn round_trip_keeps_note_and_effort_without_a_kdf_section() {
         let raw = r#"
 [vault]
 id = "notes"
@@ -131,19 +149,44 @@ enabled = false
 mode = "keep_all"
 keep_last = 3
 "#;
-        let bytes = settings_archive_bytes(raw, Some(KdfUnlockPreset::M128));
+        let cost = KdfCost::new(2402, 27).unwrap();
+        let bytes = settings_archive_bytes(raw, Some(cost));
         let text = std::str::from_utf8(&bytes).unwrap();
         assert!(!text.contains("[kdf]"));
+        assert!(text.ends_with("# upriv-export-kdf: memory_mib=2402 passes=27\n"));
         let parsed = parse_embedded_settings(&bytes).unwrap();
         assert_eq!(parsed.config.vault.note, "tax year");
         assert_eq!(parsed.config.vault.password_hint, "pet");
         assert!(parsed.config.vault.hidden);
         assert!(!parsed.config.backup.enabled);
         assert!(parsed.config.backup.skip_unchanged);
-        assert_eq!(parsed.unlock_preset, Some(KdfUnlockPreset::M128));
-        let earlier = format!("# {PRESET_MARK} 32mib\n{text}");
+        assert_eq!(parsed.kdf, Some(cost));
+        let earlier = format!("# {KDF_MARK} memory_mib=32 passes=1\n{text}");
         let last = parse_embedded_settings(earlier.as_bytes()).unwrap();
-        assert_eq!(last.unlock_preset, Some(KdfUnlockPreset::M128));
+        assert_eq!(last.kdf, Some(cost));
+    }
+
+    /// A mark that names no effort Upriv opens with is no mark: the create
+    /// then shows the default.
+    #[test]
+    fn a_missing_or_unreadable_effort_mark_names_none() {
+        let raw = "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
+        assert_eq!(parse_embedded_settings(raw.as_bytes()).unwrap().kdf, None);
+        for mark in [
+            "memory_mib=31 passes=8",
+            "memory_mib=256 passes=65",
+            "memory_mib=256",
+            "passes=8 memory_mib=256",
+            "memory_mib=256 passes=8 lanes=4",
+            "memory_mib=1.5 passes=8",
+        ] {
+            let text = format!("{raw}# {KDF_MARK} {mark}\n");
+            assert_eq!(
+                parse_embedded_settings(text.as_bytes()).unwrap().kdf,
+                None,
+                "{mark}"
+            );
+        }
     }
 
     #[test]

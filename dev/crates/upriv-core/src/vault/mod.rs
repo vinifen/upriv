@@ -25,6 +25,7 @@ mod import;
 mod import_into;
 mod import_job;
 mod import_slots;
+mod kdf_change;
 mod key_pass;
 mod lost_data;
 mod lost_sessions;
@@ -45,7 +46,6 @@ mod seven_zip;
 mod seven_zip_pack;
 mod storage_change;
 mod unfinished;
-mod unlock_ram_change;
 mod unlocked_destination;
 mod unlocked_folder;
 mod unlocked_trust;
@@ -62,7 +62,7 @@ use crate::paths::VaultRoot;
 use crate::runtime_state::{dirty_close_ids, sweep_stale_mount_leaves};
 use crate::session::{is_vault_closing_at, is_vault_open_at};
 use crate::store::{
-    content_hash_hex, probe_header, KdfUnlockPreset, PasswordChangeState, VaultStorageMode,
+    content_hash_hex, probe_header, KdfCost, PasswordChangeState, VaultStorageMode,
 };
 
 pub(crate) use backup::reuse_selected_backup_folder;
@@ -107,6 +107,7 @@ pub use import::{
 pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};
 pub use import_slots::{import_slots, import_slots_for};
+pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
 };
@@ -143,7 +144,6 @@ pub use seven_zip::{
 pub use seven_zip_pack::seven_zip_export_available;
 pub use storage_change::{change_vault_storage, StorageChangeResult};
 pub use unfinished::sweep_unfinished;
-pub use unlock_ram_change::{change_vault_kdf, UnlockRamChangeResult};
 pub use unlocked_destination::{unlocked_destination, UnlockedDestination};
 pub use unlocked_folder::{
     attach_unlocked_folder, attach_unlocked_folder_with_decision, unlocked_folder_info,
@@ -184,7 +184,9 @@ pub struct VaultListItem {
     pub hidden: bool,
     pub note: String,
     pub last_accessed_at: Option<String>,
-    pub unlock_preset: Option<KdfUnlockPreset>,
+    /// The unlock effort the header states in the clear; `None` when no
+    /// header file reads, or its cost is not one Upriv opens with.
+    pub kdf: Option<KdfCost>,
     /// Keys the header holds: one in a steady vault, more while files wait
     /// on earlier keys.
     pub key_count: usize,
@@ -500,7 +502,7 @@ fn list_item_from_entry(
         hidden: entry.hidden,
         note: entry.note.clone(),
         last_accessed_at,
-        unlock_preset: header.and_then(|probe| probe.unlock_preset),
+        kdf: header.and_then(|probe| probe.kdf_cost),
         key_count: header.map_or(0, |probe| probe.keys),
         password_change,
         delete_unfinished: deleting && !making && !is_vault_closing_at(&entry.vault_dir),
@@ -514,7 +516,7 @@ fn list_item_from_entry(
     }
 }
 
-/// Public list: scan + persistence timestamps + session + header KDF preset.
+/// Public list: scan + persistence timestamps + session + the header's unlock effort.
 pub fn list_vaults(root: &VaultRoot) -> Result<Vec<VaultListItem>> {
     let _ = sweep_stale_mount_leaves(root);
     let entries = list_vault_entries(root)?;
@@ -662,7 +664,7 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::{vault_root_with, VaultSpec};
+    use crate::test_support::{vault_root_with, VaultSpec, FAST_KDF};
 
     #[test]
     fn disk_usage_sums_regular_files_only() {
@@ -841,13 +843,13 @@ mode = "not_a_mode"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let item = vault_list_item(&root, "notes").expect("item");
         assert_eq!(item.id, "notes");
         assert_eq!(item.display_name, "Notes");
-        assert_eq!(item.unlock_preset, Some(KdfUnlockPreset::M32));
+        assert_eq!(item.kdf, Some(FAST_KDF));
     }
 
     #[test]
@@ -897,12 +899,12 @@ mode = "encrypted_dir"
     fn create_open_close_empty_vault() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let listed = list_vaults(&root).expect("list");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "notes");
         assert_eq!(listed[0].session, None);
-        assert_eq!(listed[0].unlock_preset, Some(KdfUnlockPreset::M32));
+        assert_eq!(listed[0].kdf, Some(FAST_KDF));
         let store = root.vault_store_dir("notes").unwrap();
         let opened = crate::store::open_store(&store, b"pass-word-ok").expect("decrypt");
         let expected = crate::store::seed_plaintext(opened.header.content_identity);
@@ -928,7 +930,7 @@ mode = "encrypted_dir"
     fn create_open_blocks_root_switch_until_close() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         // Do not assert idle here: parallel tests may hold UNLOCK_GATE during Argon2.
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         assert!(crate::vault_activity_blocks_root_switch());
@@ -946,7 +948,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("  notes  ", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         let listed = list_vaults(&root).expect("list");
@@ -963,8 +965,8 @@ mode = "encrypted_dir"
     fn create_rejects_duplicate_id() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg.clone(), b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
-        let err = create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).unwrap_err();
+        create_vault(&root, cfg.clone(), b"pass-word-ok", FAST_KDF).unwrap();
+        let err = create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).unwrap_err();
         assert!(matches!(
             err,
             crate::error::UprivError::VaultAlreadyExists(_)
@@ -978,7 +980,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         crate::session::clear_throttle_key_for_tests(&root.vault_dir("notes").unwrap());
@@ -993,7 +995,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let notes = root.vault_dir("notes").unwrap();
@@ -1028,7 +1030,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let notes = root.vault_dir("notes").unwrap();
@@ -1059,7 +1061,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let notes = root.vault_dir("notes").unwrap();
@@ -1105,7 +1107,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "My Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -1150,7 +1152,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "My Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
 
@@ -1215,7 +1217,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "My Notes");
         config.vault.note = "kept".into();
-        create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         let path = vault_dir.join("config.toml");
         let before = std::fs::read(&path).unwrap();
@@ -1242,7 +1244,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "My Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let copy = root.vaults_dir().join("notes - Copy");
@@ -1268,7 +1270,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "My Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -1307,7 +1309,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "My Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         crate::config::create_vault_group_with_sort(

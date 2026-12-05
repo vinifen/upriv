@@ -95,6 +95,7 @@ import {
   uriByteSource,
   type MobileImportFile,
 } from "../lib/osFileImport";
+import { copyFromVault } from "../lib/vaultClipboard";
 
 type MobileImportOptions = {
   openFirstViewable?: boolean;
@@ -263,6 +264,9 @@ export function useVaultFileManager({
   const folderPresence = useTreeFolderPresence(tree, syncTree, searchResults.tree);
 
   const { toast, show: showToast, dismiss: dismissToast } = useToast(2800);
+
+  /** Copy `text` out of this vault (`copyFromVault`); rejects when nothing was copied. */
+  const copyText = useCallback((text: string) => copyFromVault(fs, vaultId, text), [fs, vaultId]);
 
   /** Put these files and folders in a plain-text vault's folder. */
   const sendToFolder = useCallback(
@@ -1420,6 +1424,7 @@ export function useVaultFileManager({
     sendToFolder,
     removeFromFolder,
     showToast,
+    copyText,
     dismissToast,
     confirmUnsaved,
     confirmSaveUnsaved,

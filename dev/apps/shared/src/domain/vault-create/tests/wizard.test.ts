@@ -8,6 +8,7 @@ import {
   shouldSelectCreateVaultFocusText,
   shouldShowCreateVaultInlineErrors,
 } from "..";
+import type { CreateVaultDraft } from "..";
 import { createVaultDraftFixture } from "./fixtures";
 
 describe("resolveCreateVaultOpenStep", () => {
@@ -25,22 +26,67 @@ describe("resolveCreateVaultOpenStep", () => {
 });
 
 describe("resolveCreateVaultFocusTarget", () => {
+  const draft = createVaultDraftFixture();
+  /** A `.7z` whose settings switch is on: its test locks the fields it may fill. */
+  const sevenZip = (overrides: Partial<CreateVaultDraft> = {}) =>
+    createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Notes-sevenzip.7z",
+      importFilePath: "/home/me/Notes-sevenzip.7z",
+      ...overrides,
+    });
+
   it("focuses the step default on first visit", () => {
-    expect(resolveCreateVaultFocusTarget("identity", undefined, false)).toBe("displayName");
-    expect(resolveCreateVaultFocusTarget("password", undefined, false)).toBe("password");
+    expect(resolveCreateVaultFocusTarget("identity", undefined, false, draft)).toBe("displayName");
+    expect(resolveCreateVaultFocusTarget("password", undefined, false, draft)).toBe("password");
+  });
+
+  it("starts a .7z's password step on the .7z's own password", () => {
+    expect(resolveCreateVaultFocusTarget("password", undefined, false, sevenZip())).toBe(
+      "archivePassword",
+    );
   });
 
   it("does not steal focus when returning to a step untouched", () => {
-    expect(resolveCreateVaultFocusTarget("identity", undefined, true)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("identity", undefined, true, draft)).toBeNull();
   });
 
   it("restores where the user left off", () => {
-    expect(resolveCreateVaultFocusTarget("identity", "note", true)).toBe("note");
+    expect(resolveCreateVaultFocusTarget("identity", "note", true, draft)).toBe("note");
+  });
+
+  it("restores the vault's own password only while a new one is chosen", () => {
+    const same = sevenZip({ vaultPasswordChoice: "archive" });
+    expect(resolveCreateVaultFocusTarget("password", "password", true, same)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("password", "passwordConfirm", true, same)).toBeNull();
+    const own = sevenZip({ vaultPasswordChoice: "own" });
+    expect(resolveCreateVaultFocusTarget("password", "password", true, own)).toBe("password");
+    expect(resolveCreateVaultFocusTarget("password", "passwordConfirm", true, own)).toBe(
+      "passwordConfirm",
+    );
+  });
+
+  it("restores the .7z's password only while the file asks for it", () => {
+    expect(resolveCreateVaultFocusTarget("password", "archivePassword", true, draft)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("password", "archivePassword", true, sevenZip())).toBe(
+      "archivePassword",
+    );
+  });
+
+  it("leaves the fields the .7z's test locks until it passes", () => {
+    const untested = sevenZip();
+    expect(resolveCreateVaultFocusTarget("identity", undefined, false, untested)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("password", "passwordHint", true, untested)).toBeNull();
+    const tested = sevenZip({ archivePasswordValidated: true });
+    expect(resolveCreateVaultFocusTarget("identity", undefined, false, tested)).toBe("displayName");
+    expect(resolveCreateVaultFocusTarget("password", "passwordHint", true, tested)).toBe(
+      "passwordHint",
+    );
   });
 
   it("returns null for steps without a text field", () => {
-    expect(resolveCreateVaultFocusTarget("source", undefined, false)).toBeNull();
-    expect(resolveCreateVaultFocusTarget("advanced", undefined, false)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("source", undefined, false, draft)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("advanced", undefined, false, draft)).toBeNull();
   });
 });
 
@@ -71,10 +117,22 @@ describe("resolveCreateVaultNextKeyField", () => {
       "password",
     );
   });
+
+  it("moves from a tested .7z password to the vault's own password", () => {
+    expect(resolveCreateVaultNextKeyField("password", "archivePassword", ["password_empty"])).toBe(
+      "password",
+    );
+    expect(
+      resolveCreateVaultNextKeyField("password", "archivePassword", ["archive_password_untested"]),
+    ).toBeNull();
+  });
 });
 
 describe("firstInvalidCreateVaultField", () => {
   it("picks the first field with an error, or null when the step is valid", () => {
+    expect(
+      firstInvalidCreateVaultField("password", ["archive_password_empty", "password_empty"]),
+    ).toBe("archivePassword");
     expect(firstInvalidCreateVaultField("password", ["password_mismatch"])).toBe("passwordConfirm");
     expect(firstInvalidCreateVaultField("password", [])).toBeNull();
     expect(firstInvalidCreateVaultField("general", ["group_missing"])).toBeNull();

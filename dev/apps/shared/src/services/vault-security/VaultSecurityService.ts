@@ -2,12 +2,12 @@ import type {
   BlobsUpdate,
   PasswordChangeFinishResult,
   PasswordChangeResult,
-  UnlockRamChangeResult,
+  KdfChangeResult,
   VaultKeyStatus,
 } from "../../domain/vault/keyChanges";
 import type { VaultRebuildResult } from "../../domain/vault/rebuild";
 import type { StorageChangeResult } from "../../domain/vault/storageChange";
-import type { KdfUnlockPreset, VaultStorage } from "../../domain/vault-settings";
+import type { KdfCost, VaultStorage } from "../../domain/vault-settings";
 
 export interface ChangeVaultPasswordInput {
   currentPassword: string;
@@ -28,7 +28,8 @@ export interface FinishPasswordChangeInput {
 
 export interface ChangeVaultKdfInput {
   currentPassword: string;
-  nextPreset: KdfUnlockPreset;
+  /** The new unlock effort: the memory to open and the passes over it. */
+  kdf: KdfCost;
   /** The job the change runs as (`newJobId`), so the person can stop it. */
   job: string;
 }
@@ -73,8 +74,8 @@ export interface VaultSecurityService {
     vaultId: string,
     input: FinishPasswordChangeInput,
   ): Promise<PasswordChangeFinishResult>;
-  /** A new Argon2id cost and salt for the same password and keys (`vault_change_kdf`). */
-  changeKdfPreset(vaultId: string, input: ChangeVaultKdfInput): Promise<UnlockRamChangeResult>;
+  /** A new unlock effort and salt for the same password and keys (`vault_change_kdf`). */
+  changeKdf(vaultId: string, input: ChangeVaultKdfInput): Promise<KdfChangeResult>;
   /**
    * The vault's storage value sealed in its index with the password, then
    * copied to `config.toml` (`vault_change_storage`). No file is converted.

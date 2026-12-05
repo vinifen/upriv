@@ -38,20 +38,15 @@ function renderWithI18n(node: ReactNode) {
   return render(createElement(I18nProvider, { locale: "en", children: node }));
 }
 
-function stubClipboard(writeText: (text: string) => Promise<void>) {
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText },
-  });
-}
+/** A preview whose copies are not looked at. */
+const noCopy = async () => undefined;
 
 describe("MarkdownPreview", () => {
   it("draws copyable code, safe links, and text-only images", async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
-    stubClipboard(writeText);
     const onCopyFailed = vi.fn();
     const { container } = renderWithI18n(
-      createElement(MarkdownPreview, { markdown: NOTE, parser, onCopyFailed }),
+      createElement(MarkdownPreview, { markdown: NOTE, parser, copyText: writeText, onCopyFailed }),
     );
 
     await waitFor(() => {
@@ -109,7 +104,13 @@ describe("MarkdownPreview", () => {
     const onChange = vi.fn();
     const markdown = "- [ ] one\n- [x] two\n";
     renderWithI18n(
-      createElement(MarkdownPreview, { markdown, parser, onCopyFailed: () => undefined, onChange }),
+      createElement(MarkdownPreview, {
+        markdown,
+        parser,
+        copyText: noCopy,
+        onCopyFailed: () => undefined,
+        onChange,
+      }),
     );
     await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(2));
     const boxes = screen.getAllByRole("checkbox");
@@ -127,6 +128,7 @@ describe("MarkdownPreview", () => {
       createElement(MarkdownPreview, {
         markdown: "a".repeat(MARKDOWN_PREVIEW_MAX_CHARS + 1),
         parser,
+        copyText: noCopy,
         onCopyFailed: () => undefined,
       }),
     );
@@ -145,6 +147,7 @@ describe("MarkdownPreview", () => {
         parser,
         searchQuery: "copy",
         onMatchCountChange,
+        copyText: noCopy,
         onCopyFailed: () => undefined,
       }),
     );
@@ -164,6 +167,7 @@ describe("MarkdownPreview hidden blocks", () => {
       createElement(MarkdownPreview, {
         markdown: SECRET_NOTE,
         parser,
+        copyText: noCopy,
         onCopyFailed: () => undefined,
       }),
     );
@@ -187,6 +191,7 @@ describe("MarkdownPreview hidden blocks", () => {
       createElement(MarkdownPreview, {
         markdown: "```*\nsecret-value\n```\n",
         parser,
+        copyText: noCopy,
         onCopyFailed: () => undefined,
       }),
     );
@@ -201,11 +206,11 @@ describe("MarkdownPreview hidden blocks", () => {
 
   it("copies the real text while it stays hidden", async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
-    stubClipboard(writeText);
     const { container } = renderWithI18n(
       createElement(MarkdownPreview, {
         markdown: SECRET_NOTE,
         parser,
+        copyText: writeText,
         onCopyFailed: () => undefined,
       }),
     );
@@ -222,6 +227,7 @@ describe("MarkdownPreview hidden blocks", () => {
         parser,
         searchQuery: "hunter",
         onMatchCountChange,
+        copyText: noCopy,
         onCopyFailed: () => undefined,
       }),
     );
@@ -314,6 +320,7 @@ describe("MarkdownOutline", () => {
       createElement(MarkdownPreview, {
         markdown: "# Top\n\n> # quoted\n\n## Child\n",
         parser,
+        copyText: noCopy,
         onCopyFailed: vi.fn(),
       }),
     );
@@ -364,6 +371,7 @@ describe("MarkdownOutline", () => {
       createElement(MarkdownPreview, {
         markdown: "# Heading 1\n\nSome text\n\n# Heading 2\n",
         parser,
+        copyText: noCopy,
         onCopyFailed: vi.fn(),
         onActiveHeadingChange,
       }),

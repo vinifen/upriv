@@ -12,7 +12,8 @@ use crate::session::{
     with_vault_registry_lock, Job, JobKind, PreparingGuard,
 };
 use crate::store::{
-    content_hash_hex, create_seeded_store_with_trust, index_file_hash, KdfUnlockPreset,
+    content_hash_hex, create_seeded_store_with_trust, index_file_hash, open_store, probe_kdf_cost,
+    KdfCost,
 };
 
 use super::open_close::abandon_failed_import;
@@ -26,9 +27,9 @@ pub fn create_vault(
     root: &VaultRoot,
     config: VaultConfig,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
 ) -> Result<()> {
-    create_vault_with_welcome(root, config, password, preset, None, NewVault::Complete)
+    create_vault_with_welcome(root, config, password, cost, None, NewVault::Complete)
 }
 
 /// Scratch create as the job `job_id`. The Argon2id wrap cannot be cut short:
@@ -40,7 +41,7 @@ pub fn create_vault_as_job(
     root: &VaultRoot,
     config: VaultConfig,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     welcome: Option<VaultWelcome<'_>>,
     for_import: bool,
     job_id: &str,
@@ -52,7 +53,7 @@ pub fn create_vault_as_job(
         NewVault::Complete
     };
     Job::run(job_id, JobKind::VaultCreate, Some(&id), |job| {
-        create_vault_with_welcome(root, config, password, preset, welcome, made)?;
+        create_vault_with_welcome(root, config, password, cost, welcome, made)?;
         job.final_step()
             .map_err(|error| abandon_failed_import(root, &id, error))
     })
@@ -65,6 +66,35 @@ pub(super) enum NewVault {
     Complete,
     /// A vault an import fills next, marked `[importing]` until it finishes.
     ForImport,
+}
+
+/// What a failed open of a vault made moments ago, with the password it was
+/// made with, means. A wrong password there is a key this device did not
+/// derive the same way twice, most likely through faulty RAM, never the
+/// person's mistake: it answers [`UprivError::KeyNotReproducible`] and logs
+/// the vault's cost. Any other error stays as it is.
+pub(super) fn new_vault_open_failure(
+    root: &VaultRoot,
+    vault_id: &str,
+    error: UprivError,
+) -> UprivError {
+    if !matches!(error, UprivError::WrongPassword) {
+        return error;
+    }
+    let event = "vault_key_not_reproducible";
+    match root.vault_store_dir(vault_id).ok().and_then(probe_kdf_cost) {
+        Some(cost) => log_event(
+            LogLevel::Warn,
+            event,
+            &[
+                ("id", vault_id),
+                ("memory_mib", &cost.memory_mib().to_string()),
+                ("passes", &cost.passes().to_string()),
+            ],
+        ),
+        None => log_event(LogLevel::Warn, event, &[("id", vault_id)]),
+    }
+    UprivError::KeyNotReproducible
 }
 
 /// The marks of what a vault goes through are its own: a create starts with
@@ -81,7 +111,7 @@ pub(super) fn create_vault_with_welcome(
     root: &VaultRoot,
     mut config: VaultConfig,
     password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     welcome: Option<VaultWelcome<'_>>,
     made: NewVault,
 ) -> Result<()> {
@@ -117,13 +147,20 @@ pub(super) fn create_vault_with_welcome(
                 create_seeded_store_with_trust(
                     &store,
                     password,
-                    preset,
+                    cost,
                     config.storage,
                     config.security.hide_sizes,
                     &initial_files,
                     initial_trust,
                 )
             })?;
+            // A vault is offered only once it opens from the disk with its
+            // password. The open of an import that fills it does the same.
+            if made == NewVault::Complete {
+                with_unlock_lock(|| open_store(&store, password))
+                    .map(drop)
+                    .map_err(|error| new_vault_open_failure(root, &id, error))?;
+            }
             let positions =
                 PositionsList::build(&seeded.index, index_file_hash(&seeded.sealed_index));
             super::positions::write(&store, &id, &positions);
@@ -181,4 +218,50 @@ pub(super) fn claim_new_vault_dir(root: &VaultRoot, dest: &Path) -> Result<Prepa
         // The mark makes `rename_vault` of this id refuse during Argon2 seed.
         Ok(PreparingGuard::enter(dest))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[allow(unused_imports)]
+    use crate::host_fs::HostFsQuery;
+    use crate::test_support::{quiet_config, vault_root_with, FAST_KDF};
+    use crate::vault::{close_vault, list_vaults, open_vault};
+
+    const PW: &[u8] = b"pass-word-ok";
+
+    /// The key the create derived, with a bit flipped as faulty RAM would,
+    /// does not open the new vault from the disk: the create says so and
+    /// keeps nothing, and the next try makes the vault.
+    #[test]
+    fn a_new_vault_whose_key_does_not_come_out_the_same_is_not_kept() {
+        let (_tmp, root) = vault_root_with(&[]);
+        crate::store::flip_derived_keks(1);
+        let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
+        assert!(matches!(made, Err(UprivError::KeyNotReproducible)));
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+        assert!(list_vaults(&root).unwrap().is_empty());
+
+        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        open_vault(&root, "notes", PW).unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// Another failure of that first open stays what it is.
+    #[test]
+    fn only_a_wrong_password_on_a_new_vault_reads_as_a_key_that_did_not_come_out_the_same() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let ram = UprivError::InsufficientRam {
+            needed: 1,
+            available: Some(0),
+        };
+        assert!(matches!(
+            new_vault_open_failure(&root, "notes", ram),
+            UprivError::InsufficientRam { .. }
+        ));
+        assert!(matches!(
+            new_vault_open_failure(&root, "notes", UprivError::WrongPassword),
+            UprivError::KeyNotReproducible
+        ));
+    }
 }

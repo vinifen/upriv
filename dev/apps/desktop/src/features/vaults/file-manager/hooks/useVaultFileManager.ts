@@ -90,6 +90,7 @@ import {
   type OsDropSnapshot,
 } from "../lib/osFileDrop";
 import { binarySourceFromDropped } from "../lib/vaultFileImport";
+import { copyFromVault } from "../lib/vaultClipboard";
 
 const MOUNT_FAILED_KEY: I18nKey = "error.vault_mount_failed";
 
@@ -380,6 +381,9 @@ export function useVaultFileManager({
     (error: unknown) => showToast(t(desktopErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
   );
+
+  /** Copy `text` out of this vault (`copyFromVault`); rejects when nothing was copied. */
+  const copyText = useCallback((text: string) => copyFromVault(fs, vaultId, text), [fs, vaultId]);
 
   /**
    * The room for a batch on the data folder's drive, before its first file:
@@ -1514,6 +1518,7 @@ export function useVaultFileManager({
     removeFromFolder,
     showToast,
     showError,
+    copyText,
     dismissToast,
     confirmUnsaved,
     confirmSaveUnsaved,

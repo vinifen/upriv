@@ -4,7 +4,10 @@ import {
   appConfigEditAllowed,
   canRunIdleAutoClose,
   idleWarningText,
+  insufficientRamText,
+  sizedErrorMessage,
   type AutoCloseWhenBusy,
+  type ErrorMessage,
   type IdleAutoCloseWarning,
   type IdleLockResult,
   isVaultCredentialChallengeI18nKey,
@@ -106,7 +109,7 @@ interface UseVaultLifecycleOptions {
   onOpenFileManager?: (vault: VaultListItem) => void;
   /** Vault ids whose settings persist is in flight — Open/Unlock must wait. */
   settingsPersistVaultIdsRef?: MutableRefObject<Set<string>>;
-  /** Export, password change, or unlock-RAM change — open must wait. */
+  /** Export, password change, or Unlock effort change — open must wait. */
   blockOpenVaultIdsRef?: MutableRefObject<Set<string>>;
   /** An open reset the vault's storage value: its row reads encrypted. */
   onStorageReset?: (vaultId: string) => void;
@@ -189,7 +192,8 @@ export function useVaultLifecycle({
   });
   const { start: startPlainRemove } = plainRemove;
   const [credentialBusy, setCredentialBusy] = useState(false);
-  const [credentialErrorKey, setCredentialErrorKey] = useState<I18nKey | null>(null);
+  /** Why the unlock window's last try failed; a lack of RAM names its sizes. */
+  const [credentialError, setCredentialError] = useState<ErrorMessage | null>(null);
   const [folderConfirmPrompt, setFolderConfirmPrompt] = useState<{
     vaultId: string;
     path: string;
@@ -475,7 +479,7 @@ export function useVaultLifecycle({
             clearCredentialVerify(vaultId);
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
               setCredentialBusy(false);
-              setCredentialErrorKey(null);
+              setCredentialError(null);
             }
           }
           unlockRetainPasswordsRef.current.delete(vaultId);
@@ -517,7 +521,7 @@ export function useVaultLifecycle({
           }
           updateBlobs(vaultId);
         },
-        onError: (errorI18nKey) => {
+        onError: (errorI18nKey, error) => {
           openedRef.current.delete(vaultId);
           if (isCredentialVerifying(vaultId)) {
             clearCredentialVerify(vaultId);
@@ -532,21 +536,25 @@ export function useVaultLifecycle({
             setVaultRuntimeState(vaultId, { session: "recovery" });
           }
           if (isVaultCredentialChallengeI18nKey(errorI18nKey)) {
+            const message = sizedErrorMessage(error, errorI18nKey);
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
-              setCredentialErrorKey(errorI18nKey);
+              setCredentialError(message);
             } else {
               setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
               const name =
                 vaultsRef.current.find((item) => item.id === vaultId)?.displayName ?? vaultId;
               showToast(
-                t("toast.unlock_challenge_failed", { name, detail: t(errorI18nKey) }),
+                t("toast.unlock_challenge_failed", {
+                  name,
+                  detail: t(message.key, message.params),
+                }),
                 8000,
               );
             }
             return;
           }
           if (lifecycleRequestRef.current?.vaultId === vaultId) {
-            setCredentialErrorKey(null);
+            setCredentialError(null);
           }
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
@@ -561,7 +569,7 @@ export function useVaultLifecycle({
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) {
             setCredentialBusy(false);
-            setCredentialErrorKey(null);
+            setCredentialError(null);
             setLifecycleRequest(null);
           }
           pipelineBackgroundRef.current = false;
@@ -655,7 +663,12 @@ export function useVaultLifecycle({
             hooks.onBlocked(blocked);
           } else {
             hooks.onRemoved();
-            showToast(importSpaceShortText(error, t) ?? t(errorI18nKey), 8000);
+            showToast(
+              importSpaceShortText(error, t) ??
+                insufficientRamText(error, t, { lower: true }) ??
+                t(errorI18nKey),
+              8000,
+            );
           }
         },
         onStopped: () => {
@@ -770,7 +783,7 @@ export function useVaultLifecycle({
             clearCredentialVerify(vaultId);
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
               setCredentialBusy(false);
-              setCredentialErrorKey(null);
+              setCredentialError(null);
             }
           }
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
@@ -846,7 +859,7 @@ export function useVaultLifecycle({
             { immediate },
           );
         },
-        onError: (errorI18nKey) => {
+        onError: (errorI18nKey, error) => {
           forgetCloseNow(vaultId);
           backupSwitchesRef.current.delete(vaultId);
           backupReasonRef.current.delete(vaultId);
@@ -859,18 +872,22 @@ export function useVaultLifecycle({
           }
           if (isVaultCredentialChallengeI18nKey(errorI18nKey)) {
             revertCloseFailure(vaultId);
+            const message = sizedErrorMessage(error, errorI18nKey);
             if (lifecycleRequestRef.current?.vaultId === vaultId) {
-              setCredentialErrorKey(errorI18nKey);
+              setCredentialError(message);
             } else {
               setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
               const name =
                 vaultsRef.current.find((item) => item.id === vaultId)?.displayName ?? vaultId;
-              showToast(t("toast.lock_challenge_failed", { name, detail: t(errorI18nKey) }), 8000);
+              showToast(
+                t("toast.lock_challenge_failed", { name, detail: t(message.key, message.params) }),
+                8000,
+              );
             }
             return;
           }
           if (lifecycleRequestRef.current?.vaultId === vaultId) {
-            setCredentialErrorKey(null);
+            setCredentialError(null);
           }
           setTypedCredential((current) => (current?.vaultId === vaultId ? null : current));
           if (lifecycleRequestRef.current?.vaultId === vaultId) setLifecycleRequest(null);
@@ -1049,7 +1066,7 @@ export function useVaultLifecycle({
       if (intent === "unlock" && isVaultOpenJobPending(vaultId, pipeline.run, pipeline.queued)) {
         markCredentialVerify(vaultId);
         setCredentialBusy(true);
-        setCredentialErrorKey(null);
+        setCredentialError(null);
         setLifecycleRequest({ vaultId });
         return;
       }
@@ -1349,7 +1366,7 @@ export function useVaultLifecycle({
       lifecycleService.setPasswordInSession(vaultId, password);
       setTypedCredential({ vaultId, password });
       unlockRetainPasswordsRef.current.set(vaultId, password);
-      setCredentialErrorKey(null);
+      setCredentialError(null);
       setCredentialBusy(true);
       markCredentialVerify(vaultId);
       const hadActiveJob = pipeline.isRunningNow();
@@ -1452,7 +1469,7 @@ export function useVaultLifecycle({
       setTypedCredential((current) => (current?.vaultId === modalVaultId ? null : current));
     }
     setCredentialBusy(false);
-    setCredentialErrorKey(null);
+    setCredentialError(null);
     setLifecycleRequest(null);
   }, [
     clearCredentialVerify,
@@ -1474,7 +1491,7 @@ export function useVaultLifecycle({
           return;
         }
         setRecoveryVaultId(null);
-        setCredentialErrorKey(null);
+        setCredentialError(null);
         setCredentialBusy(false);
         setLifecycleRequest({ vaultId });
         return;
@@ -1567,7 +1584,7 @@ export function useVaultLifecycle({
       pipeline.run && lifecycleRequest && pipeline.run.vaultId === lifecycleRequest.vaultId
         ? pipeline.run.activeStep
         : 0,
-    credentialErrorKey,
+    credentialError,
     requestLifecycle,
     handleCloseNow,
     closeNowVault,

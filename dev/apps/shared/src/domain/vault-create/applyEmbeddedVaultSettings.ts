@@ -7,15 +7,16 @@ import {
   type EncryptedFolderSwitch,
 } from "../folder-lists";
 import { uniqueDisplayName } from "../vault/displayName";
-import { AUTO_CLOSE_WHEN_BUSY, parseKdfUnlockPreset } from "../vault-settings";
-import type { KdfUnlockPreset, VaultSettingsConfig } from "../vault-settings";
+import { AUTO_CLOSE_WHEN_BUSY, kdfChoiceFromCost, parseKdfCost } from "../vault-settings";
+import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
 import { createVaultChoosesStoreSettings } from "../vault-settings/kdf";
 import type { CreateVaultDraft } from "./types";
 
 /** Settings read from a store zip, a backup zip, a `.7z`, or a plain-text `.zip`. */
 export interface EmbeddedVaultSettings {
   settings: VaultSettingsConfig;
-  unlockPreset: KdfUnlockPreset | null;
+  /** The unlock effort the file names; `null` when it names none. */
+  kdf: KdfCost | null;
 }
 
 /** Draft as it was when the archive path was chosen, before this fill. */
@@ -83,15 +84,15 @@ export function applyEmbeddedVaultSettings(
     security: unchanged(draft.security, snapshot.security, security),
     seven_zip: unchanged(draft.seven_zip, snapshot.seven_zip, { ...source.seven_zip }),
     file_manager: unchanged(draft.file_manager, snapshot.file_manager, { ...source.file_manager }),
-    archiveUnlockPreset: embedded.unlockPreset,
+    archiveKdf: embedded.kdf,
   };
-  if (embedded.unlockPreset && createVaultChoosesStoreSettings(next)) {
-    next.kdf = unchanged(draft.kdf, snapshot.kdf, { unlock_preset: embedded.unlockPreset });
+  if (embedded.kdf && createVaultChoosesStoreSettings(next)) {
+    next.kdf = unchanged(draft.kdf, snapshot.kdf, kdfChoiceFromCost(embedded.kdf));
   }
   return next;
 }
 
-/** Fields `applyEmbeddedVaultSettings` may change, besides `archiveUnlockPreset`. */
+/** Fields `applyEmbeddedVaultSettings` may change, besides `archiveKdf`. */
 const EMBEDDED_DRAFT_FIELDS = [
   "note",
   "passwordHint",
@@ -121,7 +122,7 @@ export function revertEmbeddedVaultSettings(
     [field]: unchanged(draft[field], applied[field], snapshot[field]),
   });
   return Object.assign(
-    { ...draft, archiveUnlockPreset: null },
+    { ...draft, archiveKdf: null },
     ...EMBEDDED_DRAFT_FIELDS.map(restore),
   ) as CreateVaultDraft;
 }
@@ -213,9 +214,8 @@ export function parseEmbeddedVaultSettings(
   ) {
     return null;
   }
-  const unlockRaw = str(record.unlockPreset);
   return {
-    unlockPreset: unlockRaw ? parseKdfUnlockPreset(unlockRaw) : null,
+    kdf: parseKdfCost(record.kdf),
     settings: {
       vault: {
         id: str(settings.vault.id) ?? "",

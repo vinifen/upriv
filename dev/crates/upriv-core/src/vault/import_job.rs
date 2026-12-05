@@ -13,9 +13,9 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{take_session, with_open_session, Job, JobStep};
-use crate::store::{is_reserved_logical, KdfUnlockPreset};
+use crate::store::{is_reserved_logical, KdfCost};
 
-use super::create::{create_vault_with_welcome, NewVault};
+use super::create::{create_vault_with_welcome, new_vault_open_failure, NewVault};
 use super::fs::fs_seal_staged_imports;
 use super::open_close::{
     abandon_failed_import, close_vault, open_vault_for_ingest, CloseVaultOutcome,
@@ -64,23 +64,18 @@ pub(super) fn fill_new_vault(
     root: &VaultRoot,
     config: VaultConfig,
     new_password: &[u8],
-    preset: KdfUnlockPreset,
+    cost: KdfCost,
     job: &Job,
     fill: impl FnOnce(&str) -> Result<()>,
 ) -> Result<ImportedVault> {
     let id = config.vault.id.trim().to_string();
-    create_vault_with_welcome(
-        root,
-        config,
-        new_password,
-        preset,
-        None,
-        NewVault::ForImport,
-    )?;
+    create_vault_with_welcome(root, config, new_password, cost, None, NewVault::ForImport)?;
     job.set_step(JobStep::Importing);
     let filled = (|| {
         job.ensure_running()?;
-        open_vault_for_ingest(root, &id, new_password)?;
+        // The first open of the new vault, from the disk, before any file.
+        open_vault_for_ingest(root, &id, new_password)
+            .map_err(|error| new_vault_open_failure(root, &id, error))?;
         fill(&id)
     })();
     // A read the stop cut short fails with its own error: it reads as the stop.
@@ -234,7 +229,7 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::{quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{quiet_config, short_of_ram, test_job_id, vault_root_with, FAST_KDF};
     use crate::vault::fs::{fs_read_file, fs_write_staged};
 
     /// A new vault an import began to fill, holding `files`.
@@ -243,7 +238,7 @@ mod tests {
             root,
             quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             None,
             NewVault::ForImport,
         )
@@ -263,6 +258,24 @@ mod tests {
 
     fn row(root: &VaultRoot) -> crate::vault::VaultListItem {
         crate::vault::list_vaults(root).unwrap().remove(0)
+    }
+
+    /// An import's first open of the vault it made comes before any file: a
+    /// key that does not come out the same there leaves nothing, and says so.
+    #[test]
+    fn an_import_whose_new_vault_does_not_open_leaves_nothing() {
+        let (_tmp, root) = vault_root_with(&[]);
+        crate::store::flip_derived_keks(1);
+        let filled = fill_new_vault(
+            &root,
+            quiet_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+            &Job::untracked(),
+            |_| unreachable!("no file goes into a vault that did not open"),
+        );
+        assert!(matches!(filled, Err(UprivError::KeyNotReproducible)));
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
     }
 
     #[test]
@@ -318,8 +331,8 @@ mod tests {
         for quitting in [false, true] {
             let (_tmp, root) = vault_root_with(&[]);
             begun(&root, &["a.txt"]);
-            let ended = end_unfinished_fill(&root, "notes", UprivError::InsufficientRam, quitting);
-            assert!(matches!(ended, Err(UprivError::InsufficientRam)));
+            let ended = end_unfinished_fill(&root, "notes", short_of_ram(), quitting);
+            assert!(matches!(ended, Err(UprivError::InsufficientRam { .. })));
             assert!(marked(&root));
             let left = row(&root);
             assert_eq!(
@@ -339,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_failure_before_any_file_got_in_deletes_the_new_vault() {
-        for failure in [UprivError::InsufficientRam, UprivError::ImportSourceGone] {
+        for failure in [short_of_ram(), UprivError::ImportSourceGone] {
             let (_tmp, root) = vault_root_with(&[]);
             begun(&root, &[]);
             let ended = end_unfinished_fill(&root, "notes", failure, false);
@@ -366,7 +379,7 @@ mod tests {
             &root,
             quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &job,
             |id| {
                 fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..])?;
@@ -395,7 +408,7 @@ mod tests {
             &root,
             quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &job,
             |_| {
                 step = crate::session::job_status(&job_id).unwrap().step;
@@ -415,7 +428,7 @@ mod tests {
             &root,
             quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
             &job,
             |id| {
                 fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..])?;
@@ -437,7 +450,7 @@ mod tests {
         if crate::test_support::running_as_root() {
             return;
         }
-        for ending in [UprivError::JobCancelled, UprivError::InsufficientRam] {
+        for ending in [UprivError::JobCancelled, short_of_ram()] {
             let (_tmp, root) = vault_root_with(&[]);
             begun(&root, &["a.txt"]);
             let index_dir = root

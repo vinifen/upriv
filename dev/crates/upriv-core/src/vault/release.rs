@@ -541,11 +541,13 @@ mod tests {
     use crate::session::with_open_session;
     use crate::store::{
         create_empty_store, delete_logical_path, flush_index, open_store, write_logical_file,
-        KdfUnlockPreset, OpenedStore, VaultNode, CHUNK_SIZE, KEY_COPY_LEN,
+        OpenedStore, VaultNode, CHUNK_SIZE, KEY_COPY_LEN,
     };
     #[cfg(unix)]
     use crate::test_support::test_job_id;
-    use crate::test_support::{open_vault_overwriting, patterned};
+    #[cfg(unix)]
+    use crate::test_support::OTHER_KDF;
+    use crate::test_support::{open_vault_overwriting, patterned, FAST_KDF};
     use crate::vault::close_vault;
     use crate::vault::fs::{fs_flush, fs_read_file, fs_truncate, fs_write_file, fs_write_range};
 
@@ -1003,7 +1005,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let vault_dir = tmp.path().join("notes");
             let store = vault_dir.join(STORE_DIR_NAME);
-            create_empty_store(&store, PW, KdfUnlockPreset::M32).unwrap();
+            create_empty_store(&store, PW, FAST_KDF).unwrap();
             let mut opened = open_store(&store, PW).unwrap();
             for (at, path) in paths.iter().enumerate() {
                 let (_, made) = write_logical_file(
@@ -1216,7 +1218,7 @@ mod tests {
     }
 
     /// The goal of Overwrite the keys, end to end: once deletes, a file
-    /// saved whole, edits, a header the unlock-RAM change replaced, and a
+    /// saved whole, edits, a header the Unlock effort change replaced, and a
     /// backup a close rotated away are done, nothing Upriv let go of opens
     /// with the vault's keys and its password, and no name of a deleted file
     /// reads: not a blob, an old piece of an edited or cut file, an index or
@@ -1233,7 +1235,7 @@ mod tests {
         let mut config = quiet_config("notes", "Notes");
         config.backup.enabled = true;
         config.backup.keep_last = 1;
-        crate::vault::create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        crate::vault::create_vault(&root, config, PW, FAST_KDF).unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         let scratch = tmp.path().join("scratch");
         let index_files = [
@@ -1259,15 +1261,14 @@ mod tests {
         close_vault(&root, "notes").unwrap();
         let first = open_store(&store, PW).unwrap();
 
-        // The unlock-RAM change writes a new header and index.
+        // The Unlock effort change writes a new header and index.
         let old_headers: Vec<KeptFile> =
             [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
                 .iter()
                 .map(|file| keep_file(file))
                 .collect();
         link_index("kdf");
-        crate::vault::change_vault_kdf(&root, "notes", PW, KdfUnlockPreset::M64, &test_job_id())
-            .unwrap();
+        crate::vault::change_vault_kdf(&root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
         let second = open_store(&store, PW).unwrap();
 
         // The second session lets go of blobs, pieces, index files, and the

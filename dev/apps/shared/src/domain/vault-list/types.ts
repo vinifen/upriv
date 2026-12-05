@@ -1,5 +1,5 @@
 import type { VaultRow, VaultSession } from "../vault";
-import type { KdfUnlockPreset } from "../vault-settings/kdf";
+import type { KdfCost } from "../vault-settings/kdf";
 
 /** Vault row enriched for list UI (`vault_list` DTO + locale formatting). */
 export interface VaultListItem extends VaultRow {
@@ -11,8 +11,8 @@ export interface VaultListItem extends VaultRow {
   lastAccessedAt: string;
   /** Optional annotation stored in config (`[vault] note`); empty string when unset. */
   note: string;
-  /** From `store/header/vault.header` when readable without the password. */
-  unlockPreset?: KdfUnlockPreset;
+  /** The unlock effort, from `store/header/vault.header` when readable without the password. */
+  kdf?: KdfCost;
   /**
    * Set after an idle lock in this session. Cleared when the vault is opened
    * or locked by hand. Not part of `vault_list`.

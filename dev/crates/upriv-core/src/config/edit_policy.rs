@@ -74,7 +74,7 @@ pub fn refuse_config_save_if_busy(
 /// Load current config, enforce edit policy, then write `after` with
 /// `lists` applied to the lists as the file holds them now.
 ///
-/// A preparing vault (open, export, or a password or unlock-RAM change)
+/// A preparing vault (open, export, or a password or Unlock effort change)
 /// returns [`UprivError::VaultBusy`] without waiting on the directory lock. The
 /// settings save budget is 30 seconds; a change can hold that lock for minutes.
 /// `password_changed_at`, `[storage]`, `[deleting]`, and `[importing]` stay
@@ -163,8 +163,8 @@ pub fn save_vault_config_checked(
 #[cfg(test)]
 mod storage_tests {
     use super::*;
-    use crate::store::{KdfUnlockPreset, VaultPlainFiles, VaultStorage, VaultStorageMode};
-    use crate::test_support::{quiet_config, vault_root_with};
+    use crate::store::{VaultPlainFiles, VaultStorage, VaultStorageMode};
+    use crate::test_support::{quiet_config, vault_root_with, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
     const PLAIN_WHOLE: VaultStorage = VaultStorage {
@@ -186,7 +186,7 @@ mod storage_tests {
             &root,
             quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -212,7 +212,7 @@ mod storage_tests {
             &root,
             quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -238,8 +238,7 @@ mod storage_tests {
 mod tests {
     use super::*;
     use crate::session::{with_unlock_lock, with_vault_dir_lock, PreparingGuard};
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::{vault_root_with, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -291,7 +290,7 @@ mode = "encrypted_dir"
     fn open_session_blocks_display_name_save() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
@@ -342,7 +341,7 @@ mode = "encrypted_dir"
         }
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
         let after = crate::config::load_vault_config(&dir).unwrap();
         let row = |path: String| crate::folder_list::Row {
@@ -375,7 +374,7 @@ mode = "encrypted_dir"
         }
         let (tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
         let stale = crate::config::load_vault_config(&dir).unwrap();
         let drive = tmp.path().join("drive").display().to_string();
@@ -399,7 +398,7 @@ mode = "encrypted_dir"
     fn closed_session_allows_note_save() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
         after.vault.note = "ok when closed".into();
@@ -413,7 +412,7 @@ mode = "encrypted_dir"
     fn open_session_allows_note_save() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
@@ -445,7 +444,7 @@ mode = "encrypted_dir"
     fn id_change_is_migration_error_even_when_open() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
-        create_vault(&root, cfg, b"pass-word-ok", KdfUnlockPreset::M32).expect("create");
+        create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
@@ -495,7 +494,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         let dir = root.vault_dir("notes").unwrap();
@@ -517,7 +516,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         let dir = root.vault_dir("notes").unwrap();
@@ -552,7 +551,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         let dir = root.vault_dir("notes").unwrap();
@@ -581,7 +580,7 @@ mode = "encrypted_dir"
             &root,
             sample_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");

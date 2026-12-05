@@ -3428,7 +3428,8 @@ mod tests {
     use super::*;
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
-    use crate::store::{create_empty_store, flush_index, open_store, KdfUnlockPreset, CHUNK_SIZE};
+    use crate::store::{create_empty_store, flush_index, open_store, CHUNK_SIZE};
+    use crate::test_support::FAST_KDF;
 
     const PW: &[u8] = b"chunk-round-trip-ok";
 
@@ -3459,7 +3460,7 @@ mod tests {
     fn a_seal_flushes_each_shard_of_a_new_blob_once_then_data() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = crate::store::open_store(&dir, PW).unwrap();
         let data = dir.join(DATA_DIR_NAME);
         let (aa, bb) = (data.join("aa"), data.join("bb"));
@@ -3498,7 +3499,7 @@ mod tests {
     fn a_known_shard_folder_flushes_no_data_folder_and_a_new_one_does() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let opened = crate::store::open_store(&dir, PW).unwrap();
         let data = dir.join(DATA_DIR_NAME);
         let (aa, bb) = (data.join("aa"), data.join("bb"));
@@ -3525,7 +3526,7 @@ mod tests {
     fn a_failed_flush_of_data_teaches_nothing_and_the_next_blob_flushes_it_again() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let opened = crate::store::open_store(&dir, PW).unwrap();
         let data = dir.join(DATA_DIR_NAME);
         let aa = data.join("aa");
@@ -3567,7 +3568,7 @@ mod tests {
     fn a_grown_blob_is_flushed_without_its_folders_and_a_gone_one_is_skipped() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = crate::store::open_store(&dir, PW).unwrap();
         let grown = blob_path(&dir, IN_AA).unwrap();
         new_blob(&dir, IN_AA, &opened.keys);
@@ -3613,7 +3614,7 @@ mod tests {
     fn seeded_two_chunk() -> (tempfile::TempDir, std::path::PathBuf, Vec<u8>, String) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let mut data = vec![0u8; CHUNK_SIZE as usize + 13];
         for (i, byte) in data.iter_mut().enumerate() {
@@ -3629,7 +3630,7 @@ mod tests {
     fn empty_file_writes_no_blob() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(&dir, &opened.keys, &mut opened.index, "empty.txt", b"").unwrap();
         flush_index(&dir, &mut opened).unwrap();
@@ -3848,7 +3849,7 @@ mod tests {
     fn growing_a_file_leaves_earlier_chunk_blobs_readable() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
 
         let first = vec![7u8; CHUNK_SIZE as usize];
@@ -3891,7 +3892,7 @@ mod tests {
     fn overwrite_keeps_old_chunks_until_index_flush() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(
             &dir,
@@ -3928,7 +3929,7 @@ mod tests {
     fn range_write_keeps_old_blob_until_index_flush() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(
             &dir,
@@ -3966,7 +3967,7 @@ mod tests {
     fn a_range_write_past_the_end_fills_each_new_chunk_in_order() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let chunk = CHUNK_SIZE as usize;
         let head = vec![3u8; chunk + 10];
@@ -4057,7 +4058,7 @@ mod tests {
     fn chunks_written_after_a_record_leave_it_readable() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let body = vec![5u8; CHUNK_SIZE as usize];
         let (blob, file_id) = write_recorded(&dir, &mut opened, "f.bin", &body);
@@ -4084,7 +4085,7 @@ mod tests {
     fn the_newest_record_is_not_waste_and_an_older_one_is() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let (blob, _) = write_recorded(&dir, &mut opened, "note.txt", b"a short note");
         let need_pack = |opened: &crate::store::OpenedStore| {
@@ -4122,7 +4123,7 @@ mod tests {
     fn zeros_the_drive_has_no_room_for_are_refused_before_any_write() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(&dir, &opened.keys, &mut opened.index, "sparse.bin", b"head").unwrap();
         let before = opened.index.nodes().to_vec();
@@ -4157,7 +4158,7 @@ mod tests {
     fn a_resize_of_a_missing_file_is_not_found_and_makes_none() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let before = opened.index.nodes().to_vec();
         for size in [0, 5, u64::from(CHUNK_SIZE) * 3] {
@@ -4175,7 +4176,7 @@ mod tests {
     fn a_failed_cut_puts_the_file_back_as_it_was() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let chunk = CHUNK_SIZE as usize;
         let data: Vec<u8> = (0..chunk * 2 + 100).map(|n| n as u8).collect();
@@ -4205,7 +4206,7 @@ mod tests {
     fn range_rewrite_reuses_a_free_span() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let payload = vec![7u8; CHUNK_SIZE as usize];
         let next = vec![8u8; CHUNK_SIZE as usize];
@@ -4246,7 +4247,7 @@ mod tests {
     fn a_second_unsealed_range_write_leaves_the_sealed_span() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let mut payload = vec![1u8; CHUNK_SIZE as usize];
         payload.extend(std::iter::repeat_n(2u8, CHUNK_SIZE as usize));
@@ -4595,7 +4596,7 @@ mod tests {
     fn a_padded_blobs_filler_is_not_waste() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         with_filler(&dir, &mut opened, 40);
         let need_pack =
@@ -4612,7 +4613,7 @@ mod tests {
     fn a_piece_placed_in_the_filler_moves_its_start_and_the_blob_keeps_its_length() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let blob = with_filler(&dir, &mut opened, 3);
         let len = crate::host_fs::metadata(&blob).unwrap().len();
@@ -4636,7 +4637,7 @@ mod tests {
     fn a_write_after_a_truncate_keeps_off_the_pieces_the_sealed_index_names() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         let chunk = u64::from(CHUNK_SIZE);
         let slot = cipher_len(CHUNK_SIZE) as u64;
@@ -4698,7 +4699,7 @@ mod tests {
 
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         opened.index.hide_sizes = hide_sizes;
         let chunk = u64::from(CHUNK_SIZE);
@@ -4825,7 +4826,7 @@ mod tests {
     fn pack_drops_dead_ciphertext() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(
             &dir,
@@ -4890,7 +4891,7 @@ mod tests {
     fn a_symlink_blob_is_refused_and_the_target_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
-        create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         write_logical_file(
             &dir,

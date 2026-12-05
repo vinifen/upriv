@@ -1,5 +1,10 @@
-import { errorDisplayI18nKey, isRpcError } from "@upriv/shared";
-import type { I18nKey } from "@/i18n";
+import {
+  errorDisplayI18nKey,
+  isRpcError,
+  sizedErrorMessage,
+  type InsufficientRamOptions,
+} from "@upriv/shared";
+import type { I18nKey, I18nParams } from "@/i18n";
 
 /** Android storage-access codes from Kotlin `SafVaultRoot` / `toSafRpcError`, and the Documents step. */
 const SAF_ERROR_I18N: Record<string, I18nKey> = {
@@ -20,4 +25,18 @@ export function mobileErrorI18nKey(
     return SAF_ERROR_I18N[error.code];
   }
   return errorDisplayI18nKey(error) ?? fallback;
+}
+
+/**
+ * A mobile error as text: a refusal for lack of RAM names the memory it needs
+ * and what is free; any other error reads as `mobileErrorI18nKey` says.
+ */
+export function mobileErrorText(
+  error: unknown,
+  t: (key: I18nKey, params?: I18nParams) => string,
+  fallback: I18nKey = "error.unexpected",
+  options?: InsufficientRamOptions,
+): string {
+  const message = sizedErrorMessage(error, mobileErrorI18nKey(error, fallback), options);
+  return t(message.key, message.params);
 }

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { RpcError, VAULT_ERROR_CODES, type VaultStorage } from "@upriv/shared";
+import { kdfChoiceFromCost, RpcError, VAULT_ERROR_CODES, type VaultStorage } from "@upriv/shared";
 import {
   useVaultChangeScreens,
   type StorageChangeOutcome,
@@ -18,7 +18,7 @@ function options(over: Partial<UseVaultChangeScreensOptions> = {}): UseVaultChan
     vaultId: "notes",
     area: "storage",
     vaultListStatus: "closed",
-    unlockPreset: "256mib",
+    kdf: { memoryMib: 256, passes: 8 },
     storage: ENCRYPTED,
     passwordChangeUnfinished: false,
     passwordChange: {
@@ -28,7 +28,7 @@ function options(over: Partial<UseVaultChangeScreensOptions> = {}): UseVaultChan
       finish: vi.fn(() => true),
       stop: vi.fn(),
     },
-    unlockRamChange: { job: null, outcome: null, change: vi.fn(() => true), stop: vi.fn() },
+    kdfChange: { job: null, outcome: null, change: vi.fn(() => true), stop: vi.fn() },
     storageChange: { job: null, outcome: null, change: vi.fn(() => true), stop: vi.fn() },
     t: (key) => key,
     errorKey: () => "error.settings_save_failed",
@@ -238,40 +238,92 @@ describe("useVaultChangeScreens", () => {
     expect(opts.dismissConfirm).toHaveBeenCalled();
   });
 
-  it("starts Unlock RAM from the header's cost and waits for another cost", () => {
+  it("starts Unlock effort from the header's effort and waits for another one", () => {
     const opts = options({ area: "kdf" });
     const { result } = render(opts);
-    expect(result.current.kdf.fields).toEqual({ password: "", nextPreset: "256mib" });
+    expect(result.current.kdf.fields).toEqual({
+      password: "",
+      ...kdfChoiceFromCost({ memoryMib: 256, passes: 8 }),
+    });
     act(() => result.current.kdf.edit({ password: "pw" }));
     expect(result.current.kdf.canSubmit).toBe(false);
-    act(() => result.current.kdf.edit({ nextPreset: "1gib" }));
+    act(() => result.current.kdf.edit({ memory: { radio: 1024, text: "512", last: 512 } }));
     expect(result.current.kdf.canSubmit).toBe(true);
     act(() => result.current.kdf.submit());
-    expect(opts.unlockRamChange.change).toHaveBeenCalledWith("notes", "pw", "1gib");
+    expect(opts.kdfChange.change).toHaveBeenCalledWith("notes", "pw", {
+      memoryMib: 1024,
+      passes: 8,
+    });
   });
 
-  it("shows the new cost, emptied, once an unlock-RAM change is made", () => {
+  it("sends what another amount reads once its input is left, held to the limits", () => {
     const opts = options({ area: "kdf" });
+    const { result } = render(opts);
+    act(() =>
+      result.current.kdf.edit({
+        password: "pw",
+        memory: { radio: null, text: "16", last: 512 },
+        passes: { radio: null, text: "007", last: 12 },
+      }),
+    );
+    act(() => result.current.kdf.submit());
+    expect(opts.kdfChange.change).toHaveBeenCalledWith("notes", "pw", {
+      memoryMib: 8192,
+      passes: 7,
+    });
+    // The inputs show what was sent.
+    expect(result.current.kdf.fields?.memory).toEqual({ radio: null, text: "8192", last: 8192 });
+    expect(result.current.kdf.fields?.passes).toEqual({ radio: null, text: "7", last: 7 });
+  });
+
+  it("shows the new effort, emptied, once an Unlock effort change is made", () => {
+    const opts = options({ area: "kdf" });
+    const MORE = { memoryMib: 1024, passes: 8 };
     const { result, rerender } = render(opts);
-    act(() => result.current.kdf.edit({ password: "pw", nextPreset: "1gib" }));
-    // The list row takes the new cost before the outcome reaches the window.
-    rerender({ ...opts, unlockPreset: "1gib" });
+    act(() => result.current.kdf.edit({ password: "pw", ...kdfChoiceFromCost(MORE) }));
+    // The list row takes the new effort before the outcome reaches the window.
+    rerender({ ...opts, kdf: MORE });
     rerender({
       ...opts,
-      unlockPreset: "1gib",
-      unlockRamChange: {
-        ...opts.unlockRamChange,
+      kdf: MORE,
+      kdfChange: {
+        ...opts.kdfChange,
         outcome: {
           vaultId: "notes",
-          nextPreset: "1gib",
+          kdf: MORE,
           seq: 1,
-          result: { keyCopies: "done", lowerUnlockRamBackups: 0 },
+          result: { keyCopies: "done", weakerUnlockBackups: 0 },
           error: null,
           stopped: false,
         },
       },
     });
-    expect(result.current.kdf.fields).toEqual({ password: "", nextPreset: "1gib" });
+    expect(result.current.kdf.fields).toEqual({ password: "", ...kdfChoiceFromCost(MORE) });
     expect(result.current.kdf.report).not.toBeNull();
+  });
+
+  it("names the sizes of a refusal for lack of RAM, and offers less memory", () => {
+    const opts = options({ area: "kdf", t: (key, params) => `${key}${JSON.stringify(params)}` });
+    const { result, rerender } = render(opts);
+    rerender({
+      ...opts,
+      kdfChange: {
+        ...opts.kdfChange,
+        outcome: {
+          vaultId: "notes",
+          kdf: { memoryMib: 4096, passes: 8 },
+          seq: 1,
+          result: null,
+          error: new RpcError(VAULT_ERROR_CODES.INSUFFICIENT_RAM, "short", {
+            needed: 4160 * 1024 * 1024,
+            available: null,
+          }),
+          stopped: false,
+        },
+      },
+    });
+    expect(result.current.kdf.formError).toBe(
+      'error.insufficient_ram_unread_lower{"needed":"4.06 GB"}',
+    );
   });
 });

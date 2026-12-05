@@ -21,7 +21,7 @@ export function buildCreatingVaultListItem(result: CreateVaultResult): VaultList
     lastAccessedWhen: "",
     lastAccessedAt: "",
     note: result.note,
-    unlockPreset: result.unlockPreset,
+    kdf: result.kdf,
   };
 }
 

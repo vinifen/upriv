@@ -594,8 +594,7 @@ mod tests {
     use super::*;
     use crate::config::{load_vault_config, VaultConfig};
     use crate::folder_list::unlocked::ensure_container;
-    use crate::store::KdfUnlockPreset;
-    use crate::test_support::{test_job_id, unlocked_rows, vault_root_with, VaultSpec};
+    use crate::test_support::{test_job_id, unlocked_rows, vault_root_with, VaultSpec, FAST_KDF};
     use std::path::PathBuf;
 
     fn plain_root() -> (tempfile::TempDir, VaultRoot) {
@@ -918,7 +917,7 @@ mod tests {
         std::fs::create_dir_all(&second).unwrap();
         let mut config = own_folder_config("notes", "Notes", &unplugged, true);
         unlocked_rows(&mut config, &[&unplugged, &second]);
-        crate::create_vault(&root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
 
         let opened = crate::open_vault(&root, "notes", b"pass-word-ok").expect("open");
         assert!(vault_folder(&second).is_dir());
@@ -944,7 +943,7 @@ mod tests {
             &root,
             own_folder_config("notes", "Notes", &parent, true),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let folder = vault_folder(&parent);
@@ -974,7 +973,7 @@ mod tests {
             root,
             own_folder_config("notes", "Notes", &parent, true),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let folder = vault_folder(&parent);
@@ -991,7 +990,7 @@ mod tests {
         std::fs::create_dir_all(&parent).unwrap();
         let mut config = own_folder_config("notes", "Notes", &parent, true);
         config.storage.plain_files = crate::store::VaultPlainFiles::Chosen;
-        crate::create_vault(root, config, b"pass-word-ok", KdfUnlockPreset::M32).unwrap();
+        crate::create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let folder = vault_folder(&parent);
         crate::open_vault(root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs_mkdir(root, "notes", "/docs").unwrap();
@@ -1386,7 +1385,7 @@ mod tests {
             &root,
             own_folder_config("notes", "Notes", &parent, true),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -1409,7 +1408,7 @@ mod tests {
             &root,
             own_folder_config("notes", "Notes", &parent, false),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -1429,7 +1428,7 @@ mod tests {
             &root,
             crate::test_support::quiet_config("notes", "Notes"),
             b"pass-word-ok",
-            KdfUnlockPreset::M32,
+            FAST_KDF,
         )
         .unwrap();
         let (folder, id) = notes_folder(&tmp);

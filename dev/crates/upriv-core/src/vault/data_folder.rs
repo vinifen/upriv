@@ -915,7 +915,7 @@ mod tests {
             &root,
             config,
             b"pass-word-ok",
-            crate::store::KdfUnlockPreset::M32,
+            crate::test_support::FAST_KDF,
         )
         .unwrap();
         crate::vault::open_vault(&root, "notes", b"pass-word-ok").unwrap();

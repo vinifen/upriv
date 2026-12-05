@@ -21,12 +21,12 @@ export interface VaultBackupEntry {
   /** Where the zip is on this device. */
   path: string;
   /**
-   * Its header unlocks with less RAM than the vault's does: someone who has
-   * the zip guesses the password at that lower cost.
+   * Its header opens with less effort than the vault's: less memory or fewer
+   * passes. Someone who has the zip guesses the password at that lower cost.
    */
-  lowerUnlockRam: boolean;
-  /** Its header unlocks with more RAM than the vault's does. */
-  higherUnlockRam: boolean;
+  weakerUnlock: boolean;
+  /** Its header asks more memory or more passes than the vault's, and less of neither. */
+  strongerUnlock: boolean;
   /** Its header carries a different password generation than the vault's current header. */
   differentPassword: boolean;
 }

@@ -1,16 +1,27 @@
 import { createVaultErrorsForField, type CreateVaultErrorField } from "./fieldErrors";
+import { createVaultImportNeedsArchivePassword, createVaultSettingsLocked } from "./importKind";
+import { createVaultSetsPassword } from "./password";
 import type { CreateVaultDraft, CreateVaultStepId } from "./types";
 import type { CreateVaultValidationCode } from "./validate";
 
 /** Focusable fields tracked across step navigation in the create-vault wizard. */
 export type CreateVaultFocusField =
-  "displayName" | "note" | "password" | "passwordConfirm" | "passwordHint";
+  "displayName" | "note" | "archivePassword" | "password" | "passwordConfirm" | "passwordHint";
 
-export const CREATE_VAULT_DEFAULT_FOCUS: Partial<Record<CreateVaultStepId, CreateVaultFocusField>> =
-  {
-    identity: "displayName",
-    password: "password",
-  };
+/** The field a step focuses on its first visit: a `.7z`'s own password comes first. */
+function createVaultDefaultFocus(
+  stepId: CreateVaultStepId,
+  draft: CreateVaultDraft,
+): CreateVaultFocusField | null {
+  switch (stepId) {
+    case "identity":
+      return "displayName";
+    case "password":
+      return createVaultImportNeedsArchivePassword(draft) ? "archivePassword" : "password";
+    default:
+      return null;
+  }
+}
 
 export function resolveCreateVaultOpenStep(
   initialDraft: CreateVaultDraft | null | undefined,
@@ -30,17 +41,43 @@ export function shouldShowCreateVaultInlineErrors(
 }
 
 /**
+ * The field takes input in this draft: the `.7z`'s password while the file asks
+ * for it, the vault's own password while the wizard sets one, and the other
+ * fields while the `.7z`'s test does not lock them.
+ */
+function createVaultFieldTakesInput(
+  field: CreateVaultFocusField,
+  draft: CreateVaultDraft,
+): boolean {
+  switch (field) {
+    case "archivePassword":
+      return createVaultImportNeedsArchivePassword(draft);
+    case "password":
+    case "passwordConfirm":
+      return createVaultSetsPassword(draft);
+    case "displayName":
+    case "note":
+    case "passwordHint":
+      return !createVaultSettingsLocked(draft);
+  }
+}
+
+/**
  * Which field to focus when a step is shown: where the user left off, or the
  * step default on first visit only — returning to a step must not steal focus.
+ * A field that takes no input in this draft is never the answer: a dimmed
+ * option's field still takes focus on a phone, and the keys would go there.
  */
 export function resolveCreateVaultFocusTarget(
   stepId: CreateVaultStepId,
   lastFocused: CreateVaultFocusField | undefined,
   visitedBefore: boolean,
+  draft: CreateVaultDraft,
 ): CreateVaultFocusField | null {
-  if (lastFocused) return lastFocused;
+  if (lastFocused && createVaultFieldTakesInput(lastFocused, draft)) return lastFocused;
   if (visitedBefore) return null;
-  return CREATE_VAULT_DEFAULT_FOCUS[stepId] ?? null;
+  const field = createVaultDefaultFocus(stepId, draft);
+  return field && createVaultFieldTakesInput(field, draft) ? field : null;
 }
 
 /** Text fields whose current value should be selected when focused. */
@@ -53,12 +90,13 @@ const CREATE_VAULT_STEP_FIELDS: Partial<
   Record<CreateVaultStepId, readonly CreateVaultFocusField[]>
 > = {
   identity: ["displayName", "note"],
-  password: ["password", "passwordConfirm", "passwordHint"],
+  password: ["archivePassword", "password", "passwordConfirm", "passwordHint"],
 };
 
 /** Fields that can hold a validation error. `note` and `passwordHint` are optional. */
 const CREATE_VAULT_FIELD_ERRORS: Partial<Record<CreateVaultFocusField, CreateVaultErrorField>> = {
   displayName: "displayName",
+  archivePassword: "archivePassword",
   password: "password",
   passwordConfirm: "passwordConfirm",
 };

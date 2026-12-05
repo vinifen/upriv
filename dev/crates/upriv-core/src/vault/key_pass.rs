@@ -581,8 +581,10 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::store::{open_store, read_prefix, KdfUnlockPreset, VaultHeader, KEY_COPY_LEN};
-    use crate::test_support::{patterned, quiet_config, test_job_id, vault_root_with};
+    use crate::store::{open_store, read_prefix, VaultHeader, KEY_COPY_LEN};
+    use crate::test_support::{
+        patterned, quiet_config, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF,
+    };
     use crate::vault::{
         change_vault_password, close_vault, create_vault, fs_held_list, fs_read_file,
         fs_write_file, open_vault,
@@ -593,13 +595,7 @@ mod tests {
 
     fn notes() -> (tempfile::TempDir, VaultRoot) {
         let (tmp, root) = vault_root_with(&[]);
-        create_vault(
-            &root,
-            quiet_config("notes", "Notes"),
-            PW,
-            KdfUnlockPreset::M32,
-        )
-        .unwrap();
+        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
         close_vault(&root, "notes").unwrap();
@@ -648,8 +644,7 @@ mod tests {
     /// The blobs a header write put behind it: the keys of a new generation.
     fn behind(root: &VaultRoot) {
         let earlier = key_copies(root);
-        crate::vault::change_vault_kdf(root, "notes", PW, KdfUnlockPreset::M64, &test_job_id())
-            .unwrap();
+        crate::vault::change_vault_kdf(root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
         put_back_key_copies(root, PW, &earlier);
     }
 
@@ -768,7 +763,7 @@ mod tests {
         let (tmp, root) = vault_root_with(&[]);
         let mut config = quiet_config("notes", "Notes");
         config.security.hide_sizes = false;
-        create_vault(&root, config, PW, KdfUnlockPreset::M32).unwrap();
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         for (path, body) in files() {
             fs_write_file(&root, "notes", path, &body).unwrap();
@@ -960,7 +955,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = tmp.path().join("notes");
         let dir = vault_dir.join(crate::paths::STORE_DIR_NAME);
-        crate::store::create_empty_store(&dir, PW, KdfUnlockPreset::M32).unwrap();
+        crate::store::create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let mut opened = open_store(&dir, PW).unwrap();
         for at in 0..10_000 {
             let path = format!("{at}.txt");

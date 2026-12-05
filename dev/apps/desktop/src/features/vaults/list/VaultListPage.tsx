@@ -230,10 +230,10 @@ export function VaultListPage() {
         onChangePassword={settings.onChangePassword}
         onFinishPasswordChange={settings.onFinishPasswordChange}
         onStopPasswordChange={settings.onStopPasswordChange}
-        unlockRamJob={settings.unlockRamJob}
-        unlockRamOutcome={settings.unlockRamOutcome}
+        kdfJob={settings.kdfJob}
+        kdfOutcome={settings.kdfOutcome}
         onChangeKdf={settings.onChangeKdf}
-        onStopUnlockRamChange={settings.onStopUnlockRamChange}
+        onStopKdfChange={settings.onStopKdfChange}
         storageJob={settings.storageJob}
         storageOutcome={settings.storageOutcome}
         onChangeStorage={settings.onChangeStorage}
