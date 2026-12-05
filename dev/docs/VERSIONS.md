@@ -42,7 +42,7 @@
 | `upriv-rpc` | workspace | Shared CORE RPC handlers (daemon + ffi) |
 | `upriv-daemon` | workspace | stdio JSON-RPC sidecar for Electron (no TCP port) |
 | `upriv-ffi` | workspace | UniFFI cdylib for mobile (`libupriv_ffi.so`) |
-| `sevenz-rust2` | **0.27.0** (exact, `dev/vendor/`) | Portable `.7z` export/import in RAM, with `lzma-rust2` 0.26.0 and its own AES; the chain is listed in `dev/vendor/MANIFEST.txt` |
+| `sevenz-rust2` | **0.27.0** (exact, `dev/vendor/`) | Portable `.7z` export/import in RAM, with `lzma-rust2` 0.26.0 (without `optimization`) and its own AES; the chain, and the patch that wipes its keys and passwords, are listed in `dev/vendor/MANIFEST.txt` |
 | `zip` | **0.6.6** (exact) | Store zips, backups, plain-text `.zip`, Export data folder |
 | `tempfile` | **3.27.0** (exact) | Tests only (dev-dependency) |
 

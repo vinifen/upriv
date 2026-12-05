@@ -1,3 +1,6 @@
+// Changed by Upriv (see the vendor MANIFEST.txt): re-exports
+// `clear_aes_key_cache`.
+
 //! This project is a 7z compressor/decompressor written in pure Rust.
 //!
 //! This is a fork of the original, unmaintained sevenz-rust crate to continue the development
@@ -67,6 +70,8 @@ use std::{
 pub use archive::*;
 pub use block::*;
 pub use encryption::Password;
+#[cfg(feature = "aes256")]
+pub use encryption::clear_aes_key_cache;
 pub use error::Error;
 pub use reader::{ArchiveReader, BlockDecoder, EntryDecision};
 pub use time::NtTime;

@@ -16,7 +16,8 @@
 //! [`WORKER_SLACK`]. The calling thread is always a worker, and the import goes
 //! on with fewer, down to that one, when another thread does not start or the
 //! file does not open again as the same file. A block with nothing to keep is
-//! not decoded. Empty files are made once every block is in.
+//! not decoded. Empty files are made once every block is in. Each thread that
+//! reads the archive wipes the AES key it derived once its work ends.
 //!
 //! A wrong password answers as one with the header in the clear too: the
 //! password test reads a whole member to its checksum, and an import whose
@@ -57,7 +58,7 @@ use super::fs::{
 use super::import_job::{fill_new_vault, ImportedVault};
 use super::import_slots::import_slots;
 use super::package::{imported_vault_name, is_os_junk, Package};
-use super::seven_zip_pack::{sevenz_member_name_unsafe, sevenz_password};
+use super::seven_zip_pack::{sevenz_member_name_unsafe, sevenz_password, AesKeyWipe};
 
 /// The AES decoder asks for 512 bytes at a time, and a storage-access file
 /// pays for each read.
@@ -852,6 +853,7 @@ fn decode_blocks<S: Read + Seek>(
     queue: &BlockQueue<'_>,
     mut source: WorkerSource<'_, S>,
 ) {
+    let _wipe = AesKeyWipe;
     let _halt = HaltOnPanic(queue.halted);
     while let Some(block) = queue.take() {
         let decoded = match decode.job.ensure_running() {
@@ -947,6 +949,7 @@ where
     S: Read + Seek + Send,
     M: FnMut() -> Option<S>,
 {
+    let _wipe = AesKeyWipe;
     if new_password.is_empty() {
         return Err(UprivError::WrongPassword);
     }
@@ -1130,6 +1133,7 @@ fn probe_archive<S: Read + Seek>(
     archive_password: &[u8],
     archive_len: u64,
 ) -> Result<SevenZipProbe> {
+    let _wipe = AesKeyWipe;
     let password = sevenz_password(archive_password)?;
     let halted = AtomicBool::new(false);
     let mut source = WorkerSource::new(source, &halted);
@@ -1744,6 +1748,39 @@ mode = "encrypted_dir"
             assert!(!imported.stopped, "{id}");
             read_back(&root, &id, &expected);
         }
+    }
+
+    #[test]
+    fn the_password_test_and_the_import_leave_no_key_behind() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let archive = seven_zip(
+            &[("notes/a.txt", b"alpha"), ("notes/b.txt", b"beta")],
+            false,
+            true,
+        );
+        // The crate's own writer keeps the key it derived on this thread.
+        assert!(sevenz_rust2::clear_aes_key_cache());
+        probe_logical_seven_zip(&archive, ARCHIVE_PW.as_bytes(), &test_job_id()).unwrap();
+        assert!(
+            !sevenz_rust2::clear_aes_key_cache(),
+            "the password test kept its key"
+        );
+        let bytes = archive.as_slice();
+        import_through(
+            &root,
+            "keys",
+            &test_job_id(),
+            bytes.len() as u64,
+            4,
+            Cursor::new(bytes),
+            || Some(Cursor::new(bytes)),
+        )
+        .unwrap();
+        assert!(
+            !sevenz_rust2::clear_aes_key_cache(),
+            "the import kept its key"
+        );
+        read_back(&root, "keys", &[("/a.txt", b"alpha"), ("/b.txt", b"beta")]);
     }
 
     #[test]

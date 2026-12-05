@@ -17,10 +17,11 @@
 #
 # For third-party audit: intent is that cipher/KDF/RNG implementation files
 # match crates.io for the versions listed below. Diff each folder against
-# `crate-version` from the registry; expected deltas are packaging only
-# (see Local edits). Cargo.toml.orig, src/, tests/, benches/, and licenses
-# should match upstream. .cargo-checksum.json is from the original
-# `cargo vendor` copy (hashes the registry Cargo.toml, not our patched one).
+# `crate-version` from the registry; expected deltas are packaging, plus one
+# source patch to sevenz-rust2 (see Local edits). Cargo.toml.orig, src/,
+# tests/, benches/, and licenses should match upstream apart from that patch.
+# .cargo-checksum.json is from the original `cargo vendor` copy (it hashes
+# the registry files, not our patched Cargo.toml or sevenz-rust2 sources).
 #
 # What this is not: a rewrite of the algorithms, a security audit by itself,
 # or offline builds of desktop/mobile.
@@ -76,7 +77,8 @@
 # no Upriv target reaches them.
 # `cargo test -p aead` would hit the registry; the app build does not.
 #
-# Local edits vs the crates.io tarball (src/*.rs of the ciphers/KDF is unchanged):
+# Local edits vs the crates.io tarball (src/*.rs of the ciphers and hashes is
+# unchanged; sevenz-rust2 carries the one source patch, last below):
 # - Cargo.toml: deps that live in this vendor tree use path = "../<crate>-<ver>"
 #   instead of version = from the registry.
 # - Cargo.toml: [dev-dependencies] removed (tests-only; path vs version on the
@@ -90,6 +92,25 @@
 # - Not an edit: sevenz-rust2 keeps its published crate-type (cdylib + rlib),
 #   so a build also makes its .so; ../scripts/build-android-ffi.sh keeps only
 #   libupriv_ffi.so in the app.
+# - sevenz-rust2 0.27.0, the source patch (each changed file says so at its
+#   top, as Apache-2.0 asks), so no .7z key or password outlives its job:
+#   - src/encryption/aes.rs: the last derived AES key, with the SHA-256
+#     fingerprint of the cycles, salt, and password it came from, lives in a
+#     thread-local entry wiped when it is replaced, cleared, or dropped
+#     (upstream keeps it in one process-wide Mutex, never wiped).
+#     clear_aes_key_cache() wipes the calling thread's entry; Upriv calls it
+#     as each .7z job and each import worker ends (AesKeyWipe). Two unit
+#     tests cover the clear and the entry of each thread.
+#   - src/encryption/password.rs: a Password wipes its bytes on drop, and its
+#     Debug prints none of them.
+#   - src/encryption.rs, src/lib.rs: re-export clear_aes_key_cache.
+#   - Cargo.toml: aes and sha2 with their `zeroize` features (the AES key
+#     schedule and the SHA-256 state are wiped on drop), zeroize as a
+#     dependency, and lzma-rust2 without `optimization`, so it compiles with
+#     forbid(unsafe_code): no inline assembly in the range decoder that reads
+#     an archive, and no unchecked indexing in the LZ code.
+#   `cargo test -p sevenz-rust2 --lib` runs the crate's unit tests.
+#   lzma-rust2's own tests need its liblzma dev-dependency, which is stripped.
 #
 # Refresh (manual; no helper script):
 # 1. From dev/, cargo vendor --versioned-dirs /tmp/upriv-vendor-src
@@ -99,10 +120,13 @@
 #    unexpected_cfgs / mismatched_lifetime_syntaxes / dead_code / deprecated
 #    = "allow" (merge into an existing [lints.rust]; an existing
 #    [lints.rust.unexpected_cfgs] table gets level = "allow").
-# 4. If directory names changed, update [patch.crates-io] in ../Cargo.toml.
-# 5. cargo check --workspace. Do not cargo generate-lockfile (that re-resolves
+# 4. sevenz-rust2: apply its source patch and its Cargo.toml features again
+#    (Local edits), with the notice at the top of each changed file, and check
+#    that the new src/ keeps no other copy of a key or a password.
+# 5. If directory names changed, update [patch.crates-io] in ../Cargo.toml.
+# 6. cargo check --workspace. Do not cargo generate-lockfile (that re-resolves
 #    unrelated crates.io deps). Diff src/ vs the registry for the new versions.
-# 6. ../.cargo/config.toml turns on the ARMv8 AES backend of aes 0.8
+# 7. ../.cargo/config.toml turns on the ARMv8 AES backend of aes 0.8
 #    (`aes_armv8`) for aarch64. Check that a new aes 0.8 still reads that
 #    cfg; aes 0.9 (the .7z chain) picks that backend at run time without one.
 #    chacha20 0.9 keeps NEON behind `chacha20_force_neon`, documented as

@@ -32,6 +32,7 @@ dependencies = [
  "cipher 0.5.2",
  "cpubits",
  "cpufeatures 0.3.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -231,6 +232,7 @@ name = "block-buffer"
 version = "0.12.1"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -524,6 +526,7 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -1306,6 +1309,7 @@ dependencies = [
  "lzma-rust2",
  "sha2 0.11.3",
  "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]

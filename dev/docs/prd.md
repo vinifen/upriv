@@ -267,7 +267,7 @@ encrypted_dir / upriv_plain:
 | ID | Requirement | Priority |
 |----|-----------|------------|
 | RF-30 | Session keys in RAM while open; zero on close. Lock does not ask for the password | P0 |
-| RF-31 | Conservative `.7z` export defaults: AES-256, encrypted file names (`encrypt_file_names = true`), blocks of up to 64 MiB (`solid = false`; a larger file gets its own block), each block and the header with its own random salt and IV | P0 |
+| RF-31 | Conservative `.7z` export defaults: AES-256, encrypted file names (`encrypt_file_names = true`), blocks of up to 64 MiB (`solid = false`; a larger file gets its own block), one random salt per archive, each block and the header with its own random IV, and a key that takes 2^24 SHA-256 rounds | P0 |
 | RF-31b | Per vault: `.7z` export compression — UI presets **none / low / medium / high** mapping to `archive_mode` + `compression_level` (`encrypt_only`+0 / `compress_encrypt`+1/5/9); **default none (`encrypt_only`)** | P1 |
 | RF-32 | Warning on exit with vault open | P1 |
 | RF-33 | Session keys stay in RAM. Lock flushes with those keys | P0 |

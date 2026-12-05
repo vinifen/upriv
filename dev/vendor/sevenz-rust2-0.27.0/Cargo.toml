@@ -88,6 +88,7 @@ path = "src/lib.rs"
 
 [dependencies.aes]
 path = "../aes-0.9.4"
+features = ["zeroize"]
 optional = true
 
 [dependencies.brotli]
@@ -122,10 +123,7 @@ optional = true
 
 [dependencies.lzma-rust2]
 path = "../lzma-rust2-0.26.0"
-features = [
-    "std",
-    "optimization",
-]
+features = ["std"]
 default-features = false
 
 [dependencies.nt-time]
@@ -138,7 +136,13 @@ optional = true
 
 [dependencies.sha2]
 path = "../sha2-0.11.3"
+features = ["zeroize"]
 optional = true
+
+[dependencies.zeroize]
+path = "../zeroize-1.9.2"
+features = ["alloc"]
+default-features = false
 
 [dependencies.zstd]
 version = "0.14"

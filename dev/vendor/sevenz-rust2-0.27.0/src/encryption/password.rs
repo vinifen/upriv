@@ -1,3 +1,10 @@
+// Changed by Upriv (see the vendor MANIFEST.txt): a `Password` wipes its bytes
+// when dropped, and its `Debug` prints none of them.
+
+use std::fmt;
+
+use zeroize::Zeroize;
+
 use crate::ByteWriter;
 
 /// A password used for password protected, encrypted files.
@@ -12,8 +19,22 @@ use crate::ByteWriter;
 ///
 /// let password: Password = "a password string".into();
 /// ```
-#[derive(Debug, Default, Clone, PartialEq)]
+///
+/// Its bytes are wiped when it is dropped, and `Debug` never prints them.
+#[derive(Default, Clone, PartialEq)]
 pub struct Password(Vec<u8>);
+
+impl Drop for Password {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
+impl fmt::Debug for Password {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Password(..)")
+    }
+}
 
 impl Password {
     /// Creates a new [`Password`] from the given password string.

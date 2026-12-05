@@ -9,10 +9,12 @@
 //! one-worker LZMA2 archive therefore holds a few chunks of plaintext at a
 //! time; several LZMA2 workers queue up to a block, which the RAM check counts.
 //! Files are grouped into 7z blocks that close at [`SEVEN_ZIP_BLOCK_BYTES`]
-//! (one block with `solid`). Each block, and the encrypted header, gets its own
-//! random AES salt and IV, so files that start alike do not encrypt alike. The
-//! AES key is derived once per block, so small files share a block instead of
-//! each paying that derivation.
+//! (one block with `solid`). The archive has one random AES salt, and each
+//! block, and the encrypted header, its own random IV, so files that start
+//! alike do not encrypt alike. The key takes 2^24 SHA-256 rounds
+//! ([`SEVEN_ZIP_AES_CYCLES_POWER`]), derived once per pack and once per thread
+//! that reads the archive, since every block shares the salt. Each thread
+//! wipes the key it derived when its work ends ([`AesKeyWipe`]).
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
@@ -21,6 +23,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
+use rand::RngCore;
 use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, Password, SourceReader};
 use zeroize::Zeroizing;
@@ -53,9 +56,54 @@ const SEVEN_ZIP_BLOCK_BYTES: u64 = 64 * 1024 * 1024;
 /// LZMA2 coder state beyond its window and match finder: price tables, the
 /// optimum array, and the range coder buffer.
 const LZMA_CODER_BYTES: u64 = 1024 * 1024;
+/// The archive's AES key takes 2^24 SHA-256 rounds over its salt and
+/// password, the most 7-Zip reads and 32 times its own default. Every guess
+/// at the password pays them.
+const SEVEN_ZIP_AES_CYCLES_POWER: u8 = 24;
 
 pub fn seven_zip_export_available() -> bool {
     true
+}
+
+/// Wipes the `.7z` AES key the calling thread derived, with the fingerprint
+/// of the password it came from, when it goes out of scope. Each `.7z` job,
+/// and each thread that reads an archive, holds one, so no key outlives the
+/// work that derived it.
+pub(super) struct AesKeyWipe;
+
+impl Drop for AesKeyWipe {
+    fn drop(&mut self) {
+        sevenz_rust2::clear_aes_key_cache();
+    }
+}
+
+/// What every block of one archive, and its header, derive the AES key from:
+/// the `.7z` password and the archive's one random salt.
+struct PackKey {
+    password: Password,
+    salt: [u8; 16],
+}
+
+impl PackKey {
+    fn new(archive_password: &[u8]) -> Result<Self> {
+        let password = sevenz_password(archive_password)?;
+        let mut salt = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        Ok(Self { password, salt })
+    }
+
+    /// The AES coder of one block, or of the header: the archive's salt and a
+    /// fresh random IV.
+    fn coder(&self) -> AesEncoderOptions {
+        let mut iv = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut iv);
+        AesEncoderOptions {
+            password: self.password.clone(),
+            iv,
+            salt: self.salt,
+            num_cycles_power: SEVEN_ZIP_AES_CYCLES_POWER,
+        }
+    }
 }
 
 pub(crate) fn sevenz_password(password: &[u8]) -> Result<Password> {
@@ -364,16 +412,13 @@ pub(super) fn archive_member_name(logical: &str) -> Result<String> {
     Ok(logical.to_string())
 }
 
-/// AES (with a fresh random salt and IV) over the content coder.
+/// AES (the archive's salt, a fresh random IV) over the content coder.
 fn content_methods(
     opts: &VaultSevenZipSection,
-    password: Password,
+    key: &PackKey,
     threads: u32,
 ) -> Vec<sevenz_rust2::EncoderConfiguration> {
-    let mut aes_opts = AesEncoderOptions::new(password);
-    // 7-Zip CLI default is 2^19 SHA-256 iterations (`7zAES:19`).
-    aes_opts.num_cycles_power = 19;
-    let aes = aes_opts.into();
+    let aes = key.coder().into();
     let level = u32::from(opts.compression_level.min(9));
     let data = if opts.archive_mode == VaultArchiveMode::EncryptOnly {
         EncoderMethod::COPY.into()
@@ -542,7 +587,7 @@ fn push_blocks<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     queue: &Receiver<Zeroizing<Vec<u8>>>,
     opts: &VaultSevenZipSection,
-    password: &Password,
+    key: &PackKey,
     vault_folder: &str,
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
@@ -561,8 +606,8 @@ fn push_blocks<W: Write + Seek>(
                 file_size(node),
             )));
         }
-        // Each block is sealed with its own salt and IV.
-        writer.set_content_methods(content_methods(opts, password.clone(), plan.threads));
+        // Each block is sealed with its own IV.
+        writer.set_content_methods(content_methods(opts, key, plan.threads));
         writer
             .push_archive_entries(entries, readers)
             .map_err(map_sevenz_error)?;
@@ -570,13 +615,13 @@ fn push_blocks<W: Write + Seek>(
     Ok(())
 }
 
-/// `.upriv-config/` as the archive's first block, with its own salt and IV. A
-/// password test reads it without decoding a vault file, also in a solid
-/// archive, whose vault files share one block after this one.
+/// `.upriv-config/` as the archive's first block, with its own IV. A password
+/// test reads it without decoding a vault file, also in a solid archive, whose
+/// vault files share one block after this one.
 fn push_config_block<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     opts: &VaultSevenZipSection,
-    password: &Password,
+    key: &PackKey,
     layout: ArchiveLayout<'_>,
 ) -> Result<()> {
     if layout.config_files.is_empty() {
@@ -589,7 +634,7 @@ fn push_config_block<W: Write + Seek>(
         entries.push(ArchiveEntry::new_file(&name));
         readers.push(SourceReader::new(Cursor::new(file.bytes.as_slice())));
     }
-    writer.set_content_methods(content_methods(opts, password.clone(), 1));
+    writer.set_content_methods(content_methods(opts, key, 1));
     writer
         .push_archive_entries(entries, readers)
         .map_err(map_sevenz_error)?;
@@ -603,7 +648,7 @@ fn push_file_blocks<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     source: LogicalSource<'_>,
     opts: &VaultSevenZipSection,
-    password: &Password,
+    key: &PackKey,
     vault_folder: &str,
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
@@ -616,7 +661,7 @@ fn push_file_blocks<W: Write + Seek>(
             .spawn_scoped(scope, move || {
                 decrypt_in_order(source, files, decrypted, job)
             })?;
-        let pushed = push_blocks(writer, &queue, opts, password, vault_folder, plan, job);
+        let pushed = push_blocks(writer, &queue, opts, key, vault_folder, plan, job);
         // Without its reader the worker stops at its next chunk.
         drop(queue);
         let read = worker
@@ -639,8 +684,9 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
 ) -> Result<(W, Vec<String>)> {
+    let _wipe = AesKeyWipe;
     job.ensure_running()?;
-    let password = sevenz_password(archive_password)?;
+    let key = PackKey::new(archive_password)?;
     // The coder's small writes land in the buffer; the stop is checked as it
     // empties, at most one buffer away.
     let buffered = BufWriter::with_capacity(ARCHIVE_WRITE_BUFFER, job.writer(dest));
@@ -658,19 +704,19 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
         }
     }
     job.set_total(plan.bytes);
-    push_config_block(&mut writer, opts, &password, layout)?;
+    push_config_block(&mut writer, opts, &key, layout)?;
     let unreadable = push_file_blocks(
         &mut writer,
         source,
         opts,
-        &password,
+        &key,
         layout.vault_folder,
         plan,
         job,
     )?;
     job.ensure_running()?;
-    // The header is sealed with its own salt and IV.
-    writer.set_content_methods(content_methods(opts, password, plan.threads));
+    // The header is sealed with its own IV.
+    writer.set_content_methods(content_methods(opts, &key, plan.threads));
     let buffered = writer.finish().map_err(map_io_error)?;
     let dest = buffered
         .into_inner()
@@ -1034,6 +1080,78 @@ mod tests {
         assert_eq!(fs_read_file(&root, &imported, "/a.bin").unwrap(), same);
         assert_eq!(fs_read_file(&root, &imported, "/b.bin").unwrap(), same);
         close_vault(&root, &imported).unwrap();
+    }
+
+    /// The AES properties of each block of `archive`, then of its encrypted
+    /// header, whose coder sits in the descriptor the start header points to.
+    /// Reading the header leaves its key on this thread.
+    fn aes_properties(archive: &[u8]) -> Vec<Vec<u8>> {
+        let aes = EncoderMethod::ID_AES256_SHA256;
+        let password = sevenz_password(PASSWORD).unwrap();
+        let header = sevenz_rust2::Archive::read(&mut Cursor::new(archive), &password).unwrap();
+        let mut found: Vec<Vec<u8>> = header
+            .blocks
+            .iter()
+            .flat_map(|block| &block.coders)
+            .filter(|coder| coder.encoder_method_id() == aes)
+            .map(|coder| coder.properties().to_vec())
+            .collect();
+        let offset = u64::from_le_bytes(archive[12..20].try_into().unwrap());
+        let size = u64::from_le_bytes(archive[20..28].try_into().unwrap());
+        let start = usize::try_from(32 + offset).unwrap();
+        let descriptor = &archive[start..start + usize::try_from(size).unwrap()];
+        let at = descriptor
+            .windows(aes.len())
+            .position(|window| window == aes)
+            .expect("an encrypted header");
+        let len = usize::from(descriptor[at + aes.len()]);
+        let props = at + aes.len() + 1;
+        found.push(descriptor[props..props + len].to_vec());
+        found
+    }
+
+    #[test]
+    fn every_block_and_the_header_share_the_archive_salt_each_with_its_own_iv() {
+        let (_tmp, root) = closed_vault(&[("/a.bin", b"alpha"), ("/b.bin", b"beta")]);
+        let one_file_per_block = PackLimits {
+            block_bytes: 1,
+            ..roomy(1)
+        };
+        let pack = || {
+            pack_into(
+                &root,
+                Cursor::new(Vec::new()),
+                &VaultSevenZipSection::default(),
+                one_file_per_block,
+                &Job::untracked(),
+            )
+            .unwrap()
+            .0
+            .into_inner()
+        };
+        let first = pack();
+        assert!(
+            !sevenz_rust2::clear_aes_key_cache(),
+            "the pack kept its key"
+        );
+        let coders = aes_properties(&first);
+        assert!(sevenz_rust2::clear_aes_key_cache());
+        // Two blocks, then the header.
+        assert_eq!(coders.len(), 3);
+        for props in &coders {
+            assert_eq!(props.len(), 34);
+            assert_eq!(props[0] & 0x3F, SEVEN_ZIP_AES_CYCLES_POWER);
+            assert_eq!(props[2..18], coders[0][2..18], "one salt per archive");
+        }
+        let ivs: std::collections::HashSet<&[u8]> =
+            coders.iter().map(|props| &props[18..34]).collect();
+        assert_eq!(ivs.len(), coders.len(), "an IV used twice");
+        let again = aes_properties(&pack());
+        assert_ne!(
+            again[0][2..18],
+            coders[0][2..18],
+            "two archives share a salt"
+        );
     }
 
     #[test]

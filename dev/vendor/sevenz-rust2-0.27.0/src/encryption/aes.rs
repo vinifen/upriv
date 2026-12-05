@@ -1,5 +1,10 @@
+// Changed by Upriv (see the vendor MANIFEST.txt): the last derived key is kept
+// per thread and wiped when it is replaced, cleared (`clear_aes_key_cache`),
+// or dropped.
+
 use std::{
     borrow::Cow,
+    cell::RefCell,
     io::{Read, Seek, Write},
 };
 
@@ -10,6 +15,7 @@ use aes::{
     cipher::{BlockModeDecrypt, KeyIvInit, array::Array},
 };
 use sha2::Digest;
+use zeroize::Zeroize;
 
 use crate::Password;
 #[cfg(feature = "compress")]
@@ -204,28 +210,57 @@ fn derive_key(num_cycles_power: u8, salt: &[u8], password: &[u8]) -> [u8; 32] {
     sha.finalize().into()
 }
 
-/// Cache last derived key.
-fn derive_key_cached(num_cycles_power: u8, salt: &[u8], password: &[u8]) -> [u8; 32] {
-    static KEY_CACHE: std::sync::Mutex<Option<([u8; 32], [u8; 32])>> = std::sync::Mutex::new(None);
+/// The last key a thread derived, and the fingerprint of what it was derived
+/// from (the cycle count, the salt, and the password). Both are wiped when the
+/// entry is replaced, cleared, or dropped.
+struct CachedKey {
+    fingerprint: [u8; 32],
+    key: [u8; 32],
+}
 
-    let fingerprint: [u8; 32] = {
+impl Drop for CachedKey {
+    fn drop(&mut self) {
+        self.fingerprint.zeroize();
+        self.key.zeroize();
+    }
+}
+
+thread_local! {
+    /// One entry per thread: threads never share a key, and a thread's entry
+    /// is wiped when the thread ends.
+    static KEY_CACHE: RefCell<Option<CachedKey>> = const { RefCell::new(None) };
+}
+
+/// Wipe the AES key the calling thread keeps from its last key derivation,
+/// with the fingerprint of the password it came from. Call it once the thread
+/// is done with an archive, so neither stays in memory after that. Returns
+/// whether a key was there.
+pub fn clear_aes_key_cache() -> bool {
+    KEY_CACHE.with_borrow_mut(|cache| cache.take().is_some())
+}
+
+/// [`derive_key`], kept for the calling thread: the blocks of one archive that
+/// share a salt derive their key once.
+fn derive_key_cached(num_cycles_power: u8, salt: &[u8], password: &[u8]) -> [u8; 32] {
+    let mut fingerprint: [u8; 32] = {
         let mut sha = sha2::Sha256::default();
         sha.update([num_cycles_power, salt.len() as u8]);
         sha.update(salt);
         sha.update(password);
         sha.finalize().into()
     };
-    if let Some(key) = KEY_CACHE
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|(cached_fp, key)| (*cached_fp == fingerprint).then_some(*key))
-    {
-        return key;
-    }
-
-    let key = derive_key(num_cycles_power, salt, password);
-    *KEY_CACHE.lock().unwrap() = Some((fingerprint, key));
+    let key = KEY_CACHE.with_borrow_mut(|cache| {
+        if let Some(cached) = cache
+            .as_ref()
+            .filter(|cached| cached.fingerprint == fingerprint)
+        {
+            return cached.key;
+        }
+        let key = derive_key(num_cycles_power, salt, password);
+        *cache = Some(CachedKey { fingerprint, key });
+        key
+    });
+    fingerprint.zeroize();
     key
 }
 
@@ -420,6 +455,23 @@ mod key_derivation_tests {
         let k5 = derive_key_cached(5, salt, password);
         assert_ne!(k4, k5);
         assert_eq!(derive_key_cached(4, salt, password), k4);
+    }
+
+    #[test]
+    fn clearing_wipes_the_key_this_thread_kept() {
+        let (salt, password) = (b"salt".as_slice(), b"pw".as_slice());
+        let key = derive_key_cached(CYCLES, salt, password);
+        assert!(clear_aes_key_cache());
+        assert!(!clear_aes_key_cache());
+        assert_eq!(derive_key_cached(CYCLES, salt, password), key);
+        assert!(clear_aes_key_cache());
+    }
+
+    #[test]
+    fn each_thread_keeps_its_own_key() {
+        derive_key_cached(CYCLES, b"salt", b"pw");
+        assert!(!std::thread::spawn(clear_aes_key_cache).join().unwrap());
+        assert!(clear_aes_key_cache());
     }
 }
 
