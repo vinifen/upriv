@@ -35,15 +35,15 @@ dev/
 
 ## Node dependencies
 
-**No `npm install` at `dev/` root** — there is no root `node_modules`. Install lint once, then each app:
+**No install at `dev/` root** — there is no root `node_modules`. Install lint once, then each app; `npm ci` installs exactly what each lockfile pins:
 
 ```bash
 cd dev
-npm install --prefix js-lint               # ESLint + Prettier (shared/desktop/mobile)
-npm install --prefix apps/shared
-npm install --prefix apps/desktop
-npm install --prefix apps/electron
-npm install --prefix apps/mobile
+npm ci --prefix js-lint                    # ESLint + Prettier (shared/desktop/mobile)
+npm ci --prefix apps/shared
+npm ci --prefix apps/desktop
+npm ci --prefix apps/electron
+npm ci --prefix apps/mobile
 ```
 
 `./r l` needs `js-lint/node_modules` plus each app’s `node_modules` (React ESLint plugins live in desktop/mobile/shared; `tsc`/vitest use the app installs). Electron runs ESLint + Prettier as well. Rust fmt/clippy do not live in `js-lint/`.
@@ -126,7 +126,7 @@ Adding folders to the data folder list (⋯ → Data folder) works with either p
 | Artifact        | Best for                | Notes                                                                                                                                                                        |
 | --------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`.deb`**      | Ubuntu / Debian install | Double-click → Software Install. Does not install `fuse3`. Upriv icons in hicolor (16–512) + menu entry. Data folder defaults to `~/.local/share/upriv` (install dir `/opt` is not writable). |
-| **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file. The OS folder still asks for `fuse3` when that folder is turned on. Sandbox wrapper only when `$APPIMAGE` is set. |
+| **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file. Each run extracts and starts in a folder only this user can enter (`$TMPDIR/upriv-run.*`), removed when Upriv quits. The OS folder still asks for `fuse3` when that folder is turned on. Sandbox wrapper only when `$APPIMAGE` is set. |
 
 Build: `npm run electron:build` (or `electron:build:linux`).
 

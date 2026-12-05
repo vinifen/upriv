@@ -58,6 +58,9 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("insufficient_ram_export", "oom"))).toBe(
       "error.insufficient_ram_export",
     );
+    expect(errorDisplayI18nKey(new RpcError("insufficient_ram_import", "oom"))).toBe(
+      "error.insufficient_ram_import",
+    );
   });
 
   it("maps vault_root_busy to the data-folder activity key", () => {

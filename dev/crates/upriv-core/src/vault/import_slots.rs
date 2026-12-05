@@ -1,8 +1,9 @@
 //! How many files an import reads, encrypts, and writes at once. Two imports
-//! each take the whole count, on lanes of their own: the workers of a file or
-//! folder import into a new vault (`vault/os_import.rs`, on the pack lane),
-//! and the import lane the file manager's imports run on. Both can run at
-//! once, so up to twice the count of files stream together.
+//! each take the whole count, on lanes of their own: the workers of an import
+//! into a new vault, on the pack lane (a file or folder, `vault/os_import.rs`;
+//! a `.7z`, whose workers each decode one block at a time,
+//! `vault/seven_zip.rs`), and the import lane the file manager's imports run
+//! on. Both can run at once, so up to twice the count of files stream together.
 //!
 //! Each file's ciphertext is written and made durable on its own; the index
 //! names one file at a time. A single core stays on one file. One import

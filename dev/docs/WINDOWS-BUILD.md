@@ -47,7 +47,7 @@ Install once on the machine that will run the Windows build.
 
 Optional:
 
-- **WinFsp** — runtime for an encrypted vault's unlocked folder. `dist:win` downloads the official unmodified installer `winfsp-2.1.25156.msi` (SHA-256 `073a70e00f77423e34bed98b86e600def93393ba5822204fac57a29324db9f7a`) into both the NSIS setup and the portable exe. Upriv does not install it at startup. Turning on unlocked folders for encrypted vaults, or an encrypted vault's attach that finds the driver missing, asks Windows to install `winfsp-x64.dll` (ARM64: `winfsp-a64.dll`, 32-bit: `winfsp-x86.dll`) when it is missing. Windows shows one administrator prompt, because the driver is installed for the machine. Declining that prompt leaves the switch unchanged, or the vault in the in-app file manager, which keeps working. Uninstalling Upriv leaves WinFsp installed. A development `./r d` launch can run the same installer from `apps/electron/build/winfsp/` after `fetch-winfsp.cjs`. The daemon loads the DLL from `PATH`, then `C:\Program Files (x86)\WinFsp\bin`, then `C:\Program Files\WinFsp\bin`. The volume is a disk mount on the directory you chose (`WinFsp.Disk`). A network WinFsp volume cannot be mounted on a directory. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
+- **WinFsp** — runtime for an encrypted vault's unlocked folder. `dist:win` downloads the official unmodified installer `winfsp-2.2.26323.msi` (SHA-256 `36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19`) into both the NSIS setup and the portable exe, with `NOTICE.txt` beside it (WinFsp's license and the source of that release). Upriv does not install it at startup. Turning on unlocked folders for encrypted vaults, or an encrypted vault's attach that finds the driver missing, asks Windows to install `winfsp-x64.dll` (ARM64: `winfsp-a64.dll`, 32-bit: `winfsp-x86.dll`) when it is missing. Windows shows one administrator prompt, because the driver is installed for the machine. Declining that prompt leaves the switch unchanged, or the vault in the in-app file manager, which keeps working. Uninstalling Upriv leaves WinFsp installed. A development `./r d` launch can run the same installer from `apps/electron/build/winfsp/` after `fetch-winfsp.cjs`. The daemon loads the DLL from `PATH`, then `C:\Program Files (x86)\WinFsp\bin`, then `C:\Program Files\WinFsp\bin`. The volume is a disk mount on the directory you chose (`WinFsp.Disk`). A network WinFsp volume cannot be mounted on a directory. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
 - **Windows Developer Mode** — only needed if you turn `signAndEditExecutable` back to `true` (electron-builder’s `winCodeSign` cache uses symlinks). Current packaging does **not** require it (see [Icons](#windows-icons-exe--start--taskbar)).
 
 ### MSVC environment (required for `cargo`)
@@ -73,10 +73,10 @@ Without vcvars you often see linker errors (`link.exe` not found) when building 
 
 ```bat
 cd C:\path\to\upriv\dev\apps\desktop
-npm install
+npm ci
 
 cd ..\electron
-npm install
+npm ci
 ```
 
 Rust crates resolve on first `cargo` / `npm run daemon:build:release` (no separate Cargo install at `dev/` root beyond rustup).
@@ -243,7 +243,7 @@ DMG only, **on a Mac** (`electron-builder --mac`). Not produced by `electron:bui
 
 - [ ] Node 22.13+, rustup toolchain, VS Build Tools installed  
 - [ ] `vcvars64` / x64 Native Tools shell active  
-- [ ] `npm install` in `apps/desktop` and `apps/electron`  
+- [ ] `npm ci` in `apps/desktop` and `apps/electron`  
 - [ ] `cd dev` → `npm run electron:build:win`  
 - [ ] Confirm log line: `[afterPack] embedded Windows icon into Upriv.exe`  
 - [ ] Artifacts under `dev/target/release/bundle/electron/`  

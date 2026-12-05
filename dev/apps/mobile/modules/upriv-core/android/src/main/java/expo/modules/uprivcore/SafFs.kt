@@ -77,6 +77,8 @@ internal abstract class SafTreeFs(
   private val documentsHoldsUpriv: Boolean,
 ) {
   private companion object {
+    // Logcat reaches adb and every bug report, so a line names the operation and the
+    // error's class only: never a path, a name, a URI, or an exception's message.
     const val TAG = "UprivSafFs"
     const val MIME_DIR = DocumentsContract.Document.MIME_TYPE_DIR
     const val MIME_FILE = "application/octet-stream"
@@ -186,7 +188,7 @@ internal abstract class SafTreeFs(
     } catch (error: SecurityException) {
       err("permission_denied", error.message ?: "permission denied")
     } catch (error: Throwable) {
-      Log.w(TAG, "$op failed", error)
+      Log.w(TAG, "$op failed: ${error.javaClass.simpleName}")
       err("other", error.message ?: "data folder operation failed")
     }
   }
@@ -300,7 +302,7 @@ internal abstract class SafTreeFs(
           toParent.uri,
         )
       } catch (error: Throwable) {
-        Log.w(TAG, "moveDocument: ${error.message}")
+        Log.w(TAG, "moveDocument failed: ${error.javaClass.simpleName}")
         null
       } ?: return err("other", "cannot move")
       val renamed = if (leaf(fromRel) == toName) {
@@ -353,7 +355,7 @@ internal abstract class SafTreeFs(
       }
       if (backupUri != null) {
         if (!deleteDocument(context, backupUri)) {
-          Log.w(TAG, "replaced $toRel but could not delete the previous document")
+          Log.w(TAG, "replaced a document but could not delete the previous one")
         }
         backupRel?.let { forget(it) }
       }
@@ -382,7 +384,7 @@ internal abstract class SafTreeFs(
     val renamed = try {
       DocumentsContract.renameDocument(context.contentResolver, uri, name)
     } catch (error: Throwable) {
-      Log.w(TAG, "renameDocument: ${error.message}")
+      Log.w(TAG, "renameDocument failed: ${error.javaClass.simpleName}")
       null
     }
     if (renamed != null) return renamed
@@ -528,7 +530,7 @@ internal abstract class SafTreeFs(
         return err("other", "cannot open file")
       }
       if (!deleteDocument(context, aside)) {
-        Log.w(TAG, "replaced $rel but could not delete the previous document")
+        Log.w(TAG, "replaced a document but could not delete the previous one")
       }
       forget(backupRel)
       dropChildIndex(parent)
@@ -558,7 +560,7 @@ internal abstract class SafTreeFs(
     val pfd = try {
       context.contentResolver.openFileDescriptor(uri, mode)
     } catch (error: Throwable) {
-      Log.w(TAG, "openFileDescriptor($mode): ${error.message}")
+      Log.w(TAG, "openFileDescriptor($mode) failed: ${error.javaClass.simpleName}")
       null
     } ?: return null
     val fd = pfd.detachFd()
@@ -696,10 +698,10 @@ internal abstract class SafTreeFs(
     val restored = try {
       DocumentsContract.renameDocument(context.contentResolver, aside.uri, name)
     } catch (error: Throwable) {
-      Log.w(TAG, "restore interrupted replace: ${error.message}")
+      Log.w(TAG, "restore interrupted replace failed: ${error.javaClass.simpleName}")
       null
     } ?: return null
-    Log.i(TAG, "restored $name from an interrupted replace")
+    Log.i(TAG, "restored a document from an interrupted replace")
     dropChildIndex(parent)
     return Node(restored, false, aside.len)
   }
@@ -785,7 +787,7 @@ internal abstract class SafTreeFs(
         }
       } ?: return ChildListing(ok = false, children = emptyList())
     } catch (error: Throwable) {
-      Log.w(TAG, "list children: ${error.message}")
+      Log.w(TAG, "list children failed: ${error.javaClass.simpleName}")
       return ChildListing(ok = false, children = emptyList())
     }
     return ChildListing(ok = true, children = out)
@@ -822,7 +824,7 @@ internal abstract class SafTreeFs(
     return try {
       DocumentsContract.deleteDocument(context.contentResolver, uri)
     } catch (error: Throwable) {
-      Log.w(TAG, "deleteDocument: ${error.message}")
+      Log.w(TAG, "deleteDocument failed: ${error.javaClass.simpleName}")
       false
     }
   }

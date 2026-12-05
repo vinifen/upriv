@@ -1,10 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { terminalEnv } from "./childEnv";
 import { resolveExistingOsDirectory, type RevealFs } from "./revealInFileManager";
 
 export type TerminalSpawnOptions = {
   cwd: string;
+  env: NodeJS.ProcessEnv;
   detached: true;
   stdio: "ignore";
   windowsHide: false;
@@ -17,6 +19,7 @@ export type TerminalChild = {
 
 export type TerminalHost = {
   platform: NodeJS.Platform;
+  /** The environment the terminal gets. */
   env: NodeJS.ProcessEnv;
   commandExists(command: string): boolean;
   spawn(command: string, args: readonly string[], options: TerminalSpawnOptions): TerminalChild;
@@ -47,8 +50,9 @@ const LINUX_TERMINALS: readonly LinuxTerminal[] = [
   { command: "xterm", args: () => [] },
 ];
 
-const SPAWN_OPTIONS = (cwd: string): TerminalSpawnOptions => ({
+const SPAWN_OPTIONS = (cwd: string, env: NodeJS.ProcessEnv): TerminalSpawnOptions => ({
   cwd,
+  env,
   detached: true,
   stdio: "ignore",
   windowsHide: false,
@@ -73,7 +77,7 @@ function launch(
   args: readonly string[],
   cwd: string,
 ): Promise<void> {
-  const child = host.spawn(command, args, SPAWN_OPTIONS(cwd));
+  const child = host.spawn(command, args, SPAWN_OPTIONS(cwd, host.env));
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (error?: Error) => {
@@ -136,10 +140,11 @@ async function openWindowsTerminal(dir: string, host: TerminalHost): Promise<voi
   await launch(host, comspec, ["/c", "start", "", "cmd.exe"], dir);
 }
 
-/** `which` / `where` probe used by the Electron host (injected in tests). */
+/** `which` / `where` probe used by the Electron host (injected in tests), over `env`'s PATH. */
 export function commandExistsOnHost(
   command: string,
   platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   if (!command.trim()) return false;
   if (command.includes("/") || command.includes("\\")) {
@@ -147,9 +152,9 @@ export function commandExistsOnHost(
   }
   try {
     if (platform === "win32") {
-      execFileSync("where.exe", [command], { stdio: "ignore", windowsHide: true });
+      execFileSync("where.exe", [command], { stdio: "ignore", windowsHide: true, env });
     } else {
-      execFileSync("which", [command], { stdio: "ignore" });
+      execFileSync("which", [command], { stdio: "ignore", env });
     }
     return true;
   } catch {
@@ -158,10 +163,11 @@ export function commandExistsOnHost(
 }
 
 export function createDefaultTerminalHost(): TerminalHost {
+  const env = terminalEnv(process.env);
   return {
     platform: process.platform,
-    env: process.env,
-    commandExists: (command) => commandExistsOnHost(command, process.platform),
+    env,
+    commandExists: (command) => commandExistsOnHost(command, process.platform, env),
     spawn: (command, args, options) => spawn(command, [...args], options),
   };
 }

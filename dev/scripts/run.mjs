@@ -74,7 +74,7 @@ Rust-only (npm):
 Notes:
   • Requires node_modules in js-lint/, apps/shared, apps/desktop,
     apps/electron, apps/mobile
-  • Install: npm install --prefix js-lint && npm install --prefix apps/<app>
+  • Install: npm ci --prefix js-lint && npm ci --prefix apps/<app>
   • ESLint + Prettier live in js-lint/ (JS/TS only). Rust is cargo fmt/clippy.
     Each app only adds React plugins / ignores.
   • max-len and import-newlines are "warn" in config but \`npm run lint\` uses
@@ -132,7 +132,7 @@ function step(label, fn) {
 
 function requireNodeModules(app) {
   if (!fs.existsSync(path.join(devRoot, "apps", app, "node_modules"))) {
-    console.error(`Missing apps/${app}/node_modules — run: npm install --prefix apps/${app}`);
+    console.error(`Missing apps/${app}/node_modules — run: npm ci --prefix apps/${app}`);
     return false;
   }
   return true;
@@ -140,7 +140,7 @@ function requireNodeModules(app) {
 
 function requireLintModules() {
   if (!fs.existsSync(path.join(devRoot, "js-lint", "node_modules"))) {
-    console.error("Missing js-lint/node_modules — run: npm install --prefix js-lint");
+    console.error("Missing js-lint/node_modules — run: npm ci --prefix js-lint");
     return false;
   }
   return true;

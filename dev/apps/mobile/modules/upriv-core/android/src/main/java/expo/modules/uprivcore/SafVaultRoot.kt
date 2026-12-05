@@ -77,7 +77,7 @@ internal object SafVaultRoot {
       // Expo's picker already took persistable permission in many builds; a
       // second take can throw if the grant shape differs. Keep going if the
       // tree is still openable.
-      Log.w(TAG, "takePersistableUriPermission: ${error.message}")
+      Log.w(TAG, "takePersistableUriPermission failed: ${error.javaClass.simpleName}")
       if (DocumentFile.fromTreeUri(context, uri) == null) throw error
     }
   }

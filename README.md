@@ -41,14 +41,14 @@ Everything runs from **`dev/`**.
 ```bash
 cd dev
 
-npm install --prefix js-lint
-npm install --prefix apps/shared
-npm install --prefix apps/desktop
-npm install --prefix apps/electron
-npm install --prefix apps/mobile
+npm ci --prefix js-lint
+npm ci --prefix apps/shared
+npm ci --prefix apps/desktop
+npm ci --prefix apps/electron
+npm ci --prefix apps/mobile
 ```
 
-There is **no** `npm install` at the `dev/` root.
+`npm ci` installs exactly what each lockfile pins. Nothing installs at the `dev/` root.
 
 ### 3. Run
 
@@ -195,10 +195,10 @@ WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos. The Window
 
 ```bash
 cd dev && nvm use && \
-  npm install --prefix js-lint && \
-  npm install --prefix apps/shared && \
-  npm install --prefix apps/desktop && \
-  npm install --prefix apps/electron && \
-  npm install --prefix apps/mobile && \
+  npm ci --prefix js-lint && \
+  npm ci --prefix apps/shared && \
+  npm ci --prefix apps/desktop && \
+  npm ci --prefix apps/electron && \
+  npm ci --prefix apps/mobile && \
   ./r c && ./r d
 ```

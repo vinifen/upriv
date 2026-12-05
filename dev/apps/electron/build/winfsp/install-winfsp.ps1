@@ -1,7 +1,7 @@
 # Install the official WinFsp MSI that ships beside this script.
 # Windows asks for administrator permission. Declining leaves the in-app file manager working.
 $ErrorActionPreference = "Stop"
-$msi = Join-Path $PSScriptRoot "winfsp-2.1.25156.msi"
+$msi = Join-Path $PSScriptRoot "winfsp-2.2.26323.msi"
 if (-not (Test-Path -LiteralPath $msi)) {
   Write-Error "WinFsp installer is missing."
   exit 1

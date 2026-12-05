@@ -2,7 +2,7 @@
 
 **Product:** portable encrypted vault manager (`store/` at rest; export a `.zip` of that ciphertext or a `.7z`).  
 **Repo:** monorepo; the implementation lives in `dev/`.  
-**Status:** v0.2-beta — Electron desktop + Expo mobile; vault-root / settings / **vault list + create + open/close**, **in-app file manager**, **per-device folder lists** (data folder, unlocked folders, backup folders), **Linux FUSE**, **Windows WinFsp** (Windows packages carry the official installer and ask when encrypted vaults' unlocked folders are turned on, or when an encrypted vault's attach finds the driver missing; declining leaves the switch unchanged, or the vault in the in-app file manager. Linux asks to install the distro `fuse3` package at those same moments. `upriv-daemon` does not link `libfuse`; the AppImage starts without system `libfuse2`), **zip/7z export**, **import**, and **backups** talk to `upriv-core` (`store/` wrap + index + chunks, `format_version` 1 only). A missing WinFsp DLL or a missing `fuse3` fails only the unlocked folder; the in-app file manager still works. The storage mode is sealed in the vault's index and changes only on the Storage screen with the password (`vault_change_storage`); `config.toml` holds a copy, and a copy that differs opens the vault encrypted. Password change and Unlock effort change are jobs on a closed vault (`vault_change_password`, `vault_change_kdf`): a password change makes a new key and rewrites every file with it, batch by batch, behind an optional start backup (**Back up first**), with Finish for one a crash left unfinished (`vault_password_change_finish`); an Unlock effort change keeps the keys and updates every blob's key copy. Every blob carries a key copy of its header block, so the rebuild brings back a lost header as well as a lost index. Delete vault and the delete of backups are jobs in one delete queue, each in one of three modes (Overwrite the keys, the default; Don't overwrite; Overwrite everything), with Delete now while one overwrites. Portable `.7z` export/import pack and unpack logical files **in RAM** (export fails closed if RAM is insufficient); zip of `store/` is always available.
+**Status:** v0.2-beta — Electron desktop + Expo mobile; vault-root / settings / **vault list + create + open/close**, **in-app file manager**, **per-device folder lists** (data folder, unlocked folders, backup folders), **Linux FUSE**, **Windows WinFsp** (Windows packages carry the official installer and ask when encrypted vaults' unlocked folders are turned on, or when an encrypted vault's attach finds the driver missing; declining leaves the switch unchanged, or the vault in the in-app file manager. Linux asks to install the distro `fuse3` package at those same moments. `upriv-daemon` does not link `libfuse`; the AppImage starts without system `libfuse2`), **zip/7z export**, **import**, and **backups** talk to `upriv-core` (`store/` wrap + index + chunks, `format_version` 1 only). A missing WinFsp DLL or a missing `fuse3` fails only the unlocked folder; the in-app file manager still works. The storage mode is sealed in the vault's index and changes only on the Storage screen with the password (`vault_change_storage`); `config.toml` holds a copy, and a copy that differs opens the vault encrypted. Password change and Unlock effort change are jobs on a closed vault (`vault_change_password`, `vault_change_kdf`): a password change makes a new key and rewrites every file with it, batch by batch, behind an optional start backup (**Back up first**), with Finish for one a crash left unfinished (`vault_password_change_finish`); an Unlock effort change keeps the keys and updates every blob's key copy. Every blob carries a key copy of its header block, so the rebuild brings back a lost header as well as a lost index. Delete vault and the delete of backups are jobs in one delete queue, each in one of three modes (Overwrite the keys, the default; Don't overwrite; Overwrite everything), with Delete now while one overwrites. Portable `.7z` export/import pack and unpack logical files **in RAM** (both fail closed if RAM is insufficient; an import decodes its blocks on as many workers as RAM holds, down to one); zip of `store/` is always available.
 
 **Greenfield.** `dev/` is the first product, not a successor. Nothing older shipped. One store format (`format_version` 1). One backup file (`<stamp>-<id>.zip`). Do not add a reader, migrator, or second path for any other layout — implement the current path only, with no compatibility shim beside it. [SECURITY-CRYPTO.md](SECURITY-CRYPTO.md) states that rule and **wins** over PRD/SDD for rest layout, backups, and storage modes. Code, comments, tests, and docs describe only the current behavior, and a change deletes what it leaves unused: [`rules/greenfield.md`](rules/greenfield.md).
 
@@ -205,7 +205,7 @@ upriv/
 └── dev/
     ├── Cargo.toml          # Rust workspace: upriv-core + upriv-rpc + upriv-daemon + upriv-ffi; [patch] → vendor/
     ├── Cargo.lock
-    ├── vendor/             # Pinned vault crypto (Argon2 / XChaCha / AES-SIV). Refresh: MANIFEST.txt
+    ├── vendor/             # Pinned vault crypto (Argon2 / XChaCha / AES-SIV) and the .7z chain. Refresh: MANIFEST.txt
     ├── scripts/            # version sync, Android FFI
     ├── rust-toolchain.toml # Rust 1.94.0 (pinned)
     ├── .nvmrc              # Node 22.23.5
@@ -264,7 +264,7 @@ Mobile:   RN ──UprivCore──► libupriv_ffi.so ──► upriv_ffi::invok
 
 - Build from `dev/`: `cargo build -p upriv-daemon -p upriv-fuse`, `cargo test -p upriv-core`, `npm run rust:lint` (rustfmt + clippy).
 - `./r l` also runs clippy for `x86_64-pc-windows-gnu`, `aarch64-linux-android`, and `aarch64-apple-darwin` (skipped locally when rustup lacks the target; CI installs all three). Code behind a platform `cfg` must pass there too.
-- Vault crypto crates live in **`dev/vendor/`** (`[patch]`). Refresh is the checklist in `dev/vendor/MANIFEST.txt`; do not `cargo generate-lockfile`. See [`SECURITY-CRYPTO.md`](SECURITY-CRYPTO.md) agent rule 2.
+- Vault crypto crates and the `.7z` chain (`sevenz-rust2`, `lzma-rust2`) live in **`dev/vendor/`** (`[patch]`). Refresh is the checklist in `dev/vendor/MANIFEST.txt`; do not `cargo generate-lockfile`. See [`SECURITY-CRYPTO.md`](SECURITY-CRYPTO.md) agent rule 2.
 - Artifacts go to **`dev/target/`** only — **never commit** `target/`, `node_modules/`, `dist/`, `.expo/`.
 - `upriv-daemon/src/main.rs` is entry only; do not add vault logic there — use `upriv-core`.
 
@@ -431,10 +431,10 @@ Vault list / create / open / close / `vault_rename` + groups + `vault_config_sav
 ```bash
 # From dev/
 nvm use
-npm install --prefix js-lint               # ESLint + Prettier (JS/TS, once)
-npm install --prefix apps/shared
-npm install --prefix apps/desktop
-npm install --prefix apps/electron
+npm ci --prefix js-lint                    # ESLint + Prettier (JS/TS, once)
+npm ci --prefix apps/shared
+npm ci --prefix apps/desktop
+npm ci --prefix apps/electron
 npm run dev --prefix apps/desktop          # Vite http://localhost:1420
 npm run electron:dev                       # Electron + upriv-daemon
 ./r d                                       # wipe Vite cache, then electron:dev
@@ -450,7 +450,7 @@ npm run rust:fix                           # rustfmt + clippy --fix
 cargo build -p upriv-daemon -p upriv-fuse --release
 
 # Mobile
-npm install --prefix apps/mobile
+npm ci --prefix apps/mobile
 ./r m                                       # from dev/; or npm run start --prefix apps/mobile
 npm run typecheck --prefix apps/mobile
 ```

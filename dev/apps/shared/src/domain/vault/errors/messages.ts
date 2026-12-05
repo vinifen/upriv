@@ -15,6 +15,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   insufficient_ram: "error.insufficient_ram",
   key_not_reproducible: "error.key_not_reproducible",
   insufficient_ram_export: "error.insufficient_ram_export",
+  insufficient_ram_import: "error.insufficient_ram_import",
   vault_store_invalid: "error.vault_store_invalid",
   vault_groups_invalid: "error.vault_groups_invalid",
   vault_group_not_found: "error.vault_group_not_found",

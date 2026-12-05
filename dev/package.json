@@ -9,7 +9,7 @@
     "dev": "npm run dev --prefix apps/desktop",
     "build": "node scripts/sync-version.mjs && npm run build --prefix apps/desktop",
     "daemon:build": "cargo build -p upriv-daemon -p upriv-fuse",
-    "daemon:build:release": "cargo build --release -p upriv-daemon -p upriv-fuse",
+    "daemon:build:release": "cargo build --release --locked -p upriv-daemon -p upriv-fuse",
     "rust:fmt": "cargo fmt --all",
     "rust:fmt:check": "cargo fmt --all -- --check",
     "rust:clippy": "cargo clippy --workspace --all-targets -- -D warnings",

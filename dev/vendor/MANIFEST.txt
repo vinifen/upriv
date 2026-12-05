@@ -2,10 +2,13 @@
 #
 # Why: Argon2id, XChaCha20-Poly1305, AES-SIV, HKDF, and the RNG/wipe used to
 # unlock and persist `store/` are the product trust boundary, and so is rayon:
-# every unlock runs the 4 lanes of Argon2id on it. A crates.io publish or
-# hijack must not change that code on the next build unless we copy a new
-# tree here and review the diff. This is containment, not an air-gap of the
-# whole app (React/npm, UniFFI, serde/toml/uuid stay online).
+# every unlock runs the 4 lanes of Argon2id on it. So is the portable `.7z`
+# chain: sevenz-rust2 and lzma-rust2 hold a vault's plain files in RAM on
+# export and import, and encrypt them with AES-256-CBC under a key derived
+# with SHA-256. A crates.io publish or hijack must not change that code on
+# the next build unless we copy a new tree here and review the diff. This is
+# containment, not an air-gap of the whole app (React/npm, UniFFI,
+# serde/toml/uuid, zip/flate2 stay online).
 #
 # What this is: a pinned snapshot of those crate sources. Cargo [patch] in
 # ../Cargo.toml points crates.io names at these folders. Runtime crypto still
@@ -29,24 +32,36 @@
 # patched for the whole workspace on purpose; bump the folder here if the
 # rest of the lock needs a newer libc. crossbeam-utils is patched for the
 # whole workspace too: zip reaches it on 32-bit targets (armeabi-v7a) and
-# rayon on every target, and both share this one copy.
+# rayon on every target, and both share this one copy. So is crc32fast: zip,
+# its flate2, and sevenz-rust2 share one copy. sevenz-rust2 is in [patch]
+# because upriv-core depends on it by version.
 #
 # Path-only (in this tree, NOT in [patch] — Cargo cannot [patch] one name
 # to several incompatible versions):
-#   getrandom 0.2.17  — rand_core path; 0.3 (uuid) and 0.4 (tempfile) stay
-#                       crates.io
+#   getrandom 0.2.17  — rand_core path. getrandom 0.4.3 — sevenz-rust2 path.
+#                       0.3 (uuid) and the 0.4.3 that tempfile reaches (tests
+#                       only) stay crates.io.
 #   syn 2.0.117       — zeroize_derive path; crates.io still supplies syn 2
 #                       for serde_derive/UniFFI. syn 3 (wasm-bindgen / uuid)
 #                       also stays crates.io — one [patch] cannot cover 2 and 3.
 #   digest 0.11.3, block-buffer 0.12.1, crypto-common 0.2.2, cpufeatures 0.3.1
-#                     — argon2 0.6 / blake2 0.11 paths; the [patch] names stay
-#                       on 0.10.7 / 0.10.4 / 0.1.7 / 0.2.17 for sha2, hmac,
-#                       hkdf, cmac, aes-siv, aes, and chacha20.
-#   blake2 0.11.0, hybrid-array 0.4.15, ctutils 0.4.8, cmov 0.5.4
+#                     — paths of argon2 0.6 / blake2 0.11 and of the .7z
+#                       chain's sha2 0.11 / cipher 0.5 / aes 0.9; the [patch]
+#                       names stay on 0.10.7 / 0.10.4 / 0.1.7 / 0.2.17 for
+#                       sha2 0.10, hmac, hkdf, cmac, aes-siv, aes 0.8, and
+#                       chacha20.
+#   blake2 0.11.0, ctutils 0.4.8, cmov 0.5.4
 #                     — reached only through argon2 0.6's chain.
+#   hybrid-array 0.4.15 — argon2 0.6's chain and the .7z chain.
 #   rayon-core 1.13.0, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21,
 #   either 1.19.0     — rayon paths. rayon itself is in [patch]: upriv-core
 #                       depends on it by version.
+#   aes 0.9.4, cbc 0.2.1, sha2 0.11.3, cipher 0.5.2, inout 0.2.6,
+#   block-padding 0.4.2, cpubits 0.1.1, lzma-rust2 0.26.0
+#                     — the .7z chain, by path from sevenz-rust2. The [patch]
+#                       names aes / sha2 / cipher / inout stay on 0.8.4 /
+#                       0.10.9 / 0.4.4 / 0.1.4 for the vault's own crypto.
+#   const-oid 0.10.3  — digest 0.11's `oid`, which sha2 0.11 turns on.
 #
 # On disk, optional, not in the app graph:
 #   zerocopy-derive 0.8.57 — zerocopy lists it as an optional path dep.
@@ -54,8 +69,11 @@
 #   folder while that optional path remains (Cargo still resolves it).
 #
 # Optional unused crates.io deps may still appear in some manifests
-# (serde/arrayvec/blobby/wasm_sync/loom/kdf/password-hash). Upriv does not
-# enable those features.
+# (serde/arrayvec/blobby/wasm_sync/loom/kdf/password-hash/arbitrary,
+# rand_core 0.10, and sevenz-rust2's other codecs brotli/bzip2/flate2/
+# lz4_flex/ppmd-rust/zstd and nt-time). Upriv does not enable those features.
+# The wasm and UEFI deps of getrandom 0.4 and sevenz-rust2 stay crates.io too;
+# no Upriv target reaches them.
 # `cargo test -p aead` would hit the registry; the app build does not.
 #
 # Local edits vs the crates.io tarball (src/*.rs of the ciphers/KDF is unchanged):
@@ -69,6 +87,9 @@
 #   crates.io; these are upstream noise on rustc 1.94, not Upriv src.
 # - syn 2: feature `test` dropped the missing syn-test-suite crate after
 #   stripping dev-deps.
+# - Not an edit: sevenz-rust2 keeps its published crate-type (cdylib + rlib),
+#   so a build also makes its .so; ../scripts/build-android-ffi.sh keeps only
+#   libupriv_ffi.so in the app.
 #
 # Refresh (manual; no helper script):
 # 1. From dev/, cargo vendor --versioned-dirs /tmp/upriv-vendor-src
@@ -82,13 +103,15 @@
 # 5. cargo check --workspace. Do not cargo generate-lockfile (that re-resolves
 #    unrelated crates.io deps). Diff src/ vs the registry for the new versions.
 # 6. ../.cargo/config.toml turns on the ARMv8 AES backend of aes 0.8
-#    (`aes_armv8`) for aarch64. Check that a new aes still reads that cfg;
-#    later majors enable the backend without one. chacha20 0.9 keeps NEON
-#    behind `chacha20_force_neon`, documented as nightly-only, so it stays off.
+#    (`aes_armv8`) for aarch64. Check that a new aes 0.8 still reads that
+#    cfg; aes 0.9 (the .7z chain) picks that backend at run time without one.
+#    chacha20 0.9 keeps NEON behind `chacha20_force_neon`, documented as
+#    nightly-only, so it stays off.
 #
 # name version
 aead 0.5.2
 aes 0.8.4
+aes 0.9.4
 aes-siv 0.7.0
 argon2 0.6.0
 base64 0.22.1
@@ -96,14 +119,20 @@ base64ct 1.8.3
 blake2 0.11.0
 block-buffer 0.10.4
 block-buffer 0.12.1
+block-padding 0.4.2
+cbc 0.2.1
 cfg-if 1.0.4
 chacha20 0.9.1
 chacha20poly1305 0.10.1
 cipher 0.4.4
+cipher 0.5.2
 cmac 0.7.2
 cmov 0.5.4
+const-oid 0.10.3
+cpubits 0.1.1
 cpufeatures 0.2.17
 cpufeatures 0.3.1
+crc32fast 1.5.0
 crossbeam-deque 0.8.8
 crossbeam-epoch 0.9.21
 crossbeam-utils 0.8.23
@@ -117,11 +146,14 @@ digest 0.11.3
 either 1.19.0
 generic-array 0.14.7
 getrandom 0.2.17
+getrandom 0.4.3
 hkdf 0.12.4
 hmac 0.12.1
 hybrid-array 0.4.15
 inout 0.1.4
+inout 0.2.6
 libc 0.2.186
+lzma-rust2 0.26.0
 opaque-debug 0.3.1
 poly1305 0.8.0
 ppv-lite86 0.2.21
@@ -132,7 +164,9 @@ rand_chacha 0.3.1
 rand_core 0.6.4
 rayon 1.12.0
 rayon-core 1.13.0
+sevenz-rust2 0.27.0
 sha2 0.10.9
+sha2 0.11.3
 subtle 2.6.1
 syn 2.0.117
 typenum 1.20.1

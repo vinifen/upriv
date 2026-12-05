@@ -1,7 +1,7 @@
 /**
  * Download the official unmodified WinFsp installer into build/winfsp/.
  * The MSI is redistributed with the Windows setup and the portable exe.
- * It is not committed. The SHA-256 is the hash published on the v2.1 release.
+ * It is not committed. The SHA-256 is the hash published on the v2.2 release.
  */
 const { createHash } = require("node:crypto");
 const { createWriteStream } = require("node:fs");
@@ -9,9 +9,9 @@ const { mkdir, readFile, rename, rm } = require("node:fs/promises");
 const https = require("node:https");
 const path = require("node:path");
 
-const FILE_NAME = "winfsp-2.1.25156.msi";
-const URL = `https://github.com/winfsp/winfsp/releases/download/v2.1/${FILE_NAME}`;
-const SHA256 = "073a70e00f77423e34bed98b86e600def93393ba5822204fac57a29324db9f7a";
+const FILE_NAME = "winfsp-2.2.26323.msi";
+const URL = `https://github.com/winfsp/winfsp/releases/download/v2.2/${FILE_NAME}`;
+const SHA256 = "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19";
 const DEST_DIR = path.join(__dirname, "..", "build", "winfsp");
 const DEST = path.join(DEST_DIR, FILE_NAME);
 

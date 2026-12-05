@@ -106,6 +106,21 @@ describe("openOsPathInTerminal", () => {
     );
   });
 
+  it("starts the terminal with the host's environment", async () => {
+    const spawn = vi.fn(() => startedChild());
+    const env = { PATH: "/usr/bin:/bin", TMPDIR: "/var/tmp" };
+    await openOsPathInTerminal(
+      "/workspace/Notes",
+      existingDir,
+      host({ platform: "linux", env, commandExists: (command) => command === "kgx", spawn }),
+    );
+    expect(spawn).toHaveBeenCalledWith(
+      "kgx",
+      ["--working-directory", "/workspace/Notes"],
+      expect.objectContaining({ cwd: "/workspace/Notes", env }),
+    );
+  });
+
   it("uses $TERMINAL on Linux before gnome-terminal", async () => {
     const spawn = vi.fn(() => startedChild());
     await openOsPathInTerminal(

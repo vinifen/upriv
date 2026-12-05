@@ -1712,6 +1712,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::InsufficientRam { .. } => ("insufficient_ram", None),
         upriv_core::UprivError::KeyNotReproducible => ("key_not_reproducible", None),
         upriv_core::UprivError::InsufficientRamExport => ("insufficient_ram_export", None),
+        upriv_core::UprivError::InsufficientRamImport { .. } => ("insufficient_ram_import", None),
         upriv_core::UprivError::VaultStoreInvalid { path, .. } => {
             ("vault_store_invalid", Some(path.as_path()))
         }
@@ -1872,7 +1873,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             Some(json!({ "needed": needed, "available": available }))
         }
         // `available` is null when the system reports no free RAM.
-        upriv_core::UprivError::InsufficientRam { needed, available } => {
+        upriv_core::UprivError::InsufficientRam { needed, available }
+        | upriv_core::UprivError::InsufficientRamImport { needed, available } => {
             Some(json!({ "needed": needed, "available": available }))
         }
         upriv_core::UprivError::PlainFolderUnwritable { count } => Some(json!({ "count": count })),
@@ -1956,7 +1958,7 @@ mod log_redaction_tests {
 
 #[cfg(test)]
 mod error_mapping_tests {
-    use serde_json::json;
+    use serde_json::{json, Value};
     use upriv_core::store::FileProblem;
 
     #[test]
@@ -2053,6 +2055,25 @@ mod error_mapping_tests {
             error.details,
             Some(json!({ "needed": 900, "available": 100 }))
         );
+    }
+
+    #[test]
+    fn a_seven_zip_import_short_of_ram_says_how_much_it_needs() {
+        for (available, shown) in [(Some(100), json!(100)), (None, Value::Null)] {
+            let response = super::map_core_err_response(
+                upriv_core::UprivError::InsufficientRamImport {
+                    needed: 900,
+                    available,
+                },
+                false,
+            );
+            let error = response.error.unwrap();
+            assert_eq!(error.code, "insufficient_ram_import");
+            assert_eq!(
+                error.details,
+                Some(json!({ "needed": 900, "available": shown }))
+            );
+        }
     }
 
     #[test]

@@ -40,8 +40,12 @@ import {
   runFuseInstall,
 } from "./ensureFuse";
 import { createDefaultTerminalHost, openOsPathInTerminal } from "./openInTerminal";
+import { cleanSearchLists } from "./childEnv";
 
-const isDev = process.argv.includes("--dev") || process.env.UPRIV_DEV === "1";
+if (process.platform === "linux") cleanSearchLists(process.env);
+
+/** Dev mode is for an unpackaged run: a packaged build ignores `--dev` and `UPRIV_DEV`. */
+const isDev = !app.isPackaged && (process.argv.includes("--dev") || process.env.UPRIV_DEV === "1");
 /** Open detached DevTools in dev; pass `--no-devtools` to skip. */
 const openDevTools = isDev && !process.argv.includes("--no-devtools");
 

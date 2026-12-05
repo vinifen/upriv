@@ -4,7 +4,7 @@
 
 **Product version:** edit **`VERSION`** at the repository root only, then run `npm run sync-version --prefix dev` (or `build` / `electron:build`, which sync automatically). CI runs `scripts/check-version.mjs` via `./r l` to catch drift.
 
-**Last reviewed:** 2026-10-05 (Android data folder is `/upriv-saf-root` via `SafFs`; in-app file manager.)
+**Last reviewed:** 2026-12-05 (the `.7z` chain vendored: `sevenz-rust2` 0.27.0; exact `zip` and `tempfile`.)
 
 ## System
 
@@ -42,6 +42,9 @@
 | `upriv-rpc` | workspace | Shared CORE RPC handlers (daemon + ffi) |
 | `upriv-daemon` | workspace | stdio JSON-RPC sidecar for Electron (no TCP port) |
 | `upriv-ffi` | workspace | UniFFI cdylib for mobile (`libupriv_ffi.so`) |
+| `sevenz-rust2` | **0.27.0** (exact, `dev/vendor/`) | Portable `.7z` export/import in RAM, with `lzma-rust2` 0.26.0 and its own AES; the chain is listed in `dev/vendor/MANIFEST.txt` |
+| `zip` | **0.6.6** (exact) | Store zips, backups, plain-text `.zip`, Export data folder |
+| `tempfile` | **3.27.0** (exact) | Tests only (dev-dependency) |
 
 ## Mobile — JavaScript (`dev/apps/mobile/`)
 
@@ -71,7 +74,6 @@
 
 | Stack | Suggested pin | When |
 |-------|---------------|------|
-| `7zz` | 24.09+ ARM64 | APK `jniLibs` alongside `libupriv_ffi.so` |
 | iOS UniFFI staticlib | same `upriv-ffi` | After Android path is proven |
 
 ## Why not “latest”?

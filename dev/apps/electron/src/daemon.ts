@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
+import { cleanPathList, hostTmpdir } from "./childEnv";
 import {
   DEFAULT_RPC_TIMEOUT_MS,
   SHUTDOWN_METHOD,
@@ -162,23 +163,18 @@ function resolveWritableAppHome(candidate: string): string {
 
 function daemonEnv(): NodeJS.ProcessEnv {
   const keys = [
-    "PATH",
     "HOME",
     "USER",
     "USERNAME",
     "LANG",
     "LC_ALL",
-    "TMPDIR",
     "TEMP",
     "TMP",
     "UPRIV_VAULT_ROOT",
     "UPRIV_DEFAULT_ROOT_ANCHOR",
     "UPRIV_DISTRIBUTION",
-    "UPRIV_DEV",
     // AppImageKit — portable root is beside the .AppImage file, not the FUSE mount.
     "APPIMAGE",
-    "APPDIR",
-    "OWD",
     // Portable wrapper path. The runtime rewrites APPIMAGE to the cache extract.
     "UPRIV_PORTABLE_FILE",
     // electron-builder Windows portable — stable dir of the .exe (not %TEMP% extract).
@@ -190,6 +186,16 @@ function daemonEnv(): NodeJS.ProcessEnv {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
+  // fuser finds `fusermount3` through PATH. An empty or relative entry, or one
+  // of the AppImage's own folders, is not where a system tool lives.
+  const searchPath = process.env.PATH;
+  if (searchPath !== undefined) {
+    const kept =
+      process.platform === "win32" ? searchPath : cleanPathList(searchPath, process.env.APPDIR);
+    if (kept) env.PATH = kept;
+  }
+  const tmpdir = hostTmpdir(process.env);
+  if (tmpdir !== undefined) env.TMPDIR = tmpdir;
 
   if (process.platform === "win32") {
     for (const key of [
@@ -229,12 +235,8 @@ function daemonEnv(): NodeJS.ProcessEnv {
       if (value !== undefined) env[key] = value;
     }
   }
-  if (process.platform === "linux" && process.env.LD_LIBRARY_PATH !== undefined) {
-    env.LD_LIBRARY_PATH = process.env.LD_LIBRARY_PATH;
-  }
-  if (process.platform === "darwin" && process.env.DYLD_LIBRARY_PATH !== undefined) {
-    env.DYLD_LIBRARY_PATH = process.env.DYLD_LIBRARY_PATH;
-  }
+  // The daemon gets no LD_LIBRARY_PATH or DYLD_LIBRARY_PATH: it links only
+  // system libraries and opens `libupriv_fuse.so` by its full path beside itself.
 
   const isDev = process.argv.includes("--dev") || process.env.UPRIV_DEV === "1";
   if (!app.isPackaged) {
@@ -376,6 +378,8 @@ export async function startDaemon(): Promise<DaemonConnection> {
   }
 
   const child = spawn(binary, [], {
+    // Its own folder, never the folder Upriv was started from.
+    cwd: path.dirname(binary),
     stdio: ["pipe", "pipe", "pipe"],
     env: daemonEnv(),
   });

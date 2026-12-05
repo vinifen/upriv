@@ -33,6 +33,11 @@ export const VAULT_ERROR_CODES = {
   KEY_NOT_REPRODUCIBLE: "key_not_reproducible",
   /** Portable `.7z` export could not keep logical bytes in RAM. */
   INSUFFICIENT_RAM_EXPORT: "insufficient_ram_export",
+  /**
+   * The free RAM cannot hold one worker of a `.7z` import (`details.needed`,
+   * and `details.available`, `null` when the system reports none).
+   */
+  INSUFFICIENT_RAM_IMPORT: "insufficient_ram_import",
   VAULT_STORE_INVALID: "vault_store_invalid",
   /** Corrupt `.upriv/vault_groups.toml` (list soft-fails with `invalid: true`; mutations may Err). */
   GROUPS_INVALID: "vault_groups_invalid",

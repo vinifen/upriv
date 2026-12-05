@@ -20,11 +20,24 @@ const short = new RpcError("insufficient_ram", "short", {
   available: 200 * MIB,
 });
 const unread = new RpcError("insufficient_ram", "short", { needed: 320 * MIB, available: null });
+const importShort = new RpcError("insufficient_ram_import", "short", {
+  needed: 96 * MIB,
+  available: 40 * MIB,
+});
+const importUnread = new RpcError("insufficient_ram_import", "short", {
+  needed: 96 * MIB,
+  available: null,
+});
 
 describe("insufficientRam", () => {
   it("reads the sizes of an insufficient_ram refusal", () => {
     expect(insufficientRam(short)).toEqual({ needed: 320 * MIB, available: 200 * MIB });
     expect(insufficientRam(unread)).toEqual({ needed: 320 * MIB, available: null });
+  });
+
+  it("reads the sizes of a .7z import's refusal", () => {
+    expect(insufficientRam(importShort)).toEqual({ needed: 96 * MIB, available: 40 * MIB });
+    expect(insufficientRam(importUnread)).toEqual({ needed: 96 * MIB, available: null });
   });
 
   it("reads nothing from another error or one without sizes", () => {
@@ -55,6 +68,16 @@ describe("the message with sizes", () => {
       "error.insufficient_ram_unread_lower",
     );
     expect(insufficientRamText(short, t, { lower: true })).toContain("or choose less memory");
+  });
+
+  it("says a .7z import needs the memory, which the person does not choose", () => {
+    expect(insufficientRamText(importShort, t, { lower: true })).toBe(
+      "Importing this .7z takes 96.0 MB of free memory, and 40.0 MB is free now. Close other programs and try again.",
+    );
+    expect(insufficientRamMessage(importUnread)).toEqual({
+      key: "error.insufficient_ram_import_unread",
+      params: { needed: "96.0 MB" },
+    });
   });
 
   it("leaves any other error to its own message", () => {

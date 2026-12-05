@@ -104,6 +104,13 @@ pub enum UprivError {
     #[error("insufficient RAM to export portable .7z")]
     InsufficientRamExport,
 
+    /// The free RAM cannot hold one worker of a `.7z` import: `needed` is its
+    /// decoders and working space, in bytes, and `available` the free RAM
+    /// read before it, short of `needed`. `None` when the system reports no
+    /// free RAM.
+    #[error("insufficient RAM to import a .7z: {needed} bytes needed")]
+    InsufficientRamImport { needed: u64, available: Option<u64> },
+
     /// `store/` header/index unreadable, unknown version, or AEAD fail after a good wrap.
     #[error("vault store invalid at {path}: {detail}")]
     VaultStoreInvalid { path: PathBuf, detail: String },

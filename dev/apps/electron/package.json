@@ -12,7 +12,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "build:main": "tsc -p tsconfig.json",
+    "build:main": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "node ../../js-lint/bin/run.mjs eslint . --max-warnings 0",
@@ -101,8 +101,9 @@
           "from": "build/winfsp",
           "to": "winfsp",
           "filter": [
-            "winfsp-2.1.25156.msi",
-            "install-winfsp.ps1"
+            "winfsp-2.2.26323.msi",
+            "install-winfsp.ps1",
+            "NOTICE.txt"
           ]
         }
       ],

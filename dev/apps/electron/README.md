@@ -8,7 +8,7 @@ Canonical product rules: [`.agent/AGENT.md`](../../../.agent/AGENT.md).
 
 ```bash
 cd dev/apps/electron
-npm install
+npm ci
 npm run typecheck
 npm run dev          # Vite :1420 + Electron (--dev)
 npm run start        # production renderer path (after electron:build from dev/)

@@ -86,65 +86,19 @@ pub(crate) fn sevenz_member_name_unsafe(name: &str) -> bool {
         .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
-/// Working space for a `.7z` decoder beyond the compressed archive.
-const SEVEN_ZIP_DECODE_SLACK: u64 = 64 * 1024 * 1024;
-
-/// Cores LZMA2 may use. Extra threads each keep their own encoder or decoder,
-/// so the count stays inside what the RAM check can still refuse.
-pub(crate) fn seven_zip_cpu_threads() -> u32 {
+/// Cores LZMA2 may use. Extra threads each keep their own encoder, so the
+/// count stays inside what the RAM check can still refuse.
+fn seven_zip_cpu_threads() -> u32 {
     let cores = std::thread::available_parallelism()
         .map(|count| u32::try_from(count.get()).unwrap_or(1))
         .unwrap_or(1);
     cores.clamp(1, 8)
 }
 
-/// How many of `cores` fit in `available` when each one costs `per_thread`
-/// on top of `fixed`. Unknown RAM stays on one thread. A budget that cannot
-/// hold even one thread still returns 1 so the caller fails closed.
-pub(crate) fn threads_that_fit(
-    cores: u32,
-    available: Option<u64>,
-    per_thread: u64,
-    fixed: u64,
-) -> u32 {
-    let cores = cores.clamp(1, 8);
-    let Some(available) = available else {
-        return 1;
-    };
-    let mut fit = 1u32;
-    for threads in 1..=cores {
-        let needed = fixed.saturating_add(per_thread.saturating_mul(u64::from(threads)));
-        if available >= needed {
-            fit = threads;
-        } else {
-            break;
-        }
-    }
-    fit
-}
-
-/// Decoder threads for an import, from one reading of free RAM: as many as
-/// fit at [`SEVEN_ZIP_DECODE_SLACK`] each. Fails closed when not even one
-/// fits, or the system does not report free RAM. The archive length is not
-/// part of this; a caller that loads the archive into a `Vec` checks it on
-/// its own.
-pub(crate) fn seven_zip_decode_threads() -> Result<u32> {
-    decode_threads_in(seven_zip_cpu_threads(), mem_available_bytes())
-}
-
-fn decode_threads_in(cores: u32, available: Option<u64>) -> Result<u32> {
-    let threads = threads_that_fit(cores, available, SEVEN_ZIP_DECODE_SLACK, 0);
-    ensure_available_ram(
-        available,
-        SEVEN_ZIP_DECODE_SLACK.saturating_mul(u64::from(threads)),
-    )?;
-    Ok(threads)
-}
-
 /// Window of an LZMA2 encoder at `level`, which is also the chunk each
 /// worker compresses on its own.
 fn lzma_dict_bytes(level: u8) -> u64 {
-    // `lzma-rust2` 0.16 `LzmaOptions::PRESET_TO_DICT_SIZE`.
+    // `lzma-rust2` 0.26 `LzmaOptions::PRESET_TO_DICT_SIZE`.
     const PRESETS: [u64; 10] = [
         1 << 18,
         1 << 20,
@@ -161,7 +115,7 @@ fn lzma_dict_bytes(level: u8) -> u64 {
 }
 
 /// Entries in the encoder's 4-byte hash table for a `dict`-byte window
-/// (`Hash234::get_hash4_size` in `lzma-rust2` 0.16).
+/// (`Hash234::get_hash4_size` in `lzma-rust2` 0.26).
 fn lzma_hash4_entries(dict: u64) -> u64 {
     let mut h = u32::try_from(dict.saturating_sub(1)).unwrap_or(u32::MAX);
     h |= h >> 1;
@@ -176,10 +130,9 @@ fn lzma_hash4_entries(dict: u64) -> u64 {
     u64::from(h) + 1
 }
 
-/// Bytes one LZMA2 encoder allocates at `level` in `lzma-rust2` 0.16: its
+/// Bytes one LZMA2 encoder allocates at `level` in `lzma-rust2` 0.26: its
 /// window, the match finder (hash tables, plus a chain for presets 0–3 or a
-/// binary tree for 4–9), and the coder state. The crate's own
-/// `get_memory_usage` adds bytes to KiB, so it is not used.
+/// binary tree for 4–9), and the coder state.
 fn lzma_encoder_bytes(level: u8) -> u64 {
     let dict = lzma_dict_bytes(level);
     // The dictionary, up to 4 KiB of lookahead on each side, the longest
@@ -380,20 +333,6 @@ fn ensure_available_ram(available: Option<u64>, needed: u64) -> Result<()> {
     }
 }
 
-/// Fails closed unless free RAM holds `needed` bytes now.
-pub(crate) fn ensure_free_ram(needed: u64) -> Result<()> {
-    ensure_available_ram(mem_available_bytes(), needed)
-}
-
-pub(crate) fn try_vec_with_capacity(bytes: u64) -> Result<Vec<u8>> {
-    let cap = usize::try_from(bytes).map_err(|_| UprivError::InsufficientRamExport)?;
-    let mut buf = Vec::new();
-    if buf.try_reserve(cap.max(64 * 1024)).is_err() {
-        return Err(UprivError::InsufficientRamExport);
-    }
-    Ok(buf)
-}
-
 fn map_io_error(err: std::io::Error) -> UprivError {
     if err.kind() == ErrorKind::OutOfMemory {
         UprivError::InsufficientRamExport
@@ -478,13 +417,8 @@ pub(super) fn logical_member(vault_folder: &str, logical: &str) -> String {
 }
 
 fn push_directory<W: Write + Seek>(writer: &mut ArchiveWriter<W>, name: &str) -> Result<()> {
-    let mut entry = ArchiveEntry::new_directory(name);
-    // sevenz-rust2 0.20.2 writes the anti-item bit inverted (`has_anti |= !is_anti`),
-    // so a normal directory is stored as an anti-item. Setting the flag makes
-    // the writer omit that bit and import reads a directory. Re-check on upgrade.
-    entry.is_anti_item = true;
     writer
-        .push_archive_entry::<std::io::Empty>(entry, None)
+        .push_archive_entry::<std::io::Empty>(ArchiveEntry::new_directory(name), None)
         .map_err(map_sevenz_error)?;
     Ok(())
 }
@@ -1006,36 +940,6 @@ mod tests {
         // Level 1 chains (HC4) instead of a tree.
         let level1 = lzma_encoder_bytes(1);
         assert!((8 * MIB..10 * MIB).contains(&level1), "{level1}");
-    }
-
-    #[test]
-    fn import_decoder_threads_fit_free_ram_or_fail_closed() {
-        let slack = SEVEN_ZIP_DECODE_SLACK;
-        assert_eq!(decode_threads_in(4, Some(slack * 3)).unwrap(), 3);
-        assert_eq!(decode_threads_in(4, Some(slack * 9)).unwrap(), 4);
-        for available in [Some(slack / 2), None] {
-            assert!(matches!(
-                decode_threads_in(4, available),
-                Err(UprivError::InsufficientRamExport)
-            ));
-        }
-    }
-
-    #[test]
-    fn threads_stop_when_the_next_worker_would_not_fit() {
-        let slack = 64 * 1024 * 1024;
-        assert_eq!(threads_that_fit(4, None, slack, 0), 1);
-        assert_eq!(threads_that_fit(4, Some(slack / 2), slack, 0), 1);
-        assert_eq!(threads_that_fit(4, Some(slack * 3), slack, 0), 3);
-        assert_eq!(threads_that_fit(4, Some(slack * 9), slack, 0), 4);
-        let dict = 16 * 1024 * 1024;
-        let fixed = 40 * 1024 * 1024;
-        assert_eq!(threads_that_fit(8, Some(fixed + dict), dict, fixed), 1);
-        assert_eq!(threads_that_fit(8, Some(fixed + dict * 2), dict, fixed), 2);
-        assert_eq!(
-            threads_that_fit(8, Some(fixed + dict * 2 - 1), dict, fixed),
-            1
-        );
     }
 
     #[test]

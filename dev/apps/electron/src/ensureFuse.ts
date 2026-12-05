@@ -1,7 +1,11 @@
 import { execFile } from "node:child_process";
 import path from "node:path";
 
-/** Directories pkexec may run a package manager from. A user PATH entry is not one of them. */
+/**
+ * The system's own program folders: where pkexec may run a package manager
+ * from, and where Upriv finds `fusermount3` and `gdbus`. A user PATH entry is
+ * not one of them.
+ */
 const SYSTEM_BIN_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] as const;
 
 const PACKAGE_ARGS = {
