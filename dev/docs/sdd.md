@@ -1607,7 +1607,7 @@ No command-line argument picks the data folder. `UPRIV_VAULT_ROOT` overrides the
 | Core | `upriv-core` (same crate as desktop; compiled per target) |
 | 7z | `sevenz-rust2` inside `upriv-core` (no `7zz` binary in the APK/IPA) |
 
-**Packaging:** one APK contains RN UI, UniFFI bridge, and `libupriv_ffi.so` — not separate apps. **Rejected for mobile:** Tauri Android (experimental) and Flutter (see `ARCHITECTURE.md` ADR-02–04).
+**Packaging:** one APK contains RN UI, UniFFI bridge, and `libupriv_ffi.so` — not separate apps. A release is signed with the Upriv release key, kept outside the repository (`~/.upriv-signing/`) and made by the first release build that finds none, never with the template's debug key. **Rejected for mobile:** Tauri Android (experimental) and Flutter (see `ARCHITECTURE.md` ADR-02–04).
 
 **Shared with desktop:** `dev/apps/shared/` (`@upriv/shared` — types, services, locale catalogs) — not the same JSX/DOM as `dev/apps/desktop/src/`.
 
