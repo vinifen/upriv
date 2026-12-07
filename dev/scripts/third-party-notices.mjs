@@ -65,13 +65,15 @@ const ANDROID_TARGETS = [
  * The files that pin what each mode's notices list, relative to dev/, which
  * their stamp covers: the version, the Rust toolchain and lockfile, the
  * package lists the builds write, and the files that pin the other packages
- * and libraries (the npm lockfiles, and the Gradle file of Upriv's module).
+ * and libraries (the npm lockfiles, the Gradle file of Upriv's module, and
+ * the components no manifest names).
  */
 const PINS = {
   desktop: [
     "../VERSION",
     "rust-toolchain.toml",
     "Cargo.lock",
+    "scripts/notices/components.mjs",
     "target/notices/renderer-packages.json",
     "apps/desktop/package-lock.json",
     "apps/electron/package-lock.json",
@@ -80,6 +82,7 @@ const PINS = {
     "../VERSION",
     "rust-toolchain.toml",
     "Cargo.lock",
+    "scripts/notices/components.mjs",
     "target/notices/pdf-viewer-packages.json",
     "apps/mobile/package-lock.json",
     "apps/mobile/modules/upriv-core/android/build.gradle",
