@@ -1550,7 +1550,7 @@ fn write_backup_zip(
     } else {
         backups.to_path_buf()
     };
-    crate::host_fs::create_dir_all(&dir)?;
+    crate::host_fs::create_dir_all_private(&dir)?;
     // One stamp across both folders, so a save never shares a name with a backup.
     let listed = listed_stamps(vault_dir);
     let stamp = unused_backup_stamp(backups, &listed, utc_filename_stamp())?;
@@ -1935,7 +1935,7 @@ fn move_into_saves(vault_dir: &Path, src: &Path, file: &str) -> Result<PathBuf> 
     } else {
         folder.join(SAVES_DIR)
     };
-    crate::host_fs::create_dir_all(&saves)?;
+    crate::host_fs::create_dir_all_private(&saves)?;
     let dest = saves.join(file);
     if dest == src {
         return Ok(dest);
@@ -3810,6 +3810,22 @@ mode = "encrypted_dir"
             locate_backup_zip(&root, "notes", &in_use.entries[0].key).unwrap(),
             written.path
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_backup_folders_upriv_makes_in_a_row_are_its_owner_s_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[drive.path()], 1);
+        close_backup(&root);
+        let dir = drive.path().join("upriv-notes-backups");
+        assert_eq!(mode(&dir), 0o700);
+
+        let key = list_backups(&root, "notes").unwrap()[0].key.clone();
+        promote_backup_save(&root, "notes", &key).unwrap();
+        assert_eq!(mode(&dir.join(SAVES_DIR)), 0o700);
     }
 
     /// The close's answer and Back up now's say whether zips of the vault

@@ -83,6 +83,8 @@ export function CreateVaultModal({
     onClose,
     testImportPassword: (password, importFile, job) =>
       createVaultService.testImportPackagePassword(password, importFile, job),
+    errorKey: (error) =>
+      desktopErrorI18nKey(error, "vault.create.error.archive_password_test_error"),
     stopJob: (job) => jobService.cancel(job, "user"),
     readImportPackageSettings: (importFile) =>
       createVaultService.readImportPackageSettings(importFile),

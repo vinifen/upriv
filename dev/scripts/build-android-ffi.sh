@@ -11,7 +11,7 @@ DEV="$ROOT"
 cd "$DEV"
 
 if ! command -v cargo-ndk >/dev/null 2>&1; then
-  echo "cargo-ndk not found. Install: cargo install cargo-ndk"
+  echo "cargo-ndk not found. Install: cargo install --locked cargo-ndk@4.1.2"
   exit 1
 fi
 
@@ -31,22 +31,19 @@ cargo ndk \
   -t armeabi-v7a \
   -t x86_64 \
   -o "$FFI_OUT" \
-  build -p upriv-ffi --release
+  build -p upriv-ffi --release --locked
 
-# Mobile loads only UniFFI `libupriv_ffi.so` (upriv-core is an rlib linked into it).
-# Drop any stale sibling cdylib left from older builds.
-find "$FFI_OUT" -name 'libupriv_core.so' -delete 2>/dev/null || true
+# Mobile loads only UniFFI `libupriv_ffi.so`; every crate it uses is linked into it.
+# cargo-ndk also copies the other cdylibs the build makes (sevenz-rust2 declares
+# one), and the APK would carry them, so every other `.so` goes.
+find "$FFI_OUT" -name '*.so' ! -name 'libupriv_ffi.so' -delete
 
 echo "Regenerating Kotlin UniFFI bindings…"
-cargo build -p upriv-ffi --release
-cargo run -p upriv-ffi --features=cli --bin uniffi-bindgen -- generate \
+cargo build -p upriv-ffi --release --locked
+cargo run -p upriv-ffi --features=cli --bin uniffi-bindgen --locked -- generate \
   --library target/release/libupriv_ffi.so \
   --language kotlin \
   --out-dir apps/mobile/modules/upriv-core/android/src/main/java
 
 echo "Done. jniLibs → $FFI_OUT"
 find "$FFI_OUT" -name 'libupriv_ffi.so' -print
-if find "$FFI_OUT" -name 'libupriv_core.so' | grep -q .; then
-  echo "error: unexpected libupriv_core.so under jniLibs (upriv-core must stay rlib-only)" >&2
-  exit 1
-fi

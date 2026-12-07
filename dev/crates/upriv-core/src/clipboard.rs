@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-use hkdf::Hkdf;
+use hmac::{Hmac, KeyInit, Mac};
 use rand::RngCore;
 use sha2::Sha256;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -77,8 +77,10 @@ impl ClipMark {
     /// tells nothing about the text. The same text copied again has the
     /// same mark.
     pub fn of_text(text: &str) -> Self {
-        let (hash, _) = Hkdf::<Sha256>::extract(Some(TEXT_KEY.as_slice()), text.as_bytes());
-        Self(hash.to_vec())
+        let mut mac = Hmac::<Sha256>::new_from_slice(TEXT_KEY.as_slice())
+            .expect("HMAC takes a key of any length");
+        mac.update(text.as_bytes());
+        Self(mac.finalize().as_bytes().to_vec())
     }
 
     pub fn as_bytes(&self) -> &[u8] {

@@ -6,7 +6,8 @@ export type RevealFs = {
 };
 
 export type RevealShell = {
-  showItemInFolder(target: string): void;
+  showItemInFolder(target: string): void | Promise<void>;
+  /** Answers why it could not open `target`, or `""`. */
   openPath(target: string): Promise<string>;
 };
 
@@ -88,5 +89,5 @@ export async function revealOsPathInFileManager(
     }
     return;
   }
-  shell.showItemInFolder(current);
+  await shell.showItemInFolder(current);
 }

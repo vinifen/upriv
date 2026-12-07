@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::error::{Result, UprivError};
 
 #[cfg_attr(not(windows), allow(dead_code))]
+mod access;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod explorer;
 #[cfg(target_os = "linux")]
 mod fuse_host;
@@ -19,6 +21,20 @@ mod winfsp_windows;
 pub(crate) use thumbnails::{
     purge_folder_thumbnails, unwatch_vault_folder, uri_is_under_folder, watch_vault_folder,
 };
+
+/// Windows: from then on, a DLL loaded by name comes only from the program's
+/// folder and System32, never from the current folder or `PATH`. The daemon
+/// calls it once at start. The WinFsp DLL loads by its full path.
+#[cfg(windows)]
+pub fn restrict_dll_search() {
+    const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
+    // SAFETY: takes a flag word only.
+    let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
+}
 
 /// Held while a vault is mounted. Unmounts and removes the leaf on drop.
 pub struct MountedVault {

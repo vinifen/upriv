@@ -70,6 +70,8 @@ export type UprivCoreNativeModule = {
    * Encrypted vaults have no OS folder — only a live mount / `upriv_plain` path.
    */
   revealInFileManager(osPath: string): void;
+  /** The third-party notices the APK carries, from its assets. */
+  thirdPartyNotices(): Promise<string>;
   /**
    * Stream one `content://` file into an open import session, as the job
    * `job` (`job_cancel` stops it).

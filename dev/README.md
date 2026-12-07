@@ -31,19 +31,19 @@ dev/
 
 1. **Node.js 22.13+** — `nvm use` in this folder (see `.nvmrc`)
 2. **Rust 1.94.0** — `cd dev` (rustup reads `rust-toolchain.toml`) or `rustup toolchain install 1.94.0`
-3. **Linux vault mount (optional):** `libfuse3-dev` to compile the mount helper (`upriv-fuse`). The app and `upriv-daemon` start without `fuse3`. Turning encrypted vaults' unlocked folders on, or opening an encrypted vault whose unlocked folder is on, looks for `fusermount3` and `/dev/fuse`, then asks once to install the distro `fuse3` package. Declining leaves the switch unchanged, or the vault in the in-app file manager. The in-app file manager works either way. **Windows unlocked folder while developing:** install [WinFsp](https://winfsp.dev/) once on this PC, or turn unlocked folders on after `apps/electron/scripts/fetch-winfsp.cjs` has the MSI. The Windows setup and the portable app carry that installer and ask at those same moments. Without the driver the app still runs and the in-app file manager is the folder. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
+3. **Linux vault mount (optional):** the mount helper (`upriv-fuse`) builds and runs with no FUSE library: it mounts through `fusermount3` and `/dev/fuse`. The app and `upriv-daemon` start without `fuse3`. Turning encrypted vaults' unlocked folders on, or opening an encrypted vault whose unlocked folder is on, looks for `fusermount3` and `/dev/fuse`, then asks once to install the distro `fuse3` package. Declining leaves the switch unchanged, or the vault in the in-app file manager. The in-app file manager works either way. **Windows unlocked folder while developing:** install [WinFsp](https://winfsp.dev/) once on this PC, or turn unlocked folders on after `apps/electron/scripts/fetch-winfsp.cjs` has the MSI. The Windows setup and the portable app carry that installer and ask at those same moments. Without the driver the app still runs and the in-app file manager is the folder. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
 
 ## Node dependencies
 
-**No `npm install` at `dev/` root** — there is no root `node_modules`. Install lint once, then each app:
+**No install at `dev/` root** — there is no root `node_modules`. Install lint once, then each app; `npm ci` installs exactly what each lockfile pins:
 
 ```bash
 cd dev
-npm install --prefix js-lint               # ESLint + Prettier (shared/desktop/mobile)
-npm install --prefix apps/shared
-npm install --prefix apps/desktop
-npm install --prefix apps/electron
-npm install --prefix apps/mobile
+npm ci --prefix js-lint                    # ESLint + Prettier (shared/desktop/mobile)
+npm ci --prefix apps/shared
+npm ci --prefix apps/desktop
+npm ci --prefix apps/electron
+npm ci --prefix apps/mobile
 ```
 
 `./r l` needs `js-lint/node_modules` plus each app’s `node_modules` (React ESLint plugins live in desktop/mobile/shared; `tsc`/vitest use the app installs). Electron runs ESLint + Prettier as well. Rust fmt/clippy do not live in `js-lint/`.
@@ -90,6 +90,7 @@ npm run mobile:start
 npm run mobile:android
 
 # Release build — Linux `.deb` (install) + `.AppImage` (portable)
+# Needs zig + cargo-zigbuild (docs/VERSIONS.md): the daemon links against glibc 2.28
 npm run electron:build
 # Same: npm run electron:build:linux
 
@@ -98,11 +99,11 @@ npm run electron:build
 npm run electron:build:win
 ```
 
-On Ubuntu, prefer the **`.deb`** for “download and open” (Software Install / double-click). The `.deb` does not install `fuse3`. The AppImage is the portable file: it starts without system `libfuse2`, and the data folder stays beside that file.
+On Ubuntu, prefer the **`.deb`** for “download and open” (Software Install / double-click). The `.deb` recommends `fuse3`, so `apt` installs it with Upriv unless recommended packages are turned off; without it, turning the OS folder on asks to install it. The AppImage is the portable file: it starts without system `libfuse2`, and the data folder stays beside that file.
 
 ## Versions
 
-See **`docs/VERSIONS.md`**. Do not use floating `^` on Electron or React without re-validating builds.
+See **`docs/VERSIONS.md`**. Every `package.json` pins exact versions, with no `^` or `~` range.
 
 ## Product documentation
 
@@ -114,7 +115,7 @@ Where vault data lives (`UPRIV_DISTRIBUTION`) — **portable is only a desktop p
 
 | Platform    | Installed                                                                    | Portable (data beside app)                       | Build host                                  |
 | ----------- | ---------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------- |
-| **Linux**   | `.deb` → `~/.local/share/upriv`                                              | `.AppImage` (writable folder)                    | This Linux machine                          |
+| **Linux**   | `.deb` → `~/.local/share/upriv`                                              | `.AppImage` (writable folder)                    | This Linux machine, with zig + `cargo-zigbuild`; both run on glibc 2.28+ |
 | **Windows** | NSIS setup → `%LOCALAPPDATA%\Upriv`                                          | portable `.exe` (uses `PORTABLE_EXECUTABLE_DIR`) | Windows PC / Windows VM / CI                |
 | **macOS**   | DMG → Application Support (`installed` always; never portable-beside-`.app`) | **No**                                           | Mac only (experimental / unsigned scaffold) |
 | **Android** | Storage-access grant, Documents/Upriv by default                             | **No** — no “USB beside APK” model; not Electron | Android SDK + NDK (`scripts/build-android-ffi.sh`) |
@@ -125,12 +126,14 @@ Adding folders to the data folder list (⋯ → Data folder) works with either p
 
 | Artifact        | Best for                | Notes                                                                                                                                                                        |
 | --------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`.deb`**      | Ubuntu / Debian install | Double-click → Software Install. Does not install `fuse3`. Upriv icons in hicolor (16–512) + menu entry. Data folder defaults to `~/.local/share/upriv` (install dir `/opt` is not writable). |
-| **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file. The OS folder still asks for `fuse3` when that folder is turned on. Sandbox wrapper only when `$APPIMAGE` is set. |
+| **`.deb`**      | Ubuntu / Debian install | Double-click → Software Install. Recommends `fuse3` and does not depend on it. Upriv icons in hicolor (16–512) + menu entry. Data folder defaults to `~/.local/share/upriv` (install dir `/opt` is not writable). Keeps Chromium's sandbox (`chrome-sandbox`) everywhere. |
+| **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file. Each run extracts and starts in a folder only this user can enter (`$TMPDIR/upriv-run.*`), removed when Upriv quits. The OS folder still asks for `fuse3` when that folder is turned on. Keeps Chromium's sandbox where the kernel lets a user make user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, it runs without Chromium's sandbox, so install the `.deb` there. |
 
 Build: `npm run electron:build` (or `electron:build:linux`).
 
-Artifacts: `dev/target/release/bundle/electron/` — e.g. `Upriv-0.2.2-beta-linux-x64.deb`, `Upriv-0.2.2-beta-linux-x64.AppImage`.
+Both packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). `npm run daemon:build:linux`, the step of `electron:build` that builds `upriv-daemon` and `libupriv_fuse.so`, links them against glibc 2.28 with zig through `cargo-zigbuild` (versions in `docs/VERSIONS.md`) and stops when either needs a newer glibc. A plain `cargo build` needs the glibc of the machine that built it. The `.deb` depends on `libc6 (>= 2.28)`. A release build of both leaves out their symbol table (`strip = "symbols"` in `Cargo.toml`); a panic's log line still names its file and line.
+
+Artifacts: `dev/target/release/bundle/electron/` — e.g. `Upriv-0.2.2-beta-linux-amd64.deb`, `Upriv-0.2.2-beta-linux-x86_64.AppImage`.
 
 ## Windows packaging
 
@@ -158,6 +161,17 @@ Build **on a Mac** only (`electron-builder --mac`). Not cross-built from Linux/W
 
 **No portable distribution.** The RN app keeps its data folder in a storage-access grant (Documents/Upriv by default), not beside the binary. Build and run: [`apps/mobile/README.md`](apps/mobile/README.md); requirements: PRD §3.6 / SDD §9.
 
+## Third-party notices
+
+Every package carries one text file naming the software of other authors it includes, each with its license, where its source is, and the notices its license asks to keep. System Info opens it (Info → App → Third-party notices). `scripts/third-party-notices.mjs` writes it from what the build includes, with no dependency of its own:
+
+| Mode | Run by | Names | Lands in |
+| --- | --- | --- | --- |
+| `desktop` | `npm run build:notices` in `apps/electron`, which each of its packaging scripts (`pack`, `dist`, `dist:linux`, `dist:win`) runs first; it reads the package list of the window's last build | Rust crates of `upriv-daemon` (and `upriv-fuse` on Linux), npm packages of the window's bundle, fonts and pdf.js files, Electron (Chromium's notices stay in its `LICENSES.chromium.html`), the WinFsp installer on Windows, the libraries of the AppImage's `usr/lib` on Linux | `target/notices/desktop/THIRD-PARTY-NOTICES.txt` → `resources/` of each package |
+| `android` | `npm run build:notices` in `apps/mobile`, which `npm run android` runs first | Rust crates of `upriv-ffi` for the Android targets, packages of the Metro bundle and of the PDF viewer page, the Android libraries Gradle resolves for the app, and the code of other authors inside their native libraries | `apps/mobile/modules/upriv-core/android/src/main/assets/third-party-notices.txt` (the module's build stops without it) |
+
+`android` needs `apps/mobile/android` (`npx expo prebuild --platform android`) and the PDF viewer page (`npm run build:pdf-viewer`); it reads the Android libraries from Gradle's cache. Both read the Rust crates through `cargo metadata --locked`, which downloads those Cargo's cache lacks, at the versions `Cargo.lock` pins. Each mode also writes the stamp of its notices (`target/notices/desktop.sha256`, `target/notices/android.sha256`): the SHA-256 of the notices and of the files that pin what they list (`VERSION`, `rust-toolchain.toml`, `Cargo.lock`, the package lists the builds write, the npm lockfiles, and the Gradle file of the `upriv-core` module). A package is not built when it would hold no notices, or notices that no longer match their stamp: the desktop's `afterPack` and the module's Gradle build stop and name the mode's `npm run build:notices`. A component whose license, source, or license text the script cannot name stops it: what no manifest lists (fonts, files a build copies, native code inside the Android libraries, the AppImage's libraries) and what the Android libraries' POMs leave out are named in `scripts/notices/components.mjs`, and standard license texts are in `scripts/notices/licenses/`.
+
 ## Linux troubleshooting (AppImage / .deb)
 
 | Symptom                                                                             | Likely cause                                             | Fix                                                                                                                                                 |
@@ -165,6 +179,7 @@ Build **on a Mac** only (`electron-builder --mac`). Not cross-built from Linux/W
 | Want the OS folder                                                                      | `fuse3` is not installed yet                             | Turn unlocked folders on for encrypted vaults. One system password dialog installs `fuse3`. Declining leaves the switch off.                         |
 | AppImage: `setuid_sandbox_host` / Trace/breakpoint trap under `/tmp/.mount_Upriv-*` | Started without the wrapper; the FUSE mount is `nosuid` → `chrome-sandbox` useless | Start the `.AppImage` file itself: the wrapper keeps Chromium's user-namespace sandbox where allowed and falls back to `--no-sandbox` only when `$APPIMAGE` is set and user namespaces are blocked. `.deb` keeps `chrome-sandbox`. |
 | AppImage won't start / sandbox error | Chromium sandbox vs AppArmor | Same as above (under `--no-sandbox` Chromium's OS renderer sandbox is off and `webPreferences.sandbox: true` keeps only the sandboxed preload; install `.deb` on Ubuntu 23.10+ for full OS sandboxing). Dev `npm run electron:dev` passes `--no-sandbox` (dev-only). |
-| `upriv-daemon not found`                                                            | Release binary missing before pack                       | Run `npm run daemon:build:release` or full `npm run electron:build`                                                                                 |
+| `upriv-daemon not found`                                                            | Release binary missing before pack                       | Run `npm run daemon:build:linux` or full `npm run electron:build`                                                                                   |
+| Upriv fails to start with `GLIBC_2.xx not found`                                    | The daemon was built with a plain `cargo build`          | Build the packages with `npm run electron:build`, whose `daemon:build:linux` links against glibc 2.28                                               |
 | Blank window on first `electron:dev`                                                | Vite still compiling                                     | Wait for port 1420 or reload once                                                                                                                   |
-| FUSE / vault mount                                                                  | `/dev/fuse` not writable, or the mount helper missing    | Turning the folder on installs `fuse3`. If the device stays unusable, `sudo usermod -aG fuse $USER` and re-login. `libfuse3-dev` is only for compiling the helper. The in-app file manager still works. |
+| FUSE / vault mount                                                                  | `/dev/fuse` not writable, or the mount helper missing    | Turning the folder on installs `fuse3`. If the device stays unusable, `sudo usermod -aG fuse $USER` and re-login. The in-app file manager still works. |

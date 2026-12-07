@@ -1,3 +1,4 @@
+import type { ErrorMessage } from "../vault/errors/insufficientRam";
 import type { KdfCost } from "../vault-settings/kdf";
 import type { KdfChoice } from "../vault-settings/kdfInput";
 import type { VaultSettingsConfig } from "../vault-settings";
@@ -95,9 +96,14 @@ export interface CreateVaultDraft {
   /** The password that opens the chosen `.7z`, tested before the steps after it. */
   archivePassword: string;
   archivePasswordValidated: boolean;
+  /** The last test refused the password. */
   archivePasswordTestFailed: boolean;
-  /** Probe threw (SAF / missing method) — not a wrong archive password. */
-  archiveProbeUnavailable: boolean;
+  /**
+   * Why the last test could not tell whether the password opens the `.7z`
+   * (room, RAM, a file it refuses or cannot read), as the field says it.
+   * `null` when it told, or has not run.
+   */
+  archivePasswordTestError: ErrorMessage | null;
   /** What a vault made from a `.7z` opens with. */
   vaultPasswordChoice: CreateVaultPasswordChoice;
   auto_close: VaultSettingsConfig["auto_close"];

@@ -41,7 +41,7 @@ confirms the same folder and opens the existing `.upriv` as-is.
 
 ```bash
 # once
-cargo install cargo-ndk
+cargo install --locked cargo-ndk@4.1.2
 # NDK via Android Studio or ANDROID_NDK_HOME
 
 cd dev
@@ -56,7 +56,7 @@ npx expo prebuild --platform android
 npm run android
 ```
 
-`npm run android` builds the PDF viewer's page into the module's assets first (`npm run build:pdf-viewer`); a build without it stops with that command named.
+`npm run android` first builds the PDF viewer's page (`npm run build:pdf-viewer`) and writes the third-party notices (`npm run build:notices`, which reads `android/` from the prebuild) into the module's assets; a build without either, or with notices that no longer match their stamp (`target/notices/android.sha256`), stops with its command named.
 
 ## Regenerate Kotlin only (host `.so`)
 

@@ -33,6 +33,11 @@ export const VAULT_ERROR_CODES = {
   KEY_NOT_REPRODUCIBLE: "key_not_reproducible",
   /** Portable `.7z` export could not keep logical bytes in RAM. */
   INSUFFICIENT_RAM_EXPORT: "insufficient_ram_export",
+  /**
+   * The free RAM cannot hold one worker of a `.7z` import (`details.needed`,
+   * and `details.available`, `null` when the system reports none).
+   */
+  INSUFFICIENT_RAM_IMPORT: "insufficient_ram_import",
   VAULT_STORE_INVALID: "vault_store_invalid",
   /** Corrupt `.upriv/vault_groups.toml` (list soft-fails with `invalid: true`; mutations may Err). */
   GROUPS_INVALID: "vault_groups_invalid",
@@ -90,6 +95,12 @@ export const VAULT_ERROR_CODES = {
   MOUNT_FILESYSTEM: "vault_mount_filesystem",
   /** Dropped/picked `.zip` / `.7z` path is missing, relative, or unreadable. */
   IMPORT_ARCHIVE_NOT_FOUND: "import_archive_not_found",
+  /**
+   * A chosen `.7z` or `.zip` of files an import cannot use: its data is
+   * damaged, or what it holds cannot go into a vault. The archive is at
+   * fault, not the vault it was for.
+   */
+  IMPORT_ARCHIVE_INVALID: "import_archive_invalid",
   /** File-manager OS path is relative, missing, a symlink, or inside `store/`. */
   IMPORT_SOURCE_UNREADABLE: "import_source_unreadable",
   /**

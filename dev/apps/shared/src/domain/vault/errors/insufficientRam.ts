@@ -5,9 +5,10 @@ import { formatBytes } from "../../format/bytes";
 import { VAULT_ERROR_CODES } from "./codes";
 
 /**
- * The sizes of an `insufficient_ram` refusal: the free RAM an Argon2id
- * derive needs (its memory and the margin left to the system), and the free
- * RAM read before it, `null` when the system reports none.
+ * The sizes of a refusal for lack of RAM: the free RAM the step needs (an
+ * Argon2id derive with the margin left to the system, or one worker of a
+ * `.7z` import), and the free RAM read before it, `null` when the system
+ * reports none.
  */
 export interface InsufficientRam {
   needed: number;
@@ -23,15 +24,44 @@ export interface ErrorMessage {
 /**
  * Where the person chooses the memory (the create, the Unlock effort
  * change), `lower` adds "or choose less memory" to an `insufficient_ram`
- * message.
+ * message. A `.7z` import's memory is the archive's, so its message has none.
  */
 export interface InsufficientRamOptions {
   lower?: boolean;
 }
 
-/** The sizes of an `insufficient_ram` refusal; `null` for any other error. */
+/** The messages of a refusal: with the free RAM, and without it. */
+interface RamKeys {
+  free: I18nKey;
+  unread: I18nKey;
+}
+
+const OPEN_KEYS: RamKeys = {
+  free: "error.insufficient_ram_free",
+  unread: "error.insufficient_ram_unread",
+};
+
+const LOWER_KEYS: RamKeys = {
+  free: "error.insufficient_ram_free_lower",
+  unread: "error.insufficient_ram_unread_lower",
+};
+
+const IMPORT_KEYS: RamKeys = {
+  free: "error.insufficient_ram_import_free",
+  unread: "error.insufficient_ram_import_unread",
+};
+
+const SIZED_CODES: ReadonlySet<string> = new Set([
+  VAULT_ERROR_CODES.INSUFFICIENT_RAM,
+  VAULT_ERROR_CODES.INSUFFICIENT_RAM_IMPORT,
+]);
+
+/**
+ * The sizes of an `insufficient_ram` or `insufficient_ram_import` refusal;
+ * `null` for any other error.
+ */
 export function insufficientRam(error: unknown): InsufficientRam | null {
-  if (!isRpcError(error) || error.code !== VAULT_ERROR_CODES.INSUFFICIENT_RAM) return null;
+  if (!isRpcError(error) || !SIZED_CODES.has(error.code)) return null;
   const details = error.details;
   if (typeof details !== "object" || details === null) return null;
   const { needed, available } = details as { needed?: unknown; available?: unknown };
@@ -40,7 +70,7 @@ export function insufficientRam(error: unknown): InsufficientRam | null {
 }
 
 /**
- * The message of an `insufficient_ram` refusal with its sizes; `null` for any
+ * The message of a refusal for lack of RAM with its sizes; `null` for any
  * other error, which keeps its own message.
  */
 export function insufficientRamMessage(
@@ -49,22 +79,18 @@ export function insufficientRamMessage(
 ): ErrorMessage | null {
   const sizes = insufficientRam(error);
   if (!sizes) return null;
+  const imported = isRpcError(error) && error.code === VAULT_ERROR_CODES.INSUFFICIENT_RAM_IMPORT;
+  const keys = imported ? IMPORT_KEYS : lower ? LOWER_KEYS : OPEN_KEYS;
   const needed = formatBytes(sizes.needed);
   if (sizes.available === null) {
-    return {
-      key: lower ? "error.insufficient_ram_unread_lower" : "error.insufficient_ram_unread",
-      params: { needed },
-    };
+    return { key: keys.unread, params: { needed } };
   }
-  return {
-    key: lower ? "error.insufficient_ram_free_lower" : "error.insufficient_ram_free",
-    params: { needed, available: formatBytes(sizes.available) },
-  };
+  return { key: keys.free, params: { needed, available: formatBytes(sizes.available) } };
 }
 
 /**
- * The message an error shows: an `insufficient_ram` refusal with its sizes,
- * and any other error as `key`, the key the app's error map gave it.
+ * The message an error shows: a refusal for lack of RAM with its sizes, and
+ * any other error as `key`, the key the app's error map gave it.
  */
 export function sizedErrorMessage(
   error: unknown,

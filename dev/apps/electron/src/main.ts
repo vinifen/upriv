@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,13 +25,14 @@ import {
 } from "./droppedImport";
 import { ELECTRON_IPC_METHODS } from "./ipcMethods";
 import { quitCopyForLocale } from "./quitCopy";
+import { shouldReloadRenderer } from "./rendererReload";
 import { retrievePortalTransferPaths } from "./portalFileTransfer";
 import { isAbsoluteOsPath, revealOsPathInFileManager } from "./revealInFileManager";
 import { appPageKey, externalNavigationUrl, isSameAppPage } from "./externalNavigation";
 import {
   runBundledWinFspInstaller,
   winfspInstallSucceeded,
-  winfspRuntimeDllPaths,
+  winfspRuntimeInstalled,
   winfspScriptCandidates,
 } from "./ensureWinFsp";
 import {
@@ -40,8 +42,21 @@ import {
   runFuseInstall,
 } from "./ensureFuse";
 import { createDefaultTerminalHost, openOsPathInTerminal } from "./openInTerminal";
+import { cleanSearchLists, terminalEnv } from "./childEnv";
+import { systemOpener } from "./systemOpener";
+import { thirdPartyNoticesPath } from "./thirdPartyNotices";
 
-const isDev = process.argv.includes("--dev") || process.env.UPRIV_DEV === "1";
+if (process.platform === "linux") cleanSearchLists(process.env);
+
+/** Opens folders, a file's folder, and links, without the AppImage's environment. */
+const opener = systemOpener(shell, {
+  env: terminalEnv(process.env),
+  canExecute: canExecuteFile,
+  spawn: (command, args, options) => spawn(command, [...args], options),
+});
+
+/** Dev mode is for an unpackaged run: a packaged build ignores `--dev` and `UPRIV_DEV`. */
+const isDev = !app.isPackaged && (process.argv.includes("--dev") || process.env.UPRIV_DEV === "1");
 /** Open detached DevTools in dev; pass `--no-devtools` to skip. */
 const openDevTools = isDev && !process.argv.includes("--no-devtools");
 
@@ -99,20 +114,6 @@ function resolveWindowIcon(): string | undefined {
     }
   }
   return undefined;
-}
-
-function applyProductionCsp(): void {
-  if (isDev) return;
-  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-    callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        "Content-Security-Policy": [
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
-        ],
-      },
-    });
-  });
 }
 
 const ALLOWED_PERMISSIONS = new Set<string>(["clipboard-sanitized-write"]);
@@ -390,7 +391,7 @@ async function createWindow(): Promise<void> {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const allowed = externalNavigationUrl(url);
-    if (allowed) void shell.openExternal(allowed);
+    if (allowed) void opener.openExternal(allowed).catch(() => undefined);
     return { action: "deny" };
   });
   const rendererEntryPath = path.join(__dirname, "../renderer/index.html");
@@ -441,8 +442,20 @@ async function createWindow(): Promise<void> {
 
   // A renderer that is gone reports nothing more: its work would hold a quit
   // and keep the computer awake for good. `app_shutdown` stops what core still runs.
-  mainWindow.webContents.on("render-process-gone", () => {
+  // The page then loads again, unless it already did so within the guard.
+  let lastRendererReloadAt: number | null = null;
+  mainWindow.webContents.on("render-process-gone", (_event, details) => {
     applyWorkReport(IDLE_WORK);
+    const now = Date.now();
+    const reload = shouldReloadRenderer({
+      reason: details.reason,
+      quitting,
+      now,
+      lastReloadAt: lastRendererReloadAt,
+    });
+    if (!reload || win.isDestroyed()) return;
+    lastRendererReloadAt = now;
+    win.webContents.reload();
   });
 
   mainWindow.on("closed", () => {
@@ -524,7 +537,7 @@ async function handleInvoke(
     const title =
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const options: Electron.OpenDialogOptions = {
-      properties: ["openDirectory", "createDirectory"],
+      properties: ["openDirectory", "createDirectory", "dontAddToRecent"],
       ...(title ? { title } : {}),
       ...(defaultPath ? { defaultPath } : {}),
     };
@@ -542,7 +555,7 @@ async function handleInvoke(
       typeof params?.title === "string" && params.title.trim() ? params.title.trim() : undefined;
     const filters = parseOpenDialogFilters(params?.filters);
     const options: Electron.OpenDialogOptions = {
-      properties: ["openFile"],
+      properties: ["openFile", "dontAddToRecent"],
       ...(title ? { title } : {}),
       ...(filters ? { filters } : {}),
     };
@@ -557,7 +570,7 @@ async function handleInvoke(
 
   if (method === "reveal_in_file_manager") {
     const osPath = await resolveVaultMountOsPath(params, finiteTimeoutMs(timeoutMs));
-    await revealOsPathInFileManager(osPath, fs, shell);
+    await revealOsPathInFileManager(osPath, fs, opener);
     return null;
   }
 
@@ -566,7 +579,7 @@ async function handleInvoke(
     if (!isAbsoluteOsPath(target)) {
       throw new Error("open_path_failed: path must be absolute");
     }
-    await revealOsPathInFileManager(target, fs, shell);
+    await revealOsPathInFileManager(target, fs, opener);
     return null;
   }
 
@@ -576,15 +589,25 @@ async function handleInvoke(
     return null;
   }
 
+  if (method === "open_third_party_notices") {
+    const notices = thirdPartyNoticesPath(app.isPackaged, process.resourcesPath, app.getAppPath());
+    if (!fs.existsSync(notices)) {
+      throw new Error("open_path_failed: the third-party notices are missing");
+    }
+    const error = await opener.openPath(notices);
+    if (error) throw new Error(`open_path_failed: ${error}`);
+    return null;
+  }
+
   if (method === "winfsp_status") {
     return {
       applicable: process.platform === "win32",
-      installed: winFspRuntimeInstalled(),
+      installed: await winFspRuntimePresent(),
     };
   }
 
   if (method === "winfsp_install") {
-    if (process.platform !== "win32" || winFspRuntimeInstalled()) {
+    if (process.platform !== "win32" || (await winFspRuntimePresent())) {
       return { ok: true };
     }
     const script = winfspScriptCandidates(process.resourcesPath, app.getAppPath()).find((file) =>
@@ -592,7 +615,7 @@ async function handleInvoke(
     );
     if (!script) return { ok: false };
     const code = await runBundledWinFspInstaller(script);
-    return { ok: winfspInstallSucceeded(code) && winFspRuntimeInstalled() };
+    return { ok: winfspInstallSucceeded(code) && (await winFspRuntimePresent()) };
   }
 
   if (method === "fuse_status") {
@@ -622,13 +645,9 @@ async function handleInvoke(
   return daemonRpc(activeDaemon, method, params, finiteTimeoutMs(timeoutMs));
 }
 
-function winFspRuntimeInstalled(): boolean {
-  if (process.platform !== "win32") return true;
-  return winfspRuntimeDllPaths({
-    arch: process.arch,
-    programFiles: process.env.ProgramFiles,
-    programFilesX86: process.env["ProgramFiles(x86)"],
-  }).some((file) => fs.existsSync(file));
+function winFspRuntimePresent(): Promise<boolean> {
+  if (process.platform !== "win32") return Promise.resolve(true);
+  return winfspRuntimeInstalled(process.env, process.arch);
 }
 
 function fuseRuntimePresent(): boolean {
@@ -685,7 +704,6 @@ app.whenReady().then(() => {
   if (process.platform === "win32") {
     app.setAppUserModelId("com.upriv.desktop");
   }
-  applyProductionCsp();
   restrictPermissions();
   Menu.setApplicationMenu(isDev ? null : buildApplicationMenu());
   void createWindow().catch((error) => {

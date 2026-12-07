@@ -63,13 +63,18 @@ flowchart LR
 
 ## Versioning
 
-Released artifacts use [SemVer](https://semver.org/) `MAJOR.MINOR.PATCH`. Pre-1.0 (`0.y.z`) may still break; bump **minor** for notable features, **patch** for fixes. Tags look like `v0.1.0`.
+Released artifacts use [SemVer 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH` for stable releases, and dot-separated numeric pre-release identifiers before a release (`1.0.0-beta.1`, `1.0.0-beta.2`, `1.0.0-rc.1`, then `1.0.0`).
 
-The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev`.
+- Always separate the pre-release label and counter with a dot (`-beta.1`, `-beta.2`, `-beta.10` — never `-beta1`), so tools compare the counter numerically (`beta.10 > beta.2`) rather than alphabetically.
+- Official precedence: `0.2.2-beta < 1.0.0-beta.1 < 1.0.0-beta.2 < 1.0.0-rc.1 < 1.0.0 < 1.1.0 < 2.0.0-beta.1 < 2.0.0`. Do not publish a higher major pre-release (e.g. `2.0.0-beta`) before `1.0.0`, as SemVer and package managers treat `2.0.0-beta` as newer than `1.0.0`.
+- Until `1.0.0` stable ships, pre-releases (`0.x`, `1.0.0-beta.N`) may introduce breaking `.upriv/` format changes with no legacy migration path (migrate via Export/Import). After `1.0.0`, bump **major** for breaking changes, **minor** for backward-compatible features, and **patch** for fixes.
+- Git tags mirror `VERSION` with a `v` prefix (e.g. `v1.0.0-beta.1`, `v1.0.0-rc.1`, `v1.0.0`) and mark pre-releases as **Pre-release** on GitHub Releases.
 
-Release branches: `release/0.1.0` (dots, not underscores). Older names such as `release/0_0_1-beta` are historical.
+The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev` (and bump Android `expo.android.versionCode` in `dev/apps/mobile/app.json` on mobile releases).
 
-Hotfix that ships a patch: `hotfix/0.1.1-mount-hang`.
+Release branches: `release/1.0.0-beta.1`, `release/1.0.0` (dots, not underscores). Older names such as `release/0_0_1-beta` are historical.
+
+Hotfix that ships a patch: `hotfix/1.0.1-mount-hang`.
 
 ## Clone identity
 

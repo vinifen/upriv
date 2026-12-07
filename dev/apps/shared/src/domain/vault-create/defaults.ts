@@ -13,14 +13,14 @@ export const CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED: Readonly<
     | "archivePassword"
     | "archivePasswordValidated"
     | "archivePasswordTestFailed"
-    | "archiveProbeUnavailable"
+    | "archivePasswordTestError"
     | "vaultPasswordChoice"
   >
 > = {
   archivePassword: "",
   archivePasswordValidated: false,
   archivePasswordTestFailed: false,
-  archiveProbeUnavailable: false,
+  archivePasswordTestError: null,
   vaultPasswordChoice: "archive",
 };
 

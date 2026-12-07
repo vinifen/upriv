@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
+import { formatBytes } from "../../format/bytes";
 import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import contract from "../import-list.json";
 import {
@@ -11,6 +12,7 @@ import {
   importLeftOutList,
   importSourceReason,
   importSpaceShort,
+  importSpaceShortMessage,
   importStoppedOutCount,
   leftOutReport,
   parseImportBlocked,
@@ -352,6 +354,18 @@ describe("importSpaceShort", () => {
       importSpaceShort(new RpcError(VAULT_ERROR_CODES.IMPORT_SPACE_SHORT, "short")),
     ).toBeNull();
     expect(importSpaceShort(new RpcError("io_error", "disk full"))).toBeNull();
+  });
+
+  it("names both sizes in its message", () => {
+    const short = new RpcError(VAULT_ERROR_CODES.IMPORT_SPACE_SHORT, "short", {
+      needed: 9_000_000,
+      available: 1_000,
+    });
+    expect(importSpaceShortMessage(short)).toEqual({
+      key: "toast.import_space_short",
+      params: { needed: formatBytes(9_000_000), available: formatBytes(1_000) },
+    });
+    expect(importSpaceShortMessage(new RpcError("io_error", "disk full"))).toBeNull();
   });
 });
 

@@ -1,17 +1,30 @@
 //! WinFsp adapter over the open-session file API. Plaintext stays in RAM.
 //!
-//! The WinFsp DLL is loaded at runtime. The daemon does not link a WinFsp
-//! crate: the published crate is GPL-3.0 and its build script needs libclang.
-//! Upriv is MIT. A missing DLL fails the mount; the in-app file manager still
-//! works. The process keeps the DLL mapped after the first successful load.
+//! The WinFsp DLL is loaded at runtime, by its full path and never by name:
+//! from `bin\` of WinFsp's install folder (`InstallDir` of
+//! `HKLM\SOFTWARE\WinFsp`, read in the 32-bit view), where WinFsp's own loader
+//! finds it. The Electron shell looks there too before it offers WinFsp's
+//! installer. The DLL's own imports come from its folder and System32. The
+//! daemon does not link a WinFsp crate: the published crate is GPL-3.0 and its
+//! build script needs libclang. Upriv is MIT. A missing DLL fails the mount;
+//! the in-app file manager still works. The process keeps the DLL mapped after
+//! the first successful load.
 //!
 //! The volume is `WinFsp.Disk` on the directory the user chose. `WinFsp.Net`
 //! cannot mount on a directory. Thumbnail policy lives in [`super::explorer`].
+//!
+//! Every file and folder answers one security descriptor, made before the
+//! volume is created: only the account that opened the vault, SYSTEM, and
+//! Administrators may open them ([`super::access`]). WinFsp checks each open
+//! against it, so another account is refused through the junction and through
+//! the volume's own device name alike. Without it the volume does not mount.
+//! A change of permissions is accepted and changes nothing: the vault keeps
+//! none.
 
 #![allow(clippy::too_many_arguments)]
 
-use std::ffi::{c_void, OsStr};
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::{c_void, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -23,6 +36,7 @@ use crate::store::{
     file_name, is_reserved_logical, parent_logical, to_ui_path, VAULT_FS_MAX_INLINE_BYTES,
 };
 use crate::vault::fs as vfs;
+use crate::windows_security::{descriptor_from_sddl, ProcessUser};
 
 use super::explorer::{
     disk_device_name, nt_to_logical, rejected_file_name, renamed_open_path, reported_attributes,
@@ -36,6 +50,9 @@ const FILE_DELETE_ON_CLOSE: u32 = 0x0000_1000;
 const FSP_CLEANUP_DELETE: u32 = 0x01;
 
 const STATUS_SUCCESS: i32 = 0;
+/// A security query's buffer is shorter than the descriptor: WinFsp asks again
+/// with the length the answer gives.
+const STATUS_BUFFER_OVERFLOW: u32 = 0x8000_0005;
 /// `ERROR_INVALID_FUNCTION` from `FSCTL_SET_REPARSE_POINT` on exFAT and FAT.
 const STATUS_NOT_IMPLEMENTED: i32 = 0xC000_0002_u32 as i32;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
@@ -61,9 +78,20 @@ const SUPPORTS_POSIX_UNLINK_RENAME: u32 = 1 << 29;
 
 const USER_CONTEXT_OFFSET: usize = 8;
 
+/// Search the DLL's own folder for its imports, then System32.
+const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
+/// The predefined `HKEY_LOCAL_MACHINE`, sign-extended as Windows defines it.
+const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+/// Open the key in the 32-bit registry view, where WinFsp's installer writes it.
+const RRF_SUBKEY_WOW6432KEY: u32 = 0x0002_0000;
+const ERROR_SUCCESS: i32 = 0;
+
 #[link(name = "kernel32")]
 extern "system" {
-    fn LoadLibraryW(name: *const u16) -> *mut c_void;
+    fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const i8) -> *mut c_void;
     fn GetVolumePathNameW(file: *const u16, buffer: *mut u16, size: u32) -> i32;
     fn GetVolumeInformationW(
@@ -75,6 +103,19 @@ extern "system" {
         flags: *mut u32,
         fs_name: *mut u16,
         fs_name_size: u32,
+    ) -> i32;
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegGetValueW(
+        key: *mut c_void,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut c_void,
+        data_bytes: *mut u32,
     ) -> i32;
 }
 
@@ -267,7 +308,7 @@ struct Interface {
     can_delete: Option<CanDelete>,
     rename: Option<RenameFile>,
     get_security: Option<GetSecurity>,
-    set_security: UnusedOp,
+    set_security: Option<SetSecurity>,
     read_directory: Option<ReadDirectory>,
     resolve_reparse: UnusedOp,
     get_reparse: UnusedOp,
@@ -328,6 +369,7 @@ type SetFileSize = unsafe extern "C" fn(*mut c_void, *mut c_void, u64, u8, *mut 
 type CanDelete = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut u16) -> i32;
 type RenameFile = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut u16, *mut u16, u8) -> i32;
 type GetSecurity = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut usize) -> i32;
+type SetSecurity = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, *mut c_void) -> i32;
 type ReadDirectory = unsafe extern "C" fn(
     *mut c_void,
     *mut c_void,
@@ -357,7 +399,7 @@ static INTERFACE: Interface = Interface {
     can_delete: Some(can_delete),
     rename: Some(rename_file),
     get_security: Some(get_security),
-    set_security: None,
+    set_security: Some(set_security),
     read_directory: Some(read_directory),
     resolve_reparse: None,
     get_reparse: None,
@@ -386,18 +428,72 @@ fn dll_file_name() -> &'static str {
     }
 }
 
-fn dll_candidates() -> [String; 3] {
-    let file = dll_file_name();
-    [
-        file.to_string(),
-        format!(r"C:\Program Files (x86)\WinFsp\bin\{file}"),
-        format!(r"C:\Program Files\WinFsp\bin\{file}"),
-    ]
+/// `InstallDir` of `HKLM\SOFTWARE\WinFsp` in the 32-bit view.
+fn registry_install_dir() -> Option<PathBuf> {
+    let key = wide_z(r"SOFTWARE\WinFsp");
+    let value = wide_z("InstallDir");
+    let flags = RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY;
+    let mut bytes: u32 = 0;
+    // SAFETY: the names are NUL-terminated; a null data pointer asks only for
+    // the size in bytes, terminator included.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as *mut c_void,
+            key.as_ptr(),
+            value.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS || bytes == 0 {
+        return None;
+    }
+    let mut text = vec![0u16; (bytes as usize).div_ceil(2)];
+    let mut bytes = (text.len() * 2) as u32;
+    // SAFETY: `text` holds `bytes` writable bytes; RegGetValueW writes a
+    // NUL-terminated string within them or fails.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as *mut c_void,
+            key.as_ptr(),
+            value.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let end = text
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(text.len());
+    Some(PathBuf::from(OsString::from_wide(&text[..end])))
 }
 
-fn load_module(path: &str) -> Option<*mut c_void> {
-    let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
-    let handle = unsafe { LoadLibraryW(wide.as_ptr()) };
+/// The DLL in `bin\` of WinFsp's install folder. A folder that is not a full
+/// path gives none, so no DLL comes from a folder Windows would resolve
+/// against the current one.
+fn dll_path(install_dir: &Path) -> Option<PathBuf> {
+    install_dir
+        .is_absolute()
+        .then(|| install_dir.join("bin").join(dll_file_name()))
+}
+
+fn load_module(path: &Path) -> Option<*mut c_void> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide` is a NUL-terminated full path, which these search flags require.
+    let handle = unsafe {
+        LoadLibraryExW(
+            wide.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
     if handle.is_null() {
         None
     } else {
@@ -418,26 +514,16 @@ fn symbol<T>(module: *mut c_void, name: &[u8]) -> Option<T> {
 }
 
 fn load_api() -> Option<Api> {
-    for path in dll_candidates() {
-        let Some(module) = load_module(&path) else {
-            continue;
-        };
-        let Some(api) = (|| {
-            Some(Api {
-                create: symbol(module, b"FspFileSystemCreate\0")?,
-                delete: symbol(module, b"FspFileSystemDelete\0")?,
-                set_mount_point: symbol(module, b"FspFileSystemSetMountPoint\0")?,
-                remove_mount_point: symbol(module, b"FspFileSystemRemoveMountPoint\0")?,
-                start_dispatcher: symbol(module, b"FspFileSystemStartDispatcher\0")?,
-                stop_dispatcher: symbol(module, b"FspFileSystemStopDispatcher\0")?,
-                add_dir_info: symbol(module, b"FspFileSystemAddDirInfo\0")?,
-            })
-        })() else {
-            continue;
-        };
-        return Some(api);
-    }
-    None
+    let module = load_module(&dll_path(&registry_install_dir()?)?)?;
+    Some(Api {
+        create: symbol(module, b"FspFileSystemCreate\0")?,
+        delete: symbol(module, b"FspFileSystemDelete\0")?,
+        set_mount_point: symbol(module, b"FspFileSystemSetMountPoint\0")?,
+        remove_mount_point: symbol(module, b"FspFileSystemRemoveMountPoint\0")?,
+        start_dispatcher: symbol(module, b"FspFileSystemStartDispatcher\0")?,
+        stop_dispatcher: symbol(module, b"FspFileSystemStopDispatcher\0")?,
+        add_dir_info: symbol(module, b"FspFileSystemAddDirInfo\0")?,
+    })
 }
 
 fn ensure_api() -> Option<Api> {
@@ -512,6 +598,8 @@ struct Opened {
 struct EncryptedFs {
     root: VaultRoot,
     vault_id: String,
+    /// The descriptor every file and folder answers ([`owner_only_descriptor`]).
+    security: Vec<u8>,
     paths: Mutex<std::collections::HashMap<u64, String>>,
     next_id: AtomicU64,
 }
@@ -1064,6 +1152,29 @@ fn write_info(dst: *mut FileInfo, info: FileInfo) {
     }
 }
 
+/// Answers a WinFsp security query with `descriptor`. `size` holds the room in
+/// `buffer` and gets the descriptor's length; a buffer without room for it
+/// gets nothing and `STATUS_BUFFER_OVERFLOW`, and WinFsp asks again with that
+/// much room. A query without a buffer asks for the length alone.
+fn answer_security(
+    descriptor: &[u8],
+    buffer: *mut c_void,
+    size: *mut usize,
+) -> std::result::Result<(), i32> {
+    let len = descriptor.len();
+    unsafe {
+        let room = *size;
+        *size = len;
+        if len > room {
+            return Err(nt(STATUS_BUFFER_OVERFLOW));
+        }
+        if !buffer.is_null() {
+            std::ptr::copy_nonoverlapping(descriptor.as_ptr(), buffer.cast::<u8>(), len);
+        }
+    }
+    Ok(())
+}
+
 fn publish_open(
     fs: &EncryptedFs,
     snap: NodeSnap,
@@ -1105,22 +1216,20 @@ unsafe extern "C" fn get_security_by_name(
     fs: *mut c_void,
     file_name: *mut u16,
     attributes: *mut u32,
-    _security: *mut c_void,
+    security: *mut c_void,
     security_size: *mut usize,
 ) -> i32 {
     catch_status(|| {
         let fs = vault(fs)?;
         let logical = parse_nt(file_name)?;
         let attrs = fs.attributes_of(&logical)?;
-        unsafe {
-            if !attributes.is_null() {
-                *attributes = attrs;
-            }
-            if !security_size.is_null() {
-                *security_size = 0;
-            }
+        if !attributes.is_null() {
+            unsafe { *attributes = attrs };
         }
-        Ok(())
+        if security_size.is_null() {
+            return Ok(());
+        }
+        answer_security(&fs.security, security, security_size)
     })
 }
 
@@ -1401,18 +1510,30 @@ unsafe extern "C" fn rename_file(
 }
 
 unsafe extern "C" fn get_security(
-    _fs: *mut c_void,
+    fs: *mut c_void,
     _context: *mut c_void,
-    _security: *mut c_void,
+    security: *mut c_void,
     security_size: *mut usize,
 ) -> i32 {
     catch_status(|| {
         if security_size.is_null() {
             return Err(nt(STATUS_UNEXPECTED_IO_ERROR));
         }
-        unsafe { *security_size = 0 };
-        Ok(())
+        answer_security(&vault(fs)?.security, security, security_size)
     })
+}
+
+/// Accepts a change of permissions and keeps the mount's one descriptor: the
+/// vault stores none. A program that saves through `ReplaceFile` copies the
+/// old file's permissions onto the new one, and the save fails when that copy
+/// is refused.
+unsafe extern "C" fn set_security(
+    _fs: *mut c_void,
+    _context: *mut c_void,
+    _information: u32,
+    _descriptor: *mut c_void,
+) -> i32 {
+    STATUS_SUCCESS
 }
 
 unsafe extern "C" fn read_directory(
@@ -1500,6 +1621,16 @@ impl Drop for WinFspVolume {
     }
 }
 
+/// The descriptor every file and folder of the mount answers
+/// ([`super::access::owner_only_sddl`]), for the account this process runs
+/// as, in the self-relative form WinFsp copies.
+fn owner_only_descriptor() -> std::io::Result<Vec<u8>> {
+    let sid = ProcessUser::read()?.sid_text()?;
+    let sddl = super::access::owner_only_sddl(&sid)
+        .ok_or_else(|| std::io::Error::other("the account's SID does not read as a SID"))?;
+    descriptor_from_sddl(&sddl)
+}
+
 pub(super) fn spawn(
     root: VaultRoot,
     vault_id: String,
@@ -1508,9 +1639,15 @@ pub(super) fn spawn(
     let Some(api) = ensure_api() else {
         return Err(UprivError::MountDriverMissing);
     };
+    let security = owner_only_descriptor().map_err(|error| {
+        UprivError::VaultMountFailed(format!(
+            "WinFsp mount: the folder's security descriptor could not be made: {error}"
+        ))
+    })?;
     let fs = EncryptedFs {
         root,
         vault_id,
+        security,
         paths: Mutex::new(std::collections::HashMap::new()),
         next_id: AtomicU64::new(1),
     };
@@ -1630,20 +1767,34 @@ mod tests {
 
     #[test]
     fn an_installed_winfsp_dll_loads_the_symbols_we_call() {
-        if dll_candidates()
-            .iter()
-            .all(|path| load_module(path).is_none())
-        {
+        let Some(path) = registry_install_dir().and_then(|dir| dll_path(&dir)) else {
+            return;
+        };
+        if load_module(&path).is_none() {
             return;
         }
         assert!(load_api().is_some());
     }
 
     #[test]
-    fn dll_names_follow_the_process_and_a_missing_file_does_not_load() {
-        let name = dll_file_name();
-        assert!(dll_candidates().iter().all(|path| path.ends_with(name)));
-        assert!(load_module(r"C:\upriv-missing-winfsp\winfsp-x64.dll").is_none());
+    fn a_dll_that_is_not_there_does_not_load() {
+        assert!(load_module(Path::new(r"C:\upriv-missing-winfsp\winfsp-x64.dll")).is_none());
+    }
+
+    #[test]
+    fn the_dll_for_the_process_comes_from_a_full_install_folder_only() {
+        let file = dll_file_name();
+        assert_eq!(
+            dll_path(Path::new(r"D:\Tools\WinFsp\")),
+            Some(PathBuf::from(r"D:\Tools\WinFsp\bin").join(file))
+        );
+        assert_eq!(
+            dll_path(Path::new(r"\\server\share\WinFsp")),
+            Some(PathBuf::from(r"\\server\share\WinFsp\bin").join(file))
+        );
+        assert_eq!(dll_path(Path::new(r"\WinFsp")), None);
+        assert_eq!(dll_path(Path::new(r"C:WinFsp")), None);
+        assert_eq!(dll_path(Path::new("WinFsp")), None);
     }
 
     #[test]
@@ -1654,6 +1805,56 @@ mod tests {
         assert_eq!(already, r"C:\Users\me\workspace\test");
         let unc = decode_wide(&wide_z_os(Path::new(r"\\?\UNC\server\share\vault")));
         assert_eq!(unc, r"\\server\share\vault");
+    }
+
+    #[test]
+    fn the_mount_descriptor_is_owned_by_the_account_that_runs_upriv() {
+        let descriptor = owner_only_descriptor().expect("Windows accepts the mount's SDDL");
+        // `SECURITY_DESCRIPTOR_RELATIVE`: control at 2, then the offsets of the
+        // owner, the group, the SACL, and the DACL.
+        let offset = |at: usize| {
+            u32::from_le_bytes(descriptor[at..at + 4].try_into().expect("4 bytes")) as usize
+        };
+        let control = u16::from_le_bytes([descriptor[2], descriptor[3]]);
+        assert_ne!(control & 0x1000, 0, "the DACL is protected");
+        assert_ne!(offset(16), 0, "a DACL");
+        let owner = offset(4);
+        // A SID is 8 bytes, then 4 for each of its sub-authorities.
+        let owner_sid = &descriptor[owner..owner + 8 + 4 * usize::from(descriptor[owner + 1])];
+        let user = ProcessUser::read().expect("the process token names its account");
+        let sid = user.sid().cast::<u8>().cast_const();
+        let user_sid = unsafe { std::slice::from_raw_parts(sid, 8 + 4 * usize::from(*sid.add(1))) };
+        assert_eq!(owner_sid, user_sid);
+    }
+
+    #[test]
+    fn a_security_query_follows_the_winfsp_size_rule() {
+        let descriptor = [1u8, 2, 3, 4];
+
+        let mut short = [0u8; 2];
+        let mut size = short.len();
+        assert_eq!(
+            answer_security(&descriptor, short.as_mut_ptr().cast(), &mut size),
+            Err(nt(STATUS_BUFFER_OVERFLOW))
+        );
+        assert_eq!(size, descriptor.len());
+        assert_eq!(short, [0, 0]);
+
+        let mut room = [0u8; 8];
+        let mut size = room.len();
+        assert_eq!(
+            answer_security(&descriptor, room.as_mut_ptr().cast(), &mut size),
+            Ok(())
+        );
+        assert_eq!(size, descriptor.len());
+        assert_eq!(room[..descriptor.len()], descriptor);
+
+        let mut size = descriptor.len();
+        assert_eq!(
+            answer_security(&descriptor, std::ptr::null_mut(), &mut size),
+            Ok(())
+        );
+        assert_eq!(size, descriptor.len());
     }
 
     #[test]

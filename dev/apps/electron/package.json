@@ -7,12 +7,13 @@
   "homepage": "https://github.com/vinifen/upriv",
   "author": "ViniciusFn <https://github.com/vinifen>",
   "main": "dist/main.js",
+  "desktopName": "upriv-electron.desktop",
   "type": "commonjs",
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
-    "build:main": "tsc -p tsconfig.json",
+    "build:main": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "node ../../js-lint/bin/run.mjs eslint . --max-warnings 0",
@@ -21,19 +22,21 @@
     "format:check": "node ../../js-lint/bin/run.mjs prettier --check .",
     "dev": "concurrently -k \"npm run dev --prefix ../desktop\" \"wait-on -t 30000 http-get://localhost:1420 && npm run build:main && electron . --dev --no-sandbox\"",
     "start": "npm run build:main && electron . --no-sandbox",
-    "pack": "npm run build:main && electron-builder --dir",
-    "dist": "npm run build:main && electron-builder",
-    "dist:linux": "npm run build:main && electron-builder --linux deb AppImage",
-    "dist:win": "node ./scripts/fetch-winfsp.cjs && npm run build:main && electron-builder --win nsis portable"
+    "build:notices": "node ../../scripts/third-party-notices.mjs desktop",
+    "pack": "npm run build:main && npm run build:notices && electron-builder --dir",
+    "dist": "npm run build:main && npm run build:notices && electron-builder",
+    "dist:linux": "npm run build:main && npm run build:notices && electron-builder --linux deb AppImage",
+    "dist:win": "node ./scripts/fetch-winfsp.cjs && npm run build:main && npm run build:notices && electron-builder --win nsis portable"
   },
   "devDependencies": {
+    "@electron/fuses": "1.8.0",
     "@types/node": "22.15.3",
     "concurrently": "9.1.2",
-    "electron": "45.5.0",
-    "electron-builder": "25.1.8",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
     "rcedit": "5.0.2",
     "typescript": "5.7.3",
-    "vitest": "^3.2.4",
+    "vitest": "3.2.7",
     "wait-on": "8.0.3"
   },
   "build": {
@@ -44,6 +47,9 @@
     "afterAllArtifactBuild": "./scripts/wrap-appimage.cjs",
     "directories": {
       "output": "../../target/release/bundle/electron"
+    },
+    "toolsets": {
+      "appimage": "0.0.0"
     },
     "files": [
       "dist/**/*",
@@ -73,6 +79,10 @@
       {
         "from": "build/icons/icon.png",
         "to": "icons/icon.png"
+      },
+      {
+        "from": "../../target/notices/desktop/THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
       }
     ],
     "linux": {
@@ -83,13 +93,31 @@
       "category": "Utility",
       "maintainer": "Upriv <upriv@users.noreply.github.com>",
       "icon": "build/icons",
-      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-      "desktop": {
-        "StartupWMClass": "upriv-electron"
-      }
+      "artifactName": "${productName}-${version}-${os}-${arch}.${ext}"
+    },
+    "appImage": {
+      "executableArgs": []
     },
     "deb": {
-      "afterInstall": "build/linux/afterInstall.tpl"
+      "afterInstall": "build/linux/afterInstall.tpl",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2t64 | libasound2",
+        "libc6 (>= 2.28)"
+      ],
+      "recommends": [
+        "libappindicator3-1",
+        "fuse3"
+      ]
     },
     "win": {
       "target": [
@@ -101,8 +129,9 @@
           "from": "build/winfsp",
           "to": "winfsp",
           "filter": [
-            "winfsp-2.1.25156.msi",
-            "install-winfsp.ps1"
+            "winfsp-2.2.26323.msi",
+            "install-winfsp.ps1",
+            "NOTICE.txt"
           ]
         }
       ],

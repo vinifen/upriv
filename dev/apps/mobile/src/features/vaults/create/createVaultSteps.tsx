@@ -3,7 +3,7 @@ import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   createVaultChoosesStoreSettings,
-  createVaultErrorI18nKey,
+  createVaultErrorMessage,
   createVaultErrorsForField,
   createVaultImportNeedsArchivePassword,
   createVaultImportNeedsRename,
@@ -26,6 +26,7 @@ import {
   type CreateVaultDraft,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
+  type ErrorMessage,
   type PasswordWeakness,
   type VaultGroup,
 } from "@upriv/shared";
@@ -35,7 +36,7 @@ import {
   subscribeImportFolderListing,
 } from "@/platform/native/contentTreeImport";
 import { useCreateVaultService } from "@/platform/services";
-import { useTranslation, type I18nKey } from "@/i18n";
+import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { LongTextInput } from "@/components/LongTextInput";
@@ -150,22 +151,27 @@ export function renderCreateVaultStep(
   }
 }
 
-function FieldErrors({ errors }: { errors: readonly CreateVaultValidationCode[] }) {
+function FieldErrors({
+  errors,
+  testError = null,
+}: {
+  errors: readonly CreateVaultValidationCode[];
+  /** Why the `.7z` password test could not tell. */
+  testError?: ErrorMessage | null;
+}) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   if (errors.length === 0) return null;
   return (
     <View accessibilityRole="alert" style={styles.fieldErrors}>
-      {errors.map((code) => (
-        <Text key={code} style={[typography.caption, { color: colors.onErrorContainer }]}>
-          {t(
-            createVaultErrorI18nKey(code) as I18nKey,
-            code === "too_long" || code === "group_name_too_long"
-              ? { max: String(VAULT_DISPLAY_NAME_MAX_LENGTH) }
-              : undefined,
-          )}
-        </Text>
-      ))}
+      {errors.map((code) => {
+        const message = createVaultErrorMessage(code, testError);
+        return (
+          <Text key={code} style={[typography.caption, { color: colors.onErrorContainer }]}>
+            {t(message.key, message.params)}
+          </Text>
+        );
+      })}
     </View>
   );
 }
@@ -584,12 +590,15 @@ function CreateVaultPasswordStep({
                 archivePassword,
                 archivePasswordValidated: false,
                 archivePasswordTestFailed: false,
-                archiveProbeUnavailable: false,
+                archivePasswordTestError: null,
               })
             }
           />
           {sealsWithArchivePassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
-          <FieldErrors errors={createVaultErrorsForField(errors, "archivePassword")} />
+          <FieldErrors
+            errors={createVaultErrorsForField(errors, "archivePassword")}
+            testError={draft.archivePasswordTestError}
+          />
           <View style={styles.row}>
             {testingPassword ? (
               <>

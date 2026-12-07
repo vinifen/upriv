@@ -47,7 +47,7 @@ Install once on the machine that will run the Windows build.
 
 Optional:
 
-- **WinFsp** — runtime for an encrypted vault's unlocked folder. `dist:win` downloads the official unmodified installer `winfsp-2.1.25156.msi` (SHA-256 `073a70e00f77423e34bed98b86e600def93393ba5822204fac57a29324db9f7a`) into both the NSIS setup and the portable exe. Upriv does not install it at startup. Turning on unlocked folders for encrypted vaults, or an encrypted vault's attach that finds the driver missing, asks Windows to install `winfsp-x64.dll` (ARM64: `winfsp-a64.dll`, 32-bit: `winfsp-x86.dll`) when it is missing. Windows shows one administrator prompt, because the driver is installed for the machine. Declining that prompt leaves the switch unchanged, or the vault in the in-app file manager, which keeps working. Uninstalling Upriv leaves WinFsp installed. A development `./r d` launch can run the same installer from `apps/electron/build/winfsp/` after `fetch-winfsp.cjs`. The daemon loads the DLL from `PATH`, then `C:\Program Files (x86)\WinFsp\bin`, then `C:\Program Files\WinFsp\bin`. The volume is a disk mount on the directory you chose (`WinFsp.Disk`). A network WinFsp volume cannot be mounted on a directory. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
+- **WinFsp** — runtime for an encrypted vault's unlocked folder. `dist:win` downloads the official unmodified installer `winfsp-2.2.26323.msi` (SHA-256 `36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19`) into both the NSIS setup and the portable exe, with `NOTICE.txt` beside it (WinFsp's license and the source of that release). Upriv does not install it at startup. Turning on unlocked folders for encrypted vaults, or an encrypted vault's attach that finds the driver missing, asks Windows to install `winfsp-x64.dll` (ARM64: `winfsp-a64.dll`, 32-bit: `winfsp-x86.dll`) when it is missing. Windows shows one administrator prompt, because the driver is installed for the machine. Declining that prompt leaves the switch unchanged, or the vault in the in-app file manager, which keeps working. Uninstalling Upriv leaves WinFsp installed. A development `./r d` launch can run the same installer from `apps/electron/build/winfsp/` after `fetch-winfsp.cjs`. The daemon loads the DLL by its full path only, never by name: from `bin\` of WinFsp's install folder (`InstallDir` of `HKLM\SOFTWARE\WinFsp`, in the 32-bit registry view, where WinFsp's own loader finds it), wherever WinFsp was installed; the DLL's own imports come from its folder and System32. The Electron shell reads that same value (`reg.exe export`, whose UTF-16 file keeps a folder name in any language) and offers the installer only when the DLL is not there. At start the daemon limits every DLL it loads by name to its own folder and System32 (`SetDefaultDllDirectories`), never the current folder or `PATH`. The Electron shell starts PowerShell, reg, cmd, and Windows Terminal by full paths too (`%SystemRoot%\System32\…`, and Windows Terminal's app alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`). The volume is a disk mount on the directory you chose (`WinFsp.Disk`). A network WinFsp volume cannot be mounted on a directory. Only the account that opened the vault, SYSTEM, and Administrators may open its files. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
 - **Windows Developer Mode** — only needed if you turn `signAndEditExecutable` back to `true` (electron-builder’s `winCodeSign` cache uses symlinks). Current packaging does **not** require it (see [Icons](#windows-icons-exe--start--taskbar)).
 
 ### MSVC environment (required for `cargo`)
@@ -72,14 +72,17 @@ Without vcvars you often see linker errors (`link.exe` not found) when building 
 ## One-time dependency install
 
 ```bat
-cd C:\path\to\upriv\dev\apps\desktop
-npm install
+cd C:\path\to\upriv\dev\apps\shared
+npm ci
+
+cd ..\desktop
+npm ci
 
 cd ..\electron
-npm install
+npm ci
 ```
 
-Rust crates resolve on first `cargo` / `npm run daemon:build:release` (no separate Cargo install at `dev/` root beyond rustup).
+Cargo downloads the Rust crates the first time a step needs them (`npm run daemon:build:release`, then the notices step's `cargo metadata`), at the versions `Cargo.lock` pins; nothing beyond rustup needs installing.
 
 ---
 
@@ -95,11 +98,11 @@ npm run electron:build:win
 That script runs, in order:
 
 1. `node scripts/sync-version.mjs` — sync repo-root `VERSION` into manifests  
-2. `npm run build:electron --prefix apps/desktop` — typecheck + Vite Electron renderer → `apps/desktop/renderer-out/`  
-3. `npm run daemon:build:release` — `cargo build --release -p upriv-daemon -p upriv-fuse` → `target/release/upriv-daemon.exe` (the Linux package also copies `libupriv_fuse.so` from that directory; Windows does not ship the helper)  
-4. `npm run dist:win --prefix apps/electron` — compile Electron main (`tsc`) + `electron-builder --win nsis portable`
+2. `npm run build:electron --prefix apps/desktop` — typecheck + Vite Electron renderer → `apps/desktop/renderer-out/`, with the package list of its bundle → `target/notices/renderer-packages.json`  
+3. `npm run daemon:build:release` — `cargo build --release --locked -p upriv-daemon -p upriv-fuse` → `target/release/upriv-daemon.exe` (the Linux package also copies `libupriv_fuse.so` from that directory; Windows does not ship the helper). The C runtime is linked into the exe (`+crt-static` in `dev/.cargo/config.toml`), so it runs without the Visual C++ runtime installed; `dumpbin /dependents upriv-daemon.exe` lists no `VCRUNTIME140.dll`  
+4. `npm run dist:win --prefix apps/electron` — download the pinned WinFsp MSI (`fetch-winfsp.cjs`, checked against its SHA-256), compile Electron main (`tsc`), write the third-party notices (`npm run build:notices` → `target/notices/desktop/THIRD-PARTY-NOTICES.txt` and its stamp `target/notices/desktop.sha256`), then `electron-builder --win nsis portable`
 
-Rebuild **packaging only** (renderer + daemon already fresh):
+Rebuild **packaging only** (renderer + daemon already fresh; `dist:win` writes the notices again, from the window's last build):
 
 ```bat
 cd apps\electron
@@ -115,15 +118,21 @@ VERSION                 (repository root)
     │ sync-version (from dev/)
     ▼
 apps/desktop  ──build:electron──►  renderer-out/     (React UI for Electron)
+                                   + target/notices/renderer-packages.json
 apps/.../upriv-daemon ──release──► target/release/upriv-daemon.exe
 apps/electron ──tsc──► dist/main.js + preload
+apps/electron ──build:notices──► target/notices/desktop/THIRD-PARTY-NOTICES.txt
+                                 + its stamp, target/notices/desktop.sha256
          │
          └─ electron-builder
                • packs renderer + main into win-unpacked/
                • extraResources: daemon → resources/bin/
                • extraResources: icons → resources/icons/
+               • extraResources: notices → resources/THIRD-PARTY-NOTICES.txt
                • win extraResources: official WinFsp MSI → resources/winfsp/
-               • afterPack: embed icon.ico into Upriv.exe (rcedit)
+               • afterPack: stop when the notices are missing or no longer
+                 match their stamp; Electron's fuses; embed icon.ico into
+                 Upriv.exe (rcedit)
                • NSIS setup + portable wrappers
 ```
 
@@ -228,10 +237,10 @@ That path is **not** set up in this repo by default. Prefer a **Windows PC, Wind
 Same prerequisites as a physical Windows host. In CI:
 
 1. Use an image with Node 22 + rustup + VS Build Tools (or `ilammy/msvc-dev-cmd` / equivalent).  
-2. `npm ci` in `apps/desktop` and `apps/electron`.  
+2. `npm ci` in `apps/shared`, `apps/desktop`, and `apps/electron`.  
 3. Run `npm run electron:build:win` from `dev/` with MSVC env.  
 4. Upload `target/release/bundle/electron/*-setup-*.exe` and `*-portable-*.exe` as artifacts.  
-5. First CI run will download Electron (and npm deps, including the vendored `rcedit` exe) into caches; allow network. Pack time does **not** fetch rcedit from GitHub.
+5. First CI run will download Electron, the npm deps (including the vendored `rcedit` exe), and the Rust crates into caches; allow network. Pack time does **not** fetch rcedit from GitHub.
 
 ### macOS
 
@@ -243,7 +252,7 @@ DMG only, **on a Mac** (`electron-builder --mac`). Not produced by `electron:bui
 
 - [ ] Node 22.13+, rustup toolchain, VS Build Tools installed  
 - [ ] `vcvars64` / x64 Native Tools shell active  
-- [ ] `npm install` in `apps/desktop` and `apps/electron`  
+- [ ] `npm ci` in `apps/shared`, `apps/desktop`, and `apps/electron`  
 - [ ] `cd dev` → `npm run electron:build:win`  
 - [ ] Confirm log line: `[afterPack] embedded Windows icon into Upriv.exe`  
 - [ ] Artifacts under `dev/target/release/bundle/electron/`  
@@ -263,6 +272,7 @@ DMG only, **on a Mac** (`electron-builder --mac`). Not produced by `electron:bui
 | Atom icon in Explorer / Start | Icon not embedded, or **old install** | Ensure afterPack ran; reinstall new setup; clear icon cache |
 | Atom in taskbar only while running | Runtime icon path missing | Confirm `resources/icons/icon.ico` in install; check `main.ts` icon resolution |
 | `upriv-daemon not found` at runtime | Daemon missing from pack | Full `electron:build:win` so release `upriv-daemon.exe` exists before pack |
+| `[afterPack] the package holds no third-party notices`, or `… are out of date (<files>)` | electron-builder run without the notices step, or the named files changed since it ran (a lockfile, the window's package list, `VERSION`) | `npm run build:notices` in `apps\electron` after the window build, or the full `electron:build:win` |
 | Portable data in wrong place | Expected beside exe | Portable sets `PORTABLE_EXECUTABLE_DIR`; keep the exe on a writable folder |
 | SmartScreen warning | Unsigned binary | Expected without cert; optional future signing |
 
@@ -277,6 +287,7 @@ DMG only, **on a Mac** (`electron-builder --mac`). Not produced by `electron:bui
 | `dev/apps/electron/package.json` → `"build"` | electron-builder targets, icons, `signAndEditExecutable` |
 | `dev/apps/electron/scripts/fetch-winfsp.cjs` | Downloads the pinned official WinFsp MSI before `dist:win` |
 | `dev/apps/electron/build/winfsp/install-winfsp.ps1` | Elevated `msiexec` of that MSI, run when unlocked folders for encrypted vaults are turned on, or an attach finds the driver missing |
-| `dev/apps/electron/scripts/afterPack.cjs` | Windows icon embed + Linux AppImage wrap |
+| `dev/scripts/third-party-notices.mjs` | Writes the third-party notices and their stamp (`npm run build:notices` in `apps/electron`) |
+| `dev/apps/electron/scripts/afterPack.cjs` | Notices check + Electron's fuses + Windows icon embed + Linux AppImage wrap |
 | `dev/apps/electron/build/icons/` | PNG/ICO brand assets |
 | `dev/apps/electron/src/main.ts` | Window icon, AppUserModelId, setAppDetails |

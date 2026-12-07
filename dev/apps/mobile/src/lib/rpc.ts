@@ -252,7 +252,10 @@ async function settleInvocation(
   }
 }
 
-/** This device as core knows it: whether it has an ID, its device name, its system. */
+/**
+ * This device as core knows it: its ID when it has one, its system, and the
+ * name its OS gives itself.
+ */
 export async function rpcDeviceInfo(): Promise<DeviceInfo> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.DEVICE_INFO);
   const device = parseDeviceInfo(raw);

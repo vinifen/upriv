@@ -26,6 +26,8 @@ pub mod store;
 mod sys_memory;
 pub mod time;
 pub mod vault;
+#[cfg(windows)]
+mod windows_security;
 
 #[cfg(test)]
 mod test_support;
@@ -88,26 +90,25 @@ pub use vault::{
     parse_backup_import_path, plain_deletions, plain_leftover, plain_record_forget, plain_send,
     plain_status, plain_sync, plain_unsend, probe_import_zip_bytes, probe_import_zip_path,
     probe_logical_seven_zip, probe_logical_seven_zip_path, promote_backup_save,
-    read_import_archive_bytes, read_import_zip_bytes_settings, read_import_zip_settings,
-    rebuild_vault, remove_plain_leftover, rename_backup, rename_vault, save_backup_now,
-    search_data_folder, set_plain_observer, seven_zip_export_available, sweep_unfinished,
-    unlocked_destination, unlocked_folder_info, update_blobs, vault_disk_usage, vault_key_status,
-    vault_list_item, wait_for_partial_wipes, wait_for_previous_app, AttachAnswer, AttachDecision,
-    BackupDeleteOutcome, BackupDeletingEntry, BackupEntry, BackupListing, BackupSection,
-    BackupSkip, BlobsUpdate, BlockedItems, Checks, ChosenItem, CloseState, CloseVaultOutcome,
-    DataFolderApplied, DataFolderApply, DataFolderContent, DataFolderDetails, DataFolderExport,
-    DataFolderSearch, DataFolderStatus, DataFolderView, DeleteMode, EmbeddedVaultSettings,
-    ExportInclude, ExportedFile, FolderDetails, FolderStatus, FsDeleted, FsMoved, HeldFile,
-    HeldItem, ImportEnd, ImportExtras, ImportUnreadable, ImportZipProbe, ImportedInto,
-    ImportedVault, KdfChangeResult, KeyCopies, KeyStatus, OsFolder, OutsideBackups,
-    PasswordChangeFinishResult, PasswordChangeResult, PlainCloseSummary, PlainFolderClass,
-    PlainLeftover, PlainObserver, PlainRecordState, PlainRecordView, PlainStatus, PlainSyncReport,
-    PlainTotals, PlainUnsend, PlainWipe, PreviewFit, PreviewKind, SavedBackup, SectionDevice,
-    SectionKind, SevenZipProbe, Sizes, StatusList, StorageChangeResult, StorageReset,
-    StoreZipSettings, UnlockedDestination, UnlockedFolderConfirm, UnlockedFolderInfo,
-    VaultDeleteOutcome, VaultDiskUsage, VaultListItem, VaultOpened, VaultPersistence, VaultRebuild,
-    VaultRenameResult, VaultWelcome, ZipImportClass, BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES,
-    WELCOME_README_LOGICAL_PATH,
+    read_import_zip_bytes_settings, read_import_zip_settings, rebuild_vault, remove_plain_leftover,
+    rename_backup, rename_vault, save_backup_now, search_data_folder, set_plain_observer,
+    seven_zip_export_available, sweep_unfinished, unlocked_destination, unlocked_folder_info,
+    update_blobs, vault_disk_usage, vault_key_status, vault_list_item, wait_for_partial_wipes,
+    wait_for_previous_app, AttachAnswer, AttachDecision, BackupDeleteOutcome, BackupDeletingEntry,
+    BackupEntry, BackupListing, BackupSection, BackupSkip, BlobsUpdate, BlockedItems, Checks,
+    ChosenItem, CloseState, CloseVaultOutcome, DataFolderApplied, DataFolderApply,
+    DataFolderContent, DataFolderDetails, DataFolderExport, DataFolderSearch, DataFolderStatus,
+    DataFolderView, DeleteMode, EmbeddedVaultSettings, ExportInclude, ExportedFile, FolderDetails,
+    FolderStatus, FsDeleted, FsMoved, HeldFile, HeldItem, ImportEnd, ImportExtras,
+    ImportUnreadable, ImportZipProbe, ImportedInto, ImportedVault, KdfChangeResult, KeyCopies,
+    KeyStatus, OsFolder, OutsideBackups, PasswordChangeFinishResult, PasswordChangeResult,
+    PlainCloseSummary, PlainFolderClass, PlainLeftover, PlainObserver, PlainRecordState,
+    PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe, PreviewFit,
+    PreviewKind, SavedBackup, SectionDevice, SectionKind, SevenZipProbe, Sizes, StatusList,
+    StorageChangeResult, StorageReset, StoreZipSettings, UnlockedDestination,
+    UnlockedFolderConfirm, UnlockedFolderInfo, VaultDeleteOutcome, VaultDiskUsage, VaultListItem,
+    VaultOpened, VaultPersistence, VaultRebuild, VaultRenameResult, VaultWelcome, ZipImportClass,
+    BACKUP_NAME_MAX_CHARS, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH,
 };
 
 /// Application version (from repo-root `VERSION`, set in build.rs).

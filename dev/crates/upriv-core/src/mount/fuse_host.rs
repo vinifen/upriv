@@ -1,7 +1,9 @@
 //! Loads `libupriv_fuse.so` at mount time and serves its callbacks.
 //!
-//! The daemon binary does not link `libfuse3`. A missing library fails this
-//! mount and leaves the in-app file manager running.
+//! Neither the daemon nor the helper links a FUSE library: the helper mounts
+//! through `fusermount3` (or `fusermount`) and `/dev/fuse`. A helper that is
+//! missing or does not load fails this mount and leaves the in-app file
+//! manager running.
 
 use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -80,14 +82,10 @@ pub(crate) fn library_beside(exe: &Path) -> PathBuf {
     }
 }
 
-/// A helper that cannot load because a system FUSE library is missing is
-/// a missing driver; any other load failure is the helper's own.
+/// The helper links no FUSE library, so a load failure is the helper's own;
+/// a missing driver shows when the helper mounts ([`mount_error`]).
 pub(crate) fn library_error(detail: &str) -> UprivError {
-    if detail.to_ascii_lowercase().contains("libfuse") {
-        UprivError::MountDriverMissing
-    } else {
-        UprivError::VaultMountFailed(format!("FUSE mount helper failed to load: {detail}"))
-    }
+    UprivError::VaultMountFailed(format!("FUSE mount helper failed to load: {detail}"))
 }
 
 /// Map a mount-time helper error into [`UprivError::MountDriverMissing`] when
@@ -235,6 +233,14 @@ fn io_errno(error: &UprivError) -> i32 {
     }
 }
 
+/// Runs one callback for the C helper. A panic inside answers `EIO` and goes
+/// no further: unwinding into the helper would abort the daemon, with every
+/// vault open in it. A session whose lock the panic poisoned refuses every
+/// later call (`with_open_session`).
+fn catch_errno(body: impl FnOnce() -> i32) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or(libc::EIO)
+}
+
 /// The new name is a path under `new_parent`, the same check create uses.
 fn relocate_refused(from: &str, new_parent: &str, new_name: &str) -> bool {
     is_reserved_logical(from) || is_reserved_logical(&child_logical(new_parent, new_name))
@@ -265,6 +271,15 @@ fn vault_root(ptr: *const c_char) -> std::result::Result<VaultRoot, i32> {
 }
 
 unsafe extern "C" fn host_stat(
+    root: *const c_char,
+    vault_id: *const c_char,
+    logical: *const c_char,
+    out: *mut FuseStat,
+) -> i32 {
+    catch_errno(|| unsafe { serve_stat(root, vault_id, logical, out) })
+}
+
+unsafe fn serve_stat(
     root: *const c_char,
     vault_id: *const c_char,
     logical: *const c_char,
@@ -318,6 +333,16 @@ unsafe extern "C" fn host_list(
     visit: unsafe extern "C" fn(ctx: *mut libc::c_void, path: *const c_char, is_dir: u8),
     ctx: *mut libc::c_void,
 ) -> i32 {
+    catch_errno(|| unsafe { serve_list(root, vault_id, parent, visit, ctx) })
+}
+
+unsafe fn serve_list(
+    root: *const c_char,
+    vault_id: *const c_char,
+    parent: *const c_char,
+    visit: unsafe extern "C" fn(ctx: *mut libc::c_void, path: *const c_char, is_dir: u8),
+    ctx: *mut libc::c_void,
+) -> i32 {
     let (root, vault_id, parent) = match (vault_root(root), text(vault_id), text(parent)) {
         (Ok(root), Ok(vault_id), Ok(parent)) => (root, vault_id, parent),
         _ => return libc::EINVAL,
@@ -352,6 +377,20 @@ unsafe extern "C" fn host_list(
 }
 
 unsafe extern "C" fn host_read_range(
+    root: *const c_char,
+    vault_id: *const c_char,
+    logical: *const c_char,
+    offset: u64,
+    size: u64,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    catch_errno(|| unsafe {
+        serve_read_range(root, vault_id, logical, offset, size, out_ptr, out_len)
+    })
+}
+
+unsafe fn serve_read_range(
     root: *const c_char,
     vault_id: *const c_char,
     logical: *const c_char,
@@ -398,6 +437,12 @@ unsafe extern "C" fn host_read_range(
 }
 
 unsafe extern "C" fn host_free_buf(ptr: *mut u8, len: usize) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        serve_free_buf(ptr, len)
+    }));
+}
+
+unsafe fn serve_free_buf(ptr: *mut u8, len: usize) {
     if ptr.is_null() {
         return;
     }
@@ -408,6 +453,17 @@ unsafe extern "C" fn host_free_buf(ptr: *mut u8, len: usize) {
 }
 
 unsafe extern "C" fn host_write_range(
+    root: *const c_char,
+    vault_id: *const c_char,
+    logical: *const c_char,
+    offset: u64,
+    data: *const u8,
+    len: usize,
+) -> i32 {
+    catch_errno(|| unsafe { serve_write_range(root, vault_id, logical, offset, data, len) })
+}
+
+unsafe fn serve_write_range(
     root: *const c_char,
     vault_id: *const c_char,
     logical: *const c_char,
@@ -441,12 +497,25 @@ unsafe extern "C" fn host_mkdir(
     vault_id: *const c_char,
     logical: *const c_char,
 ) -> i32 {
+    catch_errno(|| unsafe { serve_mkdir(root, vault_id, logical) })
+}
+
+unsafe fn serve_mkdir(root: *const c_char, vault_id: *const c_char, logical: *const c_char) -> i32 {
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
         vfs::fs_mkdir(root, vault_id, &to_ui_path(logical)).map(|_| ())
     })
 }
 
 unsafe extern "C" fn host_create_file(
+    root: *const c_char,
+    vault_id: *const c_char,
+    parent: *const c_char,
+    name: *const c_char,
+) -> i32 {
+    catch_errno(|| unsafe { serve_create_file(root, vault_id, parent, name) })
+}
+
+unsafe fn serve_create_file(
     root: *const c_char,
     vault_id: *const c_char,
     parent: *const c_char,
@@ -472,12 +541,29 @@ unsafe extern "C" fn host_truncate(
     logical: *const c_char,
     size: u64,
 ) -> i32 {
+    catch_errno(|| unsafe { serve_truncate(root, vault_id, logical, size) })
+}
+
+unsafe fn serve_truncate(
+    root: *const c_char,
+    vault_id: *const c_char,
+    logical: *const c_char,
+    size: u64,
+) -> i32 {
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
         vfs::fs_set_len(root, vault_id, &to_ui_path(logical), size).map(|_| ())
     })
 }
 
 unsafe extern "C" fn host_delete(
+    root: *const c_char,
+    vault_id: *const c_char,
+    logical: *const c_char,
+) -> i32 {
+    catch_errno(|| unsafe { serve_delete(root, vault_id, logical) })
+}
+
+unsafe fn serve_delete(
     root: *const c_char,
     vault_id: *const c_char,
     logical: *const c_char,
@@ -492,12 +578,27 @@ unsafe extern "C" fn host_rmdir(
     vault_id: *const c_char,
     logical: *const c_char,
 ) -> i32 {
+    catch_errno(|| unsafe { serve_rmdir(root, vault_id, logical) })
+}
+
+unsafe fn serve_rmdir(root: *const c_char, vault_id: *const c_char, logical: *const c_char) -> i32 {
     call_logical(root, vault_id, logical, |root, vault_id, logical| {
         vfs::fs_rmdir(root, vault_id, &to_ui_path(logical)).map(|_| ())
     })
 }
 
 unsafe extern "C" fn host_relocate(
+    root: *const c_char,
+    vault_id: *const c_char,
+    from: *const c_char,
+    new_parent: *const c_char,
+    new_name: *const c_char,
+    replace: u8,
+) -> i32 {
+    catch_errno(|| unsafe { serve_relocate(root, vault_id, from, new_parent, new_name, replace) })
+}
+
+unsafe fn serve_relocate(
     root: *const c_char,
     vault_id: *const c_char,
     from: *const c_char,
@@ -534,6 +635,10 @@ unsafe extern "C" fn host_relocate(
 }
 
 unsafe extern "C" fn host_flush(root: *const c_char, vault_id: *const c_char) -> i32 {
+    catch_errno(|| unsafe { serve_flush(root, vault_id) })
+}
+
+unsafe fn serve_flush(root: *const c_char, vault_id: *const c_char) -> i32 {
     let (root, vault_id) = match (vault_root(root), text(vault_id)) {
         (Ok(root), Ok(vault_id)) => (root, vault_id),
         _ => return libc::EINVAL,
@@ -565,9 +670,17 @@ fn call_logical(
 
 #[cfg(test)]
 mod tests {
-    use super::{io_errno, library_beside, library_error, mount_error, relocate_refused};
+    use super::{
+        catch_errno, io_errno, library_beside, library_error, mount_error, relocate_refused,
+    };
     use crate::error::UprivError;
     use std::path::Path;
+
+    #[test]
+    fn a_panic_in_a_callback_is_an_io_error() {
+        assert_eq!(catch_errno(|| panic!("callback")), libc::EIO);
+        assert_eq!(catch_errno(|| libc::ENOENT), libc::ENOENT);
+    }
 
     #[test]
     fn library_sits_beside_the_daemon() {
@@ -578,11 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_libfuse_is_the_install_message() {
-        assert!(matches!(
-            library_error("libfuse3.so.3: cannot open shared object file"),
-            UprivError::MountDriverMissing
-        ));
+    fn a_helper_that_does_not_load_is_a_mount_failure() {
         assert!(matches!(
             library_error("libupriv_fuse.so: undefined symbol"),
             UprivError::VaultMountFailed(detail) if detail.contains("failed to load")

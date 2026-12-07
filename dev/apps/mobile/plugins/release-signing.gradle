@@ -1,0 +1,151 @@
+// Release signing of the Android app, applied by `withReleaseSigning.js`.
+//
+// A release is signed with the Upriv release key, never with the template's
+// debug key, which every React Native project shares. The key is a PKCS #12
+// store, `upriv-release.p12`, in one folder outside the repository:
+// `.upriv-signing` in the home folder, or the absolute path the Gradle property
+// `uprivReleaseKeyDir` names. Its password is the Gradle property
+// `uprivReleaseStorePassword` when set, else the `storePassword` of
+// `upriv-release.properties` in the same folder.
+//
+// The first release build that finds neither the key nor a password for it
+// makes the key, writes its random password to that file, and asks for a
+// backup of the folder: every later version must be signed with the same key
+// to install over the one people already have. A build that finds a password
+// and no key stops, since that key is missing, not new. Every release build
+// names the SHA-256 of the key it signs with. Debug builds keep the template's
+// debug key.
+
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+def uprivKeyDirProperty = findProperty('uprivReleaseKeyDir')?.toString()
+def uprivKeyDir = uprivKeyDirProperty
+    ? new File(uprivKeyDirProperty)
+    : new File(System.getProperty('user.home'), '.upriv-signing')
+if (!uprivKeyDir.isAbsolute()) {
+    throw new GradleException("uprivReleaseKeyDir must be an absolute path, not ${uprivKeyDirProperty}")
+}
+def uprivKeyFile = new File(uprivKeyDir, 'upriv-release.p12')
+def uprivPasswordFile = new File(uprivKeyDir, 'upriv-release.properties')
+def uprivAlias = 'upriv'
+
+def uprivPassword = findProperty('uprivReleaseStorePassword')?.toString()
+if (!uprivPassword && uprivPasswordFile.isFile()) {
+    def saved = new Properties()
+    uprivPasswordFile.withInputStream { saved.load(it) }
+    uprivPassword = saved.getProperty('storePassword')
+}
+// Only a folder with neither the key nor a password for it gets a new key,
+// under this random password.
+def uprivMakesKey = !uprivPassword && !uprivKeyFile.exists()
+if (uprivMakesKey) {
+    def random = new byte[32]
+    new SecureRandom().nextBytes(random)
+    uprivPassword = random.encodeHex().toString()
+}
+
+android {
+    signingConfigs {
+        release {
+            storeFile = uprivKeyFile
+            storeType = 'pkcs12'
+            storePassword = uprivPassword
+            keyAlias = uprivAlias
+            keyPassword = uprivPassword
+        }
+    }
+}
+
+def uprivOwnerOnly = { File target, String permissions ->
+    if (FileSystems.getDefault().supportedFileAttributeViews().contains('posix')) {
+        try {
+            Files.setPosixFilePermissions(target.toPath(), PosixFilePermissions.fromString(permissions))
+        } catch (IOException ignored) {
+            // A drive without Unix permissions keeps its own.
+        }
+    }
+}
+
+def uprivMakeKey = {
+    if (!uprivKeyDir.isDirectory() && !uprivKeyDir.mkdirs()) {
+        throw new GradleException("Could not make the folder ${uprivKeyDir} for the release key")
+    }
+    uprivOwnerOnly(uprivKeyDir, 'rwx------')
+    def windows = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+    def keytool = new File(System.getProperty('java.home'), windows ? 'bin/keytool.exe' : 'bin/keytool')
+    // keytool writes under another name, which the key leaves only once it is whole.
+    def made = new File(uprivKeyDir, 'upriv-release.p12.new')
+    made.delete()
+    // The password reaches keytool through its environment, never its arguments.
+    def command = new ProcessBuilder(
+        keytool.path, '-genkeypair', '-keystore', made.path, '-storetype', 'pkcs12',
+        '-alias', uprivAlias, '-keyalg', 'RSA', '-keysize', '4096', '-validity', '10000',
+        '-dname', 'CN=Upriv',
+        '-storepass:env', 'UPRIV_RELEASE_STORE_PASSWORD', '-keypass:env', 'UPRIV_RELEASE_STORE_PASSWORD')
+    command.environment().put('UPRIV_RELEASE_STORE_PASSWORD', uprivPassword)
+    command.redirectErrorStream(true)
+    def process = command.start()
+    process.outputStream.close()
+    def output = process.inputStream.text
+    if (process.waitFor() != 0) {
+        made.delete()
+        throw new GradleException("keytool could not make the release key in ${uprivKeyDir}:\n${output}")
+    }
+    uprivPasswordFile.text = "storePassword=${uprivPassword}\n"
+    uprivOwnerOnly(uprivPasswordFile, 'rw-------')
+    // Never over a key: the move fails when the name is taken.
+    Files.move(made.toPath(), uprivKeyFile.toPath())
+    uprivOwnerOnly(uprivKeyFile, 'rw-------')
+}
+
+def uprivFingerprint = {
+    def store = KeyStore.getInstance('PKCS12')
+    try {
+        uprivKeyFile.withInputStream { store.load(it, uprivPassword.toCharArray()) }
+    } catch (IOException error) {
+        throw new GradleException("The release key in ${uprivKeyDir} does not open with its password: ${error.message}")
+    }
+    def certificate = store.getCertificate(uprivAlias)
+    if (certificate == null) {
+        throw new GradleException("${uprivKeyFile} holds no key named ${uprivAlias}")
+    }
+    MessageDigest.getInstance('SHA-256').digest(certificate.encoded)
+        .collect { String.format('%02X', it) }
+        .join(':')
+}
+
+def uprivReleaseKey = tasks.register('uprivReleaseKey') {
+    description = 'Makes the Upriv release key in a folder that has none, and names the key a release is signed with.'
+    doLast {
+        if (uprivMakesKey) {
+            uprivMakeKey()
+            logger.quiet("""
+Made the Upriv release key in ${uprivKeyDir}
+SHA-256 ${uprivFingerprint()}
+Back up this folder now and keep it private. Every later version must be signed
+with this key to install over the one people already have.
+""")
+            return
+        }
+        if (!uprivKeyFile.exists()) {
+            throw new GradleException("""No release key in ${uprivKeyDir}, though a password for one is set.
+Copy upriv-release.p12 back into that folder from its backup: a release signed with
+another key does not install over the versions people already have. To make a new
+key anyway, delete upriv-release.properties and unset uprivReleaseStorePassword.""")
+        }
+        if (!uprivPassword) {
+            throw new GradleException(
+                "The release key in ${uprivKeyDir} has no password: put upriv-release.properties back beside it, or set uprivReleaseStorePassword.")
+        }
+        logger.lifecycle("Signing with the Upriv release key in ${uprivKeyDir} (SHA-256 ${uprivFingerprint()})")
+    }
+}
+
+tasks.matching { it.name in ['validateSigningRelease', 'packageRelease', 'signReleaseBundle'] }.configureEach {
+    dependsOn uprivReleaseKey
+}

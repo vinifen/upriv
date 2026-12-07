@@ -77,7 +77,7 @@ path = "../crypto-common-0.2.2"
 package = "crypto-common"
 
 [dependencies.const-oid]
-version = "0.10"
+path = "../const-oid-0.10.3"
 optional = true
 
 [dependencies.ctutils]

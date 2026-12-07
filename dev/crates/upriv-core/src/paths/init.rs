@@ -447,6 +447,8 @@ pub fn initialize_vault_root_with_bootstrap(
 ) -> Result<VaultRoot> {
     let dir = dir.as_ref();
     crate::host_fs::create_dir_all(dir)?;
+    // Only its owner may enter a new `.upriv`; one already there keeps its mode.
+    crate::host_fs::create_dir_all_private(dir.join(".upriv"))?;
 
     let settings_path = dir.join(VAULT_ROOT_SETTINGS_REL);
     if !settings_path.host_is_file() {
@@ -490,6 +492,24 @@ mod tests {
         let _ = initialize_vault_root(dir.path()).unwrap();
         let raw = crate::host_fs::read_to_string(&settings).unwrap();
         assert_eq!(raw, "[package]\nversion = 1\n[ui]\nlocale = \"es\"\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_upriv_is_its_owner_s_alone_and_one_already_there_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let dir = tempfile::tempdir().unwrap();
+        initialize_vault_root(dir.path()).unwrap();
+        assert_eq!(mode(&dir.path().join(".upriv")), 0o700);
+
+        let shared = tempfile::tempdir().unwrap();
+        let upriv = shared.path().join(".upriv");
+        std::fs::create_dir(&upriv).unwrap();
+        std::fs::set_permissions(&upriv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        initialize_vault_root(shared.path()).unwrap();
+        assert_eq!(mode(&upriv), 0o755);
     }
 
     #[test]

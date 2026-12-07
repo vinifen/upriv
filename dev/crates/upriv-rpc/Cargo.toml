@@ -15,4 +15,4 @@ upriv-core = { path = "../upriv-core" }
 zeroize = "=1.9.2"
 
 [dev-dependencies]
-tempfile = "3"
+tempfile = "=3.27.0"

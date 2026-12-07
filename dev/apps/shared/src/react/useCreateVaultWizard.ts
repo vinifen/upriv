@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import {
+  archiveTestErrorMessage,
   buildCreateVaultResult,
   canSubmitCreateVault,
   CREATE_VAULT_STEPS,
@@ -19,7 +20,6 @@ import {
   createVaultWizardReducer,
   firstInvalidCreateVaultField,
   isJobCancelled,
-  isRpcError,
   MODAL_OPEN_MS,
   newJobId,
   NO_CREATE_VAULT_LISTS,
@@ -33,7 +33,6 @@ import {
   shouldBumpVaultRootEpoch,
   shouldSelectCreateVaultFocusText,
   validateCreateVaultStep,
-  VAULT_ERROR_CODES,
   vaultPublicText,
   type CreateVaultDraft,
   type CreateVaultLists,
@@ -46,6 +45,7 @@ import {
   type CreateVaultStepId,
   type VaultGroup,
 } from "../domain";
+import type { I18nKey } from "../i18n/catalog";
 import type { ImportPackageProbe } from "../services/vault-create/CreateVaultService";
 import { scheduleAnimationFrame, scheduleTimeout } from "./schedule";
 import { usePasswordWeakness } from "./usePasswordWeakness";
@@ -88,6 +88,11 @@ export interface UseCreateVaultWizardOptions {
     importFile: { path: string; fileName: string; kind?: "file" | "backup" },
     job: string,
   ) => Promise<ImportPackageProbe>;
+  /**
+   * The app's copy of a failure (`desktopErrorI18nKey`, `mobileErrorI18nKey`):
+   * what the field under a `.7z`'s password says when its test cannot tell.
+   */
+  errorKey: (error: unknown) => I18nKey;
   /** Ask core to stop the job `job` (`job_cancel`). */
   stopJob: (job: string) => Promise<void>;
   /** Classify a `.zip` and load the settings it carries. A `.7z` waits for its password. */
@@ -96,7 +101,10 @@ export interface UseCreateVaultWizardOptions {
     fileName: string;
     kind?: "file" | "backup";
   }) => Promise<ImportZipClassification | null>;
-  /** Missing or incomplete vault-root. Does not mark the zip as rejected. */
+  /**
+   * Missing or incomplete vault-root, found by a `.zip`'s read or a `.7z`'s
+   * password test. Neither marks its file or its password.
+   */
   onVaultRootFailure?: (error: unknown) => void;
 }
 
@@ -114,6 +122,7 @@ export function useCreateVaultWizard<
   onCreate,
   onClose,
   testImportPassword,
+  errorKey,
   stopJob,
   readImportPackageSettings,
   onVaultRootFailure,
@@ -329,8 +338,8 @@ export function useCreateVaultWizard<
       let ok = false;
       let embedded: EmbeddedVaultSettings | null = null;
       let vaultName: string | null = null;
-      let unavailable = false;
-      let stopped = false;
+      /** What the test threw instead of an answer. */
+      let failure: { error: unknown } | null = null;
       try {
         const probed = await testImportPassword(
           password,
@@ -345,19 +354,37 @@ export function useCreateVaultWizard<
         embedded = probed.embedded;
         vaultName = probed.vaultName;
       } catch (error) {
-        stopped = isJobCancelled(error);
-        unavailable = !(isRpcError(error) && error.code === VAULT_ERROR_CODES.WRONG_PASSWORD);
+        failure = { error };
       }
       if (passwordTestJob.current === job) passwordTestJob.current = null;
       if (passwordTestGen.current !== generation) return;
       setPasswordTestStartedAt(null);
       // A password or a file changed while the test ran: its answer is not about them.
       const current = draftRef.current;
-      if (stopped || current.archivePassword !== password || current.importFilePath !== path) {
+      if (
+        (failure && isJobCancelled(failure.error)) ||
+        current.archivePassword !== password ||
+        current.importFilePath !== path
+      ) {
         dispatch({ type: "importPasswordTestStopped" });
         return;
       }
-      dispatch({ type: "importPasswordTestFinished", ok, unavailable });
+      if (failure) {
+        const { error } = failure;
+        // The data folder is gone: the Gate takes over, and the step stays as it was.
+        if (shouldBumpVaultRootEpoch(error)) {
+          dispatch({ type: "importPasswordTestStopped" });
+          onVaultRootFailure?.(error);
+          return;
+        }
+        dispatch({
+          type: "importPasswordTestFinished",
+          ok: false,
+          error: archiveTestErrorMessage(error, errorKey(error)),
+        });
+        return;
+      }
+      dispatch({ type: "importPasswordTestFinished", ok });
       if (!ok) return;
       const snapshot = settingsSnapshot.current ?? draftRef.current;
       if (vaultName) {
@@ -370,7 +397,7 @@ export function useCreateVaultWizard<
       }
       if (embedded) dispatch({ type: "embeddedSettings", embedded, snapshot });
     })();
-  }, [state.draft, testImportPassword]);
+  }, [state.draft, testImportPassword, errorKey, onVaultRootFailure]);
 
   /** Stop the `.7z` test in flight. Its own call ends it, with nothing marked or filled. */
   const stopTestImportPassword = useCallback(() => {

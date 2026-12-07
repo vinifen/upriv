@@ -9,10 +9,12 @@
 //! one-worker LZMA2 archive therefore holds a few chunks of plaintext at a
 //! time; several LZMA2 workers queue up to a block, which the RAM check counts.
 //! Files are grouped into 7z blocks that close at [`SEVEN_ZIP_BLOCK_BYTES`]
-//! (one block with `solid`). Each block, and the encrypted header, gets its own
-//! random AES salt and IV, so files that start alike do not encrypt alike. The
-//! AES key is derived once per block, so small files share a block instead of
-//! each paying that derivation.
+//! (one block with `solid`). The archive has one random AES salt, and each
+//! block, and the encrypted header, its own random IV, so files that start
+//! alike do not encrypt alike. The key takes 2^24 SHA-256 rounds
+//! ([`SEVEN_ZIP_AES_CYCLES_POWER`]), derived once per pack and once per thread
+//! that reads the archive, since every block shares the salt. Each thread
+//! wipes the key it derived when its work ends ([`AesKeyWipe`]).
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
@@ -21,6 +23,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 
+use rand::RngCore;
 use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, Password, SourceReader};
 use zeroize::Zeroizing;
@@ -53,9 +56,54 @@ const SEVEN_ZIP_BLOCK_BYTES: u64 = 64 * 1024 * 1024;
 /// LZMA2 coder state beyond its window and match finder: price tables, the
 /// optimum array, and the range coder buffer.
 const LZMA_CODER_BYTES: u64 = 1024 * 1024;
+/// The archive's AES key takes 2^24 SHA-256 rounds over its salt and
+/// password, the most 7-Zip reads and 32 times its own default. Every guess
+/// at the password pays them.
+const SEVEN_ZIP_AES_CYCLES_POWER: u8 = 24;
 
 pub fn seven_zip_export_available() -> bool {
     true
+}
+
+/// Wipes the `.7z` AES key the calling thread derived, with the fingerprint
+/// of the password it came from, when it goes out of scope. Each `.7z` job,
+/// and each thread that reads an archive, holds one, so no key outlives the
+/// work that derived it.
+pub(super) struct AesKeyWipe;
+
+impl Drop for AesKeyWipe {
+    fn drop(&mut self) {
+        sevenz_rust2::clear_aes_key_cache();
+    }
+}
+
+/// What every block of one archive, and its header, derive the AES key from:
+/// the `.7z` password and the archive's one random salt.
+struct PackKey {
+    password: Password,
+    salt: [u8; 16],
+}
+
+impl PackKey {
+    fn new(archive_password: &[u8]) -> Result<Self> {
+        let password = sevenz_password(archive_password)?;
+        let mut salt = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        Ok(Self { password, salt })
+    }
+
+    /// The AES coder of one block, or of the header: the archive's salt and a
+    /// fresh random IV.
+    fn coder(&self) -> AesEncoderOptions {
+        let mut iv = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut iv);
+        AesEncoderOptions {
+            password: self.password.clone(),
+            iv,
+            salt: self.salt,
+            num_cycles_power: SEVEN_ZIP_AES_CYCLES_POWER,
+        }
+    }
 }
 
 pub(crate) fn sevenz_password(password: &[u8]) -> Result<Password> {
@@ -86,65 +134,19 @@ pub(crate) fn sevenz_member_name_unsafe(name: &str) -> bool {
         .any(|part| part.is_empty() || part == "." || part == "..")
 }
 
-/// Working space for a `.7z` decoder beyond the compressed archive.
-const SEVEN_ZIP_DECODE_SLACK: u64 = 64 * 1024 * 1024;
-
-/// Cores LZMA2 may use. Extra threads each keep their own encoder or decoder,
-/// so the count stays inside what the RAM check can still refuse.
-pub(crate) fn seven_zip_cpu_threads() -> u32 {
+/// Cores LZMA2 may use. Extra threads each keep their own encoder, so the
+/// count stays inside what the RAM check can still refuse.
+fn seven_zip_cpu_threads() -> u32 {
     let cores = std::thread::available_parallelism()
         .map(|count| u32::try_from(count.get()).unwrap_or(1))
         .unwrap_or(1);
     cores.clamp(1, 8)
 }
 
-/// How many of `cores` fit in `available` when each one costs `per_thread`
-/// on top of `fixed`. Unknown RAM stays on one thread. A budget that cannot
-/// hold even one thread still returns 1 so the caller fails closed.
-pub(crate) fn threads_that_fit(
-    cores: u32,
-    available: Option<u64>,
-    per_thread: u64,
-    fixed: u64,
-) -> u32 {
-    let cores = cores.clamp(1, 8);
-    let Some(available) = available else {
-        return 1;
-    };
-    let mut fit = 1u32;
-    for threads in 1..=cores {
-        let needed = fixed.saturating_add(per_thread.saturating_mul(u64::from(threads)));
-        if available >= needed {
-            fit = threads;
-        } else {
-            break;
-        }
-    }
-    fit
-}
-
-/// Decoder threads for an import, from one reading of free RAM: as many as
-/// fit at [`SEVEN_ZIP_DECODE_SLACK`] each. Fails closed when not even one
-/// fits, or the system does not report free RAM. The archive length is not
-/// part of this; a caller that loads the archive into a `Vec` checks it on
-/// its own.
-pub(crate) fn seven_zip_decode_threads() -> Result<u32> {
-    decode_threads_in(seven_zip_cpu_threads(), mem_available_bytes())
-}
-
-fn decode_threads_in(cores: u32, available: Option<u64>) -> Result<u32> {
-    let threads = threads_that_fit(cores, available, SEVEN_ZIP_DECODE_SLACK, 0);
-    ensure_available_ram(
-        available,
-        SEVEN_ZIP_DECODE_SLACK.saturating_mul(u64::from(threads)),
-    )?;
-    Ok(threads)
-}
-
 /// Window of an LZMA2 encoder at `level`, which is also the chunk each
 /// worker compresses on its own.
 fn lzma_dict_bytes(level: u8) -> u64 {
-    // `lzma-rust2` 0.16 `LzmaOptions::PRESET_TO_DICT_SIZE`.
+    // `lzma-rust2` 0.26 `LzmaOptions::PRESET_TO_DICT_SIZE`.
     const PRESETS: [u64; 10] = [
         1 << 18,
         1 << 20,
@@ -161,7 +163,7 @@ fn lzma_dict_bytes(level: u8) -> u64 {
 }
 
 /// Entries in the encoder's 4-byte hash table for a `dict`-byte window
-/// (`Hash234::get_hash4_size` in `lzma-rust2` 0.16).
+/// (`Hash234::get_hash4_size` in `lzma-rust2` 0.26).
 fn lzma_hash4_entries(dict: u64) -> u64 {
     let mut h = u32::try_from(dict.saturating_sub(1)).unwrap_or(u32::MAX);
     h |= h >> 1;
@@ -176,10 +178,9 @@ fn lzma_hash4_entries(dict: u64) -> u64 {
     u64::from(h) + 1
 }
 
-/// Bytes one LZMA2 encoder allocates at `level` in `lzma-rust2` 0.16: its
+/// Bytes one LZMA2 encoder allocates at `level` in `lzma-rust2` 0.26: its
 /// window, the match finder (hash tables, plus a chain for presets 0–3 or a
-/// binary tree for 4–9), and the coder state. The crate's own
-/// `get_memory_usage` adds bytes to KiB, so it is not used.
+/// binary tree for 4–9), and the coder state.
 fn lzma_encoder_bytes(level: u8) -> u64 {
     let dict = lzma_dict_bytes(level);
     // The dictionary, up to 4 KiB of lookahead on each side, the longest
@@ -380,20 +381,6 @@ fn ensure_available_ram(available: Option<u64>, needed: u64) -> Result<()> {
     }
 }
 
-/// Fails closed unless free RAM holds `needed` bytes now.
-pub(crate) fn ensure_free_ram(needed: u64) -> Result<()> {
-    ensure_available_ram(mem_available_bytes(), needed)
-}
-
-pub(crate) fn try_vec_with_capacity(bytes: u64) -> Result<Vec<u8>> {
-    let cap = usize::try_from(bytes).map_err(|_| UprivError::InsufficientRamExport)?;
-    let mut buf = Vec::new();
-    if buf.try_reserve(cap.max(64 * 1024)).is_err() {
-        return Err(UprivError::InsufficientRamExport);
-    }
-    Ok(buf)
-}
-
 fn map_io_error(err: std::io::Error) -> UprivError {
     if err.kind() == ErrorKind::OutOfMemory {
         UprivError::InsufficientRamExport
@@ -425,16 +412,13 @@ pub(super) fn archive_member_name(logical: &str) -> Result<String> {
     Ok(logical.to_string())
 }
 
-/// AES (with a fresh random salt and IV) over the content coder.
+/// AES (the archive's salt, a fresh random IV) over the content coder.
 fn content_methods(
     opts: &VaultSevenZipSection,
-    password: Password,
+    key: &PackKey,
     threads: u32,
 ) -> Vec<sevenz_rust2::EncoderConfiguration> {
-    let mut aes_opts = AesEncoderOptions::new(password);
-    // 7-Zip CLI default is 2^19 SHA-256 iterations (`7zAES:19`).
-    aes_opts.num_cycles_power = 19;
-    let aes = aes_opts.into();
+    let aes = key.coder().into();
     let level = u32::from(opts.compression_level.min(9));
     let data = if opts.archive_mode == VaultArchiveMode::EncryptOnly {
         EncoderMethod::COPY.into()
@@ -478,13 +462,8 @@ pub(super) fn logical_member(vault_folder: &str, logical: &str) -> String {
 }
 
 fn push_directory<W: Write + Seek>(writer: &mut ArchiveWriter<W>, name: &str) -> Result<()> {
-    let mut entry = ArchiveEntry::new_directory(name);
-    // sevenz-rust2 0.20.2 writes the anti-item bit inverted (`has_anti |= !is_anti`),
-    // so a normal directory is stored as an anti-item. Setting the flag makes
-    // the writer omit that bit and import reads a directory. Re-check on upgrade.
-    entry.is_anti_item = true;
     writer
-        .push_archive_entry::<std::io::Empty>(entry, None)
+        .push_archive_entry::<std::io::Empty>(ArchiveEntry::new_directory(name), None)
         .map_err(map_sevenz_error)?;
     Ok(())
 }
@@ -608,7 +587,7 @@ fn push_blocks<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     queue: &Receiver<Zeroizing<Vec<u8>>>,
     opts: &VaultSevenZipSection,
-    password: &Password,
+    key: &PackKey,
     vault_folder: &str,
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
@@ -627,8 +606,8 @@ fn push_blocks<W: Write + Seek>(
                 file_size(node),
             )));
         }
-        // Each block is sealed with its own salt and IV.
-        writer.set_content_methods(content_methods(opts, password.clone(), plan.threads));
+        // Each block is sealed with its own IV.
+        writer.set_content_methods(content_methods(opts, key, plan.threads));
         writer
             .push_archive_entries(entries, readers)
             .map_err(map_sevenz_error)?;
@@ -636,13 +615,13 @@ fn push_blocks<W: Write + Seek>(
     Ok(())
 }
 
-/// `.upriv-config/` as the archive's first block, with its own salt and IV. A
-/// password test reads it without decoding a vault file, also in a solid
-/// archive, whose vault files share one block after this one.
+/// `.upriv-config/` as the archive's first block, with its own IV. A password
+/// test reads it without decoding a vault file, also in a solid archive, whose
+/// vault files share one block after this one.
 fn push_config_block<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     opts: &VaultSevenZipSection,
-    password: &Password,
+    key: &PackKey,
     layout: ArchiveLayout<'_>,
 ) -> Result<()> {
     if layout.config_files.is_empty() {
@@ -655,7 +634,7 @@ fn push_config_block<W: Write + Seek>(
         entries.push(ArchiveEntry::new_file(&name));
         readers.push(SourceReader::new(Cursor::new(file.bytes.as_slice())));
     }
-    writer.set_content_methods(content_methods(opts, password.clone(), 1));
+    writer.set_content_methods(content_methods(opts, key, 1));
     writer
         .push_archive_entries(entries, readers)
         .map_err(map_sevenz_error)?;
@@ -669,7 +648,7 @@ fn push_file_blocks<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     source: LogicalSource<'_>,
     opts: &VaultSevenZipSection,
-    password: &Password,
+    key: &PackKey,
     vault_folder: &str,
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
@@ -682,7 +661,7 @@ fn push_file_blocks<W: Write + Seek>(
             .spawn_scoped(scope, move || {
                 decrypt_in_order(source, files, decrypted, job)
             })?;
-        let pushed = push_blocks(writer, &queue, opts, password, vault_folder, plan, job);
+        let pushed = push_blocks(writer, &queue, opts, key, vault_folder, plan, job);
         // Without its reader the worker stops at its next chunk.
         drop(queue);
         let read = worker
@@ -705,8 +684,9 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
     plan: &SevenZipPackPlan<'_>,
     job: &Job,
 ) -> Result<(W, Vec<String>)> {
+    let _wipe = AesKeyWipe;
     job.ensure_running()?;
-    let password = sevenz_password(archive_password)?;
+    let key = PackKey::new(archive_password)?;
     // The coder's small writes land in the buffer; the stop is checked as it
     // empties, at most one buffer away.
     let buffered = BufWriter::with_capacity(ARCHIVE_WRITE_BUFFER, job.writer(dest));
@@ -724,19 +704,19 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
         }
     }
     job.set_total(plan.bytes);
-    push_config_block(&mut writer, opts, &password, layout)?;
+    push_config_block(&mut writer, opts, &key, layout)?;
     let unreadable = push_file_blocks(
         &mut writer,
         source,
         opts,
-        &password,
+        &key,
         layout.vault_folder,
         plan,
         job,
     )?;
     job.ensure_running()?;
-    // The header is sealed with its own salt and IV.
-    writer.set_content_methods(content_methods(opts, password, plan.threads));
+    // The header is sealed with its own IV.
+    writer.set_content_methods(content_methods(opts, &key, plan.threads));
     let buffered = writer.finish().map_err(map_io_error)?;
     let dest = buffered
         .into_inner()
@@ -1009,36 +989,6 @@ mod tests {
     }
 
     #[test]
-    fn import_decoder_threads_fit_free_ram_or_fail_closed() {
-        let slack = SEVEN_ZIP_DECODE_SLACK;
-        assert_eq!(decode_threads_in(4, Some(slack * 3)).unwrap(), 3);
-        assert_eq!(decode_threads_in(4, Some(slack * 9)).unwrap(), 4);
-        for available in [Some(slack / 2), None] {
-            assert!(matches!(
-                decode_threads_in(4, available),
-                Err(UprivError::InsufficientRamExport)
-            ));
-        }
-    }
-
-    #[test]
-    fn threads_stop_when_the_next_worker_would_not_fit() {
-        let slack = 64 * 1024 * 1024;
-        assert_eq!(threads_that_fit(4, None, slack, 0), 1);
-        assert_eq!(threads_that_fit(4, Some(slack / 2), slack, 0), 1);
-        assert_eq!(threads_that_fit(4, Some(slack * 3), slack, 0), 3);
-        assert_eq!(threads_that_fit(4, Some(slack * 9), slack, 0), 4);
-        let dict = 16 * 1024 * 1024;
-        let fixed = 40 * 1024 * 1024;
-        assert_eq!(threads_that_fit(8, Some(fixed + dict), dict, fixed), 1);
-        assert_eq!(threads_that_fit(8, Some(fixed + dict * 2), dict, fixed), 2);
-        assert_eq!(
-            threads_that_fit(8, Some(fixed + dict * 2 - 1), dict, fixed),
-            1
-        );
-    }
-
-    #[test]
     fn lzma_dict_follows_the_encoder_presets() {
         assert_eq!(lzma_dict_bytes(0), 1 << 18);
         assert_eq!(lzma_dict_bytes(3), 1 << 22);
@@ -1132,10 +1082,115 @@ mod tests {
         close_vault(&root, &imported).unwrap();
     }
 
+    /// The AES properties of each block of `archive`, then of its encrypted
+    /// header, whose coder sits in the descriptor the start header points to.
+    /// Reading the header leaves its key on this thread.
+    fn aes_properties(archive: &[u8]) -> Vec<Vec<u8>> {
+        let aes = EncoderMethod::ID_AES256_SHA256;
+        let password = sevenz_password(PASSWORD).unwrap();
+        let header = sevenz_rust2::Archive::read(&mut Cursor::new(archive), &password).unwrap();
+        let mut found: Vec<Vec<u8>> = header
+            .blocks
+            .iter()
+            .flat_map(|block| &block.coders)
+            .filter(|coder| coder.encoder_method_id() == aes)
+            .map(|coder| coder.properties().to_vec())
+            .collect();
+        let offset = u64::from_le_bytes(archive[12..20].try_into().unwrap());
+        let size = u64::from_le_bytes(archive[20..28].try_into().unwrap());
+        let start = usize::try_from(32 + offset).unwrap();
+        let descriptor = &archive[start..start + usize::try_from(size).unwrap()];
+        let at = descriptor
+            .windows(aes.len())
+            .position(|window| window == aes)
+            .expect("an encrypted header");
+        let len = usize::from(descriptor[at + aes.len()]);
+        let props = at + aes.len() + 1;
+        found.push(descriptor[props..props + len].to_vec());
+        found
+    }
+
+    #[test]
+    fn every_block_and_the_header_share_the_archive_salt_each_with_its_own_iv() {
+        let (_tmp, root) = closed_vault(&[("/a.bin", b"alpha"), ("/b.bin", b"beta")]);
+        let one_file_per_block = PackLimits {
+            block_bytes: 1,
+            ..roomy(1)
+        };
+        let pack = || {
+            pack_into(
+                &root,
+                Cursor::new(Vec::new()),
+                &VaultSevenZipSection::default(),
+                one_file_per_block,
+                &Job::untracked(),
+            )
+            .unwrap()
+            .0
+            .into_inner()
+        };
+        let first = pack();
+        assert!(
+            !sevenz_rust2::clear_aes_key_cache(),
+            "the pack kept its key"
+        );
+        let coders = aes_properties(&first);
+        assert!(sevenz_rust2::clear_aes_key_cache());
+        // Two blocks, then the header.
+        assert_eq!(coders.len(), 3);
+        for props in &coders {
+            assert_eq!(props.len(), 34);
+            assert_eq!(props[0] & 0x3F, SEVEN_ZIP_AES_CYCLES_POWER);
+            assert_eq!(props[2..18], coders[0][2..18], "one salt per archive");
+        }
+        let ivs: std::collections::HashSet<&[u8]> =
+            coders.iter().map(|props| &props[18..34]).collect();
+        assert_eq!(ivs.len(), coders.len(), "an IV used twice");
+        let again = aes_properties(&pack());
+        assert_ne!(
+            again[0][2..18],
+            coders[0][2..18],
+            "two archives share a salt"
+        );
+    }
+
+    #[test]
+    fn an_export_packed_a_thousand_times_smaller_imports_whole() {
+        let zeros = vec![0u8; 4 * MIB as usize];
+        let (_tmp, root) = closed_vault(&[("/zeros.bin", &zeros)]);
+        let lzma = opts(VaultArchiveMode::CompressEncrypt, 1);
+        let packed = pack_into(
+            &root,
+            Cursor::new(Vec::new()),
+            &lzma,
+            roomy(1),
+            &Job::untracked(),
+        )
+        .unwrap()
+        .0
+        .into_inner();
+        assert!(packed.len() * 1000 < zeros.len(), "{} bytes", packed.len());
+        let imported = import_logical_seven_zip(
+            &root,
+            vault_config("zeros"),
+            PASSWORD,
+            FAST_KDF,
+            &packed,
+            PASSWORD,
+            ImportExtras::default(),
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported, PASSWORD).unwrap();
+        assert_eq!(fs_read_file(&root, &imported, "/zeros.bin").unwrap(), zeros);
+        close_vault(&root, &imported).unwrap();
+    }
+
     #[test]
     fn compressed_exports_import_whole_with_one_worker_or_several() {
-        // Sixteen letters: about four bits a byte, well inside the import's
-        // 64x expansion cap.
+        // Sixteen random letters: about four bits a byte, so the export packs
+        // the text to about half its size.
         let mut seed = 0x9e37_79b9_u32;
         let text: Vec<u8> = (0..360_000)
             .map(|_| {

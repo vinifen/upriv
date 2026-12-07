@@ -14,7 +14,7 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 | Module | Role |
 |--------|------|
 | `config/` | App `.upriv/settings.toml`, per-vault `vaults/<id>/config.toml`, vault groups, edit policy, list saves |
-| `device` | This device's ID and system; no name of the computer or phone is read |
+| `device` | This device's ID and system; it reads no name of the computer or phone |
 | `os_name` | The name this device's OS gives itself, and the `[os_names]` table each device writes its own line into |
 | `folder_list/` | Per-device folder lists: model, path rules, chains, the data folder list file, unlocked folder and backup layouts |
 | `folder_probe` | Time-limited folder checks, one thread per stuck folder |

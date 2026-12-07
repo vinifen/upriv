@@ -2,16 +2,23 @@
 //! plain-text export of a vault.
 //!
 //! This is not a Upriv store zip. Entries are streamed into a new `store/`.
-//! Nothing is unpacked onto disk. A plain-text export holds its files in its
-//! package's vault folder (`super::package`), with `.upriv-config/` beside that
-//! folder; every part of `.upriv-config/` is optional. The new vault takes the
-//! name its settings carry, or else the vault folder's
+//! Nothing is unpacked onto disk. Each entry the import reads is held to the
+//! size it declares, and those sizes together to [`FILES_ZIP_EXPAND_FACTOR`]
+//! times the archive's length. Before the vault exists, the files must fit on
+//! the data folder's drive, each as one file (`ImportBlocked`) and all
+//! together (`ImportSpaceShort`), as a `.7z`'s do. A zip the import cannot
+//! use answers `ImportArchiveInvalid`, and a failure of the archive's own file
+//! answers as it is. A plain-text export holds its files in its package's
+//! vault folder (`super::package`), with `.upriv-config/` beside that folder;
+//! every part of `.upriv-config/` is optional. The new vault takes the name
+//! its settings carry, or else the vault folder's
 //! (`super::package::imported_vault_name`).
 
 #[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
+use std::cell::Cell;
 use std::collections::HashSet;
-use std::io::{Cursor, ErrorKind, Read, Seek};
+use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use zeroize::Zeroizing;
@@ -35,12 +42,13 @@ use super::fs::{
     fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
 };
 use super::import_job::{fill_new_vault, ImportedVault};
+use super::os_import::ensure_archive_fits;
 use super::package::{imported_vault_name, is_os_junk, Package};
 use super::seven_zip_pack::sevenz_member_name_unsafe;
 use super::zip_io::{buffered_zip_reader, StoreEnvelope};
 
 /// Deflate of text can be well above the store-zip factor. Still finite.
-pub(crate) const FILES_ZIP_EXPAND_FACTOR: u64 = 64;
+const FILES_ZIP_EXPAND_FACTOR: u64 = 64;
 /// Zip comment of a plain-text export. Its package's vault folder is the
 /// vault root, and a `store/` there is a document. A zip tool that packs it
 /// again drops the comment; a carried `.upriv-config/` still marks it.
@@ -87,6 +95,8 @@ pub(crate) enum PlannedZipEntry {
     File {
         index: usize,
         logical: String,
+        /// The size its entry declares.
+        size: u64,
     },
     /// `.upriv-config/config.toml`.
     Settings {
@@ -95,24 +105,29 @@ pub(crate) enum PlannedZipEntry {
     /// `.upriv-config/.upriv-workspace.json`.
     Workspace {
         index: usize,
+        /// The size its entry declares.
+        size: u64,
     },
 }
 
-fn layout_error(detail: impl Into<String>) -> UprivError {
-    UprivError::VaultStoreInvalid {
-        path: Path::new("zip").to_path_buf(),
+fn archive_invalid(detail: impl Into<String>) -> UprivError {
+    UprivError::ImportArchiveInvalid {
         detail: detail.into(),
     }
 }
 
-fn map_zip_error(error: zip::result::ZipError) -> UprivError {
-    if matches!(
-        error,
-        zip::result::ZipError::UnsupportedArchive(zip::result::ZipError::PASSWORD_REQUIRED)
-    ) {
-        return layout_error("a files .zip cannot use a zip password");
+/// What a failure of the zip reader answers: the failure of the archive's own
+/// file when that file failed below it (`source_failed`, [`NotedSource`]),
+/// else the archive's fault.
+fn map_zip_error(error: zip::result::ZipError, source_failed: &Cell<bool>) -> UprivError {
+    use zip::result::ZipError;
+    match error {
+        ZipError::Io(io) if source_failed.get() => UprivError::Io(io),
+        ZipError::UnsupportedArchive(ZipError::PASSWORD_REQUIRED) => {
+            archive_invalid("a files .zip cannot use a zip password")
+        }
+        error => archive_invalid(error.to_string()),
     }
-    layout_error(error.to_string())
 }
 
 fn normalize_entry_name(name: &str) -> String {
@@ -218,8 +233,11 @@ pub(crate) fn classify_zip_entries(
 }
 
 fn probe_reader<R: Read + Seek>(reader: R, source_len: u64) -> Result<ImportZipProbe> {
-    let mut archive = ZipArchive::new(reader).map_err(map_zip_error)?;
-    let entries = collect_entries(&mut archive)?;
+    let source_failed = Cell::new(false);
+    let zip_error = |error| map_zip_error(error, &source_failed);
+    let mut archive =
+        ZipArchive::new(NotedSource::new(reader, &source_failed)).map_err(zip_error)?;
+    let entries = collect_entries(&mut archive, &source_failed)?;
     let exported = is_plain_text_export(&archive);
     let class = classify_zip_entries(&entries, source_len, exported)?;
     if class == ZipImportClass::Store {
@@ -239,7 +257,7 @@ fn probe_reader<R: Read + Seek>(reader: R, source_len: u64) -> Result<ImportZipP
     for entry in plan_files_zip(&entries, source_len, exported)? {
         match entry {
             PlannedZipEntry::Settings { index } => {
-                let mut file = archive.by_index(index).map_err(map_zip_error)?;
+                let mut file = archive.by_index(index).map_err(zip_error)?;
                 // A damaged entry counts as missing, as an unparsable one does.
                 probe.settings = read_carried_settings(&mut file).unwrap_or(None);
             }
@@ -296,10 +314,10 @@ pub(crate) fn plan_files_zip(
             continue;
         }
         if sevenz_member_name_unsafe(&name) {
-            return Err(layout_error("refusing an unsafe zip entry path"));
+            return Err(archive_invalid("refusing an unsafe zip entry path"));
         }
         if package.is_none() && is_upriv_store_entry(&name) {
-            return Err(layout_error(
+            return Err(archive_invalid(
                 "this .zip is a Upriv vault file, not a folder of documents",
             ));
         }
@@ -329,7 +347,11 @@ pub(crate) fn plan_files_zip(
                                 planned.push(PlannedZipEntry::Settings { index: entry.index })
                             }
                             ConfigMember::Workspace => {
-                                planned.push(PlannedZipEntry::Workspace { index: entry.index })
+                                declare(&mut declared, entry.declared_size, limit)?;
+                                planned.push(PlannedZipEntry::Workspace {
+                                    index: entry.index,
+                                    size: entry.declared_size,
+                                })
                             }
                             ConfigMember::Other => {}
                         }
@@ -347,31 +369,43 @@ pub(crate) fn plan_files_zip(
             continue;
         }
         if is_reserved_logical(logical) {
-            return Err(layout_error("reserved internal file in files .zip"));
+            return Err(archive_invalid("reserved internal file in files .zip"));
         }
         if !seen.insert(logical.to_string()) {
-            return Err(layout_error("duplicate path in files .zip"));
+            return Err(archive_invalid("duplicate path in files .zip"));
         }
         if entry.is_dir {
             planned.push(PlannedZipEntry::Directory(logical.to_string()));
             continue;
         }
-        declared = declared.saturating_add(entry.declared_size);
-        if declared > limit {
-            return Err(layout_error("zip expands beyond the archive"));
-        }
+        declare(&mut declared, entry.declared_size, limit)?;
         planned.push(PlannedZipEntry::File {
             index: entry.index,
             logical: logical.to_string(),
+            size: entry.declared_size,
         });
     }
     Ok(planned)
 }
 
-fn collect_entries<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<ZipEntryMeta>> {
+/// Count `size` toward what the import reads, which may not pass `limit`.
+fn declare(declared: &mut u64, size: u64, limit: u64) -> Result<()> {
+    *declared = declared.saturating_add(size);
+    if *declared > limit {
+        return Err(archive_invalid("zip expands beyond the archive"));
+    }
+    Ok(())
+}
+
+fn collect_entries<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    source_failed: &Cell<bool>,
+) -> Result<Vec<ZipEntryMeta>> {
     let mut entries = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
-        let file = archive.by_index(index).map_err(map_zip_error)?;
+        let file = archive
+            .by_index(index)
+            .map_err(|error| map_zip_error(error, source_failed))?;
         let mode = file.unix_mode().unwrap_or(0);
         entries.push(ZipEntryMeta {
             index,
@@ -384,30 +418,108 @@ fn collect_entries<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<Zi
     Ok(entries)
 }
 
-struct BudgetReader<R> {
+/// The archive's own file, noting a read or a seek of it that fails: a
+/// failure of the zip reader after it, in the directory, an entry's header,
+/// or an entry's data, answers that failure, not damage. An interrupted read
+/// is tried again by its caller, so it is no failure.
+struct NotedSource<'n, R> {
     inner: R,
-    budget: u64,
+    failed: &'n Cell<bool>,
 }
 
-impl<R: Read> Read for BudgetReader<R> {
+impl<'n, R> NotedSource<'n, R> {
+    fn new(inner: R, failed: &'n Cell<bool>) -> Self {
+        Self { inner, failed }
+    }
+
+    fn note<T>(&self, result: std::io::Result<T>) -> std::io::Result<T> {
+        if result
+            .as_ref()
+            .is_err_and(|error| error.kind() != ErrorKind::Interrupted)
+        {
+            self.failed.set(true);
+        }
+        result
+    }
+}
+
+impl<R: Read> Read for NotedSource<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf);
+        self.note(read)
+    }
+}
+
+impl<R: Seek> Seek for NotedSource<'_, R> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        let sought = self.inner.seek(pos);
+        self.note(sought)
+    }
+}
+
+/// An entry's bytes, held to the size it declares: one that holds more fails
+/// the import, so the plan's bound and the room checked before the vault
+/// existed hold. Its end is still read, so the zip reader checks the entry's
+/// checksum.
+struct SizedEntry<R> {
+    inner: R,
+    /// Bytes the entry still declares.
+    left: u64,
+    /// A read failed: the entry's data, or the archive's file below it, not
+    /// where the bytes were going.
+    failed: bool,
+}
+
+impl<R> SizedEntry<R> {
+    fn new(inner: R, size: u64) -> Self {
+        Self {
+            inner,
+            left: size,
+            failed: false,
+        }
+    }
+}
+
+impl<R: Read> SizedEntry<R> {
+    fn read_sized(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
         }
-        if self.budget == 0 {
-            let n = self.inner.read(&mut buf[..1])?;
-            if n == 0 {
-                return Ok(0);
-            }
-            return Err(std::io::Error::new(
-                ErrorKind::InvalidData,
-                "zip expands beyond the archive",
-            ));
+        if self.left == 0 {
+            return match self.inner.read(&mut buf[..1])? {
+                0 => Ok(0),
+                _ => Err(std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    "a zip entry holds more than its size",
+                )),
+            };
         }
-        let max = buf.len().min(self.budget as usize);
+        let max = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
         let n = self.inner.read(&mut buf[..max])?;
-        self.budget = self.budget.saturating_sub(n as u64);
+        self.left -= n as u64;
         Ok(n)
+    }
+}
+
+impl<R: Read> Read for SizedEntry<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.read_sized(buf);
+        self.failed |= read.is_err();
+        read
+    }
+}
+
+/// What the failed stream of an entry answers: damage when the entry's own
+/// data failed, and the error as it is when the archive's file failed below
+/// it, or the write into the vault did.
+fn entry_failure(error: UprivError, entry_failed: bool, source_failed: &Cell<bool>) -> UprivError {
+    match error {
+        UprivError::Io(io) if entry_failed && !source_failed.get() => {
+            archive_invalid(io.to_string())
+        }
+        error => error,
     }
 }
 
@@ -421,11 +533,11 @@ fn ingest_planned<R: Read + Seek>(
     vault_id: &str,
     archive: &mut ZipArchive<R>,
     planned: &[PlannedZipEntry],
-    source_len: u64,
     keep_workspace: bool,
+    source_failed: &Cell<bool>,
     job: &Job,
 ) -> Result<Option<Zeroizing<Vec<u8>>>> {
-    let mut budget = source_len.saturating_mul(FILES_ZIP_EXPAND_FACTOR);
+    let zip_error = |error| map_zip_error(error, source_failed);
     let mut folders = HashSet::new();
     let mut layout = None;
     for entry in planned {
@@ -434,27 +546,24 @@ fn ingest_planned<R: Read + Seek>(
             PlannedZipEntry::Directory(logical) => {
                 fs_ensure_folder_path_staged(root, vault_id, logical, &mut folders)?
             }
-            PlannedZipEntry::File { index, logical } => {
+            PlannedZipEntry::File {
+                index,
+                logical,
+                size,
+            } => {
                 if let Some((parent, _)) = logical.rsplit_once('/') {
                     fs_ensure_folder_path_staged(root, vault_id, parent, &mut folders)?;
                 }
-                let mut file = archive.by_index(*index).map_err(map_zip_error)?;
-                let mut reader = BudgetReader {
-                    inner: &mut file,
-                    budget,
-                };
-                fs_write_staged(root, vault_id, &format!("/{logical}"), &mut reader)?;
-                budget = reader.budget;
+                let mut reader =
+                    SizedEntry::new(archive.by_index(*index).map_err(zip_error)?, *size);
+                let written = fs_write_staged(root, vault_id, &format!("/{logical}"), &mut reader);
+                written.map_err(|error| entry_failure(error, reader.failed, source_failed))?;
             }
-            PlannedZipEntry::Workspace { index } if keep_workspace => {
-                let mut file = archive.by_index(*index).map_err(map_zip_error)?;
-                let mut reader = BudgetReader {
-                    inner: &mut file,
-                    budget,
-                };
+            PlannedZipEntry::Workspace { index, size } if keep_workspace => {
+                let mut reader =
+                    SizedEntry::new(archive.by_index(*index).map_err(zip_error)?, *size);
                 // The layout is a convenience: a damaged one must not stop the files.
                 layout = read_carried_layout(&mut reader).unwrap_or(None);
-                budget = reader.budget;
             }
             PlannedZipEntry::Workspace { .. } | PlannedZipEntry::Settings { .. } => {}
         }
@@ -480,9 +589,19 @@ fn import_reader<R: Read + Seek>(
     }
     extras.check()?;
     job.set_total(source_len);
-    let mut archive = ZipArchive::new(job.progress_reader(reader)).map_err(map_zip_error)?;
-    let entries = collect_entries(&mut archive)?;
+    let source_failed = Cell::new(false);
+    let source = job.progress_reader(NotedSource::new(reader, &source_failed));
+    let mut archive =
+        ZipArchive::new(source).map_err(|error| map_zip_error(error, &source_failed))?;
+    let entries = collect_entries(&mut archive, &source_failed)?;
     let planned = plan_files_zip(&entries, source_len, is_plain_text_export(&archive))?;
+    ensure_archive_fits(
+        root,
+        planned.iter().filter_map(|entry| match entry {
+            PlannedZipEntry::File { logical, size, .. } => Some((logical.as_str(), *size)),
+            _ => None,
+        }),
+    )?;
     let links = entries.iter().filter(|entry| entry.symlink).count();
     if links > 0 {
         log_event(
@@ -497,8 +616,8 @@ fn import_reader<R: Read + Seek>(
             id,
             &mut archive,
             &planned,
-            source_len,
             extras.keep_workspace,
+            &source_failed,
             job,
         )?;
         extras.seal(root, id, layout)
@@ -862,7 +981,7 @@ mod tests {
     #[test]
     fn refuses_a_upriv_store_zip() {
         let err = plan(&[meta(0, "store/header/vault.header", false, 4)], 100).unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+        assert!(matches!(err, UprivError::ImportArchiveInvalid { .. }));
     }
 
     #[test]
@@ -904,7 +1023,7 @@ mode = "encrypted_dir"
             &crate::test_support::test_job_id(),
         )
         .unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+        assert!(matches!(err, UprivError::ImportArchiveInvalid { .. }));
         assert!(!root.vault_dir("notes").unwrap().host_exists());
 
         import_logical_files_zip(
@@ -927,6 +1046,174 @@ mode = "encrypted_dir"
         assert!(!json.contains("_hi.txt"), "{json}");
         assert!(!json.contains("MACOSX"), "{json}");
         crate::close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn files_the_drive_cannot_hold_refuse_the_zip_before_a_vault_is_made() {
+        use crate::vault::os_import::{with_file_limit, with_free_bytes};
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let config: VaultConfig = toml::from_str(
+            r#"
+[vault]
+id = "notes"
+display_name = "Notes"
+order = 1
+"#,
+        )
+        .expect("config");
+        let bytes = zip_with(&[("Notes/a.txt", b"alpha"), ("Notes/docs/b.txt", b"beta")]);
+        let import = || {
+            import_logical_files_zip(
+                &root,
+                config.clone(),
+                b"pass-word-ok",
+                FAST_KDF,
+                &bytes,
+                ImportExtras::default(),
+                &crate::test_support::test_job_id(),
+            )
+        };
+        // The drive holds no file this large: the zip is refused whole.
+        let too_large = with_file_limit(4096, import);
+        assert!(
+            matches!(&too_large, Err(UprivError::ImportBlocked { count: 2, items, whole: true })
+                if items.iter().map(|item| item.path.as_str()).eq(["a.txt", "docs/b.txt"])),
+            "{too_large:?}"
+        );
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+        // The drive cannot hold them together.
+        let needed = crate::store::stored_bytes(9, 2);
+        let short = with_free_bytes(needed - 1, import);
+        assert!(
+            matches!(short, Err(UprivError::ImportSpaceShort { needed: asked, .. }) if asked == needed),
+            "{short:?}"
+        );
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+        with_free_bytes(needed, import).unwrap();
+        assert!(root.vault_dir("notes").unwrap().host_exists());
+    }
+
+    /// `bytes` with each central directory entry declaring `size` bytes,
+    /// whatever it holds.
+    fn declaring(mut bytes: Vec<u8>, size: u32) -> Vec<u8> {
+        let signature = 0x0201_4b50u32.to_le_bytes();
+        let starts: Vec<usize> = bytes
+            .windows(4)
+            .enumerate()
+            .filter(|(_, window)| *window == signature)
+            .map(|(start, _)| start)
+            .collect();
+        for start in starts {
+            bytes[start + 24..start + 28].copy_from_slice(&size.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// The zip, failing every read that reaches `fence`: its own file fails,
+    /// not its data.
+    struct FencedZip {
+        inner: Cursor<Vec<u8>>,
+        fence: std::ops::Range<u64>,
+    }
+
+    impl Read for FencedZip {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let at = self.inner.position();
+            if self.fence.contains(&at) {
+                return Err(std::io::Error::other("read past the fence"));
+            }
+            let max = if at < self.fence.start {
+                buf.len()
+                    .min(usize::try_from(self.fence.start - at).unwrap_or(usize::MAX))
+            } else {
+                buf.len()
+            };
+            self.inner.read(&mut buf[..max])
+        }
+    }
+
+    impl Seek for FencedZip {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+
+    #[test]
+    fn a_read_of_the_zips_own_file_that_fails_answers_that_failure() {
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let config: VaultConfig =
+            toml::from_str("[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n")
+                .expect("config");
+        let body: &[u8] = b"the entry's data";
+        let bytes = zip_with(&[("Notes/a.txt", body)]);
+        let len = bytes.len() as u64;
+        let data = bytes
+            .windows(body.len())
+            .position(|window| window == body)
+            .expect("the entry's data") as u64;
+        let fenced = |fence: std::ops::Range<u64>| FencedZip {
+            inner: Cursor::new(bytes.clone()),
+            fence,
+        };
+        // The end of the central directory, then the entry's data.
+        for fence in [len - 22..len, data..data + 1] {
+            let failed = Job::run(
+                &crate::test_support::test_job_id(),
+                JobKind::VaultImport,
+                Some("notes"),
+                |job| {
+                    import_reader(
+                        &root,
+                        config.clone(),
+                        b"pass-word-ok",
+                        FAST_KDF,
+                        fenced(fence.clone()),
+                        len,
+                        ImportExtras::default(),
+                        job,
+                    )
+                },
+            );
+            assert!(matches!(failed, Err(UprivError::Io(_))), "{failed:?}");
+            assert!(!root.vault_dir("notes").unwrap().host_exists());
+        }
+        let probed = probe_reader(fenced(len - 22..len), len);
+        assert!(matches!(probed, Err(UprivError::Io(_))), "{probed:?}");
+    }
+
+    #[test]
+    fn a_damaged_entry_fails_the_import_as_the_archives_fault() {
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let config: VaultConfig =
+            toml::from_str("[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n")
+                .expect("config");
+        let body: &[u8] = b"more than four bytes";
+        let longer = declaring(zip_with(&[("Notes/a.txt", body)]), 4);
+        let mut flipped = zip_with(&[("Notes/a.txt", body)]);
+        let at = flipped
+            .windows(body.len())
+            .position(|window| window == body)
+            .expect("the entry's data");
+        flipped[at] ^= 0xff;
+        for (bytes, why) in [
+            (longer, "a zip entry holds more than its size"),
+            (flipped, "Invalid checksum"),
+        ] {
+            let failed = import_logical_files_zip(
+                &root,
+                config.clone(),
+                b"pass-word-ok",
+                FAST_KDF,
+                &bytes,
+                ImportExtras::default(),
+                &crate::test_support::test_job_id(),
+            );
+            assert!(
+                matches!(&failed, Err(UprivError::ImportArchiveInvalid { detail }) if detail == why),
+                "{failed:?}"
+            );
+            assert!(!root.vault_dir("notes").unwrap().host_exists());
+        }
     }
 
     #[test]

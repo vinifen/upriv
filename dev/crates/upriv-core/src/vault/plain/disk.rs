@@ -356,26 +356,12 @@ pub(super) fn create_temp(dir: &Path) -> io::Result<(PathBuf, host_fs::File)> {
     Ok((path, file))
 }
 
-/// One new owner-only folder. `AlreadyExists` when the name is taken.
-pub(super) fn make_dir(path: &Path) -> io::Result<()> {
-    if host_fs::is_bridge_path(path) {
-        return host_fs::create_dir(path);
-    }
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path)
-}
-
-/// The vault's own folder: owner-only like [`make_dir`]. On Windows its
-/// access list names only the current user, and everything inside inherits
-/// that, so other accounts and services cannot read the files.
+/// The vault's own folder: owner-only like every folder in it
+/// ([`host_fs::create_dir_private`]). On Windows its access list names only
+/// the current user, and everything inside inherits that, so other accounts
+/// and services cannot read the files.
 pub(super) fn make_leaf(path: &Path) -> io::Result<()> {
-    make_dir(path)?;
+    host_fs::create_dir_private(path)?;
     #[cfg(windows)]
     if !host_fs::is_bridge_path(path) {
         if let Err(error) = restrict_to_owner(path) {
@@ -393,26 +379,8 @@ fn restrict_to_owner(path: &Path) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use std::ptr::null_mut;
 
-    #[repr(C)]
-    struct SidAndAttributes {
-        sid: *mut c_void,
-        _attributes: u32,
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn GetCurrentProcess() -> *mut c_void;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
     #[link(name = "advapi32")]
     extern "system" {
-        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
-        fn GetTokenInformation(
-            token: *mut c_void,
-            class: i32,
-            info: *mut c_void,
-            len: u32,
-            needed: *mut u32,
-        ) -> i32;
         fn GetLengthSid(sid: *mut c_void) -> u32;
         fn InitializeAcl(acl: *mut c_void, len: u32, revision: u32) -> i32;
         fn AddAccessAllowedAceEx(
@@ -432,8 +400,6 @@ fn restrict_to_owner(path: &Path) -> io::Result<()> {
             sacl: *mut c_void,
         ) -> u32;
     }
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_USER: i32 = 1;
     const ACL_REVISION: u32 = 2;
     const INHERIT_TO_FILES_AND_FOLDERS: u32 = 0x1 | 0x2;
     const FILE_ALL_ACCESS: u32 = 0x001F_01FF;
@@ -446,27 +412,8 @@ fn restrict_to_owner(path: &Path) -> io::Result<()> {
     const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
-    let mut token = null_mut();
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut needed = 0u32;
-    unsafe { GetTokenInformation(token, TOKEN_USER, null_mut(), 0, &mut needed) };
-    let mut user = vec![0u64; (needed as usize).div_ceil(8).max(2)];
-    let got = unsafe {
-        GetTokenInformation(
-            token,
-            TOKEN_USER,
-            user.as_mut_ptr().cast(),
-            (user.len() * 8) as u32,
-            &mut needed,
-        )
-    };
-    unsafe { CloseHandle(token) };
-    if got == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let sid = unsafe { &*user.as_ptr().cast::<SidAndAttributes>() }.sid;
+    let user = crate::windows_security::ProcessUser::read()?;
+    let sid = user.sid();
     // ACL header, then one ACCESS_ALLOWED_ACE whose last field is the SID.
     let acl_len = 8 + 8 + unsafe { GetLengthSid(sid) } as usize;
     let mut acl = vec![0u32; acl_len.div_ceil(4)];

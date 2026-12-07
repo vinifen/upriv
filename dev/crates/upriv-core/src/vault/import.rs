@@ -19,7 +19,6 @@ use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
 use super::embedded_settings::{parse_embedded_settings, EmbeddedVaultSettings};
 use super::package::imported_vault_name;
 use super::persistence::{save_vault_persistence, VaultPersistence};
-use super::seven_zip_pack::{ensure_free_ram, try_vec_with_capacity};
 use super::unfinished::{forget_import, record_import};
 use super::zip_io::{
     buffered_zip_reader, read_store_zip_config, unzip_store_bytes, unzip_store_path, StoreEnvelope,
@@ -287,25 +286,6 @@ fn import_from_backup(
 ) -> Result<String> {
     let (_reading, zip) = hold_backup_zip(root, source_vault_id, key)?;
     import_store_zip_path(root, config, &zip, job)
-}
-
-/// Read a dropped/picked `.zip` or `.7z` from disk. Relative names (a drop
-/// filename with no Electron path) must not be resolved against the daemon cwd.
-pub fn read_import_archive_bytes(path: &Path) -> Result<Vec<u8>> {
-    if !path.is_absolute() {
-        return Err(UprivError::ImportArchiveNotFound(path.to_path_buf()));
-    }
-    let file = match crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read) {
-        Ok(file) => file,
-        Err(error) => return Err(map_archive_open_error(path, error)),
-    };
-    let len = file.metadata()?.len();
-    // This path copies the archive into a buffer. The decoder's own check is
-    // `seven_zip_decode_threads`, separate from this length.
-    ensure_free_ram(len)?;
-    let mut buf = try_vec_with_capacity(len)?;
-    file.take(len).read_to_end(&mut buf)?;
-    Ok(buf)
 }
 
 /// Zip file, ciphertext directory, or in-root backup locator

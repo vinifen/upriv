@@ -232,6 +232,16 @@ class UprivCoreModule : Module() {
       }
     }
 
+    // ---- Third-party notices ----------------------------------------
+
+    /**
+     * The third-party notices the APK carries: `npm run build:notices` writes
+     * them into this module's assets, and its build stops without them.
+     */
+    AsyncFunction("thirdPartyNotices") {
+      requireContext().assets.open("third-party-notices.txt").bufferedReader().use { it.readText() }
+    }
+
     // ---- PDF viewer -------------------------------------------------
 
     /** A PDF of an open vault in pdf.js, read by range from core (`UprivPdfView`). */

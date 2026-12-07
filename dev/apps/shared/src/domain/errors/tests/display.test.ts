@@ -42,6 +42,9 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("import_archive_not_found", "gone"))).toBe(
       "error.import_archive_not_found",
     );
+    expect(errorDisplayI18nKey(new RpcError("import_archive_invalid", "damaged"))).toBe(
+      "error.import_archive_invalid",
+    );
     expect(errorDisplayI18nKey(new RpcError("import_source_unreadable", "gone"))).toBe(
       "error.import_source_unreadable",
     );
@@ -57,6 +60,9 @@ describe("errorDisplayI18nKey", () => {
     );
     expect(errorDisplayI18nKey(new RpcError("insufficient_ram_export", "oom"))).toBe(
       "error.insufficient_ram_export",
+    );
+    expect(errorDisplayI18nKey(new RpcError("insufficient_ram_import", "oom"))).toBe(
+      "error.insufficient_ram_import",
     );
   });
 

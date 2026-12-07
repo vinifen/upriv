@@ -1,5 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import { openOsPathInTerminal, type TerminalChild, type TerminalHost } from "../openInTerminal";
+import {
+  commandExistsOnHost,
+  openOsPathInTerminal,
+  type TerminalChild,
+  type TerminalHost,
+} from "../openInTerminal";
+
+const WINDOWS_ENV = {
+  SystemRoot: "C:\\Windows",
+  ComSpec: "C:\\Windows\\system32\\cmd.exe",
+  LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local",
+};
+const WT_ALIAS = "C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe";
+const SYSTEM_CMD = "C:\\Windows\\System32\\cmd.exe";
 
 function startedChild(): TerminalChild {
   return {
@@ -48,61 +61,132 @@ describe("openOsPathInTerminal", () => {
     );
   });
 
-  it("prefers Windows Terminal when wt is on PATH", async () => {
+  it("prefers Windows Terminal by its app alias, started in System32 with the folder in -d", async () => {
     const spawn = vi.fn(() => startedChild());
     await openOsPathInTerminal(
       "C:\\workspace\\Notes",
       existingDir,
       host({
         platform: "win32",
-        commandExists: (command) => command === "wt" || command === "wt.exe",
+        env: WINDOWS_ENV,
+        commandExists: (command) => command === WT_ALIAS,
         spawn,
       }),
     );
     expect(spawn).toHaveBeenCalledWith(
-      "wt",
+      WT_ALIAS,
       ["-d", "C:\\workspace\\Notes"],
-      expect.objectContaining({ cwd: "C:\\workspace\\Notes" }),
+      expect.objectContaining({ cwd: "C:\\Windows\\System32" }),
     );
   });
 
-  it("starts cmd.exe with cwd set and does not put the path on the command line", async () => {
+  it("opens a folder whose path holds ; in cmd, never in Windows Terminal", async () => {
+    const spawn = vi.fn(() => startedChild());
+    await openOsPathInTerminal(
+      "C:\\vaults\\docs;calc",
+      existingDir,
+      host({
+        platform: "win32",
+        env: WINDOWS_ENV,
+        commandExists: (command) => command === WT_ALIAS,
+        spawn,
+      }),
+    );
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledWith(
+      "C:\\Windows\\system32\\cmd.exe",
+      ["/c", "start", "", SYSTEM_CMD],
+      expect.objectContaining({ cwd: "C:\\vaults\\docs;calc" }),
+    );
+  });
+
+  it("starts cmd.exe by full path with cwd set and does not put the path on the command line", async () => {
     const spawn = vi.fn(() => startedChild());
     await openOsPathInTerminal(
       "C:\\vaults\\notes&calc",
       existingDir,
-      host({ platform: "win32", env: { ComSpec: "cmd.exe" }, spawn }),
+      host({ platform: "win32", env: WINDOWS_ENV, spawn }),
     );
     expect(spawn).toHaveBeenCalledWith(
-      "cmd.exe",
-      ["/c", "start", "", "cmd.exe"],
+      "C:\\Windows\\system32\\cmd.exe",
+      ["/c", "start", "", SYSTEM_CMD],
       expect.objectContaining({ cwd: "C:\\vaults\\notes&calc", windowsHide: false }),
     );
   });
 
   it("falls through to cmd when wt fails to spawn", async () => {
-    const spawn = vi.fn((command: string) => (command === "wt" ? failingChild() : startedChild()));
+    const spawn = vi.fn((command: string) =>
+      command === WT_ALIAS ? failingChild() : startedChild(),
+    );
     await openOsPathInTerminal(
       "C:\\workspace\\Notes",
       existingDir,
       host({
         platform: "win32",
-        commandExists: (command) => command === "wt",
-        env: { ComSpec: "cmd.exe" },
+        env: WINDOWS_ENV,
+        commandExists: (command) => command === WT_ALIAS,
         spawn,
       }),
     );
     expect(spawn).toHaveBeenNthCalledWith(
       1,
-      "wt",
+      WT_ALIAS,
       ["-d", "C:\\workspace\\Notes"],
       expect.anything(),
     );
     expect(spawn).toHaveBeenNthCalledWith(
       2,
-      "cmd.exe",
-      ["/c", "start", "", "cmd.exe"],
+      "C:\\Windows\\system32\\cmd.exe",
+      ["/c", "start", "", SYSTEM_CMD],
       expect.anything(),
+    );
+  });
+
+  it("starts System32's cmd.exe when ComSpec is not a full path", async () => {
+    const spawn = vi.fn(() => startedChild());
+    await openOsPathInTerminal(
+      "C:\\workspace\\Notes",
+      existingDir,
+      host({ platform: "win32", env: { SystemRoot: "C:\\Windows", ComSpec: "cmd.exe" }, spawn }),
+    );
+    expect(spawn).toHaveBeenCalledWith(
+      SYSTEM_CMD,
+      ["/c", "start", "", SYSTEM_CMD],
+      expect.anything(),
+    );
+  });
+
+  it("starts nothing by bare name when the Windows folders are not full paths", async () => {
+    const spawn = vi.fn(() => startedChild());
+    const commandExists = vi.fn(() => true);
+    await expect(
+      openOsPathInTerminal(
+        "C:\\workspace\\Notes",
+        existingDir,
+        host({
+          platform: "win32",
+          env: { SystemRoot: "Windows", ComSpec: "cmd.exe", LOCALAPPDATA: "AppData" },
+          commandExists,
+          spawn,
+        }),
+      ),
+    ).rejects.toThrow(/open_terminal_failed/);
+    expect(commandExists).not.toHaveBeenCalled();
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("starts the terminal with the host's environment", async () => {
+    const spawn = vi.fn(() => startedChild());
+    const env = { PATH: "/usr/bin:/bin", TMPDIR: "/var/tmp" };
+    await openOsPathInTerminal(
+      "/workspace/Notes",
+      existingDir,
+      host({ platform: "linux", env, commandExists: (command) => command === "kgx", spawn }),
+    );
+    expect(spawn).toHaveBeenCalledWith(
+      "kgx",
+      ["--working-directory", "/workspace/Notes"],
+      expect.objectContaining({ cwd: "/workspace/Notes", env }),
     );
   });
 
@@ -215,5 +299,11 @@ describe("openOsPathInTerminal", () => {
     await expect(
       openOsPathInTerminal("Notes", existingDir, host({ platform: "linux" })),
     ).rejects.toThrow(/open_terminal_failed/);
+  });
+});
+
+describe("commandExistsOnHost", () => {
+  it("looks up no bare name on Windows", () => {
+    expect(commandExistsOnHost("wt", "win32", {})).toBe(false);
   });
 });

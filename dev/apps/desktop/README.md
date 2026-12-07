@@ -6,9 +6,9 @@ React web UI (Electron shell). **Presentation only** — vault logic lives in `c
 
 ```bash
 cd dev
-npm install --prefix js-lint               # ESLint + Prettier (once for all apps)
+npm ci --prefix js-lint                    # ESLint + Prettier (once for all apps)
 cd apps/desktop
-npm install
+npm ci
 npm run dev              # Vite only — vault I/O needs Electron (`npm run electron:dev` from `dev/`)
 npm run preview          # browser-only preview of `dist/` — not Electron; use `npm run electron:dev`
 npm run build            # typecheck + production bundle
@@ -22,8 +22,8 @@ npm run format:check     # Prettier (check only)
 From `dev/`:
 
 ```bash
-cd dev/apps/desktop && npm install
-cd ../electron && npm install
+cd dev/apps/desktop && npm ci
+cd ../electron && npm ci
 cd ../.. && npm run electron:dev      # Vite + Electron + upriv-daemon
 cd ../.. && npm run electron:build    # Linux: .deb + AppImage
 cd ../.. && npm run electron:build:win  # Windows host: NSIS + portable (see docs/WINDOWS-BUILD.md)

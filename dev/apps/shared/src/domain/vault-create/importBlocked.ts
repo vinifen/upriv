@@ -3,6 +3,7 @@ import type { I18nParams } from "../../i18n/types";
 import { RpcError } from "../core-rpc/errors";
 import { formatBytes } from "../format/bytes";
 import { VAULT_ERROR_CODES } from "../vault/errors/codes";
+import type { ErrorMessage } from "../vault/errors/insufficientRam";
 
 /**
  * How many lines an import's list names, as core's `IMPORT_BLOCKED_LIST_MAX`
@@ -18,7 +19,10 @@ export type ImportBlockReason =
 
 /** One line of an import's list. */
 export interface ImportBlockedItem {
-  /** From the chosen file or folder, its own name first. */
+  /**
+   * From the chosen file or folder, its own name first; an archive's file by
+   * its path in the new vault.
+   */
   path: string;
   reason: ImportBlockReason;
   /**
@@ -37,7 +41,10 @@ export interface ImportBlockedItem {
 export interface ImportBlocked {
   count: number;
   items: ImportBlockedItem[];
-  /** The chosen item itself is one, so nothing can be imported without them. */
+  /**
+   * The chosen item itself is one, or is an archive, which imports whole, so
+   * nothing can be imported without them.
+   */
   whole: boolean;
 }
 
@@ -238,18 +245,27 @@ export function importSpaceShort(error: unknown): { needed: number; available: n
   return { needed, available };
 }
 
-/** The toast for a refusal for room, with its sizes; `null` for any other error. */
+/** The message of a refusal for room, with its sizes; `null` for any other error. */
+export function importSpaceShortMessage(error: unknown): ErrorMessage | null {
+  const space = importSpaceShort(error);
+  return space
+    ? {
+        key: "toast.import_space_short",
+        params: {
+          needed: formatBytes(space.needed),
+          available: formatBytes(space.available),
+        },
+      }
+    : null;
+}
+
+/** `importSpaceShortMessage` translated with `t`; `null` for any other error. */
 export function importSpaceShortText(
   error: unknown,
   t: (key: I18nKey, params?: I18nParams) => string,
 ): string | null {
-  const space = importSpaceShort(error);
-  return space
-    ? t("toast.import_space_short", {
-        needed: formatBytes(space.needed),
-        available: formatBytes(space.available),
-      })
-    : null;
+  const message = importSpaceShortMessage(error);
+  return message ? t(message.key, message.params) : null;
 }
 
 /**

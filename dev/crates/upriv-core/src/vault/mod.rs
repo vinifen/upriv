@@ -101,8 +101,7 @@ pub use fs::{
 };
 pub use import::{
     import_store_from_archive_path, import_store_zip, parse_backup_import_path,
-    read_import_archive_bytes, read_import_zip_bytes_settings, read_import_zip_settings,
-    StoreZipSettings,
+    read_import_zip_bytes_settings, read_import_zip_settings, StoreZipSettings,
 };
 pub use import_into::{import_into_vault, ChosenItem, ImportedInto};
 pub use import_job::{ImportEnd, ImportedVault};

@@ -43,12 +43,30 @@ dependencies {
   implementation "androidx.webkit:webkit:1.12.1"
 }
 
-// The PDF viewer's page (`UprivPdfView`) ships in the APK's assets; an app
-// built without it would have PDF tabs that never open.
+// The PDF viewer's page (`UprivPdfView`) and the third-party notices ship in
+// the APK's assets; an app built without them would have PDF tabs that never
+// open, and no notices for the code of other authors it carries. The notices
+// must also match their stamp (`dev/scripts/notices/stamp.mjs`): the SHA-256
+// of the notices and of each file that pins what they list, one
+// `<hash>  <path>` line each, with paths relative to dev/.
 tasks.named("preBuild") {
   doFirst {
     if (!file("src/main/assets/pdf-viewer/index.html").exists()) {
       throw new GradleException("The PDF viewer page is missing: run `npm run build:pdf-viewer` in apps/mobile.")
+    }
+    if (!file("src/main/assets/third-party-notices.txt").exists()) {
+      throw new GradleException("The third-party notices are missing: run `npm run build:notices` in apps/mobile.")
+    }
+    def devRoot = file("../../../../..")
+    def stamp = new File(devRoot, "target/notices/android.sha256")
+    def stale = stamp.isFile()
+      ? stamp.readLines().findAll { it }.findAll { line ->
+          def input = new File(devRoot, line.substring(66))
+          !input.isFile() || java.security.MessageDigest.getInstance("SHA-256").digest(input.bytes).encodeHex().toString() != line.substring(0, 64)
+        }.collect { it.substring(66) }
+      : ["target/notices/android.sha256"]
+    if (stale) {
+      throw new GradleException("The third-party notices are out of date (${stale.join(", ")}): run `npm run build:notices` in apps/mobile.")
     }
   }
 }

@@ -95,7 +95,12 @@ export {
   type CreateVaultWizardState,
   type CreateVaultWizardView,
 } from "./wizardState";
-export { createVaultErrorI18nKey, type CreateVaultErrorI18nKey } from "./errorMessages";
+export {
+  archiveTestErrorMessage,
+  createVaultErrorI18nKey,
+  createVaultErrorMessage,
+  type CreateVaultErrorI18nKey,
+} from "./errorMessages";
 export {
   buildVaultWelcomeFiles,
   isRootWelcomeReadmePath,

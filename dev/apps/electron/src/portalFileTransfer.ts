@@ -1,22 +1,36 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { promisify } from "node:util";
+import { resolveSystemBinary } from "./ensureFuse";
 
 const execFileAsync = promisify(execFile);
+
+function canExecute(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Resolve an XDG FileTransfer portal key (Nautilus/GTK4 drag) to absolute paths.
  * Chromium/Electron often omit `Files` for portal-only offers; RetrieveFiles is
- * the supported recovery path on Linux.
+ * the supported recovery path on Linux. It runs the system's `gdbus`, never one
+ * a PATH entry names.
  */
 export async function retrievePortalTransferPaths(key: unknown): Promise<string[]> {
   if (process.platform !== "linux") return [];
   if (typeof key !== "string") return [];
   const trimmed = key.trim();
   if (!trimmed || trimmed.length > 512 || trimmed.startsWith("-")) return [];
+  const gdbus = resolveSystemBinary("gdbus", canExecute);
+  if (!gdbus) return [];
 
   try {
     const { stdout } = await execFileAsync(
-      "gdbus",
+      gdbus,
       [
         "call",
         "--session",

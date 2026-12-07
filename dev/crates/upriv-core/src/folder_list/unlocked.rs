@@ -326,11 +326,11 @@ pub fn app_fixed_folders(data_folder: &Path) -> Vec<String> {
     .collect()
 }
 
-/// Make `container` when it is missing, with its folder ID file, and return
-/// that ID. The folder that holds it must exist: a drive that is not there
-/// is never made. An ID already there is never rewritten. A file that holds
-/// no ID (a crash between its creation and its write) is replaced: no record
-/// can name it, so a new ID breaks no proof.
+/// Make `container` when it is missing, owner-only, with its folder ID file,
+/// and return that ID. The folder that holds it must exist: a drive that is
+/// not there is never made. An ID already there is never rewritten. A file
+/// that holds no ID (a crash between its creation and its write) is replaced:
+/// no record can name it, so a new ID breaks no proof.
 pub fn ensure_container(container: &Path) -> Result<String> {
     let Some(base) = container.parent() else {
         return Err(UprivError::UnlockedFolderUnavailable(
@@ -342,7 +342,7 @@ pub fn ensure_container(container: &Path) -> Result<String> {
             std::io::Error::new(ErrorKind::NotFound, "the folder of the row is not there").into(),
         );
     }
-    match crate::host_fs::create_dir(container) {
+    match crate::host_fs::create_dir_private(container) {
         Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::AlreadyExists && container.host_is_dir() => {}
         Err(error) => return Err(error.into()),
@@ -646,6 +646,17 @@ mod tests {
         let unplugged = tmp.path().join("gone").join(UNLOCKED_CONTAINER);
         assert!(ensure_container(&unplugged).is_err());
         assert!(!tmp.path().join("gone").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_container_upriv_makes_is_its_owner_s_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let container = tmp.path().join(UNLOCKED_CONTAINER);
+        ensure_container(&container).unwrap();
+        let mode = std::fs::metadata(&container).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]

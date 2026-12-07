@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { bundledPackages } from "../shared/vite/bundledPackages.mjs";
 import { pdfjsAssets } from "../shared/vite/pdfjsAssets.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -12,9 +13,62 @@ const repoRoot = path.resolve(devRoot, "..");
 const isElectronBuild = process.env.ELECTRON === "true";
 const appVersion = fs.readFileSync(path.join(repoRoot, "VERSION"), "utf8").trim();
 
+/**
+ * The page's Content-Security-Policy. The packaged app loads the page from
+ * `file://`, which carries no response headers, so the build puts the policy
+ * first in `<head>` as a `<meta>`, beside one that turns off DNS prefetch:
+ * Chromium may otherwise resolve the hosts a Markdown preview or a PDF links
+ * to before any click, which the policy does not cover. The dev server's page
+ * has neither: Vite's client runs inline and talks over a WebSocket.
+ * - `style-src 'unsafe-inline'`: the `style` attributes of the boot cover in
+ *   `index.html`.
+ * - `img-src data:`: image previews are `data:` URLs.
+ * - `worker-src blob:`: a `file://` page has no origin pdf.js can compare, so
+ *   it starts its worker from a `blob:` module that imports the worker file.
+ * - `connect-src 'self'`: pdf.js reads its CMaps and standard fonts by XHR.
+ */
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "worker-src 'self' blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
+function pageSecurityMeta() {
+  return {
+    name: "upriv-page-security-meta",
+    apply: "build",
+    transformIndexHtml() {
+      return [
+        {
+          tag: "meta",
+          attrs: { "http-equiv": "Content-Security-Policy", content: CONTENT_SECURITY_POLICY },
+          injectTo: "head-prepend",
+        },
+        {
+          tag: "meta",
+          attrs: { "http-equiv": "x-dns-prefetch-control", content: "off" },
+          injectTo: "head-prepend",
+        },
+      ];
+    },
+  };
+}
+
 export default defineConfig({
   cacheDir: path.resolve(root, ".vite-cache"),
-  plugins: [react(), pdfjsAssets()],
+  plugins: [
+    react(),
+    pdfjsAssets(),
+    pageSecurityMeta(),
+    bundledPackages(path.join(devRoot, "target/notices/renderer-packages.json")),
+  ],
   define: {
     __UPRIV_APP_VERSION__: JSON.stringify(appVersion),
   },

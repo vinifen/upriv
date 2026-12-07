@@ -57,8 +57,12 @@ pub struct LayerKeys {
 
 /// HKDF-SHA256, `salt=None` (RFC 5869 zeros). Intentional: IKM is a 32-byte
 /// CSPRNG key. Do not add a public salt without a `format_version` bump.
+///
+/// The pseudorandom key of the extract step is wiped here; the HMAC state the
+/// HKDF keeps from it is wiped when the HKDF drops.
 pub fn derive_layer_keys(key: &[u8; KEY_LEN]) -> Result<LayerKeys> {
-    let hk = Hkdf::<Sha256>::new(None, key);
+    let (mut prk, hk) = Hkdf::<Sha256>::extract(None, key);
+    prk.as_mut_slice().zeroize();
     let mut layers = LayerKeys {
         content: [0u8; CONTENT_KEY_LEN],
         index: [0u8; INDEX_KEY_LEN],
@@ -197,6 +201,35 @@ mod tests {
         assert_eq!(again.index.as_slice(), keys.index.as_slice());
     }
 
+    /// Every vault's layer keys are RFC 5869 HKDF-SHA256 of its keyring keys:
+    /// values computed apart from this code, so a new HKDF or SHA-256 crate
+    /// that changed one byte would no longer open any vault.
+    #[test]
+    fn layer_keys_are_rfc_5869_hkdf_sha256_of_the_key() {
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        }
+        let key: [u8; KEY_LEN] = std::array::from_fn(|i| i as u8);
+        let keys = derive_layer_keys(&key).unwrap();
+        assert_eq!(
+            hex(&keys.content),
+            "c4cb5523b2869dce077697009f3885b8b57fab8cbf919eaae7968f561439a08f"
+        );
+        assert_eq!(
+            hex(&keys.index),
+            "bed9e6d58771daada9a824f5c8751f046d43357eb85fef503a6d78219e306742\
+             982f4ae87473618ea7305b5de3bf3c6d1b052081cd6fb02c988cfa9345fff2d8"
+        );
+        assert_eq!(
+            hex(&keys.record),
+            "67101db72e95fa06c2980fd116703a81859f82284d5d2324ee4a08b854be3338"
+        );
+        assert_eq!(
+            hex(&keys.logical_hash),
+            "e321168f65418d6aaaa9abbfeb4f6260a34aab64b1922ad44d4197f88bf776fc"
+        );
+    }
+
     #[test]
     fn encrypt_xchacha_rejects_empty_aad() {
         let key = [7u8; 32];
@@ -209,6 +242,34 @@ mod tests {
         let key = [7u8; INDEX_KEY_LEN];
         let err = seal_index(&key, b"pt", b"").unwrap_err();
         assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+    }
+
+    /// The ciphers of the index and the chunks wipe their key state on drop:
+    /// AES-SIV's AES round keys and CMAC chaining value (the `zeroize`
+    /// features `Cargo.toml` turns on) and the XChaCha20-Poly1305 key.
+    /// Poly1305's wipe, its own `zeroize` feature, has no marker to check.
+    #[test]
+    fn index_and_chunk_ciphers_wipe_their_keys_on_drop() {
+        fn wipes_on_drop<T: ZeroizeOnDrop>() {}
+        wipes_on_drop::<aes::Aes256>();
+        wipes_on_drop::<cmac::CmacCore<aes::Aes256>>();
+        wipes_on_drop::<XChaCha20Poly1305>();
+    }
+
+    /// Every HMAC-SHA256, each HKDF's among them, wipes what it keeps from
+    /// its key on drop: its two SHA-256 states and the block it buffers (the
+    /// `zeroize` features of `hmac` and `sha2`), and the tag it hands back.
+    /// A plain SHA-256 wipes its state too.
+    #[test]
+    fn hmac_and_sha256_states_wipe_on_drop() {
+        use hmac::digest::block_api::Buffer;
+        use hmac::{block_api::HmacCore, digest::CtOutput, EagerHash, Hmac};
+
+        fn wipes_on_drop<T: ZeroizeOnDrop>() {}
+        wipes_on_drop::<<Sha256 as EagerHash>::Core>();
+        wipes_on_drop::<Buffer<HmacCore<Sha256>>>();
+        wipes_on_drop::<CtOutput<Hmac<Sha256>>>();
+        wipes_on_drop::<Sha256>();
     }
 
     /// AES-NI, ARMv8 AES (`aes_armv8`), and the software AES must seal the

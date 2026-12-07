@@ -267,7 +267,7 @@ encrypted_dir / upriv_plain:
 | ID | Requirement | Priority |
 |----|-----------|------------|
 | RF-30 | Session keys in RAM while open; zero on close. Lock does not ask for the password | P0 |
-| RF-31 | Conservative `.7z` export defaults: AES-256, encrypted file names (`encrypt_file_names = true`), blocks of up to 64 MiB (`solid = false`; a larger file gets its own block), each block and the header with its own random salt and IV | P0 |
+| RF-31 | Conservative `.7z` export defaults: AES-256, encrypted file names (`encrypt_file_names = true`), blocks of up to 64 MiB (`solid = false`; a larger file gets its own block), one random salt per archive, each block and the header with its own random IV, and a key that takes 2^24 SHA-256 rounds | P0 |
 | RF-31b | Per vault: `.7z` export compression — UI presets **none / low / medium / high** mapping to `archive_mode` + `compression_level` (`encrypt_only`+0 / `compress_encrypt`+1/5/9); **default none (`encrypt_only`)** | P1 |
 | RF-32 | Warning on exit with vault open | P1 |
 | RF-33 | Session keys stay in RAM. Lock flushes with those keys | P0 |
@@ -296,7 +296,7 @@ encrypted_dir / upriv_plain:
 | RF-49b | **Write-through:** every write via mount puts its encrypted chunk in `store/` at once; the index naming it, and the files, folders, and sizes made through the mount, is sealed on `fsync`, with any other change, after 64 MiB of pending writes, and within about 2 s otherwise. Closing a file seals nothing of its own. What the user saves never waits for vault close; a crash loses at most the changes of the last 2 s that no `fsync` sealed | P0 |
 | RF-50 | Export `.7z`: in-process `sevenz-rust2` pack of logical content, streamed from `store/` one chunk at a time, with progress. Fail with insufficient RAM instead of a plaintext temp | P1 |
 | RF-51 | **Minimize swap** of session data buffers (`mlock` / per-OS policies where supported) | P1 |
-| RF-52 | Who can open an encrypted vault's files while it is open is its unlocked folder switch. Off keeps them in Upriv. On is a folder on this computer; apps that can see that path can read the files. No separate copy-out block | P1 |
+| RF-52 | Who can open an encrypted vault's files while it is open is its unlocked folder switch. Off keeps them in Upriv. On is a folder on this computer; apps of the account that opened the vault that can see that path can read the files, and other accounts cannot, apart from Windows' administrators. No separate copy-out block | P1 |
 | RF-52b | **Copies out of a vault:** text copied in the file manager goes on the system clipboard with the system's sensitive mark where the system lets Upriv write it (Windows: kept out of clipboard history, cloud sync, and clipboard monitors; Linux: kept out of clipboard managers' history; Android 13 and later: dots in the copy preview), and the vault's close clears it while the clipboard still holds it. Elsewhere the copy works, unmarked. A copy the system makes on its own (press and hold on the phone) stays as the system makes it. No new text on screen | P1 |
 | RF-53 | **Lock = close** for both modes → **`closed`** (`store/` at rest). **`upriv_plain`** also wipes its unlocked folder. | P0 |
 | RF-53b | **`persistence.json`:** `persistence: "closed"` only (never `open`). Session is runtime: `"open" \| "closing" \| "recovery"`. UI `vault.status.open` = runtime only | P0 |
@@ -381,6 +381,8 @@ For a user who does not want to install anything: one file runs Upriv, and the d
 | RF-P06 | macOS has no portable build: the `.app` is always installed, with data under Application Support | — |
 
 The installed packages (`.deb`, Windows setup) keep the data folder in the user-data folder instead. Either kind can switch to another folder in **⋯ → Data folder**. Uninstall deletes the Windows install folder, so a `.upriv/` found there (a portable copy installed over) is moved to the user-data folder at launch. When the user-data folder already has one, both stay and a notice names the folder left behind. A move that fails keeps the install folder for that launch, warns, and runs again on the next launch.
+
+The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). The `.deb` keeps Chromium's sandbox everywhere. The AppImage keeps it where the system lets a user create user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, the AppImage runs without Chromium's sandbox, so the `.deb` is the package to install there.
 
 ### 3.6 Android — specific requirements
 
@@ -572,6 +574,7 @@ The password string stays in the app after a successful unlock, until lock or qu
 | RNF-05 | Core code in Rust (`upriv-core`); desktop UI React web + Electron; mobile UI React Native + Rust FFI (later phases). UI layers are presentation only — crypto, RAM session, and disk I/O live in Rust. See `ARCHITECTURE.md` |
 | RNF-05b | **v1:** desktop app **Linux + Windows**; vault format and `.7z` portable from the start |
 | RNF-06 | License and dependencies compatible with `sevenz-rust2` |
+| RNF-07 | Every package (AppImage, `.deb`, Windows setup and portable `.exe`, APK) carries the third-party notices of the software of other authors it includes: each component's license, where its source is, and the notices its license asks to keep. System Info opens them |
 
 ---
 

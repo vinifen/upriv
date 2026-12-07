@@ -1,7 +1,9 @@
 //! This device's identity: the ID that names this machine or phone in every
-//! folder list and record, and its system. No name of the computer or phone
-//! is read or kept: the UI names a device by the name its OS gives itself
-//! (`os_name`), or its system, and the start of its ID.
+//! folder list and record, and its system. Upriv reads no name of the
+//! computer or phone, and keeps none (under X11 the clipboard's connection
+//! reads the host name to find its Xauthority entry, and keeps it nowhere):
+//! the UI names a device by the name its OS gives itself (`os_name`), or its
+//! system, and the start of its ID.
 //!
 //! The ID is the first 16 bytes of HMAC-SHA256 keyed by the OS machine ID over
 //! [`DEVICE_ID_LABEL`], in lowercase hex: the app-specific hash machine-id(5)
@@ -17,7 +19,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use hkdf::Hkdf;
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
@@ -81,8 +83,10 @@ pub struct DeviceId(String);
 impl DeviceId {
     /// The ID a machine ID gives.
     pub fn from_machine_id(machine_id: &[u8]) -> Self {
-        let (prk, _) = Hkdf::<Sha256>::extract(Some(machine_id), DEVICE_ID_LABEL);
-        Self::from_bytes(&prk[..DEVICE_ID_BYTES])
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(machine_id).expect("HMAC takes a key of any length");
+        mac.update(DEVICE_ID_LABEL);
+        Self::from_bytes(&mac.finalize().as_bytes()[..DEVICE_ID_BYTES])
     }
 
     /// A random ID, for a device whose OS gives no machine ID.

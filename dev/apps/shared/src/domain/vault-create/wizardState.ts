@@ -1,3 +1,4 @@
+import type { ErrorMessage } from "../vault/errors/insufficientRam";
 import type { EmbeddedSettingsSnapshot, EmbeddedVaultSettings } from "./applyEmbeddedVaultSettings";
 import {
   applyEmbeddedVaultSettings,
@@ -63,7 +64,8 @@ export type CreateVaultWizardAction =
   | { type: "nextRequested"; context: CreateVaultWizardContext }
   | { type: "submitRequested" }
   | { type: "importPasswordTestStarted" }
-  | { type: "importPasswordTestFinished"; ok: boolean; unavailable?: boolean }
+  /** `error`: why the test could not tell; absent when it told (`ok`, or a wrong password). */
+  | { type: "importPasswordTestFinished"; ok: boolean; error?: ErrorMessage }
   /** The person stopped the test: the step stays as it was, nothing marked or filled. */
   | { type: "importPasswordTestStopped" }
   | {
@@ -236,8 +238,8 @@ export function createVaultWizardReducer(
         draft: {
           ...state.draft,
           archivePasswordValidated: action.ok,
-          archivePasswordTestFailed: !action.ok && !action.unavailable,
-          archiveProbeUnavailable: action.unavailable === true,
+          archivePasswordTestFailed: !action.ok && !action.error,
+          archivePasswordTestError: action.error ?? null,
         },
       };
 

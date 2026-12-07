@@ -11,6 +11,7 @@ import {
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
   createVaultChoosesStoreSettings,
+  createVaultErrorMessage,
   createVaultErrorsForField,
   createVaultImportNeedsArchivePassword,
   createVaultImportNeedsRename,
@@ -31,6 +32,7 @@ import {
   type CreateVaultDraft,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
+  type ErrorMessage,
   type PasswordWeakness,
   type VaultGroup,
   type AppBackupFolders,
@@ -57,7 +59,7 @@ import {
   VaultSettingsStorageSection,
   VaultSettingsUnlockedFolderSection,
 } from "@/components/settings";
-import { createVaultErrorI18nKey, desktopErrorI18nKey } from "@/lib/errorMessages";
+import { desktopErrorI18nKey } from "@/lib/errorMessages";
 
 interface StepProps extends Partial<CreateVaultStepFocusProps> {
   draft: CreateVaultDraft;
@@ -109,22 +111,27 @@ export function renderCreateVaultStep(
   }
 }
 
-function FieldErrors({ errors }: { errors: readonly CreateVaultValidationCode[] }) {
+function FieldErrors({
+  errors,
+  testError = null,
+}: {
+  errors: readonly CreateVaultValidationCode[];
+  /** Why the `.7z` password test could not tell. */
+  testError?: ErrorMessage | null;
+}) {
   const { t } = useTranslation();
   if (errors.length === 0) return null;
 
   return (
     <div role="alert" className="space-y-0.5">
-      {errors.map((code) => (
-        <p key={code} className="text-xs text-on-error-container">
-          {t(
-            createVaultErrorI18nKey(code),
-            code === "too_long" || code === "group_name_too_long"
-              ? { max: VAULT_DISPLAY_NAME_MAX_LENGTH }
-              : undefined,
-          )}
-        </p>
-      ))}
+      {errors.map((code) => {
+        const message = createVaultErrorMessage(code, testError);
+        return (
+          <p key={code} className="text-xs text-on-error-container">
+            {t(message.key, message.params)}
+          </p>
+        );
+      })}
     </div>
   );
 }
@@ -556,7 +563,7 @@ function CreateVaultPasswordStep({
                   archivePassword: e.target.value,
                   archivePasswordValidated: false,
                   archivePasswordTestFailed: false,
-                  archiveProbeUnavailable: false,
+                  archivePasswordTestError: null,
                 })
               }
               inputClassName={settingsControlClass}
@@ -564,7 +571,10 @@ function CreateVaultPasswordStep({
             {sealsWithArchivePassword ? (
               <PasswordWeaknessNotice id={weaknessId} weakness={passwordWeakness} />
             ) : null}
-            <FieldErrors errors={createVaultErrorsForField(errors, "archivePassword")} />
+            <FieldErrors
+              errors={createVaultErrorsForField(errors, "archivePassword")}
+              testError={draft.archivePasswordTestError}
+            />
           </SettingsField>
           <div className="flex flex-wrap items-center gap-2">
             {testingPassword ? (

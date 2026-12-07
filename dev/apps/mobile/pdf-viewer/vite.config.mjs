@@ -4,6 +4,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { bundledPackages } from "../../shared/vite/bundledPackages.mjs";
 import { pdfjsAssets } from "../../shared/vite/pdfjsAssets.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -12,7 +13,10 @@ export default defineConfig({
   root,
   base: "./",
   publicDir: false,
-  plugins: [pdfjsAssets()],
+  plugins: [
+    pdfjsAssets(),
+    bundledPackages(path.resolve(root, "../../../target/notices/pdf-viewer-packages.json")),
+  ],
   resolve: {
     alias: {
       "@upriv/shared/pdf-viewer": path.resolve(root, "../../shared/src/pdf-viewer/index.ts"),

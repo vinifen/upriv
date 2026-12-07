@@ -17,11 +17,10 @@ use upriv_core::{
     import_logical_seven_zip_path, import_room, import_store_from_archive_path, import_store_zip,
     ingest_import_directory, parse_backup_import_path, probe_import_zip_bytes,
     probe_import_zip_path, probe_logical_seven_zip, probe_logical_seven_zip_path,
-    promote_backup_save, read_import_archive_bytes, read_import_zip_bytes_settings,
-    read_import_zip_settings, save_backup_now, seven_zip_export_available, sweep_unfinished,
-    vault_list_item, BlockedItems, ChosenItem, DeleteMode, ExportInclude, FsDeleted, ImportExtras,
-    ImportZipProbe, ImportedVault, KdfCost, OsFolder, PreviewKind, VaultConfig, VaultRoot,
-    ZipImportClass,
+    promote_backup_save, read_import_zip_bytes_settings, read_import_zip_settings, save_backup_now,
+    seven_zip_export_available, sweep_unfinished, vault_list_item, BlockedItems, ChosenItem,
+    DeleteMode, ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost,
+    OsFolder, PreviewKind, VaultConfig, VaultRoot, ZipImportClass,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -341,13 +340,9 @@ struct VaultImportProbeParams {
     job: Option<String>,
 }
 
-fn load_archive_bytes(
-    content_b64: Option<&str>,
-    archive_path: Option<&str>,
-) -> Result<Vec<u8>, RpcResponse> {
-    if let Some(path) = archive_path.map(str::trim).filter(|s| !s.is_empty()) {
-        return read_import_archive_bytes(std::path::Path::new(path)).map_err(map_core_err);
-    }
+/// The archive a request carries in `contentB64`. A request with a path reads
+/// it from the file instead.
+fn load_archive_bytes(content_b64: Option<&str>) -> Result<Vec<u8>, RpcResponse> {
     if let Some(raw) = content_b64.map(str::trim).filter(|s| !s.is_empty()) {
         return b64_decode(raw);
     }
@@ -1084,7 +1079,7 @@ pub(super) fn vault_import_zip(params: Value) -> RpcResponse {
     {
         import_store_from_archive_path(&root, parsed.settings, path, &parsed.job)
     } else {
-        match load_archive_bytes(parsed.content_b64.as_deref(), None) {
+        match load_archive_bytes(parsed.content_b64.as_deref()) {
             Ok(bytes) => import_store_zip(&root, parsed.settings, &bytes, &parsed.job),
             Err(response) => return response,
         }
@@ -1135,7 +1130,7 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
             &parsed.job,
         )
     } else {
-        let bytes = match load_archive_bytes(parsed.content_b64.as_deref(), None) {
+        let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
             Ok(bytes) => bytes,
             Err(response) => return response,
         };
@@ -1226,7 +1221,7 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
             &parsed.job,
         )
     } else {
-        match load_archive_bytes(parsed.content_b64.as_deref(), None) {
+        match load_archive_bytes(parsed.content_b64.as_deref()) {
             Ok(bytes) => import_logical_files_zip(
                 &root,
                 parsed.settings,
@@ -1419,13 +1414,13 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
             );
         };
         if let Some(path) = path {
-            probe_logical_seven_zip_path(Path::new(path), archive_pw, job)
+            probe_logical_seven_zip_path(&root, Path::new(path), archive_pw, job)
         } else {
-            let bytes = match load_archive_bytes(parsed.content_b64.as_deref(), None) {
+            let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
                 Ok(bytes) => bytes,
                 Err(response) => return response,
             };
-            probe_logical_seven_zip(&bytes, archive_pw, job)
+            probe_logical_seven_zip(&root, &bytes, archive_pw, job)
         }
         .map(|probe| (probe.settings, probe.vault_name))
     } else if let Some(path) = path {
@@ -1440,7 +1435,7 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
         }
         read_import_zip_settings(&root, path).map(|store| (store.settings, store.vault_name))
     } else {
-        let bytes = match load_archive_bytes(parsed.content_b64.as_deref(), None) {
+        let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
             Ok(bytes) => bytes,
             Err(response) => return response,
         };

@@ -19,7 +19,7 @@ cd dev
 ./r m -a                     # same, then open Android
 # or, without cache wipe:
 cd apps/mobile
-npm install
+npm ci
 npm start          # Expo Go
 npm run typecheck
 ```

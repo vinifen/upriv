@@ -899,6 +899,38 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
     }
 }
 
+/// [`create_dir`] for a folder only its owner may enter: mode `0o700` on
+/// Unix. A folder of a storage-access tree, which has no modes, and a folder
+/// on other systems are made as [`create_dir`] makes them.
+pub fn create_dir_private<P: AsRef<Path>>(path: P) -> io::Result<()> {
+    let path = path.as_ref();
+    match route(path)? {
+        Route::Local => private_dir_builder().create(path),
+        Route::Bridge { .. } => create_dir(path),
+    }
+}
+
+/// [`create_dir_all`], with each folder it makes owner-only as
+/// [`create_dir_private`] makes one. A folder already there keeps its mode.
+pub fn create_dir_all_private<P: AsRef<Path>>(path: P) -> io::Result<()> {
+    let path = path.as_ref();
+    match route(path)? {
+        Route::Local => private_dir_builder().recursive(true).create(path),
+        Route::Bridge { .. } => create_dir_all(path),
+    }
+}
+
+fn private_dir_builder() -> std::fs::DirBuilder {
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+}
+
 pub fn remove_file<P: AsRef<Path>>(path: P) -> io::Result<()> {
     let path = path.as_ref();
     match route(path)? {
@@ -1924,7 +1956,17 @@ mod tests {
 
     static TEST_MOUNT: Mutex<()> = Mutex::new(());
 
-    use super::{free_bytes, mount_bridge, unmount, SafBridge, SAF_VAULT_ROOT};
+    use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_VAULT_ROOT};
+
+    /// A tree is reached at the folder its key names, and `state.json` keeps
+    /// such paths across launches (an unfinished export's file), so the key
+    /// is pinned to a value computed apart from this code.
+    #[test]
+    fn a_tree_key_is_the_start_of_sha256_of_its_trimmed_uri() {
+        let uri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
+        assert_eq!(tree_key(uri), "8794949a00b779d72d48b1b1d78ad769");
+        assert_eq!(tree_key(&format!(" {uri}\n")), tree_key(uri));
+    }
 
     #[test]
     fn free_bytes_reports_a_number_for_a_missing_leaf() {
@@ -2208,6 +2250,56 @@ mod tests {
         let error = super::probe_mounted().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(!Path::new(SAF_VAULT_ROOT).exists());
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_folder_is_its_owner_s_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("folder");
+        super::create_dir_private(&folder).unwrap();
+        assert_eq!(mode_of(&folder), 0o700);
+        let error = super::create_dir_private(&folder).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_folders_along_a_path_are_owner_only_and_one_already_there_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let leaf = shared.join("one/two");
+        super::create_dir_all_private(&leaf).unwrap();
+        assert_eq!(mode_of(&shared), 0o755);
+        assert_eq!(mode_of(&shared.join("one")), 0o700);
+        assert_eq!(mode_of(&leaf), 0o700);
+        super::create_dir_all_private(&leaf).unwrap();
+    }
+
+    #[test]
+    fn private_folders_in_a_tree_are_made_through_its_bridge() {
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let mounted = Mounted::new();
+        let root = Path::new(SAF_VAULT_ROOT);
+        super::create_dir_all_private(root.join(".upriv/vaults")).unwrap();
+        super::create_dir_private(root.join(".upriv/logs")).unwrap();
+        assert!(mounted.root().join(".upriv/vaults").is_dir());
+        assert!(mounted.root().join(".upriv/logs").is_dir());
+        drop(mounted);
+        let error = super::create_dir_private(root.join(".upriv")).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let error = super::create_dir_all_private(root.join(".upriv")).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(!root.exists());
     }
 
     #[test]

@@ -256,6 +256,8 @@ export const SHELL_ONLY_RPC_COMMANDS = {
   REVEAL_OS_PATH: "reveal_os_path",
   /** Open a system terminal at the vault mount path (desktop only). */
   OPEN_IN_TERMINAL: "open_in_terminal",
+  /** Open the third-party notices the desktop packages carry, in the system's text viewer. */
+  OPEN_THIRD_PARTY_NOTICES: "open_third_party_notices",
   /** Windows: whether the WinFsp runtime DLL is already installed. */
   WINFSP_STATUS: "winfsp_status",
   /** Windows: install the bundled WinFsp runtime. Waits on the permission prompt. */

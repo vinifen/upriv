@@ -1,0 +1,15 @@
+WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos
+https://github.com/winfsp/winfsp
+
+winfsp-2.2.26323.msi, beside this file, is the official unmodified WinFsp
+installer of the v2.2 release:
+https://github.com/winfsp/winfsp/releases/tag/v2.2
+
+WinFsp is licensed under the GPLv3, with a special exception that lets
+Free/Libre and Open Source Software distribute its unmodified installer.
+Upriv is MIT-licensed and ships the installer under that exception. The
+license, with the exception's full text:
+https://github.com/winfsp/winfsp/blob/v2.2/License.txt
+
+The source of this release:
+https://github.com/winfsp/winfsp/tree/v2.2
