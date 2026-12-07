@@ -59,7 +59,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   private val onPassword by EventDispatcher()
   private val onFailed by EventDispatcher()
 
-  /** The open vault and the file the page may read. */
+  /** Props: the open vault and the file to read. [load] keeps the pair it opens. */
   var vaultId = ""
   var path = ""
   /** What the page opens with (JSON: size, page, zoom, pageLabel), passed through as is. */
@@ -74,6 +74,11 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   private var webView: WebView? = WebView(context)
   private var reply: JavaScriptReplyProxy? = null
   private var loaded = false
+
+  /** The vault and file [load] opened: every range reads these, whatever the props say later. */
+  private var source: Source? = null
+
+  private data class Source(val vaultId: String, val path: String)
 
   init {
     val web = requireNotNull(webView)
@@ -103,6 +108,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
     val web = webView ?: return
     if (loaded || vaultId.isEmpty() || path.isEmpty() || options.isEmpty()) return
     loaded = true
+    source = Source(vaultId, path)
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
       onFailed(mapOf("kind" to "unsupported", "code" to ""))
       return
@@ -157,12 +163,18 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   }
 
   private fun read(id: Int, offset: Long, length: Int) {
-    if (offset < 0 || length !in 1..MAX_READ_BYTES) {
+    val opened = source
+    if (opened == null || offset < 0 || length !in 1..MAX_READ_BYTES) {
       post(rangeFailed(id, "invalid_request"))
       return
     }
     val params =
-      JSONObject().put("id", vaultId).put("path", path).put("offset", offset).put("len", length).toString()
+      JSONObject()
+        .put("id", opened.vaultId)
+        .put("path", opened.path)
+        .put("offset", offset)
+        .put("len", length)
+        .toString()
     scope.launch {
       val raw =
         runCatching {

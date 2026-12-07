@@ -30,7 +30,7 @@ import {
   FILE_MANAGER_LONG_PRESS_MS,
   FILE_MANAGER_LONG_PRESS_MOVE_PX,
   FILE_PROBLEM_MARK_I18N_KEYS,
-  LOGICAL_FILE_NAME_MAX_LENGTH,
+  LOGICAL_FILE_NAME_MAX_BYTES,
   isTreeStatusRow,
   nodeRows,
   pathsActedOn,
@@ -405,7 +405,7 @@ const FileTreeRow = memo(function FileTreeRow({
           <input
             autoFocus
             value={renameValue}
-            maxLength={LOGICAL_FILE_NAME_MAX_LENGTH}
+            maxLength={LOGICAL_FILE_NAME_MAX_BYTES}
             onChange={(e) => setRenameValue(e.target.value)}
             onFocus={(e) => {
               const { start, end } = renameBasenameSelection(e.currentTarget.value);
@@ -431,12 +431,7 @@ const FileTreeRow = memo(function FileTreeRow({
           />
           {renameError ? (
             <p role="alert" className="mt-0.5 text-[10px] leading-tight text-on-error-container">
-              {t(
-                fileNameErrorI18nKey(renameError),
-                renameError === "too_long"
-                  ? { max: String(LOGICAL_FILE_NAME_MAX_LENGTH) }
-                  : undefined,
-              )}
+              {t(fileNameErrorI18nKey(renameError))}
             </p>
           ) : null}
         </div>

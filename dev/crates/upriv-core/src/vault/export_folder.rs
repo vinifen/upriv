@@ -13,7 +13,6 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::paths::VaultRoot;
 use crate::runtime_state::UnfinishedWork;

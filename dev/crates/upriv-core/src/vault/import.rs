@@ -2,7 +2,6 @@
 //! into a new vault.
 
 use crate::host_fs::File;
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::io::{ErrorKind, Read, Seek};
 use std::path::Path;
@@ -15,6 +14,7 @@ use crate::session::{with_vault_dir_lock, Job, JobKind};
 use crate::store::{content_hash_hex, load_header, VaultStorage, INDEX_DIR_NAME};
 
 use super::backup::{copy_ciphertext_tree, hold_backup_zip, split_backup_locator};
+use super::config_folder::read_carried_settings;
 use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
 use super::embedded_settings::{parse_embedded_settings, EmbeddedVaultSettings};
 use super::package::imported_vault_name;
@@ -224,7 +224,8 @@ pub fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
 /// What a store zip carries for the vault made from it.
 #[derive(Debug, Clone)]
 pub struct StoreZipSettings {
-    /// The `config.toml` beside `store/`; `None` when the zip has none.
+    /// The `config.toml` beside `store/`; `None` when the zip has none, or
+    /// one that does not read ([`read_carried_settings`]).
     pub settings: Option<EmbeddedVaultSettings>,
     /// The name the new vault takes: the name its settings hold, as the
     /// person typed it, or else an export's vault folder, the id of the vault
@@ -234,9 +235,10 @@ pub struct StoreZipSettings {
 
 fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
     let (envelope, config) = read_store_zip_config(reader)?;
-    let settings = config
-        .map(|bytes| parse_embedded_settings(&bytes))
-        .transpose()?;
+    let settings = match config {
+        Some(bytes) => read_carried_settings(&mut bytes.as_slice())?,
+        None => None,
+    };
     let carried = settings
         .as_ref()
         .map(|settings| settings.config.vault.display_name.as_str());
@@ -253,7 +255,8 @@ fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
 }
 
 /// Public settings and the vault's name inside a store zip or a backup
-/// locator. A missing `config.toml` is no settings.
+/// locator. A missing `config.toml`, or one that does not read, is no
+/// settings.
 pub fn read_import_zip_settings(root: &VaultRoot, archive_path: &str) -> Result<StoreZipSettings> {
     // A backup is held while its settings are read, as for a create from it.
     let (_reading, zip_path) = if let Some((id, key)) = parse_backup_import_path(archive_path) {
@@ -321,7 +324,6 @@ pub fn import_store_from_archive_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
     use crate::test_support::{test_job_id, vault_root_with};
@@ -806,6 +808,67 @@ mode = "encrypted_dir"
             carried_storage(std::io::Cursor::new(b"not a zip".to_vec())),
             VaultStorage::default()
         );
+    }
+
+    /// `bytes`, a zip, with the entry of every name that ends in `/<leaf>`
+    /// holding `body` instead.
+    fn with_entries_replaced(bytes: &[u8], leaf: &str, body: &[u8]) -> Vec<u8> {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for i in 0..archive.len() {
+            let file = archive.by_index_raw(i).unwrap();
+            if !file.name().ends_with(&format!("/{leaf}")) {
+                out.raw_copy_file(file).unwrap();
+                continue;
+            }
+            let name = file.name().to_string();
+            drop(file);
+            let stored = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            out.start_file(name, stored).unwrap();
+            std::io::Write::write_all(&mut out, body).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    /// Settings that do not read count as none, as a `.7z`'s or a plain-text
+    /// zip's do: the vault takes the name of the package's vault folder, and
+    /// the copy is made all the same.
+    #[test]
+    fn a_store_zip_whose_settings_do_not_read_carries_none() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let exported =
+            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let zip = crate::host_fs::read(&exported.path).unwrap();
+        assert_eq!(
+            read_import_zip_bytes_settings(&zip)
+                .unwrap()
+                .vault_name
+                .as_deref(),
+            Some("Notes")
+        );
+
+        let damaged = with_entries_replaced(&zip, "config.toml", b"not toml");
+        let carried = read_import_zip_bytes_settings(&damaged).unwrap();
+        assert!(carried.settings.is_none());
+        assert_eq!(carried.vault_name.as_deref(), Some("notes"));
+        let id = import_store_zip(
+            &root,
+            sample_config("copy", "Copy"),
+            &damaged,
+            &test_job_id(),
+        )
+        .unwrap();
+        open_vault(&root, &id, b"pass-word-ok").unwrap();
+        close_vault(&root, &id).unwrap();
     }
 
     #[test]

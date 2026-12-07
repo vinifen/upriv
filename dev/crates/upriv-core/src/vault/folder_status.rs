@@ -3,7 +3,6 @@
 //! checked on its own, within its own limit, so one stuck drive never holds
 //! up another row.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

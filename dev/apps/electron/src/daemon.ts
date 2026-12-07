@@ -207,7 +207,6 @@ function daemonEnv(): NodeJS.ProcessEnv {
       "COMSPEC",
       "PATHEXT",
       "ProgramData",
-      "COMPUTERNAME",
     ] as const) {
       const value = process.env[key];
       if (value !== undefined) env[key] = value;

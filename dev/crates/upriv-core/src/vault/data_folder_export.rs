@@ -27,7 +27,6 @@ use zip::write::FileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 use crate::error::{Result, UprivError};
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata, OpenOptions};
 use crate::logging::{log_event, LogLevel};

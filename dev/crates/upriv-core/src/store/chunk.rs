@@ -16,7 +16,6 @@
 //! A read opens each chunk with the key its index entry names; a write seals
 //! with the keyring's write key.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -3426,7 +3425,6 @@ pub(super) fn first_chunk_opens(path: &Path, keys: &Keyring, node: &VaultNode) -
 mod tests {
     use super::super::header::chunk_aad;
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::store::{create_empty_store, flush_index, open_store, CHUNK_SIZE};
     use crate::test_support::FAST_KDF;

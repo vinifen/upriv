@@ -8,7 +8,6 @@
 //! data folder list (`.upriv-data-folder` in the app home) lives in
 //! [`crate::folder_list::data_folder`].
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod distribution;
 pub(crate) mod fs_env;
@@ -28,12 +27,6 @@ pub use init::{
     initialize_vault_root, initialize_vault_root_with_bootstrap, inspect_vault_root_at,
     open_or_initialize_vault_root, rename_incomplete_upriv, validate_existing_vault_root,
     IncompleteReplacePolicy, OpenedVaultRoot, VaultRootBootstrapPrefs, VaultRootDirStatus,
-};
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use init::{
-    open_or_initialize_vault_root_with_options, open_or_initialize_vault_root_with_policy,
-    open_or_initialize_vault_root_with_policy_and_bootstrap,
 };
 pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
 pub(crate) use reserved::is_content_uri;
@@ -962,7 +955,6 @@ pub(crate) fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     use crate::test_support::{vault_root_with, VaultSpec};

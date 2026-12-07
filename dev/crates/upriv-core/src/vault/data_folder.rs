@@ -11,7 +11,6 @@
 //! switches only once no vault of it is open and no close or open of one
 //! runs, and it reports the vaults that ended with it.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};

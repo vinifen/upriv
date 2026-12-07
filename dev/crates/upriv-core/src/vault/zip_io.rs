@@ -3,7 +3,6 @@
 //! in the vault folder of the package (`super::package`) in an export.
 
 use crate::host_fs::File;
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -1575,7 +1574,6 @@ fn enclosed_path(rest: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use std::io::Write;
 

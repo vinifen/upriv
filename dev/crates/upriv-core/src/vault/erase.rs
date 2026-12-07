@@ -704,7 +704,8 @@ pub(crate) fn erase_waiting(
         }
         Ok(())
     });
-    let left = erasing_items(store_dir).map_or(items.len(), |left| left.len());
+    let left =
+        erasing_items(store_dir).map_or(items.len(), |left| left.map_or(0, |left| left.len()));
     WaitingErased {
         items: items.len(),
         left,
@@ -1385,14 +1386,24 @@ mod tests {
         let (store, seen, stray) = waiting(tmp.path());
         let (_id, job) = job();
         after_first_pass(|| true);
-        let cut = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        let cut = erase_waiting(
+            &store,
+            erasing_items(&store).unwrap().unwrap(),
+            zeros(1),
+            &job,
+        );
         assert_eq!(cut, WaitingErased { items: 2, left: 2 });
         let mut first = vec![0u8; KEY_COPY_LEN as usize];
         first.resize(9000, 1);
         assert_eq!(seen[0].read(), first);
         assert_eq!(seen[1].read(), [0; 100]);
 
-        let done = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        let done = erase_waiting(
+            &store,
+            erasing_items(&store).unwrap().unwrap(),
+            zeros(1),
+            &job,
+        );
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
         assert_eq!(seen[0].read(), [0; 9000]);
         assert!(stray.host_exists(), "a file of another name is no item");
@@ -1406,7 +1417,12 @@ mod tests {
         let (store, seen, _) = waiting(tmp.path());
         let (id, job) = job();
         assert!(hurry_job(&id).unwrap());
-        let done = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        let done = erase_waiting(
+            &store,
+            erasing_items(&store).unwrap().unwrap(),
+            zeros(1),
+            &job,
+        );
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
         assert_eq!(seen[0].read(), [1; 9000]);
         assert_eq!(seen[1].read(), [2; 100]);
@@ -1425,7 +1441,12 @@ mod tests {
         write(&item, &[3; 5000]);
         let (_id, job) = job();
         fail_batch_flushes(1);
-        let failed = erase_waiting(&store, erasing_items(&store).unwrap(), zeros(1), &job);
+        let failed = erase_waiting(
+            &store,
+            erasing_items(&store).unwrap().unwrap(),
+            zeros(1),
+            &job,
+        );
         assert_eq!(failed, WaitingErased { items: 1, left: 1 });
         assert!(item.host_exists());
     }

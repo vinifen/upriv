@@ -20,7 +20,6 @@ use crate::config::load_vault_config;
 use crate::config::vault_config::VaultSevenZipSection;
 use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
@@ -432,8 +431,6 @@ mod tests {
     use super::*;
     use crate::config::VaultConfig;
     use crate::error::UprivError;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use crate::session::cancel_job;
     use crate::store::SEED_LOGICAL_PATH;
     use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};

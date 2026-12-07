@@ -8,7 +8,6 @@
 //! write plain text to disk. Create writes a non-secret seed file so wrap +
 //! index + chunk AEAD can be validated.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod aead;
 mod chunk;
@@ -531,7 +530,6 @@ pub(crate) fn header_opens(bytes: &[u8], password: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
 

@@ -14,7 +14,6 @@
 //! its settings carry, or else the vault folder's
 //! (`super::package::imported_vault_name`).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -683,7 +682,6 @@ pub fn import_logical_files_zip_path(
 
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use std::io::Write;
 

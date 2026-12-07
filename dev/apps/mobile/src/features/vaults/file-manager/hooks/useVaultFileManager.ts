@@ -25,7 +25,6 @@ import {
   resolveUnsavedPrompt,
   validateFileName,
   persistLogicalFileName,
-  LOGICAL_FILE_NAME_MAX_LENGTH,
   attachImportedPath,
   newJobId,
   dropResolvedPending,
@@ -1025,11 +1024,7 @@ export function useVaultFileManager({
   }, [cancelImports, dispatch, onDismissConfirmed, workspace]);
 
   const nameErrorMessage = useCallback(
-    (code: FileNameErrorCode) => {
-      const key = fileNameErrorI18nKey(code);
-      if (code === "too_long") return t(key, { max: LOGICAL_FILE_NAME_MAX_LENGTH });
-      return t(key);
-    },
+    (code: FileNameErrorCode) => t(fileNameErrorI18nKey(code)),
     [t],
   );
 

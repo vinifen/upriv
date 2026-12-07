@@ -306,7 +306,6 @@ fn sweep_files(root: &VaultRoot) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::runtime_state::{load_runtime_state, save_runtime_state};
     use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};

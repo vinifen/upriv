@@ -6,7 +6,7 @@
  */
 export const CORE_RPC_COMMANDS = {
   APP_VERSION: "app_version",
-  /** This device's ID when it has one, its host or device name, and its system. */
+  /** This device's ID when it has one, its system, and the name its OS gives itself. */
   DEVICE_INFO: "device_info",
   /**
    * The status of one row of a folder list: whether it answers and takes a

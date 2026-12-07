@@ -305,11 +305,6 @@ private fun deviceIdentityJson(ctx: Context): String {
   return org.json.JSONObject().put("machineId", machineId).toString()
 }
 
-/**
- * Expo `CodedException` — the JS side sees `{ code, message }` matching the
- * Rust `RpcError` shape, so mobile error handling stays uniform between
- * "TOML failure from Rust" and "SAF failure from Kotlin".
- */
 /** Light RPCs that may run beside a long heavy call. */
 private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
 
@@ -323,7 +318,8 @@ private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
  * Method names match `is_argon2_bound_method`, `is_lifecycle_io_method`,
  * `is_keys_io_method`, `is_delete_io_method`, `is_blobs_update_io_method`,
  * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`, and
- * `is_folder_method`.
+ * `is_folder_method`. A `wire.rs` test reads [dispatcher] and [laneFor] and
+ * fails when a method's lane differs.
  */
 internal object CoreLanes {
   private fun single(name: String): CoroutineDispatcher =
@@ -410,6 +406,11 @@ internal object CoreLanes {
   private const val DATA_FOLDER_APPLY = "data_folder_apply"
 }
 
+/**
+ * Expo `CodedException` — the JS side sees `{ code, message }` matching the
+ * Rust `RpcError` shape, so mobile error handling stays uniform between
+ * "TOML failure from Rust" and "SAF failure from Kotlin".
+ */
 private class SafCodedException(code: String, message: String) : CodedException(code, message, null)
 
 private fun rpcError(code: String, message: String): String {

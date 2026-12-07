@@ -1,7 +1,5 @@
 //! Logical tree mutations on a [`VaultIndex`]. Chunk I/O stays in `chunk`.
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use std::path::PathBuf;
 
 use super::chunk::{validate_logical_path, RetiredFileChunks, SEED_LOGICAL_PATH};
@@ -51,7 +49,8 @@ pub fn is_skipped_on_import(path: &str) -> bool {
     is_plain_internal(path) || is_export_config(path)
 }
 
-/// Windows component limit; matches `@upriv/shared` `LOGICAL_FILE_NAME_MAX_LENGTH`.
+/// Longest file or folder name, in bytes of UTF-8 (`NAME_MAX`); matches
+/// `@upriv/shared` `LOGICAL_FILE_NAME_MAX_BYTES`.
 pub const LOGICAL_NAME_MAX: usize = 255;
 
 /// UI paths are `/notes/a.txt`. Core index paths are `notes/a.txt`. Root is `""` / `"/"`.
@@ -170,9 +169,11 @@ pub fn child_logical_path(parent: &str, name: &str) -> Result<String> {
     }
 }
 
+/// Checks the name exactly as the index stores it. A name of only spaces is
+/// empty, and one that is `.` or `..` around its spaces is refused too.
 fn validate_component(name: &str) -> Result<()> {
-    let name = name.trim();
-    if name.is_empty() {
+    let bare = name.trim();
+    if bare.is_empty() {
         return Err(UprivError::VaultStoreInvalid {
             path: PathBuf::from(name),
             detail: "empty name".into(),
@@ -184,8 +185,8 @@ fn validate_component(name: &str) -> Result<()> {
             detail: "name too long".into(),
         });
     }
-    if name == "."
-        || name == ".."
+    if bare == "."
+        || bare == ".."
         || name.contains('/')
         || name.contains('\\')
         || name.contains('\0')
@@ -407,8 +408,6 @@ pub fn relocate_replacing(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use crate::store::{create_empty_store, flush_index, open_store, write_logical_file};
     use crate::test_support::FAST_KDF;
 
@@ -466,6 +465,34 @@ mod tests {
         assert_eq!(from_ui_path("/a/b").unwrap(), "a/b");
         assert_eq!(to_ui_path("a/b"), "/a/b");
         assert!(from_ui_path("..").is_err());
+    }
+
+    fn refusal(name: &str) -> Option<String> {
+        match validate_component(name) {
+            Ok(()) => None,
+            Err(UprivError::VaultStoreInvalid { detail, .. }) => Some(detail),
+            Err(other) => panic!("unexpected error {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_name_is_checked_as_the_index_stores_it() {
+        let longest = "a".repeat(LOGICAL_NAME_MAX);
+        assert_eq!(refusal(&longest), None);
+        let padded = format!("a{}", " ".repeat(LOGICAL_NAME_MAX));
+        assert_eq!(refusal(&padded).as_deref(), Some("name too long"));
+        // 85 characters of three bytes each fit; 86 do not.
+        assert_eq!(refusal(&"名".repeat(85)), None);
+        assert_eq!(refusal(&"名".repeat(86)).as_deref(), Some("name too long"));
+        assert_eq!(refusal("   ").as_deref(), Some("empty name"));
+        assert_eq!(refusal(".. ").as_deref(), Some("invalid name"));
+        assert_eq!(refusal(" .").as_deref(), Some("invalid name"));
+        assert_eq!(refusal("a\tb").as_deref(), Some("invalid name"));
+        assert_eq!(refusal("  my notes "), None);
+        assert_eq!(
+            child_logical_path("docs", "  my notes ").unwrap(),
+            "docs/  my notes "
+        );
     }
 
     #[test]

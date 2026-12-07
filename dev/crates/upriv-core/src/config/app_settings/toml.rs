@@ -1,6 +1,5 @@
 //! Serde mapping for `.upriv/settings.toml` (marker + app prefs).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
@@ -370,8 +369,6 @@ pub(super) fn write_settings_toml_only(root: &Path, settings: &AppSettings) -> R
 #[cfg(test)]
 mod pure_toml_tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
 
     #[test]
     fn parse_roundtrip_preserves_ui_and_logging() {

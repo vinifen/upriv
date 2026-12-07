@@ -456,7 +456,6 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::session::cancel_job;
     use crate::store::{

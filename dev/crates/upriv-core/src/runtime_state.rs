@@ -6,8 +6,6 @@
 //! until the new vault is complete or removed, so a later launch can clear what
 //! a crash left (`vault::sweep_unfinished`).
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -659,7 +657,6 @@ pub fn sweep_stale_mount_leaves(root: &VaultRoot) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::vault_root_with;
     use crate::test_support::FAST_KDF;

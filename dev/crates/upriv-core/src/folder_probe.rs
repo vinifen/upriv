@@ -6,8 +6,6 @@
 //! up its caller for long: each runs on a thread of its own, and a folder
 //! that stopped answering costs that one thread however many callers ask.
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use std::any::Any;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{ErrorKind, Write};
@@ -546,6 +544,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host_fs::HostFsQuery;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A file in `dir` last changed `age` ago.

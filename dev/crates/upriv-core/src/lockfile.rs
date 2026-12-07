@@ -1,7 +1,5 @@
 //! Exclusive `runtime/<id>.lock` for one open vault (RF-54).
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self as fs, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -338,7 +336,6 @@ pub(crate) fn lock_held_elsewhere(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     #[test]

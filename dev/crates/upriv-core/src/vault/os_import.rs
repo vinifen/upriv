@@ -26,7 +26,6 @@
 //! storage-access bridge mounts, under the name its picker gave
 //! ([`ChosenName::Kept`]). No path copies the source tree onto disk.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self as fs, File};
 use std::collections::{HashMap, HashSet};
@@ -1283,7 +1282,6 @@ fn normalize_import_logical(path: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use std::fs;
     #[cfg(unix)]

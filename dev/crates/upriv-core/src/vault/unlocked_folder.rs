@@ -6,7 +6,6 @@
 //! unlocked folder chain, mounts, and saves a switch when the selected folder
 //! failed. A close stops it, and none starts once a close has begun.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::convert::Infallible;

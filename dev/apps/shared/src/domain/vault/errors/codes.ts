@@ -56,6 +56,8 @@ export const VAULT_ERROR_CODES = {
   PLAIN_FOLDER_UNWRITABLE: "plain_folder_unwritable",
   /** Config save refused while session open / mid-close (edit-policy quiet targets). */
   CONFIG_BUSY: "vault_config_busy",
+  /** The vault's `config.toml` does not parse, or a save sent settings core refuses. */
+  CONFIG_INVALID: "vault_config_invalid",
   PATH_NOT_FOUND: "vault_path_not_found",
   PATH_EXISTS: "vault_path_exists",
   FILE_TOO_LARGE: "vault_file_too_large",

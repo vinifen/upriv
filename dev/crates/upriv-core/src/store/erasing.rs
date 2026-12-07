@@ -9,7 +9,6 @@
 //! ([`erasing_usage`]).
 
 use crate::host_fs::DirEntry;
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -61,14 +60,15 @@ pub(crate) fn is_item(name: &str) -> bool {
 }
 
 /// Every item of the waiting folder beside `store_dir` ([`item_entries`]),
-/// in name order.
-pub(crate) fn erasing_items(store_dir: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut items: Vec<PathBuf> = item_entries(store_dir)?
-        .iter()
-        .map(DirEntry::path)
-        .collect();
+/// in name order. `None` when there is no waiting folder, so the caller
+/// need not look for it again to remove it ([`remove_empty_erasing`]).
+pub(crate) fn erasing_items(store_dir: &Path) -> io::Result<Option<Vec<PathBuf>>> {
+    let Some(entries) = item_entries(store_dir)? else {
+        return Ok(None);
+    };
+    let mut items: Vec<PathBuf> = entries.iter().map(DirEntry::path).collect();
     items.sort();
-    Ok(items)
+    Ok(Some(items))
 }
 
 /// What waits in the waiting folder: its items, and their bytes.
@@ -84,7 +84,7 @@ pub(crate) struct ErasingUsage {
 /// and from each item's own entry otherwise; no item is opened.
 pub(crate) fn erasing_usage(store_dir: &Path) -> io::Result<ErasingUsage> {
     let mut usage = ErasingUsage::default();
-    for entry in item_entries(store_dir)? {
+    for entry in item_entries(store_dir)?.unwrap_or_default() {
         let len = match entry.known_len() {
             Some(len) => len,
             None => {
@@ -104,12 +104,12 @@ pub(crate) fn erasing_usage(store_dir: &Path) -> io::Result<ErasingUsage> {
 
 /// The entries of the waiting folder beside `store_dir` that are items: the
 /// regular files whose names [`is_item`] takes. A link, a folder, or a file
-/// of another name is no item of the vault's. Nothing when there is no
+/// of another name is no item of the vault's. `None` when there is no
 /// waiting folder.
-fn item_entries(store_dir: &Path) -> io::Result<Vec<DirEntry>> {
+fn item_entries(store_dir: &Path) -> io::Result<Option<Vec<DirEntry>>> {
     let entries = match crate::host_fs::read_dir(erasing_dir(store_dir)) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let mut items = Vec::new();
@@ -120,7 +120,7 @@ fn item_entries(store_dir: &Path) -> io::Result<Vec<DirEntry>> {
             items.push(entry);
         }
     }
-    Ok(items)
+    Ok(Some(items))
 }
 
 /// Remove the waiting folder beside `store_dir` once nothing is in it. One
@@ -224,14 +224,14 @@ mod tests {
     fn the_items_are_its_regular_files_of_item_names() {
         let tmp = tempfile::tempdir().unwrap();
         let store = tmp.path().join("vault").join("store");
-        assert!(erasing_items(&store).unwrap().is_empty(), "no folder");
+        assert_eq!(erasing_items(&store).unwrap(), None, "no folder");
         let dir = erasing_dir(&store);
         crate::host_fs::create_dir_all(dir.join(format!("{}.blob", Uuid::new_v4()))).unwrap();
         let item = dir.join(item_name(Uuid::new_v4(), 1));
         crate::host_fs::write(&item, b"x").unwrap();
         crate::host_fs::write(dir.join("stray.txt"), b"x").unwrap();
         std::os::unix::fs::symlink(&item, dir.join(item_name(Uuid::new_v4(), 1))).unwrap();
-        assert_eq!(erasing_items(&store).unwrap(), [item]);
+        assert_eq!(erasing_items(&store).unwrap(), Some(vec![item]));
         remove_empty_erasing(&store);
         assert!(dir.host_exists(), "a folder that holds anything stays");
     }

@@ -223,7 +223,6 @@ fn log_partial_failure(event: &str, work: PartialWork, error: std::io::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     #[test]

@@ -17,7 +17,6 @@
 //! wrote (`backups_written`), so a person's own files, and a copy of the data
 //! folder that shares a folder, are left alone.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -2627,7 +2626,6 @@ fn copy_regular_nofollow(src: &Path, dst: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{backup_rows, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF};
     use crate::vault::create_vault;

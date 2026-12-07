@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeStoredName } from "../../format/storedName";
 import {
-  LOGICAL_FILE_NAME_MAX_LENGTH,
+  LOGICAL_FILE_NAME_MAX_BYTES,
   liveFileNameError,
   persistLogicalFileName,
   sanitizeLogicalFileName,
@@ -57,8 +57,15 @@ describe("validateFileName", () => {
   it("flags reserved Windows stems and over-long names", () => {
     expect(validateFileName("CON.txt")).toBe("reserved");
     expect(validateFileName("nul")).toBe("reserved");
-    expect(validateFileName("a".repeat(LOGICAL_FILE_NAME_MAX_LENGTH))).toBeNull();
-    expect(validateFileName("a".repeat(LOGICAL_FILE_NAME_MAX_LENGTH + 1))).toBe("too_long");
+    expect(validateFileName("a".repeat(LOGICAL_FILE_NAME_MAX_BYTES))).toBeNull();
+    expect(validateFileName("a".repeat(LOGICAL_FILE_NAME_MAX_BYTES + 1))).toBe("too_long");
+  });
+
+  it("counts the limit in bytes of UTF-8, as core does", () => {
+    expect(validateFileName("名".repeat(85))).toBeNull();
+    expect(validateFileName("名".repeat(86))).toBe("too_long");
+    expect(validateFileName("🎉".repeat(63))).toBeNull();
+    expect(validateFileName("🎉".repeat(64))).toBe("too_long");
   });
 });
 
@@ -153,12 +160,18 @@ describe("sanitizeLogicalFileName", () => {
     expect(sanitizeLogicalFileName("CON:.txt")).toBe("CON_.txt");
   });
 
-  it("truncates to 255 characters and keeps a short extension", () => {
+  it("truncates to 255 bytes and keeps a short extension", () => {
     const tooLong = `${"n".repeat(300)}.md`;
     const next = sanitizeLogicalFileName(tooLong);
-    expect(next.length).toBe(LOGICAL_FILE_NAME_MAX_LENGTH);
-    expect(next.endsWith(".md")).toBe(true);
-    expect(next).toBe(`${"n".repeat(LOGICAL_FILE_NAME_MAX_LENGTH - 3)}.md`);
+    expect(next.length).toBe(LOGICAL_FILE_NAME_MAX_BYTES);
+    expect(next).toBe(`${"n".repeat(LOGICAL_FILE_NAME_MAX_BYTES - 3)}.md`);
+  });
+
+  it("truncates between characters, never inside one", () => {
+    // 84 three-byte characters and `.md` make 255 bytes.
+    expect(sanitizeLogicalFileName(`${"名".repeat(100)}.md`)).toBe(`${"名".repeat(84)}.md`);
+    // 63 four-byte characters make 252 bytes; a 64th would not fit.
+    expect(sanitizeLogicalFileName("🎉".repeat(70))).toBe("🎉".repeat(63));
   });
 
   it("falls back when the name is only dots", () => {

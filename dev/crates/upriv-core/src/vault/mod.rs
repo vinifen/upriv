@@ -2,7 +2,6 @@
 //!
 //! Daemon and UI adapters call into this module; they must not reimplement vault I/O.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod backup;
 mod backup_delete;
@@ -661,7 +660,6 @@ pub fn vault_list_item(root: &VaultRoot, vault_id: &str) -> Result<VaultListItem
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{vault_root_with, VaultSpec, FAST_KDF};
 

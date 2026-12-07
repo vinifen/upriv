@@ -1,6 +1,5 @@
 //! Create / open a vault-root layout (marker + empty dirs).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
@@ -65,14 +64,11 @@ fn entry_kind_or_absent(path: &Path) -> Result<Option<crate::host_fs::EntryKind>
     }
 }
 
-/// Validate an existing `.upriv/` tree. Does not create or overwrite files.
-///
-/// Fails when `.upriv` exists but required pieces are missing/corrupt so callers
-/// can alert the user instead of silently rewriting settings.
-pub fn validate_existing_vault_root(dir: impl AsRef<Path>) -> Result<()> {
+/// `.upriv` of `dir` is a folder holding a `settings.toml` file, whose path
+/// comes back.
+fn settings_file_present(dir: &Path) -> Result<PathBuf> {
     use crate::host_fs::EntryKind;
 
-    let dir = dir.as_ref();
     let upriv = dir.join(".upriv");
     match entry_kind_or_absent(&upriv)? {
         None => {
@@ -88,16 +84,38 @@ pub fn validate_existing_vault_root(dir: impl AsRef<Path>) -> Result<()> {
             })
         }
     }
-
     let settings = dir.join(VAULT_ROOT_SETTINGS_REL);
     if entry_kind_or_absent(&settings)? != Some(EntryKind::File) {
-        return Err(UprivError::VaultRootIncomplete {
-            path: settings,
-            detail: "missing .upriv/settings.toml".into(),
-        });
+        return Err(missing_settings(settings));
     }
+    Ok(settings)
+}
 
-    let raw = crate::host_fs::read_to_string(&settings).map_err(UprivError::from)?;
+fn missing_settings(settings: PathBuf) -> UprivError {
+    UprivError::VaultRootIncomplete {
+        path: settings,
+        detail: "missing .upriv/settings.toml".into(),
+    }
+}
+
+/// Validate an existing `.upriv/` tree. Does not create or overwrite files.
+///
+/// Fails when `.upriv` exists but required pieces are missing/corrupt so callers
+/// can alert the user instead of silently rewriting settings.
+pub fn validate_existing_vault_root(dir: impl AsRef<Path>) -> Result<()> {
+    let dir = dir.as_ref();
+    let settings = settings_file_present(dir)?;
+    let raw = match crate::host_fs::read_to_string(&settings) {
+        Ok(raw) => raw,
+        // Removed after the check (outside Upriv, or under a phone's bridge
+        // that answered from what it had found before): checked again, so a
+        // data folder that is gone reads as gone, not as an I/O error.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            settings_file_present(dir)?;
+            return Err(missing_settings(settings));
+        }
+        Err(error) => return Err(error.into()),
+    };
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(UprivError::VaultRootIncomplete {
@@ -189,7 +207,7 @@ pub enum IncompleteReplacePolicy {
 /// (not Delete). Prefer [`open_or_initialize_vault_root_with_policy`] when the UI
 /// must choose rename vs delete explicitly.
 #[cfg(test)]
-pub(crate) fn open_or_initialize_vault_root_with_options(
+fn open_or_initialize_vault_root_with_options(
     dir: impl AsRef<Path>,
     replace_incomplete: bool,
 ) -> Result<OpenedVaultRoot> {
@@ -220,7 +238,7 @@ pub struct OpenedVaultRoot {
 /// Equivalent to [`open_or_initialize_vault_root_with_policy_and_bootstrap`] with
 /// `prefs = None` (the default `"en"` locale is written on create).
 #[cfg(test)]
-pub(crate) fn open_or_initialize_vault_root_with_policy(
+fn open_or_initialize_vault_root_with_policy(
     dir: impl AsRef<Path>,
     replace: Option<IncompleteReplacePolicy>,
 ) -> Result<OpenedVaultRoot> {
@@ -241,7 +259,7 @@ pub(crate) fn open_or_initialize_vault_root_with_policy(
 /// - Incomplete→reset settings → `created = false`; the same prefs seed the
 ///   rewritten settings.toml and the rest of `.upriv/` is kept.
 #[cfg(test)]
-pub(crate) fn open_or_initialize_vault_root_with_policy_and_bootstrap(
+fn open_or_initialize_vault_root_with_policy_and_bootstrap(
     dir: impl AsRef<Path>,
     replace: Option<IncompleteReplacePolicy>,
     prefs: Option<&VaultRootBootstrapPrefs>,
@@ -463,7 +481,6 @@ pub fn initialize_vault_root_with_bootstrap(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::paths::{is_vault_root_marker, VaultRoot};
 

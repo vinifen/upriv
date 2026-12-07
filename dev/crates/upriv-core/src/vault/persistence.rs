@@ -1,6 +1,5 @@
 //! `vaults/<id>/persistence.json` — closed-only rest metadata.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -49,6 +49,35 @@ describe("revealOsPathInFileManager", () => {
     expect(openPath).not.toHaveBeenCalled();
   });
 
+  it("reveals, never opens, a macOS folder whose name has an extension", async () => {
+    const directory = { existsSync: () => true, statSync: () => ({ isDirectory: () => true }) };
+    for (const bundle of ["/vault/Tool.app", "/vault/Panel.prefPane", "/vault/v1.0"]) {
+      const openPath = vi.fn(async () => "");
+      const showItemInFolder = vi.fn();
+      await revealOsPathInFileManager(bundle, directory, { openPath, showItemInFolder }, "darwin");
+      expect(showItemInFolder).toHaveBeenCalledWith(bundle);
+      expect(openPath).not.toHaveBeenCalled();
+    }
+
+    const openPath = vi.fn(async () => "");
+    await revealOsPathInFileManager(
+      "/vault/Notes",
+      directory,
+      { openPath, showItemInFolder: vi.fn() },
+      "darwin",
+    );
+    expect(openPath).toHaveBeenCalledWith("/vault/Notes");
+
+    const linuxOpen = vi.fn(async () => "");
+    await revealOsPathInFileManager(
+      "/vault/Tool.app",
+      directory,
+      { openPath: linuxOpen, showItemInFolder: vi.fn() },
+      "linux",
+    );
+    expect(linuxOpen).toHaveBeenCalledWith("/vault/Tool.app");
+  });
+
   it("walks up to an existing parent when the leaf is missing", async () => {
     const openPath = vi.fn(async () => "");
     await revealOsPathInFileManager(

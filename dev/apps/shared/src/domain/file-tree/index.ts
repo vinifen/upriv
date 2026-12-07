@@ -63,7 +63,7 @@ export {
   persistLogicalFileName,
   acceptedLogicalFileName,
   sanitizeLogicalFileName,
-  LOGICAL_FILE_NAME_MAX_LENGTH,
+  LOGICAL_FILE_NAME_MAX_BYTES,
 } from "./fileNameValidation";
 export type { FileNameValidationResult } from "./fileNameValidation";
 export { renameBasenameSelection } from "./renameSelection";

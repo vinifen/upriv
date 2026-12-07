@@ -40,7 +40,6 @@
 //! Backups and store zips copy `store/` only, so they leave `held/` out. The
 //! folder is removed once nothing is in it ([`remove_empty_held`]).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -89,7 +88,13 @@ pub(crate) fn settle_held(
     backup_zips: &dyn Fn() -> Vec<PathBuf>,
 ) -> bool {
     let held = held_dir(store_dir);
-    let mut held_files = list_held(&held);
+    let listing = list_held(&held);
+    let present = !matches!(listing, HeldListing::Absent);
+    let mut held_files = match listing {
+        HeldListing::Absent => Some(HashSet::new()),
+        HeldListing::Names(names) => Some(names),
+        HeldListing::Unlisted => None,
+    };
     let released = index.released.len();
     let pass_due = index.key_copies_due;
     let opens = |blob: &Path, node: &VaultNode| first_chunk_opens(blob, keys, node);
@@ -131,7 +136,11 @@ pub(crate) fn settle_held(
         dropped || added > 0
     };
     // Every blob may have gone back to `data/`, or been an app file deleted.
-    remove_empty_held(store_dir);
+    // A folder that was not there, and that the walk moved nothing into, is
+    // not looked for again.
+    if present || moved > 0 {
+        remove_empty_held(store_dir);
+    }
     changed
 }
 
@@ -200,31 +209,47 @@ pub(crate) fn remove_empty_held(store_dir: &Path) {
     let _ = crate::host_fs::remove_dir(held);
 }
 
-/// The held blob names in `held/` ([`held_blob_id`]). Anything else there,
-/// such as a file an OS file manager left, is not the vault's and is left
-/// alone. An empty set when the folder is not there; `None` when it cannot
-/// be listed in full.
-fn list_held(held: &Path) -> Option<HashSet<String>> {
-    if is_symlink(held) {
-        return None;
+/// `held/` as [`list_held`] finds it.
+enum HeldListing {
+    /// No `held/` folder.
+    Absent,
+    /// The held blob names in it ([`held_blob_id`]). Anything else there,
+    /// such as a file an OS file manager left, is not the vault's and is
+    /// left alone.
+    Names(HashSet<String>),
+    /// A link in its place, or a folder that cannot be listed in full.
+    Unlisted,
+}
+
+/// List `held/`. A folder that is not there costs one look, which a phone's
+/// storage-access bridge pays as a provider query.
+fn list_held(held: &Path) -> HeldListing {
+    match crate::host_fs::symlink_metadata(held) {
+        Ok(meta) if meta.file_type().is_symlink() => return HeldListing::Unlisted,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return HeldListing::Absent;
+        }
+        _ => {}
     }
     let entries = match crate::host_fs::read_dir(held) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some(HashSet::new());
+            return HeldListing::Absent;
         }
-        Err(_) => return None,
+        Err(_) => return HeldListing::Unlisted,
     };
     let mut names = HashSet::new();
     for entry in entries {
-        let entry = entry.ok()?;
+        let Ok(entry) = entry else {
+            return HeldListing::Unlisted;
+        };
         if let Some(name) = entry.file_name().to_str() {
             if held_blob_id(name).is_some() {
                 names.insert(name.to_string());
             }
         }
     }
-    Some(names)
+    HeldListing::Names(names)
 }
 
 /// Every held blob of the store at `store_dir`, by its path in `held/`
@@ -232,7 +257,10 @@ fn list_held(held: &Path) -> Option<HashSet<String>> {
 #[cfg(test)]
 pub(crate) fn held_blob_paths(store_dir: &Path) -> Vec<PathBuf> {
     let held = held_dir(store_dir);
-    let mut names: Vec<String> = list_held(&held).unwrap_or_default().into_iter().collect();
+    let HeldListing::Names(names) = list_held(&held) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = names.into_iter().collect();
     names.sort();
     names.into_iter().map(|name| held.join(name)).collect()
 }

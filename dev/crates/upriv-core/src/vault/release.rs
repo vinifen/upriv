@@ -533,7 +533,6 @@ fn log_count(vault_id: &str, event: &str, count: usize) {
 mod tests {
     use super::*;
     use crate::config::vault_config::VaultWipePattern;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, STORE_DIR_NAME};
     #[cfg(unix)]

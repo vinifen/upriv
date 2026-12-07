@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self, DirEntry};
 use crate::store::{child_logical_path, is_reserved_logical, PLAIN_RESERVED_PREFIX};

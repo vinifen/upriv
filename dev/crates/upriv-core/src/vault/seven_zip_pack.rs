@@ -16,8 +16,6 @@
 //! that reads the archive, since every block shares the salt. Each thread
 //! wipes the key it derived when its work ends ([`AesKeyWipe`]).
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use std::io::{BufWriter, Cursor, ErrorKind, Read, Seek, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -728,8 +726,6 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use std::io::{Cursor, SeekFrom};
 
     use crate::session::{cancel_job, job_status};

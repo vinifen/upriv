@@ -1,7 +1,13 @@
+import { utf8ByteLength, utf8Prefix } from "../format/utf8";
 import { isWindowsReservedName } from "../format/windowsReserved";
 
-/** Windows path-component limit (UTF-16). Vault `display_name` stays 128. */
-export const LOGICAL_FILE_NAME_MAX_LENGTH = 255;
+/**
+ * Longest file or folder name, in bytes of UTF-8, as core counts it
+ * (`LOGICAL_NAME_MAX`). A name that fits holds at most as many UTF-16 units,
+ * so it also bounds a name input's `maxLength`. A vault's own name has its
+ * own limit (`VAULT_DISPLAY_NAME_MAX_LENGTH`).
+ */
+export const LOGICAL_FILE_NAME_MAX_BYTES = 255;
 
 // eslint-disable-next-line no-control-regex -- OS-forbidden on Windows; Linux/macOS also reject NUL/`/`.
 const FORBIDDEN_CHARS = /[\\/:*?"<>|\x00-\x1f]/;
@@ -21,7 +27,7 @@ export function persistLogicalFileName(raw: string): string {
 export function validateFileName(name: string): FileNameValidationResult {
   const persisted = persistLogicalFileName(name);
   if (!persisted) return "empty";
-  if (persisted.length > LOGICAL_FILE_NAME_MAX_LENGTH) return "too_long";
+  if (utf8ByteLength(persisted) > LOGICAL_FILE_NAME_MAX_BYTES) return "too_long";
   if (FORBIDDEN_CHARS.test(persisted)) return "invalid_chars";
   if (isWindowsReservedName(persisted)) return "reserved";
   return null;
@@ -45,8 +51,8 @@ export function acceptedLogicalFileName(raw: string): string | null {
  */
 export function sanitizeLogicalFileName(raw: string, fallback = "file"): string {
   let next = persistLogicalFileName(raw.replace(FORBIDDEN_CHARS_GLOBAL, "_"));
-  if (next.length > LOGICAL_FILE_NAME_MAX_LENGTH) {
-    next = persistLogicalFileName(truncatePreservingExtension(next, LOGICAL_FILE_NAME_MAX_LENGTH));
+  if (utf8ByteLength(next) > LOGICAL_FILE_NAME_MAX_BYTES) {
+    next = persistLogicalFileName(truncatePreservingExtension(next, LOGICAL_FILE_NAME_MAX_BYTES));
   }
   if (!next || next === "." || next === "..") return fallback;
   if (isWindowsReservedName(next)) {
@@ -56,16 +62,17 @@ export function sanitizeLogicalFileName(raw: string, fallback = "file"): string 
   return next;
 }
 
-function truncatePreservingExtension(name: string, max: number): string {
-  if (name.length <= max) return name;
+/** `name` cut to `maxBytes` of UTF-8 between code points, keeping an extension that fits. */
+function truncatePreservingExtension(name: string, maxBytes: number): string {
   const dot = name.lastIndexOf(".");
   if (dot > 0) {
     const ext = name.slice(dot);
-    if (ext.length < max) {
-      return `${name.slice(0, dot).slice(0, max - ext.length)}${ext}`;
+    const extBytes = utf8ByteLength(ext);
+    if (extBytes < maxBytes) {
+      return `${utf8Prefix(name.slice(0, dot), maxBytes - extBytes)}${ext}`;
     }
   }
-  return name.slice(0, max);
+  return utf8Prefix(name, maxBytes);
 }
 
 function markReservedStem(name: string): string {

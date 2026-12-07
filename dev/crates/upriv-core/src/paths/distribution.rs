@@ -11,7 +11,6 @@
 //! (`%LOCALAPPDATA%\Upriv`, `~/.local/share/upriv`, Application Support).
 //! Portable is only the AppImage and the Windows portable exe.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::PathBuf;
 #[cfg(not(test))]
@@ -195,8 +194,6 @@ pub fn suggested_vault_root() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use crate::paths::ENV_LOCK;
     use std::path::Path;
 

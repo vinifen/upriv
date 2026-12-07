@@ -188,7 +188,10 @@ export function useVaultLifecycleActions({
     password: string;
   } | null>(null);
   const credentialVerifyIdsRef = useRef(new Set<string>());
-  /** Unlock passwords to put back in session RAM after a successful open. */
+  /**
+   * The password typed for each unlock still running, shown again in its
+   * field if the window reopens; every outcome drops it.
+   */
   const unlockRetainPasswordsRef = useRef(new Map<string, string>());
   /** Drops a stale close-all loop when the user starts another. */
   const closeAllGenRef = useRef(0);

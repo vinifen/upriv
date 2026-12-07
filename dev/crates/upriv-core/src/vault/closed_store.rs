@@ -171,7 +171,11 @@ impl ClosedStore {
     /// so do the folders of `data/` the take-outs emptied.
     pub(crate) fn erase_waiting(&mut self, job: Option<&Job>) {
         let store = self.store_dir();
-        let items = erasing_items(&store).unwrap_or_default();
+        let listed = erasing_items(&store);
+        // Nothing in this step makes the folder, so one the listing did not
+        // find is not looked for again.
+        let waiting_folder = !matches!(listed, Ok(None));
+        let items = listed.ok().flatten().unwrap_or_default();
         if !items.is_empty() {
             // The job's own bar and step stay as they are.
             let job = job.map_or_else(Job::untracked, |job| Job::stopped_by(job.stop_flag()));
@@ -192,7 +196,9 @@ impl ClosedStore {
                 );
             }
         }
-        remove_empty_erasing(&store);
+        if waiting_folder {
+            remove_empty_erasing(&store);
+        }
         remove_vacated(std::mem::take(&mut self.index.vacated));
     }
 

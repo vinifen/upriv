@@ -35,7 +35,6 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;

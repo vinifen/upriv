@@ -9,7 +9,6 @@
 //! [`fs_rmdir`]), and the file-manager layout; see [`fs_write_file`].
 
 use crate::host_fs::File;
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::HashSet;
 use std::io::Read;
@@ -2823,7 +2822,6 @@ pub fn fs_os_path(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<OsF
 mod tests {
     use super::*;
 
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::store::open_store;
     use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};

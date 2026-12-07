@@ -227,7 +227,6 @@ pub(super) fn leave_for_recovery(root: &VaultRoot, vault_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{quiet_config, short_of_ram, test_job_id, vault_root_with, FAST_KDF};
     use crate::vault::fs::{fs_read_file, fs_write_staged};

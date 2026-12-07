@@ -223,7 +223,6 @@ pub(super) fn claim_new_vault_dir(root: &VaultRoot, dest: &Path) -> Result<Prepa
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{quiet_config, vault_root_with, FAST_KDF};
     use crate::vault::{close_vault, list_vaults, open_vault};

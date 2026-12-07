@@ -5,7 +5,6 @@
 //! share that stopped answering. Each check has its own limit
 //! ([`crate::folder_probe`]), so one stuck drive never holds up the rest.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

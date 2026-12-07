@@ -27,6 +27,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   plain_space_short: "error.plain_space_short",
   plain_folder_unwritable: "error.plain_folder_unwritable",
   vault_config_busy: "error.vault_config_busy",
+  vault_config_invalid: "error.vault_config_invalid",
   vault_path_not_found: "error.vault_path_not_found",
   vault_path_exists: "error.vault_path_exists",
   vault_file_too_large: "error.vault_file_too_large",

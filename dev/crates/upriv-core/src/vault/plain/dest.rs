@@ -18,8 +18,6 @@ use crate::error::{PlainDestinationReason, Result, UprivError};
 use crate::folder_list::unlocked::{self, AppUnlockedFolders, UnlockedPlace};
 use crate::folder_list::{fail_over, Failover, Try};
 use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use crate::paths::{is_inside_upriv_of, path_is_under_reserved_upriv_tree, VaultRoot};
 use crate::vault::unlocked_destination::UnlockedDestination;
 use crate::vault::unlocked_folder::check_place;

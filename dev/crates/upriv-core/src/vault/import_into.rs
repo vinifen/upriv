@@ -316,7 +316,6 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
 
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     use super::*;

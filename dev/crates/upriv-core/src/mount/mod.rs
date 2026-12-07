@@ -1,7 +1,7 @@
 //! An encrypted vault's unlocked folder (FUSE / WinFsp). The in-app file
 //! manager does not depend on it: a vault whose folder fails stays open there.
 
-#[allow(unused_imports)]
+#[cfg(any(target_os = "linux", windows))]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
@@ -256,7 +256,7 @@ fn linux_umount(path: &Path) -> Result<()> {
     // desktop shows when anything stats the leaf.
     for bin in ["fusermount3", "fusermount"] {
         let status = std::process::Command::new(bin)
-            .args(["-uz", text])
+            .args(["-u", "-z", "--", text])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -379,8 +379,6 @@ fn unescape_mount_field(field: &str) -> String {
 #[cfg(all(test, target_os = "linux"))]
 mod mountinfo_tests {
     use super::{classify_mount_point, MountKind};
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use std::path::Path;
 
     const SAMPLE: &str = "\

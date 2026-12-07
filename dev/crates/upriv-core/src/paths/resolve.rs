@@ -32,7 +32,6 @@
 //! start directory itself), an incomplete candidate is skipped and the walk
 //! goes on.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
@@ -456,8 +455,6 @@ pub fn setup_default_root_anchor() -> Result<PathBuf> {
 #[cfg(test)]
 mod starts_order_tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use crate::paths::{initialize_vault_root, ENV_LOCK};
 
     /// Regression: `starts` tries default_root_anchor before cwd (do not invert the vec).
@@ -504,7 +501,6 @@ mod tests {
     };
     use crate::folder_list::DeviceGroup;
     use crate::folder_list::Selection;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::paths::initialize_vault_root;
     use crate::paths::ENV_LOCK;
