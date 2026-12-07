@@ -70,7 +70,7 @@ Released artifacts use [SemVer 2.0.0](https://semver.org/): `MAJOR.MINOR.PATCH` 
 - Until `1.0.0` stable ships, pre-releases (`0.x`, `1.0.0-beta.N`) may introduce breaking `.upriv/` format changes with no legacy migration path (migrate via Export/Import). After `1.0.0`, bump **major** for breaking changes, **minor** for backward-compatible features, and **patch** for fixes.
 - Git tags mirror `VERSION` with a `v` prefix (e.g. `v1.0.0-beta.1`, `v1.0.0-rc.1`, `v1.0.0`) and mark pre-releases as **Pre-release** on GitHub Releases.
 
-The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev` (and bump Android `versionCode` in `dev/apps/mobile/android/app/build.gradle` on mobile releases).
+The number lives in the repository-root **`VERSION`** file. After changing it, run `npm run sync-version --prefix dev` (and bump Android `expo.android.versionCode` in `dev/apps/mobile/app.json` on mobile releases).
 
 Release branches: `release/1.0.0-beta.1`, `release/1.0.0` (dots, not underscores). Older names such as `release/0_0_1-beta` are historical.
 
