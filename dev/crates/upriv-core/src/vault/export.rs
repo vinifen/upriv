@@ -904,10 +904,10 @@ mode = "encrypted_dir"
                 .any(|window| window == name_utf16.as_slice()),
             "encrypted header must not leak member names"
         );
-        probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id())
+        probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id())
             .expect("in-process .7z probe");
         assert!(matches!(
-            probe_logical_seven_zip(&bytes, b"not-the-password", &test_job_id()),
+            probe_logical_seven_zip(&root, &bytes, b"not-the-password", &test_job_id()),
             Err(UprivError::WrongPassword)
         ));
         let imported = import_logical_seven_zip(
@@ -1617,14 +1617,15 @@ mode = "encrypted_dir"
     fn a_seven_zip_test_reads_the_settings_without_a_vault_file() {
         let (_tmp, root) = vault_with_a_layout();
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
-        let probe = probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).unwrap();
+        let probe =
+            probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).unwrap();
         // The settings it carries name the vault.
         assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
         let settings = probe.settings.expect("settings");
         assert_eq!(settings.config.vault.display_name, "My notes");
         assert_eq!(settings.kdf, Some(FAST_KDF));
         assert!(matches!(
-            probe_logical_seven_zip(&bytes, b"not-the-password", &test_job_id()),
+            probe_logical_seven_zip(&root, &bytes, b"not-the-password", &test_job_id()),
             Err(UprivError::WrongPassword)
         ));
     }
@@ -1766,6 +1767,7 @@ mode = "encrypted_dir"
             );
         }
         let probed_seven = crate::vault::probe_logical_seven_zip_path(
+            &root,
             &renamed_seven,
             b"archive-pw-ok",
             &test_job_id(),
@@ -1799,7 +1801,8 @@ mode = "encrypted_dir"
         // archive's first member, and they do not name that folder.
         let (_tmp, root) = notes_root();
         let bytes = seven_zip(&root, "notes", b"pass-word-ok").unwrap();
-        let probe = probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).unwrap();
+        let probe =
+            probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).unwrap();
         assert_eq!(probe.vault_name.as_deref(), Some("My notes"));
         assert!(probe.settings.is_some());
     }
@@ -1830,13 +1833,13 @@ mode = "encrypted_dir"
             .unwrap();
             let bytes = crate::host_fs::read(&file.path).unwrap();
             assert!(
-                probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id())
+                probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id())
                     .unwrap()
                     .settings
                     .is_some()
             );
             assert!(matches!(
-                probe_logical_seven_zip(&bytes, b"not-the-password", &test_job_id()),
+                probe_logical_seven_zip(&root, &bytes, b"not-the-password", &test_job_id()),
                 Err(UprivError::WrongPassword)
             ));
         }
@@ -1863,7 +1866,7 @@ mode = "encrypted_dir"
         .unwrap();
         let bytes = crate::host_fs::read(&file.path).unwrap();
         assert!(
-            probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id())
+            probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id())
                 .unwrap()
                 .settings
                 .is_some()
@@ -1925,7 +1928,8 @@ mode = "encrypted_dir"
         let bytes = crate::host_fs::read(&file.path).unwrap();
         // With no settings carried, the vault folder names it: the id of the
         // vault it came from.
-        let probe = probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).unwrap();
+        let probe =
+            probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).unwrap();
         assert!(probe.settings.is_none());
         assert_eq!(probe.vault_name.as_deref(), Some("notes"));
         let id = import_logical_seven_zip(
@@ -2211,8 +2215,9 @@ mode = "encrypted_dir"
         .unwrap();
         let bytes = crate::host_fs::read(&file.path).unwrap();
 
-        assert!(probe_logical_seven_zip(&bytes, b"pass-word-ok", &test_job_id()).is_err());
-        let probed = probe_logical_seven_zip(&bytes, b"separate-7z-pass", &test_job_id()).unwrap();
+        assert!(probe_logical_seven_zip(&root, &bytes, b"pass-word-ok", &test_job_id()).is_err());
+        let probed =
+            probe_logical_seven_zip(&root, &bytes, b"separate-7z-pass", &test_job_id()).unwrap();
         assert_eq!(probed.vault_name.as_deref(), Some("My notes"));
         import_logical_seven_zip(
             &root,
@@ -2341,7 +2346,7 @@ mode = "encrypted_dir"
         }
         let repacked_7z = repacked_7z.into_inner();
         let probed_repacked_7z =
-            probe_logical_seven_zip(&repacked_7z, b"archive-pw", &test_job_id()).unwrap();
+            probe_logical_seven_zip(&root, &repacked_7z, b"archive-pw", &test_job_id()).unwrap();
         assert_eq!(probed_repacked_7z.vault_name.as_deref(), Some("My notes"));
         let imported_repacked_7z = import_logical_seven_zip(
             &root,
@@ -2390,7 +2395,8 @@ mode = "encrypted_dir"
             writer.finish().unwrap();
         }
         let loose_7z = loose_7z.into_inner();
-        let probed_loose = probe_logical_seven_zip(&loose_7z, b"loose-pw", &test_job_id()).unwrap();
+        let probed_loose =
+            probe_logical_seven_zip(&root, &loose_7z, b"loose-pw", &test_job_id()).unwrap();
         assert!(probed_loose.settings.is_none());
         assert_eq!(probed_loose.vault_name, None);
         let imported_loose = import_logical_seven_zip(

@@ -6,7 +6,9 @@ if (-not (Test-Path -LiteralPath $msi)) {
   Write-Error "WinFsp installer is missing."
   exit 1
 }
-$proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @("/i", $msi, "/qn", "/norestart") -Verb RunAs -Wait -PassThru
+# Start-Process joins its arguments with spaces and quotes none, so the MSI's
+# path, which holds the user's folder name, is quoted here.
+$proc = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList @("/i", "`"$msi`"", "/qn", "/norestart") -Verb RunAs -Wait -PassThru
 if ($null -eq $proc) {
   exit 1
 }

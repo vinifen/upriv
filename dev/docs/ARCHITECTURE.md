@@ -74,12 +74,14 @@ The bridge is **code inside the same package** (same `.exe` or same APK) — not
 
 | Layer | Control |
 |-------|---------|
-| Renderer | `contextIsolation`, `sandbox: true`, no `nodeIntegration`; CSP in production (`default-src 'self'`) |
+| Renderer | `contextIsolation`, `sandbox: true`, no `nodeIntegration`; the production build puts the CSP first in the page as a `<meta>` (`apps/desktop/vite.config.mjs`), since a `file://` page gets no response headers: `default-src 'self'`, no plugins, base, or form targets, and `blob:` workers only for pdf.js's worker wrapper; a second `<meta>` beside it turns off DNS prefetch (`x-dns-prefetch-control`), so the hosts a Markdown preview or a PDF links to are not resolved before a click; the phone's PDF viewer page carries the same two |
 | Preload | Exposes `window.upriv` (`invoke`, `onEvent`, `getPathForFile`, `readDroppedPaths`, `classifyDroppedPath`, `statDroppedPaths`, `readDroppedPathRange`, `retrievePortalDrop`, `logicalProcessors`, `reportWork`, `quitNow`) — no raw `ipcRenderer` |
-| Main process | Handles `SHELL_ONLY_RPC_COMMANDS` (`app_exit`, dialogs, reveal, terminal, WinFsp, FUSE); forwards the rest of the allowlist to the daemon; `upriv-rpc` rejects unknown methods |
+| Main process | Handles `SHELL_ONLY_RPC_COMMANDS` (`app_exit`, dialogs, reveal, terminal, WinFsp, FUSE, the third-party notices); forwards the rest of the allowlist to the daemon; `upriv-rpc` rejects unknown methods. The open dialogs keep what they pick out of Windows' recent files (`dontAddToRecent`) |
+| Electron binary | Packaging flips its fuses (`scripts/afterPack.cjs`, `@electron/fuses`): `RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, and `EnableNodeCliInspectArguments` are off, so `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, and `--inspect` cannot run code in the packaged app |
 | `upriv-daemon` | Child process; **stdio pipes only** (no TCP port); starts in its own folder; env whitelist (`PATH` with absolute entries outside the AppImage only, `HOME`, `LANG`, the host's `TMPDIR`, `XDG_*`, the display variables; no `LD_LIBRARY_PATH`); graceful `app_shutdown` before SIGTERM |
-| Other children (Linux) | The portable AppImage extracts and runs in a private folder of its run, removed when Upriv quits. At startup Electron takes the empty and relative entries out of its own search lists (`PATH`, `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`, `GSETTINGS_SCHEMA_DIR`), which xdg-open inherits; a terminal Upriv opens also gets them without the AppImage's folders, and without the AppImage and Electron variables; `gdbus` runs from the system's folders |
-| Linux shell | `.deb` keeps `chrome-sandbox`; AppImage keeps Chromium's user-namespace sandbox when the kernel allows it and falls back to `--no-sandbox` only when restricted (e.g. Ubuntu 23.10+ AppArmor). Under `--no-sandbox`, Chromium's OS renderer sandbox is off and `webPreferences.sandbox: true` keeps only the sandboxed preload |
+| Other children (Linux) | The portable AppImage extracts and runs in a private folder of its run, removed when Upriv quits. At startup Electron takes the empty and relative entries out of its own search lists (`PATH`, `LD_LIBRARY_PATH`, `XDG_DATA_DIRS`, `GSETTINGS_SCHEMA_DIR`). A terminal Upriv opens gets them without the AppImage's folders, with the host's `TMPDIR`, and without the AppImage and Electron variables (`terminalEnv`). From the AppImage, Open folder and links start the system's `xdg-open` with that same environment, and Show in folder asks the file manager on the session bus (`org.freedesktop.FileManager1.ShowItems` through the system's `gdbus`), which the bus starts in its own environment, or opens the file's folder when none answers (`systemOpener`); outside the AppImage they go through Electron's `shell`. `gdbus` and `xdg-open` run from the system's folders only |
+| Other children (Windows) | Electron starts PowerShell, reg, cmd, and Windows Terminal by full paths (`%SystemRoot%\System32`, Windows Terminal's app alias in `%LOCALAPPDATA%\Microsoft\WindowsApps`), never by name, so a file in the launch folder or the vault's folder never runs in their place. Windows Terminal starts in System32 and gets the folder through `-d`, because Windows looks in a program's starting folder for the programs it starts by name; a folder whose path holds `;`, which Windows Terminal reads as the start of another command, opens in cmd. The daemon loads the WinFsp DLL by its full path (`bin\` of WinFsp's `InstallDir`, the folder Electron checks before it offers the installer) and loads any other DLL only from its own folder and System32 (`SetDefaultDllDirectories`). It links the C runtime statically |
+| Linux shell | `.deb` keeps `chrome-sandbox`; AppImage keeps Chromium's user-namespace sandbox when the kernel allows it and falls back to `--no-sandbox` only when restricted (e.g. Ubuntu 23.10+ AppArmor). Under `--no-sandbox`, Chromium's OS renderer sandbox is off and `webPreferences.sandbox: true` keeps only the sandboxed preload. The launcher wrapper (`scripts/afterPack.cjs`) sets the core file limit to 0 before it starts Electron, so a crash of Electron or the daemon leaves no core file |
 
 Vault crypto and disk I/O never run in the renderer. When vault RPCs ship, passwords pass main → daemon → `upriv-core` only.
 
@@ -92,7 +94,7 @@ Vault crypto and disk I/O never run in the renderer. When vault RPCs ship, passw
 | `rpcAppVersion()` / `rpcPickDirectory()` | React (`lib/rpc.ts`) | Per-method helpers with response validation |
 | `CORE_RPC_COMMANDS` | `@upriv/shared` | Rust ops the desktop renderer and mobile both call |
 | `MOBILE_ONLY_RPC_COMMANDS` | `@upriv/shared` | Rust ops only mobile calls (storage-access settings parse, import ingest) |
-| `SHELL_ONLY_RPC_COMMANDS` | `@upriv/shared` | Electron main only (`app_exit`, dialogs, reveal, terminal, WinFsp, FUSE) |
+| `SHELL_ONLY_RPC_COMMANDS` | `@upriv/shared` | Electron main only (`app_exit`, dialogs, reveal, terminal, WinFsp, FUSE, the third-party notices) |
 | `app_shutdown` | Electron main → daemon | Close open vaults and exit the daemon before SIGTERM. `now` runs Close now on each one. Absent from the renderer allowlist |
 | `RpcErrorBody` / `RpcError` | `@upriv/shared` (`core-rpc/errors.ts`) | Wire envelope + protocol codes |
 | `VAULT_ERROR_CODES` | `@upriv/shared` (`vault/errors/codes.ts`) | upriv-core domain wire codes (`snake_case`) |
@@ -148,6 +150,7 @@ One **native executable** per OS/architecture. Bundled inside or beside it:
 - Compiled frontend assets (`renderer-out/` → bundled as `renderer/`)
 - `upriv-daemon` sidecar + `upriv-core`
 - Portable `.7z` via `sevenz-rust2` inside `upriv-core` (no bundled `7zz`). Close flushes `store/`
+- Third-party notices (`THIRD-PARTY-NOTICES.txt` in `resources/`): the license, source, and notices of each component of other authors the package carries, written by `scripts/third-party-notices.mjs desktop` from what the build includes. System Info opens it
 
 **Packages** (`dev/target/release/bundle/electron/`):
 
@@ -166,6 +169,7 @@ Build commands: see `dev/README.md` and `dev/apps/desktop/README.md`.
 - Bridge (Expo module + UniFFI)
 - `libupriv_ffi.so` (arm64-v8a / armeabi-v7a / x86_64) — links `upriv-rpc` + `upriv-core` as rlibs
 - Portable `.7z` via `sevenz-rust2` inside `libupriv_ffi.so` (no bundled `7zz`)
+- Third-party notices (`third-party-notices.txt` in the `upriv-core` module's assets), written by `scripts/third-party-notices.mjs android`. System Info opens it
 
 There is **no standalone `.exe` on Android** — the user installs one app icon; Rust is a native library inside the APK.
 

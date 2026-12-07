@@ -29,11 +29,14 @@ export type CreateVaultValidationCode =
   | "import_zip_rejected"
   | "password_empty"
   | "password_mismatch"
-  /** The `.7z`'s own password: missing, not tested yet, or refused by its test. */
+  /**
+   * The `.7z`'s own password: missing, not tested yet, refused by its test,
+   * or tested by a test that could not tell (`archivePasswordTestError` says why).
+   */
   | "archive_password_empty"
   | "archive_password_untested"
   | "archive_password_wrong"
-  | "import_probe_unavailable"
+  | "archive_password_test_error"
   | "group_missing"
   | "group_name_empty"
   | "group_name_too_long"
@@ -157,8 +160,8 @@ export function validateCreateVaultStep(
       const errors: CreateVaultValidationCode[] = [];
       if (createVaultImportNeedsArchivePassword(draft)) {
         if (!draft.archivePassword.trim()) errors.push("archive_password_empty");
-        if (draft.archiveProbeUnavailable) {
-          errors.push("import_probe_unavailable");
+        if (draft.archivePasswordTestError) {
+          errors.push("archive_password_test_error");
         } else if (!draft.archivePasswordValidated) {
           errors.push(
             draft.archivePasswordTestFailed

@@ -10,6 +10,11 @@ export interface InfoField {
   openPath?: string;
   /** HTTPS page opened from this row. */
   href?: string;
+  /**
+   * What this row opens: the third-party notices the app carries (in the
+   * system's text viewer on desktop, in a window of the app on a phone).
+   */
+  opens?: "third_party_notices";
   /** Its value is still being read: the modal draws a skeleton in its place. */
   loading?: boolean;
 }

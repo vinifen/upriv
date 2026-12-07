@@ -11,7 +11,7 @@ DEV="$ROOT"
 cd "$DEV"
 
 if ! command -v cargo-ndk >/dev/null 2>&1; then
-  echo "cargo-ndk not found. Install: cargo install cargo-ndk"
+  echo "cargo-ndk not found. Install: cargo install --locked cargo-ndk@4.1.2"
   exit 1
 fi
 

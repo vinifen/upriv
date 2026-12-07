@@ -1,0 +1,32 @@
+// Gradle init script for the third-party notices (`dev/scripts/third-party-notices.mjs`).
+// Adds `uprivRuntimeClasspath` to the app module: it prints each project module
+// of the release runtime classpath with its folder (`project <path> <folder>`),
+// then each external module with its archive (`module <group>:<name>:<version> <file>`),
+// one per line. Only external modules' archives are resolved, so no module of
+// the project is built.
+// Gradle also runs this script for the builds the project includes (React Native's
+// Gradle plugin), which have no app module and get no task.
+gradle.projectsEvaluated {
+    def app = rootProject.findProject(":app")
+    if (app == null) {
+        return
+    }
+    app.tasks.register("uprivRuntimeClasspath") {
+        doLast {
+            def classpath = app.configurations.getByName("releaseRuntimeClasspath")
+            classpath.incoming.resolutionResult.allComponents.each { component ->
+                if (component.id instanceof ProjectComponentIdentifier) {
+                    def project = app.rootProject.project(component.id.projectPath)
+                    println "project ${component.id.projectPath} ${project.projectDir}"
+                }
+            }
+            def external = classpath.incoming.artifactView { view ->
+                view.componentFilter { it instanceof ModuleComponentIdentifier }
+            }
+            external.artifacts.each { artifact ->
+                def id = artifact.id.componentIdentifier
+                println "module ${id.group}:${id.module}:${id.version} ${artifact.file}"
+            }
+        }
+    }
+}

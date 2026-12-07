@@ -9,3 +9,9 @@
 # what to check when `aes` is refreshed.
 [target.'cfg(target_arch = "aarch64")']
 rustflags = ["--cfg", "aes_armv8"]
+
+# Windows (MSVC): the C runtime is linked into `upriv-daemon.exe`, so the
+# daemon runs without the Visual C++ runtime installed. Cargo joins the flags
+# of every table that matches, so ARM64 Windows also keeps `aes_armv8` above.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

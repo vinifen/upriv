@@ -516,7 +516,7 @@ pub(super) fn ready_to_copy(
         .iter()
         .map(|file| file.size)
         .fold(0u64, u64::saturating_add);
-    ensure_room(&drive, stored_bytes(bytes, planned.files.len() as u64))
+    ensure_import_room(root, bytes, planned.files.len() as u64)
 }
 
 /// Move the planned files above `largest` bytes to the walk's items.
@@ -532,14 +532,41 @@ fn leave_out_too_large(planned: &mut PlannedOs, largest: u64) {
     }
 }
 
-/// `ImportSpaceShort` when `needed` bytes do not fit on `drive` now.
-fn ensure_room(drive: &Path, needed: u64) -> Result<()> {
-    match fs::free_bytes(drive) {
+/// `ImportSpaceShort` when `files` files holding `bytes` bytes in all do not
+/// fit on the data folder's drive now, once in a vault. A drive that does not
+/// report its free space is not checked.
+pub(super) fn ensure_import_room(root: &VaultRoot, bytes: u64, files: u64) -> Result<()> {
+    let needed = stored_bytes(bytes, files);
+    match drive_free_bytes(&root.vaults_dir()) {
         Some(available) if available < needed => {
             Err(UprivError::ImportSpaceShort { needed, available })
         }
         _ => Ok(()),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FREE_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `work` while this thread's imports find `free` bytes free on the data
+/// folder's drive.
+#[cfg(test)]
+pub(super) fn with_free_bytes<T>(free: u64, work: impl FnOnce() -> T) -> T {
+    FREE_BYTES.with(|cell| cell.set(Some(free)));
+    let done = work();
+    FREE_BYTES.with(|cell| cell.set(None));
+    done
+}
+
+/// The bytes free on `drive`, or what a test set for this thread.
+fn drive_free_bytes(drive: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = FREE_BYTES.with(std::cell::Cell::get) {
+        return Some(free);
+    }
+    fs::free_bytes(drive)
 }
 
 /// The room for an import whose walk ran outside core (the file manager's
@@ -550,13 +577,12 @@ fn ensure_room(drive: &Path, needed: u64) -> Result<()> {
 /// caller asks again for the rest. `ImportSpaceShort` when the files do not
 /// fit, and `Ok(None)` when they do.
 pub fn import_room(root: &VaultRoot, bytes: u64, files: u64, largest: u64) -> Result<Option<u64>> {
-    let drive = root.vaults_dir();
-    if let Some(limit) = file_size_limit(&drive).map(largest_storable) {
+    if let Some(limit) = file_size_limit(&root.vaults_dir()).map(largest_storable) {
         if largest > limit {
             return Ok(Some(limit));
         }
     }
-    ensure_room(&drive, stored_bytes(bytes, files)).map(|()| None)
+    ensure_import_room(root, bytes, files).map(|()| None)
 }
 
 /// The items of `planned` the walk found blocked, which an import that leaves
@@ -1983,6 +2009,16 @@ mode = "encrypted_dir"
             "{refused:?}"
         );
         assert_eq!(import_room(&root, 1, 1, 1).unwrap(), None);
+        // What the files take in a vault, against what the drive has free.
+        let needed = stored_bytes(1000, 2);
+        let short = with_free_bytes(needed - 1, || import_room(&root, 1000, 2, 600));
+        assert!(
+            matches!(short, Err(UprivError::ImportSpaceShort { needed: asked, available })
+                if asked == needed && available == needed - 1),
+            "{short:?}"
+        );
+        let room = with_free_bytes(needed, || import_room(&root, 1000, 2, 600));
+        assert_eq!(room.unwrap(), None);
     }
 
     #[cfg(unix)]

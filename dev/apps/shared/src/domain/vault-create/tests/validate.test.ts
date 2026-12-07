@@ -428,7 +428,7 @@ describe("validateCreateVaultStep", () => {
     ).toEqual([]);
   });
 
-  it("surfaces probe-unavailable separately from a wrong archive password", () => {
+  it("tells a test that could not tell apart from a wrong archive password", () => {
     expect(
       validateCreateVaultStep(
         "password",
@@ -437,11 +437,11 @@ describe("validateCreateVaultStep", () => {
           importFileName: "notes.7z",
           archivePassword: "secret",
           archivePasswordValidated: false,
-          archiveProbeUnavailable: true,
+          archivePasswordTestError: { key: "error.insufficient_ram_import" },
         }),
         [],
       ),
-    ).toEqual(["import_probe_unavailable"]);
+    ).toEqual(["archive_password_test_error"]);
   });
 
   it("requires a group id when assigning to an existing group", () => {

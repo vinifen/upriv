@@ -1208,7 +1208,7 @@ fn ensure_folder_dirs(pass: &mut Pass<'_>, dir: &str) -> Result<()> {
         current = parent_logical(path);
     }
     for path in missing.iter().rev() {
-        match disk::make_dir(&pass.os(path)) {
+        match crate::host_fs::create_dir_private(pass.os(path)) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),

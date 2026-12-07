@@ -1155,9 +1155,42 @@ mod tests {
     }
 
     #[test]
+    fn an_export_packed_a_thousand_times_smaller_imports_whole() {
+        let zeros = vec![0u8; 4 * MIB as usize];
+        let (_tmp, root) = closed_vault(&[("/zeros.bin", &zeros)]);
+        let lzma = opts(VaultArchiveMode::CompressEncrypt, 1);
+        let packed = pack_into(
+            &root,
+            Cursor::new(Vec::new()),
+            &lzma,
+            roomy(1),
+            &Job::untracked(),
+        )
+        .unwrap()
+        .0
+        .into_inner();
+        assert!(packed.len() * 1000 < zeros.len(), "{} bytes", packed.len());
+        let imported = import_logical_seven_zip(
+            &root,
+            vault_config("zeros"),
+            PASSWORD,
+            FAST_KDF,
+            &packed,
+            PASSWORD,
+            ImportExtras::default(),
+            &test_job_id(),
+        )
+        .unwrap()
+        .id;
+        open_vault(&root, &imported, PASSWORD).unwrap();
+        assert_eq!(fs_read_file(&root, &imported, "/zeros.bin").unwrap(), zeros);
+        close_vault(&root, &imported).unwrap();
+    }
+
+    #[test]
     fn compressed_exports_import_whole_with_one_worker_or_several() {
-        // Sixteen letters: about four bits a byte, well inside the import's
-        // 64x expansion cap.
+        // Sixteen random letters: about four bits a byte, so the export packs
+        // the text to about half its size.
         let mut seed = 0x9e37_79b9_u32;
         let text: Vec<u8> = (0..360_000)
             .map(|_| {

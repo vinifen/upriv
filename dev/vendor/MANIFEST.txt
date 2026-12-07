@@ -46,22 +46,26 @@
 #                       for serde_derive/UniFFI. syn 3 (wasm-bindgen / uuid)
 #                       also stays crates.io — one [patch] cannot cover 2 and 3.
 #   digest 0.11.3, block-buffer 0.12.1, crypto-common 0.2.2, cpufeatures 0.3.1
-#                     — paths of argon2 0.6 / blake2 0.11 and of the .7z
-#                       chain's sha2 0.11 / cipher 0.5 / aes 0.9; the [patch]
-#                       names stay on 0.10.7 / 0.10.4 / 0.1.7 / 0.2.17 for
-#                       sha2 0.10, hmac, hkdf, cmac, aes-siv, aes 0.8, and
-#                       chacha20.
-#   blake2 0.11.0, ctutils 0.4.8, cmov 0.5.4
-#                     — reached only through argon2 0.6's chain.
-#   hybrid-array 0.4.15 — argon2 0.6's chain and the .7z chain.
+#                     — paths of sha2 0.11, hmac 0.13 (and hkdf 0.13 through
+#                       it), argon2 0.6 / blake2 0.11, and the .7z chain's
+#                       cipher 0.5 / aes 0.9; the [patch] names stay on
+#                       0.10.7 / 0.10.4 / 0.1.7 / 0.2.17 for aes-siv, cmac,
+#                       aes 0.8, chacha20, and poly1305.
+#   blake2 0.11.0     — reached only through argon2 0.6's chain.
+#   ctutils 0.4.8, cmov 0.5.4
+#                     — digest 0.11's `mac`, which hmac 0.13 and blake2 0.11
+#                       turn on.
+#   hybrid-array 0.4.15 — the array type of the digest 0.11 and cipher 0.5
+#                       lines.
 #   rayon-core 1.13.0, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21,
 #   either 1.19.0     — rayon paths. rayon itself is in [patch]: upriv-core
 #                       depends on it by version.
-#   aes 0.9.4, cbc 0.2.1, sha2 0.11.3, cipher 0.5.2, inout 0.2.6,
-#   block-padding 0.4.2, cpubits 0.1.1, lzma-rust2 0.26.0
+#   aes 0.9.4, cbc 0.2.1, cipher 0.5.2, inout 0.2.6, block-padding 0.4.2,
+#   cpubits 0.1.1, lzma-rust2 0.26.0
 #                     — the .7z chain, by path from sevenz-rust2. The [patch]
-#                       names aes / sha2 / cipher / inout stay on 0.8.4 /
-#                       0.10.9 / 0.4.4 / 0.1.4 for the vault's own crypto.
+#                       names aes / cipher / inout stay on 0.8.4 / 0.4.4 /
+#                       0.1.4 for the vault's own crypto. sevenz-rust2 reaches
+#                       sha2 0.11.3, the folder [patch] names, by path too.
 #   const-oid 0.10.3  — digest 0.11's `oid`, which sha2 0.11 turns on.
 #
 # On disk, optional, not in the app graph:
@@ -80,7 +84,8 @@
 # Local edits vs the crates.io tarball (src/*.rs of the ciphers and hashes is
 # unchanged; sevenz-rust2 carries the one source patch, last below):
 # - Cargo.toml: deps that live in this vendor tree use path = "../<crate>-<ver>"
-#   instead of version = from the registry.
+#   instead of version = from the registry. Every other key of the dependency
+#   (features, optional, default-features) stays as published.
 # - Cargo.toml: [dev-dependencies] removed (tests-only; path vs version on the
 #   same crate name broke Cargo).
 # - Cargo.toml: [lints.rust] unexpected_cfgs, mismatched_lifetime_syntaxes,
@@ -92,6 +97,17 @@
 # - Not an edit: sevenz-rust2 keeps its published crate-type (cdylib + rlib),
 #   so a build also makes its .so; ../scripts/build-android-ffi.sh keeps only
 #   libupriv_ffi.so in the app.
+# - Not an edit: upriv-core names aes 0.8, cmac, and poly1305 as dependencies
+#   only to turn on their `zeroize` features, which aes-siv and
+#   chacha20poly1305 leave off: the AES round keys and the CMAC chaining value
+#   of the index's AES-SIV, and the one-time key of each chunk's Poly1305 tag,
+#   are wiped on drop. aes-siv, chacha20poly1305, and chacha20 (through
+#   chacha20poly1305) wipe the keys they hold themselves.
+# - Not an edit: upriv-core turns on the `zeroize` features of hmac and sha2,
+#   which hkdf leaves off: every SHA-256 state, among them the two an HMAC
+#   (each HKDF's too) keeps from its key, and the block an HMAC buffers, are
+#   wiped on drop. hkdf hands back the pseudorandom key of its extract step
+#   unwiped, so upriv-core takes it from `Hkdf::extract` and wipes it.
 # - sevenz-rust2 0.27.0, the source patch (each changed file says so at its
 #   top, as Apache-2.0 asks), so no .7z key or password outlives its job:
 #   - src/encryption/aes.rs: the last derived AES key, with the SHA-256
@@ -115,10 +131,10 @@
 # Refresh (manual; no helper script):
 # 1. From dev/, cargo vendor --versioned-dirs /tmp/upriv-vendor-src
 # 2. Replace only the listed crate folders here; keep this MANIFEST.txt.
-# 3. Packaging (do not edit src/): sibling deps → path = "../<dir>"; drop
-#    [dev-dependencies]; syn 2 feature test = []; [lints.rust]
-#    unexpected_cfgs / mismatched_lifetime_syntaxes / dead_code / deprecated
-#    = "allow" (merge into an existing [lints.rust]; an existing
+# 3. Packaging (do not edit src/): sibling deps → path = "../<dir>", keeping
+#    their other keys; drop [dev-dependencies]; syn 2 feature test = [];
+#    [lints.rust] unexpected_cfgs / mismatched_lifetime_syntaxes / dead_code /
+#    deprecated = "allow" (merge into an existing [lints.rust]; an existing
 #    [lints.rust.unexpected_cfgs] table gets level = "allow").
 # 4. sevenz-rust2: apply its source patch and its Cargo.toml features again
 #    (Local edits), with the notice at the top of each changed file, and check
@@ -131,6 +147,13 @@
 #    cfg; aes 0.9 (the .7z chain) picks that backend at run time without one.
 #    chacha20 0.9 keeps NEON behind `chacha20_force_neon`, documented as
 #    nightly-only, so it stays off.
+# 8. Check that aes 0.8, cmac, and poly1305 still wipe their key state under
+#    `zeroize`, and aes-siv and chacha20poly1305 the keys they hold
+#    (`index_and_chunk_ciphers_wipe_their_keys_on_drop` checks the markers),
+#    and that hmac and sha2 still wipe their states under `zeroize`
+#    (`hmac_and_sha256_states_wipe_on_drop`). The fixed-value tests of the
+#    layer keys, the logical hash, the device ID, the chunk versions, the
+#    index file hash, and the tree keys must pass unchanged.
 #
 # name version
 aead 0.5.2
@@ -171,8 +194,8 @@ either 1.19.0
 generic-array 0.14.7
 getrandom 0.2.17
 getrandom 0.4.3
-hkdf 0.12.4
-hmac 0.12.1
+hkdf 0.13.0
+hmac 0.13.0
 hybrid-array 0.4.15
 inout 0.1.4
 inout 0.2.6
@@ -189,7 +212,6 @@ rand_core 0.6.4
 rayon 1.12.0
 rayon-core 1.13.0
 sevenz-rust2 0.27.0
-sha2 0.10.9
 sha2 0.11.3
 subtle 2.6.1
 syn 2.0.117

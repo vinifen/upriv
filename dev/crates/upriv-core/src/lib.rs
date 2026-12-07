@@ -26,6 +26,8 @@ pub mod store;
 mod sys_memory;
 pub mod time;
 pub mod vault;
+#[cfg(windows)]
+mod windows_security;
 
 #[cfg(test)]
 mod test_support;

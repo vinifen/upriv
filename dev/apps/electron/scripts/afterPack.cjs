@@ -1,5 +1,6 @@
 /**
- * afterPack hooks for Linux AppImage sandbox wrap + Windows .exe icon embed.
+ * afterPack hooks: Electron's fuses, the Linux launcher wrap, and the Windows
+ * .exe icon embed.
  *
  * Windows: electron-builder's built-in rcedit path pulls `winCodeSign`, whose
  * cache extract needs Developer Mode (symlinks). We keep
@@ -11,8 +12,32 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { spawnSync } = require("node:child_process");
+const { FuseV1Options, FuseVersion } = require("@electron/fuses");
 
 const requireFromHere = createRequire(__filename);
+
+/**
+ * The fuses written into the Electron binary. This hook flips them first, on
+ * Electron's own binary, before the Linux wrap renames it and before rcedit
+ * edits the Windows exe. electron-builder's `electronFuses` runs after this
+ * hook, where the Linux wrapper script stands in the binary's place.
+ * - RunAsNode off: `ELECTRON_RUN_AS_NODE` cannot start Upriv as plain Node.
+ * - EnableNodeOptionsEnvironmentVariable off: `NODE_OPTIONS` cannot load code
+ *   into the main process.
+ * - EnableNodeCliInspectArguments off: `--inspect` and its kin cannot open a
+ *   debugger on the main process.
+ * The other fuses keep Electron's defaults. A Mac app is signed ad hoc again,
+ * since the flip breaks the signature it came with.
+ */
+function electronFuses(context) {
+  return {
+    version: FuseVersion.V1,
+    resetAdHocDarwinSignature: context.electronPlatformName === "darwin",
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+  };
+}
 
 function resolveRceditExe() {
   // `rcedit` is ESM-only; resolve the package entry, then the vendored exe.
@@ -79,10 +104,14 @@ function applyWindowsIcon(context) {
  * Requiring `-f "$APPIMAGE"` ensures a spoofed `APPIMAGE=1` on a `.deb` install
  * does not drop `chrome-sandbox`. AppImageKit always sets a path to a file.
  *
- * Do **not** restore `linux.executableArgs: ["--no-sandbox"]` in package.json
- * (that forced no-sandbox on .deb too).
+ * `--no-sandbox` stays out of package.json: `linux.executableArgs` would reach
+ * the `.deb` too, and `appImage.executableArgs` is `[]` because electron-builder
+ * otherwise writes `--no-sandbox` into the AppImage's desktop entry.
+ *
+ * The wrapper also sets the core file limit to 0 before it starts the binary,
+ * so a crash of Electron or of the daemon leaves no core file.
  */
-function applyLinuxNosandboxWrap(context) {
+function wrapLinuxExecutable(context) {
   const appOutDir = context.appOutDir;
   const executableName = context.packager.executableName;
   const binaryPath = path.join(appOutDir, executableName);
@@ -93,12 +122,8 @@ function applyLinuxNosandboxWrap(context) {
     return;
   }
 
-  // Already wrapped (rebuild) — do not double-wrap.
-  if (fs.existsSync(realBinaryPath)) {
-    console.log(`[afterPack] already wrapped: ${executableName}.bin`);
-    return;
-  }
-
+  // electron-builder empties the unpacked folder before each pack, so the file
+  // here is always Electron's binary.
   fs.renameSync(binaryPath, realBinaryPath);
 
   // Resolve symlinks: /usr/bin/upriv-electron → alternatives → /opt/Upriv/…
@@ -124,6 +149,10 @@ userns_sandbox_works() {
   unshare --user --map-root-user --net true >/dev/null 2>&1
 }
 
+# A crash writes no core file: it would hold what the processes had in RAM,
+# open vaults' files and keys among it.
+ulimit -c 0 2>/dev/null || true
+
 # AppImageKit sets APPIMAGE to the real file; .deb does not — keep chrome-sandbox.
 # Require -f so a spoofed APPIMAGE=1 cannot disable sandbox on .deb.
 # Keep Chromium's user-namespace sandbox inside AppImage whenever allowed.
@@ -141,11 +170,12 @@ exec "\$DIR/${executableName}.bin" "\$@"
 }
 
 exports.default = async function afterPack(context) {
+  await context.packager.addElectronFuses(context, electronFuses(context));
   if (context.electronPlatformName === "win32") {
     applyWindowsIcon(context);
     return;
   }
   if (context.electronPlatformName === "linux") {
-    applyLinuxNosandboxWrap(context);
+    wrapLinuxExecutable(context);
   }
 };

@@ -13,6 +13,9 @@ path = "src/lib.rs"
 crate-type = ["rlib"]
 
 [dependencies]
+# Here only to turn on `zeroize`, which aes-siv leaves off: the AES round keys
+# of the index's AES-SIV are wiped on drop.
+aes = { version = "=0.8.4", features = ["zeroize"] }
 aes-siv = "=0.7.0"
 # `parallel`: the 4 lanes of a pass run on `rayon`, inside a pool of at most
 # 4 threads that `store/kdf.rs` makes for each derive (never the global pool).
@@ -21,13 +24,25 @@ aes-siv = "=0.7.0"
 argon2 = { version = "=0.6.0", default-features = false, features = ["parallel", "zeroize"] }
 base64 = "=0.22.1"
 chacha20poly1305 = "=0.10.1"
-hkdf = "=0.12.4"
+# Here only to turn on `zeroize`, which aes-siv leaves off: the CMAC chaining
+# value of the index's AES-SIV is wiped on drop.
+cmac = { version = "=0.7.2", features = ["zeroize"] }
+hkdf = "=0.13.0"
+# The device ID, the clipboard's mark, and the logical hash are HMAC-SHA256.
+# `zeroize`, which hkdf leaves off: the block an HMAC buffers and the tag it
+# hands back are wiped on drop (sha2's `zeroize` wipes its two hash states).
+hmac = { version = "=0.13.0", features = ["zeroize"] }
+# Here only to turn on `zeroize`, which chacha20poly1305 leaves off: the
+# one-time key and accumulator of each chunk's tag are wiped on drop.
+poly1305 = { version = "=0.8.0", features = ["zeroize"] }
 rand = "=0.8.5"
 # The pool each Argon2id derive runs its lanes on (`store/kdf.rs`).
 rayon = "=1.12.0"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.150"
-sha2 = "=0.10.9"
+# `zeroize`: every SHA-256 state is wiped on drop, among them the two each
+# HMAC (each HKDF's too) keeps from its key.
+sha2 = { version = "=0.11.3", features = ["zeroize"] }
 thiserror = "=2.0.18"
 toml = "=0.8.23"
 unicode-normalization = "=0.1.25"

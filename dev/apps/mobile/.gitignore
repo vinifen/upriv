@@ -18,3 +18,5 @@ modules/upriv-core/android/src/main/jniLibs/**/*.so
 
 # The PDF viewer page, built by `npm run build:pdf-viewer`.
 modules/upriv-core/android/src/main/assets/pdf-viewer/
+# The third-party notices, written by `npm run build:notices`.
+modules/upriv-core/android/src/main/assets/third-party-notices.txt

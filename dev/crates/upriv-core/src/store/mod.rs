@@ -31,6 +31,7 @@ mod unlock;
 
 use std::path::Path;
 
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Result, UprivError};
@@ -414,7 +415,7 @@ pub fn content_hash_with_index(store_dir: impl AsRef<Path>, sealed_index: &[u8])
         });
     }
     hasher.update(sealed_index);
-    Ok(format!("sha256:{:x}", hasher.finalize()))
+    Ok(sha256_hex(hasher))
 }
 
 /// `.upriv-workspace.json` at the root: the file-manager layout is not a
@@ -449,42 +450,29 @@ fn index_logical_hash_with_key(index: &VaultIndex, key: &[u8; 32]) -> String {
         .collect();
     content.sort_unstable_by(|left, right| left.path.cmp(&right.path));
 
-    // RFC 2104 HMAC-SHA256 over a 32-byte key (block size = 64 bytes).
-    let mut ipad = [0x36u8; 64];
-    let mut opad = [0x5cu8; 64];
-    for (i, &byte) in key.iter().enumerate() {
-        ipad[i] ^= byte;
-        opad[i] ^= byte;
-    }
-
-    let mut inner = Sha256::new();
-    inner.update(ipad);
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC takes a key of any length");
     for node in content {
-        inner.update(node.path.as_bytes());
-        inner.update([0]);
+        mac.update(node.path.as_bytes());
+        mac.update(&[0]);
         let Some((_, size, _)) = node.as_file() else {
-            inner.update(b"dir\0");
+            mac.update(b"dir\0");
             continue;
         };
-        inner.update(size.to_le_bytes());
+        mac.update(&size.to_le_bytes());
         match node.current_digest() {
             Some(sha256) => {
-                inner.update(b"content\0");
-                inner.update(sha256.as_bytes());
+                mac.update(b"content\0");
+                mac.update(sha256.as_bytes());
             }
             None => {
-                inner.update(b"storage\0");
-                inner.update(node.storage_tag().unwrap_or_default().as_bytes());
+                mac.update(b"storage\0");
+                mac.update(node.storage_tag().unwrap_or_default().as_bytes());
             }
         }
-        inner.update([0]);
+        mac.update(&[0]);
     }
-    let inner_digest = inner.finalize();
-
-    let mut outer = Sha256::new();
-    outer.update(opad);
-    outer.update(inner_digest);
-    format!("hmac-sha256:{:x}", outer.finalize())
+    let tag = mac.finalize();
+    format!("hmac-sha256:{}", index::lower_hex(tag.as_bytes()))
 }
 
 /// The chunks of `node` that `blob`, the bytes of a blob, holds in a form
@@ -676,6 +664,33 @@ mod tests {
         let mut folder = index.clone();
         folder.push(VaultNode::dir("empty"));
         assert!(!same(&folder));
+    }
+
+    /// RFC 2104 HMAC-SHA256 under the logical hash key of each path in order,
+    /// a folder as `dir`, a file by its size and digest: a value computed
+    /// apart from this code, so `persistence.json` keeps matching what the
+    /// vault holds whatever SHA-256 and HMAC crates compute it.
+    #[test]
+    fn the_logical_hash_is_hmac_sha256_of_the_paths_sizes_and_digests() {
+        let mut index = VaultIndex::empty();
+        index.push(VaultNode::dir("docs"));
+        index.push(digested(
+            VaultNode::file(
+                "docs/a.txt",
+                "file-a".into(),
+                4,
+                one_chunk(version(1), 4096),
+            ),
+            "sha256:aaaa",
+        ));
+        index.push(digested(
+            VaultNode::file("b.txt", "file-b".into(), 2, one_chunk(version(1), 4096)),
+            "sha256:bbbb",
+        ));
+        assert_eq!(
+            index_logical_hash_with_key(&index, &[0x42u8; 32]),
+            "hmac-sha256:1ae2adb96a07c44e93d3384732adabbf3ee5e6895040a2650247d248fccda3bb"
+        );
     }
 
     #[test]

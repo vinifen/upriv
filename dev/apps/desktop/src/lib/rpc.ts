@@ -139,7 +139,10 @@ export async function rpcAppVersion(): Promise<AppVersionResult> {
   }
 }
 
-/** This device as core knows it: whether it has an ID, its host name, its system. */
+/**
+ * This device as core knows it: its ID when it has one, its system, and the
+ * name its OS gives itself.
+ */
 export async function rpcDeviceInfo(): Promise<DeviceInfo> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.DEVICE_INFO);
   const device = parseDeviceInfo(raw);
@@ -1311,6 +1314,11 @@ export async function rpcRevealOsPath(path: string): Promise<void> {
 /** Open a system terminal at the vault mount path (cwd = folder, or parent of a file). */
 export async function rpcOpenInTerminal(vaultId: string, path: string): Promise<void> {
   await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.OPEN_IN_TERMINAL, { vaultId, path });
+}
+
+/** Open the third-party notices the desktop packages carry, in the system's text viewer. */
+export async function rpcOpenThirdPartyNotices(): Promise<void> {
+  await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.OPEN_THIRD_PARTY_NOTICES, {});
 }
 
 export async function rpcBackupList(id: string): Promise<VaultBackupListing> {

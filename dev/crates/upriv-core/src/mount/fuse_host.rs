@@ -1,7 +1,9 @@
 //! Loads `libupriv_fuse.so` at mount time and serves its callbacks.
 //!
-//! The daemon binary does not link `libfuse3`. A missing library fails this
-//! mount and leaves the in-app file manager running.
+//! Neither the daemon nor the helper links a FUSE library: the helper mounts
+//! through `fusermount3` (or `fusermount`) and `/dev/fuse`. A helper that is
+//! missing or does not load fails this mount and leaves the in-app file
+//! manager running.
 
 use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -80,14 +82,10 @@ pub(crate) fn library_beside(exe: &Path) -> PathBuf {
     }
 }
 
-/// A helper that cannot load because a system FUSE library is missing is
-/// a missing driver; any other load failure is the helper's own.
+/// The helper links no FUSE library, so a load failure is the helper's own;
+/// a missing driver shows when the helper mounts ([`mount_error`]).
 pub(crate) fn library_error(detail: &str) -> UprivError {
-    if detail.to_ascii_lowercase().contains("libfuse") {
-        UprivError::MountDriverMissing
-    } else {
-        UprivError::VaultMountFailed(format!("FUSE mount helper failed to load: {detail}"))
-    }
+    UprivError::VaultMountFailed(format!("FUSE mount helper failed to load: {detail}"))
 }
 
 /// Map a mount-time helper error into [`UprivError::MountDriverMissing`] when
@@ -693,11 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_libfuse_is_the_install_message() {
-        assert!(matches!(
-            library_error("libfuse3.so.3: cannot open shared object file"),
-            UprivError::MountDriverMissing
-        ));
+    fn a_helper_that_does_not_load_is_a_mount_failure() {
         assert!(matches!(
             library_error("libupriv_fuse.so: undefined symbol"),
             UprivError::VaultMountFailed(detail) if detail.contains("failed to load")

@@ -22,13 +22,15 @@ license = "MIT"
 # purpose. Bump the vendor folder when the rest of the lock needs a new libc.
 # getrandom 0.2 and syn 2 are path-linked inside vendor only (lock also has
 # getrandom 0.3/0.4 and syn 3 — one [patch] name cannot cover all).
-# argon2 0.6 reaches its own line of digest, block-buffer, crypto-common, and
-# cpufeatures, and blake2, hybrid-array, ctutils, and cmov, by path inside
-# vendor only: the names here stay on the folders the rest of the crypto uses.
+# sha2 0.11, hmac 0.13, and argon2 0.6 reach the digest 0.11 line (digest,
+# block-buffer, crypto-common, cpufeatures, hybrid-array, ctutils, and cmov),
+# and argon2 its blake2, by path inside vendor only: the names here stay on
+# the folders aes-siv, cmac, and the ciphers use.
 # rayon's own crates are path links too; crossbeam-utils is patched for the
 # whole workspace, so zip and rayon share one copy.
-# sevenz-rust2 reaches aes 0.9, cbc 0.2, sha2 0.11, their cipher line, and
-# lzma-rust2 and getrandom 0.4 by path inside vendor only, the same way.
+# sevenz-rust2 reaches aes 0.9, cbc 0.2, their cipher line, and lzma-rust2
+# and getrandom 0.4 by path inside vendor only, the same way, and the sha2
+# folder named here by path too.
 # crc32fast is patched for the whole workspace: zip, flate2, and sevenz-rust2
 # share it.
 # zerocopy-derive stays on disk because zerocopy lists it as an optional path
@@ -58,8 +60,8 @@ ctr = { path = "vendor/ctr-0.9.2" }
 dbl = { path = "vendor/dbl-0.3.2" }
 digest = { path = "vendor/digest-0.10.7" }
 generic-array = { path = "vendor/generic-array-0.14.7" }
-hkdf = { path = "vendor/hkdf-0.12.4" }
-hmac = { path = "vendor/hmac-0.12.1" }
+hkdf = { path = "vendor/hkdf-0.13.0" }
+hmac = { path = "vendor/hmac-0.13.0" }
 inout = { path = "vendor/inout-0.1.4" }
 opaque-debug = { path = "vendor/opaque-debug-0.3.1" }
 poly1305 = { path = "vendor/poly1305-0.8.0" }
@@ -69,7 +71,7 @@ rand_chacha = { path = "vendor/rand_chacha-0.3.1" }
 rand_core = { path = "vendor/rand_core-0.6.4" }
 rayon = { path = "vendor/rayon-1.12.0" }
 sevenz-rust2 = { path = "vendor/sevenz-rust2-0.27.0" }
-sha2 = { path = "vendor/sha2-0.10.9" }
+sha2 = { path = "vendor/sha2-0.11.3" }
 subtle = { path = "vendor/subtle-2.6.1" }
 typenum = { path = "vendor/typenum-1.20.1" }
 universal-hash = { path = "vendor/universal-hash-0.5.1" }
@@ -78,17 +80,24 @@ zerocopy = { path = "vendor/zerocopy-0.8.57" }
 zeroize = { path = "vendor/zeroize-1.9.2" }
 zeroize_derive = { path = "vendor/zeroize_derive-1.5.0" }
 
-# `./run desktop` builds the daemon with this profile. opt-level 0 makes
-# Argon2id and XChaCha20-Poly1305 run at a few MiB/s, so importing a video
-# `.zip` cannot finish inside the 10 minute create budget. Dependencies are
-# optimized; the workspace crates stay unoptimized so a daemon rebuild is still
-# a small compile.
+# The dev profile, which `./r d` builds the daemon with, optimizes every
+# dependency, and upriv-core and upriv-rpc, because Argon2id and
+# XChaCha20-Poly1305 crawl at opt-level 0: the cipher is monomorphized in
+# upriv-core, and `*` covers no workspace member. upriv-daemon, upriv-ffi,
+# upriv-fuse, and upriv-fuse-abi stay at opt-level 0, so a rebuild after an
+# edit there stays small.
 [profile.dev.package."*"]
 opt-level = 3
 
-# `*` does not cover workspace members. The cipher is monomorphized in
-# upriv-core, so the daemon dependency must be optimized too.
 [profile.dev.package.upriv-core]
 opt-level = 3
 [profile.dev.package.upriv-rpc]
 opt-level = 3
+
+# The desktop binaries ship without their symbol table. upriv-ffi keeps its
+# own: uniffi-bindgen reads the Kotlin bindings' metadata from the symbols of
+# the release `libupriv_ffi.so` (`scripts/build-android-ffi.sh`).
+[profile.release.package.upriv-daemon]
+strip = "symbols"
+[profile.release.package.upriv-fuse]
+strip = "symbols"

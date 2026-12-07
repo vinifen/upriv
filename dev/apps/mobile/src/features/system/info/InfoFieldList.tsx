@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Animated, Linking, StyleSheet, Text, View } from "react-native";
 import type { InfoField } from "@upriv/shared";
 import { RevealPathButton } from "@/components/RevealPathButton";
@@ -5,9 +6,21 @@ import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { colorAlpha, spacing } from "@/theme/tokens";
+import { ThirdPartyNoticesModal } from "./ThirdPartyNoticesModal";
 
 interface InfoFieldListProps {
   fields: InfoField[];
+}
+
+/** What a row's value does when pressed: open its page, or the window it opens. */
+function valuePress(field: InfoField, openNotices: () => void): (() => void) | undefined {
+  if (field.href) {
+    const href = field.href;
+    return () => {
+      void Linking.openURL(href);
+    };
+  }
+  return field.opens === "third_party_notices" ? openNotices : undefined;
 }
 
 /** Label and value rows (desktop parity); a value still being read shows a skeleton bar. */
@@ -15,54 +28,57 @@ export function InfoFieldList({ fields }: InfoFieldListProps) {
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
   const pulse = usePulseOpacity();
+  const [noticesOpen, setNoticesOpen] = useState(false);
+  const opensNotices = fields.some((field) => field.opens === "third_party_notices");
+  const openNotices = () => setNoticesOpen(true);
 
   return (
     <View style={styles.list}>
-      {fields.map((field) => (
-        <View key={field.id} style={styles.row}>
-          <Text style={[typography.caption, styles.label, { color: colors.onSurfaceVariant }]}>
-            {field.label}
-          </Text>
-          {field.loading ? (
-            <Animated.View
-              accessible
-              accessibilityRole="progressbar"
-              accessibilityLabel={t("modal.info.loading")}
-              style={[
-                styles.skeleton,
-                {
-                  backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.22),
-                  opacity: pulse,
-                },
-              ]}
-            />
-          ) : (
-            <View style={styles.valueRow}>
-              <Text
-                selectable
-                accessibilityRole={field.href ? "link" : "text"}
-                onPress={
-                  field.href
-                    ? () => {
-                        void Linking.openURL(field.href ?? "");
-                      }
-                    : undefined
-                }
+      {fields.map((field) => {
+        const press = valuePress(field, openNotices);
+        return (
+          <View key={field.id} style={styles.row}>
+            <Text style={[typography.caption, styles.label, { color: colors.onSurfaceVariant }]}>
+              {field.label}
+            </Text>
+            {field.loading ? (
+              <Animated.View
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel={t("modal.info.loading")}
                 style={[
-                  typography.mono,
-                  styles.value,
-                  { color: colors.onSurface },
-                  field.href ? styles.link : undefined,
+                  styles.skeleton,
+                  {
+                    backgroundColor: colorAlpha(colors.onSurfaceVariant, 0.22),
+                    opacity: pulse,
+                  },
                 ]}
-              >
-                {field.value}
-              </Text>
-              {/* The app home is private app storage: the Files app cannot open it. */}
-              {field.id === "app_home" ? null : <RevealPathButton path={field.openPath} />}
-            </View>
-          )}
-        </View>
-      ))}
+              />
+            ) : (
+              <View style={styles.valueRow}>
+                <Text
+                  selectable
+                  accessibilityRole={press ? "link" : "text"}
+                  onPress={press}
+                  style={[
+                    typography.mono,
+                    styles.value,
+                    { color: colors.onSurface },
+                    press ? styles.link : undefined,
+                  ]}
+                >
+                  {field.value}
+                </Text>
+                {/* The app home is private app storage: the Files app cannot open it. */}
+                {field.id === "app_home" ? null : <RevealPathButton path={field.openPath} />}
+              </View>
+            )}
+          </View>
+        );
+      })}
+      {opensNotices ? (
+        <ThirdPartyNoticesModal open={noticesOpen} onClose={() => setNoticesOpen(false)} />
+      ) : null}
     </View>
   );
 }

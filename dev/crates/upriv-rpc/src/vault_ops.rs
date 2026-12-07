@@ -1414,13 +1414,13 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
             );
         };
         if let Some(path) = path {
-            probe_logical_seven_zip_path(Path::new(path), archive_pw, job)
+            probe_logical_seven_zip_path(&root, Path::new(path), archive_pw, job)
         } else {
             let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
                 Ok(bytes) => bytes,
                 Err(response) => return response,
             };
-            probe_logical_seven_zip(&bytes, archive_pw, job)
+            probe_logical_seven_zip(&root, &bytes, archive_pw, job)
         }
         .map(|probe| (probe.settings, probe.vault_name))
     } else if let Some(path) = path {

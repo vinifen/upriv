@@ -108,18 +108,22 @@ describe("createVaultWizardReducer / import password test", () => {
     );
     expect(done.draft.archivePasswordValidated).toBe(false);
     expect(done.draft.archivePasswordTestFailed).toBe(true);
-    expect(done.draft.archiveProbeUnavailable).toBe(false);
+    expect(done.draft.archivePasswordTestError).toBeNull();
   });
 
-  it("records a probe that could not run (not a wrong password)", () => {
+  it("keeps why a test could not tell, apart from a wrong password", () => {
+    const error = { key: "error.import_archive_not_found" } as const;
     const done = reduce(
       openedAt("password"),
       { type: "importPasswordTestStarted" },
-      { type: "importPasswordTestFinished", ok: false, unavailable: true },
+      { type: "importPasswordTestFinished", ok: false, error },
     );
     expect(done.draft.archivePasswordValidated).toBe(false);
     expect(done.draft.archivePasswordTestFailed).toBe(false);
-    expect(done.draft.archiveProbeUnavailable).toBe(true);
+    expect(done.draft.archivePasswordTestError).toEqual(error);
+
+    const passed = reduce(done, { type: "importPasswordTestFinished", ok: true });
+    expect(passed.draft.archivePasswordTestError).toBeNull();
   });
 
   it("leaves the step as it was when the test is stopped", () => {

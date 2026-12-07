@@ -40,7 +40,7 @@ use super::seven_zip_pack::sevenz_member_name_unsafe;
 use super::zip_io::{buffered_zip_reader, StoreEnvelope};
 
 /// Deflate of text can be well above the store-zip factor. Still finite.
-pub(crate) const FILES_ZIP_EXPAND_FACTOR: u64 = 64;
+const FILES_ZIP_EXPAND_FACTOR: u64 = 64;
 /// Zip comment of a plain-text export. Its package's vault folder is the
 /// vault root, and a `store/` there is a document. A zip tool that packs it
 /// again drops the comment; a carried `.upriv-config/` still marks it.

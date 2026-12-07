@@ -1,5 +1,12 @@
 import type { I18nKey } from "../../i18n/catalog";
+import { isRpcError } from "../core-rpc/errors";
+import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../vault/constants";
+import { VAULT_ERROR_CODES } from "../vault/errors/codes";
+import { insufficientRamMessage, type ErrorMessage } from "../vault/errors/insufficientRam";
+import { VAULT_ERROR_I18N_KEYS } from "../vault/errors/messages";
 import { DISPLAY_NAME_ERROR_I18N_KEYS } from "../vault/errors/nameMessages";
+import { VAULT_ROOT_ERROR_CODES } from "../vault-root/errors";
+import { importSpaceShortMessage } from "./importBlocked";
 import type { CreateVaultValidationCode } from "./validate";
 
 /** User-facing: maps wizard validation codes → i18n keys. Keep in sync with `locales/*.json`. */
@@ -15,7 +22,7 @@ export const CREATE_VAULT_ERROR_I18N_KEYS = {
   archive_password_empty: "vault.create.error.password_empty",
   archive_password_untested: "vault.create.error.password_not_validated",
   archive_password_wrong: "error.wrong_password",
-  import_probe_unavailable: "vault.create.error.import_probe_unavailable",
+  archive_password_test_error: "vault.create.error.archive_password_test_error",
   group_missing: "vault.create.error.group_missing",
   group_name_empty: "vault.create.error.group_name_empty",
   group_name_too_long: "vault.create.error.group_name_too_long",
@@ -30,4 +37,41 @@ export type CreateVaultErrorI18nKey =
 
 export function createVaultErrorI18nKey(code: CreateVaultValidationCode): CreateVaultErrorI18nKey {
   return CREATE_VAULT_ERROR_I18N_KEYS[code];
+}
+
+/**
+ * The message a wizard field shows for `code`. `testError` is why the `.7z`
+ * password test could not tell, which `archive_password_test_error` shows.
+ */
+export function createVaultErrorMessage(
+  code: CreateVaultValidationCode,
+  testError: ErrorMessage | null = null,
+): ErrorMessage {
+  if (code === "archive_password_test_error" && testError) return testError;
+  const key = CREATE_VAULT_ERROR_I18N_KEYS[code];
+  if (code === "too_long" || code === "group_name_too_long") {
+    return { key, params: { max: VAULT_DISPLAY_NAME_MAX_LENGTH } };
+  }
+  return { key };
+}
+
+/**
+ * Why a `.7z` password test could not tell whether the password opens the
+ * file, as its field says it: a lack of room or of RAM with their sizes, or a
+ * file the test refuses or cannot read. The test reads that file and nothing
+ * else, so damaged data and a read that fails are the file's. Any other error
+ * reads as `key`, the key the app's error map gives it.
+ */
+export function archiveTestErrorMessage(error: unknown, key: I18nKey): ErrorMessage {
+  const sized = importSpaceShortMessage(error) ?? insufficientRamMessage(error);
+  if (sized) return sized;
+  if (isRpcError(error)) {
+    if (error.code === VAULT_ERROR_CODES.VAULT_STORE_INVALID) {
+      return { key: "vault.create.error.import_7z_rejected" };
+    }
+    if (error.code === VAULT_ROOT_ERROR_CODES.IO_ERROR) {
+      return { key: VAULT_ERROR_I18N_KEYS.import_archive_not_found };
+    }
+  }
+  return { key };
 }

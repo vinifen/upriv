@@ -149,6 +149,21 @@ describe("buildSystemInfoSections", () => {
     });
   });
 
+  it("opens the third-party notices from the app section on every system", () => {
+    for (const system of ["linux", "windows", "android"] as const) {
+      const app = buildSystemInfoSections(
+        snapshot({ device: { id: HERE, system, os: null } }),
+        t,
+      ).find((section) => section.id === "app");
+      expect(app?.fields.find((field) => field.id === "third_party_notices")).toEqual({
+        id: "third_party_notices",
+        label: "modal.info.field.third_party_notices",
+        value: "modal.info.value.third_party_notices",
+        opens: "third_party_notices",
+      });
+    }
+  });
+
   it("shows Setup without a root path", () => {
     const byId = fields(
       buildSystemInfoSections(

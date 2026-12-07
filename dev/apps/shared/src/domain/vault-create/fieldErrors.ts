@@ -19,7 +19,7 @@ const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationC
     "archive_password_empty",
     "archive_password_untested",
     "archive_password_wrong",
-    "import_probe_unavailable",
+    "archive_password_test_error",
   ],
   password: ["password_empty"],
   passwordConfirm: ["password_mismatch"],

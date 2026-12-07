@@ -10,6 +10,7 @@ export const ELECTRON_IPC_METHODS = [
   "reveal_in_file_manager",
   "reveal_os_path",
   "open_in_terminal",
+  "open_third_party_notices",
   "winfsp_status",
   "winfsp_install",
   "fuse_status",

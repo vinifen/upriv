@@ -43,12 +43,16 @@ dependencies {
   implementation "androidx.webkit:webkit:1.12.1"
 }
 
-// The PDF viewer's page (`UprivPdfView`) ships in the APK's assets; an app
-// built without it would have PDF tabs that never open.
+// The PDF viewer's page (`UprivPdfView`) and the third-party notices ship in
+// the APK's assets; an app built without them would have PDF tabs that never
+// open, and no notices for the code of other authors it carries.
 tasks.named("preBuild") {
   doFirst {
     if (!file("src/main/assets/pdf-viewer/index.html").exists()) {
       throw new GradleException("The PDF viewer page is missing: run `npm run build:pdf-viewer` in apps/mobile.")
+    }
+    if (!file("src/main/assets/third-party-notices.txt").exists()) {
+      throw new GradleException("The third-party notices are missing: run `npm run build:notices` in apps/mobile.")
     }
   }
 }

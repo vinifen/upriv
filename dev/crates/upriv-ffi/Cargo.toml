@@ -19,11 +19,14 @@ required-features = ["cli"]
 
 [dependencies]
 serde_json = "=1.0.150"
-uniffi = "=0.28.3"
+# uniffi's default `cargo-metadata` feature is for its bindgen CLI only: the
+# library links none of it.
+uniffi = { version = "=0.28.3", default-features = false }
 upriv-core = { path = "../upriv-core" }
 upriv-rpc = { path = "../upriv-rpc" }
 zeroize = "=1.9.2"
 
 [features]
 default = []
-cli = ["uniffi/cli"]
+# Library-mode bindgen reads each crate's UniFFI config through `cargo metadata`.
+cli = ["uniffi/cli", "uniffi/cargo-metadata"]

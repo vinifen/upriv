@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { terminalEnv } from "./childEnv";
 import { resolveExistingOsDirectory, type RevealFs } from "./revealInFileManager";
+import { windowsEnvPath, windowsSystem32Path } from "./windowsPaths";
 
 export type TerminalSpawnOptions = {
   cwd: string;
@@ -124,23 +125,45 @@ async function openMacTerminal(dir: string, host: TerminalHost): Promise<void> {
   await launch(host, "open", ["-a", "Terminal", dir], dir);
 }
 
+/** Windows Terminal's app alias in the user's WindowsApps folder: the one `wt.exe` Upriv starts. */
+function windowsTerminalPath(env: NodeJS.ProcessEnv): string | null {
+  const local = windowsEnvPath(env, "LOCALAPPDATA");
+  return local === null ? null : path.win32.join(local, "Microsoft", "WindowsApps", "wt.exe");
+}
+
+/**
+ * Windows Terminal, then cmd, each by its full path, never by name.
+ *
+ * Windows Terminal reads a `;` anywhere in its arguments as the start of
+ * another command, and its escape `\;` keeps the backslash in the path, so a
+ * folder whose path holds `;` opens in cmd. Windows Terminal starts in System32
+ * and gets the folder through `-d`: Windows looks for a program named without a
+ * folder in the directory Windows Terminal starts in, and the opened folder can
+ * hold one.
+ */
 async function openWindowsTerminal(dir: string, host: TerminalHost): Promise<void> {
-  const wt = host.commandExists("wt") ? "wt" : host.commandExists("wt.exe") ? "wt.exe" : null;
-  if (wt) {
+  const system32 = windowsSystem32Path(host.env);
+  if (system32 === null) throw terminalFailed("the Windows folder is not a full path");
+  const wt = windowsTerminalPath(host.env);
+  if (wt !== null && !dir.includes(";") && host.commandExists(wt)) {
     try {
-      await launch(host, wt, ["-d", dir], dir);
+      await launch(host, wt, ["-d", dir], system32);
       return;
     } catch {
       /* fall through to cmd */
     }
   }
-  const comspec = host.env.ComSpec?.trim() || "cmd.exe";
+  const cmd = path.win32.join(system32, "cmd.exe");
+  const comspec = windowsEnvPath(host.env, "ComSpec") ?? cmd;
   // cwd is the new console's directory. Do not put `dir` on the cmd command line:
   // cmd re-parses `&` and `%` in an unquoted `/D` path.
-  await launch(host, comspec, ["/c", "start", "", "cmd.exe"], dir);
+  await launch(host, comspec, ["/c", "start", "", cmd], dir);
 }
 
-/** `which` / `where` probe used by the Electron host (injected in tests), over `env`'s PATH. */
+/**
+ * Whether `command` can start: a path that exists, or on Linux and macOS a
+ * name `which` finds on `env`'s PATH. Windows starts programs by full path only.
+ */
 export function commandExistsOnHost(
   command: string,
   platform: NodeJS.Platform = process.platform,
@@ -150,12 +173,9 @@ export function commandExistsOnHost(
   if (command.includes("/") || command.includes("\\")) {
     return fs.existsSync(command);
   }
+  if (platform === "win32") return false;
   try {
-    if (platform === "win32") {
-      execFileSync("where.exe", [command], { stdio: "ignore", windowsHide: true, env });
-    } else {
-      execFileSync("which", [command], { stdio: "ignore", env });
-    }
+    execFileSync("which", [command], { stdio: "ignore", env });
     return true;
   } catch {
     return false;
@@ -173,9 +193,10 @@ export function createDefaultTerminalHost(): TerminalHost {
 }
 
 /**
- * Open a system terminal whose cwd is `target` (or its parent if `target` is a file).
+ * Open a system terminal in `target` (or its parent if `target` is a file).
  * Linux uses `$TERMINAL` when set, then xdg-terminal-exec / common emulators.
- * macOS opens Terminal.app; Windows prefers Windows Terminal, then cmd.
+ * macOS opens Terminal.app; Windows prefers Windows Terminal, then cmd, each
+ * by its full path, and opens a folder whose path holds `;` in cmd.
  */
 export async function openOsPathInTerminal(
   target: string,

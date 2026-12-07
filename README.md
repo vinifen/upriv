@@ -105,6 +105,8 @@ Guide: [`dev/docs/WINDOWS-BUILD.md`](dev/docs/WINDOWS-BUILD.md).
 ```bash
 cd dev/apps/mobile
 npx expo prebuild --platform android   # applies app.json and plugins/ to android/
+npm run build:pdf-viewer               # the PDF viewer page, in the module's assets
+npm run build:notices                  # the third-party notices, in the module's assets
 cd android
 ./gradlew assembleRelease
 # → app/build/outputs/apk/release/app-release.apk

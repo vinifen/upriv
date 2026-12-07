@@ -250,6 +250,12 @@ export function buildSystemInfoSections(
               },
             ]
           : []),
+        {
+          id: "third_party_notices",
+          label: t("modal.info.field.third_party_notices"),
+          value: t("modal.info.value.third_party_notices"),
+          opens: "third_party_notices",
+        },
       ],
     },
     {

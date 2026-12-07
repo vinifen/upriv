@@ -170,7 +170,7 @@ describe("the vault password of a .7z", () => {
       archivePassword: "other",
       archivePasswordValidated: false,
       archivePasswordTestFailed: false,
-      archiveProbeUnavailable: false,
+      archivePasswordTestError: null,
     });
   });
 

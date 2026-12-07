@@ -70,9 +70,9 @@ PAYLOAD_SIZE=$((SIZE - PAYLOAD_OFFSET))
 # The runtime extracts the payload into $TMPDIR/appimage_extracted_<MD5 of the
 # payload>, a name anyone can work out, and keeps any file already there whose
 # size matches. This run's own folder, which only this user can enter, holds
-# that extract, and the app starts there, so the empty and relative entries
-# AppRun puts in LD_LIBRARY_PATH and XDG_DATA_DIRS name nothing else. The app
-# gives its children the host's TMPDIR back (UPRIV_HOST_TMPDIR).
+# that extract, and the app starts there, so an empty or relative entry in the
+# search lists it inherits (PATH, LD_LIBRARY_PATH, XDG_DATA_DIRS) names nothing
+# else. The app gives its children the host's TMPDIR back (UPRIV_HOST_TMPDIR).
 case \${TMPDIR:-} in
   /*) TMP_BASE=$TMPDIR ;;
   *) TMP_BASE=/tmp ;;

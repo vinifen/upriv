@@ -446,9 +446,23 @@ impl PartialEq for SessionWrites {
 
 impl Eq for SessionWrites {}
 
+/// The digits of every hex text the store writes: lowercase only.
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// `bytes` in lowercase hex, two digits a byte.
+pub(super) fn lower_hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        text.push(char::from(HEX_DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(HEX_DIGITS[usize::from(byte & 0x0f)]));
+    }
+    text
+}
+
+/// `sha256:` and the digest `hasher` ends with, in lowercase hex.
 pub(crate) fn sha256_hex(hasher: sha2::Sha256) -> String {
     use sha2::Digest;
-    format!("sha256:{:x}", hasher.finalize())
+    format!("sha256:{}", lower_hex(&hasher.finalize()))
 }
 
 /// The SHA-256 of an index file's bytes: what a positions list names the
@@ -584,11 +598,10 @@ impl ChunkVersion {
 
     /// The 16 lowercase hex digits the index and the AAD carry.
     pub fn hex(self) -> [u8; CHUNK_VERSION_LEN * 2] {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let mut out = [0u8; CHUNK_VERSION_LEN * 2];
         for (pair, byte) in out.chunks_exact_mut(2).zip(self.0) {
-            pair[0] = DIGITS[usize::from(byte >> 4)];
-            pair[1] = DIGITS[usize::from(byte & 0x0f)];
+            pair[0] = HEX_DIGITS[usize::from(byte >> 4)];
+            pair[1] = HEX_DIGITS[usize::from(byte & 0x0f)];
         }
         out
     }
@@ -601,7 +614,7 @@ impl ChunkVersion {
             let mut values = [0xff; 256];
             let mut digit = 0;
             while digit < 16 {
-                values[b"0123456789abcdef"[digit] as usize] = digit as u8;
+                values[HEX_DIGITS[digit] as usize] = digit as u8;
                 digit += 1;
             }
             values
@@ -814,7 +827,7 @@ impl VaultNode {
         for offset in chunk_offsets {
             hasher.update(offset.to_le_bytes());
         }
-        Some(format!("sha256:{:x}", hasher.finalize()))
+        Some(sha256_hex(hasher))
     }
 
     /// The plaintext digest when it still matches this file's storage.
@@ -1755,6 +1768,25 @@ mod tests {
     #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
+    /// A chunk's version is in its AAD and the index, so it is pinned to a
+    /// value computed apart from this code: the first 8 bytes of SHA-256 of
+    /// the label and the nonce, in lowercase hex.
+    #[test]
+    fn a_chunk_version_is_the_start_of_sha256_of_its_label_and_nonce() {
+        let nonce: [u8; super::super::aead::XCHACHA_NONCE_LEN] = std::array::from_fn(|i| i as u8);
+        assert_eq!(&ChunkVersion::of_nonce(&nonce).hex(), b"4bc493ff247e545c");
+    }
+
+    /// The FIPS 180-2 `abc` vector, in the form a positions list and
+    /// `persistence.json` name an index file by.
+    #[test]
+    fn an_index_file_hash_is_sha256_in_lowercase_hex() {
+        assert_eq!(
+            index_file_hash(b"abc"),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
     #[test]
     fn file_node_without_chunk_offsets_does_not_decode() {
         let json = br#"{
@@ -2177,10 +2209,7 @@ mod tests {
         hasher.update([0]);
         hasher.update(b"a1b2c3d4e5f60718");
         hasher.update(40u64.to_le_bytes());
-        assert_eq!(
-            node.storage_tag(),
-            Some(format!("sha256:{:x}", hasher.finalize()))
-        );
+        assert_eq!(node.storage_tag(), Some(sha256_hex(hasher)));
     }
 
     #[test]
