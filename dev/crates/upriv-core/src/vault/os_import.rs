@@ -503,8 +503,7 @@ pub(super) fn ready_to_copy(
     planned: &mut PlannedOs,
     blocked_items: BlockedItems,
 ) -> Result<()> {
-    let drive = root.vaults_dir();
-    if let Some(limit) = file_size_limit(&drive) {
+    if let Some(limit) = drive_file_limit(&root.vaults_dir()) {
         leave_out_too_large(planned, largest_storable(limit));
     }
     let blocked = &planned.blocked;
@@ -532,10 +531,40 @@ fn leave_out_too_large(planned: &mut PlannedOs, largest: u64) {
     }
 }
 
+/// The room for the files an archive import keeps, each named by its path in
+/// the new vault with the size its entry declares, checked before anything
+/// is made, as a walk's room is. An archive imports whole, so a file larger
+/// than the data folder's drive can hold as one file refuses it
+/// (`ImportBlocked`, `whole`, naming each such file); then the files must fit
+/// together (`ImportSpaceShort`). A drive that does not report its file
+/// limit or its free space is not checked for it.
+pub(super) fn ensure_archive_fits<'a>(
+    root: &VaultRoot,
+    files: impl IntoIterator<Item = (&'a str, u64)>,
+) -> Result<()> {
+    let largest = drive_file_limit(&root.vaults_dir()).map(largest_storable);
+    let mut blocked = Blocked {
+        whole: true,
+        ..Blocked::default()
+    };
+    let (mut bytes, mut count) = (0u64, 0u64);
+    for (logical, size) in files {
+        if largest.is_some_and(|largest| size > largest) {
+            blocked.add(logical.to_string(), ImportBlockReason::TooLarge);
+        }
+        bytes = bytes.saturating_add(size);
+        count += 1;
+    }
+    if !blocked.is_empty() {
+        return Err(blocked.into_error());
+    }
+    ensure_import_room(root, bytes, count)
+}
+
 /// `ImportSpaceShort` when `files` files holding `bytes` bytes in all do not
 /// fit on the data folder's drive now, once in a vault. A drive that does not
 /// report its free space is not checked.
-pub(super) fn ensure_import_room(root: &VaultRoot, bytes: u64, files: u64) -> Result<()> {
+fn ensure_import_room(root: &VaultRoot, bytes: u64, files: u64) -> Result<()> {
     let needed = stored_bytes(bytes, files);
     match drive_free_bytes(&root.vaults_dir()) {
         Some(available) if available < needed => {
@@ -548,6 +577,7 @@ pub(super) fn ensure_import_room(root: &VaultRoot, bytes: u64, files: u64) -> Re
 #[cfg(test)]
 thread_local! {
     static FREE_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    static FILE_LIMIT: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 
 /// Run `work` while this thread's imports find `free` bytes free on the data
@@ -560,6 +590,16 @@ pub(super) fn with_free_bytes<T>(free: u64, work: impl FnOnce() -> T) -> T {
     done
 }
 
+/// Run `work` while this thread's imports find a data folder's drive that
+/// holds no file of more than `limit` bytes.
+#[cfg(test)]
+pub(super) fn with_file_limit<T>(limit: u64, work: impl FnOnce() -> T) -> T {
+    FILE_LIMIT.with(|cell| cell.set(Some(limit)));
+    let done = work();
+    FILE_LIMIT.with(|cell| cell.set(None));
+    done
+}
+
 /// The bytes free on `drive`, or what a test set for this thread.
 fn drive_free_bytes(drive: &Path) -> Option<u64> {
     #[cfg(test)]
@@ -567,6 +607,15 @@ fn drive_free_bytes(drive: &Path) -> Option<u64> {
         return Some(free);
     }
     fs::free_bytes(drive)
+}
+
+/// The largest file `drive` holds, or what a test set for this thread.
+fn drive_file_limit(drive: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(limit) = FILE_LIMIT.with(std::cell::Cell::get) {
+        return Some(limit);
+    }
+    file_size_limit(drive)
 }
 
 /// The room for an import whose walk ran outside core (the file manager's
@@ -577,7 +626,7 @@ fn drive_free_bytes(drive: &Path) -> Option<u64> {
 /// caller asks again for the rest. `ImportSpaceShort` when the files do not
 /// fit, and `Ok(None)` when they do.
 pub fn import_room(root: &VaultRoot, bytes: u64, files: u64, largest: u64) -> Result<Option<u64>> {
-    if let Some(limit) = file_size_limit(&root.vaults_dir()).map(largest_storable) {
+    if let Some(limit) = drive_file_limit(&root.vaults_dir()).map(largest_storable) {
         if largest > limit {
             return Ok(Some(limit));
         }
@@ -2019,6 +2068,45 @@ mode = "encrypted_dir"
         );
         let room = with_free_bytes(needed, || import_room(&root, 1000, 2, 600));
         assert_eq!(room.unwrap(), None);
+    }
+
+    #[test]
+    fn an_archive_with_a_file_the_drive_cannot_hold_is_refused_whole() {
+        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let limit = 1 << 20;
+        let largest = crate::store::largest_storable(limit);
+        let files = [
+            ("Videos/b.mkv", largest + 1),
+            ("notes.txt", 5),
+            ("Videos/a.mkv", largest + 7),
+            ("fits.bin", largest),
+        ];
+        let err = with_file_limit(limit, || ensure_archive_fits(&root, files)).unwrap_err();
+        assert!(
+            matches!(err, UprivError::ImportBlocked { whole: true, .. }),
+            "{err:?}"
+        );
+        assert_eq!(
+            blocked(err),
+            (
+                2,
+                vec![
+                    ("Videos/a.mkv".into(), ImportBlockReason::TooLarge),
+                    ("Videos/b.mkv".into(), ImportBlockReason::TooLarge),
+                ]
+            )
+        );
+        // Every file fits as one file: then all of them must fit together.
+        let kept = [("fits.bin", largest), ("notes.txt", 5)];
+        with_file_limit(limit, || ensure_archive_fits(&root, kept)).unwrap();
+        let needed = stored_bytes(largest + 5, 2);
+        let short = with_file_limit(limit, || {
+            with_free_bytes(needed - 1, || ensure_archive_fits(&root, kept))
+        });
+        assert!(
+            matches!(short, Err(UprivError::ImportSpaceShort { needed: asked, .. }) if asked == needed),
+            "{short:?}"
+        );
     }
 
     #[cfg(unix)]

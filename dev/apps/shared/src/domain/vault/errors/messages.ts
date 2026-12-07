@@ -43,6 +43,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_mount_failed: "error.vault_mount_failed",
   vault_mount_filesystem: "error.vault_mount_filesystem",
   import_archive_not_found: "error.import_archive_not_found",
+  import_archive_invalid: "error.import_archive_invalid",
   import_source_unreadable: "error.import_source_unreadable",
   import_blocked: "error.import_blocked",
   import_space_short: "error.import_space_short",

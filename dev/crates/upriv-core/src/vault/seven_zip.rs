@@ -6,8 +6,10 @@
 //! exists: an unsafe or reserved path, a member that is a file and a folder at
 //! once, or sizes whose total passes 2^64 bytes refuse the archive with
 //! nothing made. Each member is held to the size its entry declares, so the
-//! files to keep must fit on the data folder's drive as a folder import's do
-//! (`ImportSpaceShort`), and the password test says so too.
+//! files to keep must fit on the data folder's drive before a vault exists,
+//! and the password test says so too: each as one file (an archive imports
+//! whole, so one the drive cannot hold refuses it, `ImportBlocked`), and all
+//! together (`ImportSpaceShort`).
 //!
 //! Workers decode the blocks that hold a file to keep, each taking the next
 //! block with a streaming decoder and a source of its own (the file opened
@@ -23,10 +25,13 @@
 //!
 //! An encrypted header that decodes and reads proves the password: under a
 //! wrong one its bytes fail their checksum or their reading. With the header
-//! in the clear, the password test reads a whole member to its checksum, and
-//! an import whose data fails reads that member again: when it passes the
-//! archive is damaged, and when it fails the password is wrong, with no vault
-//! left. How many workers ran changes neither answer.
+//! in the clear, an encrypted member read whole to its checksum proves it, and
+//! a member in the clear proves nothing: the password test reads the one that
+//! costs least to reach, and an import whose data fails reads it again. When
+//! it passes the archive is damaged, and when it fails the password is wrong.
+//! An archive with no encrypted member opens with any password, as in 7-Zip,
+//! so its data that fails is damage. How many workers ran changes neither
+//! answer.
 //!
 //! An export holds a two-folder package (`<outer>/<vault>/…`, with optional
 //! `<outer>/.upriv-config/` as the first block, so a password test reads
@@ -36,7 +41,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -60,7 +65,7 @@ use super::fs::{
 };
 use super::import_job::{fill_new_vault, ImportedVault};
 use super::import_slots::import_slots;
-use super::os_import::ensure_import_room;
+use super::os_import::ensure_archive_fits;
 use super::package::{imported_vault_name, is_os_junk, Package};
 use super::seven_zip_pack::{sevenz_member_name_unsafe, sevenz_password, AesKeyWipe};
 
@@ -78,8 +83,7 @@ const DECODER_STATE: u64 = 1024 * 1024;
 const SETTINGS_PROBE_CAP: u64 = 16 * 1024 * 1024;
 
 fn archive_invalid(detail: impl Into<String>) -> UprivError {
-    UprivError::VaultStoreInvalid {
-        path: PathBuf::from("7z"),
+    UprivError::ImportArchiveInvalid {
         detail: detail.into(),
     }
 }
@@ -453,10 +457,20 @@ struct ImportPlan {
     folders: Vec<String>,
     /// The blocks that hold a member to keep, in archive order.
     blocks: Vec<usize>,
-    /// The bytes the files to keep declare, in all.
-    bytes: u64,
-    /// The files to keep, with data or without.
-    files: u64,
+}
+
+impl ImportPlan {
+    /// The files to keep, with data or without: each one's path in the new
+    /// vault, and the size its entry in `archive` declares.
+    fn kept_files<'p>(&'p self, archive: &'p Archive) -> impl Iterator<Item = (&'p str, u64)> {
+        self.parts
+            .iter()
+            .zip(&archive.files)
+            .filter_map(|(part, entry)| match part {
+                Part::File(logical) | Part::Empty(logical) => Some((logical.as_str(), entry.size)),
+                Part::Pass | Part::Workspace => None,
+            })
+    }
 }
 
 /// Plan the import of `archive`, whose members `members` classifies. Of two
@@ -526,14 +540,10 @@ fn plan_import(
     let mut parts = Vec::with_capacity(members.len());
     let mut blocks = Vec::new();
     let mut planned = vec![false; archive.blocks.len()];
-    let (mut bytes, mut files) = (0u64, 0u64);
     for (index, member) in members.iter().enumerate() {
         let part = match member {
             ArchiveMember::File(logical) if kept(index, logical) => {
-                let size = archive.files[index].size;
-                bytes += size;
-                files += 1;
-                if size == 0 {
+                if archive.files[index].size == 0 {
                     Part::Empty(logical.clone())
                 } else {
                     Part::File(logical.clone())
@@ -567,8 +577,6 @@ fn plan_import(
         parts,
         folders,
         blocks,
-        bytes,
-        files,
     })
 }
 
@@ -965,7 +973,7 @@ where
     let layout = archive_layout(archive)?;
     let members = classify_all(archive, &layout)?;
     let plan = plan_import(archive, &members, extras.keep_workspace)?;
-    ensure_import_room(root, plan.bytes, plan.files)?;
+    ensure_archive_fits(root, plan.kept_files(archive))?;
     let decoders = plan
         .blocks
         .iter()
@@ -1021,28 +1029,42 @@ pub struct SevenZipProbe {
     pub vault_name: Option<String>,
 }
 
-/// The member a password test reads.
+/// A member a password test reads to its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ProbeTarget {
     block: usize,
     index: usize,
-    /// The carried `config.toml`, whose settings the test reads.
-    settings: bool,
 }
 
-/// The member a password test reads to its end. A block decodes from its
-/// start, so a member costs what its block holds up to its end. The carried
-/// `config.toml` goes first while it costs no more than
-/// [`SETTINGS_PROBE_CAP`], so its settings are read. Unless the header
-/// `password_proved`, only a checksum proves it: without settings to read,
-/// the member with a checksum that costs least to reach. A member with no
-/// data, or then no checksum, is passed over. `None` when nothing is left to
-/// read.
-fn probe_target(
-    archive: &Archive,
-    members: &[ArchiveMember],
-    password_proved: bool,
-) -> Option<ProbeTarget> {
+/// What a password test reads. A block decodes from its start, so a member
+/// costs what its block holds up to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ProbePlan {
+    /// The carried `config.toml`, read for its settings while it costs no
+    /// more than [`SETTINGS_PROBE_CAP`] to reach.
+    settings: Option<ProbeTarget>,
+    /// The member read to its checksum to prove the password: the carried
+    /// settings when they tell it, or else the member that tells it and costs
+    /// least to reach. `None` when the header proved the password, when no
+    /// member is encrypted, since any password opens the archive then, and
+    /// when no encrypted member has a checksum to tell, as in 7-Zip.
+    proof: Option<ProbeTarget>,
+}
+
+/// Whether member `index`, read to its end, tells the password: its block is
+/// encrypted, and it has a checksum.
+fn tells_password(archive: &Archive, index: usize) -> bool {
+    archive.is_file_encrypted(index) && archive.files.get(index).is_some_and(|entry| entry.has_crc)
+}
+
+/// Whether any member of `archive` is encrypted.
+fn holds_encrypted(archive: &Archive) -> bool {
+    (0..archive.files.len()).any(|index| archive.is_file_encrypted(index))
+}
+
+/// What a password test of `archive` reads, with nothing to prove when its
+/// header `password_proved`. A member with no data is passed over.
+fn probe_plan(archive: &Archive, members: &[ArchiveMember], password_proved: bool) -> ProbePlan {
     let mut reached = vec![0u64; archive.blocks.len()];
     let mut settings = None;
     let mut least: Option<(u64, ProbeTarget)> = None;
@@ -1061,37 +1083,39 @@ fn probe_target(
         };
         *through = through.saturating_add(entry.size);
         let cost = *through;
-        if entry.size == 0 || !(password_proved || entry.has_crc) {
+        if entry.size == 0 {
             continue;
         }
-        let target = ProbeTarget {
-            block,
-            index,
-            settings: false,
-        };
+        let target = ProbeTarget { block, index };
         if settings.is_none()
             && cost <= SETTINGS_PROBE_CAP
             && matches!(members[index], ArchiveMember::Settings)
         {
-            settings = Some(ProbeTarget {
-                settings: true,
-                ..target
-            });
+            settings = Some(target);
         }
-        if !password_proved && least.is_none_or(|(least, _)| cost < least) {
+        if !password_proved
+            && tells_password(archive, index)
+            && least.is_none_or(|(least, _)| cost < least)
+        {
             least = Some((cost, target));
         }
     }
-    settings.or(least.map(|(_, target)| target))
+    // Settings that tell the password are read once, for both.
+    let proof = match settings {
+        Some(target) if !password_proved && tells_password(archive, target.index) => Some(target),
+        _ => least.map(|(_, target)| target),
+    };
+    ProbePlan { settings, proof }
 }
 
 /// Decode `target`'s block up to it and read it to its end, to its checksum:
-/// the settings when it is the carried `config.toml`.
+/// its settings when `settings`, as the carried `config.toml`.
 fn probe_member<S: Read + Seek>(
     archive: &Archive,
     password: &Password,
     source: &mut WorkerSource<'_, S>,
     target: ProbeTarget,
+    settings: bool,
 ) -> std::result::Result<Option<EmbeddedVaultSettings>, Failure> {
     let available = mem_available_bytes();
     let worker = import_workers(
@@ -1101,7 +1125,7 @@ fn probe_member<S: Read + Seek>(
     )
     .map_err(Failure::Other)?;
     let mut index = archive.stream_map.block_first_file_index[target.block];
-    let mut settings = None;
+    let mut carried = None;
     let walked = BlockDecoder::new_with_memory_limit(
         1,
         worker.limit_kb,
@@ -1118,38 +1142,39 @@ fn probe_member<S: Read + Seek>(
             return Ok(true);
         }
         let mut sized = SizedMember::new(payload, entry.size);
-        if target.settings {
-            settings = read_carried_settings(&mut sized)?;
+        if settings {
+            carried = read_carried_settings(&mut sized)?;
         } else {
             io::copy(&mut sized, &mut io::sink())?;
         }
         Ok(false)
     });
     match walked {
-        Ok(_) => Ok(settings),
+        Ok(_) => Ok(carried),
         Err(error) => Err(block_failure(error, available).or_source(source.failed.take())),
     }
 }
 
-/// Whether `password` opens the member a password test reads with the header
-/// in the clear, read again through `source` to its checksum: `false` when
-/// its data fails, or when no member has a checksum to tell.
+/// Whether `password` opens an archive whose header is in the clear, once
+/// its data failed: the member that tells the password, read again through
+/// `source` to its checksum. `true` when no member is encrypted, since no
+/// password changes its data then; `false` when that member's data fails, or
+/// when no encrypted member has a checksum to tell.
 fn password_opens<S: Read + Seek>(
     archive: &Archive,
     members: &[ArchiveMember],
     password: &Password,
     source: S,
 ) -> Result<bool> {
-    let Some(target) = probe_target(archive, members, false) else {
+    if !holds_encrypted(archive) {
+        return Ok(true);
+    }
+    let Some(target) = probe_plan(archive, members, false).proof else {
         return Ok(false);
     };
     let halted = AtomicBool::new(false);
     let mut source = WorkerSource::new(source, &halted);
-    let target = ProbeTarget {
-        settings: false,
-        ..target
-    };
-    match probe_member(archive, password, &mut source, target) {
+    match probe_member(archive, password, &mut source, target, false) {
         Ok(_) => Ok(true),
         Err(Failure::Data(_)) => Ok(false),
         Err(Failure::Other(error)) => Err(error),
@@ -1158,7 +1183,8 @@ fn password_opens<S: Read + Seek>(
 
 /// Password check, the settings the archive carries, and its vault's name.
 /// Every member is checked as an import checks it, and the room its files
-/// take on the data folder's drive; nothing is made.
+/// take on the data folder's drive; nothing is made. The member that proves
+/// the password is read first, then the settings.
 fn probe_archive<S: Read + Seek>(
     root: &VaultRoot,
     source: S,
@@ -1173,10 +1199,22 @@ fn probe_archive<S: Read + Seek>(
     let layout = archive_layout(archive)?;
     let members = classify_all(archive, &layout)?;
     let plan = plan_import(archive, &members, false)?;
-    ensure_import_room(root, plan.bytes, plan.files)?;
-    let settings = match probe_target(archive, &members, header.proves_password) {
-        Some(target) => probe_member(archive, &password, &mut source, target)
-            .map_err(|failure| failure.answer(header.proves_password))?,
+    ensure_archive_fits(root, plan.kept_files(archive))?;
+    let probe = probe_plan(archive, &members, header.proves_password);
+    // Data that fails is a wrong password only where one changes it: an
+    // encrypted member, before anything proved the password.
+    let mut read = |target: ProbeTarget, settings: bool, proved: bool| {
+        let password_proved = proved || !archive.is_file_encrypted(target.index);
+        probe_member(archive, &password, &mut source, target, settings)
+            .map_err(|failure| failure.answer(password_proved))
+    };
+    let mut proved = header.proves_password;
+    if let Some(proof) = probe.proof.filter(|&proof| Some(proof) != probe.settings) {
+        read(proof, false, proved)?;
+        proved = true;
+    }
+    let settings = match probe.settings {
+        Some(target) => read(target, true, proved)?,
         None => None,
     };
     let carried = settings
@@ -1925,7 +1963,7 @@ mode = "encrypted_dir"
         )
         .unwrap_err();
         assert!(
-            matches!(&error, UprivError::VaultStoreInvalid { detail, .. } if detail.contains("reserved")),
+            matches!(&error, UprivError::ImportArchiveInvalid { detail } if detail.contains("reserved")),
             "{error:?}"
         );
         assert!(!root.vault_dir("refused").unwrap().exists());
@@ -2097,7 +2135,7 @@ mode = "encrypted_dir"
                 };
                 let (broken, _) = import("broken", ARCHIVE_PW);
                 assert!(
-                    matches!(broken, Err(UprivError::VaultStoreInvalid { .. })),
+                    matches!(broken, Err(UprivError::ImportArchiveInvalid { .. })),
                     "{case}: {broken:?}"
                 );
                 // A wrong password stays a wrong one, with no vault left.
@@ -2191,7 +2229,7 @@ mode = "encrypted_dir"
         let error = probe_logical_seven_zip(&root, &archive, ARCHIVE_PW.as_bytes(), &test_job_id())
             .unwrap_err();
         assert!(
-            matches!(error, UprivError::VaultStoreInvalid { .. }),
+            matches!(error, UprivError::ImportArchiveInvalid { .. }),
             "{error:?}"
         );
     }
@@ -2289,7 +2327,7 @@ mode = "encrypted_dir"
         ] {
             let error = plan_of(&listing(&entries), false).unwrap_err();
             assert!(
-                matches!(&error, UprivError::VaultStoreInvalid { detail, .. } if detail.contains("file and a folder")),
+                matches!(&error, UprivError::ImportArchiveInvalid { detail } if detail.contains("file and a folder")),
                 "{entries:?}: {error:?}"
             );
         }
@@ -2298,7 +2336,7 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn the_plan_counts_the_files_it_keeps_and_refuses_sizes_past_2_64() {
+    fn the_plan_lists_the_files_it_keeps_and_refuses_sizes_past_2_64() {
         let archive = listing(&[
             ("notes/a.txt", 6, Some(0)),
             ("notes/.DS_Store", 7, Some(1)),
@@ -2307,22 +2345,53 @@ mode = "encrypted_dir"
             ("notes/a.txt", 3, Some(3)),
         ]);
         let plan = plan_of(&archive, false).unwrap();
-        // The later `a.txt`, `b.txt`, and the empty file.
-        assert_eq!((plan.bytes, plan.files), (8, 3));
+        // `b.txt`, the empty file, and the later `a.txt`, with their sizes.
+        let kept: Vec<(&str, u64)> = plan.kept_files(&archive).collect();
+        assert_eq!(kept, [("b.txt", 5), ("empty.txt", 0), ("a.txt", 3)]);
         let overflowing = listing(&[("notes/a", u64::MAX, Some(0)), ("notes/b", 1, Some(1))]);
         assert!(matches!(
             plan_of(&overflowing, false),
-            Err(UprivError::VaultStoreInvalid { .. })
+            Err(UprivError::ImportArchiveInvalid { .. })
         ));
     }
 
     #[test]
     fn files_the_drive_cannot_hold_refuse_the_archive_before_a_vault_is_made() {
-        use crate::vault::os_import::with_free_bytes;
+        use crate::vault::os_import::{with_file_limit, with_free_bytes};
         let (_tmp, root) = vault_root_with(&[]);
         let files: [(&str, &[u8]); 2] = [("notes/a.txt", b"alpha"), ("notes/b.txt", b"beta")];
         let archive = seven_zip(&files, false, true);
         let bytes = archive.as_slice();
+        // A drive whose file system holds no file this large refuses the
+        // archive whole, naming each file it cannot hold.
+        let limit = 4096;
+        assert_eq!(crate::store::largest_storable(limit), 0);
+        let too_large = with_file_limit(limit, || {
+            probe_logical_seven_zip(&root, bytes, ARCHIVE_PW.as_bytes(), &test_job_id())
+        });
+        assert!(
+            matches!(&too_large, Err(UprivError::ImportBlocked { count: 2, items, whole: true })
+            if items.iter().map(|item| (item.path.as_str(), item.reason)).eq([
+                ("a.txt", crate::error::ImportBlockReason::TooLarge),
+                ("b.txt", crate::error::ImportBlockReason::TooLarge),
+            ])),
+            "{too_large:?}"
+        );
+        let refused = with_file_limit(limit, || {
+            import_through(
+                &root,
+                "large",
+                &test_job_id(),
+                1,
+                Cursor::new(bytes),
+                || None,
+            )
+        });
+        assert!(
+            matches!(refused, Err(UprivError::ImportBlocked { whole: true, .. })),
+            "{refused:?}"
+        );
+        assert!(!root.vault_dir("large").unwrap().exists());
         let needed = crate::store::stored_bytes(9, 2);
         let short = with_free_bytes(needed - 1, || {
             probe_logical_seven_zip(&root, bytes, ARCHIVE_PW.as_bytes(), &test_job_id())
@@ -2357,72 +2426,219 @@ mode = "encrypted_dir"
         read_back(&root, "room", &[("/a.txt", b"alpha"), ("/b.txt", b"beta")]);
     }
 
+    /// A block whose coders hold AES, from a real archive's header.
+    fn aes_block() -> Block {
+        let archive = seven_zip(&[("a.txt", b"a")], false, false);
+        Archive::read(&mut Cursor::new(archive), &Password::empty())
+            .unwrap()
+            .blocks
+            .swap_remove(0)
+    }
+
+    /// [`listing`] with the blocks `encrypted` names under AES.
+    fn listing_encrypted(entries: &[(&str, u64, Option<usize>)], encrypted: &[usize]) -> Archive {
+        let mut archive = listing(entries);
+        for &block in encrypted {
+            archive.blocks[block] = aes_block();
+        }
+        archive
+    }
+
     #[test]
-    fn the_password_test_checks_the_member_cheapest_to_reach() {
-        let target = |archive: &Archive, proved: bool| {
+    fn the_password_test_proves_it_with_the_encrypted_member_cheapest_to_reach() {
+        let plan = |archive: &Archive, proved: bool| {
             let members = classify_all(archive, &archive_layout(archive).unwrap()).unwrap();
-            probe_target(archive, &members, proved)
+            probe_plan(archive, &members, proved)
+        };
+        let at = |block, index| Some(ProbeTarget { block, index });
+        let nothing = ProbePlan {
+            settings: None,
+            proof: None,
         };
         // Reaching `small` decodes `big` first.
-        let mut files = listing(&[
+        let entries = [
             ("notes/big", 9_000, Some(0)),
             ("notes/small", 10, Some(0)),
             ("notes/empty", 0, None),
             ("notes/mid", 500, Some(1)),
-        ]);
-        let mid = Some(ProbeTarget {
-            block: 1,
-            index: 3,
-            settings: false,
-        });
-        assert_eq!(target(&files, false), mid);
-        // A header that proved the password leaves nothing to read.
-        assert_eq!(target(&files, true), None);
+        ];
+        let mut files = listing_encrypted(&entries, &[0, 1]);
+        assert_eq!(plan(&files, false).proof, at(1, 3));
+        // A header that proved the password leaves nothing to prove.
+        assert_eq!(plan(&files, true), nothing);
         // A member with no checksum proves nothing.
         files.files[3].has_crc = false;
-        assert_eq!(
-            target(&files, false),
-            Some(ProbeTarget {
-                block: 0,
-                index: 0,
-                settings: false,
-            })
-        );
+        assert_eq!(plan(&files, false).proof, at(0, 0));
         files.files[0].has_crc = false;
         files.files[1].has_crc = false;
-        assert_eq!(target(&files, false), None);
-        // Carried settings that cost little are read, even past a cheaper file.
-        let carried = listing(&[
+        assert_eq!(plan(&files, false), nothing);
+        // Nor does a member in the clear, however cheap.
+        assert_eq!(
+            plan(&listing_encrypted(&entries, &[0]), false).proof,
+            at(0, 0)
+        );
+        // With no member encrypted, any password opens the archive.
+        assert_eq!(plan(&listing(&entries), false), nothing);
+        // Carried settings that cost little are read, even past a cheaper
+        // file, and prove the password when they can.
+        let carried = [
             (".upriv-config/config.toml", 100, Some(0)),
             ("notes/a", 10, Some(1)),
-        ]);
-        let settings = Some(ProbeTarget {
-            block: 0,
-            index: 0,
-            settings: true,
-        });
-        assert_eq!(target(&carried, false), settings);
-        assert_eq!(target(&carried, true), settings);
-        // Settings that cost more than the cap are not.
-        let far = listing(&[
-            (
-                ".upriv-config/.upriv-workspace.json",
-                SETTINGS_PROBE_CAP,
-                Some(0),
-            ),
-            (".upriv-config/config.toml", 1, Some(0)),
-            ("notes/a", 10, Some(1)),
-        ]);
+        ];
+        let settings = at(0, 0);
         assert_eq!(
-            target(&far, false),
-            Some(ProbeTarget {
-                block: 1,
-                index: 2,
-                settings: false,
-            })
+            plan(&listing_encrypted(&carried, &[0, 1]), false),
+            ProbePlan {
+                settings,
+                proof: settings
+            }
+        );
+        assert_eq!(
+            plan(&listing_encrypted(&carried, &[0, 1]), true),
+            ProbePlan {
+                settings,
+                proof: None
+            }
+        );
+        // Settings in the clear are read for their fields alone.
+        assert_eq!(
+            plan(&listing_encrypted(&carried, &[1]), false),
+            ProbePlan {
+                settings,
+                proof: at(1, 1)
+            }
+        );
+        // Settings that cost more than the cap are not read.
+        let far = listing_encrypted(
+            &[
+                (
+                    ".upriv-config/.upriv-workspace.json",
+                    SETTINGS_PROBE_CAP,
+                    Some(0),
+                ),
+                (".upriv-config/config.toml", 1, Some(0)),
+                ("notes/a", 10, Some(1)),
+            ],
+            &[0, 1],
+        );
+        assert_eq!(
+            plan(&far, false),
+            ProbePlan {
+                settings: None,
+                proof: at(1, 2)
+            }
         );
         let empty = listing(&[("notes/", 0, None), ("notes/e", 0, None)]);
-        assert_eq!(target(&empty, false), None);
+        assert_eq!(plan(&empty, false), nothing);
+    }
+
+    /// A `.7z` with its header in the clear and a block for each file: LZMA2,
+    /// under [`ARCHIVE_PW`] for each file marked encrypted.
+    fn mixed_archive(files: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        {
+            let mut writer = sevenz_rust2::ArchiveWriter::new(&mut out).unwrap();
+            writer.set_encrypt_header(false);
+            for &(name, data, encrypted) in files {
+                let mut methods: Vec<sevenz_rust2::EncoderConfiguration> = Vec::new();
+                if encrypted {
+                    methods.push(
+                        sevenz_rust2::encoder_options::AesEncoderOptions::new(Password::new(
+                            ARCHIVE_PW,
+                        ))
+                        .into(),
+                    );
+                }
+                methods.push(EncoderMethod::LZMA2.into());
+                writer.set_content_methods(methods);
+                writer
+                    .push_archive_entry(ArchiveEntry::new_file(name), Some(Cursor::new(data)))
+                    .unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_member_in_the_clear_proves_no_password() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n";
+        // The settings and `a.txt` in the clear, `b.txt` under the password.
+        let archive = mixed_archive(&[
+            (".upriv-config/config.toml", settings, false),
+            ("notes/a.txt", b"al", false),
+            ("notes/b.txt", b"beta beta", true),
+        ]);
+        let header = Archive::read(&mut Cursor::new(&archive), &Password::empty()).unwrap();
+        let encrypted: Vec<bool> = (0..3)
+            .map(|index| header.is_file_encrypted(index))
+            .collect();
+        assert_eq!(encrypted, [false, false, true]);
+        let probe =
+            |password: &[u8]| probe_logical_seven_zip(&root, &archive, password, &test_job_id());
+        let right = probe(ARCHIVE_PW.as_bytes()).unwrap();
+        assert_eq!(
+            right
+                .settings
+                .map(|carried| carried.config.vault.display_name),
+            Some("Notes".to_string())
+        );
+        assert!(matches!(
+            probe(b"not-the-password"),
+            Err(UprivError::WrongPassword)
+        ));
+        // An import whose data fails is told by the encrypted member.
+        let import = |id: &str, bytes: Vec<u8>, password: &str| {
+            import_with(
+                &root,
+                id,
+                &test_job_id(),
+                password,
+                1,
+                Cursor::new(bytes),
+                || None,
+            )
+        };
+        let wrong = import("wrong", archive.clone(), "not-the-password");
+        assert!(matches!(wrong, Err(UprivError::WrongPassword)), "{wrong:?}");
+        let broken = import("broken", damaged(&archive, 1), ARCHIVE_PW);
+        assert!(
+            matches!(broken, Err(UprivError::ImportArchiveInvalid { .. })),
+            "{broken:?}"
+        );
+        assert!(!root.vault_dir("broken").unwrap().exists());
+        import("whole", archive, ARCHIVE_PW).unwrap();
+        read_back(
+            &root,
+            "whole",
+            &[("/a.txt", b"al"), ("/b.txt", b"beta beta")],
+        );
+    }
+
+    #[test]
+    fn an_archive_with_nothing_encrypted_opens_with_any_password() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let archive = mixed_archive(&[
+            ("notes/a.txt", b"al", false),
+            ("notes/b.txt", b"beta beta", false),
+        ]);
+        probe_logical_seven_zip(&root, &archive, b"any-password", &test_job_id()).unwrap();
+        // Its data that fails is damage, whatever the password.
+        let broken = import_with(
+            &root,
+            "clear",
+            &test_job_id(),
+            "any-password",
+            1,
+            Cursor::new(damaged(&archive, 0)),
+            || None,
+        );
+        assert!(
+            matches!(broken, Err(UprivError::ImportArchiveInvalid { .. })),
+            "{broken:?}"
+        );
+        assert!(!root.vault_dir("clear").unwrap().exists());
     }
 
     #[test]

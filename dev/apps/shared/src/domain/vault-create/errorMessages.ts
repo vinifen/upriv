@@ -6,7 +6,7 @@ import { insufficientRamMessage, type ErrorMessage } from "../vault/errors/insuf
 import { VAULT_ERROR_I18N_KEYS } from "../vault/errors/messages";
 import { DISPLAY_NAME_ERROR_I18N_KEYS } from "../vault/errors/nameMessages";
 import { VAULT_ROOT_ERROR_CODES } from "../vault-root/errors";
-import { importSpaceShortMessage } from "./importBlocked";
+import { importSpaceShortMessage, parseImportBlocked } from "./importBlocked";
 import type { CreateVaultValidationCode } from "./validate";
 
 /** User-facing: maps wizard validation codes → i18n keys. Keep in sync with `locales/*.json`. */
@@ -56,17 +56,40 @@ export function createVaultErrorMessage(
 }
 
 /**
+ * The files of a `.7z` that the data folder's drive cannot hold, as its
+ * password test refuses them: the first by its path in the new vault, and how
+ * many. `null` for any other error.
+ */
+function archiveTooLargeMessage(error: unknown): ErrorMessage | null {
+  const blocked = parseImportBlocked(error);
+  const first = blocked?.items[0];
+  if (!blocked || !first || blocked.items.some((item) => item.reason !== "too_large")) {
+    return null;
+  }
+  return blocked.count === 1
+    ? { key: "vault.create.error.import_7z_too_large_one", params: { name: first.path } }
+    : {
+        key: "vault.create.error.import_7z_too_large",
+        params: { name: first.path, count: String(blocked.count) },
+      };
+}
+
+/**
  * Why a `.7z` password test could not tell whether the password opens the
- * file, as its field says it: a lack of room or of RAM with their sizes, or a
- * file the test refuses or cannot read. The test reads that file and nothing
- * else, so damaged data and a read that fails are the file's. Any other error
- * reads as `key`, the key the app's error map gives it.
+ * file, as its field says it: a lack of room or of RAM with their sizes, the
+ * files the drive cannot hold, or a file the test refuses or cannot read. The
+ * test reads that file and nothing else, so damaged data and a read that
+ * fails are the file's. Any other error reads as `key`, the key the app's
+ * error map gives it.
  */
 export function archiveTestErrorMessage(error: unknown, key: I18nKey): ErrorMessage {
-  const sized = importSpaceShortMessage(error) ?? insufficientRamMessage(error);
-  if (sized) return sized;
+  const detailed =
+    importSpaceShortMessage(error) ??
+    insufficientRamMessage(error) ??
+    archiveTooLargeMessage(error);
+  if (detailed) return detailed;
   if (isRpcError(error)) {
-    if (error.code === VAULT_ERROR_CODES.VAULT_STORE_INVALID) {
+    if (error.code === VAULT_ERROR_CODES.IMPORT_ARCHIVE_INVALID) {
       return { key: "vault.create.error.import_7z_rejected" };
     }
     if (error.code === VAULT_ROOT_ERROR_CODES.IO_ERROR) {

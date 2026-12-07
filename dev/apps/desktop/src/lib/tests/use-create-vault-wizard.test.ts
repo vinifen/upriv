@@ -260,7 +260,7 @@ describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
 
   it("says a damaged .7z cannot be imported, and a read that fails cannot read it", async () => {
     const damaged = await testThrowing(
-      new RpcError(VAULT_ERROR_CODES.VAULT_STORE_INVALID, "checksum", { path: "7z" }),
+      new RpcError(VAULT_ERROR_CODES.IMPORT_ARCHIVE_INVALID, "checksum"),
       appMap,
     );
     expect(damaged.result.current.draft.archivePasswordTestError).toEqual({

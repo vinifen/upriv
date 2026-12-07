@@ -227,6 +227,15 @@ pub enum UprivError {
     #[error("import archive unreadable: {0}")]
     ImportArchiveNotFound(PathBuf),
 
+    /// A chosen `.7z` or `.zip` of files that an import cannot use: its data
+    /// is damaged, or what it holds cannot go into a vault (an unsafe or
+    /// reserved path, a path that is a file and a folder at once, no vault
+    /// content, a zip password). The archive is at fault, not the vault it
+    /// was for. A store zip's copy answers `VaultStoreInvalid`, since the
+    /// store it copies is the new vault's.
+    #[error("the archive cannot be imported: {detail}")]
+    ImportArchiveInvalid { detail: String },
+
     /// OS path for `vault_fs_import_os_file` is relative, missing, a symlink,
     /// not a regular file, inside this vault's `store/`, or failed while it
     /// was read; `reason` says which (wire `details.reason`), so the file is
@@ -238,12 +247,14 @@ pub enum UprivError {
         reason: ImportBlockReason,
     },
 
-    /// The walk of the chosen file or folder found items that cannot be
-    /// imported, so nothing was: no vault made, none unlocked. Every one is
-    /// counted; the first `IMPORT_BLOCKED_LIST_MAX` (`vault/os_import.rs`)
-    /// are named by their path from the chosen item, its own name first.
-    /// `whole` when the chosen item itself is one, so nothing could be
-    /// imported without them. Wire `details`, never the log.
+    /// The walk of the chosen file or folder, or the plan of a chosen
+    /// archive, found items that cannot be imported, so nothing was: no vault
+    /// made, none unlocked. Every one is counted; the first
+    /// `IMPORT_BLOCKED_LIST_MAX` (`vault/os_import.rs`) are named by their
+    /// path from the chosen item, its own name first (an archive's file by its
+    /// path in the new vault). `whole` when the chosen item itself is one, or
+    /// is an archive, which imports whole, so nothing could be imported
+    /// without them. Wire `details`, never the log.
     #[error("{count} items of the chosen file or folder cannot be imported")]
     ImportBlocked {
         count: usize,
@@ -435,7 +446,8 @@ pub enum PlainDestinationReason {
 /// imported, or a file a copy left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportBlockedItem {
-    /// From the chosen item, its own name first, `/` between names.
+    /// From the chosen item, its own name first, `/` between names; an
+    /// archive's file by its path in the new vault.
     pub path: String,
     pub reason: ImportBlockReason,
     /// A folder none of whose files a copy got in: how many it held. Its

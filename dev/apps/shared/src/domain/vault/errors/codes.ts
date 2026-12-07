@@ -95,6 +95,12 @@ export const VAULT_ERROR_CODES = {
   MOUNT_FILESYSTEM: "vault_mount_filesystem",
   /** Dropped/picked `.zip` / `.7z` path is missing, relative, or unreadable. */
   IMPORT_ARCHIVE_NOT_FOUND: "import_archive_not_found",
+  /**
+   * A chosen `.7z` or `.zip` of files an import cannot use: its data is
+   * damaged, or what it holds cannot go into a vault. The archive is at
+   * fault, not the vault it was for.
+   */
+  IMPORT_ARCHIVE_INVALID: "import_archive_invalid",
   /** File-manager OS path is relative, missing, a symlink, or inside `store/`. */
   IMPORT_SOURCE_UNREADABLE: "import_source_unreadable",
   /**

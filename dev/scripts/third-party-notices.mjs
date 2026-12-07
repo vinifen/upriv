@@ -10,15 +10,19 @@
  *     From dev/, after the window's build (`npm run build:electron --prefix
  *     apps/desktop`), which lists the packages of its bundle. Writes
  *     target/notices/desktop/THIRD-PARTY-NOTICES.txt, which the desktop
- *     packages carry beside the program. `npm run electron:build` runs it.
+ *     packages carry beside the program. `npm run build:notices` in
+ *     apps/electron runs it, and so does each of its packaging scripts.
  *
  *   node scripts/third-party-notices.mjs android
  *     From dev/, after the PDF viewer's build (`npm run build:pdf-viewer
  *     --prefix apps/mobile`) and Expo's prebuild of apps/mobile/android.
  *     Bundles the app's JavaScript to list its packages, and asks Gradle for
  *     the Android libraries. Writes the asset third-party-notices.txt of
- *     modules/upriv-core, which the APK carries. `npm run android` in
- *     apps/mobile runs it.
+ *     modules/upriv-core, which the APK carries. `npm run build:notices` in
+ *     apps/mobile runs it, and so does `npm run android`.
+ *
+ * Each mode also writes the stamp of its notices (`notices/stamp.mjs`), which
+ * the packaging checks before it carries them.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -41,6 +45,7 @@ import {
   POM_LICENSE_NAMES,
   WINFSP,
 } from "./notices/components.mjs";
+import { writeStamp } from "./notices/stamp.mjs";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const devRoot = path.resolve(scriptsDir, "..");
@@ -55,6 +60,31 @@ const ANDROID_TARGETS = [
   "armv7-linux-androideabi",
   "x86_64-linux-android",
 ];
+
+/**
+ * The files that pin what each mode's notices list, relative to dev/, which
+ * their stamp covers: the version, the Rust toolchain and lockfile, the
+ * package lists the builds write, and the files that pin the other packages
+ * and libraries (the npm lockfiles, and the Gradle file of Upriv's module).
+ */
+const PINS = {
+  desktop: [
+    "../VERSION",
+    "rust-toolchain.toml",
+    "Cargo.lock",
+    "target/notices/renderer-packages.json",
+    "apps/desktop/package-lock.json",
+    "apps/electron/package-lock.json",
+  ],
+  android: [
+    "../VERSION",
+    "rust-toolchain.toml",
+    "Cargo.lock",
+    "target/notices/pdf-viewer-packages.json",
+    "apps/mobile/package-lock.json",
+    "apps/mobile/modules/upriv-core/android/build.gradle",
+  ],
+};
 
 const INTRO =
   "Upriv includes the software below, by other authors. Each entry names its version, its " +
@@ -123,13 +153,17 @@ function run(command, args, options = {}) {
 }
 
 /**
+ * Writes a mode's notices, then their stamp.
+ * @param {keyof typeof PINS} mode
  * @param {string} file
  * @param {string} text
  */
-function write(file, text) {
+function writeNotices(mode, file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
-  console.log(`Wrote ${path.relative(devRoot, file)}`);
+  const notices = path.relative(devRoot, file).split(path.sep).join("/");
+  writeStamp(devRoot, mode, [notices, ...PINS[mode]]);
+  console.log(`Wrote ${notices}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -297,8 +331,9 @@ function rustStd(release) {
 
 /**
  * The crates built into the workspace crates `roots` for each target: every
- * normal dependency, from the lockfile. A proc-macro runs inside the
- * compiler, so neither it nor what only it uses reaches the program.
+ * normal dependency, at the version the lockfile pins (Cargo downloads what
+ * its cache lacks). A proc-macro runs inside the compiler, so neither it nor
+ * what only it uses reaches the program.
  * @param {string[]} roots
  * @param {string[]} targets
  * @returns {Entry[]}
@@ -306,7 +341,7 @@ function rustStd(release) {
 function rustCrates(roots, targets) {
   const crates = new Map();
   for (const target of targets) {
-    const args = ["metadata", "--format-version", "1", "--locked", "--offline"];
+    const args = ["metadata", "--format-version", "1", "--locked"];
     const meta = JSON.parse(run("cargo", [...args, "--filter-platform", target], { cwd: devRoot }));
     const members = new Set(meta.workspace_members);
     const packages = new Map(meta.packages.map((/** @type {any} */ pkg) => [pkg.id, pkg]));
@@ -505,7 +540,8 @@ function desktop() {
     });
   }
   if (process.platform === "linux") sections.push(appImageSection());
-  write(
+  writeNotices(
+    "desktop",
     path.join(builtDir, "desktop/THIRD-PARTY-NOTICES.txt"),
     render(`Upriv ${version} for ${system}: third-party notices`, sections),
   );
@@ -888,7 +924,8 @@ function android() {
       entries: pdfjsEntries(viewer),
     },
   ];
-  write(
+  writeNotices(
+    "android",
     path.join(mobileRoot, "modules/upriv-core/android/src/main/assets/third-party-notices.txt"),
     render(`Upriv ${version} for Android: third-party notices`, sections),
   );

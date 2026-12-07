@@ -1773,6 +1773,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::ImportArchiveNotFound(p) => {
             ("import_archive_not_found", Some(p.as_path()))
         }
+        upriv_core::UprivError::ImportArchiveInvalid { .. } => ("import_archive_invalid", None),
         upriv_core::UprivError::ImportSourceUnreadable { path, .. } => {
             ("import_source_unreadable", Some(path.as_path()))
         }
@@ -1826,7 +1827,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             | "clipboard_unavailable"
             | "job_cancelled"
             | "job_not_stoppable"
-            | "import_blocked" => LogLevel::Warn,
+            | "import_blocked"
+            | "import_archive_invalid" => LogLevel::Warn,
             _ => LogLevel::Error,
         };
         // `message` stays on the RPC response for the person at the screen.
@@ -1978,6 +1980,19 @@ mod error_mapping_tests {
             assert_eq!(error.code, "vault_file_unreadable");
             assert_eq!(error.details, Some(json!({ "problem": wire })));
         }
+    }
+
+    #[test]
+    fn an_archive_an_import_cannot_use_has_its_own_code_and_no_details() {
+        let response = super::map_core_err_response(
+            upriv_core::UprivError::ImportArchiveInvalid {
+                detail: "Invalid checksum".into(),
+            },
+            false,
+        );
+        let error = response.error.unwrap();
+        assert_eq!(error.code, "import_archive_invalid");
+        assert_eq!(error.details, None);
     }
 
     #[test]

@@ -5,7 +5,8 @@ use std::io::ErrorKind;
 use crate::error::UprivError;
 
 /// `reason` is `disk_full`, `permission`, or `other`. `kind` names the error
-/// (`io`, `store`, `config`, `path`, `other`). `os` is the raw code when one exists.
+/// (`io`, `store`, `config`, `path`, `archive`, `other`). `os` is the raw code
+/// when one exists.
 pub(crate) struct WriteFailureClass {
     pub reason: &'static str,
     pub kind: &'static str,
@@ -19,6 +20,7 @@ pub(crate) fn classify_write_failure(error: &UprivError) -> WriteFailureClass {
         UprivError::VaultStoreInvalid { .. } | UprivError::VaultIndexUnreadable { .. } => "store",
         UprivError::VaultConfigInvalid { .. } => "config",
         UprivError::VaultPathNotFound(_) => "path",
+        UprivError::ImportArchiveInvalid { .. } => "archive",
         _ => "other",
     };
     let reason = if failure_is_disk_full(error) {
@@ -148,6 +150,14 @@ mod tests {
         let class = classify_write_failure(&other);
         assert_eq!(class.reason, "other");
         assert_eq!(class.kind, "io");
+        let archive = UprivError::ImportArchiveInvalid {
+            detail: "Invalid checksum".into(),
+        };
+        let class = classify_write_failure(&archive);
+        assert_eq!(
+            (class.reason, class.kind, class.os),
+            ("other", "archive", None)
+        );
     }
 
     /// The same number is a different error on another system.

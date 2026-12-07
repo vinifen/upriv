@@ -1,6 +1,6 @@
 /**
- * afterPack hooks: Electron's fuses, the Linux launcher wrap, and the Windows
- * .exe icon embed.
+ * afterPack hooks: the third-party notices check, Electron's fuses, the Linux
+ * launcher wrap, and the Windows .exe icon embed.
  *
  * Windows: electron-builder's built-in rcedit path pulls `winCodeSign`, whose
  * cache extract needs Developer Mode (symlinks). We keep
@@ -12,9 +12,40 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 const { spawnSync } = require("node:child_process");
+const { pathToFileURL } = require("node:url");
 const { FuseV1Options, FuseVersion } = require("@electron/fuses");
 
 const requireFromHere = createRequire(__filename);
+
+/** The module that reads the stamp of the third-party notices. */
+const NOTICES_STAMP = path.join(__dirname, "../../../scripts/notices/stamp.mjs");
+
+/**
+ * The third-party notices every package carries in its resources
+ * (`extraResources`), which `npm run build:notices` writes with their stamp.
+ * electron-builder only warns about a resource it cannot find, so this stops
+ * the build when the package holds no notices, or when the stamp no longer
+ * matches them, or the lockfiles, package lists, and version they were
+ * written from.
+ */
+async function checkNotices(context) {
+  const notices = path.join(
+    context.packager.getResourcesDir(context.appOutDir),
+    "THIRD-PARTY-NOTICES.txt",
+  );
+  if (!fs.existsSync(notices)) {
+    throw new Error(
+      "[afterPack] the package holds no third-party notices: run `npm run build:notices` in apps/electron",
+    );
+  }
+  const { staleFiles } = await import(pathToFileURL(NOTICES_STAMP).href);
+  const stale = staleFiles(path.resolve(context.packager.projectDir, "../.."), "desktop");
+  if (stale.length) {
+    throw new Error(
+      `[afterPack] the third-party notices are out of date (${stale.join(", ")}): run \`npm run build:notices\` in apps/electron`,
+    );
+  }
+}
 
 /**
  * The fuses written into the Electron binary. This hook flips them first, on
@@ -170,6 +201,7 @@ exec "\$DIR/${executableName}.bin" "\$@"
 }
 
 exports.default = async function afterPack(context) {
+  await checkNotices(context);
   await context.packager.addElectronFuses(context, electronFuses(context));
   if (context.electronPlatformName === "win32") {
     applyWindowsIcon(context);

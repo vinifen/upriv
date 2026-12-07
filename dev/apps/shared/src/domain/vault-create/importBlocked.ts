@@ -19,7 +19,10 @@ export type ImportBlockReason =
 
 /** One line of an import's list. */
 export interface ImportBlockedItem {
-  /** From the chosen file or folder, its own name first. */
+  /**
+   * From the chosen file or folder, its own name first; an archive's file by
+   * its path in the new vault.
+   */
   path: string;
   reason: ImportBlockReason;
   /**
@@ -38,7 +41,10 @@ export interface ImportBlockedItem {
 export interface ImportBlocked {
   count: number;
   items: ImportBlockedItem[];
-  /** The chosen item itself is one, so nothing can be imported without them. */
+  /**
+   * The chosen item itself is one, or is an archive, which imports whole, so
+   * nothing can be imported without them.
+   */
   whole: boolean;
 }
 
