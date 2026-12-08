@@ -260,7 +260,6 @@ export function createMobileMockServices(): AppServices {
             order: settings.vault.order,
             lastAccessedWhen: "—",
             lastAccessedAt: new Date().toISOString(),
-            note: settings.vault.note,
             hidden: settings.vault.hidden,
           }),
           id: newId,
@@ -325,8 +324,6 @@ export function createMobileMockServices(): AppServices {
           order: settings.vault.order,
           lastAccessedWhen: "—",
           lastAccessedAt: new Date().toISOString(),
-          note: settings.vault.note,
-          passwordHint: settings.vault.password_hint || undefined,
           hidden: settings.vault.hidden,
           kdf,
         };

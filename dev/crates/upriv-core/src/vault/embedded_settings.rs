@@ -134,14 +134,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_keeps_note_and_effort_without_a_kdf_section() {
+    fn round_trip_keeps_settings_and_effort_without_a_kdf_section() {
         let raw = r#"
 [vault]
 id = "notes"
 display_name = "Notes"
 order = 4
-note = "tax year"
-password_hint = "pet"
 hidden = true
 
 [backup]
@@ -155,8 +153,7 @@ keep_last = 3
         assert!(!text.contains("[kdf]"));
         assert!(text.ends_with("# upriv-export-kdf: memory_mib=2402 passes=27\n"));
         let parsed = parse_embedded_settings(&bytes).unwrap();
-        assert_eq!(parsed.config.vault.note, "tax year");
-        assert_eq!(parsed.config.vault.password_hint, "pet");
+        assert_eq!(parsed.config.vault.order, 4);
         assert!(parsed.config.vault.hidden);
         assert!(!parsed.config.backup.enabled);
         assert!(parsed.config.backup.skip_unchanged);

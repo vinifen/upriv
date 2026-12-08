@@ -18,7 +18,6 @@ import { VaultListSectionHeader } from "./header/VaultListSectionHeader";
 import { VaultGroupDeleteModal } from "./modals/VaultGroupDeleteModal";
 import { VaultGroupSettingsModal } from "./modals/VaultGroupSettingsModal";
 import { VaultGroupsModal } from "./modals/VaultGroupsModal";
-import { VaultNoteModal } from "./modals/VaultNoteModal";
 import { ExportVaultModal } from "./modals/ExportVaultModal";
 import { ImportIntoVaultModal } from "./modals/ImportIntoVaultModal";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
@@ -48,7 +47,6 @@ export function VaultListPage() {
     lifecycle,
     toast,
     importBlocked,
-    note,
     backups,
     settings,
     groupSettings,
@@ -123,7 +121,6 @@ export function VaultListPage() {
           onCreateFromScratch={list.onCreateFromScratch}
           onImportPackage={list.onImportPackage}
           onOpenBackups={list.onOpenBackups}
-          onOpenNote={list.onOpenNote}
           onOpenVaultInfo={list.onOpenVaultInfo}
           onOpenSettings={list.onOpenSettings}
           onOpenDelete={list.onOpenDelete}
@@ -155,13 +152,6 @@ export function VaultListPage() {
       <VaultLifecycleLayer {...lifecycle} />
       <Toast toast={toast.toast} onDismiss={toast.onDismiss} />
       <ImportBlockedModal {...importBlocked} />
-      <VaultNoteModal
-        vault={note.vault}
-        open={note.open}
-        onClose={note.onClose}
-        onNoteChange={note.onNoteChange}
-        saveHeld={note.saveHeld}
-      />
       <VaultBackupsModal
         vault={backups.vault}
         open={backups.open}

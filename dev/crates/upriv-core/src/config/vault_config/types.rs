@@ -44,11 +44,7 @@ pub struct VaultIdentitySection {
     #[serde(default)]
     pub order: i64,
     #[serde(default)]
-    pub note: String,
-    #[serde(default)]
     pub hidden: bool,
-    #[serde(default)]
-    pub password_hint: String,
 }
 
 /// `[backup]`.

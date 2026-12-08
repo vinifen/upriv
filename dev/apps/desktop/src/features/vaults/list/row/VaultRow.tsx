@@ -53,7 +53,6 @@ interface VaultRowProps {
   isReorderActive: boolean;
   pointerDrag: VaultListPointerDragHandlers;
   onOpenBackups: (vaultId: string) => void;
-  onOpenNote: (vaultId: string) => void;
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
@@ -94,7 +93,6 @@ export function VaultRow({
   isReorderActive,
   pointerDrag,
   onOpenBackups,
-  onOpenNote,
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
@@ -256,7 +254,6 @@ export function VaultRow({
             pipelineListStatus={pipelineListStatus}
             includeLockAction={false}
             onOpenBackups={onOpenBackups}
-            onOpenNote={onOpenNote}
             onOpenVaultInfo={onOpenVaultInfo}
             onOpenSettings={onOpenSettings}
             onOpenDelete={onOpenDelete}

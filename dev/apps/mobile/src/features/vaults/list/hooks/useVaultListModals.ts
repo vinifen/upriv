@@ -29,7 +29,6 @@ export function useVaultListModals() {
   const [lifecycleRequest, setLifecycleRequest] = useState<VaultLifecycleRequest | null>(null);
   const [settingsVault, setSettingsVault] = useState<VaultListItem | null>(null);
   const [settingsArea, setSettingsArea] = useState<VaultSettingsAreaId | null>(null);
-  const [noteVaultId, setNoteVaultId] = useState<string | null>(null);
   const [exportVault, setExportVault] = useState<VaultListItem | null>(null);
   /** The password a `.7z` export was refused with (wrong, or the unlock limit), on its field. */
   const [exportPasswordError, setExportPasswordError] = useState<{
@@ -89,8 +88,6 @@ export function useVaultListModals() {
     setSettingsVault,
     settingsArea,
     setSettingsArea,
-    noteVaultId,
-    setNoteVaultId,
     exportVault,
     setExportVault,
     exportPasswordError,

@@ -1,4 +1,4 @@
-import { createVaultErrorsForField, type CreateVaultErrorField } from "./fieldErrors";
+import { createVaultErrorsForField } from "./fieldErrors";
 import { createVaultImportNeedsArchivePassword, createVaultSettingsLocked } from "./importKind";
 import { createVaultSetsPassword } from "./password";
 import type { CreateVaultDraft, CreateVaultStepId } from "./types";
@@ -6,7 +6,7 @@ import type { CreateVaultValidationCode } from "./validate";
 
 /** Focusable fields tracked across step navigation in the create-vault wizard. */
 export type CreateVaultFocusField =
-  "displayName" | "note" | "archivePassword" | "password" | "passwordConfirm" | "passwordHint";
+  "displayName" | "archivePassword" | "password" | "passwordConfirm";
 
 /** The field a step focuses on its first visit: a `.7z`'s own password comes first. */
 function createVaultDefaultFocus(
@@ -42,8 +42,8 @@ export function shouldShowCreateVaultInlineErrors(
 
 /**
  * The field takes input in this draft: the `.7z`'s password while the file asks
- * for it, the vault's own password while the wizard sets one, and the other
- * fields while the `.7z`'s test does not lock them.
+ * for it, the vault's own password while the wizard sets one, and the display
+ * name while the `.7z`'s test does not lock it.
  */
 function createVaultFieldTakesInput(
   field: CreateVaultFocusField,
@@ -56,8 +56,6 @@ function createVaultFieldTakesInput(
     case "passwordConfirm":
       return createVaultSetsPassword(draft);
     case "displayName":
-    case "note":
-    case "passwordHint":
       return !createVaultSettingsLocked(draft);
   }
 }
@@ -89,24 +87,15 @@ export function shouldSelectCreateVaultFocusText(field: CreateVaultFocusField): 
 const CREATE_VAULT_STEP_FIELDS: Partial<
   Record<CreateVaultStepId, readonly CreateVaultFocusField[]>
 > = {
-  identity: ["displayName", "note"],
-  password: ["archivePassword", "password", "passwordConfirm", "passwordHint"],
-};
-
-/** Fields that can hold a validation error. `note` and `passwordHint` are optional. */
-const CREATE_VAULT_FIELD_ERRORS: Partial<Record<CreateVaultFocusField, CreateVaultErrorField>> = {
-  displayName: "displayName",
-  archivePassword: "archivePassword",
-  password: "password",
-  passwordConfirm: "passwordConfirm",
+  identity: ["displayName"],
+  password: ["archivePassword", "password", "passwordConfirm"],
 };
 
 function isCreateVaultFieldInvalid(
   field: CreateVaultFocusField,
   errors: readonly CreateVaultValidationCode[],
 ): boolean {
-  const errorField = CREATE_VAULT_FIELD_ERRORS[field];
-  return errorField !== undefined && createVaultErrorsForField(errors, errorField).length > 0;
+  return createVaultErrorsForField(errors, field).length > 0;
 }
 
 /** First field on the step that still has an error, or null when every field is valid. */

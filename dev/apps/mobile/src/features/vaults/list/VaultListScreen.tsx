@@ -40,7 +40,6 @@ import {
   resolveVaultDisplayStatus,
   validateDisplayName,
   vaultCanSaveBackupNow,
-  vaultRowControls,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   GROUPED_VAULT_SORT_MODES,
   vaultBlocksGroupInnerColumns,
@@ -78,7 +77,6 @@ import { CreateVaultModal } from "@/features/vaults/create/CreateVaultModal";
 import { ExportVaultModal } from "@/features/vaults/list/ExportVaultModal";
 import { ImportIntoVaultModal } from "@/features/vaults/list/ImportIntoVaultModal";
 import { VaultGroupsModal } from "@/features/vaults/list/VaultGroupsModal";
-import { VaultNoteModal } from "@/features/vaults/list/VaultNoteModal";
 import { GroupedVaultPicker } from "@/features/vaults/list/GroupedVaultPicker";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
@@ -248,8 +246,6 @@ export function VaultListScreen() {
     setSettingsVault,
     settingsArea,
     setSettingsArea,
-    noteVaultId,
-    setNoteVaultId,
     exportVault,
     setExportVault,
     exportPasswordError,
@@ -311,7 +307,6 @@ export function VaultListScreen() {
     existingVaultIds,
     existingOrders,
     existingDisplayNames,
-    noteVault,
     vaultInfoVault,
     displayRowsRef,
     searchNoMatches,
@@ -372,7 +367,6 @@ export function VaultListScreen() {
     ungroupVaultFromGroup,
     handleCreateGroup,
     handleCommitGroupAssignment,
-    handleNoteChange,
     vaultsRef,
     handleVaultSettingsSaved,
     handlePersistBusyChange,
@@ -703,7 +697,6 @@ export function VaultListScreen() {
         onExport={handleRowExport}
         onOpenImportInto={openImportInto}
         onOpenBackups={(rowVault) => setBackupsVault(rowVault)}
-        onOpenNote={(rowVault) => setNoteVaultId(rowVault.id)}
         onOpenVaultInfo={(rowVault) => setVaultInfoVaultId(rowVault.id)}
         onPlainRecordRetry={() => void refresh()}
         onPlainRecordForget={forgetPlainRecord}
@@ -1406,14 +1399,6 @@ export function VaultListScreen() {
           </View>
         </View>
       </StickyAppHeader>
-
-      <VaultNoteModal
-        vault={noteVault}
-        open={noteVaultId !== null}
-        onClose={() => setNoteVaultId(null)}
-        onNoteChange={handleNoteChange}
-        saveHeld={noteVault != null && vaultRowControls(noteVault, pipelineStatus).noteBlocked}
-      />
 
       <VaultClosePromptModal
         prompt={lifecycle.closePrompt}

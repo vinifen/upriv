@@ -6,7 +6,6 @@ import {
   lifecycleBusyLabelKey,
   offersVaultRebuild,
   requireVaultErrorI18nKey,
-  resolveVaultPasswordHint,
   unlockFolderLine,
   VAULT_ERROR_CODES,
   type ErrorMessage,
@@ -17,7 +16,6 @@ import {
 import { useUnlockedDestination } from "@upriv/shared/react";
 import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { useVaultLifecycleService } from "@/platform/services";
-import { VaultPasswordHintCallout } from "./VaultPasswordHintCallout";
 import { SettingsField, UnlockedFolderLineView } from "@/components/settings";
 
 const lifecyclePasswordClass =
@@ -112,7 +110,6 @@ export function VaultLifecycleModal({
   };
 
   const canSubmit = !submitting && lifecycleService.validateLifecyclePassword(password);
-  const passwordHint = resolveVaultPasswordHint(vault);
   // Shown for the password that found the index or header lost; editing it hides the offer.
   const rebuildOffered =
     !submitting && error !== null && offersVaultRebuild(verifyError?.key ?? null);
@@ -164,25 +161,22 @@ export function VaultLifecycleModal({
             {t("unlock.effort", { effort: kdfCostLabel(vault.kdf, locale, t) })}
           </p>
         ) : null}
-        <div className="space-y-2">
-          <SettingsField label={t("unlock.password")} htmlFor={passwordId}>
-            <PasswordInput
-              id={passwordId}
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                setError(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && canSubmit) handleConfirm();
-              }}
-              autoComplete="current-password"
-              autoFocus
-              inputClassName={lifecyclePasswordClass}
-            />
-          </SettingsField>
-          {passwordHint ? <VaultPasswordHintCallout hint={passwordHint} /> : null}
-        </div>
+        <SettingsField label={t("unlock.password")} htmlFor={passwordId}>
+          <PasswordInput
+            id={passwordId}
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && canSubmit) handleConfirm();
+            }}
+            autoComplete="current-password"
+            autoFocus
+            inputClassName={lifecyclePasswordClass}
+          />
+        </SettingsField>
         {error ? <p className="text-sm text-on-error-container">{error}</p> : null}
         {rebuildOffered ? (
           <p className="text-sm text-on-surface-variant">

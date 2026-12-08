@@ -29,7 +29,6 @@ export const ICON_NAMES = [
   "lock-open",
   "more-horizontal",
   "more-vertical",
-  "note",
   "outline",
   "pencil",
   "plaintext",

@@ -9,14 +9,11 @@ import type { VaultSettingsConfig, VaultSettingsListPatch } from "./types";
  * and the Overwriting mode.
  */
 export function vaultSettingsToListPatch(config: VaultSettingsConfig): VaultSettingsListPatch {
-  const passwordHint = config.vault.password_hint.trim();
   return {
     id: config.vault.id.trim(),
     displayName: config.vault.display_name,
     order: config.vault.order,
-    note: config.vault.note,
     hidden: config.vault.hidden,
-    passwordHint: passwordHint || undefined,
     overwrite: config.security.overwrite,
   };
 }
@@ -62,9 +59,7 @@ export function applyVaultSettingsListPatch(
     id: patch.id,
     displayName: patch.displayName,
     order: patch.order,
-    note: patch.note,
     hidden: patch.hidden,
-    passwordHint: patch.passwordHint,
     overwrite: patch.overwrite,
     kdf: patch.kdf ?? vault.kdf,
   };

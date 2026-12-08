@@ -409,7 +409,6 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
             currentPassword: passwordFields.currentPassword,
             newPassword: passwordFields.newPassword,
             backUpFirst,
-            passwordHint: passwordFields.passwordHint,
           });
       if (!ok) {
         current.notice(current.t("vault.password_change.busy"));

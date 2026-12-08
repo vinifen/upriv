@@ -33,7 +33,6 @@ interface VaultRowActionsProps {
   vault: VaultListItem;
   pipelineListStatus?: import("@upriv/shared").VaultPipelineListStatus;
   onOpenBackups: (vaultId: string) => void;
-  onOpenNote: (vaultId: string) => void;
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   /** The Delete vault window, the last entry of the Settings menu. */
@@ -60,7 +59,6 @@ export function VaultRowActions({
   vault,
   pipelineListStatus,
   onOpenBackups,
-  onOpenNote,
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
@@ -223,20 +221,6 @@ export function VaultRowActions({
           window.requestAnimationFrame(() => onOpenBackups(vault.id));
         },
       },
-      ...(controls.noteHidden
-        ? []
-        : [
-            {
-              id: "note",
-              label: t("action.note"),
-              icon: <Icon name="note" size={18} />,
-              disabled: controls.noteBlocked,
-              onSelect: () => {
-                if (controls.noteBlocked) return;
-                window.requestAnimationFrame(() => onOpenNote(vault.id));
-              },
-            },
-          ]),
       ...(isOpen || closeNowOffered
         ? [
             {
@@ -289,9 +273,6 @@ export function VaultRowActions({
       onOpenBackups,
       onOpenImportInto,
       onOpenFileManager,
-      controls.noteBlocked,
-      controls.noteHidden,
-      onOpenNote,
       openOsMount,
       onOpenVaultInfo,
       onUnlockVault,

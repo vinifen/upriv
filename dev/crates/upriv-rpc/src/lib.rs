@@ -946,9 +946,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "session": item.session,
         "storageMode": item.storage_mode.as_str(),
         "order": item.order,
-        "passwordHint": item.password_hint,
         "hidden": item.hidden,
-        "note": item.note,
         "lastAccessedAt": item.last_accessed_at,
         "kdf": item.kdf,
         "keyCount": item.key_count,
@@ -1083,8 +1081,6 @@ struct VaultChangePasswordParams {
     new_password: SecretString,
     /// The **Back up first** switch.
     back_up_first: bool,
-    /// The vault's hint once the change is made; empty for none.
-    password_hint: String,
     job: String,
 }
 
@@ -1104,7 +1100,6 @@ fn vault_change_password(params: Value) -> RpcResponse {
         parsed.current_password.as_bytes(),
         parsed.new_password.as_bytes(),
         parsed.back_up_first,
-        &parsed.password_hint,
         &parsed.job,
     ) {
         Ok(changed) => ok(json!(changed)),
@@ -2692,9 +2687,7 @@ mod contract_tests {
                 id: "busy-root".into(),
                 display_name: "Busy Root".into(),
                 order: 1,
-                note: String::new(),
                 hidden: false,
-                password_hint: String::new(),
             },
             storage: upriv_core::VaultStorage::default(),
             unlocked_folder: Default::default(),

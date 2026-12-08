@@ -71,8 +71,6 @@ export function applyEmbeddedVaultSettings(
   };
   const next: CreateVaultDraft = {
     ...draft,
-    note: unchanged(draft.note, snapshot.note, source.vault.note),
-    passwordHint: unchanged(draft.passwordHint, snapshot.passwordHint, source.vault.password_hint),
     hidden: unchanged(draft.hidden, snapshot.hidden, source.vault.hidden),
     order: unchanged(draft.order, snapshot.order, source.vault.order),
     storage: unchanged(draft.storage, snapshot.storage, { ...source.storage }),
@@ -94,8 +92,6 @@ export function applyEmbeddedVaultSettings(
 
 /** Fields `applyEmbeddedVaultSettings` may change, besides `archiveKdf`. */
 const EMBEDDED_DRAFT_FIELDS = [
-  "note",
-  "passwordHint",
   "hidden",
   "order",
   "storage",
@@ -221,8 +217,6 @@ export function parseEmbeddedVaultSettings(
         id: str(settings.vault.id) ?? "",
         display_name: displayName,
         order,
-        password_hint: str(settings.vault.password_hint) ?? "",
-        note: str(settings.vault.note) ?? "",
         hidden,
       },
       storage: { mode, plain_files: plainFiles },

@@ -108,16 +108,13 @@ pub struct PasswordChangeFinishResult {
 
 /// Change the password of the closed vault `vault_id` from `current` to
 /// `new`, as the job `job_id`. `back_up_first` writes a save of the store
-/// before anything changes, when there is room for it. `hint` becomes the
-/// vault's password hint once the change is made (empty: none); a change
-/// stopped or failed keeps the hint it had.
+/// before anything changes, when there is room for it.
 pub fn change_vault_password(
     root: &VaultRoot,
     vault_id: &str,
     current: &[u8],
     new: &[u8],
     back_up_first: bool,
-    hint: &str,
     job_id: &str,
 ) -> Result<PasswordChangeResult> {
     Job::run(job_id, JobKind::PasswordChange, Some(vault_id), |job| {
@@ -187,7 +184,7 @@ pub fn change_vault_password(
                     &new_kek,
                 )?;
                 store.commit(finished, new_kek, CommitRecord::Rewritten)?;
-                record_password_changed(vault_dir, vault_id, Some(hint));
+                record_password_changed(vault_dir, vault_id);
                 log_event(
                     LogLevel::Info,
                     "vault_password_changed",
@@ -471,15 +468,11 @@ fn file_name(path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Write `password_changed_at` into the vault's `config.toml`, and `hint`,
-/// trimmed, as its password hint when one is given. A failure is logged: the
-/// password is changed by then.
-pub(crate) fn record_password_changed(vault_dir: &Path, vault_id: &str, hint: Option<&str>) {
+/// Write `password_changed_at` into the vault's `config.toml`. A failure is
+/// logged: the password is changed by then.
+pub(crate) fn record_password_changed(vault_dir: &Path, vault_id: &str) {
     let saved = load_vault_config(vault_dir).and_then(|mut config| {
         config.security.password_changed_at = Some(utc_timestamp_iso_millis());
-        if let Some(hint) = hint {
-            config.vault.password_hint = hint.trim().to_string();
-        }
         save_vault_config(vault_dir, &config)
     });
     if saved.is_err() {
@@ -839,7 +832,7 @@ pub(crate) fn settle_pending(
             let mut store =
                 ClosedStore::new(vault_dir, vault_id, header, keys, kek.clone(), index, None);
             store.commit(settled, kek, CommitRecord::Rewritten)?;
-            record_password_changed(vault_dir, vault_id, None);
+            record_password_changed(vault_dir, vault_id);
             log_event(
                 LogLevel::Warn,
                 "vault_password_change_settled",
@@ -916,15 +909,7 @@ mod tests {
     }
 
     fn change(root: &VaultRoot, back_up_first: bool) -> Result<PasswordChangeResult> {
-        change_vault_password(
-            root,
-            "notes",
-            OLD,
-            NEW,
-            back_up_first,
-            "new hint",
-            &test_job_id(),
-        )
+        change_vault_password(root, "notes", OLD, NEW, back_up_first, &test_job_id())
     }
 
     /// Open `notes` with `password`, check every one of `files` reads whole,
@@ -996,36 +981,11 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_changes_with_the_password_and_only_then() {
-        let (_tmp, root) = notes_with(&[]);
-        let vault_dir = root.vault_dir("notes").unwrap();
-        let hint = || load_vault_config(&vault_dir).unwrap().vault.password_hint;
-        let mut config = load_vault_config(&vault_dir).unwrap();
-        config.vault.password_hint = "old hint".into();
-        save_vault_config(&vault_dir, &config).unwrap();
-
-        let refused = change_vault_password(
-            &root,
-            "notes",
-            b"not-the-password",
-            NEW,
-            false,
-            "wrong",
-            &test_job_id(),
-        );
-        assert!(matches!(refused, Err(UprivError::WrongPassword)));
-        assert_eq!(hint(), "old hint");
-
-        change(&root, false).unwrap();
-        assert_eq!(hint(), "new hint");
-    }
-
-    #[test]
     fn the_same_password_is_refused_before_any_unlock() {
         let (_tmp, root) = notes_with(&[]);
         let before = dir_bytes(&store_of(&root));
         assert!(matches!(
-            change_vault_password(&root, "notes", OLD, OLD, true, "", &test_job_id()),
+            change_vault_password(&root, "notes", OLD, OLD, true, &test_job_id()),
             Err(UprivError::PasswordUnchanged)
         ));
         assert_eq!(dir_bytes(&store_of(&root)), before);
@@ -1039,7 +999,7 @@ mod tests {
         let job = test_job_id();
         cancel_job(&job).unwrap();
         assert!(matches!(
-            change_vault_password(&root, "notes", OLD, NEW, true, "", &job),
+            change_vault_password(&root, "notes", OLD, NEW, true, &job),
             Err(UprivError::JobCancelled)
         ));
         assert_eq!(dir_bytes(&store_of(&root)), before);
@@ -1081,7 +1041,7 @@ mod tests {
                 }
             })));
         }
-        let changed = change_vault_password(root, "notes", OLD, NEW, false, "", &job);
+        let changed = change_vault_password(root, "notes", OLD, NEW, false, &job);
         crate::paths::observe_atomic_writes(None);
         (changed, during)
     }
@@ -1643,7 +1603,7 @@ mod tests {
         };
         let stopped =
             copies_at_every_write(&root, &tmp.path().join("stopped"), at_first_batch, || {
-                let changed = change_vault_password(&root, "notes", OLD, NEW, false, "", &job);
+                let changed = change_vault_password(&root, "notes", OLD, NEW, false, &job);
                 assert!(matches!(changed, Err(UprivError::JobCancelled)));
             });
         TEST_BATCH_BYTES.with(|bytes| bytes.set(BATCH_BYTES));

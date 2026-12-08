@@ -134,12 +134,6 @@ export function buildVaultInfoSections(
       label: t("modal.info.field.hidden_locked_by_group"),
       value: yesNo(t, groupHidden),
     },
-    { id: "note", label: t("modal.info.field.note"), value: emptyDash(vault.note) },
-    {
-      id: "password_hint",
-      label: t("modal.info.field.password_hint"),
-      value: emptyDash(vault.passwordHint),
-    },
   ];
 
   const statusFields = [

@@ -93,7 +93,6 @@ interface VaultListProps {
   onCreateFromScratch: () => void;
   onImportPackage: () => void;
   onOpenBackups: (vaultId: string) => void;
-  onOpenNote: (vaultId: string) => void;
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
@@ -135,7 +134,6 @@ export function VaultList({
   onCreateFromScratch,
   onImportPackage,
   onOpenBackups,
-  onOpenNote,
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
@@ -290,7 +288,6 @@ export function VaultList({
         isReorderActive={draggingId !== null}
         pointerDrag={pointerDrag}
         onOpenBackups={onOpenBackups}
-        onOpenNote={onOpenNote}
         onOpenVaultInfo={onOpenVaultInfo}
         onOpenSettings={onOpenSettings}
         onOpenDelete={onOpenDelete}
@@ -414,7 +411,6 @@ export function VaultList({
               isReorderActive={draggingId !== null}
               pointerDrag={pointerDrag}
               onOpenBackups={onOpenBackups}
-              onOpenNote={onOpenNote}
               onOpenVaultInfo={onOpenVaultInfo}
               onOpenSettings={onOpenSettings}
               onOpenDelete={onOpenDelete}
@@ -485,7 +481,6 @@ export function VaultList({
                       isReorderActive={draggingId !== null}
                       pointerDrag={pointerDrag}
                       onOpenBackups={onOpenBackups}
-                      onOpenNote={onOpenNote}
                       onOpenVaultInfo={onOpenVaultInfo}
                       onOpenSettings={onOpenSettings}
                       onOpenDelete={onOpenDelete}

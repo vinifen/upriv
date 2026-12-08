@@ -67,7 +67,6 @@ export {
   vaultExportPending,
   vaultExportToast,
 } from "./export";
-export { resolveVaultPasswordHint } from "./passwordHint";
 export { touchVaultLastAccessed, vaultLastAccessedLabel } from "./lastAccessed";
 export { filterVisibleVaults } from "./visibility";
 export {

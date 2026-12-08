@@ -15,7 +15,6 @@ function vaults(count: number): VaultListItem[] {
     storageMode: "encrypted_dir",
     lastAccessedWhen: "",
     lastAccessedAt: "",
-    note: "",
   }));
 }
 

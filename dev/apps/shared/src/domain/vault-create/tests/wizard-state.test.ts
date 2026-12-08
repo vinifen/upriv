@@ -169,7 +169,7 @@ describe("createVaultWizardReducer / submit and close", () => {
           archivePassword: "file-pass",
           password: "hunter2",
           passwordConfirm: "hunter2",
-          passwordHint: "pet",
+          displayName: "Kept",
         },
       },
       { type: "importPasswordTestStarted" },
@@ -181,7 +181,7 @@ describe("createVaultWizardReducer / submit and close", () => {
     expect(state.draft.passwordConfirm).toBe("");
     expect(state.draft.archivePasswordValidated).toBe(false);
     expect(state.testingPassword).toBe(false);
-    expect(state.draft.passwordHint).toBe("pet");
+    expect(state.draft.displayName).toBe("Kept");
   });
 
   it("resets everything when reopened", () => {
@@ -237,7 +237,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     return {
       settings: {
         ...settings,
-        vault: { ...settings.vault, display_name: "Carried", note: "from the file" },
+        vault: { ...settings.vault, display_name: "Carried", order: 7 },
         backup: { ...settings.backup, keep_last: 9 },
       },
       kdf: { memoryMib: 1024, passes: 4 },
@@ -273,7 +273,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   it("fills the draft and says the file carries settings, leaving the name", () => {
     const { draft } = withSettings();
     expect(draft.displayName).toBe("Notes");
-    expect(draft.note).toBe("from the file");
+    expect(draft.order).toBe(7);
     expect(draft.backup.keep_last).toBe(9);
     expect(draft.kdf.memory.radio).toBe(1024);
     expect(draft.kdf.passes.radio).toBe(4);
@@ -316,7 +316,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     const off = reduce(filled, { type: "draftPatched", patch: { importKeepSettings: false } });
     // The name is the file's vault folder, not one of the settings.
     expect(off.draft.displayName).toBe("Carried");
-    expect(off.draft.note).toBe("");
+    expect(off.draft.order).toBe(1);
     expect(off.draft.archiveKdf).toBeNull();
     expect(off.draft.kdf.memory.radio).toBe(256);
     expect(off.draft.kdf.passes.radio).toBe(8);
@@ -332,22 +332,22 @@ describe("createVaultWizardReducer / settings a file carries", () => {
       type: "draftPatched",
       patch: { importExtract: false },
     });
-    expect(off.draft.note).toBe("");
+    expect(off.draft.order).toBe(1);
   });
 
   it("keeps an edit made after they went in", () => {
     const off = reduce(
       withSettings(),
-      { type: "draftPatched", patch: { note: "my own note" } },
+      { type: "draftPatched", patch: { order: 99 } },
       { type: "draftPatched", patch: { importKeepSettings: false } },
     );
-    expect(off.draft.note).toBe("my own note");
+    expect(off.draft.order).toBe(99);
   });
 
   it("does not read them twice when the same file is tested again", () => {
     const edited = reduce(withSettings(), {
       type: "draftPatched",
-      patch: { note: "my own note" },
+      patch: { order: 99 },
     });
     const tested = reduce(edited, {
       type: "embeddedSettings",
@@ -372,7 +372,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     );
     expect(next.carried).toBeNull();
     expect(next.draft.displayName).toBe("Other");
-    expect(next.draft.note).toBe("");
+    expect(next.draft.order).toBe(1);
     expect(next.draft.backup.keep_last).toBe(picked().backup.keep_last);
     expect(next.draft.importCarriesSettings).toBe(false);
     expect(next.draft.importKeepWorkspace).toBe(true);
@@ -381,7 +381,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
   it("does not apply settings to a file whose switch is already off", () => {
     const draft = picked({ importKeepSettings: false });
     const { draft: next, carried } = withSettings(draft);
-    expect(next.note).toBe("");
+    expect(next.order).toBe(1);
     expect(next.importCarriesSettings).toBe(true);
     expect(carried?.applied).toBeNull();
   });
@@ -460,7 +460,7 @@ describe("selectCreateVaultWizardView", () => {
     const state = openedAt("identity");
     expect(selectCreateVaultWizardView(state, EMPTY_CONTEXT).isDirty).toBe(false);
 
-    const edited = reduce(state, { type: "draftPatched", patch: { note: "hello" } });
+    const edited = reduce(state, { type: "draftPatched", patch: { order: 42 } });
     expect(selectCreateVaultWizardView(edited, EMPTY_CONTEXT).isDirty).toBe(true);
   });
 

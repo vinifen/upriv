@@ -49,10 +49,8 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     importZipRejected: false,
     importZipProbeFailed: false,
     displayName: "",
-    note: "",
     password: "",
     passwordConfirm: "",
-    passwordHint: "",
     ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
     auto_close: {
       enabled: false,

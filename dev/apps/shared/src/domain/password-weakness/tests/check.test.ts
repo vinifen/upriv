@@ -212,11 +212,11 @@ describe("findPasswordWeakness", () => {
   });
 
   it("sees a password built on the vault's own text", () => {
-    expect(check("Lighthouse Ledger 7", ["Lighthouse Ledger", "", ""])).toBe("public");
-    expect(check("Lighthouse2024!!", ["Lighthouse Ledger", "", ""])).toBe("public");
-    expect(check("#Lighthouse2024!", ["Lighthouse Ledger", "", ""])).toBe("public");
-    expect(check("minhagatamimi", ["", "minha gata mimi", ""])).toBe("public");
-    expect(check("Coração2024!!", ["", "", "meu coracao"])).toBe("public");
+    expect(check("Lighthouse Ledger 7", ["Lighthouse Ledger"])).toBe("public");
+    expect(check("Lighthouse2024!!", ["Lighthouse Ledger"])).toBe("public");
+    expect(check("#Lighthouse2024!", ["Lighthouse Ledger"])).toBe("public");
+    expect(check("minhagatamimi", ["minha gata mimi"])).toBe("public");
+    expect(check("Coração2024!!", ["meu coracao"])).toBe("public");
   });
 
   it("sees a new password built on the current one", () => {
@@ -225,7 +225,7 @@ describe("findPasswordWeakness", () => {
   });
 
   it("names the current password before the vault's text", () => {
-    const vaultText = ["Lighthouse Ledger", "", ""];
+    const vaultText = ["Lighthouse Ledger"];
     expect(findPasswordWeakness("Lighthouse2024!!", vaultText, "Lighthouse2024!")).toBe("current");
   });
 
@@ -234,11 +234,11 @@ describe("findPasswordWeakness", () => {
   });
 
   it("does not blame the vault's text for a short word that turns up by chance", () => {
-    expect(check("Xk9#the", ["", "", "the river"])).toBe("too_short");
+    expect(check("Xk9#the", ["the river"])).toBe("too_short");
   });
 
   it("ignores the vault's words in a password that has enough besides them", () => {
-    expect(check("the ledger of a quiet harbor", ["Ledger", "", ""])).toBeNull();
+    expect(check("the ledger of a quiet harbor", ["Ledger"])).toBeNull();
   });
 
   it.each([
@@ -284,11 +284,7 @@ describe("findPasswordWeakness", () => {
       const password = Array.from(indexes, (char) => {
         return characters[(char.codePointAt(0) ?? 0) % characters.length];
       }).join("");
-      const answer = findPasswordWeakness(
-        password,
-        [password.slice(0, 5), "  ", ""],
-        password.slice(2, 9),
-      );
+      const answer = findPasswordWeakness(password, [password.slice(0, 5)], password.slice(2, 9));
       expect([null, "too_short", "predictable", "common", "public", "current"]).toContain(answer);
     }
   });
@@ -300,8 +296,6 @@ describe("findPasswordWeakness", () => {
 
 describe("vaultPublicText", () => {
   it("lists what the vault shows without its password", () => {
-    expect(
-      vaultPublicText({ displayName: "Taxes", passwordHint: "first dog", note: "tax papers" }),
-    ).toEqual(["Taxes", "first dog", "tax papers"]);
+    expect(vaultPublicText({ displayName: "Taxes" })).toEqual(["Taxes"]);
   });
 });

@@ -35,7 +35,7 @@ src/
 │   ├── vault-groups/    # Group hierarchy, sort, picker
 │   ├── vault-info/      # Vault Info snapshot builders
 │   ├── vault-lifecycle/ # Pipeline kinds + client pipeline errors
-│   ├── vault-list/      # Sort/view, export rules, password hint
+│   ├── vault-list/      # Sort/view, export rules
 │   ├── vault-root/      # Resolve/setup types + vault-root errors
 │   ├── vault-settings/  # Per-vault VaultSettingsConfig (UI ↔ config.toml)
 │   └── workspace/       # Mount path resolve + workspace errors

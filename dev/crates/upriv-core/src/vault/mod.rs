@@ -181,9 +181,7 @@ pub struct VaultListItem {
     pub session: Option<&'static str>,
     pub storage_mode: VaultStorageMode,
     pub order: i64,
-    pub password_hint: String,
     pub hidden: bool,
-    pub note: String,
     pub last_accessed_at: Option<String>,
     /// The unlock effort the header states in the clear; `None` when no
     /// header file reads, or its cost is not one Upriv opens with.
@@ -230,9 +228,7 @@ pub(crate) struct VaultListEntry {
     pub id: String,
     pub display_name: String,
     pub order: i64,
-    pub note: String,
     pub hidden: bool,
-    pub password_hint: String,
     pub storage_mode: VaultStorageMode,
     /// Absolute path to `vaults/<id>/`.
     pub vault_dir: PathBuf,
@@ -276,9 +272,7 @@ pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>
                         id: config.vault.id.clone(),
                         display_name: config.vault.display_name.clone(),
                         order: config.vault.order,
-                        note: config.vault.note.clone(),
                         hidden: config.vault.hidden,
-                        password_hint: config.vault.password_hint.clone(),
                         storage_mode: config.storage_mode(),
                         vault_dir,
                         config,
@@ -294,9 +288,7 @@ pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>
                             id: config.vault.id.clone(),
                             display_name: config.vault.display_name.clone(),
                             order: config.vault.order,
-                            note: config.vault.note.clone(),
                             hidden: config.vault.hidden,
-                            password_hint: config.vault.password_hint.clone(),
                             storage_mode: config.storage_mode(),
                             vault_dir: recovered_dir,
                             config,
@@ -499,9 +491,7 @@ fn list_item_from_entry(
         session,
         storage_mode: entry.storage_mode,
         order: entry.order,
-        password_hint: entry.password_hint.clone(),
         hidden: entry.hidden,
-        note: entry.note.clone(),
         last_accessed_at,
         kdf: header.and_then(|probe| probe.kdf_cost),
         key_count: header.map_or(0, |probe| probe.keys),
@@ -648,9 +638,7 @@ pub fn vault_list_item(root: &VaultRoot, vault_id: &str) -> Result<VaultListItem
             id: config.vault.id.clone(),
             display_name: config.vault.display_name.clone(),
             order: config.vault.order,
-            note: config.vault.note.clone(),
             hidden: config.vault.hidden,
-            password_hint: config.vault.password_hint.clone(),
             storage_mode: config.storage_mode(),
             vault_dir,
             config,
@@ -1216,7 +1204,7 @@ mode = "encrypted_dir"
         }
         let (_tmp, root) = vault_root_with(&[]);
         let mut config = sample_config("notes", "My Notes");
-        config.vault.note = "kept".into();
+        config.vault.order = 7;
         create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
         let path = vault_dir.join("config.toml");
@@ -1234,7 +1222,7 @@ mode = "encrypted_dir"
         assert_eq!(corrupt_copies(&vault_dir), 0);
         let listed = list_vaults(&root).unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].note, "kept");
+        assert_eq!(listed[0].order, 7);
     }
 
     #[test]

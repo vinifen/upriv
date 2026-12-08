@@ -36,7 +36,6 @@ const CHANGE = {
   currentPassword: "old",
   newPassword: "new",
   backUpFirst: true,
-  passwordHint: "",
 };
 
 function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {

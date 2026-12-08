@@ -27,8 +27,6 @@ import {
   validateCreateVaultStep,
   NO_VAULT_GROUPS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
-  VAULT_NOTE_MAX_LENGTH,
-  VAULT_PASSWORD_HINT_MAX_LENGTH,
   type CreateVaultDraft,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
@@ -364,7 +362,6 @@ function CreateVaultIdentityStep({
 }: StepProps) {
   const { t } = useTranslation();
   const nameId = useId();
-  const noteId = useId();
   const importNeedsRename = createVaultImportNeedsRename(draft);
 
   return (
@@ -381,6 +378,7 @@ function CreateVaultIdentityStep({
           <SettingsField
             label={importNeedsRename ? t("vault.import.suggested_name") : t("vault.name.label")}
             htmlFor={nameId}
+            hint={t("vault.create.name_help")}
           >
             <input
               id={nameId}
@@ -405,22 +403,6 @@ function CreateVaultIdentityStep({
               errors={createVaultErrorsForField(errors, "displayName").filter(
                 (code) => code === "empty" || code === "duplicate",
               )}
-            />
-          </SettingsField>
-          <SettingsField
-            label={t("vault.create.note")}
-            htmlFor={noteId}
-            hint={t("vault.create.note_help", { max: VAULT_NOTE_MAX_LENGTH })}
-          >
-            <textarea
-              id={noteId}
-              ref={bindFieldRef?.("note")}
-              value={draft.note}
-              maxLength={VAULT_NOTE_MAX_LENGTH}
-              rows={3}
-              onFocus={() => onFieldFocus?.("note")}
-              onChange={(e) => onChange({ note: e.target.value })}
-              className={[settingsControlClass, "resize-y"].join(" ")}
             />
           </SettingsField>
         </SettingsFormGrid>
@@ -457,7 +439,6 @@ function CreateVaultPasswordStep({
   const passwordId = useId();
   const weaknessId = useId();
   const confirmId = useId();
-  const hintId = useId();
   const choiceGroup = useId();
   const choiceLabelId = useId();
   const ownPasswordRef = useRef<HTMLInputElement | null>(null);
@@ -470,7 +451,6 @@ function CreateVaultPasswordStep({
   const ownPasswordMissing = validateCreateVaultStep("password", draft, []).some(
     (code) => code === "password_empty" || code === "password_mismatch",
   );
-  const hintLocked = createVaultSettingsLocked(draft);
   const bindPassword = bindFieldRef?.("password");
 
   const chooseOwnPassword = () => {
@@ -645,31 +625,6 @@ function CreateVaultPasswordStep({
       ) : setsVaultPassword ? (
         vaultPasswordFields
       ) : null}
-      <SettingsField
-        label={t("vault.create.password_hint")}
-        htmlFor={hintId}
-        hint={t(
-          hintLocked ? "vault.create.password_hint_locked" : "vault.create.password_hint_help",
-        )}
-      >
-        <input
-          id={hintId}
-          ref={bindFieldRef?.("passwordHint")}
-          type="text"
-          value={draft.passwordHint}
-          disabled={hintLocked}
-          maxLength={VAULT_PASSWORD_HINT_MAX_LENGTH}
-          onFocus={() => onFieldFocus?.("passwordHint")}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              onFieldSubmit?.("passwordHint");
-            }
-          }}
-          onChange={(e) => onChange({ passwordHint: e.target.value })}
-          className={settingsControlClass}
-        />
-      </SettingsField>
     </SettingsFormGrid>
   );
 }

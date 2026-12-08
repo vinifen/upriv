@@ -66,17 +66,12 @@ describe("vaultSettingsMenuEntries", () => {
 describe("vaultRowControls", () => {
   const idle: VaultRowControls = {
     moreMenuBlocked: false,
-    noteBlocked: false,
-    noteHidden: false,
     settingsGearBlocked: false,
     settingsSaveBlocked: false,
     dragBlocked: false,
   };
-  // The whole menu is closed: Note stays listed, greyed with the rest.
   const pipelineBusy: VaultRowControls = {
     moreMenuBlocked: true,
-    noteBlocked: true,
-    noteHidden: false,
     settingsGearBlocked: true,
     settingsSaveBlocked: true,
     dragBlocked: true,
@@ -98,19 +93,16 @@ describe("vaultRowControls", () => {
     expect(controls({ queuedVaultIds: ["demo"] })).toEqual(pipelineBusy);
   });
 
-  it("keeps the more menu and note during close, and closes the gear, save, and drag", () => {
+  it("keeps the more menu during close, and closes the gear, save, and drag", () => {
     expect(controls({ closingVaultIds: ["demo"] })).toEqual({
       ...pipelineBusy,
       moreMenuBlocked: false,
-      noteBlocked: false,
     });
   });
 
-  it("keeps the more menu during export or a backup, leaves Note out, and closes gear, save, and drag", () => {
+  it("keeps the more menu during export or a backup, and closes gear, save, and drag", () => {
     const holding: VaultRowControls = {
       ...idle,
-      noteBlocked: true,
-      noteHidden: true,
       settingsGearBlocked: true,
       settingsSaveBlocked: true,
       dragBlocked: true,
@@ -124,8 +116,6 @@ describe("vaultRowControls", () => {
   it("keeps the gear and the menu open during a change or a delete so its window can reopen", () => {
     const working: VaultRowControls = {
       ...idle,
-      noteBlocked: true,
-      noteHidden: true,
       settingsSaveBlocked: true,
       dragBlocked: true,
     };

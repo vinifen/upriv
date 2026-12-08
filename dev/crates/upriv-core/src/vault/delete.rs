@@ -7,8 +7,8 @@
 //!    is `deleting` and nothing opens or changes it
 //!    ([`UprivError::VaultDeleting`]). In a mode that overwrites, the file
 //!    is written down to what lists the row, the wipe settings, and the
-//!    mark, and the file it replaced, which held the password hint, the
-//!    note, and the folder lists, is overwritten whole ([`mark_deleting`]).
+//!    mark, and the file it replaced, which held the folder lists and other
+//!    settings, is overwritten whole ([`mark_deleting`]).
 //! 2. A leftover plain-text folder is wiped, every byte, whatever the mode.
 //! 3. The zips the vault keeps outside the data folder are read from
 //!    `persistence.json`, its only record of them, and each folder that holds
@@ -274,17 +274,15 @@ fn mark_deleting(
 
 /// `config.toml` of a vault a delete in a mode that overwrites runs on: what
 /// lists the row (`[vault]` id, name, order, hidden), its storage copy, the
-/// `[security]` a Continue erases with, its marks, and `choice`. The password
-/// hint, the note, and every list of folders are left out.
+/// `[security]` a Continue erases with, its marks, and `choice`. Every list of
+/// folders and the other settings are left out.
 fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultConfig {
     VaultConfig {
         vault: VaultIdentitySection {
             id: config.vault.id.clone(),
             display_name: config.vault.display_name.clone(),
             order: config.vault.order,
-            note: String::new(),
             hidden: config.vault.hidden,
-            password_hint: String::new(),
         },
         storage: config.storage,
         unlocked_folder: Default::default(),
@@ -850,7 +848,6 @@ mod tests {
                 PW,
                 b"next-pass-ok",
                 false,
-                "",
                 &test_job_id()
             ),
             Err(UprivError::VaultDeleting)
@@ -878,7 +875,7 @@ mod tests {
 
     /// In a mode that overwrites, the delete writes `config.toml` down to
     /// what lists the row and its mark when it begins, and overwrites the
-    /// file that held the rest: the hint, the note, the folder lists. Its
+    /// file that held the rest: the folder lists and other settings. Its
     /// last step removes only the name, so a removal that fails leaves a
     /// file that reads, the row `deleting` with Continue, which ends it.
     #[cfg(unix)]
@@ -888,8 +885,19 @@ mod tests {
             let (tmp, root) = notes();
             let dir = root.vault_dir("notes").unwrap();
             let mut config = load_vault_config(&dir).unwrap();
-            config.vault.password_hint = "the dog's name".into();
-            config.vault.note = "a private note".into();
+            config.backup.devices.0.insert(
+                crate::device::DeviceId::parse("3e301fc022fc5185e12822bc2a251f64").unwrap(),
+                crate::folder_list::DeviceGroup {
+                    system: crate::device::DeviceSystem::Linux,
+                    selected: crate::folder_list::Selection::Row(1),
+                    next_number: 2,
+                    rows: vec![crate::folder_list::Row {
+                        number: 1,
+                        name: "USB".into(),
+                        path: "/mnt/private-drive".into(),
+                    }],
+                },
+            );
             save_vault_config(&dir, &config).unwrap();
             let (link, _) =
                 linked(&[vault_config_path(&dir)], &tmp.path().join("config")).remove(0);
@@ -904,7 +912,7 @@ mod tests {
             let kept = load_vault_config(&dir).unwrap();
             assert_eq!(kept.deleting.map(|deleting| deleting.mode), Some(mode));
             assert_eq!(kept.vault.display_name, "Notes");
-            assert!(kept.vault.password_hint.is_empty() && kept.vault.note.is_empty());
+            assert!(kept.backup.devices.is_empty());
             let item = crate::vault::vault_list_item(&root, "notes").unwrap();
             assert_eq!(item.session, Some("deleting"), "{mode:?}");
             assert!(item.delete_unfinished);

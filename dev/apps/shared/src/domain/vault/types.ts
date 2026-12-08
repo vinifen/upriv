@@ -293,7 +293,6 @@ export interface VaultRow {
   session: VaultSession | null;
   storageMode: StorageMode;
   order?: number;
-  passwordHint?: string;
   /** `[vault] hidden` — omitted from list and pickers unless show-hidden is active. */
   hidden?: boolean;
   /** A plaintext folder from an earlier session waits to be removed. */

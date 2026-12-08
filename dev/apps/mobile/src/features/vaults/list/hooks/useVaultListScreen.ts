@@ -53,7 +53,6 @@ import {
   validateDisplayName,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   VAULT_ERROR_CODES,
-  VAULT_NOTE_MAX_LENGTH,
   VAULT_ROW_DENSITY,
   vaultBlocksColumnCount,
   buildVaultWelcomeFiles,
@@ -213,8 +212,6 @@ export function useVaultListScreen() {
     setLifecycleRequest,
     setSettingsVault,
     setSettingsArea,
-    noteVaultId,
-    setNoteVaultId,
     vaultInfoVaultId,
     deleteVaultId,
     setDeleteVaultId,
@@ -234,7 +231,6 @@ export function useVaultListScreen() {
   const repairGenRef = useRef(0);
   const groupLimit = useOperationLimit(groupBusy);
   const repairLimit = useOperationLimit(repairBusy);
-  const noteSaveGenerationRef = useRef(new Map<string, number>());
   const jobs = useJobService();
   const exportFolders = useVaultExportFolders();
   /** The vault the Export window shows now, read when an export settles. */
@@ -338,10 +334,6 @@ export function useVaultListScreen() {
     setCreateDraft(null);
     setCreateStep(null);
   }, [setCreateDraft, setCreateOpen, setCreateStep]);
-  const noteVault = useMemo(
-    () => vaults.find((vault) => vault.id === noteVaultId) ?? null,
-    [vaults, noteVaultId],
-  );
   const vaultInfoVault = useMemo(
     () => vaults.find((vault) => vault.id === vaultInfoVaultId) ?? null,
     [vaults, vaultInfoVaultId],
@@ -1671,7 +1663,6 @@ export function useVaultListScreen() {
       setSettingsVault(null);
       setSettingsArea(null);
     }
-    setNoteVaultId((current) => (current === vaultId ? null : current));
     setBackupsVault((current) => (current?.id === vaultId ? null : current));
     setDeleteVaultId((current) => (current === vaultId ? null : current));
     modals.setVaultInfoVaultId((current) => (current === vaultId ? null : current));
@@ -1780,76 +1771,6 @@ export function useVaultListScreen() {
       );
     }
   };
-
-  const handleNoteChange = useCallback(
-    async (vaultId: string, note: string): Promise<boolean> => {
-      const heldRow = vaults.find((vault) => vault.id === vaultId);
-      if (heldRow && vaultRowControls(heldRow, pipelineStatus).noteBlocked) return false;
-      if (!vaultService.canPersistSettings) {
-        show(t("error.not_implemented"));
-        return false;
-      }
-      const trimmed = (note ?? "").slice(0, VAULT_NOTE_MAX_LENGTH);
-      const previous = vaultsRef.current.find((vault) => vault.id === vaultId)?.note ?? "";
-      setVaults((current) =>
-        current.map((vault) =>
-          vault.id === vaultId && (vault.note ?? "") !== trimmed
-            ? { ...vault, note: trimmed }
-            : vault,
-        ),
-      );
-      const nextGeneration = (noteSaveGenerationRef.current.get(vaultId) ?? 0) + 1;
-      noteSaveGenerationRef.current.set(vaultId, nextGeneration);
-      const rollback = () => {
-        setVaults((current) =>
-          current.map((vault) =>
-            vault.id === vaultId && (vault.note ?? "") !== previous
-              ? { ...vault, note: previous }
-              : vault,
-          ),
-        );
-      };
-
-      let vaultSettings;
-      try {
-        vaultSettings = await vaultService.getSettings(vaultId);
-      } catch (error) {
-        if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-        rollback();
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error);
-          return false;
-        }
-        show(t(mobileErrorI18nKey(error, "error.settings_save_failed")));
-        return false;
-      }
-      if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-      if (!vaultSettings) {
-        rollback();
-        show(t("error.unexpected"));
-        return false;
-      }
-
-      try {
-        await vaultService.registerSettings(vaultId, {
-          ...vaultSettings,
-          vault: { ...vaultSettings.vault, note: trimmed },
-        });
-      } catch (error) {
-        if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-        rollback();
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error);
-          return false;
-        }
-        show(t(mobileErrorI18nKey(error, "error.settings_save_failed")));
-        return false;
-      }
-      if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-      return true;
-    },
-    [pipelineStatus, reportVaultRootIntegrityFailure, setVaults, show, t, vaultService, vaults],
-  );
 
   const vaultsRef = useRef(vaults);
   vaultsRef.current = vaults;
@@ -2141,7 +2062,6 @@ export function useVaultListScreen() {
     existingVaultIds,
     existingOrders,
     existingDisplayNames,
-    noteVault,
     vaultInfoVault,
     settingsVault,
     backupsVault,
@@ -2224,7 +2144,6 @@ export function useVaultListScreen() {
     ungroupVaultFromGroup,
     handleCreateGroup,
     handleCommitGroupAssignment,
-    handleNoteChange,
     vaultsRef,
     handleVaultSettingsSaved,
     handlePersistBusyChange,

@@ -34,8 +34,6 @@ describe("buildCreatingVaultListItem", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         displayName: "Travel",
-        note: "trips",
-        passwordHint: "hint",
         hidden: true,
         kdf: kdfChoiceFromCost({ memoryMib: 128, passes: 12 }),
       }),
@@ -47,10 +45,8 @@ describe("buildCreatingVaultListItem", () => {
       session: null,
       storageMode: "encrypted_dir",
       order: result.order,
-      passwordHint: "hint",
       lastAccessedWhen: "",
       lastAccessedAt: "",
-      note: "trips",
       kdf: { memoryMib: 128, passes: 12 },
     });
   });

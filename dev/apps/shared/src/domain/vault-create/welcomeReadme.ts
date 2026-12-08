@@ -77,13 +77,12 @@ export function vaultGetsWelcomeReadme(result: ImportDecision): boolean {
  * so a new locale needs no code. `undefined` when this create gets no note.
  */
 export function buildVaultWelcomeFiles(
-  result: ImportDecision & Pick<CreateVaultResult, "displayName" | "note" | "kdf">,
+  result: ImportDecision & Pick<CreateVaultResult, "displayName" | "kdf">,
   { t, locale, now = new Date() }: VaultWelcomeContext,
 ): VaultWelcomeFiles | undefined {
   if (!vaultGetsWelcomeReadme(result)) return undefined;
 
   const field = (key: I18nKey, value: string) => `- **${t(key)}:** ${value}`;
-  const note = inlineMarkdownText(result.note);
   const lines = [
     `# ${inlineMarkdownText(result.displayName)}`,
     "",
@@ -97,14 +96,13 @@ export function buildVaultWelcomeFiles(
       "vault.welcome_readme.field.unlock_effort",
       kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, locale, t),
     ),
-    ...(note ? [field("vault.welcome_readme.field.note", note)] : []),
     "",
     `## ${t("vault.welcome_readme.tips_heading")}`,
     "",
     `- ${t("vault.welcome_readme.tip.encrypted")}`,
     `- ${t("vault.welcome_readme.tip.close")}`,
     `- ${t("vault.welcome_readme.tip.password")}`,
-    `- ${t("vault.welcome_readme.tip.hint")}`,
+    `- ${t("vault.welcome_readme.tip.name")}`,
     "",
     `## ${t("vault.welcome_readme.secret_heading")}`,
     "",

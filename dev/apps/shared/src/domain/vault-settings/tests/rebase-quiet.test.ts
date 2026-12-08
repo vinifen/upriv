@@ -7,10 +7,10 @@ const baseline = vaultSettingsFixture({
   vault: { id: "notes", display_name: "Notes" },
 });
 
-function draftWith(displayName: string, note: string) {
+function draftWith(displayName: string, order: number) {
   return {
     ...baseline,
-    vault: { ...baseline.vault, display_name: displayName, note },
+    vault: { ...baseline.vault, display_name: displayName, order },
     unlocked_folder: { ...baseline.unlocked_folder, encrypted: "on" as const },
   };
 }
@@ -18,25 +18,25 @@ function draftWith(displayName: string, note: string) {
 describe("rebaseQuietLockedVaultSettings", () => {
   it("keeps quiet dirty when vault is quiet", () => {
     const closed = vaultRowFixture({ id: "notes" });
-    const draft = draftWith("Renamed", "x");
+    const draft = draftWith("Renamed", 9);
     expect(rebaseQuietLockedVaultSettings(draft, baseline, closed)).toEqual(draft);
   });
 
   it("rebases quiet fields to baseline when open, keeps anytime", () => {
     const open = vaultRowFixture({ id: "notes", session: "open" });
-    const rebased = rebaseQuietLockedVaultSettings(draftWith("Renamed", "keep"), baseline, open);
+    const rebased = rebaseQuietLockedVaultSettings(draftWith("Renamed", 9), baseline, open);
     expect(rebased.vault.display_name).toBe("Notes");
-    expect(rebased.vault.note).toBe("keep");
+    expect(rebased.vault.order).toBe(9);
     expect(rebased.unlocked_folder.encrypted).toBe(baseline.unlocked_folder.encrypted);
   });
 
   it("rebases display_name when creating, keeps vault_quiet dirty", () => {
     const closed = vaultRowFixture({ id: "notes" });
-    const rebased = rebaseQuietLockedVaultSettings(draftWith("Renamed", "keep"), baseline, closed, {
+    const rebased = rebaseQuietLockedVaultSettings(draftWith("Renamed", 9), baseline, closed, {
       creatingVaultIds: ["notes"],
     });
     expect(rebased.vault.display_name).toBe("Notes");
-    expect(rebased.vault.note).toBe("keep");
+    expect(rebased.vault.order).toBe(9);
     expect(rebased.unlocked_folder.encrypted).toBe("on");
   });
 

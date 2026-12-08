@@ -23,7 +23,6 @@ const NOW = new Date("2026-10-09T20:30:00Z");
 const scratch = {
   source: "scratch" as const,
   displayName: "Tax papers",
-  note: "",
   kdf: { memoryMib: 1536, passes: 4 },
 };
 
@@ -97,8 +96,8 @@ describe("buildVaultWelcomeFiles", () => {
       `- **${ptBR["vault.welcome_readme.field.unlock_effort"]}:** 1,5 GiB, 4 passadas`,
     );
     expect(welcome?.readme).toContain(`**${ptBR["modal.file_manager.markdown.preview"]}**`);
+    expect(welcome?.readme).toContain(`- ${ptBR["vault.welcome_readme.tip.name"]}`);
     expect(welcome?.readme).not.toContain("{read}");
-    expect(welcome?.readme).not.toContain(ptBR["vault.welcome_readme.field.note"] + ":");
   });
 
   it("shows an unlabeled and a labeled hidden block in each language", () => {
@@ -140,11 +139,11 @@ describe("buildVaultWelcomeFiles", () => {
 
   it("keeps user text from turning into Markdown", () => {
     const welcome = buildVaultWelcomeFiles(
-      { ...scratch, displayName: "My *vault* [x]", note: "line one\nline <two>" },
+      { ...scratch, displayName: "My *vault* [x]" },
       { t: translator(en), locale: "en", now: NOW },
     );
     expect(welcome?.readme).toContain("# My \\*vault\\* \\[x\\]\n");
-    expect(welcome?.readme).toContain("- **Note:** line one line \\<two\\>");
+    expect(welcome?.readme).toContain("- **Name:** My \\*vault\\* \\[x\\]");
   });
 
   it("names the default effort when the create chose none", () => {

@@ -505,7 +505,7 @@ pub(super) fn read_small_zip_entry<R: Read + Seek>(
 /// The byte ranges of the backup zip at `path` that open its data, for a
 /// delete that holds no key, as `(offset, len)` sorted by offset: every entry
 /// under `store/header/` and `store/index/` of its envelope, its positions
-/// list, and `config.toml` (it holds the password hint), whole; and each
+/// list, and `config.toml` (it holds the vault name and folder lists), whole; and each
 /// entry under `store/data/` by the slot rule with the zip's own positions list
 /// (`store::slot_ranges`): its key copy, the block at the start of every
 /// slot, every record its footers chain, and every byte outside the slots.
@@ -2288,7 +2288,7 @@ mod tests {
         crate::host_fs::create_dir_all(src.join("header")).unwrap();
         crate::host_fs::write(src.join("header").join("vault.header"), b"header-bytes").unwrap();
         crate::host_fs::write(src.join(STORE_DANGER_FILE_NAME), b"notice").unwrap();
-        let config = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\nnote = \"kept\"\n";
+        let config = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 3\n";
         let out = tmp.path().join("store.zip");
         zip_store_with_config_to_path(
             &src,

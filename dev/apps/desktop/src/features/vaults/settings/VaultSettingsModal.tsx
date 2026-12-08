@@ -300,7 +300,7 @@ export function VaultSettingsModal({
       setDraft((current) => (current ? { ...current, storage: change.storage } : current));
       return;
     }
-    // The change stamps `password_changed_at` and writes the hint it was given.
+    // The change stamps `password_changed_at`.
     void vaultService
       .getSettings(change.vaultId)
       .then((fresh) => {
@@ -311,7 +311,6 @@ export function VaultSettingsModal({
           current
             ? {
                 ...current,
-                vault: { ...current.vault, password_hint: normalized.vault.password_hint },
                 security: {
                   ...current.security,
                   password_changed_at: normalized.security.password_changed_at,
@@ -371,16 +370,9 @@ export function VaultSettingsModal({
         ? groupDirty
         : (changes.active?.dirty ?? false);
 
-  // The hint the change writes is public text the new password is checked against.
-  const newHint = passwordScreen.fields.passwordHint;
   const vaultText = useMemo(
-    () =>
-      vaultPublicText({
-        displayName: vault?.displayName ?? "",
-        passwordHint: newHint,
-        note: config?.vault.note ?? "",
-      }),
-    [vault?.displayName, newHint, config?.vault.note],
+    () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
+    [vault?.displayName],
   );
   const passwordWeakness = usePasswordWeakness(
     passwordScreen.fields.newPassword,

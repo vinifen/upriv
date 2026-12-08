@@ -196,13 +196,6 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
     c(12, 12, 1.25, { fill: "current" }),
     c(12, 19, 1.25, { fill: "current" }),
   ],
-  note: [
-    p("M7 4h10a2 2 0 0 1 2 2v14l-4-3H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", {
-      strokeWidth: 1.75,
-      strokeLinejoin: "round",
-    }),
-    p("M11 9h6M11 13h4", round),
-  ],
   outline: [
     c(5, 6, 1.25, { fill: "current" }),
     c(9, 12, 1.25, { fill: "current" }),

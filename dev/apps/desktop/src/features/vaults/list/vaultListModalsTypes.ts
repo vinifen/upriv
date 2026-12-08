@@ -9,9 +9,6 @@ import type {
 
 /** Modal open/close state wired by `useVaultListModals` and consumed by the list screen. */
 export interface VaultListModalsHandle {
-  noteVaultId: string | null;
-  setNoteVaultId: (id: string | null) => void;
-  noteVault: VaultListItem | null;
   backupVaultId: string | null;
   setBackupVaultId: (id: string | null) => void;
   backupVault: VaultListItem | null;

@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  VAULT_NOTE_MAX_LENGTH,
   DEFAULT_VAULT_LIST_VIEW,
   type VaultListViewMode,
   type VaultRuntimePatch,
@@ -33,17 +32,9 @@ import {
   removeVaultFromGroups,
   insertUngroupedVaultAtRoot,
   resolveListDrop,
-  resolveVaultPasswordHint,
   sortVaultsByOrder,
 } from "@upriv/shared";
 import { hitVaultListDropKey } from "../lib/hitListDropKey";
-
-function seedVaultPasswordHints(vaults: VaultListItem[]): VaultListItem[] {
-  return vaults.map((vault) => {
-    const passwordHint = resolveVaultPasswordHint(vault);
-    return passwordHint ? { ...vault, passwordHint } : vault;
-  });
-}
 
 export function useVaultListState(
   initialVaults: VaultListItem[],
@@ -79,9 +70,7 @@ export function useVaultListState(
     options?.vaultListAllowDragIntoGroup !== false && !searchLocked;
   const onVaultAssignedToGroup = options?.onVaultAssignedToGroup;
   const [isReady, setIsReady] = useState(initialVaults.length > 0);
-  const [vaults, setVaults] = useState(() =>
-    sortVaultsByOrder(seedVaultPasswordHints(initialVaults)),
-  );
+  const [vaults, setVaults] = useState(() => sortVaultsByOrder(initialVaults));
   const [groups, setGroups] = useState<VaultGroup[]>(() =>
     (options?.initialGroups ?? []).map((g) =>
       normalizeVaultGroup({ ...g, groupedVaults: [...g.groupedVaults] }),
@@ -153,9 +142,7 @@ export function useVaultListState(
     (rows: VaultListItem[], fetchStartedAt: number) => {
       setVaults((current) =>
         sortVaultsByOrder(
-          seedVaultPasswordHints(
-            mergeVaultListSnapshot(current, rows, sessionWritesRef.current, fetchStartedAt),
-          ),
+          mergeVaultListSnapshot(current, rows, sessionWritesRef.current, fetchStartedAt),
         ),
       );
       setIsReady(true);
@@ -238,17 +225,6 @@ export function useVaultListState(
       vaults,
     ],
   );
-
-  const updateNote = useCallback((vaultId: string, note: string) => {
-    const trimmed = (note ?? "").slice(0, VAULT_NOTE_MAX_LENGTH);
-    setVaults((current) =>
-      current.map((vault) =>
-        vault.id === vaultId && (vault.note ?? "") !== trimmed
-          ? { ...vault, note: trimmed }
-          : vault,
-      ),
-    );
-  }, []);
 
   const removeVault = useCallback((vaultId: string) => {
     sessionWritesRef.current.delete(vaultId);
@@ -481,7 +457,6 @@ export function useVaultListState(
     draggingId,
     dragOverId,
     dragPointer,
-    updateNote,
     removeVault,
     addVault,
     touchSessionWrite,

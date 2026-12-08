@@ -13,7 +13,6 @@ export function useVaultListModals(
   vaults: VaultListItem[],
   groups: VaultGroup[] = [],
 ): VaultListModalsHandle {
-  const [noteVaultId, setNoteVaultId] = useState<string | null>(null);
   const [backupVaultId, setBackupVaultId] = useState<string | null>(null);
   const [settingsVaultId, setSettingsVaultId] = useState<string | null>(null);
   const [settingsArea, setSettingsArea] = useState<VaultSettingsAreaId | null>(null);
@@ -38,11 +37,6 @@ export function useVaultListModals(
   const [exportVaultId, setExportVaultId] = useState<string | null>(null);
   const [exportPasswordError, setExportPasswordError] = useState<VaultExportPasswordError | null>(
     null,
-  );
-
-  const noteVault = useMemo(
-    () => vaults.find((vault) => vault.id === noteVaultId) ?? null,
-    [vaults, noteVaultId],
   );
 
   const backupVault = useMemo(
@@ -133,9 +127,6 @@ export function useVaultListModals(
   };
 
   return {
-    noteVaultId,
-    setNoteVaultId,
-    noteVault,
     backupVaultId,
     setBackupVaultId,
     backupVault,

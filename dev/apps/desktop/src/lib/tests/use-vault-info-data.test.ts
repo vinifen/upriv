@@ -33,7 +33,6 @@ const vault: VaultListItem = {
   storageMode: "encrypted_dir",
   lastAccessedWhen: "—",
   lastAccessedAt: "2026-01-01T00:00:00.000Z",
-  note: "",
 };
 
 const backup = backupEntry("20260528120000", { sizeBytes: 10 });

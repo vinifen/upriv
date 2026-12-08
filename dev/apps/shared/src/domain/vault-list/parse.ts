@@ -66,18 +66,15 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     throw new RpcError(INVALID_RESPONSE, "vault: missing displayName", raw);
   }
   const lastAccessedAt = typeof r.lastAccessedAt === "string" ? r.lastAccessedAt : "";
-  const passwordHint = typeof r.passwordHint === "string" ? r.passwordHint : "";
   return {
     id: r.id.trim(),
     displayName: normalizeStoredName(r.displayName),
     session: parseSession(r.session),
     storageMode: parseStorageMode(r.storageMode),
     order: typeof r.order === "number" ? r.order : 0,
-    passwordHint: passwordHint || undefined,
     hidden: r.hidden === true,
     lastAccessedWhen: "",
     lastAccessedAt,
-    note: typeof r.note === "string" ? r.note : "",
     kdf: parseRowKdf(r.kdf),
     plainLeftover: r.plainLeftover === true,
     outsideBackups: r.outsideBackups === true,

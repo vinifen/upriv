@@ -46,7 +46,6 @@ interface VaultBlockCardProps {
   isReorderActive?: boolean;
   pointerDrag: VaultListPointerDragHandlers;
   onOpenBackups: (vaultId: string) => void;
-  onOpenNote: (vaultId: string) => void;
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
@@ -81,7 +80,6 @@ export function VaultBlockCard({
   isReorderActive = false,
   pointerDrag,
   onOpenBackups,
-  onOpenNote,
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
@@ -206,7 +204,6 @@ export function VaultBlockCard({
             layout="column"
             pipelineListStatus={pipelineListStatus}
             onOpenBackups={onOpenBackups}
-            onOpenNote={onOpenNote}
             onOpenVaultInfo={onOpenVaultInfo}
             onOpenSettings={onOpenSettings}
             onOpenDelete={onOpenDelete}

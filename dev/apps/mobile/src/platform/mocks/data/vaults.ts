@@ -10,7 +10,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     order: 1,
     lastAccessedWhen: "2m ago",
     lastAccessedAt: "2026-06-02T11:58:00Z",
-    note: "Daily scratch pad — sync after laptop backup.",
   },
   {
     id: "vault-example-2",
@@ -20,7 +19,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     order: 2,
     lastAccessedWhen: "2 days ago",
     lastAccessedAt: "2026-05-31T10:00:00Z",
-    note: "",
   },
   {
     id: "cold-storage",
@@ -30,7 +28,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     order: 3,
     lastAccessedWhen: "14 days ago",
     lastAccessedAt: "2026-05-19T08:00:00Z",
-    note: "",
   },
   {
     id: "personal-photos",
@@ -40,7 +37,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     order: 4,
     lastAccessedWhen: "2 days ago",
     lastAccessedAt: "2026-05-31T14:30:00Z",
-    note: "RAW exports only; JPEG previews live elsewhere.",
   },
   {
     id: "work-documents",
@@ -50,7 +46,6 @@ export const MOCK_VAULTS: VaultListItem[] = [
     order: 5,
     lastAccessedWhen: "1h ago",
     lastAccessedAt: "2026-06-02T11:00:00Z",
-    note: "",
   },
 ];
 

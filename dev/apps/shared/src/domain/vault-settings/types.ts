@@ -149,8 +149,6 @@ export interface VaultSectionConfig {
   id: string;
   display_name: string;
   order: number;
-  password_hint: string;
-  note: string;
   hidden: boolean;
 }
 
@@ -246,9 +244,7 @@ export interface VaultSettingsListPatch {
   id: string;
   displayName: string;
   order: number;
-  note: string;
   hidden: boolean;
-  passwordHint?: string;
   overwrite: DeleteMode;
   /** Set after an Unlock effort change. Omitted saves leave the list row's effort. */
   kdf?: KdfCost;

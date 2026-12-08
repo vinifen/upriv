@@ -204,13 +204,8 @@ export function ExportVaultModal({
   const { cancelPick: cancelPlainPick } = folders.plain_zip;
   const vaultId = vault?.id ?? null;
   const vaultText = useMemo(
-    () =>
-      vaultPublicText({
-        displayName: vault?.displayName ?? "",
-        passwordHint: vault?.passwordHint ?? "",
-        note: vault?.note ?? "",
-      }),
-    [vault?.displayName, vault?.passwordHint, vault?.note],
+    () => vaultPublicText({ displayName: vault?.displayName ?? "" }),
+    [vault?.displayName],
   );
   /**
    * Only a new password is judged, and against the vault's as well: a `.7z`

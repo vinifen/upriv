@@ -81,14 +81,6 @@ export function vaultSettingsMenuEntries(
 export type VaultRowControls = {
   /** ⋯ menu. Closed for opening, creating, and queued. Open while closing. */
   moreMenuBlocked: boolean;
-  /** Note autosave, and the Note item while the menu itself is closed. */
-  noteBlocked: boolean;
-  /**
-   * Note is left out of the ⋯ menu: export, a backup, or a password / Unlock
-   * effort change refuses the write, as Export is left out when it cannot run. While
-   * the whole menu is closed it stays, greyed with the rest.
-   */
-  noteHidden: boolean;
   /**
    * Settings gear. Open during a password or Unlock effort change, and a delete,
    * so that window can reopen with its progress.
@@ -144,8 +136,6 @@ export function vaultRowControls(
   const settingsSaveBlocked = settingsGearBlocked || configWriteBlocked;
   return {
     moreMenuBlocked,
-    noteBlocked: moreMenuBlocked || configWriteBlocked,
-    noteHidden: configWriteBlocked,
     settingsGearBlocked,
     settingsSaveBlocked,
     dragBlocked: settingsSaveBlocked,

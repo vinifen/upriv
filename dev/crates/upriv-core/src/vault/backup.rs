@@ -6431,7 +6431,6 @@ mode = "encrypted_dir"
             PASSWORD,
             b"new-password-ok",
             true,
-            "",
             &test_job_id(),
         )
         .unwrap();

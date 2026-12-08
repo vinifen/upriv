@@ -17,9 +17,7 @@ describe("vaultSettingsToListPatch", () => {
       vault: {
         display_name: "Work Docs",
         order: 5,
-        note: "Tax stuff",
         hidden: true,
-        password_hint: "  street name  ",
       },
       security: { overwrite: "all" },
     });
@@ -27,9 +25,7 @@ describe("vaultSettingsToListPatch", () => {
       id: config.vault.id,
       displayName: "Work Docs",
       order: 5,
-      note: "Tax stuff",
       hidden: true,
-      passwordHint: "street name",
       overwrite: "all",
     });
     const row = vaultListItemFixture({ id: config.vault.id, storageMode: "encrypted_dir" });
@@ -54,21 +50,19 @@ describe("vaultSettingsToListPatch", () => {
 
   it("applies patch onto a list row including id remap", () => {
     const config = vaultSettingsFixture({
-      vault: { id: "work-docs", display_name: "Work Docs", order: 2, note: "n", hidden: false },
+      vault: { id: "work-docs", display_name: "Work Docs", order: 2, hidden: false },
     });
     const patch = vaultSettingsToListPatch(config);
     const row = vaultListItemFixture({
       id: "notes",
       displayName: "Notes",
       order: 1,
-      note: "",
       hidden: false,
     });
     expect(applyVaultSettingsListPatch(row, patch)).toMatchObject({
       id: "work-docs",
       displayName: "Work Docs",
       order: 2,
-      note: "n",
     });
   });
 
@@ -76,14 +70,12 @@ describe("vaultSettingsToListPatch", () => {
     const row = vaultListItemFixture({
       id: "notes",
       displayName: "Notes",
-      note: "keep",
       hidden: true,
       kdf: { memoryMib: 256, passes: 8 },
     });
     expect(applyVaultKdfCost(row, { memoryMib: 1024, passes: 4 })).toMatchObject({
       id: "notes",
       displayName: "Notes",
-      note: "keep",
       hidden: true,
       kdf: { memoryMib: 1024, passes: 4 },
     });
@@ -112,20 +104,14 @@ describe("vaultSettingsToListPatch", () => {
     ]);
   });
 
-  it("omits empty password hint", () => {
-    const config = vaultSettingsFixture({ vault: { password_hint: "   " } });
-    expect(vaultSettingsToListPatch(config).passwordHint).toBeUndefined();
-  });
-
   it("builds an identity-only patch from baseline + rename result", () => {
     const baseline = vaultSettingsFixture({
-      vault: { id: "notes", display_name: "Notes", order: 3, note: "keep", hidden: true },
+      vault: { id: "notes", display_name: "Notes", order: 3, hidden: true },
     });
     expect(vaultSettingsIdentityListPatch(baseline, "work-docs", "Work Docs")).toMatchObject({
       id: "work-docs",
       displayName: "Work Docs",
       order: 3,
-      note: "keep",
       hidden: true,
     });
   });

@@ -731,7 +731,7 @@ mod tests {
             .iter()
             .map(|blob| crate::host_fs::read(blob).unwrap())
             .collect();
-        change_vault_password(&root, "notes", PW, NEXT, false, "", &test_job_id()).unwrap();
+        change_vault_password(&root, "notes", PW, NEXT, false, &test_job_id()).unwrap();
         // The change removed the folders its take-outs emptied; a copy of the
         // vault brings each blob back with its folder.
         for (blob, bytes) in earlier.iter().zip(&earlier_bytes) {
