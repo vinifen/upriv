@@ -9,8 +9,6 @@ export interface VaultListItem extends VaultRow {
    * ISO-8601 sort key from `vaults/<id>/persistence.json` (`last_close_ok_at`).
    */
   lastAccessedAt: string;
-  /** Optional annotation stored in config (`[vault] note`); empty string when unset. */
-  note: string;
   /** The unlock effort, from `store/header/vault.header` when readable without the password. */
   kdf?: KdfCost;
   /**

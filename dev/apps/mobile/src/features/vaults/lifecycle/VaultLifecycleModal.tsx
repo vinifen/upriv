@@ -5,7 +5,6 @@ import {
   lifecycleBusyLabelKey,
   offersVaultRebuild,
   requireVaultErrorI18nKey,
-  resolveVaultPasswordHint,
   storageModeIsPlaintext,
   unlockFolderLine,
   VAULT_ERROR_CODES,
@@ -123,7 +122,6 @@ export function VaultLifecycleModal({
   };
 
   const canSubmit = !submitting && lifecycleService.validateLifecyclePassword(password);
-  const passwordHint = resolveVaultPasswordHint(vault);
   // Shown for the password that found the index or header lost; editing it hides the offer.
   const rebuildOffered =
     !submitting && error !== null && offersVaultRebuild(verifyError?.key ?? null);
@@ -180,27 +178,20 @@ export function VaultLifecycleModal({
           {t("unlock.effort", { effort: kdfCostLabel(vault.kdf, locale, t) })}
         </Text>
       ) : null}
-      <View style={styles.passwordBlock}>
-        <View style={styles.passwordField}>
-          <FieldLabel>{t("unlock.password")}</FieldLabel>
-          <PasswordInput
-            ref={passwordRef}
-            value={password}
-            onChangeText={(value) => {
-              setPassword(value);
-              setError(null);
-            }}
-            showSoftInputOnFocus
-            onSubmitEditing={() => {
-              if (canSubmit) handleConfirm();
-            }}
-          />
-        </View>
-        {passwordHint ? (
-          <Text style={[typography.caption, { color: colors.onSurfaceVariant, lineHeight: 16 }]}>
-            {t("unlock.password_hint_label")} · {passwordHint}
-          </Text>
-        ) : null}
+      <View style={styles.passwordField}>
+        <FieldLabel>{t("unlock.password")}</FieldLabel>
+        <PasswordInput
+          ref={passwordRef}
+          value={password}
+          onChangeText={(value) => {
+            setPassword(value);
+            setError(null);
+          }}
+          showSoftInputOnFocus
+          onSubmitEditing={() => {
+            if (canSubmit) handleConfirm();
+          }}
+        />
       </View>
 
       {error ? (
@@ -221,6 +212,5 @@ export function VaultLifecycleModal({
 }
 
 const styles = StyleSheet.create({
-  passwordBlock: { gap: spacing.sm },
   passwordField: { gap: spacing.sm },
 });

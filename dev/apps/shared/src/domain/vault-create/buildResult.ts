@@ -31,8 +31,6 @@ export function buildCreateVaultResult(
       id: vaultId,
       display_name: displayName,
       order: draft.order,
-      password_hint: draft.passwordHint.trim(),
-      note: draft.note.trim(),
       hidden: draft.hidden,
     },
     storage: { ...draft.storage },
@@ -47,8 +45,6 @@ export function buildCreateVaultResult(
   return {
     vaultId,
     displayName,
-    note: draft.note.trim(),
-    passwordHint: draft.passwordHint.trim(),
     order: draft.order,
     storageMode: settings.storage.mode,
     settings,

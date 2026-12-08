@@ -133,9 +133,7 @@ pub(crate) fn default_recovered_config(id: String, display_name: String) -> Vaul
             id,
             display_name,
             order: 0,
-            note: String::new(),
             hidden: false,
-            password_hint: String::new(),
         },
         storage: crate::store::VaultStorage::default(),
         unlocked_folder,
@@ -391,6 +389,18 @@ display_name = "X"
     }
 
     #[test]
+    fn unknown_vault_fields_are_rejected() {
+        toml::from_str::<VaultIdentitySection>(
+            r#"
+id = "notes"
+display_name = "Notes"
+not_a_field = true
+"#,
+        )
+        .expect_err("unknown vault field");
+    }
+
+    #[test]
     fn unknown_security_fields_are_rejected() {
         toml::from_str::<VaultSecuritySection>("not_a_field = true")
             .expect_err("unknown security field");
@@ -612,9 +622,7 @@ path = "relative/backups"
                 id: "notes".into(),
                 display_name: "Notes".into(),
                 order: 2,
-                note: "hi".into(),
                 hidden: true,
-                password_hint: "".into(),
             },
             storage: VaultStorage::default(),
             unlocked_folder: crate::folder_list::unlocked::VaultUnlockedFolder {

@@ -18,8 +18,6 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
       id: "notes",
       display_name: "Notes",
       order: 4,
-      password_hint: "pet",
-      note: "tax year",
       hidden: true,
     },
     storage: { mode: "encrypted_dir", plain_files: "whole" },
@@ -62,13 +60,10 @@ describe("applyEmbeddedVaultSettings", () => {
       importFileName: "Notes.7z",
       importFilePath: "/tmp/Notes.7z",
       displayName: "Renamed",
-      note: "",
     };
     const snapshot = {
       ...draft,
       displayName: "Notes",
-      note: "",
-      passwordHint: "",
     };
     const next = applyEmbeddedVaultSettings(
       draft,
@@ -76,8 +71,7 @@ describe("applyEmbeddedVaultSettings", () => {
       snapshot,
     );
     expect(next.displayName).toBe("Renamed");
-    expect(next.note).toBe("tax year");
-    expect(next.passwordHint).toBe("pet");
+    expect(next.order).toBe(4);
     expect(next.hidden).toBe(true);
     expect(next.backup.mode).toBe("keep_all");
     expect(next.backup.skip_unchanged).toBe(false);
@@ -118,7 +112,7 @@ describe("applyEmbeddedVaultSettings", () => {
       snapshot,
     );
     expect(next.backup.mode).toBe("keep_last");
-    expect(next.note).toBe("tax year");
+    expect(next.order).toBe(4);
     expect(next.archiveKdf).toEqual({ memoryMib: 1024, passes: 8 });
   });
 
@@ -232,7 +226,7 @@ describe("parseEmbeddedVaultSettings", () => {
       settings: settings(),
     });
     expect(parsed?.kdf).toBeNull();
-    expect(parsed?.settings.vault.note).toBe("tax year");
+    expect(parsed?.settings.vault.order).toBe(4);
     expect(parseEmbeddedVaultSettings({ settings: settings() })?.kdf).toBeNull();
   });
 

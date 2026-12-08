@@ -78,7 +78,6 @@ interface VaultRowProps {
   /** Import, from More options: the Import into vault window. */
   onOpenImportInto: (vault: VaultListItem) => void;
   onOpenBackups: (vault: VaultListItem) => void;
-  onOpenNote: (vault: VaultListItem) => void;
   onOpenVaultInfo: (vault: VaultListItem) => void;
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
@@ -113,7 +112,6 @@ export function VaultRow({
   onExport,
   onOpenImportInto,
   onOpenBackups,
-  onOpenNote,
   onOpenVaultInfo,
   onPlainRecordRetry,
   onPlainRecordForget,
@@ -206,7 +204,6 @@ export function VaultRow({
       includeLockAction={false}
       layout={variant === "block" ? "column" : "row"}
       onOpenBackups={onOpenBackups}
-      onOpenNote={onOpenNote}
       onOpenVaultInfo={onOpenVaultInfo}
       onOpenSettings={onOpenSettings}
       onOpenDelete={onOpenDelete}

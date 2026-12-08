@@ -58,14 +58,14 @@ function switchOn(label: string): boolean {
 describe("the .7z field locks", () => {
   afterEach(cleanup);
 
-  it("locks the name and note, and says to test the password first", () => {
+  it("locks the name, and says to test the password first", () => {
     show("identity", sevenZip());
     expect(screen.getByRole("status").textContent).toBe(LOCK_NOTICE);
     expect(isDisabled("vault.name.label")).toBe(true);
-    expect(isDisabled("vault.create.note")).toBe(true);
+    expect(screen.getByText("vault.create.name_help")).toBeTruthy();
   });
 
-  it("unlocks them once the password test passes", () => {
+  it("unlocks it once the password test passes", () => {
     show("identity", sevenZip({ archivePasswordValidated: true }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(isDisabled("vault.name.label")).toBe(false);
@@ -106,10 +106,8 @@ describe("the .7z field locks", () => {
     expect(isDisabled("modal.settings.field.group.new_name")).toBe(false);
   });
 
-  it("locks the hint on the password step and leaves the .7z's password open", () => {
+  it("leaves the .7z's password open while settings are locked", () => {
     show("password", sevenZip());
-    expect(isDisabled("vault.create.password_hint")).toBe(true);
-    expect(screen.getByText("vault.create.password_hint_locked")).toBeDefined();
     expect(isDisabled("vault.create.archive_password")).toBe(false);
   });
 
@@ -126,7 +124,6 @@ describe("the .7z field locks", () => {
     cleanup();
     show("password", sevenZip({ archivePasswordValidated: true, archivePassword: "secret" }));
     expect(screen.getByRole("status").textContent).toBe("vault.create.password_no_settings");
-    expect(isDisabled("vault.create.password_hint")).toBe(false);
   });
 });
 

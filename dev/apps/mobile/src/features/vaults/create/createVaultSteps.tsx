@@ -21,8 +21,6 @@ import {
   groupAssignmentClearOption,
   NO_VAULT_GROUPS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
-  VAULT_NOTE_MAX_LENGTH,
-  VAULT_PASSWORD_HINT_MAX_LENGTH,
   type CreateVaultDraft,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
@@ -39,7 +37,6 @@ import { useCreateVaultService } from "@/platform/services";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import { LongTextInput } from "@/components/LongTextInput";
 import { PathField } from "@/components/PathField";
 import {
   Button,
@@ -433,6 +430,7 @@ function CreateVaultIdentityStep({
           <FieldLabel>
             {importNeedsRename ? t("vault.import.suggested_name") : t("vault.name.label")}
           </FieldLabel>
+          <FieldHint>{t("vault.create.name_help")}</FieldHint>
           <ThemedInput
             ref={bindFieldRef?.("displayName")}
             value={draft.displayName}
@@ -451,20 +449,6 @@ function CreateVaultIdentityStep({
             errors={createVaultErrorsForField(errors, "displayName").filter(
               (code) => code === "empty" || code === "duplicate",
             )}
-          />
-          <FieldLabel>{t("vault.create.note")}</FieldLabel>
-          <FieldHint>
-            {t("vault.create.note_help", { max: String(VAULT_NOTE_MAX_LENGTH) })}
-          </FieldHint>
-          <LongTextInput
-            ref={bindFieldRef?.("note")}
-            value={draft.note}
-            editable={!locked}
-            maxLength={VAULT_NOTE_MAX_LENGTH}
-            onFocus={() => onFieldFocus?.("note")}
-            onChangeText={(note) => onChange({ note })}
-            multiline
-            style={styles.multiline}
           />
         </View>
       </SettingsLockedFields>
@@ -509,7 +493,6 @@ function CreateVaultPasswordStep({
   const ownPasswordMissing = validateCreateVaultStep("password", draft, []).some(
     (code) => code === "password_empty" || code === "password_mismatch",
   );
-  const hintLocked = createVaultSettingsLocked(draft);
   const bindPassword = bindFieldRef?.("password");
 
   useEffect(() => {
@@ -659,21 +642,6 @@ function CreateVaultPasswordStep({
       ) : setsVaultPassword ? (
         vaultPasswordFields
       ) : null}
-      <FieldLabel>{t("vault.create.password_hint")}</FieldLabel>
-      <FieldHint>
-        {t(hintLocked ? "vault.create.password_hint_locked" : "vault.create.password_hint_help")}
-      </FieldHint>
-      <ThemedInput
-        ref={bindFieldRef?.("passwordHint")}
-        value={draft.passwordHint}
-        editable={!hintLocked}
-        maxLength={VAULT_PASSWORD_HINT_MAX_LENGTH}
-        onFocus={() => onFieldFocus?.("passwordHint")}
-        onChangeText={(passwordHint) => onChange({ passwordHint })}
-        returnKeyType="next"
-        submitBehavior="submit"
-        onSubmitEditing={() => onFieldSubmit?.("passwordHint")}
-      />
     </View>
   );
 }
@@ -879,7 +847,6 @@ function CreateVaultAdvancedStep({
 
 const styles = StyleSheet.create({
   fields: { gap: spacing.md },
-  multiline: { minHeight: 88, textAlignVertical: "top" },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm },
   fieldErrors: { gap: 2, marginTop: -spacing.sm },
   locked: { opacity: 0.6 },

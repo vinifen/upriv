@@ -48,7 +48,6 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       id: "notes",
       displayName: "Notes",
       session: "open",
-      passwordHint: "hint",
     }),
     settings: vaultSettingsFixture(),
     kdf: { memoryMib: 1536, passes: 4 },

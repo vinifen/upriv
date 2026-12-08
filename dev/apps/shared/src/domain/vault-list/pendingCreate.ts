@@ -10,17 +10,14 @@ import type { VaultListItem } from "./types";
  * `hidden` stays false so the row remains visible until the real list refresh.
  */
 export function buildCreatingVaultListItem(result: CreateVaultResult): VaultListItem {
-  const hint = result.passwordHint.trim();
   return {
     id: result.vaultId,
     displayName: result.displayName,
     session: null,
     storageMode: result.storageMode,
     order: result.order,
-    passwordHint: hint.length > 0 ? hint : undefined,
     lastAccessedWhen: "",
     lastAccessedAt: "",
-    note: result.note,
     kdf: result.kdf,
   };
 }

@@ -33,7 +33,6 @@ const CLOSED: VaultListItem = {
   storageMode: "encrypted_dir",
   lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
-  note: "",
 };
 
 const PHOTOS = { path: "/home/a/Photos", fileName: "Photos" };

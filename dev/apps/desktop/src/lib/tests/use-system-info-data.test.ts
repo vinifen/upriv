@@ -20,7 +20,6 @@ function vaultItem(id: string, session: VaultListItem["session"] = null): VaultL
     storageMode: "encrypted_dir",
     lastAccessedWhen: "—",
     lastAccessedAt: "2026-01-01T00:00:00.000Z",
-    note: "",
   };
 }
 
@@ -102,7 +101,7 @@ describe("useSystemInfoData", () => {
     expect(resolveCount).toBe(1);
     expect(result.current.snapshot?.root).toEqual(foundRoot());
 
-    rerender({ vaults: [{ ...vaultItem("a"), note: "touched" }] });
+    rerender({ vaults: [{ ...vaultItem("a"), order: 2 }] });
     await act(async () => {
       await Promise.resolve();
     });

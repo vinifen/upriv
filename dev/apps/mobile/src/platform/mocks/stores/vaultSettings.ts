@@ -6,8 +6,6 @@ const DEFAULTS: VaultSettingsConfig = {
     id: "",
     display_name: "",
     order: 0,
-    password_hint: "",
-    note: "",
     hidden: false,
   },
   storage: { mode: "encrypted_dir", plain_files: "chosen" },
@@ -49,8 +47,6 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
     vault: {
       display_name: "My Encrypted Notes",
       order: 1,
-      password_hint: "hint: childhood street",
-      note: "Daily scratch pad — sync after laptop backup.",
       id: "my-encrypted-notes",
     },
     backup: { enabled: true, mode: "keep_last", keep_last: 1 },
@@ -61,7 +57,6 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
     vault: {
       display_name: "Vault ExaMple 2",
       order: 2,
-      password_hint: "Example passphrase reminder",
       id: "vault-example-2",
     },
     backup: { enabled: true, mode: "keep_all" },
@@ -72,8 +67,6 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
     vault: {
       display_name: "Cold Storage",
       order: 3,
-      password_hint: "Winter project archive",
-      note: "Mock demo: open fails — insufficient RAM.",
       id: "cold-storage",
     },
   },
@@ -81,7 +74,6 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
     vault: {
       display_name: "Personal Photos",
       order: 4,
-      note: "RAW exports only; JPEG previews live elsewhere.",
       id: "personal-photos",
     },
   },

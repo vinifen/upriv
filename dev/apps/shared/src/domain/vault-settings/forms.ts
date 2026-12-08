@@ -8,15 +8,12 @@ export interface ChangePasswordFieldsState {
   currentPassword: string;
   newPassword: string;
   confirmPassword: string;
-  /** The vault's hint once the change is made; empty for none. Optional. */
-  passwordHint: string;
 }
 
 export const EMPTY_CHANGE_PASSWORD_FIELDS: ChangePasswordFieldsState = {
   currentPassword: "",
   newPassword: "",
   confirmPassword: "",
-  passwordHint: "",
 };
 
 /** The Unlock effort screen: the password, then Memory to open and Passes. */
@@ -30,8 +27,7 @@ export function changePasswordFormIsDirty(fields: ChangePasswordFieldsState): bo
   return (
     fields.currentPassword.length > 0 ||
     fields.newPassword.length > 0 ||
-    fields.confirmPassword.length > 0 ||
-    fields.passwordHint.length > 0
+    fields.confirmPassword.length > 0
   );
 }
 

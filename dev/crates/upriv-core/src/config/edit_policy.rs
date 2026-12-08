@@ -192,11 +192,11 @@ mod storage_tests {
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&vault_dir).unwrap();
         after.storage = PLAIN_WHOLE;
-        after.vault.note = "kept".into();
+        after.vault.order = 7;
         save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default()).unwrap();
         assert_eq!(stored_storage(&root), VaultStorage::default());
         let saved = crate::config::load_vault_config(&vault_dir).unwrap();
-        assert_eq!(saved.vault.note, "kept");
+        assert_eq!(saved.vault.order, 7);
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default())
@@ -226,11 +226,11 @@ mod storage_tests {
         // A form that never saw the mark cannot clear it.
         let mut after = marked.clone();
         after.importing = None;
-        after.vault.note = "kept".into();
+        after.vault.order = 7;
         save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default()).unwrap();
         let saved = crate::config::load_vault_config(&vault_dir).unwrap();
         assert_eq!(saved.importing, Some(mark));
-        assert_eq!(saved.vault.note, "kept");
+        assert_eq!(saved.vault.order, 7);
     }
 }
 
@@ -386,41 +386,41 @@ mode = "encrypted_dir"
         save_vault_config_checked(&root, "notes", &stale, &this_device_rows(vec![row])).unwrap();
 
         let mut later = stale.clone();
-        later.vault.note = "still saves".into();
+        later.vault.order = 9;
         save_vault_config_checked(&root, "notes", &later, &VaultListChanges::default())
-            .expect("a note saves");
+            .expect("order saves");
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_eq!(saved.vault.note, "still saves");
+        assert_eq!(saved.vault.order, 9);
         assert_eq!(saved.backup.devices.rows_here(this_device()).len(), 1);
     }
 
     #[test]
-    fn closed_session_allows_note_save() {
+    fn closed_session_allows_order_save() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
-        after.vault.note = "ok when closed".into();
+        after.vault.order = 5;
         save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default())
-            .expect("note when closed");
+            .expect("order when closed");
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_eq!(saved.vault.note, "ok when closed");
+        assert_eq!(saved.vault.order, 5);
     }
 
     #[test]
-    fn open_session_allows_note_save() {
+    fn open_session_allows_order_save() {
         let (_tmp, root) = vault_root_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
-        after.vault.note = "ok while open".into();
+        after.vault.order = 6;
         save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default())
-            .expect("note anytime");
+            .expect("order anytime");
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_eq!(saved.vault.note, "ok while open");
+        assert_eq!(saved.vault.order, 6);
         close_vault(&root, "notes").expect("close");
     }
 
@@ -501,12 +501,12 @@ mode = "encrypted_dir"
         let before = crate::config::load_vault_config(&dir).unwrap();
         let _preparing = PreparingGuard::enter_exclusive(&dir).unwrap();
         let mut after = before.clone();
-        after.vault.note = "during a password change".into();
+        after.vault.order = 42;
         let err = save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default())
             .unwrap_err();
         assert!(matches!(err, UprivError::VaultBusy));
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_eq!(saved.vault.note, before.vault.note);
+        assert_eq!(saved.vault.order, before.vault.order);
     }
 
     #[test]
@@ -534,14 +534,14 @@ mode = "encrypted_dir"
             .recv_timeout(Duration::from_secs(5))
             .expect("directory lock held");
         let mut after = crate::config::load_vault_config(&dir).unwrap();
-        after.vault.note = "while locked".into();
+        after.vault.order = 42;
         let err = save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default())
             .unwrap_err();
         assert!(matches!(err, UprivError::VaultBusy));
         let _ = release_tx.send(());
         join.join().expect("lock thread").expect("directory lock");
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_ne!(saved.vault.note, "while locked");
+        assert_ne!(saved.vault.order, 42);
     }
 
     #[test]
@@ -559,11 +559,11 @@ mode = "encrypted_dir"
         disk.security.password_changed_at = Some("2026-01-02T00:00:00.000Z".into());
         crate::config::save_vault_config(&dir, &disk).unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
-        after.vault.note = "kept".into();
+        after.vault.order = 7;
         after.security.password_changed_at = None;
         save_vault_config_checked(&root, "notes", &after, &VaultListChanges::default()).unwrap();
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_eq!(saved.vault.note, "kept");
+        assert_eq!(saved.vault.order, 7);
         assert_eq!(
             saved.security.password_changed_at.as_deref(),
             Some("2026-01-02T00:00:00.000Z")

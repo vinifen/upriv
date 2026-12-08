@@ -26,7 +26,7 @@ describe("a leftover plaintext folder", () => {
 
   it("leaves everything else editable", () => {
     expect(vaultConfigEditAllowed("backup", row)).toBe(true);
-    expect(vaultConfigEditAllowed("vault.note", row)).toBe(true);
+    expect(vaultConfigEditAllowed("vault.order", row)).toBe(true);
   });
 
   it("does not lock a recovery with no leftover", () => {
@@ -227,9 +227,9 @@ describe("configEditGateAllows", () => {
 });
 
 describe("vaultConfigEditAllowed", () => {
-  it("allows note while open; blocks quiet edits, the changes, and delete", () => {
+  it("allows order while open; blocks quiet edits, the changes, and delete", () => {
     const open = vaultRowFixture({ id: "notes", session: "open" });
-    expect(vaultConfigEditAllowed("vault.note", open)).toBe(true);
+    expect(vaultConfigEditAllowed("vault.order", open)).toBe(true);
     expect(vaultConfigEditAllowed("vault.display_name", open)).toBe(false);
     expect(vaultConfigEditAllowed("action.change_password", open)).toBe(false);
     expect(vaultConfigEditAllowed("action.finish_password_change", open)).toBe(false);

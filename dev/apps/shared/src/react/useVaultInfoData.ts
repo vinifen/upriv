@@ -195,8 +195,6 @@ export function useVaultInfoData({
     vault?.session,
     vault?.storageMode,
     vault?.displayName,
-    vault?.note,
-    vault?.passwordHint,
     vault?.order,
     vault?.lastAccessedWhen,
     vault?.lastAccessedAt,

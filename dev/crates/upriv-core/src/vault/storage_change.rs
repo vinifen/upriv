@@ -283,7 +283,7 @@ mod tests {
         let (_tmp, root, folder) = notes();
         change(&root, PW, PLAIN_WHOLE).unwrap();
         let next: &[u8] = b"next-pass-ok";
-        crate::vault::change_vault_password(&root, "notes", PW, next, false, "", &test_job_id())
+        crate::vault::change_vault_password(&root, "notes", PW, next, false, &test_job_id())
             .unwrap();
         crate::vault::change_vault_kdf(&root, "notes", next, OTHER_KDF, &test_job_id()).unwrap();
         let opened = open_vault(&root, "notes", next).unwrap();

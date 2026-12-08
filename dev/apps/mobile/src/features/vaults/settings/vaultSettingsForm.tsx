@@ -5,8 +5,6 @@ import {
   IDLE_AUTO_CLOSE_MINUTES_MAX,
   IDLE_AUTO_CLOSE_MINUTES_MIN,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
-  VAULT_NOTE_MAX_LENGTH,
-  VAULT_PASSWORD_HINT_MAX_LENGTH,
   VAULT_SETTINGS_SECTIONS,
   type AppSettingsConfig,
   type DeviceGroups,
@@ -26,7 +24,6 @@ import {
   kdfChoiceFromCost,
   requireVaultConfigEditLockedI18nKey,
 } from "@upriv/shared";
-import { LongTextInput } from "@/components/LongTextInput";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
@@ -227,11 +224,11 @@ function VaultSection({
       <FieldLabel disabled={displayNameLocked}>
         {t("modal.settings.field.vault.display_name")}
       </FieldLabel>
-      {displayNameLocked ? (
-        <FieldHint>
-          {t(requireVaultConfigEditLockedI18nKey("vault.display_name", editHold))}
-        </FieldHint>
-      ) : null}
+      <FieldHint>
+        {displayNameLocked
+          ? t(requireVaultConfigEditLockedI18nKey("vault.display_name", editHold))
+          : t("modal.settings.field.vault.display_name_help")}
+      </FieldHint>
       <ThemedInput
         value={config.display_name}
         maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
@@ -271,24 +268,6 @@ function VaultSection({
       <FieldLabel>{t("modal.settings.field.vault.order")}</FieldLabel>
       <FieldHint>{t("modal.settings.field.vault.order_help")}</FieldHint>
       <IntegerInput min={0} value={config.order} onChange={(order) => onChange({ order })} />
-      <FieldLabel>{t("modal.settings.password_hint")}</FieldLabel>
-      <FieldHint>{t("modal.settings.field.vault.password_hint_help")}</FieldHint>
-      <ThemedInput
-        value={config.password_hint}
-        maxLength={VAULT_PASSWORD_HINT_MAX_LENGTH}
-        onChangeText={(password_hint) => onChange({ password_hint })}
-      />
-      <FieldLabel>{t("modal.settings.note")}</FieldLabel>
-      <FieldHint>
-        {t("modal.settings.field.vault.note_help", { max: String(VAULT_NOTE_MAX_LENGTH) })}
-      </FieldHint>
-      <LongTextInput
-        value={config.note}
-        maxLength={VAULT_NOTE_MAX_LENGTH}
-        onChangeText={(note) => onChange({ note })}
-        multiline
-        style={styles.multiline}
-      />
       <SwitchRow
         label={t("modal.settings.field.vault.hidden")}
         hint={
@@ -605,5 +584,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  multiline: { minHeight: 88, textAlignVertical: "top" },
 });

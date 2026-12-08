@@ -1,7 +1,6 @@
 import { useId } from "react";
 import {
   requireVaultConfigEditLockedI18nKey,
-  VAULT_PASSWORD_HINT_MAX_LENGTH,
   type ChangePasswordFieldsState,
   type PasswordWeakness,
 } from "@upriv/shared";
@@ -45,7 +44,6 @@ export function VaultChangePasswordFields({
   const newId = useId();
   const weaknessId = useId();
   const confirmId = useId();
-  const hintId = useId();
 
   const passwordsMatch =
     fields.newPassword.length > 0 && fields.newPassword === fields.confirmPassword;
@@ -117,24 +115,6 @@ export function VaultChangePasswordFields({
           {t("vault.change_password.same_as_current")}
         </p>
       ) : null}
-
-      <SettingsField
-        label={t("vault.change_password.hint")}
-        htmlFor={hintId}
-        hint={t("vault.change_password.hint_help")}
-        disabled={blocked}
-      >
-        <input
-          id={hintId}
-          type="text"
-          value={fields.passwordHint}
-          maxLength={VAULT_PASSWORD_HINT_MAX_LENGTH}
-          disabled={blocked}
-          onChange={(e) => onChange({ passwordHint: e.target.value })}
-          autoComplete="off"
-          className={settingsControlClass}
-        />
-      </SettingsField>
 
       <SwitchRow
         checked={backUpFirst}

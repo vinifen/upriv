@@ -10,10 +10,8 @@
     "no_open_session"
   ],
   "vault": {
-    "vault.note": "anytime",
     "vault.order": "anytime",
     "vault.hidden": "anytime",
-    "vault.password_hint": "anytime",
     "group.assignment": "anytime",
     "auto_close": "anytime",
     "file_manager": "anytime",

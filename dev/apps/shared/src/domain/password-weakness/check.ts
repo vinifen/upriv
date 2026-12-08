@@ -31,12 +31,8 @@ export const PASSWORD_WEAKNESS_I18N_KEYS = {
 } as const satisfies Record<PasswordWeakness, I18nKey>;
 
 /** What anyone with a copy of the vault can read without its password. */
-export function vaultPublicText(vault: {
-  displayName: string;
-  passwordHint: string;
-  note: string;
-}): string[] {
-  return [vault.displayName, vault.passwordHint, vault.note];
+export function vaultPublicText(vault: { displayName: string }): string[] {
+  return [vault.displayName];
 }
 
 /** A digit comes from ten choices, so it is worth half a letter. */

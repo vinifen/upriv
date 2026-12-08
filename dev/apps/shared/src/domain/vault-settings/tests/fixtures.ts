@@ -16,8 +16,6 @@ export function vaultSettingsFixture(
       id: "demo",
       display_name: "Demo",
       order: 1,
-      password_hint: "",
-      note: "",
       hidden: false,
       ...overrides.vault,
     },

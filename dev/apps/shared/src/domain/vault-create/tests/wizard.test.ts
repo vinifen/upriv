@@ -52,7 +52,9 @@ describe("resolveCreateVaultFocusTarget", () => {
   });
 
   it("restores where the user left off", () => {
-    expect(resolveCreateVaultFocusTarget("identity", "note", true, draft)).toBe("note");
+    expect(resolveCreateVaultFocusTarget("password", "passwordConfirm", true, draft)).toBe(
+      "passwordConfirm",
+    );
   });
 
   it("restores the vault's own password only while a new one is chosen", () => {
@@ -73,20 +75,27 @@ describe("resolveCreateVaultFocusTarget", () => {
     );
   });
 
-  it("leaves the fields the .7z's test locks until it passes", () => {
+  it("leaves the display name locked until the .7z's test passes", () => {
     const untested = sevenZip();
     expect(resolveCreateVaultFocusTarget("identity", undefined, false, untested)).toBeNull();
-    expect(resolveCreateVaultFocusTarget("password", "passwordHint", true, untested)).toBeNull();
+    expect(resolveCreateVaultFocusTarget("identity", "displayName", true, untested)).toBeNull();
     const tested = sevenZip({ archivePasswordValidated: true });
     expect(resolveCreateVaultFocusTarget("identity", undefined, false, tested)).toBe("displayName");
-    expect(resolveCreateVaultFocusTarget("password", "passwordHint", true, tested)).toBe(
-      "passwordHint",
+    expect(resolveCreateVaultFocusTarget("identity", "displayName", true, tested)).toBe(
+      "displayName",
     );
   });
 
   it("returns null for steps without a text field", () => {
     expect(resolveCreateVaultFocusTarget("source", undefined, false, draft)).toBeNull();
     expect(resolveCreateVaultFocusTarget("advanced", undefined, false, draft)).toBeNull();
+    const storeZip = createVaultDraftFixture([], {
+      source: "import",
+      importFileName: "Notes-upriv.zip",
+      importFilePath: "/home/me/Notes-upriv.zip",
+      zipLayout: "store",
+    });
+    expect(resolveCreateVaultFocusTarget("password", undefined, false, storeZip)).toBeNull();
   });
 });
 
@@ -97,7 +106,7 @@ describe("resolveCreateVaultNextKeyField", () => {
     );
   });
 
-  it("skips valid and optional fields, then runs Next", () => {
+  it("skips valid fields, then runs Next", () => {
     expect(resolveCreateVaultNextKeyField("password", "password", [])).toBeNull();
     expect(resolveCreateVaultNextKeyField("identity", "displayName", [])).toBeNull();
   });
@@ -113,7 +122,7 @@ describe("resolveCreateVaultNextKeyField", () => {
   });
 
   it("goes back to an earlier invalid field", () => {
-    expect(resolveCreateVaultNextKeyField("password", "passwordHint", ["password_empty"])).toBe(
+    expect(resolveCreateVaultNextKeyField("password", "passwordConfirm", ["password_empty"])).toBe(
       "password",
     );
   });

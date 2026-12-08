@@ -108,13 +108,12 @@ describe("the Unlock effort form", () => {
 });
 
 describe("changePasswordFormIsDirty", () => {
-  it("is dirty when any field is filled, the hint too", () => {
+  it("is dirty when any password field is filled", () => {
     expect(changePasswordFormIsDirty(EMPTY_CHANGE_PASSWORD_FIELDS)).toBe(false);
     for (const patch of [
       { currentPassword: "x" },
       { newPassword: "y" },
       { confirmPassword: "z" },
-      { passwordHint: "h" },
     ]) {
       expect(changePasswordFormIsDirty({ ...EMPTY_CHANGE_PASSWORD_FIELDS, ...patch })).toBe(true);
     }

@@ -143,11 +143,8 @@ export function useCreateVaultWizard<
   );
   const view = useMemo(() => selectCreateVaultWizardView(state, context), [state, context]);
 
-  const { displayName, passwordHint, note } = state.draft;
-  const vaultText = useMemo(
-    () => vaultPublicText({ displayName, passwordHint, note }),
-    [displayName, passwordHint, note],
-  );
+  const { displayName } = state.draft;
+  const vaultText = useMemo(() => vaultPublicText({ displayName }), [displayName]);
   const passwordWeakness = usePasswordWeakness(
     createVaultNewPassword(state.draft) ?? "",
     vaultText,

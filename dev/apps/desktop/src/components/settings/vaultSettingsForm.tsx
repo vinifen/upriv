@@ -13,8 +13,6 @@ import {
   IDLE_AUTO_CLOSE_MINUTES_MAX,
   IDLE_AUTO_CLOSE_MINUTES_MIN,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
-  VAULT_NOTE_MAX_LENGTH,
-  VAULT_PASSWORD_HINT_MAX_LENGTH,
   besideFolder,
   compressionPresetFromSevenZip,
   dataFolderBackupsFolder,
@@ -154,8 +152,6 @@ export function VaultSettingsVaultSection({
   const { t } = useTranslation();
   const displayNameId = useId();
   const orderId = useId();
-  const hintId = useId();
-  const noteId = useId();
   const hiddenId = useId();
   const confirmDeleteId = useId();
 
@@ -168,7 +164,7 @@ export function VaultSettingsVaultSection({
         hint={
           displayNameLocked
             ? t(requireVaultConfigEditLockedI18nKey("vault.display_name", editHold))
-            : undefined
+            : t("modal.settings.field.vault.display_name_help")
         }
       >
         <input
@@ -215,35 +211,6 @@ export function VaultSettingsVaultSection({
           value={config.order}
           onChange={(order) => onChange({ order })}
           className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
-        />
-      </SettingsField>
-      <SettingsField
-        label={t("modal.settings.password_hint")}
-        htmlFor={hintId}
-        hint={t("modal.settings.field.vault.password_hint_help")}
-      >
-        <input
-          id={hintId}
-          type="text"
-          value={config.password_hint}
-          maxLength={VAULT_PASSWORD_HINT_MAX_LENGTH}
-          onChange={(e) => onChange({ password_hint: e.target.value })}
-          className={settingsControlClass}
-          autoComplete="off"
-        />
-      </SettingsField>
-      <SettingsField
-        label={t("modal.settings.note")}
-        htmlFor={noteId}
-        hint={t("modal.settings.field.vault.note_help", { max: VAULT_NOTE_MAX_LENGTH })}
-      >
-        <textarea
-          id={noteId}
-          value={config.note}
-          maxLength={VAULT_NOTE_MAX_LENGTH}
-          rows={3}
-          onChange={(e) => onChange({ note: e.target.value })}
-          className={[settingsControlClass, "resize-y"].join(" ")}
         />
       </SettingsField>
       <SwitchRow

@@ -98,8 +98,8 @@ export function coverCommonWords(folded: readonly string[], coverage: Coverage):
 
 /**
  * Each entry whole, and its words and numbers: `Summer2024!` gives `summer` and
- * `2024`. An entry is read as far as a password is, so a long note costs a
- * keystroke no more than a short one.
+ * `2024`. An entry is read as far as a password is, so each keystroke stays
+ * bounded.
  */
 function knownWords(entries: readonly string[]): Set<string> {
   const words = new Set<string>();

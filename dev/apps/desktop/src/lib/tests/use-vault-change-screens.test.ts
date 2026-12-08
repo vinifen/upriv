@@ -209,14 +209,12 @@ describe("useVaultChangeScreens", () => {
     expect(opts.passwordChange.change).not.toHaveBeenCalled();
 
     act(() => result.current.password.edit({ confirmPassword: "new-pass-word-1" }));
-    act(() => result.current.password.edit({ passwordHint: "the new one" }));
     act(() => result.current.password.setBackUpFirst(false));
     act(() => result.current.password.submit());
     expect(opts.passwordChange.change).toHaveBeenCalledWith("notes", {
       currentPassword: "old-pass-word",
       newPassword: "new-pass-word-1",
       backUpFirst: false,
-      passwordHint: "the new one",
     });
   });
 

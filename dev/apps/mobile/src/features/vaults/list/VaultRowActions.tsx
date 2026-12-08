@@ -47,7 +47,6 @@ interface VaultRowActionsProps {
   pipelineListStatus?: import("@upriv/shared").VaultPipelineListStatus;
   includeLockAction?: boolean;
   onOpenBackups: (vault: VaultListItem) => void;
-  onOpenNote: (vault: VaultListItem) => void;
   onOpenVaultInfo: (vault: VaultListItem) => void;
   onOpenSettings: (vault: VaultListItem, area: VaultSettingsAreaId) => void;
   /** The Delete vault window, the last entry of the Settings menu. */
@@ -75,7 +74,6 @@ export function VaultRowActions({
   pipelineListStatus,
   includeLockAction = false,
   onOpenBackups,
-  onOpenNote,
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
@@ -209,14 +207,6 @@ export function VaultRowActions({
             disabled={controls.moreMenuBlocked}
             onPress={() => onOpenBackups(vault)}
           />
-          {controls.noteHidden ? null : (
-            <MenuActionItem
-              icon="note"
-              label={t("action.note")}
-              disabled={controls.noteBlocked}
-              onPress={() => onOpenNote(vault)}
-            />
-          )}
           {isOpen || closeNowOffered ? (
             <MenuActionItem
               icon="lock"

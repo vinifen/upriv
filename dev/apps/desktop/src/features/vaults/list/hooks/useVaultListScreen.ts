@@ -17,7 +17,6 @@ import type {
   CreateVaultResult,
 } from "@upriv/shared";
 import {
-  APP_SETTINGS_ERROR_I18N_KEYS,
   DEFAULT_DELETE_MODE,
   RpcError,
   VAULT_ERROR_CODES,
@@ -162,7 +161,6 @@ export function useVaultListScreen() {
     [baseShowError, reportVaultRootIntegrityFailure],
   );
   const daemonReady = useDaemonReady();
-  const noteSaveGenerationRef = useRef<Map<string, number>>(new Map());
   const blockOpenVaultIdsRef = useRef(new Set<string>());
   const groupedOrderGenRef = useRef<Map<string, number>>(new Map());
   const rowControlsRef = useRef(new Map<string, ReturnType<typeof vaultRowControls>>());
@@ -397,7 +395,6 @@ export function useVaultListScreen() {
     draggingId,
     dragOverId,
     dragPointer,
-    updateNote,
     removeVault,
     addVault,
     touchSessionWrite,
@@ -1575,7 +1572,6 @@ export function useVaultListScreen() {
     modals.dataFolderOpen ||
     modals.logsOpen ||
     modals.helpOpen ||
-    modals.noteVaultId ||
     modals.backupVaultId ||
     modals.settingsVaultId ||
     modals.deleteVaultId ||
@@ -1590,43 +1586,6 @@ export function useVaultListScreen() {
     onAcceptImportPackage: handleDroppedImportPackage,
   });
 
-  const handleNoteChange = useCallback(
-    async (vaultId: string, note: string): Promise<boolean> => {
-      if (rowControlsRef.current.get(vaultId)?.noteBlocked) return false;
-      if (!vaultService.canPersistSettings) {
-        showError(
-          new RpcError("not_implemented", "Vault note save is not implemented"),
-          APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED,
-        );
-        return false;
-      }
-      const previous = vaults.find((item) => item.id === vaultId)?.note ?? "";
-      updateNote(vaultId, note);
-      const nextGeneration = (noteSaveGenerationRef.current.get(vaultId) ?? 0) + 1;
-      noteSaveGenerationRef.current.set(vaultId, nextGeneration);
-
-      try {
-        const settings = await vaultService.getSettings(vaultId);
-        if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-        if (!settings) {
-          throw new RpcError(VAULT_ERROR_CODES.NOT_FOUND, `vault settings not found: ${vaultId}`);
-        }
-        await vaultService.registerSettings(vaultId, {
-          ...settings,
-          vault: { ...settings.vault, note },
-        });
-        if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-        return true;
-      } catch (error) {
-        if (noteSaveGenerationRef.current.get(vaultId) !== nextGeneration) return false;
-        updateNote(vaultId, previous);
-        showError(error, APP_SETTINGS_ERROR_I18N_KEYS.SAVE_FAILED);
-        return false;
-      }
-    },
-    [showError, updateNote, vaultService, vaults],
-  );
-
   /** The vault's folder is gone: drop its row, its place in a group, and its windows. */
   function forgetDeletedVault(vaultId: string) {
     lifecycle.handleVaultDelete(vaultId);
@@ -1636,7 +1595,6 @@ export function useVaultListScreen() {
       modals.setSettingsVaultId(null);
       modals.setSettingsArea(null);
     }
-    if (modals.noteVaultId === vaultId) modals.setNoteVaultId(null);
     if (modals.backupVaultId === vaultId) modals.setBackupVaultId(null);
     if (modals.vaultInfoVaultId === vaultId) modals.setVaultInfoVaultId(null);
     if (modals.deleteVaultId === vaultId) modals.setDeleteVaultId(null);
@@ -2036,7 +1994,6 @@ export function useVaultListScreen() {
       onCreateFromScratch: handleCreateFromScratch,
       onImportPackage: handleImportPackage,
       onOpenBackups: modals.setBackupVaultId,
-      onOpenNote: modals.setNoteVaultId,
       onOpenVaultInfo: modals.setVaultInfoVaultId,
       onOpenSettings: openSettings,
       onOpenDelete: modals.setDeleteVaultId,
@@ -2199,15 +2156,6 @@ export function useVaultListScreen() {
         }
         setLeftOutImport(null);
       },
-    },
-    note: {
-      vault: modals.noteVault,
-      open: modals.noteVaultId !== null,
-      onClose: () => modals.setNoteVaultId(null),
-      onNoteChange: handleNoteChange,
-      saveHeld:
-        modals.noteVault != null &&
-        vaultRowControls(modals.noteVault, pipelineListStatus).noteBlocked,
     },
     backups: {
       vault: modals.backupVault,

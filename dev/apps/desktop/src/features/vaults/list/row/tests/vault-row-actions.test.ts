@@ -58,7 +58,6 @@ function show(
     vault,
     pipelineListStatus,
     onOpenBackups: () => {},
-    onOpenNote: () => {},
     onOpenVaultInfo: () => {},
     onExportVault: () => {},
     onOpenFileManager: () => {},
@@ -213,7 +212,6 @@ describe("Import in More options", () => {
     fireEvent.click(moreButton());
     expect(menuItem("action.import_into")?.disabled).toBe(false);
     expect(menuItem("action.backups")?.disabled).toBe(false);
-    expect(menuItem("action.note")).toBeNull();
   });
 });
 

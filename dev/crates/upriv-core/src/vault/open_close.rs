@@ -1524,7 +1524,6 @@ mode = "encrypted_dir"
             b"pass-word-ok",
             b"pass-word-new",
             true,
-            "",
             &job()
         )));
         assert!(locked(crate::vault::rename_vault(
@@ -2596,7 +2595,6 @@ mode = "encrypted_dir"
             b"pass-word-ok",
             b"pass-word-new",
             false,
-            "",
             &crate::test_support::test_job_id(),
         )
         .unwrap();
@@ -2617,7 +2615,6 @@ mode = "encrypted_dir"
             b"pass-word-new",
             b"pass-word-third",
             false,
-            "",
             &crate::test_support::test_job_id(),
         )
         .unwrap();
@@ -2676,7 +2673,6 @@ mode = "encrypted_dir"
             b"pass-word-ok",
             b"pass-word-new",
             false,
-            "",
             &crate::test_support::test_job_id(),
         )
         .unwrap();
@@ -3796,7 +3792,6 @@ mod erase_tests {
             PW,
             b"next-pass-ok",
             true,
-            "",
             &test_job_id(),
         )
         .unwrap();

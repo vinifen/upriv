@@ -88,11 +88,9 @@ export interface CreateVaultDraft {
    */
   importZipProbeFailed: boolean;
   displayName: string;
-  note: string;
   /** The new vault's own password, with its confirmation. */
   password: string;
   passwordConfirm: string;
-  passwordHint: string;
   /** The password that opens the chosen `.7z`, tested before the steps after it. */
   archivePassword: string;
   archivePasswordValidated: boolean;
@@ -138,8 +136,6 @@ export interface CreateVaultDraft {
 export interface CreateVaultResult {
   vaultId: string;
   displayName: string;
-  note: string;
-  passwordHint: string;
   order: number;
   storageMode: VaultSettingsConfig["storage"]["mode"];
   settings: VaultSettingsConfig;
