@@ -70,8 +70,18 @@ export function resolveExistingOsDirectory(
 }
 
 /**
+ * macOS opens a folder whose name has an extension with the app that claims
+ * that type: an `.app` runs, a `.prefPane` or a `.saver` installs. A plain-text
+ * vault can hold any of them, so such a folder is revealed, as a file is.
+ */
+function opensAsPackage(target: string, platform: NodeJS.Platform): boolean {
+  return platform === "darwin" && path.posix.extname(target) !== "";
+}
+
+/**
  * Open `target` in Finder / Explorer / the desktop file manager.
- * Files are revealed (selected); directories open as the folder itself.
+ * Files, and macOS packages ({@link opensAsPackage}), are revealed (selected); other
+ * directories open as the folder itself.
  * Missing leaves walk up to an existing parent so a just-imported path still works.
  */
 export async function revealOsPathInFileManager(
@@ -82,7 +92,7 @@ export async function revealOsPathInFileManager(
 ): Promise<void> {
   const current = resolveExistingOsPath(target, fs, platform);
   const stat = fs.statSync(current);
-  if (stat.isDirectory()) {
+  if (stat.isDirectory() && !opensAsPackage(current, platform)) {
     const err = await shell.openPath(current);
     if (err) {
       throw new Error(`open_path_failed: ${err}`);

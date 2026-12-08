@@ -16,6 +16,7 @@ function entry(key: string, saved = false): VaultBackupEntry {
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    nameRoom: null,
   };
 }
 
@@ -59,7 +60,6 @@ describe("backupListSections", () => {
   it("shows a folder that holds only zips whose delete did not finish", () => {
     const unfinished = {
       key: "f1/20260101000000-notes.zip",
-      stamp: "20260101000000",
       fileName: "20260101000000-notes.zip",
       name: "",
       saved: false,

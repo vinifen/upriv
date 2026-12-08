@@ -1,6 +1,7 @@
-//! `.upriv-config/`: the folder a `.7z` or a plain-text `.zip` keeps in its
-//! package folder, beside the vault folder, so the vault folder holds the
-//! vault's own files and nothing else (`super::package`).
+//! `.upriv-meta/` of a `.7z` or a plain-text `.zip`: the folder its package
+//! keeps beside the vault folder, so the vault folder holds the vault's own
+//! files and nothing else (`super::package`). A backup keeps its
+//! `.upriv-backup.json` there (`super::backup_meta`).
 //!
 //! An export writes it only when a toggle asks for what it carries: `config.toml`
 //! (the same bytes a store zip carries) and `.upriv-workspace.json` (the file
@@ -18,8 +19,7 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::store::{
-    read_logical_file, VaultIndex, EXPORT_CONFIG_DIR, INTERNAL_WORKSPACE_FILE,
-    VAULT_FS_MAX_INLINE_BYTES,
+    read_logical_file, VaultIndex, INTERNAL_WORKSPACE_FILE, META_DIR, VAULT_FS_MAX_INLINE_BYTES,
 };
 
 use super::embedded_settings::{
@@ -31,43 +31,43 @@ use super::welcome::{seal_welcome_if_absent, VaultWelcome};
 
 const SETTINGS_FILE: &str = "config.toml";
 const README_FILE: &str = "README.md";
-const README_TEXT: &str = include_str!("CONFIG-FOLDER-README.md");
+const README_TEXT: &str = include_str!("META-FOLDER-README.md");
 
 /// Far above any real `config.toml`. Only this much of a carried one is read.
 const SETTINGS_MAX_BYTES: u64 = 1024 * 1024;
 
-/// What an export puts in `.upriv-config/` beside the vault folder.
+/// What an export puts in `.upriv-meta/` beside the vault folder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExportInclude {
     pub workspace: bool,
     pub settings: bool,
 }
 
-/// One file of `.upriv-config/`, held in RAM until it is packed.
-pub(crate) struct ConfigFile {
+/// One file of `.upriv-meta/`, held in RAM until it is packed.
+pub(crate) struct MetaFile {
     name: &'static str,
     pub(crate) bytes: Zeroizing<Vec<u8>>,
 }
 
-impl ConfigFile {
+impl MetaFile {
     /// Its path from the package folder (`Package::beside`).
     pub(crate) fn path(&self) -> String {
-        format!("{EXPORT_CONFIG_DIR}/{}", self.name)
+        format!("{META_DIR}/{}", self.name)
     }
 }
 
 /// The files `include` asks for, settings first: a `.7z` password test reads
 /// only the first member. Empty when there is nothing to carry, so the export
 /// holds the vault's files and no folder.
-pub(crate) fn config_folder_files(
+pub(crate) fn meta_folder_files(
     vault_dir: &Path,
     source: LogicalSource<'_>,
     index: &VaultIndex,
     include: ExportInclude,
-) -> Result<Vec<ConfigFile>> {
+) -> Result<Vec<MetaFile>> {
     let mut files = Vec::new();
     if include.settings {
-        files.push(ConfigFile {
+        files.push(MetaFile {
             name: SETTINGS_FILE,
             bytes: Zeroizing::new(snapshot_settings_bytes(vault_dir, source.store_dir)?),
         });
@@ -80,7 +80,7 @@ pub(crate) fn config_folder_files(
             INTERNAL_WORKSPACE_FILE,
         );
         match read.map(Zeroizing::new) {
-            Ok(layout) if !layout.is_empty() => files.push(ConfigFile {
+            Ok(layout) if !layout.is_empty() => files.push(MetaFile {
                 name: INTERNAL_WORKSPACE_FILE,
                 bytes: layout,
             }),
@@ -90,7 +90,7 @@ pub(crate) fn config_folder_files(
         }
     }
     if !files.is_empty() {
-        files.push(ConfigFile {
+        files.push(MetaFile {
             name: README_FILE,
             bytes: Zeroizing::new(README_TEXT.as_bytes().to_vec()),
         });
@@ -98,21 +98,21 @@ pub(crate) fn config_folder_files(
     Ok(files)
 }
 
-/// A file of `.upriv-config/`, as an import reads it.
+/// A file of `.upriv-meta/`, as an import reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ConfigMember {
+pub(crate) enum MetaMember {
     Settings,
     Workspace,
     /// The `README.md`, or a file this app does not read.
     Other,
 }
 
-/// What `name`, a path under `.upriv-config/` (`Package::config`), is.
-pub(crate) fn config_member(name: &str) -> ConfigMember {
+/// What `name`, a path under `.upriv-meta/` (`Package::meta`), is.
+pub(crate) fn meta_member(name: &str) -> MetaMember {
     match name {
-        SETTINGS_FILE => ConfigMember::Settings,
-        INTERNAL_WORKSPACE_FILE => ConfigMember::Workspace,
-        _ => ConfigMember::Other,
+        SETTINGS_FILE => MetaMember::Settings,
+        INTERNAL_WORKSPACE_FILE => MetaMember::Workspace,
+        _ => MetaMember::Other,
     }
 }
 
@@ -196,14 +196,11 @@ mod tests {
 
     #[test]
     fn only_the_two_files_at_its_top_are_read() {
-        assert_eq!(config_member("config.toml"), ConfigMember::Settings);
-        assert_eq!(
-            config_member(".upriv-workspace.json"),
-            ConfigMember::Workspace
-        );
-        assert_eq!(config_member("workspace.json"), ConfigMember::Other);
-        assert_eq!(config_member("README.md"), ConfigMember::Other);
-        assert_eq!(config_member("extra/config.toml"), ConfigMember::Other);
+        assert_eq!(meta_member("config.toml"), MetaMember::Settings);
+        assert_eq!(meta_member(".upriv-workspace.json"), MetaMember::Workspace);
+        assert_eq!(meta_member("workspace.json"), MetaMember::Other);
+        assert_eq!(meta_member("README.md"), MetaMember::Other);
+        assert_eq!(meta_member("extra/config.toml"), MetaMember::Other);
     }
 
     #[test]

@@ -1,10 +1,5 @@
 import { Platform } from "react-native";
-import {
-  importZipClassificationFromProbe,
-  RpcError,
-  sanitizeLogicalFileName,
-  type CreateVaultService,
-} from "@upriv/shared";
+import { importZipClassificationFromProbe, RpcError, type CreateVaultService } from "@upriv/shared";
 import {
   listGrantedImportFolder,
   nativeOsPathFromImportUri,
@@ -65,7 +60,8 @@ export const nativeCreateVaultService: CreateVaultService = {
     }
     if (result.canceled || !result.assets?.[0]) return null;
     const asset = result.assets[0];
-    const fileName = sanitizeLogicalFileName(asset.name?.trim() || "file", "file");
+    // Core makes the name portable as it stores the file.
+    const fileName = asset.name?.trim() || "file";
     const path = fsPathFromPickerUri(asset.uri).trim();
     let tree;
     try {

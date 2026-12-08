@@ -3,7 +3,6 @@ import { AppState, Platform } from "react-native";
 import { nativeProcessorCount } from "upriv-core";
 import {
   applyFolderListings,
-  joinPath,
   editorFileProblem,
   fileBaseName,
   fileNameErrorI18nKey,
@@ -25,7 +24,6 @@ import {
   resolveUnsavedPrompt,
   validateFileName,
   persistLogicalFileName,
-  LOGICAL_FILE_NAME_MAX_LENGTH,
   attachImportedPath,
   newJobId,
   dropResolvedPending,
@@ -762,11 +760,7 @@ export function useVaultFileManager({
           sourceAnswers: pickedFolder ? () => pickedFolderAnswers(pickedFolder) : undefined,
           importBinaryFile: async (id, parent, name, file) => {
             if (Platform.OS === "android" && file.uri.startsWith("content:")) {
-              const target = joinPath(parent, name);
-              await withImportJob((job) =>
-                rpcImportContentUri(id, target.replace(/^\/+/, ""), file.uri, job),
-              );
-              return target;
+              return withImportJob((job) => rpcImportContentUri(id, parent, name, file.uri, job));
             }
             const osPath = nativeOsPathFromImportUri(file.cacheUri ?? file.uri);
             if (osPath) {
@@ -848,11 +842,12 @@ export function useVaultFileManager({
           ? formatStoppedImportToast(
               result.importedPaths.length,
               result.notReached + (leftOut?.count ?? 0),
+              result.renamed,
               (key, vars) => t(key, vars),
             )
           : formatImportOutcomeToast(
               result.importedPaths.length,
-              result.skippedInvalid,
+              result.renamed,
               result.skippedUnsupported,
               (key, vars) => t(key, vars),
             );
@@ -1025,11 +1020,7 @@ export function useVaultFileManager({
   }, [cancelImports, dispatch, onDismissConfirmed, workspace]);
 
   const nameErrorMessage = useCallback(
-    (code: FileNameErrorCode) => {
-      const key = fileNameErrorI18nKey(code);
-      if (code === "too_long") return t(key, { max: LOGICAL_FILE_NAME_MAX_LENGTH });
-      return t(key);
-    },
+    (code: FileNameErrorCode) => t(fileNameErrorI18nKey(code)),
     [t],
   );
 

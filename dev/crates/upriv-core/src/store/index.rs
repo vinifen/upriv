@@ -17,8 +17,6 @@
 //! value ([`encode_index`]), so it tells little about how many files the
 //! tree holds or how long their names are.
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -1765,7 +1763,6 @@ fn log_store_event(store_dir: &Path, event: &str, file_name: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     /// A chunk's version is in its AAD and the index, so it is pinned to a

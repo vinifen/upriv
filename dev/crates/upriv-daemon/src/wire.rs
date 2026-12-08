@@ -170,7 +170,8 @@ pub fn is_data_folder_io_method(method: &str, params: &Value) -> bool {
 
 /// Which off-stdin worker runs this method.
 ///
-/// Android `CoreLanes` in `UprivCoreModule.kt` uses these same method names.
+/// Android `CoreLanes` in `UprivCoreModule.kt` gives each method the same
+/// lane; a test here reads its table and checks every method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeavyLane {
     Argon2,
@@ -253,8 +254,6 @@ mod tests {
         assert!(is_argon2_bound_method("vault_open", &empty));
         assert!(is_argon2_bound_method("vault_ingest_open", &empty));
         assert!(is_lifecycle_io_method("vault_discard_import"));
-        assert!(!is_argon2_bound_method("vault_ingest_directory", &empty));
-        assert!(!is_heavy_method("vault_ingest_directory", &empty));
         assert!(is_argon2_bound_method("vault_create", &empty));
         assert!(!is_argon2_bound_method("vault_export", &empty));
         assert!(!is_argon2_bound_method("vault_import_7z", &empty));
@@ -402,81 +401,108 @@ mod tests {
         }
     }
 
-    #[test]
-    fn android_core_lanes_list_the_same_methods() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../apps/mobile/modules/upriv-core/android/src/main/java/expo/modules/uprivcore/UprivCoreModule.kt",
-        );
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-        let body = text
-            .split_once("fun dispatcher")
-            .expect("CoreLanes dispatcher")
-            .1
-            .split_once("else ->")
-            .expect("dispatcher else")
-            .0;
-        let mut found = std::collections::BTreeSet::new();
-        let mut parts = body.split('"');
-        let _ = parts.next();
-        while let Some(method) = parts.next() {
-            if !method.is_empty() {
-                found.insert(method.to_string());
-            }
-            let _ = parts.next();
+    /// The Android module, whose `CoreLanes` picks each call's thread on a phone.
+    const ANDROID_MODULE: &str = include_str!(
+        "../../../apps/mobile/modules/upriv-core/android/src/main/java/expo/modules/uprivcore/UprivCoreModule.kt"
+    );
+
+    /// The lane of `CoreLanes` named `name`, as [`heavy_lane`] names it.
+    fn phone_lane(name: &str) -> HeavyLane {
+        match name {
+            "argon2" => HeavyLane::Argon2,
+            "lifecycle" => HeavyLane::Lifecycle,
+            "keys" => HeavyLane::Keys,
+            "delete" => HeavyLane::Delete,
+            "blobsUpdate" => HeavyLane::BlobsUpdate,
+            "pack" => HeavyLane::Pack,
+            "importFiles" => HeavyLane::Import,
+            "dataFolder" => HeavyLane::DataFolder,
+            "folder" => HeavyLane::Folder,
+            other => panic!("CoreLanes has no lane {other} the daemon knows"),
         }
-        let expected = [
-            "backup_delete",
-            "backup_export",
-            "backup_folder_forget",
-            "backup_list",
-            "backup_promote",
-            "backup_rename",
-            "backup_save",
-            "data_folder_export",
-            "data_folder_search",
-            "data_folder_size",
-            "folder_status",
-            "import_room",
-            "vault_blobs_update",
-            "vault_change_kdf",
-            "vault_change_password",
-            "vault_change_storage",
-            "vault_close",
-            "vault_create",
-            "vault_delete",
-            "vault_discard_import",
-            "vault_disk_usage",
-            "vault_export",
-            "vault_fs_delete",
-            "vault_fs_held_delete",
-            "vault_fs_import_os_file",
-            "vault_import_7z",
-            "vault_import_files_zip",
-            "vault_import_into",
-            "vault_import_os_path",
-            "vault_import_probe",
-            "vault_import_zip",
-            "vault_ingest_open",
-            "vault_open",
-            "vault_password_change_finish",
-            "vault_plain_deletions",
-            "vault_plain_remove",
-            "vault_plain_send",
-            "vault_plain_sync",
-            "vault_plain_unsend",
-            "vault_rebuild",
-            "vault_unfinished_sweep",
-            "vault_unlocked_destination",
-            "vault_unlocked_folder_attach",
-        ];
-        let expected: std::collections::BTreeSet<_> = expected
-            .iter()
-            .map(|method| (*method).to_string())
-            .collect();
-        assert_eq!(found, expected);
-        for method in &expected {
-            assert!(is_heavy_method(method, &Value::Null), "{method}");
+    }
+
+    /// Each method `CoreLanes.dispatcher` names, with the lane of its arm:
+    /// the quoted names before each `->`, up to the `else` arm, which is the
+    /// light lane.
+    fn phone_lanes() -> std::collections::BTreeMap<String, HeavyLane> {
+        let arms = ANDROID_MODULE
+            .split_once("fun dispatcher(method: String)")
+            .and_then(|(_, rest)| rest.split_once('{'))
+            .and_then(|(_, rest)| rest.split_once("else -> light"))
+            .expect("CoreLanes.dispatcher ends with its light lane")
+            .0;
+        let mut lanes = std::collections::BTreeMap::new();
+        let mut names = Vec::new();
+        let mut rest = arms;
+        loop {
+            let quote = rest.find('"');
+            let Some(arrow) = rest.find("->") else {
+                break;
+            };
+            if let Some(quote) = quote.filter(|quote| *quote < arrow) {
+                let (name, after) = rest[quote + 1..]
+                    .split_once('"')
+                    .expect("a quoted method name ends");
+                names.push(name.to_string());
+                rest = after;
+                continue;
+            }
+            let after = rest[arrow + 2..].trim_start();
+            let end = after
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(after.len());
+            let lane = phone_lane(&after[..end]);
+            assert!(!names.is_empty(), "an arm names no method");
+            for name in names.drain(..) {
+                assert!(lanes.insert(name.clone(), lane).is_none(), "{name} twice");
+            }
+            rest = &after[end..];
+        }
+        assert!(names.is_empty(), "names with no lane: {names:?}");
+        lanes
+    }
+
+    /// Every method a phone can call runs on the lane the daemon gives it,
+    /// and the phone's table names no method the core does not have.
+    #[test]
+    fn the_phone_runs_each_method_on_the_daemons_lane() {
+        #[derive(Deserialize)]
+        struct Methods {
+            core: Vec<String>,
+            #[serde(rename = "mobileOnly")]
+            mobile_only: Vec<String>,
+        }
+        let methods: Methods = serde_json::from_str(include_str!(
+            "../../../apps/shared/src/domain/core-rpc/tests/rpc-methods.json"
+        ))
+        .expect("rpc-methods.json");
+        let callable: Vec<&String> = methods.core.iter().chain(&methods.mobile_only).collect();
+        let phone = phone_lanes();
+        for method in phone.keys() {
+            assert!(callable.contains(&method), "{method} is no core method");
+        }
+        for method in callable {
+            assert_eq!(
+                phone.get(method).copied(),
+                heavy_lane(method, &Value::Null),
+                "{method}"
+            );
+        }
+
+        // The copy of a phone's private data folder runs on the data folder
+        // lane, chosen by the same parameter on both sides.
+        let adopt = serde_json::json!({ "adoptPrivateRoot": true });
+        assert_eq!(
+            heavy_lane("data_folder_apply", &adopt),
+            Some(HeavyLane::DataFolder)
+        );
+        for rule in [
+            r#"DATA_FOLDER_APPLY = "data_folder_apply""#,
+            r#"optBoolean("adoptPrivateRoot", false)"#,
+            "method == DATA_FOLDER_APPLY && adoptsPrivateRoot(paramsJson)) dataFolder",
+        ] {
+            assert!(ANDROID_MODULE.contains(rule), "CoreLanes.laneFor: {rule}");
         }
     }
 }

@@ -163,7 +163,6 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_import_into" => vault_ops::vault_import_into(req.params),
         "import_room" => vault_ops::import_room_rpc(req.params),
         "vault_ingest_open" => vault_ingest_open(req.params),
-        "vault_ingest_directory" => vault_ops::vault_ingest_directory(req.params),
         "vault_discard_import" => vault_ops::vault_discard_import(req.params),
         "vault_import_probe" => vault_ops::vault_import_probe(req.params),
         "vault_fs_list" => vault_ops::vault_fs_list(req.params),
@@ -1746,6 +1745,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         }
         upriv_core::UprivError::BackupUnavailable(_) => ("backup_unavailable", None),
         upriv_core::UprivError::BackupNameInvalid => ("backup_name_invalid", None),
+        upriv_core::UprivError::BackupNameTooLong => ("backup_name_too_long", None),
         upriv_core::UprivError::LogFileTooLarge { path, .. } => {
             ("log_file_too_large", Some(path.as_path()))
         }
@@ -2260,7 +2260,6 @@ mod contract_tests {
         "vault_import_into",
         "import_room",
         "vault_ingest_open",
-        "vault_ingest_directory",
         "vault_discard_import",
         "vault_import_probe",
         "vault_fs_list",

@@ -2,6 +2,7 @@ import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
 import {
   importLeftOutCount,
+  importRenamedText,
   importStoppedOutCount,
   importStoppedOutText,
   type ImportEnding,
@@ -23,7 +24,8 @@ export function pipelineCompleteText(
  * no file got in, says so. A stop that kept it says the vault keeps what got
  * in, and counts the files that did not. One that left items out counts them
  * all: those the walk found, as the person chose, and the files its copy
- * could not read.
+ * could not read. Each that kept the vault ends with how many names core
+ * made portable, when it made any.
  */
 export function createdVaultText(
   name: string,
@@ -31,19 +33,21 @@ export function createdVaultText(
   t: (key: I18nKey, params?: I18nParams) => string,
 ): string {
   if (ending.removed) return t("toast.pipeline_complete_create_removed", { name });
+  const renamed = importRenamedText(ending.renamed, t);
   if (ending.stopped) {
     const stopped = t("toast.pipeline_complete_create_stopped", { name });
     const out = importStoppedOutText(importStoppedOutCount(ending), t);
-    return out ? `${stopped} ${out}` : stopped;
+    return [stopped, out, renamed].filter(Boolean).join(" ");
   }
   const leftOut = importLeftOutCount(ending);
-  if (leftOut === 1) return t("toast.pipeline_complete_create_left_out_one", { name });
-  if (leftOut > 1) {
-    return t("toast.pipeline_complete_create_left_out", {
-      name,
-      count: String(leftOut),
-    });
-  }
+  const ready =
+    leftOut === 1
+      ? t("toast.pipeline_complete_create_left_out_one", { name })
+      : leftOut > 1
+        ? t("toast.pipeline_complete_create_left_out", { name, count: String(leftOut) })
+        : null;
+  if (ready) return renamed ? `${ready} ${renamed}` : ready;
+  if (renamed) return t("toast.pipeline_complete_create_then", { name, more: renamed });
   return t("toast.pipeline_complete_create", { name });
 }
 

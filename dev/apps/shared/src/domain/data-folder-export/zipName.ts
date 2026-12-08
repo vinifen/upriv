@@ -1,4 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
+import { utf8ByteLength } from "../format/utf8";
 
 /**
  * Longest zip name, in bytes of UTF-8. Same limit as core
@@ -47,7 +48,7 @@ export function dataFolderZipNameFromInput(input: string): string {
  */
 export function dataFolderZipNameIssue(name: string): DataFolderZipNameIssue | null {
   if (name === "") return "empty";
-  if (utf8Length(name) > DATA_FOLDER_ZIP_NAME_MAX_BYTES) return "too_long";
+  if (utf8ByteLength(name) > DATA_FOLDER_ZIP_NAME_MAX_BYTES) return "too_long";
   const refused =
     name.trim() !== name ||
     name.startsWith(".") ||
@@ -75,13 +76,4 @@ function hasRefusedCharacter(name: string): boolean {
 
 function asciiUpper(value: string): string {
   return value.replace(/[a-z]/g, (letter) => letter.toUpperCase());
-}
-
-function utf8Length(value: string): number {
-  let bytes = 0;
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
-  }
-  return bytes;
 }

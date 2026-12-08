@@ -3,7 +3,6 @@
 //! Lists **every** `*.log` in the directory. The writer only appends to a
 //! canonical `current-{seq}-{stamp}.log`; odd filenames still appear here.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self as fs, File};
 use std::io::{self, BufRead, BufReader};
@@ -272,7 +271,6 @@ pub(crate) fn safe_log_path(logs_dir: &Path, filename: &str) -> Option<PathBuf> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use tempfile::TempDir;
 

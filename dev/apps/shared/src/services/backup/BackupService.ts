@@ -44,9 +44,9 @@ export interface BackupService {
   saveNow(vaultId: string, job: string): Promise<VaultBackupSaved>;
   /**
    * Copy the backups named by `keys` into the folder `destDir`, as the job
-   * `job`: one keeps its file name, several become one zip of those files.
-   * Core takes the next free number when the name is in the folder
-   * (`backupExportFilename`). Rejects with `job_cancelled` after
+   * `job`: one as a packaged zip named as `backupExportFilename` says,
+   * several as one zip of those. Core takes the next free number when the
+   * name is in the folder. Rejects with `job_cancelled` after
    * `JobService.cancel`, and leaves no file.
    */
   exportTo(

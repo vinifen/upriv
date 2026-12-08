@@ -8,11 +8,7 @@ import {
   readAsStringAsync,
   StorageAccessFramework,
 } from "expo-file-system";
-import {
-  VAULT_FS_INLINE_CHUNK_BYTES,
-  sanitizeLogicalFileName,
-  type VaultBinaryByteSource,
-} from "@upriv/shared";
+import { VAULT_FS_INLINE_CHUNK_BYTES, type VaultBinaryByteSource } from "@upriv/shared";
 import { checkTree, safReleaseImportTree } from "@/platform/native/safVaultRoot";
 import { safDocumentName } from "./safDocumentName";
 
@@ -217,7 +213,8 @@ export async function pickImportFiles(): Promise<MobileImportPick | null> {
 
   const out: MobileImportFile[] = [];
   for (const asset of result.assets) {
-    const name = sanitizeLogicalFileName(asset.name ?? "", "file");
+    // Core makes the name portable as it stores the file.
+    const name = asset.name ?? "";
     const uri = asset.uri;
     out.push({
       name,
@@ -280,8 +277,8 @@ async function collectSafTree(
 
   const provisional: MobileImportFile[] = [];
   for (const childUri of children) {
-    const rawName = safDocumentName(childUri);
-    const name = sanitizeLogicalFileName(rawName, "file");
+    // Core makes each name portable as it stores the file or folder.
+    const name = safDocumentName(childUri);
     const file: MobileImportFile = {
       name,
       relativePath: prefix ? `${prefix}/${name}` : name,
@@ -299,8 +296,7 @@ async function collectSafTree(
     if (!(await isSafDirectory(file.uri))) continue;
     const at = out.indexOf(file);
     if (at >= 0) out.splice(at, 1);
-    const folderName = sanitizeLogicalFileName(safDocumentName(file.uri), "folder");
-    const nextPrefix = prefix ? `${prefix}/${folderName}` : folderName;
+    const nextPrefix = file.relativePath;
     directories.push(nextPrefix);
     nested.push({ uri: file.uri, prefix: nextPrefix });
   }
@@ -334,7 +330,7 @@ export async function pickImportFolderGrant(): Promise<{
   if (!directoryUri) return null;
   return {
     directoryUri,
-    folderName: sanitizeLogicalFileName(safDocumentName(directoryUri), "folder"),
+    folderName: safDocumentName(directoryUri) || "folder",
   };
 }
 

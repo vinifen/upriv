@@ -10,18 +10,19 @@ import {
 const DESK = "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d";
 
 const WIRE_ENTRY = {
-  key: "f1/saves/20260528120000-notes Trip.zip",
+  key: "f1/saves/Trip.zip",
   stamp: "20260528120000",
-  fileName: "20260528120000-notes Trip.zip",
+  fileName: "Trip.zip",
   name: "Trip",
   vaultId: "notes",
   createdAt: "2026-05-28T12:00:00.000Z",
   sizeBytes: 10,
   saved: true,
-  path: "/mnt/usb/upriv-notes-backups/saves/20260528120000-notes Trip.zip",
+  path: "/mnt/usb/upriv-notes-backups/saves/Trip.zip",
   weakerUnlock: true,
   strongerUnlock: false,
   differentPassword: true,
+  nameRoom: { units: 202, bytes: 242 },
 };
 
 describe("parseBackupListing", () => {
@@ -62,7 +63,6 @@ describe("parseBackupListing", () => {
   it("keeps the zips whose delete did not finish apart, a mode it does not know read as keys", () => {
     const row = {
       key: "data/20260527120000-notes.zip",
-      stamp: "20260527120000",
       fileName: "20260527120000-notes.zip",
       name: "",
       saved: false,
@@ -99,6 +99,15 @@ describe("parseBackupListing", () => {
     expect(() => parseBackupListing({})).toThrow(RpcError);
     expect(() => parseBackupListing(null)).toThrow(RpcError);
     expect(() => parseBackupEntry({ stamp: "1" })).toThrow(RpcError);
+  });
+
+  it("reads a name room that is not two counts as none", () => {
+    const room = (nameRoom: unknown) => parseBackupEntry({ ...WIRE_ENTRY, nameRoom }).nameRoom;
+    expect(room({ units: 0, bytes: 227 })).toEqual({ units: 0, bytes: 227 });
+    expect(room(undefined)).toBeNull();
+    expect(room({ units: -1, bytes: 227 })).toBeNull();
+    expect(room({ units: 1.5, bytes: 227 })).toBeNull();
+    expect(room({ units: 12 })).toBeNull();
   });
 });
 

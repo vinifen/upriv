@@ -27,6 +27,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   plain_space_short: "error.plain_space_short",
   plain_folder_unwritable: "error.plain_folder_unwritable",
   vault_config_busy: "error.vault_config_busy",
+  vault_config_invalid: "error.vault_config_invalid",
   vault_path_not_found: "error.vault_path_not_found",
   vault_path_exists: "error.vault_path_exists",
   vault_file_too_large: "error.vault_file_too_large",
@@ -67,6 +68,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_mount_driver_missing: "error.vault_mount_driver_missing",
   backup_unavailable: "error.backup_unavailable",
   backup_name_invalid: "error.backup_name_invalid",
+  backup_name_too_long: "error.backup_name_too_long",
 } as const satisfies Record<VaultErrorCode, I18nKey>;
 
 export type VaultErrorI18nKey = (typeof VAULT_ERROR_I18N_KEYS)[VaultErrorCode];

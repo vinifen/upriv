@@ -1,6 +1,5 @@
 //! Deep vault rename: display name + folder/`[vault].id` migration (vault closed).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -356,7 +355,6 @@ fn rename_display_name_only(
 mod tests {
     use super::*;
     use crate::config::{create_vault_group_with_sort, load_vault_groups};
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::session::PreparingGuard;
     use crate::test_support::{vault_root_with, VaultSpec, FAST_KDF};

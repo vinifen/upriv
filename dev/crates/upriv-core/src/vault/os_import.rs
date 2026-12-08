@@ -18,15 +18,17 @@
 //!    and so does a write into the vault that fails. What got in stays. A
 //!    quit's stop leaves the vault as it is.
 //!
-//! Symlinks are never followed: a chosen link is refused, a link inside the
-//! folder is skipped. A phone's folder pick of a new vault has no filesystem
-//! path: the app creates the vault, opens an ingest session (no mount), and
-//! streams each content URI through [`ingest_import_reader`]. A phone's
-//! import into a vault walks its picked folder here, at the tree's root the
-//! storage-access bridge mounts, under the name its picker gave
-//! ([`ChosenName::Kept`]). No path copies the source tree onto disk.
+//! No item is refused for its name: every name takes the one the vault gives
+//! it ([`ImportNames`]), portable and free, and the answer counts the names
+//! that changed. Symlinks are never followed: a chosen link is refused, a
+//! link inside the folder is skipped. A phone's folder pick of a new vault
+//! has no filesystem path: the app creates the vault, opens an ingest session
+//! (no mount), makes each folder (`fs_ensure_folder`), and streams each
+//! content URI through [`ingest_import_reader`], which name them by the same
+//! rule. A phone's import into a vault walks its picked folder here, at the
+//! tree's root the storage-access bridge mounts, under the name its picker
+//! gave ([`ChosenName::Kept`]). No path copies the source tree onto disk.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self as fs, File};
 use std::collections::{HashMap, HashSet};
@@ -41,17 +43,17 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{is_quitting, Job, JobKind};
 use crate::store::{
-    is_reserved_logical, is_skipped_on_import, largest_storable, stored_bytes, KdfCost,
+    is_skipped_on_import, largest_storable, portable_name, portable_os_name, stored_bytes, KdfCost,
 };
 
 use super::fs::{
-    fs_ensure_folder, fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave,
+    fs_ensure_folder_path_staged, fs_import_reader, fs_seal_staged_imports, fs_seal_staged_wave,
     fs_write_staged,
 };
 use super::import_job::{close_filled_vault, fill_new_vault, ImportEnd, ImportedVault};
+use super::import_names::ImportNames;
 use super::import_slots::import_slots;
 use super::open_close::{delete_failed_import, open_vault_for_ingest, CloseVaultOutcome};
-use super::seven_zip_pack::sevenz_member_name_unsafe;
 use super::welcome::{seal_welcome_if_absent, VaultWelcome};
 
 /// How many lines an import's list names: the walk's question, or the files a
@@ -62,9 +64,14 @@ pub const IMPORT_BLOCKED_LIST_MAX: usize = 1000;
 /// One file of a plan: where it goes in the vault, where it is read from, and
 /// its size when the walk listed it.
 struct PlannedFile {
+    /// Its path in the vault, from the chosen item ([`PlannedOs::target`]).
     logical: String,
+    /// Its path from the chosen item as its names read, which the lists show.
+    raw: String,
     source: PathBuf,
     size: u64,
+    /// The rule changed its own name.
+    renamed: bool,
 }
 
 /// What a chosen file or folder holds, by name and source path, and what of
@@ -74,8 +81,11 @@ pub(super) struct PlannedOs {
     /// The chosen item itself, which a file that fails asks after
     /// ([`source_gone`]).
     source: PathBuf,
-    /// The chosen item's name, which starts every blocked path.
+    /// The chosen item's name as it reads, which starts every listed path.
     name: String,
+    /// The chosen item's name made portable, which an import into a vault
+    /// lands it under, or a free name near it.
+    landing: String,
     /// The chosen item is a file, not a folder.
     is_file: bool,
     /// The name it lands under in the vault's top folder ([`Self::land_as`]);
@@ -85,24 +95,27 @@ pub(super) struct PlannedOs {
     folders: Vec<String>,
     /// The files to stream, in the order the walk found them.
     files: Vec<PlannedFile>,
+    /// The folders whose own name the rule changed, the chosen one included
+    /// when it lands under its name.
+    renamed_folders: usize,
     blocked: Blocked,
 }
 
 impl PlannedOs {
-    /// `logical` as the person finds it: from the chosen item, its name first.
+    /// `raw` as the person finds it: from the chosen item, its name first.
     /// A chosen file is its own name.
-    fn shown(&self, logical: &str) -> String {
-        if logical.is_empty() || self.is_file {
+    fn shown(&self, raw: &str) -> String {
+        if raw.is_empty() || self.is_file {
             self.name.clone()
         } else {
-            format!("{}/{logical}", self.name.trim_end_matches('/'))
+            format!("{}/{raw}", self.name.trim_end_matches('/'))
         }
     }
 
-    fn block(&mut self, logical: &str, reason: ImportBlockReason) {
-        let path = self.shown(logical);
+    fn block(&mut self, raw: &str, reason: ImportBlockReason) {
+        let path = self.shown(raw);
         self.blocked.add(path, reason);
-        if logical.is_empty() {
+        if raw.is_empty() {
             self.blocked.whole = true;
         }
     }
@@ -118,9 +131,14 @@ impl PlannedOs {
         self.is_file
     }
 
-    /// The chosen item's own name.
-    pub(super) fn chosen_name(&self) -> &str {
-        &self.name
+    /// The chosen item's name made portable.
+    pub(super) fn landing_name(&self) -> &str {
+        &self.landing
+    }
+
+    /// The folders and files the plan holds whose own name the rule changed.
+    pub(super) fn renamed(&self) -> usize {
+        self.renamed_folders + self.files.iter().filter(|file| file.renamed).count()
     }
 
     /// Where `logical`, a path from the chosen item, lands in the vault.
@@ -142,8 +160,8 @@ pub(super) enum ChosenName<'a> {
     /// An import into a vault: the chosen item lands under its own name, or
     /// under the one given (`Some`) when its path does not end in it, as a
     /// phone's picked folder, reached at `/upriv-saf-tree/<key>`, does not.
-    /// That name is checked as any name in the vault, and starts every
-    /// blocked path.
+    /// That name is made portable as any name of the import, and starts every
+    /// listed path as it reads.
     Kept(Option<&'a str>),
 }
 
@@ -156,11 +174,27 @@ impl<'a> ChosenName<'a> {
         }
     }
 
-    /// The name `source` goes by: the one given, or its own when it is
-    /// Unicode.
-    fn of(self, source: &'a Path) -> Option<&'a str> {
-        self.given()
-            .or_else(|| source.file_name().and_then(|name| name.to_str()))
+    /// The name the chosen item `source` reads as, and that name made
+    /// portable, with whether the rule changed it.
+    fn of(self, source: &Path) -> (String, String, bool) {
+        if let Some(given) = self.given() {
+            let landing = portable_name(given);
+            let changed = landing != given;
+            return (given.to_string(), landing, changed);
+        }
+        match source.file_name() {
+            Some(name) => {
+                let (landing, changed) = portable_os_name(name);
+                (name.to_string_lossy().into_owned(), landing, changed)
+            }
+            // A drive or the root has no name of its own: its path stands in.
+            None => {
+                let shown = source.to_string_lossy().into_owned();
+                let landing = portable_name(&shown);
+                let changed = landing != shown;
+                (shown, landing, changed)
+            }
+        }
     }
 }
 
@@ -231,14 +265,6 @@ pub(crate) fn read_reason(error: &std::io::Error) -> ImportBlockReason {
     }
 }
 
-/// `path`'s last name as it reads, also when it is not Unicode.
-fn shown_name(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.to_string_lossy().into_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
-}
-
 fn join_logical(prefix: &str, name: &str) -> String {
     if prefix.is_empty() {
         name.to_string()
@@ -252,26 +278,6 @@ fn layout_error(path: &Path, detail: impl Into<String>) -> UprivError {
         path: path.to_path_buf(),
         detail: detail.into(),
     }
-}
-
-fn logical_name_rejected(logical: &str) -> bool {
-    sevenz_member_name_unsafe(logical) || is_reserved_logical(logical)
-}
-
-/// `name` cannot be the chosen item's name in the vault: it is not one name,
-/// or not one the vault can hold.
-fn chosen_name_rejected(name: &str) -> bool {
-    name.contains('/') || logical_name_rejected(name)
-}
-
-fn ensure_folder_path(root: &VaultRoot, vault_id: &str, logical: &str) -> Result<()> {
-    let parts: Vec<&str> = logical.split('/').filter(|part| !part.is_empty()).collect();
-    let mut parent = "/".to_string();
-    for part in parts {
-        let (created, _) = fs_ensure_folder(root, vault_id, &parent, part)?;
-        parent = created;
-    }
-    Ok(())
 }
 
 /// What the walk knows of one item, read without opening it.
@@ -317,28 +323,36 @@ fn listed(path: &Path) -> std::io::Result<Listed> {
 /// Plaintext-folder names and the settings folder of an unpacked export are
 /// skipped in every mode. An item that cannot be imported is noted and the
 /// walk goes on, so the list is whole; a folder that cannot be listed is one
-/// item, and is not planned as an empty folder. A chosen folder whose own name
-/// is `Kept` must be a name the vault can hold, or the whole item blocks, and
-/// so must a chosen file's.
+/// item, and is not planned as an empty folder. Every name planned is the
+/// one the vault gives it ([`ImportNames`]), in the walk's order, which is
+/// each folder's names sorted.
 pub(super) fn plan_os_path(source: &Path, chosen_name: ChosenName<'_>) -> Result<PlannedOs> {
     if !source.is_absolute() {
         return Err(layout_error(source, "choose an absolute file or folder"));
     }
+    let (name, landing, renamed) = chosen_name.of(source);
     let mut planned = PlannedOs {
         source: source.to_path_buf(),
-        name: chosen_name
-            .given()
-            .map_or_else(|| shown_name(source), str::to_string),
+        name,
+        landing,
         is_file: false,
         top: None,
         folders: Vec::new(),
         files: Vec::new(),
+        renamed_folders: 0,
         blocked: Blocked::default(),
     };
+    // A new vault's items land in its top folder, where the seed's name is
+    // Upriv's.
+    let mut names = ImportNames::new(chosen_name == ChosenName::Dropped);
     let size = match listed(source) {
         Ok(Listed::File { size }) => size,
         Ok(Listed::Dir) => {
-            plan_folder(&mut planned, chosen_name);
+            // A new vault takes the chosen folder's children, not its name.
+            if chosen_name != ChosenName::Dropped && renamed {
+                planned.renamed_folders += 1;
+            }
+            plan_folder(&mut planned, &mut names);
             return Ok(planned);
         }
         Ok(Listed::Link) => {
@@ -355,47 +369,55 @@ pub(super) fn plan_os_path(source: &Path, chosen_name: ChosenName<'_>) -> Result
         }
     };
     planned.is_file = true;
-    match chosen_name.of(source) {
-        Some(name) if !chosen_name_rejected(name) => {
-            planned.files.push(PlannedFile {
-                logical: name.to_string(),
-                source: source.to_path_buf(),
-                size,
-            });
-        }
-        _ => planned.block("", ImportBlockReason::Name),
-    }
+    // An import into a vault names the file when it lands ([`PlannedOs::land_as`]).
+    let logical = match chosen_name {
+        ChosenName::Dropped => names.file_in("", &planned.landing),
+        ChosenName::Kept(_) => planned.landing.clone(),
+    };
+    planned.files.push(PlannedFile {
+        logical,
+        raw: planned.name.clone(),
+        source: source.to_path_buf(),
+        size,
+        renamed,
+    });
     Ok(planned)
 }
 
-/// The walk of a chosen folder, `planned.source`.
-fn plan_folder(planned: &mut PlannedOs, chosen_name: ChosenName<'_>) {
-    let source = planned.source.clone();
-    if matches!(chosen_name, ChosenName::Kept(_)) {
-        let fits = chosen_name
-            .of(&source)
-            .is_some_and(|name| !chosen_name_rejected(name));
-        if !fits {
-            planned.block("", ImportBlockReason::Name);
-            return;
-        }
-    }
+/// One folder the walk of a chosen folder has yet to list.
+struct WalkFolder {
+    path: PathBuf,
+    /// Its path from the chosen item as its names read.
+    raw: String,
+    /// Its path in the vault, from the chosen item.
+    logical: String,
+}
 
+/// The walk of a chosen folder, `planned.source`.
+fn plan_folder(planned: &mut PlannedOs, names: &mut ImportNames) {
     let mut links = 0usize;
-    let mut stack = vec![(source, String::new())];
-    while let Some((dir, prefix)) = stack.pop() {
-        let children = match list_folder(&dir) {
+    // Two folders whose names become one are one folder of the vault.
+    let mut made = HashSet::new();
+    let mut stack = vec![WalkFolder {
+        path: planned.source.clone(),
+        raw: String::new(),
+        logical: String::new(),
+    }];
+    while let Some(folder) = stack.pop() {
+        let children = match list_folder(&folder.path) {
             Ok(children) => children,
             Err(reason) => {
-                planned.block(&prefix, reason);
+                planned.block(&folder.raw, reason);
                 continue;
             }
         };
-        if !prefix.is_empty() {
-            planned.folders.push(prefix.clone());
+        if !folder.logical.is_empty() && made.insert(folder.logical.clone()) {
+            planned.folders.push(folder.logical.clone());
         }
         for entry in children {
             let path = entry.path();
+            let os_name = entry.file_name();
+            let raw = join_logical(&folder.raw, &os_name.to_string_lossy());
             let kind = match listed(&path) {
                 Ok(Listed::Link) => {
                     links += 1;
@@ -403,39 +425,36 @@ fn plan_folder(planned: &mut PlannedOs, chosen_name: ChosenName<'_>) {
                 }
                 Ok(kind) => kind,
                 Err(error) => {
-                    planned.block(
-                        &join_logical(&prefix, &shown_name(&path)),
-                        read_reason(&error),
-                    );
+                    planned.block(&raw, read_reason(&error));
                     continue;
                 }
             };
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                planned.block(
-                    &join_logical(&prefix, &shown_name(&path)),
-                    ImportBlockReason::Name,
-                );
-                continue;
-            };
-            let logical = join_logical(&prefix, name);
-            if is_skipped_on_import(&logical) {
+            if is_skipped_on_import(&raw) {
                 continue;
             }
             if matches!(kind, Listed::Special) {
-                planned.block(&logical, ImportBlockReason::Special);
+                planned.block(&raw, ImportBlockReason::Special);
                 continue;
             }
-            if logical_name_rejected(&logical) {
-                planned.block(&logical, ImportBlockReason::Name);
-                continue;
-            }
+            let (name, renamed) = portable_os_name(&os_name);
             match kind {
-                Listed::File { size } => planned.files.push(PlannedFile {
-                    logical,
-                    source: path,
-                    size,
-                }),
-                _ => stack.push((path, logical)),
+                Listed::File { size } => {
+                    let logical = names.file_in(&folder.logical, &name);
+                    planned.files.push(PlannedFile {
+                        logical,
+                        raw,
+                        source: path,
+                        size,
+                        renamed,
+                    });
+                }
+                _ => {
+                    let logical = names.folder_in(&folder.logical, &name);
+                    if renamed {
+                        planned.renamed_folders += 1;
+                    }
+                    stack.push(WalkFolder { path, raw, logical });
+                }
             }
         }
     }
@@ -526,8 +545,8 @@ fn leave_out_too_large(planned: &mut PlannedOs, largest: u64) {
     planned.files = kept;
     for file in too_large {
         // A chosen file is the whole item.
-        let logical = if planned.is_file { "" } else { &file.logical };
-        planned.block(logical, ImportBlockReason::TooLarge);
+        let raw = if planned.is_file { "" } else { &file.raw };
+        planned.block(raw, ImportBlockReason::TooLarge);
     }
 }
 
@@ -1036,24 +1055,24 @@ fn unreadable_lines(
     // How many planned files each folder holds, and how many of them failed.
     let mut held: HashMap<&str, usize> = HashMap::new();
     for file in &planned.files {
-        for folder in folders_above(planned, &file.logical) {
+        for folder in folders_above(planned, &file.raw) {
             *held.entry(folder).or_default() += 1;
         }
     }
     let mut lost: HashMap<&str, usize> = HashMap::new();
     for &(index, _) in failed {
-        for folder in folders_above(planned, &planned.files[index].logical) {
+        for folder in folders_above(planned, &planned.files[index].raw) {
             *lost.entry(folder).or_default() += 1;
         }
     }
     let mut empty_folders: HashMap<&str, Vec<ImportBlockReason>> = HashMap::new();
     let mut items = Vec::new();
     for &(index, reason) in failed {
-        let logical = planned.files[index].logical.as_str();
-        match folders_above(planned, logical).find(|folder| lost.get(folder) == held.get(folder)) {
+        let raw = planned.files[index].raw.as_str();
+        match folders_above(planned, raw).find(|folder| lost.get(folder) == held.get(folder)) {
             Some(folder) => empty_folders.entry(folder).or_default().push(reason),
             None => items.push(ImportBlockedItem {
-                path: planned.shown(logical),
+                path: planned.shown(raw),
                 reason,
                 files: None,
             }),
@@ -1076,13 +1095,13 @@ fn unreadable_lines(
     }
 }
 
-/// The folders above `logical` in the plan, from the top down: a chosen
-/// folder itself is `""`, and a chosen file has none.
-fn folders_above<'a>(planned: &PlannedOs, logical: &'a str) -> impl Iterator<Item = &'a str> {
+/// The folders above `raw`, a path of the plan as its names read, from the
+/// top down: a chosen folder itself is `""`, and a chosen file has none.
+fn folders_above<'a>(planned: &PlannedOs, raw: &'a str) -> impl Iterator<Item = &'a str> {
     let chosen = (!planned.is_file).then_some("");
     chosen
         .into_iter()
-        .chain(logical.match_indices('/').map(|(at, _)| &logical[..at]))
+        .chain(raw.match_indices('/').map(|(at, _)| &raw[..at]))
 }
 
 /// The reason most of `reasons` share; the earliest of them on a tie.
@@ -1130,9 +1149,16 @@ pub fn import_logical_os_path(
     let vault_id = config.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         let mut planned = plan_os_path(source, ChosenName::Dropped)?;
+        if planned.is_file() && crate::store::is_plain_internal(planned.landing_name()) {
+            return Err(UprivError::VaultStoreInvalid {
+                path: PathBuf::from(planned.landing_name()),
+                detail: "reserved internal path".into(),
+            });
+        }
         // A refused import makes no vault.
         ready_to_copy(root, &mut planned, blocked_items)?;
         let left_out = blocked_count(&planned);
+        let renamed = planned.renamed();
         let mut unreadable = ImportUnreadable::default();
         let mut not_reached = 0;
         let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
@@ -1150,9 +1176,10 @@ pub fn import_logical_os_path(
             }
             Ok(())
         })?;
-        log_left_out(left_out, &unreadable);
+        log_import_counts(left_out, renamed, &unreadable);
         Ok(ImportedVault {
             left_out,
+            renamed,
             unreadable,
             not_reached,
             ..filled
@@ -1160,9 +1187,9 @@ pub fn import_logical_os_path(
     })
 }
 
-/// Counts only, never a path: the walk's items the person left out, and the
-/// files a copy left out.
-fn log_left_out(left_out: usize, unreadable: &ImportUnreadable) {
+/// Counts only, never a path or a name: the walk's items the person left
+/// out, the names the vault made portable, and the files a copy left out.
+fn log_import_counts(left_out: usize, renamed: usize, unreadable: &ImportUnreadable) {
     if left_out > 0 {
         log_event(
             LogLevel::Info,
@@ -1170,11 +1197,24 @@ fn log_left_out(left_out: usize, unreadable: &ImportUnreadable) {
             &[("count", left_out.to_string().as_str())],
         );
     }
+    log_renamed(renamed);
     if unreadable.count > 0 {
         log_event(
             LogLevel::Info,
             "import_unreadable",
             &[("count", unreadable.count.to_string().as_str())],
+        );
+    }
+}
+
+/// How many names an import made portable, when any: the count only, never a
+/// name.
+pub(super) fn log_renamed(renamed: usize) {
+    if renamed > 0 {
+        log_event(
+            LogLevel::Info,
+            "import_renamed",
+            &[("count", renamed.to_string().as_str())],
         );
     }
 }
@@ -1190,17 +1230,13 @@ pub fn open_import_session(root: &VaultRoot, vault_id: &str, password: &[u8]) ->
         .map_err(|error| super::create::new_vault_open_failure(root, vault_id, error))
 }
 
-/// Create one folder, including parents, inside an import session.
-pub fn ingest_import_directory(root: &VaultRoot, vault_id: &str, logical_path: &str) -> Result<()> {
-    let logical = normalize_import_logical(logical_path)?;
-    ensure_folder_path(root, vault_id, &logical)
-}
-
-/// Stream one document into the open vault (a file manager import, or an
-/// import session), staged for the next index seal like every file import,
-/// as the job `job_id`. A stop leaves no file: the document enters the index
-/// only once its blob is written, and a stop deletes that blob. A crash leaves
-/// it for the next open to set aside.
+/// Stream one document into the open vault (a phone's import session, or its
+/// file manager, which read it by its content URI), staged for the next index
+/// seal like every file import, as the job `job_id`. It lands under `name`
+/// made portable in the folder `parent_ui`, or under the first free name
+/// there, and the answer is the path it took. A stop leaves no file: the
+/// document enters the index only once its blob is written, and a stop
+/// deletes that blob. A crash leaves it for the next open to set aside.
 ///
 /// Its folder must already be in the vault: the file manager creates it
 /// first, and an import session adds every folder before the files. A folder
@@ -1210,29 +1246,14 @@ pub fn ingest_import_directory(root: &VaultRoot, vault_id: &str, logical_path: &
 pub fn ingest_import_reader(
     root: &VaultRoot,
     vault_id: &str,
-    logical_path: &str,
+    parent_ui: &str,
+    name: &str,
     reader: &mut (impl Read + ?Sized),
     job_id: &str,
-) -> Result<()> {
+) -> Result<String> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        let logical = normalize_import_logical(logical_path)?;
-        let mut source = SourceReader {
-            inner: reader,
-            failed: None,
-        };
-        let written = fs_write_staged(
-            root,
-            vault_id,
-            &format!("/{logical}"),
-            &mut job.progress_reader(&mut source),
-        );
-        match source.failed {
-            Some(reason) => Err(UprivError::ImportSourceUnreadable {
-                path: PathBuf::from(&logical),
-                reason,
-            }),
-            None => written.map(|_| ()),
-        }
+        fs_import_reader(root, vault_id, parent_ui, name, job.progress_reader(reader))
+            .map(|(path, _)| path)
     })
 }
 
@@ -1266,30 +1287,15 @@ pub fn finish_import_session(
     close_filled_vault(root, vault_id, end)
 }
 
-fn normalize_import_logical(path: &str) -> Result<String> {
-    let trimmed = path.trim().trim_start_matches('/');
-    if trimmed.is_empty()
-        || trimmed.contains('\\')
-        || trimmed.contains('\0')
-        || logical_name_rejected(trimmed)
-    {
-        return Err(layout_error(
-            Path::new(trimmed),
-            "reserved or unsafe file name",
-        ));
-    }
-    Ok(trimmed.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use std::fs;
     #[cfg(unix)]
     use std::io::Write;
 
     use super::*;
+    use crate::store::is_reserved_logical;
     use crate::test_support::FAST_KDF;
 
     fn config() -> VaultConfig {
@@ -1895,8 +1901,10 @@ mode = "encrypted_dir"
             .into_iter()
             .map(|name| PlannedFile {
                 logical: name.into(),
+                raw: name.into(),
                 source: PathBuf::from(format!("/{name}")),
                 size: 0,
+                renamed: false,
             })
             .collect();
         let queue = FileQueue::new(&files);
@@ -1916,6 +1924,7 @@ mode = "encrypted_dir"
         PlannedOs {
             source: PathBuf::from("/nowhere/Album"),
             name: "Album".into(),
+            landing: "Album".into(),
             is_file: false,
             top: None,
             folders: Vec::new(),
@@ -1923,10 +1932,13 @@ mode = "encrypted_dir"
                 .iter()
                 .map(|logical| PlannedFile {
                     logical: (*logical).into(),
+                    raw: (*logical).into(),
                     source: PathBuf::from(format!("/nowhere/Album/{logical}")),
                     size: 1,
+                    renamed: false,
                 })
                 .collect(),
+            renamed_folders: 0,
             blocked: Blocked::default(),
         }
     }
@@ -2183,9 +2195,9 @@ mode = "encrypted_dir"
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        ingest_import_directory(&root, "notes", "empty").unwrap();
-        ingest_import_directory(&root, "notes", "trip").unwrap();
-        ingest_import_reader(&root, "notes", "trip/a.txt", &mut &b"alpha"[..], &job()).unwrap();
+        crate::vault::fs_ensure_folder(&root, "notes", "/", "empty").unwrap();
+        crate::vault::fs_ensure_folder(&root, "notes", "/", "trip").unwrap();
+        ingest_import_reader(&root, "notes", "/trip", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         let backups = root.vault_dir("notes").unwrap().join("backups");
         let zip_count = backups.read_dir().map_or(0, |entries| {
@@ -2240,15 +2252,30 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn a_reserved_stream_name_aborts_and_leaves_no_vault() {
+    fn a_streamed_document_and_a_made_folder_take_portable_free_names() {
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
         ingest_session(&root);
-        ingest_import_reader(&root, "notes", "ok.txt", &mut &b"keep"[..], &job()).unwrap();
-        let err = ingest_import_reader(&root, "notes", "upriv-seed.txt", &mut &b"no"[..], &job())
-            .unwrap_err();
-        assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+        let stream = |parent: &str, name: &str| {
+            ingest_import_reader(&root, "notes", parent, name, &mut &b"x"[..], &job()).unwrap()
+        };
+        let folder = |name: &str| {
+            crate::vault::fs_ensure_folder(&root, "notes", "/", name)
+                .unwrap()
+                .0
+        };
+        assert_eq!(stream("/", "a:b.txt"), "/a_b.txt");
+        assert_eq!(stream("/", "a:b.txt"), "/a_b_2.txt");
+        assert_eq!(stream("/", "upriv-seed.txt"), "/upriv-seed_2.txt");
+        assert_eq!(
+            stream("/", ".upriv-workspace.json"),
+            "/.upriv-workspace_2.json"
+        );
+        // A folder joins the folder of its name; a file holding it numbers it.
+        assert_eq!(folder("x:y"), "/x_y");
+        assert_eq!(folder("x_y"), "/x_y");
+        assert_eq!(folder("a_b.txt"), "/a_b.txt_2");
+        assert_eq!(stream("/x_y", "aux.txt"), "/x_y/aux_.txt");
         abort_import_vault(&root, "notes").unwrap();
-        assert!(!root.vault_dir("notes").unwrap().host_exists());
     }
 
     #[test]
@@ -2262,7 +2289,8 @@ mode = "encrypted_dir"
         let (_tmp, root) = crate::test_support::vault_root_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        let err = ingest_import_reader(&root, "notes", "db.bin", &mut Refused, &job()).unwrap_err();
+        let err =
+            ingest_import_reader(&root, "notes", "/", "db.bin", &mut Refused, &job()).unwrap_err();
         assert!(matches!(
             err,
             UprivError::ImportSourceUnreadable {
@@ -2270,7 +2298,7 @@ mode = "encrypted_dir"
                 ..
             }
         ));
-        ingest_import_reader(&root, "notes", "ok.txt", &mut &b"keep"[..], &job()).unwrap();
+        ingest_import_reader(&root, "notes", "/", "ok.txt", &mut &b"keep"[..], &job()).unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(crate::vault::fs::fs_read_file(&root, "notes", "/db.bin").is_err());
@@ -2285,8 +2313,8 @@ mode = "encrypted_dir"
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let id = job();
         crate::session::cancel_job(&id).unwrap();
-        let err =
-            ingest_import_reader(&root, "notes", "big.bin", &mut &b"bytes"[..], &id).unwrap_err();
+        let err = ingest_import_reader(&root, "notes", "/", "big.bin", &mut &b"bytes"[..], &id)
+            .unwrap_err();
         assert!(matches!(err, UprivError::JobCancelled));
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -2320,7 +2348,7 @@ mode = "encrypted_dir"
             .unfinished_imports
             .is_empty());
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        ingest_import_reader(&root, "notes", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
+        ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         assert!(!marked());
         let row = crate::vault::list_vaults(&root).unwrap().remove(0);
@@ -2345,7 +2373,7 @@ mode = "encrypted_dir"
         )
         .unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        ingest_import_reader(&root, "notes", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
+        ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
         let marked = || {
             crate::config::load_vault_config(root.vault_dir("notes").unwrap())
                 .unwrap()
@@ -2396,6 +2424,29 @@ mode = "encrypted_dir"
         let made = crate::config::load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
         assert_eq!(made.deleting, None);
         assert_eq!(made.importing, None);
+    }
+
+    #[test]
+    fn a_plain_reserved_chosen_file_refuses_before_creating_a_vault() {
+        let (tmp, root) = crate::test_support::vault_root_with(&[]);
+        let file = tmp.path().join(".upriv-plain-marker");
+        crate::host_fs::write(&file, b"marker").unwrap();
+        let err = import_logical_os_path(
+            &root,
+            config(),
+            b"pass-word-ok",
+            FAST_KDF,
+            &file,
+            None,
+            BlockedItems::LeaveOut,
+            &job(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, UprivError::VaultStoreInvalid { .. }),
+            "{err:?}"
+        );
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
     }
 
     fn job() -> String {

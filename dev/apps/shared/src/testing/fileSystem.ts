@@ -3,8 +3,10 @@ import {
   collectFilePaths,
   fileBaseName,
   findNode,
+  firstFreeName,
   getParentPath,
   imageDataUrlFromBase64,
+  isUprivName,
   joinPath,
   moveNode,
   removeContentPaths,
@@ -22,6 +24,7 @@ import {
   uniqueFolderName,
   uniqueName,
   acceptedLogicalFileName,
+  portableName,
   vaultFileLanguageFromPath as languageFromPath,
 } from "../domain/file-tree";
 import {
@@ -287,7 +290,7 @@ export function createVaultFile(
   if (!base) return null;
   const session = ensureSession(vaultId);
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueName(names, base);
+  const name = uniqueName(names, base, parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "file" });
   const path = joinPath(parentPath, name);
   session.contents[path] = "";
@@ -302,13 +305,11 @@ export function importVaultFile(
   fileName: string,
   content: string,
 ): string | null {
-  const imported = acceptedSessionName(fileName);
-  if (!imported) return null;
   const session = ensureSession(vaultId);
   if (findNode(session.tree, parentPath)?.type !== "folder") return null;
 
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueName(names, imported);
+  const name = uniqueName(names, portableName(fileName), parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "file" });
   const path = joinPath(parentPath, name);
   session.contents[path] = content;
@@ -388,24 +389,33 @@ export function createVaultFolder(
   if (!base) return null;
   const session = ensureSession(vaultId);
   const names = siblingNames(session.tree, parentPath);
-  const name = uniqueFolderName(names, base);
+  const name = uniqueFolderName(names, base, parentPath);
   session.tree = addChild(session.tree, parentPath, { name, type: "folder", children: [] });
   bump(session);
   return joinPath(parentPath, name);
 }
 
-/** Returns existing folder path or creates one with an exact name (for OS imports). */
+/**
+ * The folder `folderName` made portable in `parentPath`, made when it is not
+ * there, as core's `fs_ensure_folder`: it joins a folder of its name, and
+ * takes a number when a file or Upriv holds that name.
+ */
 export function ensureVaultFolder(
   vaultId: string,
   parentPath: string,
   folderName: string,
 ): string | null {
-  const name = acceptedSessionName(folderName);
-  if (!name) return null;
   const session = ensureSession(vaultId);
   const parent = findNode(session.tree, parentPath);
   if (parent?.type !== "folder") return null;
 
+  const name = firstFreeName(
+    portableName(folderName),
+    true,
+    (candidate) =>
+      isUprivName(joinPath(parentPath, candidate)) ||
+      (parent.children ?? []).some((child) => child.type === "file" && child.name === candidate),
+  );
   const existing = parent.children?.find((child) => child.type === "folder" && child.name === name);
   if (existing) return joinPath(parentPath, name);
 

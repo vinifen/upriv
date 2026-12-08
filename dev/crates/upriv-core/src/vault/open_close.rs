@@ -13,7 +13,6 @@ use crate::device::this_device;
 use crate::error::{Result, UprivError};
 use crate::folder_list::unlocked::EncryptedSwitch;
 use crate::folder_list::{Switch, UNLOCKED_CONTAINER};
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, wait_for_lock_holder};
 use crate::logging::{log_event, LogLevel};
@@ -690,7 +689,7 @@ fn write_close_backup(
                 if let Some(record) = persistence.this_device_record_mut() {
                     *record = BackupDeviceRecord {
                         index_hash: due.logical_hash,
-                        stamp: Some(written.stamp.clone()),
+                        zip: written.file_name(),
                         folder: Some(written.folder.clone()),
                         rewritten: false,
                     };
@@ -797,7 +796,11 @@ fn erase_at_close(
     vacated: BTreeSet<PathBuf>,
 ) -> bool {
     let store = &vault_dir.join(crate::paths::STORE_DIR_NAME);
-    let items = erasing_items(store).unwrap_or_default();
+    let listed = erasing_items(store);
+    // Nothing in this step makes the folder, so one the listing did not find
+    // is not looked for again.
+    let waiting_folder = !matches!(listed, Ok(None));
+    let items = listed.ok().flatten().unwrap_or_default();
     let span_blobs = spans.as_ref().map_or(0, |spans| spans.blobs.len());
     let mut spans_done = spans.as_ref().is_some_and(|spans| spans.complete);
     if !items.is_empty() || span_blobs > 0 {
@@ -841,7 +844,9 @@ fn erase_at_close(
         }
     }
     super::release::finish_fast_unlinks(store);
-    remove_empty_erasing(store);
+    if waiting_folder {
+        remove_empty_erasing(store);
+    }
     remove_vacated(vacated);
     spans_done
 }
@@ -1137,7 +1142,7 @@ fn close_vault_inner(
             last_hash: this_device.and_then(|record| record.index_hash.clone()),
             last: this_device.and_then(|record| {
                 Some(LastBackup {
-                    stamp: record.stamp.clone()?,
+                    zip: record.zip.clone()?,
                     folder: record.folder.clone()?,
                 })
             }),
@@ -1404,7 +1409,6 @@ pub(crate) fn abandon_failed_import(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::session::Job;
     use crate::store::open_store;
@@ -3315,7 +3319,6 @@ mod erase_tests {
     use std::rc::Rc;
 
     use crate::config::{load_vault_config, save_vault_config};
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, POSITIONS_FILE_NAME};
     use crate::session::{abandon_session, with_open_session};
@@ -3705,7 +3708,7 @@ mod erase_tests {
         let mut carried = Vec::new();
         std::io::Read::read_to_end(
             &mut archive
-                .by_name(&format!("store/{POSITIONS_FILE_NAME}"))
+                .by_name(&format!("notes/store/{POSITIONS_FILE_NAME}"))
                 .unwrap(),
             &mut carried,
         )

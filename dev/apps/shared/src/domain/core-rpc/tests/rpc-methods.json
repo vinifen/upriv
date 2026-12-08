@@ -102,7 +102,6 @@
     "device_identity_set",
     "device_trees",
     "vault_ingest_open",
-    "vault_ingest_directory",
     "vault_discard_import"
   ],
   "desktopOnly": ["app_shutdown"],

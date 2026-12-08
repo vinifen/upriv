@@ -15,7 +15,7 @@ export const IMPORT_BLOCKED_LIST_MAX = 1000;
 
 /** Why an item cannot be imported (`details.items[].reason`). */
 export type ImportBlockReason =
-  "permission" | "missing" | "unreadable" | "special" | "name" | "link" | "too_large";
+  "permission" | "missing" | "unreadable" | "special" | "link" | "too_large";
 
 /** One line of an import's list. */
 export interface ImportBlockedItem {
@@ -159,7 +159,6 @@ export const IMPORT_BLOCK_REASON_I18N: Record<ImportBlockReason, I18nKey> = {
   missing: "modal.import_blocked.reason.missing",
   unreadable: "modal.import_blocked.reason.unreadable",
   special: "modal.import_blocked.reason.special",
-  name: "modal.import_blocked.reason.name",
   link: "modal.import_blocked.reason.link",
   too_large: "modal.import_blocked.reason.too_large",
 };
@@ -295,6 +294,11 @@ export interface ImportEnding {
   /** Items the walk found that cannot be imported, which the person chose to leave out. */
   leftOut: number;
   /**
+   * Folders and files whose own name core made portable on the way in, each
+   * counted once.
+   */
+  renamed: number;
+  /**
    * Files the copy had already failed to read: left out, and named. A stop
    * names those, and counts the files it kept out (`notReached`).
    */
@@ -320,15 +324,16 @@ function parseCount(raw: unknown): number {
 }
 
 /**
- * {@link ImportEnding} from an import's answer. A missing or odd `leftOut`
- * or `notReached` is none, a missing `unreadable` names nothing, only
- * `stopped: true` is a stop, and only `removed: true` says the new vault was
- * removed.
+ * {@link ImportEnding} from an import's answer. A missing or odd `leftOut`,
+ * `renamed`, or `notReached` is none, a missing `unreadable` names nothing,
+ * only `stopped: true` is a stop, and only `removed: true` says the new
+ * vault was removed.
  */
 export function parseImportEnding(answer: Record<string, unknown>): ImportEnding {
   const stopped = answer.stopped === true;
   return {
     leftOut: parseCount(answer.leftOut),
+    renamed: parseCount(answer.renamed),
     unreadable: parseImportList(answer.unreadable, false),
     notReached: stopped ? parseCount(answer.notReached) : 0,
     stopped,
@@ -376,6 +381,20 @@ export function importStoppedOutText(
   return count === 1
     ? t("toast.import_not_in_one")
     : t("toast.import_not_in", { count: String(count) });
+}
+
+/**
+ * The sentence an import's toast ends with when core made names portable on
+ * the way in: how many; empty when none.
+ */
+export function importRenamedText(
+  count: number,
+  t: (key: I18nKey, params?: I18nParams) => string,
+): string {
+  if (count === 0) return "";
+  return count === 1
+    ? t("toast.import_renamed_one")
+    : t("toast.import_renamed", { count: String(count) });
 }
 
 /** Every item an import left out: the walk's, as the person chose, and the copy's. */

@@ -533,7 +533,6 @@ fn log_count(vault_id: &str, event: &str, count: usize) {
 mod tests {
     use super::*;
     use crate::config::vault_config::VaultWipePattern;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, STORE_DIR_NAME};
     #[cfg(unix)]
@@ -1374,7 +1373,10 @@ mod tests {
             }
             let start = entry.data_start() as usize;
             let bytes = &raw[start..start + entry.compressed_size() as usize];
-            let name = entry.name().to_string();
+            let Some(name) = entry.name().strip_prefix("notes/").map(str::to_string) else {
+                assert_eq!(entry.name(), ".upriv-meta/.upriv-backup.json");
+                continue;
+            };
             if name.starts_with("store/header/") {
                 assert!(!header_opens(bytes, PW), "{name}");
                 keyed += 1;

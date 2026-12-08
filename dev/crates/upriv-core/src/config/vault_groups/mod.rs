@@ -8,7 +8,6 @@
 //! Mutations that do not change membership persist the raw `grouped_vaults` list
 //! (collapse / rename / order must not drop assignments).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod types;
 
@@ -909,7 +908,6 @@ pub fn reorder_vault_group_grouped_vaults(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use tempfile::TempDir;
 

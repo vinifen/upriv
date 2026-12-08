@@ -8,7 +8,14 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024;
 /** Cap for the path that reads file bytes into this process. */
 const CONTENT_MAX_FILES = 200;
 const MAX_DEPTH = 12;
-const SKIP_NAMES = new Set([".upriv-workspace.json", ".upriv-config", "upriv-seed.txt"]);
+/**
+ * A name every import leaves out, as `upriv-core` `is_skipped_on_import`: a
+ * plain-text folder's marker and its temporary files, and the `.upriv-meta`
+ * folder of an unpacked export.
+ */
+function skippedOnImport(name: string): boolean {
+  return name === ".upriv-meta" || name.startsWith(".upriv-plain");
+}
 /** Leave at least this much RAM for the OS and the vault process. */
 const MIN_MEMORY_RESERVE_BYTES = 256 * 1024 * 1024;
 
@@ -325,7 +332,7 @@ async function walkDroppedPath(
   if (found.symlink) return true;
   if (out.length >= CONTENT_MAX_FILES) return true;
   if (depth > MAX_DEPTH) return true;
-  if (SKIP_NAMES.has(path.basename(abs))) return false;
+  if (skippedOnImport(path.basename(abs))) return false;
 
   let st;
   try {
@@ -395,7 +402,7 @@ async function walkDroppedStats(
     budget.truncated = true;
     return "ok";
   }
-  if (SKIP_NAMES.has(path.basename(abs))) return "ok";
+  if (skippedOnImport(path.basename(abs))) return "ok";
 
   let st;
   try {

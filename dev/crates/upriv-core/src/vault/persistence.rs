@@ -1,6 +1,5 @@
 //! `vaults/<id>/persistence.json` — closed-only rest metadata.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -57,7 +56,7 @@ pub struct WrittenZip {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeletingZip {
-    /// The zip's name (`<stamp>-<id>[ <name>].zip`).
+    /// The zip's file name: `<stamp>-<id>.zip`, or `<name>.zip` once named.
     pub name: String,
     /// [`DATA_FOLDER_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
@@ -79,9 +78,10 @@ pub struct BackupDeviceRecord {
     /// `.upriv-workspace.json`; `None` when that close did not compare.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_hash: Option<String>,
-    /// Stamp of that zip.
+    /// The file name of that zip. Naming the backup renames its file, and
+    /// this follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stamp: Option<String>,
+    pub zip: Option<String>,
     /// The folder it is in. A close skips its zip only while this is the
     /// folder in use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -292,13 +292,15 @@ impl VaultPersistence {
     }
 
     /// Drop every backup record that could reach a file outside this vault's
-    /// backup folders: a folder that is not an Upriv backup folder
-    /// ([`crate::folder_list::backup::is_backup_folder`]), a zip name that is
-    /// not one file name of a zip ([`super::backup::is_zip_file_name`]), and
-    /// a record whose folder is neither the data folder nor one left. Returns
-    /// how many went. The file is plain JSON in the data folder, which anyone
-    /// who can write that folder can edit, and these names are joined to
-    /// folders that rotation and Delete vault overwrite in.
+    /// backup folders, so a record names at most one file of an Upriv backup
+    /// folder whose name ends in `.zip`: a folder that is not an Upriv backup
+    /// folder ([`crate::folder_list::backup::is_backup_folder`]), a zip name
+    /// that is not one file name of a zip ([`super::backup::is_zip_file_name`]),
+    /// and a record whose folder is neither the data folder nor one left; a
+    /// device's last zip and folder go the same way. Returns how many records
+    /// went. The file is plain JSON in the data folder, which anyone who can
+    /// write that folder can edit, and these names are joined to folders that
+    /// rotation and Delete vault overwrite in.
     fn drop_unsound_records(&mut self) -> usize {
         let before =
             self.backup_folders.len() + self.backups_written.len() + self.backups_deleting.len();
@@ -323,6 +325,13 @@ impl VaultPersistence {
                 .is_some_and(|folder| !known.contains(folder))
             {
                 record.folder = None;
+            }
+            if record
+                .zip
+                .as_ref()
+                .is_some_and(|zip| !super::backup::is_zip_file_name(zip))
+            {
+                record.zip = None;
             }
         }
         before
@@ -571,7 +580,7 @@ mod tests {
                 DeviceId::from_machine_id(machine),
                 BackupDeviceRecord {
                     index_hash: Some("hash".into()),
-                    stamp: Some("20260101000000".into()),
+                    zip: Some("20260101000000-notes.zip".into()),
                     folder: Some(DATA_FOLDER_REF.into()),
                     rewritten: false,
                 },
@@ -590,7 +599,7 @@ mod tests {
                 record,
                 &BackupDeviceRecord {
                     index_hash: Some("hash".into()),
-                    stamp: Some("20260101000000".into()),
+                    zip: Some("20260101000000-notes.zip".into()),
                     folder: Some(DATA_FOLDER_REF.into()),
                     rewritten: true,
                 }
@@ -697,18 +706,36 @@ mod tests {
             written("/home/alice/.ssh/id_ed25519", DATA_FOLDER_REF),
         ];
         saved.backups_deleting = vec![
-            deleting("20260103000000-notes Trip.zip", DATA_FOLDER_REF),
+            deleting("Trip.zip", DATA_FOLDER_REF),
             deleting(
                 "20260104000000-notes x/../../../etc/passwd.zip",
                 DATA_FOLDER_REF,
             ),
             deleting("../../20260105000000-notes.zip", DATA_FOLDER_REF),
             deleting("20260106000000-notes.zip", "f9"),
+            // On Windows a drive-relative name drops the folder it is joined
+            // to, a colon names a stream of another file, and a device name
+            // is no file at all.
+            deleting("C:x.zip", DATA_FOLDER_REF),
+            deleting("a.zip:b.zip", DATA_FOLDER_REF),
+            deleting("CON.zip", DATA_FOLDER_REF),
+            deleting(".zip", DATA_FOLDER_REF),
+            deleting("notes.txt", DATA_FOLDER_REF),
         ];
         saved.backup_devices.insert(
             desk.clone(),
             BackupDeviceRecord {
                 folder: Some("f2".into()),
+                zip: Some("C:x.zip".into()),
+                ..BackupDeviceRecord::default()
+            },
+        );
+        let laptop = DeviceId::from_machine_id(b"laptop");
+        saved.backup_devices.insert(
+            laptop.clone(),
+            BackupDeviceRecord {
+                folder: Some("f1".into()),
+                zip: Some("Trip.zip".into()),
                 ..BackupDeviceRecord::default()
             },
         );
@@ -725,14 +752,30 @@ mod tests {
         );
         assert_eq!(
             loaded.backups_deleting,
-            vec![deleting("20260103000000-notes Trip.zip", DATA_FOLDER_REF)]
+            vec![deleting("Trip.zip", DATA_FOLDER_REF)]
         );
         assert_eq!(loaded.backup_devices[&desk].folder, None);
+        assert_eq!(loaded.backup_devices[&desk].zip, None);
+        assert_eq!(loaded.backup_devices[&laptop].folder.as_deref(), Some("f1"));
+        assert_eq!(
+            loaded.backup_devices[&laptop].zip.as_deref(),
+            Some("Trip.zip")
+        );
 
         // The next write of the file holds none of them.
         update_vault_persistence(dir.path(), "notes", |_| {}).unwrap();
         let raw = crate::host_fs::read_to_string(persistence_path(dir.path())).unwrap();
-        for gone in ["/home/alice", "passwd", "../", "f2", "f9"] {
+        for gone in [
+            "/home/alice",
+            "passwd",
+            "../",
+            "f2",
+            "f9",
+            "C:x",
+            "a.zip:b",
+            "CON",
+            "notes.txt",
+        ] {
             assert!(!raw.contains(gone), "{gone}");
         }
     }

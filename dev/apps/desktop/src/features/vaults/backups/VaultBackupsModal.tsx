@@ -14,7 +14,6 @@ import {
 } from "@/components/ui";
 import {
   BACKUP_EXPORT_PROGRESS_COPY,
-  BACKUP_NAME_MAX_CHARS,
   BACKUP_SAVE_PROGRESS_COPY,
   DEFAULT_DELETE_MODE,
   DELETE_MODE_I18N,
@@ -22,19 +21,21 @@ import {
   backupExportFilename,
   backupExportRowKey,
   backupListSections,
+  backupNameMaxChars,
   deleteModeOverwrites,
   deviceName,
   backupSectionSelection,
   formatBytes,
   fileNameOfPath,
+  fitBackupName,
   formatBackupDate,
   jobStepCopy,
   matchesBackupDeleteConfirmation,
-  normalizeBackupName,
   queuedBackupKeys,
   toggleBackupSection,
   vaultConfigEditLockedI18nKey,
   type BackupListSection,
+  type BackupNameRoom,
   type BackupSectionKind,
   type BackupSectionSelection,
   type DeleteMode,
@@ -318,7 +319,7 @@ export function VaultBackupsModal({
   };
 
   const handleRename = (key: string, name: string) => {
-    void renameBackup(key, normalizeBackupName(name))
+    void renameBackup(key, name.trim())
       .then(() => setRenaming(null))
       .catch((err: unknown) => {
         showError(err, "toast.backup_rename_failed");
@@ -331,11 +332,13 @@ export function VaultBackupsModal({
     });
   };
 
-  const exportStepHint = (keys: readonly string[]) =>
-    t("vault.export.dialog.folder_hint", {
-      filename: backupExportFilename(keys, vault.id),
-      numbered: backupExportFilename(keys, vault.id, 2),
+  const exportStepHint = (keys: readonly string[]) => {
+    const chosen = backups.filter((entry) => keys.includes(entry.key));
+    return t("vault.export.dialog.folder_hint", {
+      filename: backupExportFilename(chosen, vault.id, 1, keys.length),
+      numbered: backupExportFilename(chosen, vault.id, 2, keys.length),
     });
+  };
 
   /** The folder step of `keys`, or the export already running for them. */
   const exportPanel = (keys: readonly string[] | null, running: BackupExportJob | null) => {
@@ -1306,6 +1309,7 @@ function BackupRow({
         <div className="border-t border-outline-variant/20 px-4 py-3">
           <BackupRenameEditor
             initial={entry.name}
+            room={entry.nameRoom}
             busy={busy}
             onSave={onRename}
             onCancel={onRenameCancel}
@@ -1321,14 +1325,20 @@ function BackupRow({
   );
 }
 
-/** A backup's name: naming it pins it, an empty name takes the name away. */
+/**
+ * A backup's name: naming it pins it, an empty name takes the name away. The
+ * field stops taking characters where the name would not fit its file name
+ * (`fitBackupName`).
+ */
 function BackupRenameEditor({
   initial,
+  room,
   busy,
   onSave,
   onCancel,
 }: {
   initial: string;
+  room: BackupNameRoom | null;
   busy: boolean;
   onSave: (name: string) => void;
   onCancel: () => void;
@@ -1336,14 +1346,14 @@ function BackupRenameEditor({
   const { t } = useTranslation();
   const inputId = useId();
   const [name, setName] = useState(initial);
-  const unchanged = normalizeBackupName(name) === initial;
-  const tooLong = Array.from(name.trim()).length > BACKUP_NAME_MAX_CHARS;
+  const unchanged = name.trim() === initial;
+  const max = backupNameMaxChars(room);
   return (
     <form
       className="space-y-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!unchanged && !tooLong && !busy) onSave(name);
+        if (!unchanged && !busy) onSave(name);
       }}
     >
       <label htmlFor={inputId} className="block text-xs font-medium text-on-surface">
@@ -1354,8 +1364,7 @@ function BackupRenameEditor({
         type="text"
         value={name}
         autoFocus
-        aria-invalid={tooLong || undefined}
-        onChange={(event) => setName(event.target.value)}
+        onChange={(event) => setName(fitBackupName(name, event.target.value, room))}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.stopPropagation();
@@ -1364,20 +1373,16 @@ function BackupRenameEditor({
         }}
         className={settingsControlClass}
       />
-      <p
-        className={[
-          "text-xs",
-          tooLong ? "text-on-error-container" : "text-on-surface-variant",
-        ].join(" ")}
-        role={tooLong ? "alert" : undefined}
-      >
-        {t("modal.backup.rename_hint", { max: String(BACKUP_NAME_MAX_CHARS) })}
+      <p className="text-xs text-on-surface-variant">
+        {max > 0
+          ? t("modal.backup.rename_hint", { max: String(max) })
+          : t("modal.backup.rename_no_room")}
       </p>
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           {t("action.cancel")}
         </Button>
-        <Button type="submit" variant="secondary" size="sm" disabled={unchanged || tooLong || busy}>
+        <Button type="submit" variant="secondary" size="sm" disabled={unchanged || busy}>
           {t("modal.backup.rename_save")}
         </Button>
       </div>

@@ -95,29 +95,39 @@ describe("visibleTreeRows", () => {
 
 describe("uniqueName", () => {
   it("puts the number after an underscore, before the last extension", () => {
-    expect(uniqueName(["notes.md"], "notes.md")).toBe("notes_2.md");
-    expect(uniqueName(["notes.md", "notes_2.md"], "notes.md")).toBe("notes_3.md");
-    expect(uniqueName(["archive.tar.gz"], "archive.tar.gz")).toBe("archive.tar_2.gz");
+    expect(uniqueName(["notes.md"], "notes.md", "/")).toBe("notes_2.md");
+    expect(uniqueName(["notes.md", "notes_2.md"], "notes.md", "/")).toBe("notes_3.md");
+    expect(uniqueName(["archive.tar.gz"], "archive.tar.gz", "/")).toBe("archive.tar_2.gz");
   });
 
   it("does not treat a leading-dot name as an extension split", () => {
-    expect(uniqueName([".env"], ".env")).toBe(".env_2");
+    expect(uniqueName([".env"], ".env", "/")).toBe(".env_2");
   });
 
   it("keeps internal spaces in the stem when suffixing a collision", () => {
-    expect(uniqueName(["My  Notes.md"], "My  Notes.md")).toBe("My  Notes_2.md");
+    expect(uniqueName(["My  Notes.md"], "My  Notes.md", "/")).toBe("My  Notes_2.md");
+  });
+
+  it("counts Upriv's own names as taken where they are Upriv's", () => {
+    expect(uniqueName([], ".upriv-workspace.json", "/docs")).toBe(".upriv-workspace_2.json");
+    expect(uniqueName([], "upriv-seed.txt", "/")).toBe("upriv-seed_2.txt");
+    expect(uniqueName([], "upriv-seed.txt", "/docs")).toBe("upriv-seed.txt");
   });
 });
 
 describe("uniqueFolderName", () => {
   it("puts the number after an underscore, after the whole name", () => {
-    expect(uniqueFolderName(["Notes"], "Notes")).toBe("Notes_2");
-    expect(uniqueFolderName(["Notes", "Notes_2"], "Notes")).toBe("Notes_3");
-    expect(uniqueFolderName(["v1.0"], "v1.0")).toBe("v1.0_2");
+    expect(uniqueFolderName(["Notes"], "Notes", "/")).toBe("Notes_2");
+    expect(uniqueFolderName(["Notes", "Notes_2"], "Notes", "/")).toBe("Notes_3");
+    expect(uniqueFolderName(["v1.0"], "v1.0", "/")).toBe("v1.0_2");
   });
 
   it("keeps internal spaces when suffixing a collision", () => {
-    expect(uniqueFolderName(["My  Notes"], "My  Notes")).toBe("My  Notes_2");
+    expect(uniqueFolderName(["My  Notes"], "My  Notes", "/")).toBe("My  Notes_2");
+  });
+
+  it("counts the .upriv-meta folder as taken", () => {
+    expect(uniqueFolderName([], ".upriv-meta", "/a")).toBe(".upriv-meta_2");
   });
 });
 

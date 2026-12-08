@@ -194,44 +194,80 @@ describe("importLogicalFiles", () => {
     expect(result.notReached).toBe(0);
   });
 
-  it("skips the reserved workspace snapshot filename", async () => {
+  it("hands a file named as Upriv's own to core, which numbers it", async () => {
     const imported: string[] = [];
     const result = await importLogicalFiles(
-      [{ name: ".upriv-workspace.json", relativePath: ".upriv-workspace.json" }],
-      {
-        vaultId: "v",
-        parentPath: "/",
-        readContent: async () => "{}",
-        ensureFolder: () => "/",
-        importFile: (_id, parent, name, content) => {
-          imported.push(`${parent}/${name}:${content}`);
-          return `/${name}`;
-        },
-      },
-    );
-    expect(result.importedPaths).toEqual([]);
-    expect(result.skippedInvalid).toBe(1);
-    expect(imported).toEqual([]);
-  });
-
-  it("skips a reserved snapshot name nested in a dropped folder", async () => {
-    const imported: string[] = [];
-    const result = await importLogicalFiles(
-      [{ name: "layout.json", relativePath: "pack/.upriv-workspace.json" }],
+      [{ name: ".upriv-workspace.json", relativePath: "pack/.upriv-workspace.json" }],
       {
         vaultId: "v",
         parentPath: "/",
         readContent: async () => "{}",
         ensureFolder: () => "/pack",
-        importFile: (_id, parent, name, content) => {
-          imported.push(`${parent}/${name}:${content}`);
+        importFile: (_id, parent, name) => {
+          imported.push(`${parent}/${name}`);
+          return `${parent}/.upriv-workspace_2.json`;
+        },
+      },
+    );
+    expect(imported).toEqual(["/pack/.upriv-workspace.json"]);
+    expect(result.importedPaths).toEqual(["/pack/.upriv-workspace_2.json"]);
+    expect(result.renamed).toBe(0);
+  });
+
+  it("leaves out what every import skips, and counts it nowhere", async () => {
+    const imported: string[] = [];
+    const result = await importLogicalFiles(
+      [
+        { name: "config.toml", relativePath: "Notes/.upriv-meta/config.toml" },
+        { name: ".upriv-plain-id", relativePath: "Notes/.upriv-plain-id" },
+        { name: "a.txt", relativePath: "Notes/a.txt" },
+      ],
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "body",
+        ensureFolder: (_id, parent, name) => `${parent === "/" ? "" : parent}/${name}`,
+        importFile: (_id, parent, name) => {
+          imported.push(`${parent}/${name}`);
           return `${parent}/${name}`;
         },
       },
     );
-    expect(result.importedPaths).toEqual([]);
-    expect(result.skippedInvalid).toBe(1);
-    expect(imported).toEqual([]);
+    expect(imported).toEqual(["/Notes/a.txt"]);
+    expect(result.importedPaths).toEqual(["/Notes/a.txt"]);
+    expect(result.skippedUnsupported).toBe(0);
+    expect(result.leftOut.count).toBe(0);
+    expect(result.notReached).toBe(0);
+  });
+
+  it("counts each folder and file that got in whose name core made portable", async () => {
+    const result = await importLogicalFiles(
+      [
+        { name: "c?.txt", relativePath: "a:b/c?.txt" },
+        { name: "ok.txt", relativePath: "a:b/ok.txt" },
+        { name: "aux.txt", relativePath: "x/aux.txt" },
+        { name: "lost*.txt", relativePath: "x/lost*.txt" },
+      ],
+      {
+        vaultId: "v",
+        parentPath: "/",
+        readContent: async () => "",
+        ensureFolder: (_id, _parent, name) => `/${name}`,
+        importFile: () => "/no",
+        importBinaryFile: async (_id, parent, name) => {
+          if (name === "lost*.txt") {
+            throw new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "unreadable", {
+              reason: "unreadable",
+            });
+          }
+          return `${parent}/${name}`;
+        },
+      },
+    );
+    expect(result.importedPaths).toHaveLength(3);
+    expect(result.leftOut.count).toBe(1);
+    // The folder `a:b` once, `c?.txt`, and `aux.txt`; not the file left out.
+    expect(result.renamed).toBe(3);
   });
 
   it("counts a thrown unsupported read as skip, not left out", async () => {
@@ -444,7 +480,7 @@ describe("importLogicalFiles", () => {
       },
     );
     expect(result.writeFailureName).toBe("a.txt");
-    expect(result.skippedInvalid).toBe(0);
+    expect(result.importedPaths).toEqual([]);
     expect(imported).toEqual([]);
   });
 
@@ -657,11 +693,11 @@ describe("importLogicalFiles folders", () => {
         "/Trip/day1/IMG_7.jpg",
       ]);
       expect(result.writeFailureName).toBeNull();
-      expect(result.skippedInvalid).toBe(0);
+      expect(result.leftOut.count).toBe(0);
     },
   );
 
-  it("asks again for a folder core could not ensure", async () => {
+  it("drops a file whose folder is gone, and asks again for the next file's", async () => {
     let calls = 0;
     const result = await importLogicalFiles(photos.slice(0, 2), {
       vaultId: "v",
@@ -675,7 +711,36 @@ describe("importLogicalFiles folders", () => {
       importBinaryFile: async () => "/never",
     });
     expect(calls).toBe(2);
-    expect(result.skippedInvalid).toBe(2);
+    expect(result.importedPaths).toEqual([]);
+    expect(result.leftOut.count).toBe(0);
+    expect(result.writeFailureName).toBeNull();
+  });
+
+  it("skips internal paths with Windows backslashes and expands the landed folder on collision", async () => {
+    const ensured: string[] = [];
+    const result = await importLogicalFiles(
+      [
+        { name: "config.toml", relativePath: ".upriv-meta\\config.toml" },
+        { name: ".upriv-plain-marker", relativePath: "sub\\.upriv-plain-marker" },
+        { name: "a.jpg", relativePath: "Photos/sub/a.jpg" },
+      ],
+      {
+        vaultId: "v",
+        parentPath: "/docs",
+        readContent: async () => "body",
+        ensureFolder: async (_id, parent, name) => {
+          ensured.push(`${parent}:${name}`);
+          // Simulate a collision where `Photos` already exists as a file.
+          const leaf = name === "Photos" ? "Photos_2" : name;
+          return `${parent}/${leaf}`;
+        },
+        importFile: (_id, parent, name) => `${parent}/${name}`,
+      },
+    );
+    expect(ensured).toEqual(["/docs:Photos", "/docs/Photos_2:sub"]);
+    expect(result.importedPaths).toEqual(["/docs/Photos_2/sub/a.jpg"]);
+    expect(result.foldersToExpand).toEqual(["/docs", "/docs/Photos_2", "/docs/Photos_2/sub"]);
+    expect(result.writeFailureName).toBeNull();
   });
 });
 

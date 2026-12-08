@@ -23,6 +23,7 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    nameRoom: null,
   };
 }
 
@@ -145,7 +146,6 @@ describe("buildVaultInfoSections", () => {
             [
               {
                 key: "data/20260530120000-notes.zip",
-                stamp: "20260530120000",
                 fileName: "20260530120000-notes.zip",
                 name: "",
                 saved: false,

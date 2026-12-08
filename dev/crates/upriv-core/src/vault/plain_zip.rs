@@ -1,6 +1,6 @@
 //! Plain-text `.zip` export: the vault's readable files in its package, so
 //! `My notes-plain-text.zip` holds `My notes-plain-text/my-notes/` with the
-//! files directly inside and `My notes-plain-text/.upriv-config/` beside it.
+//! files directly inside and `My notes-plain-text/.upriv-meta/` beside it.
 //! It is the person's way to take their data out with no app and no password.
 //!
 //! This is the one export that puts readable vault bytes on ordinary disk, by
@@ -27,8 +27,8 @@ use crate::host_fs::{File, OpenOptions};
 use crate::session::Job;
 use crate::store::{is_reserved_logical, VaultIndex, VaultNode, CHUNK_SIZE};
 
-use super::config_folder::ConfigFile;
 use super::files_zip::PLAIN_ZIP_COMMENT;
+use super::meta_folder::MetaFile;
 use super::package::Package;
 use super::seven_zip_pack::{
     archive_member_name, decrypt_in_order, export_dir_nodes, export_file_nodes, file_size,
@@ -56,7 +56,7 @@ pub(super) fn write_plain_zip(
     source: LogicalSource<'_>,
     index: &VaultIndex,
     package: &Package,
-    config_files: &[ConfigFile],
+    meta_files: &[MetaFile],
     dest: &Path,
     job: &Job,
 ) -> Result<ReadableExport> {
@@ -80,7 +80,7 @@ pub(super) fn write_plain_zip(
             .map_err(|e| zip_err(dest, e))?;
     }
     // What the export carries about the vault sits beside its folder.
-    for file in config_files {
+    for file in meta_files {
         zip.start_file(archive_member_name(&package.beside(&file.path()))?, options)
             .map_err(|e| zip_err(dest, e))?;
         zip.write_all(&file.bytes).map_err(|e| zip_err(dest, e))?;

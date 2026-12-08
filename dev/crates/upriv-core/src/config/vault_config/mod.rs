@@ -1,6 +1,5 @@
 //! Per-vault `config.toml`: load, validate, and save.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod types;
 
@@ -33,13 +32,21 @@ pub fn vault_config_path(vault_dir: impl AsRef<Path>) -> PathBuf {
 pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
     let vault_dir = vault_dir.as_ref();
     let path = vault_config_path(vault_dir);
+    let missing = |path: &Path| UprivError::VaultConfigInvalid {
+        path: path.to_path_buf(),
+        detail: "missing config.toml".into(),
+    };
     if !path.host_is_file() {
-        return Err(UprivError::VaultConfigInvalid {
-            path: path.clone(),
-            detail: "missing config.toml".into(),
-        });
+        return Err(missing(&path));
     }
-    let raw = crate::host_fs::read_to_string(&path).map_err(UprivError::from)?;
+    // A file removed between the check and the read (outside Upriv, or under
+    // a phone's bridge that answered from what it had found before) is as
+    // missing as one the check did not find.
+    let raw = match crate::host_fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(missing(&path)),
+        Err(error) => return Err(error.into()),
+    };
     let mut parsed = parse_vault_config_toml(&raw, &path)?;
 
     if parsed.vault.id.trim().is_empty() {
@@ -259,8 +266,6 @@ fn vault_id_matches_dir(id: &str, dir_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use crate::store::{VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::{write_vault_dir, VaultSpec};
 

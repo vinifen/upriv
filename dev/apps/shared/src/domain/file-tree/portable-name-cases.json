@@ -1,0 +1,254 @@
+{
+  "$comment": "The names an import gives what it brings in. Rust portable_name, numbered_name, is_skipped_on_import, and is_upriv_name, and TS portableName, numberedName, isSkippedOnImport, and isUprivName test against this list. A long name is a list of [piece, times], repeated and joined.",
+  "portable": [
+    ["notes.txt", "notes.txt"],
+    ["My  Notes.md", "My  Notes.md"],
+    ["  leading.txt", "  leading.txt"],
+    ["café ☕.txt", "café ☕.txt"],
+    ["名前.md", "名前.md"],
+    [".hidden", ".hidden"],
+    [".upriv-workspace.json", ".upriv-workspace.json"],
+    ["a:b.txt", "a_b.txt"],
+    ["x:y", "x_y"],
+    ["what?.md", "what_.md"],
+    ["\"quoted\".txt", "_quoted_.txt"],
+    ["<tag>|pipe*.txt", "_tag__pipe_.txt"],
+    ["back\\slash", "back_slash"],
+    ["slash/name", "slash_name"],
+    ["tab\tname.txt", "tab_name.txt"],
+    ["line\nbreak.txt", "line_break.txt"],
+    ["nul\u0000byte", "nul_byte"],
+    ["del\u007fchar", "del_char"],
+    ["next\u0085line", "next_line"],
+    ["tab-end\t", "tab-end_"],
+    ["trailing.", "trailing"],
+    ["trailing ", "trailing"],
+    ["dots...", "dots"],
+    ["mixed . . ", "mixed"],
+    [".env.", ".env"],
+    ["no-break ", "no-break"],
+    ["ideographic　", "ideographic"],
+    ["byte-order-mark﻿", "byte-order-mark﻿"],
+    ["zero-width​", "zero-width​"],
+    [".", "_"],
+    ["..", "_"],
+    ["...", "_"],
+    [". .", "_"],
+    ["   ", "_"],
+    ["", "_"],
+    ["aux.txt", "aux_.txt"],
+    ["AUX", "AUX_"],
+    ["con", "con_"],
+    ["Com1.log", "Com1_.log"],
+    ["LPT9", "LPT9_"],
+    ["nul.tar.gz", "nul_.tar.gz"],
+    ["aux.", "aux_"],
+    ["prn . ", "prn_"],
+    ["CON:.txt", "CON_.txt"],
+    ["com10", "com10"],
+    ["CONFIG", "CONFIG"],
+    ["auxiliary.txt", "auxiliary.txt"],
+    [" aux.txt", " aux.txt"]
+  ],
+  "long": [
+    {
+      "raw": [
+        ["a", 300],
+        [".txt", 1]
+      ],
+      "portable": [
+        ["a", 251],
+        [".txt", 1]
+      ]
+    },
+    {
+      "raw": [
+        ["名", 100],
+        [".md", 1]
+      ],
+      "portable": [
+        ["名", 84],
+        [".md", 1]
+      ]
+    },
+    { "raw": [["🎉", 70]], "portable": [["🎉", 63]] },
+    { "raw": [["a", 260]], "portable": [["a", 255]] },
+    {
+      "raw": [
+        ["a", 254],
+        ["é", 1]
+      ],
+      "portable": [["a", 254]]
+    },
+    {
+      "raw": [
+        ["a", 300],
+        [".", 1],
+        ["e", 31]
+      ],
+      "portable": [
+        ["a", 223],
+        [".", 1],
+        ["e", 31]
+      ]
+    },
+    {
+      "raw": [
+        ["a", 300],
+        [".", 1],
+        ["e", 32]
+      ],
+      "portable": [["a", 255]]
+    },
+    {
+      "raw": [
+        ["a", 10],
+        [".", 1],
+        ["b", 300]
+      ],
+      "portable": [
+        ["a", 10],
+        [".", 1],
+        ["b", 244]
+      ]
+    },
+    {
+      "raw": [
+        ["a", 1],
+        [" ", 300],
+        ["z", 1]
+      ],
+      "portable": [["a", 1]]
+    },
+    {
+      "raw": [
+        ["aux", 1],
+        [" ", 300],
+        ["z", 1]
+      ],
+      "portable": [["aux_", 1]]
+    },
+    {
+      "raw": [
+        ["CON.", 1],
+        ["x", 300]
+      ],
+      "portable": [
+        ["CON_.", 1],
+        ["x", 250]
+      ]
+    },
+    {
+      "raw": [["a:", 200]],
+      "portable": [
+        ["a_", 127],
+        ["a", 1]
+      ]
+    }
+  ],
+  "numbered": [
+    { "name": [["photo.jpg", 1]], "number": 2, "folder": false, "numbered": [["photo_2.jpg", 1]] },
+    { "name": [["photo.jpg", 1]], "number": 3, "folder": false, "numbered": [["photo_3.jpg", 1]] },
+    {
+      "name": [["archive.tar.gz", 1]],
+      "number": 2,
+      "folder": false,
+      "numbered": [["archive.tar_2.gz", 1]]
+    },
+    { "name": [[".env", 1]], "number": 2, "folder": false, "numbered": [[".env_2", 1]] },
+    {
+      "name": [[".upriv-workspace.json", 1]],
+      "number": 2,
+      "folder": false,
+      "numbered": [[".upriv-workspace_2.json", 1]]
+    },
+    {
+      "name": [["upriv-seed.txt", 1]],
+      "number": 2,
+      "folder": false,
+      "numbered": [["upriv-seed_2.txt", 1]]
+    },
+    { "name": [["Photos", 1]], "number": 2, "folder": true, "numbered": [["Photos_2", 1]] },
+    { "name": [["v1.0", 1]], "number": 3, "folder": true, "numbered": [["v1.0_3", 1]] },
+    {
+      "name": [[".upriv-meta", 1]],
+      "number": 2,
+      "folder": true,
+      "numbered": [[".upriv-meta_2", 1]]
+    },
+    {
+      "name": [
+        ["a", 251],
+        [".txt", 1]
+      ],
+      "number": 2,
+      "folder": false,
+      "numbered": [
+        ["a", 249],
+        ["_2.txt", 1]
+      ]
+    },
+    {
+      "name": [["a", 255]],
+      "number": 10,
+      "folder": true,
+      "numbered": [
+        ["a", 252],
+        ["_10", 1]
+      ]
+    },
+    {
+      "name": [["名", 85]],
+      "number": 2,
+      "folder": false,
+      "numbered": [
+        ["名", 84],
+        ["_2", 1]
+      ]
+    },
+    {
+      "name": [
+        ["a.", 1],
+        ["b", 253]
+      ],
+      "number": 2,
+      "folder": false,
+      "numbered": [
+        ["a.", 1],
+        ["b", 251],
+        ["_2", 1]
+      ]
+    }
+  ],
+  "skipped": [
+    ".upriv-meta",
+    "docs/.upriv-meta",
+    ".upriv-meta/config.toml",
+    ".upriv-plain",
+    ".upriv-plain-marker",
+    "docs/.upriv-plain.tmp/a.txt"
+  ],
+  "imported": [
+    ".upriv-meta_2",
+    "docs/.upriv-metas",
+    ".upriv-workspace.json",
+    "upriv-seed.txt",
+    "upriv-plain",
+    "docs/a.txt"
+  ],
+  "upriv": [
+    "upriv-seed.txt",
+    ".upriv-workspace.json",
+    "docs/.upriv-workspace.json",
+    ".upriv-meta",
+    "docs/.upriv-meta"
+  ],
+  "free": [
+    "docs/upriv-seed.txt",
+    "upriv-seed_2.txt",
+    ".upriv-workspace_2.json",
+    ".upriv-meta_2",
+    "notes.txt",
+    "docs"
+  ]
+}

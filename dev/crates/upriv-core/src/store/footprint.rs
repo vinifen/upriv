@@ -55,8 +55,6 @@ pub(crate) fn largest_storable(limit: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
 
     use super::*;
     use crate::store::padme::padme;

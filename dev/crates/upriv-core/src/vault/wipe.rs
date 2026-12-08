@@ -11,7 +11,6 @@
 //! replaced header or index files ([`PreviousCopies`]).
 
 use crate::host_fs as fs;
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -538,7 +537,6 @@ fn fill_pattern(buf: &mut [u8], pattern: VaultWipePattern) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     fn zeros() -> WipeOptions {

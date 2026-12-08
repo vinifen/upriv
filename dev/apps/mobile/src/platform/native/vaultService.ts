@@ -22,7 +22,7 @@ import {
   rpcVaultImportInto,
   rpcVaultImportOsPath,
   rpcVaultImportZip,
-  rpcVaultIngestDirectory,
+  rpcVaultFsEnsureFolder,
   rpcVaultIngestOpen,
   rpcVaultFinishImport,
   rpcVaultList,
@@ -50,11 +50,11 @@ const contentIo: ContentTreeImportIo = {
   openSession(id, password) {
     return rpcVaultIngestOpen(id, password);
   },
-  addDirectory(id, logicalPath) {
-    return rpcVaultIngestDirectory(id, logicalPath);
+  async addDirectory(id, parentPath, name) {
+    return (await rpcVaultFsEnsureFolder(id, parentPath, name)).path;
   },
-  addFile(id, logicalPath, uri, job) {
-    return rpcImportContentUri(id, logicalPath, uri, job);
+  addFile(id, parentPath, name, uri, job) {
+    return rpcImportContentUri(id, parentPath, name, uri, job);
   },
   async folderAnswers(directoryUri) {
     try {

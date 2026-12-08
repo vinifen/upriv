@@ -11,7 +11,8 @@
 //! instead (`backup::apply_retention`).
 //!
 //! A blob counts as not written since the older zip when its last change on
-//! the disk is [`SETTLED_FOR`] or more before that zip's stamp: a drive moved
+//! the disk is [`SETTLED_FOR`] or more before the time that zip's
+//! `.upriv-backup.json` holds (`super::backup_meta`): a drive moved
 //! between machines whose clocks or time zones differ, or a FAT drive that
 //! keeps local time, must never turn the vault's own writes into a finding.
 //! A blob written in that window is not checked, and neither is one whose
@@ -28,9 +29,9 @@ use std::time::{Duration, SystemTime};
 use crate::store::blob_path;
 use crate::time::filename_stamp_to_time;
 
-use super::zip_io::{backup_zip_blob_sums, backup_zip_positions};
+use super::zip_io::{backup_zip_blob_sums, backup_zip_positions, BackupRead};
 
-/// How long before an older zip's stamp a blob must have last changed to
+/// How long before an older zip was written a blob must have last changed to
 /// count as not written since.
 const SETTLED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -51,27 +52,25 @@ impl LostData {
     }
 }
 
-/// What the zip `older`, written at `older_stamp`, holds that the vault lost
-/// outside Upriv by the time `newest` was written from the store at
-/// `store_dir`. A zip that does not read, or a stamp that is no instant,
-/// finds nothing.
-pub(super) fn lost_since(
-    older: &Path,
-    older_stamp: &str,
-    newest: &Path,
-    store_dir: &Path,
-) -> LostData {
-    let (Some(before), Some(after)) = (backup_zip_blob_sums(older), backup_zip_blob_sums(newest))
-    else {
-        return LostData::default();
+/// What the backup `older` holds that the vault lost outside Upriv by the
+/// time `newest` was written from the store at `store_dir`, from one open of
+/// each. `Ok(None)` when `older` reads and holds no backup
+/// ([`backup_zip_blob_sums`]), `Err` when reading `older` failed; a `newest`
+/// that does not read finds nothing.
+pub(super) fn lost_since(older: &Path, newest: &Path, store_dir: &Path) -> BackupRead<LostData> {
+    let Some(before) = backup_zip_blob_sums(older)? else {
+        return Ok(None);
     };
-    let settled =
-        filename_stamp_to_time(older_stamp).and_then(|written| written.checked_sub(SETTLED_FOR));
+    let Ok(Some(after)) = backup_zip_blob_sums(newest) else {
+        return Ok(Some(LostData::default()));
+    };
+    let settled = filename_stamp_to_time(&before.written)
+        .and_then(|written| written.checked_sub(SETTLED_FOR));
     let mut lost = LostData::default();
     let mut missing = Vec::new();
     let mut changed_at = ShardTimes::default();
-    for (file_id, sums) in &before {
-        match after.get(file_id) {
+    for (file_id, sums) in &before.blobs {
+        match after.blobs.get(file_id) {
             Some(now) if now == sums => {}
             Some(_) => {
                 let untouched = settled.is_some_and(|settled| {
@@ -99,7 +98,7 @@ pub(super) fn lost_since(
     }
     lost.changed.sort();
     lost.gone.sort();
-    lost
+    Ok(Some(lost))
 }
 
 /// When each blob of a store last changed on the disk, as its shard folder

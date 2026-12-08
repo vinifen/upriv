@@ -18,7 +18,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 
 use crate::config::vault_config::{

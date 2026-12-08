@@ -16,8 +16,10 @@
 //!    backup when the person asked for one (Back up when it ends), whatever
 //!    the vault's backup settings say, and none otherwise.
 //! 3. The chosen item lands in the vault's top folder under its own name (or
-//!    the one its picker gave, [`ChosenItem::name`]), or the next free one
-//!    (`Photos_2`): nothing is merged into or replaced.
+//!    the one its picker gave, [`ChosenItem::name`]) made portable, or the
+//!    next free one (`Photos_2`): nothing is merged into or replaced. Every
+//!    name under it is made portable too, and the answer counts the names
+//!    that changed.
 //! 4. The files stream several at once. A file that cannot be opened or read
 //!    once the copy took it is left out, tried once more when the rest is in,
 //!    and then named, and the copy goes on. The person's stop names the files
@@ -63,6 +65,9 @@ pub struct ImportedInto {
     pub imported: usize,
     /// Items left out because the person chose to import without them.
     pub left_out: usize,
+    /// Folders and files whose own name the vault made portable
+    /// ([`crate::store::portable_name`]), the chosen item's included.
+    pub renamed: usize,
     /// Files that could not be opened or read once the copy took them, left
     /// out and named.
     pub unreadable: ImportUnreadable,
@@ -85,8 +90,8 @@ pub struct ChosenItem<'a> {
     pub path: &'a Path,
     /// The name it lands under, when its path does not end in it: a phone's
     /// picked folder is reached at `/upriv-saf-tree/<key>`, so its picker's
-    /// name is given. `None` takes the path's own name. Either is checked as
-    /// any name in the vault, and one it cannot hold blocks the whole item.
+    /// name is given. `None` takes the path's own name. Either is made
+    /// portable as any name of the import.
     pub name: Option<&'a str>,
 }
 
@@ -115,8 +120,15 @@ pub fn import_into_vault(
             return Err(UprivError::VaultImportUnfinished);
         }
         let mut planned = plan_os_path(chosen.path, ChosenName::Kept(chosen.name))?;
+        if crate::store::is_plain_internal(planned.landing_name()) {
+            return Err(UprivError::VaultStoreInvalid {
+                path: std::path::PathBuf::from(planned.landing_name()),
+                detail: "reserved internal path".into(),
+            });
+        }
         ready_to_copy(root, &mut planned, blocked_items)?;
         let left_out = blocked_count(&planned);
+        let renamed = planned.renamed();
         job.ensure_running()?;
         let opened = open_vault_for_ingest(root, vault_id, password)?;
         // From here the import's session holds the vault: every end below
@@ -140,6 +152,7 @@ pub fn import_into_vault(
         let landed = Landed {
             name: name.unwrap_or_default(),
             left_out,
+            renamed,
             storage_reset: opened.storage_reset,
         };
         end_import(
@@ -159,6 +172,7 @@ struct Landed {
     /// was chosen.
     name: String,
     left_out: usize,
+    renamed: usize,
     storage_reset: Option<StorageReset>,
 }
 
@@ -228,6 +242,7 @@ fn end_import(
             ("id", vault_id),
             ("imported", imported.to_string().as_str()),
             ("left_out", landed.left_out.to_string().as_str()),
+            ("renamed", landed.renamed.to_string().as_str()),
             ("unreadable", unreadable.count.to_string().as_str()),
         ],
     );
@@ -235,6 +250,7 @@ fn end_import(
         name: landed.name,
         imported,
         left_out: landed.left_out,
+        renamed: landed.renamed,
         unreadable,
         stopped,
         not_reached,
@@ -272,13 +288,14 @@ fn drop_landed(root: &VaultRoot, vault_id: &str, name: &str) {
     }
 }
 
-/// The name the chosen item takes in the vault's top folder: its own, or the
-/// next free one, so nothing there is merged into or replaced.
+/// The name the chosen item takes in the vault's top folder: its own made
+/// portable, or the next free one, so nothing there is merged into or
+/// replaced.
 fn free_name(index: &crate::store::VaultIndex, planned: &PlannedOs) -> String {
     if planned.is_file() {
-        unique_file_name(index, "", planned.chosen_name())
+        unique_file_name(index, "", planned.landing_name())
     } else {
-        unique_folder_name(index, "", planned.chosen_name())
+        unique_folder_name(index, "", planned.landing_name())
     }
 }
 
@@ -316,7 +333,6 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
 
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
 
     use super::*;
@@ -425,6 +441,7 @@ mod tests {
         Landed {
             name: "Album".into(),
             left_out: 0,
+            renamed: 0,
             storage_reset: None,
         }
     }
@@ -518,36 +535,66 @@ mod tests {
     }
 
     #[test]
-    fn a_given_name_the_vault_cannot_hold_blocks_the_whole_item_before_any_unlock() {
-        use crate::error::ImportBlockReason;
-        use crate::store::EXPORT_CONFIG_DIR;
+    fn a_name_the_vault_cannot_hold_lands_made_portable_and_counted() {
+        use crate::store::META_DIR;
         let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
         let album = album(&tmp);
+        fs::write(album.join("aux.txt"), b"device").unwrap();
+        fs::write(album.join("sub/nota."), b"dot").unwrap();
         let photo = tmp.path().join("photo.jpg");
         fs::write(&photo, b"jpeg").unwrap();
-        let vault_dir = root.vault_dir("notes").unwrap();
-        let before = crate::test_support::dir_bytes(&vault_dir);
 
-        for source in [&album, &photo] {
-            for name in ["", "..", "Camera/Roll", EXPORT_CONFIG_DIR] {
-                // Leaving out cannot leave out the chosen item itself.
-                let refused =
-                    import_named(&root, source, Some(name), BlockedItems::LeaveOut, false);
-                let Err(UprivError::ImportBlocked {
-                    count,
-                    items,
-                    whole,
-                }) = refused
-                else {
-                    panic!("{name:?}: {refused:?}");
-                };
-                assert_eq!((count, whole), (1, true), "{name:?}");
-                assert_eq!(items[0].reason, ImportBlockReason::Name, "{name:?}");
-                assert_eq!(items[0].path, name);
-            }
+        // The chosen item's own name counts with the names under it.
+        for (source, name, landed, renamed) in [
+            (&album, "Camera/Roll", "Camera_Roll", 3),
+            (&album, "..", "_", 3),
+            (&album, META_DIR, ".upriv-meta_2", 2),
+            (&photo, "aux.jpg", "aux_.jpg", 1),
+            (&photo, "", "__2", 1),
+        ] {
+            let imported =
+                import_named(&root, source, Some(name), BlockedItems::Refuse, false).unwrap();
+            assert_eq!(
+                (imported.name.as_str(), imported.renamed),
+                (landed, renamed),
+                "{name:?}"
+            );
         }
-        assert_eq!(crate::test_support::dir_bytes(&vault_dir), before);
-        assert_eq!(session(&root), None);
+        let held = held_paths(&root);
+        for path in ["Camera_Roll/aux_.txt", "Camera_Roll/sub/nota", "__2"] {
+            assert!(held.iter().any(|held| held == path), "{path}: {held:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_reserved_chosen_name_refuses_before_unlock() {
+        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let photo = tmp.path().join(".upriv-plain-marker");
+        fs::write(&photo, b"marker").unwrap();
+        let folder = tmp.path().join(".upriv-plain-dir");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("a.txt"), b"hello").unwrap();
+
+        for source in [&photo, &folder] {
+            // The wrong password proves the refusal happens before any unlock.
+            let err = import_into_vault(
+                &root,
+                "notes",
+                b"wrong-password",
+                ChosenItem {
+                    path: source,
+                    name: None,
+                },
+                BlockedItems::LeaveOut,
+                false,
+                &test_job_id(),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, UprivError::VaultStoreInvalid { .. }),
+                "{err:?}"
+            );
+        }
     }
 
     #[cfg(unix)]

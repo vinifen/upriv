@@ -70,6 +70,15 @@ describe("importedIntoText", () => {
     );
   });
 
+  it("ends with how many names core made portable", () => {
+    const renamed = parseImportedInto({ name: "Photos", imported: 3, leftOut: 1, renamed: 2 });
+    expect(renamed.renamed).toBe(2);
+    expect(importedIntoText(renamed, "Notes", t, nameOf)).toBe(
+      'toast.import_into_done{"name":"Notes","landed":"Photos","count":"3"} toast.import_into_left_out_one toast.import_renamed{"count":"2"}',
+    );
+    expect(parseImportedInto({ renamed: "2" }).renamed).toBe(0);
+  });
+
   it("says a stop kept what got in, or that nothing did", () => {
     const stopped = parseImportedInto({ name: "Photos", imported: 2, stopped: true });
     expect(importedIntoText(stopped, "Notes", t, nameOf)).toBe(

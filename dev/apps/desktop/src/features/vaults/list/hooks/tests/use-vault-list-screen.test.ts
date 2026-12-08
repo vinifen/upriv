@@ -243,6 +243,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
     act(() =>
       mocks.createHooks[0].onComplete({
         leftOut: 0,
+        renamed: 0,
         unreadable: {
           count: 1,
           items: [{ path: "a.txt", reason: "permission" }],

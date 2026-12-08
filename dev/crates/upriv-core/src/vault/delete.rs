@@ -46,8 +46,6 @@ use crate::config::{
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
     VaultRoot, ASIDE_MARK, ERASING_DIR_NAME, HELD_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
@@ -509,7 +507,6 @@ fn outside_outcome(
 mod tests {
     use super::*;
     use crate::config::vault_config::VaultWipePattern;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
     use crate::test_support::{quiet_config, test_job_id, vault_root_with};

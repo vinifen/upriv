@@ -6,6 +6,8 @@ import {
   importSourceReason,
   isJobCancelled,
   isRootWelcomeReadmePath,
+  isSkippedOnImport,
+  portableName,
   type CreateVaultInput,
   type CreatedVault,
   type ImportBlockReason,
@@ -15,7 +17,11 @@ import {
 } from "@upriv/shared";
 
 export interface ContentImportFile {
-  logicalPath: string;
+  /**
+   * From inside the picked folder, or the picked file's name: the names as
+   * the picker gave them. Core makes each portable as it stores it.
+   */
+  relativePath: string;
   uri: string;
   /** Bytes, as the picker reported them; 0 when it reported none. */
   size: number;
@@ -27,13 +33,23 @@ export interface ContentImportTree {
   /** What was picked: a folder, whose children reach the vault root, or one file. */
   picked: "folder" | "file";
   folderName: string;
+  /** From inside the picked folder, the names as the picker gave them, parents first. */
   directories: string[];
   files: ContentImportFile[];
 }
 
 /** A document as the person finds it: from the picked item, its name first. */
 function pickedPath(tree: ContentImportTree, file: ContentImportFile): string {
-  return tree.picked === "file" ? file.logicalPath : `${tree.folderName}/${file.logicalPath}`;
+  return tree.picked === "file" ? file.relativePath : `${tree.folderName}/${file.relativePath}`;
+}
+
+/**
+ * The folder a file of `tree` sits in, from inside the picked folder (`""`
+ * its top), and its own name. A picked file's whole name is its own.
+ */
+function splitRelative(tree: ContentImportTree, relative: string): [string, string] {
+  const slash = tree.picked === "folder" ? relative.lastIndexOf("/") : -1;
+  return slash === -1 ? ["", relative] : [relative.slice(0, slash), relative.slice(slash + 1)];
 }
 
 /**
@@ -54,8 +70,18 @@ export interface ContentTreeImportIo {
   importRoom: ImportRoomCheck;
   createVault(input: CreateVaultInput, job: string): Promise<VaultListItem>;
   openSession(id: string, password: string): Promise<void>;
-  addDirectory(id: string, logicalPath: string): Promise<void>;
-  addFile(id: string, logicalPath: string, uri: string, job: string): Promise<void>;
+  /**
+   * The folder `name` in the vault's folder `parentPath`, made or joined,
+   * answering its path: core makes the name portable and joins a folder of
+   * that name.
+   */
+  addDirectory(id: string, parentPath: string, name: string): Promise<string>;
+  /**
+   * Stream one document in as `name` in the vault's folder `parentPath`,
+   * answering the path it took: core makes the name portable and takes the
+   * first free one.
+   */
+  addFile(id: string, parentPath: string, name: string, uri: string, job: string): Promise<string>;
   /** Whether the picked folder still answers: its grant holds and its volume is there. */
   folderAnswers(directoryUri: string): Promise<boolean>;
   /**
@@ -91,7 +117,12 @@ function byDirectoryDepth(a: string, b: string): number {
   return 0;
 }
 
-/** Children of the picked folder, at the vault root. The folder name is not a prefix. */
+/**
+ * Children of the picked folder, at the vault root. The folder name is not a
+ * prefix. Every name stays as the picker gave it: core makes each portable
+ * as it stores it, and gives a name taken the first free number. What every
+ * import skips (`isSkippedOnImport`) is left out.
+ */
 export function contentTreeFromFolderPick(picked: {
   files: { relativePath: string; uri: string; size: number }[];
   directories?: string[];
@@ -100,24 +131,23 @@ export function contentTreeFromFolderPick(picked: {
 }): ContentImportTree {
   const directoryUri = picked.releaseSafTree?.trim() ?? "";
   if (!directoryUri) throw new Error("import folder is unavailable");
-  const folderName = picked.folderName?.trim() || "folder";
+  const folderName = picked.folderName || "folder";
   const directories: string[] = [];
   for (const directory of picked.directories ?? []) {
-    const logical = relativeUnderPickedFolder(directory, folderName);
-    if (!logical) throw new Error("import folder entry is outside the chosen folder");
-    if (!skippedImportLogical(logical)) directories.push(logical);
+    const relative = relativeUnderPickedFolder(directory, folderName);
+    if (!relative) throw new Error("import folder entry is outside the chosen folder");
+    if (!isSkippedOnImport(relative)) directories.push(relative);
   }
   directories.sort(byDirectoryDepth);
   const files: ContentImportFile[] = [];
   for (const file of picked.files) {
-    const logical = relativeUnderPickedFolder(file.relativePath, folderName);
-    if (!logical) throw new Error("import folder entry is outside the chosen folder");
+    const relative = relativeUnderPickedFolder(file.relativePath, folderName);
+    if (!relative) throw new Error("import folder entry is outside the chosen folder");
     if (!file.uri.trim()) throw new Error("import folder entry is unavailable");
-    if (!skippedImportLogical(logical)) {
-      files.push({ logicalPath: logical, uri: file.uri, size: file.size });
+    if (!isSkippedOnImport(relative)) {
+      files.push({ relativePath: relative, uri: file.uri, size: file.size });
     }
   }
-  assertImportTreeNames(directories, files);
   return { directoryUri, picked: "folder", folderName, directories, files };
 }
 
@@ -130,68 +160,10 @@ export function contentTreeFromPickedFile(picked: {
 }): ContentImportTree {
   const directoryUri = picked.path.trim();
   const uri = picked.uri.trim();
-  const logicalPath = picked.fileName.trim();
-  if (!directoryUri || !uri || !logicalPath) throw new Error("import file is unavailable");
-  const files = [{ logicalPath, uri, size: picked.size }];
-  assertImportTreeNames([], files);
-  return { directoryUri, picked: "file", folderName: logicalPath, directories: [], files };
-}
-
-const RESERVED_SEED_PATH = "upriv-seed.txt";
-const RESERVED_WORKSPACE_FILE = ".upriv-workspace.json";
-const EXPORT_CONFIG_DIR = ".upriv-config";
-
-function fileNameOf(logical: string): string {
-  const slash = logical.lastIndexOf("/");
-  return slash === -1 ? logical : logical.slice(slash + 1);
-}
-
-/** The settings folder of an unpacked export: not vault data, as in `upriv-core`. */
-function skippedImportLogical(logical: string): boolean {
-  return logical.split("/").includes(EXPORT_CONFIG_DIR);
-}
-
-/** Same names `upriv-core` refuses while streaming an import. */
-function reservedImportLogical(logical: string): boolean {
-  return logical === RESERVED_SEED_PATH || fileNameOf(logical) === RESERVED_WORKSPACE_FILE;
-}
-
-/**
- * Sanitized names can collide. A later write would replace the earlier file
- * and the vault would still look complete.
- */
-function assertImportTreeNames(
-  directories: readonly string[],
-  files: readonly ContentImportFile[],
-): void {
-  const directoryNames = new Set<string>();
-  for (const directory of directories) {
-    if (reservedImportLogical(directory)) {
-      throw new Error("import folder entry is reserved");
-    }
-    if (directoryNames.has(directory)) {
-      throw new Error("import folder has two entries with the same name");
-    }
-    directoryNames.add(directory);
-  }
-  const fileNames = new Set<string>();
-  for (const file of files) {
-    const logical = file.logicalPath;
-    if (reservedImportLogical(logical)) {
-      throw new Error("import folder entry is reserved");
-    }
-    if (fileNames.has(logical) || directoryNames.has(logical)) {
-      throw new Error("import folder has two entries with the same name");
-    }
-    fileNames.add(logical);
-  }
-  for (const directory of directories) {
-    for (const file of fileNames) {
-      if (directory.startsWith(`${file}/`)) {
-        throw new Error("import folder has two entries with the same name");
-      }
-    }
-  }
+  const name = picked.fileName;
+  if (!directoryUri || !uri || !name.trim()) throw new Error("import file is unavailable");
+  const files = [{ relativePath: name, uri, size: picked.size }];
+  return { directoryUri, picked: "file", folderName: name, directories: [], files };
 }
 
 type ContentTreeSlot = {
@@ -272,8 +244,9 @@ export function createContentTreeRegistry() {
  *   is `removed`; a failure deletes it and rejects.
  *
  * The welcome note is sealed at create, so it is dropped up front when the
- * picked tree already has a root `README.md` file or folder (same rule as
- * core).
+ * picked tree already has a root `README.md` file or folder once its name is
+ * made portable (same rule as core). The answer counts the folders and the
+ * files that got in whose own name core made portable (`renamed`).
  */
 export async function importContentTree(
   input: CreateVaultInput,
@@ -283,9 +256,10 @@ export async function importContentTree(
 ): Promise<CreatedVault> {
   const tooLarge = await filesTooLarge(tree.files, (file) => file.size, io.importRoom);
   const files = tree.files.filter((file) => !tooLarge.includes(file));
+  // A nested path's separator turns into `_`, so only a top name can match.
+  const isOwnReadme = (relative: string) => isRootWelcomeReadmePath(portableName(relative));
   const hasOwnReadme =
-    tree.files.some((file) => isRootWelcomeReadmePath(file.logicalPath)) ||
-    tree.directories.some((dir) => isRootWelcomeReadmePath(dir));
+    tree.files.some((file) => isOwnReadme(file.relativePath)) || tree.directories.some(isOwnReadme);
   const created = await io.createVault(
     {
       password: input.password,
@@ -298,7 +272,7 @@ export async function importContentTree(
   // The vault is made, and its files go in until the import ends.
   io.filling(created.id, true);
   try {
-    const progress: StreamProgress = { filesIn: 0 };
+    const progress: StreamProgress = { filesIn: 0, renamed: 0 };
     const names = (lost: readonly ImportBlockedItem[]) =>
       importLeftOutList(
         tree.files.map((file) => pickedPath(tree, file)),
@@ -313,10 +287,11 @@ export async function importContentTree(
     let streamed: Streamed;
     try {
       await io.openSession(created.id, input.password);
+      const folderOf = vaultFolders(created.id, io, progress);
       for (const directory of tree.directories) {
-        await io.addDirectory(created.id, directory);
+        await folderOf(directory);
       }
-      streamed = await streamFiles(tree, files, created.id, io, job, progress);
+      streamed = await streamFiles(tree, files, created.id, io, job, progress, folderOf);
     } catch (error) {
       if (progress.filesIn === 0) {
         await io.abort(created.id);
@@ -326,6 +301,7 @@ export async function importContentTree(
           return {
             vault: null,
             leftOut: 0,
+            renamed: 0,
             unreadable: names([]),
             notReached: files.length,
             stopped: true,
@@ -346,7 +322,15 @@ export async function importContentTree(
       : 0;
     if (streamed.stopped && progress.filesIn === 0) {
       await io.abort(created.id);
-      return { vault: null, leftOut: 0, unreadable, notReached, stopped: true, removed: true };
+      return {
+        vault: null,
+        leftOut: 0,
+        renamed: 0,
+        unreadable,
+        notReached,
+        stopped: true,
+        removed: true,
+      };
     }
     const end = streamed.stopped ? "stopped" : "whole";
     try {
@@ -361,6 +345,7 @@ export async function importContentTree(
     return {
       vault: created,
       leftOut: 0,
+      renamed: progress.renamed,
       unreadable,
       notReached,
       stopped: streamed.stopped,
@@ -371,9 +356,37 @@ export async function importContentTree(
   }
 }
 
-/** The files that got in so far, which an import that ends early asks after. */
+/**
+ * The files that got in so far, which an import that ends early asks after,
+ * and the folders and files that got in whose own name core made portable.
+ */
 interface StreamProgress {
   filesIn: number;
+  renamed: number;
+}
+
+/**
+ * The vault's folder for a folder from inside the picked one (`""` its top),
+ * made or joined in core with each folder above it, once each.
+ */
+function vaultFolders(
+  id: string,
+  io: ContentTreeImportIo,
+  progress: StreamProgress,
+): (relative: string) => Promise<string> {
+  const made = new Map<string, string>([["", "/"]]);
+  const folderOf = async (relative: string): Promise<string> => {
+    const known = made.get(relative);
+    if (known !== undefined) return known;
+    const slash = relative.lastIndexOf("/");
+    const parent = await folderOf(slash === -1 ? "" : relative.slice(0, slash));
+    const name = relative.slice(slash + 1);
+    const path = await io.addDirectory(id, parent, name);
+    made.set(relative, path);
+    if (portableName(name) !== name) progress.renamed += 1;
+    return path;
+  };
+  return folderOf;
 }
 
 /** Close a failed import's vault with what got in; a close that fails too leaves it to core. */
@@ -393,7 +406,8 @@ interface Streamed {
  * person's stop names the documents already left out, with the first reason
  * for one whose second try was cut, and does not try the rest. A failure of
  * the vault, or the picked folder no longer answering, throws, with
- * `progress` saying how many files got in.
+ * `progress` saying how many files got in. `folderOf` names the vault's
+ * folder each file goes in.
  */
 async function streamFiles(
   tree: ContentImportTree,
@@ -402,11 +416,15 @@ async function streamFiles(
   io: ContentTreeImportIo,
   job: string,
   progress: StreamProgress,
+  folderOf: (relative: string) => Promise<string>,
 ): Promise<Streamed> {
   const attempt = async (file: ContentImportFile): Promise<ImportBlockReason | null> => {
+    const [folder, name] = splitRelative(tree, file.relativePath);
+    const parent = await folderOf(folder);
     try {
-      await io.addFile(id, file.logicalPath, file.uri, job);
+      await io.addFile(id, parent, name, file.uri, job);
       progress.filesIn += 1;
+      if (portableName(name) !== name) progress.renamed += 1;
       return null;
     } catch (error) {
       const reason = importSourceReason(error);

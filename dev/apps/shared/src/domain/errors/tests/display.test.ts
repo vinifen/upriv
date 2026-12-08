@@ -91,7 +91,12 @@ describe("errorDisplayI18nKey", () => {
     expect(errorDisplayI18nKey(new RpcError("kdf_unchanged", "same"))).toBe(
       "vault.change_kdf.same_as_current",
     );
-    expect(errorDisplayI18nKey(new RpcError("vault_config_invalid", "changes nothing"))).toBe(null);
+  });
+
+  it("maps vault_config_invalid to its own copy", () => {
+    expect(errorDisplayI18nKey(new RpcError("vault_config_invalid", "changes nothing"))).toBe(
+      "error.vault_config_invalid",
+    );
   });
 
   it("returns null for unknown errors", () => {

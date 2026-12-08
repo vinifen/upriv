@@ -6,14 +6,23 @@ import type { FolderState, FolderSwitch } from "../folder-lists";
 export interface VaultBackupEntry {
   /** Selects this zip: `<folder>/<file>` or `<folder>/saves/<file>`, never a path. */
   key: string;
+  /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/.upriv-backup.json`. */
   stamp: string;
-  /** On-disk name, `<stamp>-<id>.zip`, or `<stamp>-<id> <name>.zip` once named. */
+  /**
+   * On-disk name: `<stamp>-<id>.zip`, or `<name>.zip` once named
+   * (`<name>_2.zip` while that name is taken). Where `<stamp>-<id>.zip` would
+   * pass Windows' path limit, the id is cut at its end, or left out
+   * (`<stamp>.zip`).
+   */
   fileName: string;
-  /** The name the person gave it; empty when it has none. Naming a backup pins it. */
+  /**
+   * The file's name without `.zip`; empty while it has the form a backup is
+   * written with. Naming a backup pins it.
+   */
   name: string;
-  /** Vault id recorded inside this backup zip (`config.toml`), or the zip name's slug when absent. */
+  /** The folder the zip's store sits in: the id of its vault when it was written. */
   vaultId: string;
-  /** ISO-8601 from the stamp. */
+  /** ISO-8601 from `stamp`. */
   createdAt: string;
   sizeBytes: number;
   /** A pin under `saves/`: keep-last never deletes it. */
@@ -29,6 +38,22 @@ export interface VaultBackupEntry {
   strongerUnlock: boolean;
   /** Its header carries a different password generation than the vault's current header. */
   differentPassword: boolean;
+  /**
+   * How long a name of it can be where naming it puts it; `null` when core
+   * gave none, and then only `BACKUP_NAME_MAX_CHARS` caps the field.
+   */
+  nameRoom: BackupNameRoom | null;
+}
+
+/**
+ * The room a backup's name has in its file name `<name>.zip` (core
+ * `BackupNameRoom`), in UTF-16 units and in bytes of UTF-8: the path of its
+ * folder and Windows' path limit set it, and file names hold at most 255
+ * bytes. A name within both fits.
+ */
+export interface BackupNameRoom {
+  units: number;
+  bytes: number;
 }
 
 /** Which folder a section shows. */
@@ -62,9 +87,9 @@ export interface VaultBackupSection {
 export interface VaultBackupDeleting {
   /** Selects it, with the zip's name: `<folder>/<file>` or `<folder>/saves/<file>`. */
   key: string;
-  stamp: string;
-  /** The zip's name. */
+  /** The zip's file name. */
   fileName: string;
+  /** Its name, as `VaultBackupEntry.name` reads it. */
   name: string;
   saved: boolean;
   /** Of the file found; `0` when its folder could not be read. */

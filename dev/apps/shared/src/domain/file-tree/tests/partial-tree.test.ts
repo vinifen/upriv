@@ -8,7 +8,7 @@ import {
   shownFolderPaths,
   treeOfPaths,
 } from "../partialTree";
-import { ensureNodeAtPath, importPlanFolders } from "../pendingImport";
+import { ensureNodeAtPath, importPlanFolders, planPendingImport } from "../pendingImport";
 import { addChild } from "../treeOps";
 import { visibleTreeRows } from "../treeUtils";
 import type { FileTreeNode, FolderListing } from "../types";
@@ -166,10 +166,35 @@ describe("tree helpers never fill a folder that is not loaded", () => {
 });
 
 describe("importPlanFolders", () => {
-  it("names the target and each folder a batch lands in", () => {
+  it("names the target and each folder a batch lands in, skipping internal paths", () => {
     expect(
-      importPlanFolders("/docs", ["Trip/day 1/a.jpg", "Trip/b.jpg", "c.txt", "Bad:name/d.txt"]),
+      importPlanFolders("/docs", [
+        "Trip/day 1/a.jpg",
+        "Trip/b.jpg",
+        "c.txt",
+        "Bad:name/d.txt",
+        ".upriv-meta/config.toml",
+        ".upriv-meta\\config.toml",
+        "sub\\.upriv-plain-marker",
+      ]),
     ).toEqual(["/docs", "/docs/Trip", "/docs/Trip/day 1", "/docs/Bad_name"]);
+  });
+});
+
+describe("planPendingImport", () => {
+  it("skips internal import paths with either path separator", () => {
+    const plan = planPendingImport(
+      "/",
+      [
+        ".upriv-meta/config.toml",
+        ".upriv-meta\\config.toml",
+        "sub\\.upriv-plain-marker",
+        "notes/a.txt",
+      ],
+      1,
+    );
+    expect(plan.entries.map((entry) => entry.path)).toEqual(["/notes", "/notes/a.txt"]);
+    expect(plan.filePaths).toEqual([null, null, null, "/notes/a.txt"]);
   });
 });
 

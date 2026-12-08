@@ -1,8 +1,9 @@
 import {
-  foldersToExpandOnImport,
+  importPathSegments,
   resolveImportDestination,
   type EnsureFolderFn,
 } from "../file-tree/importPaths";
+import { isSkippedOnImport, portableName } from "../file-tree/portableName";
 import { isRpcError } from "../core-rpc/errors";
 import { joinPath } from "../file-tree/treeUtils";
 import { VAULT_ERROR_CODES } from "../vault/errors/codes";
@@ -13,7 +14,6 @@ import {
   type ImportBlockedItem,
   type ImportBlockReason,
 } from "../vault-create/importBlocked";
-import { isInternalVaultFileName } from "./workspaceSnapshot";
 
 export interface ImportLogicalFile {
   name: string;
@@ -26,7 +26,11 @@ export interface ImportLogicalFile {
 export interface ImportLogicalResult {
   importedPaths: string[];
   foldersToExpand: string[];
-  skippedInvalid: number;
+  /**
+   * The folders and files that got in whose own name core made portable,
+   * each counted once, as core counts an import's.
+   */
+  renamed: number;
   skippedUnsupported: number;
   /**
    * Files that could not be read on their way in, even when tried once more
@@ -50,6 +54,10 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
   parentPath: string;
   skippedUnsupported?: number;
   readContent: (file: T) => Promise<string>;
+  /**
+   * The folder and the file calls answer `null` where a file's folder is
+   * gone, as core refuses one (`PATH_NOT_FOUND`): that file is dropped.
+   */
   ensureFolder: (
     vaultId: string,
     parentPath: string,
@@ -110,12 +118,13 @@ function sourceWasGone(error: unknown): boolean {
 /**
  * How one file of a batch ended. `not-reached` was never written because the
  * batch ended first (a stop, or a file that ended it); `folder-gone` was
- * dropped because its folder was deleted meanwhile.
+ * dropped because its folder was deleted meanwhile; `skipped` is a path every
+ * import leaves out, as core's walks do (`isSkippedOnImport`).
  */
 type FileOutcome =
   | { kind: "not-reached" }
   | { kind: "folder-gone" }
-  | { kind: "skip-invalid" }
+  | { kind: "skipped" }
   | { kind: "skip-unsupported" }
   | { kind: "imported"; path: string }
   | { kind: "left-out"; reason: ImportBlockReason }
@@ -203,7 +212,9 @@ async function importOne<T extends ImportLogicalFile>(
   resolve: (file: T) => Promise<{ parentPath: string; fileName: string } | null>,
   halted: () => boolean,
 ): Promise<FileOutcome> {
-  if (isInternalVaultFileName(file.name)) return { kind: "skip-invalid" };
+  if (isSkippedOnImport(importPathSegments(file.relativePath).join("/"))) {
+    return { kind: "skipped" };
+  }
   let destination: { parentPath: string; fileName: string } | null;
   try {
     destination = await resolve(file);
@@ -211,9 +222,7 @@ async function importOne<T extends ImportLogicalFile>(
     return folderWasDeleted(error) ? { kind: "folder-gone" } : { kind: "write-fail" };
   }
   if (halted()) return { kind: "not-reached" };
-  if (!destination || isInternalVaultFileName(destination.fileName)) {
-    return { kind: "skip-invalid" };
-  }
+  if (!destination) return { kind: "folder-gone" };
   const target = joinPath(destination.parentPath, destination.fileName);
   options.onImportStart?.(target, file.relativePath);
   const dropped = (outcome: FileOutcome): FileOutcome => {
@@ -252,7 +261,7 @@ async function importOne<T extends ImportLogicalFile>(
     // A write stopped with the rest of the batch is not a failure.
     return options.signal?.aborted ? { kind: "not-reached" } : { kind: "write-fail" };
   }
-  if (!path) return { kind: "skip-invalid" };
+  if (!path) return dropped({ kind: "folder-gone" });
   await options.onImported?.(path, file.relativePath);
   return { kind: "imported", path };
 }
@@ -279,8 +288,9 @@ function summarize<T extends ImportLogicalFile>(
 ): ImportLogicalResult {
   const importedPaths: string[] = [];
   const foldersToExpand = new Set<string>();
+  const renamedFolders = new Set<string>();
   const failed: ImportBlockedItem[] = [];
-  let skippedInvalid = 0;
+  let renamedFiles = 0;
   let skippedUnsupported = options.skippedUnsupported ?? 0;
   let writeFailureName: string | null = null;
   let sourceGone = false;
@@ -290,9 +300,6 @@ function summarize<T extends ImportLogicalFile>(
     switch (outcome?.kind) {
       case "not-reached":
         notReached += 1;
-        return;
-      case "skip-invalid":
-        skippedInvalid += 1;
         return;
       case "skip-unsupported":
         skippedUnsupported += 1;
@@ -306,12 +313,19 @@ function summarize<T extends ImportLogicalFile>(
       case "source-gone":
         sourceGone = true;
         return;
-      case "imported":
+      case "imported": {
         importedPaths.push(outcome.path);
-        for (const folderPath of foldersToExpandOnImport(options.parentPath, file.relativePath)) {
+        for (const folderPath of ancestorFoldersFrom(options.parentPath, outcome.path)) {
           foldersToExpand.add(folderPath);
         }
+        const segments = importPathSegments(file.relativePath);
+        segments.forEach((segment, depth) => {
+          if (portableName(segment) === segment) return;
+          if (depth === segments.length - 1) renamedFiles += 1;
+          else renamedFolders.add(segments.slice(0, depth + 1).join("/"));
+        });
         return;
+      }
       default:
         return;
     }
@@ -319,7 +333,7 @@ function summarize<T extends ImportLogicalFile>(
   return {
     importedPaths,
     foldersToExpand: [...foldersToExpand],
-    skippedInvalid,
+    renamed: renamedFiles + renamedFolders.size,
     skippedUnsupported,
     leftOut: importLeftOutList(
       files.map((file) => file.relativePath),
@@ -329,6 +343,25 @@ function summarize<T extends ImportLogicalFile>(
     writeFailureName,
     sourceGone,
   };
+}
+
+/**
+ * Ancestor folders from `baseParentPath` down to the folder holding the
+ * landed `path` returned by core, so numbered folders (`/Photos_2`) expand
+ * rather than the unnumbered source name.
+ */
+function ancestorFoldersFrom(baseParentPath: string, path: string): string[] {
+  const base = baseParentPath === "/" ? "/" : baseParentPath.replace(/\/+$/u, "");
+  const prefix = base === "/" ? "/" : `${base}/`;
+  if (!path.startsWith(prefix)) return [base];
+  const parts = path.slice(prefix.length).split("/").filter(Boolean);
+  const folders = [base];
+  let current = base;
+  for (const part of parts.slice(0, -1)) {
+    current = joinPath(current, part);
+    folders.push(current);
+  }
+  return folders;
 }
 
 /**

@@ -753,13 +753,15 @@ fn dir_template_metadata() -> io::Result<Metadata> {
     std::fs::metadata(path)
 }
 
+/// A real folder whose metadata and read handle stand for a storage-access
+/// folder's: the app home, which the platform module makes before any call
+/// (`UPRIV_DEFAULT_ROOT_ANCHOR`), or the system's temporary folder with no
+/// app home set. Android's fallback temporary folder is one an app cannot
+/// reach, so a phone never depends on it.
 fn dir_template_path() -> io::Result<&'static Path> {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    let path = DIR.get_or_init(|| {
-        let path = std::env::temp_dir().join("upriv-saf-dir-meta");
-        let _ = std::fs::create_dir_all(&path);
-        path
-    });
+    let path = DIR
+        .get_or_init(|| crate::paths::env_default_root_anchor().unwrap_or_else(std::env::temp_dir));
     if !path.is_dir() {
         std::fs::create_dir_all(path)?;
     }
@@ -2396,6 +2398,75 @@ mod tests {
         );
     }
 
+    /// Like the phone's bridge: a stat answers what an earlier stat found,
+    /// until an operation misses, which makes every later stat ask again.
+    struct RemembersFound {
+        inner: TempBridge,
+        found: Mutex<std::collections::HashMap<String, String>>,
+    }
+
+    impl SafBridge for RemembersFound {
+        fn dispatch(&self, op: &str, payload: &str) -> std::io::Result<String> {
+            let value: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
+            let rel = value["rel"].as_str().unwrap_or("").to_string();
+            if op == "stat" {
+                if let Some(answer) = self.found.lock().unwrap().get(&rel) {
+                    return Ok(answer.clone());
+                }
+            }
+            let answer = self.inner.dispatch(op, payload)?;
+            let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+            if parsed["err"] == "not_found" {
+                self.found.lock().unwrap().clear();
+            } else if op == "stat" && parsed["kind"] != "missing" {
+                self.found.lock().unwrap().insert(rel, answer.clone());
+            }
+            Ok(answer)
+        }
+    }
+
+    /// A vault folder or a whole `.upriv` removed outside Upriv reads as gone
+    /// (cases C and B), also when the stat before the read still found it.
+    #[test]
+    fn a_folder_removed_after_its_stat_reads_as_gone() {
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        mount_bridge(Arc::new(RemembersFound {
+            inner: TempBridge::new(dir.path()),
+            found: Mutex::default(),
+        }));
+        struct Unmount;
+        impl Drop for Unmount {
+            fn drop(&mut self) {
+                unmount();
+            }
+        }
+        let _unmount = Unmount;
+        let logical = Path::new(SAF_VAULT_ROOT);
+        crate::paths::initialize_vault_root(logical).unwrap();
+        let vault = logical.join(".upriv/vaults/notes");
+        super::create_dir_all(&vault).unwrap();
+        let config =
+            crate::config::vault_config::default_recovered_config("notes".into(), "Notes".into());
+        crate::config::save_vault_config(&vault, &config).unwrap();
+        crate::config::load_vault_config(&vault).unwrap();
+
+        std::fs::remove_dir_all(dir.path().join(".upriv/vaults/notes")).unwrap();
+        match crate::config::load_vault_config(&vault) {
+            Err(crate::UprivError::VaultConfigInvalid { detail, .. }) => {
+                assert_eq!(detail, "missing config.toml");
+            }
+            other => panic!("expected a missing config.toml, got {other:?}"),
+        }
+
+        crate::paths::validate_existing_vault_root(logical).unwrap();
+        std::fs::remove_dir_all(dir.path().join(".upriv")).unwrap();
+        match crate::paths::validate_existing_vault_root(logical) {
+            Err(crate::UprivError::VaultRootNotFound(_)) => {}
+            other => panic!("expected a data folder that is gone, got {other:?}"),
+        }
+    }
+
     #[test]
     fn unreachable_marker_is_specific_to_the_bridge() {
         let stale_mount = std::io::Error::from(std::io::ErrorKind::NotConnected);
@@ -2482,6 +2553,66 @@ mode = "encrypted_dir"
             .is_file());
         assert!(!logical.exists());
         let _ = mounted;
+    }
+
+    /// Records the path of every call that reaches the bridge.
+    struct RecordsCalls {
+        inner: TempBridge,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl SafBridge for RecordsCalls {
+        fn dispatch(&self, op: &str, payload: &str) -> std::io::Result<String> {
+            let value: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
+            let rel = value["rel"]
+                .as_str()
+                .or(value["from"].as_str())
+                .unwrap_or("");
+            self.calls.lock().unwrap().push(rel.to_string());
+            self.inner.dispatch(op, payload)
+        }
+    }
+
+    /// On a phone each call is a provider query, and each miss one more for
+    /// the tree's reach. An open looks once for a `held/` that is not there,
+    /// and a close once for a waiting folder that is not there.
+    #[test]
+    fn an_open_and_a_close_look_once_for_folders_that_are_not_there() {
+        const PASSWORD: &[u8] = b"pass-word-ok";
+        let _env = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = Arc::new(RecordsCalls {
+            inner: TempBridge::new(dir.path()),
+            calls: Mutex::default(),
+        });
+        mount_bridge(bridge.clone());
+        struct Unmount;
+        impl Drop for Unmount {
+            fn drop(&mut self) {
+                unmount();
+            }
+        }
+        let _unmount = Unmount;
+        let root = crate::paths::initialize_vault_root(Path::new(SAF_VAULT_ROOT)).unwrap();
+        let config =
+            crate::config::vault_config::default_recovered_config("notes".into(), "Notes".into());
+        crate::vault::create_vault(&root, config, PASSWORD, crate::test_support::FAST_KDF).unwrap();
+        let looks = |folder: &str| {
+            let folder = format!(".upriv/vaults/notes/{folder}");
+            let mut calls = bridge.calls.lock().unwrap();
+            let count = calls.iter().filter(|rel| rel.starts_with(&folder)).count();
+            calls.clear();
+            count
+        };
+        looks("");
+
+        crate::vault::open_vault(&root, "notes", PASSWORD).unwrap();
+        assert_eq!(looks(crate::paths::HELD_DIR_NAME), 1);
+        crate::vault::close_vault(&root, "notes").unwrap();
+        assert_eq!(looks(crate::paths::ERASING_DIR_NAME), 1);
     }
 
     #[test]

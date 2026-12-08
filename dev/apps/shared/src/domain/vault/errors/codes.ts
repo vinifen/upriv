@@ -56,6 +56,8 @@ export const VAULT_ERROR_CODES = {
   PLAIN_FOLDER_UNWRITABLE: "plain_folder_unwritable",
   /** Config save refused while session open / mid-close (edit-policy quiet targets). */
   CONFIG_BUSY: "vault_config_busy",
+  /** The vault's `config.toml` does not parse, or a save sent settings core refuses. */
+  CONFIG_INVALID: "vault_config_invalid",
   PATH_NOT_FOUND: "vault_path_not_found",
   PATH_EXISTS: "vault_path_exists",
   FILE_TOO_LARGE: "vault_file_too_large",
@@ -161,6 +163,11 @@ export const VAULT_ERROR_CODES = {
   BACKUP_UNAVAILABLE: "backup_unavailable",
   /** A backup name that is too long or holds only characters a system refuses. */
   BACKUP_NAME_INVALID: "backup_name_invalid",
+  /**
+   * A backup name that does not fit in the zip's file name where it is, even
+   * with no id (`details.room`: how many of its characters fit).
+   */
+  BACKUP_NAME_TOO_LONG: "backup_name_too_long",
 } as const;
 
 export type VaultErrorCode = (typeof VAULT_ERROR_CODES)[keyof typeof VAULT_ERROR_CODES];

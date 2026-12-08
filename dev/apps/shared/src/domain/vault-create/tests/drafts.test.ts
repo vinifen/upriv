@@ -46,8 +46,8 @@ describe("createDraftFromBackup", () => {
   it("points at the backup by its key and uses its backup name when named", () => {
     const draft = createDraftFromBackup(
       {
-        key: "f1/saves/20260528120000-notes Trip.zip",
-        fileName: "20260528120000-notes Trip.zip",
+        key: "f1/saves/Trip.zip",
+        fileName: "Trip.zip",
         name: "Trip",
       },
       "notes",
@@ -55,10 +55,8 @@ describe("createDraftFromBackup", () => {
       [1],
       ["Trip"],
     );
-    expect(draft.importFileName).toBe("20260528120000-notes Trip.zip");
-    expect(draft.importFilePath).toBe(
-      "vaults/notes/backups/f1/saves/20260528120000-notes Trip.zip",
-    );
+    expect(draft.importFileName).toBe("Trip.zip");
+    expect(draft.importFilePath).toBe("vaults/notes/backups/f1/saves/Trip.zip");
     expect(draft.displayName).toBe("Trip 2");
   });
 
@@ -354,7 +352,7 @@ describe("importZipClassificationFromProbe", () => {
   });
 });
 
-describe("the .upriv-config switches", () => {
+describe("the .upriv-meta switches", () => {
   const sevenZip = createVaultDraftFixture([], {
     source: "import",
     importFileName: "Notes.7z",

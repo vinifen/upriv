@@ -2,13 +2,12 @@
 //!
 //! Daemon and UI adapters call into this module; they must not reimplement vault I/O.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 mod backup;
 mod backup_delete;
 mod backup_folder;
+mod backup_meta;
 mod closed_store;
-mod config_folder;
 mod create;
 mod data_folder;
 mod data_folder_export;
@@ -24,11 +23,13 @@ mod header_commit;
 mod import;
 mod import_into;
 mod import_job;
+mod import_names;
 mod import_slots;
 mod kdf_change;
 mod key_pass;
 mod lost_data;
 mod lost_sessions;
+mod meta_folder;
 mod open_close;
 mod os_import;
 mod package;
@@ -68,11 +69,11 @@ use crate::store::{
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
     backup_listing, export_backups, forget_backup_folder, list_backups, promote_backup_save,
-    rename_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing, BackupSection,
-    BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
+    rename_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing,
+    BackupNameRoom, BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind,
+    BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
-pub use config_folder::{ExportInclude, ImportExtras};
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
 pub use data_folder::{
@@ -111,6 +112,7 @@ pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
 };
 pub use lost_sessions::{data_folder_entered, end_lost_sessions, leave_lost_data_folder};
+pub use meta_folder::{ExportInclude, ImportExtras};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,
     close_vault_now, hurry_close, hurry_quit, open_vault, open_vault_as_job, wait_for_previous_app,
@@ -118,8 +120,7 @@ pub use open_close::{
 };
 pub use os_import::{
     abort_import_vault, finish_import_session, import_logical_os_path, import_room,
-    ingest_import_directory, ingest_import_reader, open_import_session, BlockedItems,
-    ImportUnreadable,
+    ingest_import_reader, open_import_session, BlockedItems, ImportUnreadable,
 };
 pub use partial::{hurry_partial_wipes, wait_for_partial_wipes};
 pub use password_change::{
@@ -153,6 +154,7 @@ pub(crate) use unlocked_folder::{
 };
 pub use unlocked_trust::UnlockedFolderConfirm;
 pub use welcome::{VaultWelcome, WELCOME_FILE_MAX_BYTES, WELCOME_README_LOGICAL_PATH};
+pub(crate) use zip_io::StoreEnvelope;
 
 /// What the vault's files hold, in bytes, as its index counts them: the
 /// files only, not the store's own entries.
@@ -661,7 +663,6 @@ pub fn vault_list_item(root: &VaultRoot, vault_id: &str) -> Result<VaultListItem
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use crate::test_support::{vault_root_with, VaultSpec, FAST_KDF};
 

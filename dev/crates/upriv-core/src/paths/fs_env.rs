@@ -3,7 +3,6 @@
 //! Keeps write-probe, AppImage, and path-equality logic in one place so
 //! `resolve` and `distribution` cannot drift (e.g. macOS `.app` bundles).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
@@ -121,8 +120,6 @@ pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
 
     #[test]
     fn detects_macos_app_bundle_paths() {

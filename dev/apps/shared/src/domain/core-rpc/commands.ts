@@ -6,7 +6,7 @@
  */
 export const CORE_RPC_COMMANDS = {
   APP_VERSION: "app_version",
-  /** This device's ID when it has one, its host or device name, and its system. */
+  /** This device's ID when it has one, its system, and the name its OS gives itself. */
   DEVICE_INFO: "device_info",
   /**
    * The status of one row of a folder list: whether it answers and takes a
@@ -237,8 +237,6 @@ export const MOBILE_ONLY_RPC_COMMANDS = {
   DEVICE_TREES: "device_trees",
   /** Unlock a just-created vault for streaming. Does not mount a file manager. */
   VAULT_INGEST_OPEN: "vault_ingest_open",
-  /** One folder inside an import session, including its parents. */
-  VAULT_INGEST_DIRECTORY: "vault_ingest_directory",
   /** Drop a failed import session and delete the vault. No close backup. */
   VAULT_DISCARD_IMPORT: "vault_discard_import",
 } as const;

@@ -1,28 +1,31 @@
 //! Zip envelope of a ciphertext `store/` tree (no zip password):
-//! `README.md`, `config.toml`, and `store/`, at the zip root in a backup and
-//! in the vault folder of the package (`super::package`) in an export.
+//! `README.md`, `config.toml`, and `store/`, in the vault folder of a package
+//! (`super::package`): `<id>/` in a backup, `<stem>/<id>/` in an export. A
+//! backup also holds `.upriv-meta/.upriv-backup.json` beside that folder
+//! (`super::backup_meta`), which an export of the vault does not.
 
 use crate::host_fs::File;
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use zeroize::{Zeroize, Zeroizing};
+use zip::result::ZipError;
 use zip::write::FileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::error::{Result, UprivError};
 use crate::session::Job;
 
+use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
 use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
 use super::package::Package;
 use super::positions::{hash_index_file, read_valid, PositionsList};
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
     blob_file_id, record_chain, slot_ranges, DATA_DIR_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME,
-    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, STORE_DANGER_FILE_NAME,
+    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME, META_DIR, STORE_DANGER_FILE_NAME,
 };
 
 const ZIP_WRITE_BUFFER: usize = 256 * 1024;
@@ -401,25 +404,109 @@ pub(super) fn zip_err(path: &Path, error: impl std::fmt::Display) -> UprivError 
     }
 }
 
-/// A store zip holds `store/header/vault.header` at its root (a backup) or in
-/// its package's vault folder (an export, [`StoreEnvelope`]). A symlink at
-/// the final component is not one. Reads only the central directory,
-/// buffered: one zip of a large vault is a few reads, not a seek per entry.
-pub(crate) fn zip_contains_store_header(path: &Path) -> bool {
-    let Ok(file) = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read) else {
-        return false;
+/// What one read tells of a file that may be a backup: `Ok(Some(_))` for a
+/// backup, `Ok(None)` for a file that reads and holds none, and `Err` for a
+/// read that failed, which says nothing of what the file holds.
+pub(crate) type BackupRead<T> = std::io::Result<Option<T>>;
+
+/// `Ok(None)` when `error` tells what is at the path: no regular file (gone,
+/// a symlink at its final component, a folder), or bytes that are no zip or
+/// are cut short. Any other error is a read that failed, and comes back.
+fn holds_no_backup<T>(error: std::io::Error) -> BackupRead<T> {
+    match error.kind() {
+        ErrorKind::NotFound
+        | ErrorKind::InvalidInput
+        | ErrorKind::InvalidData
+        | ErrorKind::UnexpectedEof => Ok(None),
+        _ => Err(error),
+    }
+}
+
+/// [`holds_no_backup`] for an error of the zip crate: one that is no I/O
+/// error says the bytes are no zip Upriv reads, or lack the entry asked for.
+fn zip_holds_no_backup<T>(error: ZipError) -> BackupRead<T> {
+    match error {
+        ZipError::Io(error) => holds_no_backup(error),
+        _ => Ok(None),
+    }
+}
+
+/// A backup zip, opened: its archive, its envelope, and when it was written.
+pub(super) struct OpenedBackup {
+    pub(super) archive: ZipArchive<SeekBufReader<File>>,
+    pub(super) envelope: StoreEnvelope,
+    /// UTC `YYYYMMDDHHmmss`, from its `.upriv-backup.json`.
+    pub(super) written: String,
+}
+
+/// Open the file at `path` as a backup: a regular file (a symlink at its
+/// final component is none) that holds a store ([`StoreEnvelope`]) and a
+/// `.upriv-backup.json` beside its vault folder that reads
+/// (`super::backup_meta`). Reads the central directory and that one small
+/// entry, buffered: one zip of a large vault is a few reads, not a seek per
+/// entry.
+pub(super) fn open_backup(path: &Path) -> BackupRead<OpenedBackup> {
+    let file = match crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read) {
+        Ok(file) => file,
+        Err(error) => return holds_no_backup(error),
     };
-    let Ok(archive) = ZipArchive::new(std::io::BufReader::new(file)) else {
-        return false;
+    let mut archive = match ZipArchive::new(buffered_zip_reader(file)?) {
+        Ok(archive) => archive,
+        Err(error) => return zip_holds_no_backup(error),
     };
-    StoreEnvelope::find(&archive).is_some()
+    let Some(envelope) = StoreEnvelope::find(&archive) else {
+        return Ok(None);
+    };
+    let written = backup_written_in(&mut archive, envelope.package())?;
+    Ok(written.map(|written| OpenedBackup {
+        archive,
+        envelope,
+        written,
+    }))
+}
+
+/// When the backup zip at `path` was written, from its `.upriv-backup.json`
+/// ([`open_backup`]).
+pub(crate) fn backup_written(path: &Path) -> BackupRead<String> {
+    Ok(open_backup(path)?.map(|opened| opened.written))
+}
+
+/// The entry `name` of `archive`, whole: `Ok(None)` when the archive does not
+/// hold it, it holds more than `max` bytes, or its bytes are cut short.
+pub(super) fn try_read_small_zip_entry<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    max: u64,
+) -> BackupRead<Vec<u8>> {
+    let entry = match archive.by_name(name) {
+        Ok(entry) => entry,
+        Err(error) => return zip_holds_no_backup(error),
+    };
+    if entry.size() > max {
+        return Ok(None);
+    }
+    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    if let Err(error) = entry.take(max + 1).read_to_end(&mut bytes) {
+        return holds_no_backup(error);
+    }
+    Ok((bytes.len() as u64 <= max).then_some(bytes))
+}
+
+/// The entry `name` of `archive`, whole, when it reads and holds at most
+/// `max` bytes ([`try_read_small_zip_entry`]).
+pub(super) fn read_small_zip_entry<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    max: u64,
+) -> Option<Vec<u8>> {
+    try_read_small_zip_entry(archive, name, max).ok().flatten()
 }
 
 /// The byte ranges of the backup zip at `path` that open its data, for a
 /// delete that holds no key, as `(offset, len)` sorted by offset: every entry
-/// under `store/header/` and `store/index/`, its positions list, and
-/// `config.toml` (it holds the password hint), whole; and each entry under
-/// `store/data/` by the slot rule with the zip's own positions list
+/// under `store/header/` and `store/index/` of its envelope, its positions
+/// list, and `config.toml` (it holds the password hint), whole; and each
+/// entry under `store/data/` by the slot rule with the zip's own positions list
 /// (`store::slot_ranges`): its key copy, the block at the start of every
 /// slot, every record its footers chain, and every byte outside the slots.
 /// A data entry that is not Stored, that the list does not place, or whose
@@ -429,13 +516,14 @@ pub(crate) fn zip_contains_store_header(path: &Path) -> bool {
 ///
 /// Reads the central directory, each entry's local header, the positions
 /// list, the index entry it names (for its hash), and the footers of each
-/// data entry. `None` when the zip does not read, or its list is missing,
-/// does not read, or was written for another index: then only the whole
-/// overwrite is sure.
+/// data entry. `None` when the zip does not read, holds no store, or its
+/// list is missing, does not read, or was written for another index: then
+/// only the whole overwrite is sure.
 pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
     let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
-    let list = zip_positions(&mut archive)?;
+    let envelope = StoreEnvelope::find(&archive)?;
+    let list = zip_positions(&mut archive, &envelope)?;
     let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/");
     let index = format!("{STORE_DIR_NAME}/{INDEX_DIR_NAME}/");
     let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
@@ -448,7 +536,10 @@ pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name();
+        let member = entry.name().replace('\\', "/");
+        let Some(name) = envelope.inside(&member) else {
+            continue;
+        };
         let whole = (entry.data_start(), entry.compressed_size());
         if name.starts_with(&header)
             || name.starts_with(&index)
@@ -482,25 +573,42 @@ pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
     Some(ranges)
 }
 
-/// The length and CRC-32 of each blob the backup zip at `path` holds, by its
-/// file id, from the central directory alone. `None` when the zip does not
-/// read.
-pub(crate) fn backup_zip_blob_sums(path: &Path) -> Option<HashMap<String, (u64, u32)>> {
-    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
-    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
+/// What the lost-data check reads of a backup zip (`super::lost_data`).
+pub(crate) struct BackupZipSums {
+    /// When it was written, from its `.upriv-backup.json`.
+    pub(crate) written: String,
+    /// The length and CRC-32 of each blob it holds, by its file id.
+    pub(crate) blobs: HashMap<String, (u64, u32)>,
+}
+
+/// [`BackupZipSums`] of the backup zip at `path`, from its central directory
+/// and its `.upriv-backup.json` ([`open_backup`]).
+pub(crate) fn backup_zip_blob_sums(path: &Path) -> BackupRead<BackupZipSums> {
+    let Some(OpenedBackup {
+        mut archive,
+        envelope,
+        written,
+    }) = open_backup(path)?
+    else {
+        return Ok(None);
+    };
     let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
-    let mut sums = HashMap::new();
+    let mut blobs = HashMap::new();
     for at in 0..archive.len() {
-        let entry = archive.by_index_raw(at).ok()?;
-        let file_id = entry
-            .name()
-            .strip_prefix(&data)
+        let entry = match archive.by_index_raw(at) {
+            Ok(entry) => entry,
+            Err(error) => return zip_holds_no_backup(error),
+        };
+        let member = entry.name().replace('\\', "/");
+        let file_id = envelope
+            .inside(&member)
+            .and_then(|name| name.strip_prefix(&data))
             .and_then(|blob| blob_file_id(Path::new(blob)));
         if let Some(file_id) = file_id.filter(|_| !entry.is_dir()) {
-            sums.insert(file_id.to_string(), (entry.size(), entry.crc32()));
+            blobs.insert(file_id.to_string(), (entry.size(), entry.crc32()));
         }
     }
-    Some(sums)
+    Ok(Some(BackupZipSums { written, blobs }))
 }
 
 /// The positions list of the backup zip at `path`, when it counts for the
@@ -508,21 +616,25 @@ pub(crate) fn backup_zip_blob_sums(path: &Path) -> Option<HashMap<String, (u64, 
 pub(crate) fn backup_zip_positions(path: &Path) -> Option<PositionsList> {
     let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
-    zip_positions(&mut archive)
+    let envelope = StoreEnvelope::find(&archive)?;
+    zip_positions(&mut archive, &envelope)
 }
 
-/// The positions list of a backup zip, when it counts for the index file the
-/// zip holds beside it.
-fn zip_positions<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Option<PositionsList> {
+/// The positions list of a backup zip, in `envelope`, when it counts for the
+/// index file the zip holds beside it.
+fn zip_positions<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    envelope: &StoreEnvelope,
+) -> Option<PositionsList> {
     let index = archive
-        .by_name(&format!(
+        .by_name(&envelope.member(&format!(
             "{STORE_DIR_NAME}/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}"
-        ))
+        )))
         .ok()?;
     let hash = hash_index_file(index).ok()?;
     let mut bytes = Vec::new();
     archive
-        .by_name(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}"))
+        .by_name(&envelope.member(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}")))
         .ok()?
         .read_to_end(&mut bytes)
         .ok()?;
@@ -616,8 +728,9 @@ fn read_zip_entry_checked(
     Ok(if keep { Some(kept) } else { None })
 }
 
-/// An export's vault folder, then `README.md` and `config.toml` beside
-/// `store/` in `envelope`.
+/// The package folders of `envelope`; for a backup written at `backup`, its
+/// `.upriv-backup.json` beside the vault folder; then `README.md` and
+/// `config.toml` beside `store/` in the vault folder.
 ///
 /// The warning file already in `store/` is copied with the tree, and each
 /// byte copied from `store/` counts toward `job`.
@@ -626,6 +739,7 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
     envelope: &StoreEnvelope,
     config_toml: &[u8],
     readme: &str,
+    backup: Option<&str>,
     writer: W,
     job: &Job,
 ) -> Result<W> {
@@ -634,6 +748,12 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
     for folder in envelope.folders() {
         zip.add_directory(folder, options)
+            .map_err(|e| zip_err(src, e))?;
+    }
+    if let Some(stamp) = backup {
+        zip.start_file(envelope.package().beside(&backup_meta_path()), options)
+            .map_err(|e| zip_err(src, e))?;
+        zip.write_all(&backup_meta_bytes(stamp))
             .map_err(|e| zip_err(src, e))?;
     }
     zip.start_file(envelope.member(ZIP_README_ENTRY), options)
@@ -655,12 +775,16 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
 /// write fails once `job` is asked to stop. Its progress counts the bytes of
 /// `store/` copied.
 ///
-/// `created_stamp` is UTC `YYYYMMDDHHmmss` and is written into `README.md`.
+/// `created_stamp` is UTC `YYYYMMDDHHmmss` and is written into `README.md`,
+/// and, for a `backup`, into its `.upriv-backup.json`: one stamp, so the two
+/// always name the same instant.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn zip_store_with_config_to_path(
     store: &Path,
     envelope: &StoreEnvelope,
     config_toml: &[u8],
     created_stamp: &str,
+    backup: bool,
     dest: &Path,
     leave_out: &HashSet<PathBuf>,
     job: &Job,
@@ -671,15 +795,16 @@ pub(super) fn zip_store_with_config_to_path(
     job.set_total(tree.bytes);
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
     let file = job_zip_file(job, PacedFile::new(File::create(dest)?));
-    let mut file = write_zip_with_config(&tree, envelope, config_toml, &readme, file, job)?;
+    let backup = backup.then_some(created_stamp);
+    let mut file = write_zip_with_config(&tree, envelope, config_toml, &readme, backup, file, job)?;
     // Dropping a buffered writer would discard a failed last flush.
     file.flush()?;
     written_len(file, dest)
 }
 
 /// End records, zip64 records, and room for small entries written beside a
-/// tree, such as `README.md` and `config.toml`, or a log that grows while
-/// it is copied.
+/// tree, such as `README.md`, `config.toml`, and a backup's
+/// `.upriv-backup.json`, or a log that grows while it is copied.
 pub(super) const ZIP_SLACK: u64 = 1024 * 1024;
 
 /// What one entry adds around its bytes: the local header and the central
@@ -689,9 +814,11 @@ pub(super) fn zip_entry_overhead(name: &str) -> u64 {
 }
 
 /// At most how many bytes [`zip_store_with_config_to_path`] writes for a
-/// backup of `store`: its files, what each entry adds, and [`ZIP_SLACK`].
-pub(super) fn store_zip_bytes(store: &Path) -> Result<u64> {
-    let tree = ZipTree::list(store, Path::new(STORE_DIR_NAME), &HashSet::new())?;
+/// backup of `store` in `envelope`: its files, what each entry adds, and
+/// [`ZIP_SLACK`].
+pub(super) fn store_zip_bytes(store: &Path, envelope: &StoreEnvelope) -> Result<u64> {
+    let prefix = PathBuf::from(envelope.member(STORE_DIR_NAME));
+    let tree = ZipTree::list(store, &prefix, &HashSet::new())?;
     let overhead: u64 = tree
         .entries
         .iter()
@@ -745,7 +872,7 @@ pub(crate) fn read_store_zip_config<R: Read + Seek>(
 /// `README.md`), not a file inside `store/`. `None` when the zip holds no
 /// store or lacks that file.
 #[cfg(test)]
-pub(crate) fn read_zip_root_entry<R: Read + Seek>(
+pub(crate) fn read_store_zip_entry<R: Read + Seek>(
     reader: R,
     entry: &str,
 ) -> Result<Option<Vec<u8>>> {
@@ -932,7 +1059,8 @@ fn is_single_zip_segment(name: &str) -> bool {
 /// backups, streamed directly into each entry of `dest` without temp files or
 /// buffering a full archive in RAM. Each `(entry_name, src, vault_id)` becomes
 /// a valid Stored `.zip` holding `<entry_stem>/<vault_id>/{README.md,
-/// config.toml, store/...}`.
+/// config.toml, store/...}` and `<entry_stem>/.upriv-meta/.upriv-backup.json`
+/// ([`repackage_store_zip_to_path`]).
 pub(super) fn zip_packaged_backups_to_path(
     bundle_folder: &str,
     entries: &[(String, PathBuf, String)],
@@ -980,8 +1108,9 @@ pub(super) fn zip_packaged_backups_to_path(
 }
 
 /// Repackage one backup store zip into `dest` inside `package`, streamed
-/// directly with no temp files or plaintext. Its progress counts the payload
-/// bytes copied from `src`.
+/// directly with no temp files or plaintext: its vault folder, and the
+/// `.upriv-meta/` beside it, which holds its `.upriv-backup.json`. Its progress
+/// counts the payload bytes copied from `src`.
 pub(super) fn repackage_store_zip_to_path(
     src: &Path,
     package: &Package,
@@ -1055,17 +1184,23 @@ fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan
     for i in 0..archive.len() {
         let raw = archive.by_index_raw(i).map_err(|e| zip_err(src, e))?;
         let name = raw.name().replace('\\', "/");
-        let Some(rest) = source_envelope.inside(&name) else {
-            continue;
-        };
-        if enclosed_path(rest).is_none() {
-            return Err(zip_err(src, "refusing a zip path that leaves the archive"));
-        }
         let is_dir = raw.is_dir();
-        let dest_name = if is_dir {
-            format!("{}/", dest_envelope.member(rest))
+        let dest_name = if let Some(rest) = source_envelope.inside(&name) {
+            if enclosed_path(rest).is_none() {
+                return Err(zip_err(src, "refusing a zip path that leaves the archive"));
+            }
+            if is_dir {
+                format!("{}/", dest_envelope.member(rest))
+            } else {
+                dest_envelope.member(rest)
+            }
+        } else if let Some(rest) = source_envelope.package().meta(&name).filter(|_| !is_dir) {
+            if enclosed_path(rest).is_none() {
+                return Err(zip_err(src, "refusing a zip path that leaves the archive"));
+            }
+            package.beside(&format!("{META_DIR}/{rest}"))
         } else {
-            dest_envelope.member(rest)
+            continue;
         };
         if u16::try_from(dest_name.len()).is_err() {
             return Err(zip_err(src, "zip entry name exceeds 65535 bytes"));
@@ -1364,7 +1499,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| zip_err(dest, e))?;
         let name = file.name().replace('\\', "/");
-        // An export's vault folder, and what a system leaves beside it.
+        // The package folders, and what a system leaves beside them.
         let Some(rest) = envelope.inside(&name) else {
             continue;
         };
@@ -1475,23 +1610,27 @@ fn skip_store_unpack_entry(path: &Path) -> bool {
     name == ZIP_README_ENTRY || name == ZIP_CONFIG_ENTRY || name == STORE_DANGER_FILE_NAME
 }
 
-/// Where a store zip keeps `README.md`, `config.toml`, and `store/`: at the
-/// zip root in a backup, or in the vault folder of an export's package
-/// (`super::package`).
+/// Where a store zip keeps `README.md`, `config.toml`, and `store/`: the
+/// vault folder of its package (`super::package`). A backup's is one folder
+/// named after the vault's id when it was written (`notes/store/…`); an
+/// export's sits in an outer folder named like the file
+/// (`Notes-upriv/notes/store/…`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoreEnvelope {
-    package: Option<Package>,
+    package: Package,
 }
 
 impl StoreEnvelope {
-    /// A backup's: the zip root.
-    pub(crate) const BACKUP: Self = Self { package: None };
+    /// A backup's: the folder `vault_id` at the zip root.
+    pub(crate) fn backup(vault_id: &str) -> Self {
+        Self {
+            package: Package::single_folder(vault_id),
+        }
+    }
 
     /// An export's: the vault folder of `package`.
     pub(crate) fn export(package: Package) -> Self {
-        Self {
-            package: Some(package),
-        }
+        Self { package }
     }
 
     /// The envelope of `archive`, from its central directory.
@@ -1499,61 +1638,44 @@ impl StoreEnvelope {
         Self::find_in(archive.file_names())
     }
 
-    /// The envelope zip entries `names` hold: an export's two-folder package
-    /// (`<outer>/<vault>/store/header/vault.header`), a single-folder package
-    /// (`<vault>/store/header/vault.header`), or `store/header/vault.header` at
-    /// the zip root (a backup).
+    /// The envelope zip entries `names` hold: a two-folder package
+    /// (`<outer>/<vault>/store/header/vault.header`) or a single-folder one
+    /// (`<vault>/store/header/vault.header`).
     pub(crate) fn find_in<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let names: Vec<String> = names
             .into_iter()
             .map(|name| name.replace('\\', "/"))
             .collect();
         let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{HEADER_FILE_NAME}");
-        let holds = |member: &str| names.iter().any(|name| name == member);
-        if let Some(package) = Package::find_two_folder_in_zip(names.iter().map(String::as_str)) {
-            if holds(&package.member(&header)) {
-                return Some(Self::export(package));
-            }
-        }
-        if let Some(package) = Package::find_one_folder_in_zip(names.iter().map(String::as_str)) {
-            if holds(&package.member(&header)) {
-                return Some(Self::export(package));
-            }
-        }
-        holds(&header).then_some(Self::BACKUP)
+        let holds = |package: &Package| names.contains(&package.member(&header));
+        Package::find_two_folder_in_zip(names.iter().map(String::as_str))
+            .filter(holds)
+            .or_else(|| {
+                Package::find_one_folder_in_zip(names.iter().map(String::as_str)).filter(holds)
+            })
+            .map(Self::export)
     }
 
-    /// An export's package; `None` for a backup.
-    pub(crate) fn package(&self) -> Option<&Package> {
-        self.package.as_ref()
+    /// Its package. The vault folder is the id of the vault the zip holds,
+    /// when it was written.
+    pub(crate) fn package(&self) -> &Package {
+        &self.package
     }
 
     /// `rest`, a path in the envelope, as a zip member.
-    fn member(&self, rest: &str) -> String {
-        match &self.package {
-            Some(package) => package.member(rest),
-            None => rest.to_string(),
-        }
+    pub(crate) fn member(&self, rest: &str) -> String {
+        self.package.member(rest)
     }
 
-    /// The path in the envelope that the member `name` is. `None` for an
-    /// export's package folders and what a system leaves beside them.
+    /// The path in the envelope that the member `name` is. `None` for the
+    /// package folders and what a system leaves beside them.
     fn inside<'a>(&self, name: &'a str) -> Option<&'a str> {
-        match &self.package {
-            Some(package) => package.inside(name),
-            None => {
-                let rest = name.trim_start_matches('/').trim_end_matches('/');
-                (!rest.is_empty()).then_some(rest)
-            }
-        }
+        self.package.inside(name)
     }
 
-    /// An export's package folders, as zip folder entries, outer first.
+    /// The package folders, as zip folder entries, outer first.
     fn folders(&self) -> Vec<String> {
-        match &self.package {
-            Some(package) => package.folders(),
-            None => Vec::new(),
-        }
+        self.package.folders()
     }
 }
 
@@ -1575,7 +1697,6 @@ fn enclosed_path(rest: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use std::io::Write;
 
@@ -1802,9 +1923,10 @@ mod tests {
         let job = Job::start(&id).unwrap();
         zip_store_with_config_to_path(
             &src,
-            &StoreEnvelope::BACKUP,
+            &StoreEnvelope::backup("notes"),
             b"[vault]\n",
             "20260529120000",
+            true,
             &out,
             &HashSet::new(),
             &job,
@@ -1827,15 +1949,36 @@ mod tests {
             "store/header/",
             "store/header/vault.header",
         ];
-        assert_eq!(zip_names(&out), envelope);
+        // A backup holds it in one folder named after the vault's id, and
+        // when it was written beside that folder, first.
+        let mut backup = vec![
+            "notes/".to_string(),
+            ".upriv-meta/.upriv-backup.json".to_string(),
+        ];
+        backup.extend(envelope.iter().map(|name| format!("notes/{name}")));
+        assert_eq!(zip_names(&out), backup);
+        let mut archive = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+        let envelope_found = StoreEnvelope::find(&archive).unwrap();
+        assert_eq!(
+            backup_written_in(&mut archive, envelope_found.package())
+                .unwrap()
+                .as_deref(),
+            Some("20260529120000")
+        );
+        assert_eq!(
+            backup_written(&out).unwrap().as_deref(),
+            Some("20260529120000")
+        );
 
-        // An export holds the same envelope in its package.
+        // An export holds the same envelope in its package, and no
+        // `.upriv-meta/`: it is no backup.
         let package = Package::new("Notes-upriv", "notes");
         zip_store_with_config_to_path(
             &src,
             &StoreEnvelope::export(package),
             b"[vault]\n",
             "20260529120000",
+            false,
             &out,
             &HashSet::new(),
             &Job::untracked(),
@@ -1848,6 +1991,7 @@ mod tests {
                 .map(|name| format!("Notes-upriv/notes/{name}")),
         );
         assert_eq!(zip_names(&out), packaged);
+        assert_eq!(backup_written(&out).unwrap(), None);
     }
 
     fn zip_names(path: &Path) -> Vec<String> {
@@ -1870,9 +2014,10 @@ mod tests {
         let out = tmp.path().join("store.zip");
         zip_store_with_config_to_path(
             &src,
-            &StoreEnvelope::BACKUP,
+            &StoreEnvelope::backup("notes"),
             b"[vault]\n",
             "20260529120000",
+            true,
             &out,
             &HashSet::new(),
             &job,
@@ -1892,15 +2037,12 @@ mod tests {
         crate::host_fs::write(src.join("header").join("vault.header"), b"header-bytes").unwrap();
         crate::host_fs::write(src.join("data").join("a.blob"), b"cipher").unwrap();
         let config = b"[vault]\ndisplay_name = \"Notes\"\n";
-        for (envelope, name) in [
-            (StoreEnvelope::BACKUP, None),
+        for (envelope, out_dir, backup) in [
+            (StoreEnvelope::backup("notes"), "backup", true),
             (
                 StoreEnvelope::export(Package::new("Notes-upriv", "notes")),
-                Some("notes"),
-            ),
-            (
-                StoreEnvelope::export(Package::single_folder("notes")),
-                Some("notes"),
+                "export",
+                false,
             ),
         ] {
             let out = tmp.path().join("store.zip");
@@ -1910,6 +2052,7 @@ mod tests {
                 &envelope,
                 config,
                 "20260529120000",
+                backup,
                 &out,
                 &HashSet::new(),
                 &job,
@@ -1919,14 +2062,14 @@ mod tests {
             let archive = ZipArchive::new(Cursor::new(zipped.as_slice())).unwrap();
             let found = StoreEnvelope::find(&archive).unwrap();
             assert_eq!(found, envelope);
-            assert_eq!(found.package().map(|package| package.vault.as_str()), name);
+            assert_eq!(found.package().vault, "notes");
             assert_eq!(
-                read_zip_root_entry(Cursor::new(zipped.as_slice()), ZIP_CONFIG_ENTRY)
+                read_store_zip_entry(Cursor::new(zipped.as_slice()), ZIP_CONFIG_ENTRY)
                     .unwrap()
                     .unwrap(),
                 config
             );
-            let dest = tmp.path().join(format!("out-{}", name.unwrap_or("backup")));
+            let dest = tmp.path().join(out_dir);
             unzip_store_bytes(&zipped, &dest, &Job::untracked()).unwrap();
             assert_eq!(
                 crate::host_fs::read(dest.join("header").join("vault.header")).unwrap(),
@@ -2021,7 +2164,11 @@ mod tests {
             if entry.is_dir() {
                 continue;
             }
-            let (name, start, len) = (entry.name().to_string(), entry.data_start(), entry.size());
+            // `.upriv-meta/.upriv-backup.json` sits beside `notes/`: it holds
+            // no key, so it stays untouched.
+            let name = entry.name();
+            let name = name.strip_prefix("notes/").unwrap_or(name).to_string();
+            let (start, len) = (entry.data_start(), entry.size());
             let whole = name == ZIP_CONFIG_ENTRY
                 || name.starts_with("store/header/")
                 || name.starts_with("store/index/")
@@ -2060,7 +2207,7 @@ mod tests {
     fn a_backup_with_no_list_or_a_stale_one_gives_no_ranges() {
         let (tmp, _root, zip) = backup_of_two_files();
         let entries = zip_entries(&zip);
-        let positions = format!("store/{POSITIONS_FILE_NAME}");
+        let positions = format!("notes/store/{POSITIONS_FILE_NAME}");
         assert!(entries.iter().any(|(name, _)| *name == positions));
 
         let unlisted = tmp.path().join("unlisted.zip");
@@ -2074,7 +2221,7 @@ mod tests {
 
         let stale = tmp.path().join("stale.zip");
         let mut changed = entries.clone();
-        let index = format!("store/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}");
+        let index = format!("notes/store/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}");
         let (_, bytes) = changed.iter_mut().find(|(name, _)| *name == index).unwrap();
         bytes[0] ^= 1;
         write_zip(&stale, &changed);
@@ -2102,7 +2249,7 @@ mod tests {
             crate::host_fs::read(dest.join(POSITIONS_FILE_NAME)).unwrap(),
             zip_entries(&zip)
                 .into_iter()
-                .find(|(name, _)| *name == format!("store/{POSITIONS_FILE_NAME}"))
+                .find(|(name, _)| *name == format!("notes/store/{POSITIONS_FILE_NAME}"))
                 .unwrap()
                 .1
         );
@@ -2115,17 +2262,23 @@ mod tests {
     }
 
     #[test]
-    fn a_store_in_three_folders_is_no_store_zip() {
-        let mut cursor = Cursor::new(Vec::new());
-        let mut zip = ZipWriter::new(&mut cursor);
-        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("Top/Outer/notes/store/header/vault.header", options)
-            .unwrap();
-        zip.write_all(b"header-bytes").unwrap();
-        zip.finish().unwrap();
-        drop(zip);
-        let archive = ZipArchive::new(Cursor::new(cursor.into_inner())).unwrap();
-        assert_eq!(StoreEnvelope::find(&archive), None);
+    fn a_store_at_the_root_or_in_three_folders_is_no_store_zip() {
+        for header in [
+            "store/header/vault.header",
+            "Top/Outer/notes/store/header/vault.header",
+        ] {
+            let mut cursor = Cursor::new(Vec::new());
+            let mut zip = ZipWriter::new(&mut cursor);
+            let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("config.toml", options).unwrap();
+            zip.write_all(b"[vault]\n").unwrap();
+            zip.start_file(header, options).unwrap();
+            zip.write_all(b"header-bytes").unwrap();
+            zip.finish().unwrap();
+            drop(zip);
+            let archive = ZipArchive::new(Cursor::new(cursor.into_inner())).unwrap();
+            assert_eq!(StoreEnvelope::find(&archive), None, "{header}");
+        }
     }
 
     #[test]
@@ -2139,16 +2292,17 @@ mod tests {
         let out = tmp.path().join("store.zip");
         zip_store_with_config_to_path(
             &src,
-            &StoreEnvelope::BACKUP,
+            &StoreEnvelope::backup("notes"),
             config,
             "20260529120000",
+            true,
             &out,
             &HashSet::new(),
             &Job::untracked(),
         )
         .unwrap();
         let zipped = crate::host_fs::read(&out).unwrap();
-        let read = read_zip_root_entry(Cursor::new(zipped.clone()), ZIP_CONFIG_ENTRY)
+        let read = read_store_zip_entry(Cursor::new(zipped.clone()), ZIP_CONFIG_ENTRY)
             .unwrap()
             .unwrap();
         assert_eq!(read, config);
@@ -2156,26 +2310,18 @@ mod tests {
         let names: Vec<String> = (0..archive.len())
             .map(|index| archive.by_index(index).unwrap().name().to_string())
             .collect();
-        let danger = format!("{}/{STORE_DANGER_FILE_NAME}", crate::paths::STORE_DIR_NAME);
-        assert_eq!(
-            names.iter().filter(|name| name.as_str() == danger).count(),
-            1
+        let danger = format!(
+            "notes/{}/{STORE_DANGER_FILE_NAME}",
+            crate::paths::STORE_DIR_NAME
         );
-        assert_eq!(
-            names
-                .iter()
-                .filter(|name| name.as_str() == "config.toml")
-                .count(),
-            1
-        );
-        assert_eq!(
-            names
-                .iter()
-                .filter(|name| name.as_str() == "README.md")
-                .count(),
-            1
-        );
-        let readme = read_zip_root_entry(Cursor::new(zipped.clone()), "README.md")
+        for member in [danger.as_str(), "notes/config.toml", "notes/README.md"] {
+            assert_eq!(
+                names.iter().filter(|name| name.as_str() == member).count(),
+                1,
+                "{member}"
+            );
+        }
+        let readme = read_store_zip_entry(Cursor::new(zipped.clone()), "README.md")
             .unwrap()
             .unwrap();
         let readme = String::from_utf8(readme).unwrap();
@@ -2198,12 +2344,12 @@ mod tests {
         let mut cursor = Cursor::new(Vec::new());
         let mut zip = ZipWriter::new(&mut cursor);
         let options = FileOptions::default().compression_method(CompressionMethod::Stored);
-        zip.start_file("store/header/vault.header", options)
+        zip.start_file("notes/store/header/vault.header", options)
             .unwrap();
         zip.write_all(b"header-bytes").unwrap();
-        zip.start_file("vault.header", options).unwrap();
+        zip.start_file("notes/vault.header", options).unwrap();
         zip.write_all(b"not-under-header").unwrap();
-        zip.start_file("notes.txt", options).unwrap();
+        zip.start_file("notes/notes.txt", options).unwrap();
         zip.write_all(b"nope").unwrap();
         zip.finish().unwrap();
         drop(zip);
@@ -2262,7 +2408,10 @@ mod tests {
         let mut cursor = Cursor::new(Vec::new());
         let mut zip = ZipWriter::new(&mut cursor);
         let options = FileOptions::default().compression_method(CompressionMethod::Deflated);
-        zip.start_file("data/zeros", options).unwrap();
+        zip.start_file("notes/store/header/vault.header", options)
+            .unwrap();
+        zip.write_all(b"header-bytes").unwrap();
+        zip.start_file("notes/store/data/zeros", options).unwrap();
         zip.write_all(&vec![0u8; 64 * 1024]).unwrap();
         zip.finish().unwrap();
         drop(zip);
@@ -2306,18 +2455,18 @@ mod tests {
         let mut zip = ZipWriter::new(file);
         let options = FileOptions::default().compression_method(CompressionMethod::Stored);
         let primary_name = format!(
-            "{}/{}/{}",
+            "notes/{}/{}/{}",
             crate::paths::STORE_DIR_NAME,
             crate::store::INDEX_DIR_NAME,
             crate::store::INDEX_FILE_NAME
         );
         let copy_name = format!(
-            "{}/{}/{}",
+            "notes/{}/{}/{}",
             crate::paths::STORE_DIR_NAME,
             crate::store::INDEX_DIR_NAME,
             crate::store::INDEX_COPY_FILE_NAME
         );
-        zip.start_file("store/header/vault.header", options)
+        zip.start_file("notes/store/header/vault.header", options)
             .unwrap();
         zip.write_all(b"header").unwrap();
         zip.start_file(&primary_name, options).unwrap();
@@ -2326,7 +2475,8 @@ mod tests {
             zip.start_file(&copy_name, options).unwrap();
             zip.write_all(copy).unwrap();
         }
-        zip.start_file("store/data/note.blob", options).unwrap();
+        zip.start_file("notes/store/data/note.blob", options)
+            .unwrap();
         zip.write_all(b"cipher").unwrap();
         zip.finish().unwrap();
     }
@@ -2466,11 +2616,14 @@ mod tests {
         {
             let mut zip = ZipWriter::new(&mut raw);
             let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
-            zip.start_file("store/header/vault.header", opts).unwrap();
+            zip.start_file("notes/store/header/vault.header", opts)
+                .unwrap();
             zip.write_all(b"first").unwrap();
-            zip.start_file("store/index/root.idx.enc", opts).unwrap();
+            zip.start_file("notes/store/index/root.idx.enc", opts)
+                .unwrap();
             zip.write_all(b"idx-1").unwrap();
-            zip.start_file("store/index/root.idx.enc", opts).unwrap();
+            zip.start_file("notes/store/index/root.idx.enc", opts)
+                .unwrap();
             zip.write_all(b"idx-2").unwrap();
             zip.finish().unwrap();
         }
@@ -2483,9 +2636,11 @@ mod tests {
         {
             let mut zip = ZipWriter::new(&mut raw_case);
             let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
-            zip.start_file("store/header/vault.header", opts).unwrap();
+            zip.start_file("notes/store/header/vault.header", opts)
+                .unwrap();
             zip.write_all(b"first").unwrap();
-            zip.start_file("store/header/VAULT.HEADER", opts).unwrap();
+            zip.start_file("notes/store/header/VAULT.HEADER", opts)
+                .unwrap();
             zip.write_all(b"second").unwrap();
             zip.finish().unwrap();
         }

@@ -1,3 +1,4 @@
+import { firstFreeName, isUprivName } from "./portableName";
 import type { FileTreeNode } from "./types";
 import { fileBaseName, findNode, joinPath } from "./treeUtils";
 
@@ -36,30 +37,29 @@ export function isDescendantPath(ancestor: string, candidate: string): boolean {
 }
 
 /**
- * `base`, or the first of `stem_2.ext`, `stem_3.ext`, … that `existing` does
- * not hold: the number goes before the extension (`photo_2.jpg`), as core's
+ * `base`, or the first of `stem_2.ext`, `stem_3.ext`, … free in the folder
+ * `parentPath`, whose children `existing` names: the number goes before the
+ * extension (`photo_2.jpg`), and Upriv's own names count as taken, as core's
  * `unique_file_name`.
  */
-export function uniqueName(existing: string[], base: string): string {
-  if (!existing.includes(base)) return base;
-  const dot = base.lastIndexOf(".");
-  const hasExt = dot > 0;
-  const stem = hasExt ? base.slice(0, dot) : base;
-  const ext = hasExt ? base.slice(dot) : "";
-  let index = 2;
-  while (existing.includes(`${stem}_${index}${ext}`)) index += 1;
-  return `${stem}_${index}${ext}`;
+export function uniqueName(existing: readonly string[], base: string, parentPath: string): string {
+  return firstFreeName(base, false, (name) => takenIn(existing, parentPath, name));
 }
 
 /**
- * `base`, or the first of `base_2`, `base_3`, … that `existing` does not
- * hold (`Photos_2`), as core's `unique_folder_name`.
+ * `base`, or the first of `base_2`, `base_3`, … free in the folder
+ * `parentPath` (`Photos_2`), as core's `unique_folder_name`.
  */
-export function uniqueFolderName(existing: string[], base: string): string {
-  if (!existing.includes(base)) return base;
-  let index = 2;
-  while (existing.includes(`${base}_${index}`)) index += 1;
-  return `${base}_${index}`;
+export function uniqueFolderName(
+  existing: readonly string[],
+  base: string,
+  parentPath: string,
+): string {
+  return firstFreeName(base, true, (name) => takenIn(existing, parentPath, name));
+}
+
+function takenIn(existing: readonly string[], parentPath: string, name: string): boolean {
+  return existing.includes(name) || isUprivName(joinPath(parentPath, name));
 }
 
 /**

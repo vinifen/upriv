@@ -16,8 +16,6 @@
 //! that reads the archive, since every block shares the salt. Each thread
 //! wipes the key it derived when its work ends ([`AesKeyWipe`]).
 
-#[allow(unused_imports)]
-use crate::host_fs::HostFsQuery;
 use std::io::{BufWriter, Cursor, ErrorKind, Read, Seek, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -34,7 +32,7 @@ use crate::session::Job;
 use crate::store::{read_file_chunks_keeping, VaultIndex, VaultNode, CHUNK_SIZE};
 use crate::sys_memory::mem_available_bytes;
 
-use super::config_folder::ConfigFile;
+use super::meta_folder::MetaFile;
 
 const ARCHIVE_HEADER_SLACK: u64 = 1024 * 1024;
 /// Fixed fields of one member: the writer's entry and its rows in the header.
@@ -477,12 +475,12 @@ pub(crate) struct LogicalSource<'a> {
 
 /// The shape of a `.7z`: the package folder holding the vault folder with the
 /// vault's files and, beside the vault folder inside the package folder, the
-/// files of `.upriv-config/`.
+/// files of `.upriv-meta/`.
 #[derive(Clone, Copy)]
 pub(crate) struct ArchiveLayout<'a> {
     pub package_folder: &'a str,
     pub vault_folder: &'a str,
-    pub config_files: &'a [ConfigFile],
+    pub meta_files: &'a [MetaFile],
 }
 
 /// One file's plaintext, taken chunk by chunk from the decrypt queue. A
@@ -615,7 +613,7 @@ fn push_blocks<W: Write + Seek>(
     Ok(())
 }
 
-/// `.upriv-config/` as the archive's first block, with its own IV. A password
+/// `.upriv-meta/` as the archive's first block, with its own IV. A password
 /// test reads it without decoding a vault file, also in a solid archive, whose
 /// vault files share one block after this one.
 fn push_config_block<W: Write + Seek>(
@@ -624,12 +622,12 @@ fn push_config_block<W: Write + Seek>(
     key: &PackKey,
     layout: ArchiveLayout<'_>,
 ) -> Result<()> {
-    if layout.config_files.is_empty() {
+    if layout.meta_files.is_empty() {
         return Ok(());
     }
-    let mut entries = Vec::with_capacity(layout.config_files.len());
-    let mut readers = Vec::with_capacity(layout.config_files.len());
-    for file in layout.config_files {
+    let mut entries = Vec::with_capacity(layout.meta_files.len());
+    let mut readers = Vec::with_capacity(layout.meta_files.len());
+    for file in layout.meta_files {
         let name = archive_member_name(&logical_member(layout.package_folder, &file.path()))?;
         entries.push(ArchiveEntry::new_file(&name));
         readers.push(SourceReader::new(Cursor::new(file.bytes.as_slice())));
@@ -728,16 +726,14 @@ pub(crate) fn pack_logical_seven_zip_to_writer<W: Write + Seek>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
-    use crate::host_fs::HostFsQuery;
     use std::io::{Cursor, SeekFrom};
 
     use crate::session::{cancel_job, job_status};
     use crate::store::{blob_path, is_reserved_logical, open_store};
     use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
-    use crate::vault::config_folder::ImportExtras;
     use crate::vault::create::create_vault;
     use crate::vault::fs::fs_read_file;
+    use crate::vault::meta_folder::ImportExtras;
     use crate::vault::open_close::{close_vault, open_vault};
     use crate::vault::seven_zip::import_logical_seven_zip;
 
@@ -838,7 +834,7 @@ mod tests {
             ArchiveLayout {
                 package_folder: "Notes-sevenzip",
                 vault_folder: "Notes-sevenzip/notes",
-                config_files: &[],
+                meta_files: &[],
             },
             &plan,
             job,

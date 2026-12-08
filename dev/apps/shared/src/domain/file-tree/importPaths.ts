@@ -1,4 +1,4 @@
-import { sanitizeLogicalFileName } from "./fileNameValidation";
+import { isSkippedOnImport, portableName } from "./portableName";
 import { joinPath } from "./treeUtils";
 
 export type EnsureFolderFn = (
@@ -32,6 +32,13 @@ export function sourceFolderOf(osPath: string, relativePath: string): string {
   return folder || separator;
 }
 
+/**
+ * Where a dropped or picked file lands under `baseParentPath`: each folder of
+ * `relativePath` made by core (`ensureFolder`), which makes its name portable
+ * and joins a folder of that name, and the file's own name as it reads,
+ * which core makes portable when it streams the file. `null` when a folder
+ * call answers none: that folder is gone.
+ */
 export async function resolveImportDestination(
   vaultId: string,
   baseParentPath: string,
@@ -39,16 +46,11 @@ export async function resolveImportDestination(
   ensureFolder: EnsureFolderFn,
 ): Promise<{ parentPath: string; fileName: string } | null> {
   const segments = importPathSegments(relativePath);
-  if (segments.length === 0) return null;
-
-  const rawFileName = segments.pop();
-  if (!rawFileName) return null;
-  const fileName = sanitizeLogicalFileName(rawFileName, "file");
+  const fileName = segments.pop() ?? "";
 
   let parentPath = baseParentPath;
   for (const segment of segments) {
-    const folderName = sanitizeLogicalFileName(segment, "folder");
-    const next = await ensureFolder(vaultId, parentPath, folderName);
+    const next = await ensureFolder(vaultId, parentPath, segment);
     if (!next) return null;
     parentPath = next;
   }
@@ -63,6 +65,8 @@ export function foldersToExpandForImportBatch(
 ): string[] {
   const folders = new Set<string>();
   for (const relativePath of relativePaths) {
+    const segments = importPathSegments(relativePath);
+    if (segments.length === 0 || isSkippedOnImport(segments.join("/"))) continue;
     for (const folder of foldersToExpandOnImport(baseParentPath, relativePath)) {
       folders.add(folder);
     }
@@ -77,7 +81,7 @@ export function foldersToExpandOnImport(baseParentPath: string, relativePath: st
   const paths = [baseParentPath];
   let current = baseParentPath;
   for (const segment of segments.slice(0, -1)) {
-    current = joinPath(current, sanitizeLogicalFileName(segment, "folder"));
+    current = joinPath(current, portableName(segment));
     paths.push(current);
   }
   return paths;

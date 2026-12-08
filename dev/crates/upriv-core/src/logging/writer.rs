@@ -1,4 +1,3 @@
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{self as fs, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
@@ -409,7 +408,6 @@ fn prune_old_files(config: &LogConfig) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[allow(unused_imports)]
     use crate::host_fs::HostFsQuery;
     use tempfile::TempDir;
 

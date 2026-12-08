@@ -17,7 +17,7 @@ export interface ImportZipClassification {
 
 /**
  * `files_zip` encrypts readable files, and a plain-text export carries its
- * settings and layout in `.upriv-config/`. Any other successful or settings-less
+ * settings and layout in `.upriv-meta/`. Any other successful or settings-less
  * probe is a store copy (`ok: false` still means "no settings", not "documents").
  * A failed files classification is `null` so the wizard blocks that `.zip`.
  */

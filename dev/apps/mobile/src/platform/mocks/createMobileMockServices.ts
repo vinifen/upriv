@@ -131,6 +131,7 @@ function mockBackup(
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    nameRoom: null,
   };
 }
 
@@ -342,6 +343,7 @@ export function createMobileMockServices(): AppServices {
         return {
           vault: item,
           leftOut: 0,
+          renamed: 0,
           unreadable: emptyImportList(),
           notReached: 0,
           stopped: false,
@@ -567,10 +569,22 @@ export function createMobileMockServices(): AppServices {
         );
       },
       async renameBackup(vaultId, key, name) {
+        const named = name.trim();
         let renamed: VaultBackupEntry | null = null;
         MOCK_BACKUPS[vaultId] = (MOCK_BACKUPS[vaultId] ?? []).map((entry) => {
           if (entry.key !== key) return entry;
-          renamed = { ...mockBackup(vaultId, entry.stamp, entry.sizeBytes, true), name };
+          const pinned = mockBackup(vaultId, entry.stamp, entry.sizeBytes, true);
+          // A named backup's file is `<name>.zip` in `saves/`.
+          const fileName = `${named}.zip`;
+          renamed = named
+            ? {
+                ...pinned,
+                key: `data/saves/${fileName}`,
+                fileName,
+                name: named,
+                path: pinned.path.replace(/[^/]+$/, fileName),
+              }
+            : pinned;
           return renamed;
         });
         if (!renamed) throw new RpcError("backup_not_found", "mock: no such backup");
@@ -584,7 +598,11 @@ export function createMobileMockServices(): AppServices {
         return { backup: { ...entry }, switches: [], outsideBackups: false };
       },
       async exportTo(vaultId, keys, destDir) {
-        return { path: `${destDir}/${backupExportFilename(keys, vaultId)}`, size: keys.length };
+        const chosen = (MOCK_BACKUPS[vaultId] ?? []).filter((entry) => keys.includes(entry.key));
+        return {
+          path: `${destDir}/${backupExportFilename(chosen, vaultId, 1, keys.length)}`,
+          size: keys.length,
+        };
       },
     },
 

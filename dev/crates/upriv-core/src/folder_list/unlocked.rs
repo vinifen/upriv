@@ -9,7 +9,6 @@
 //! uses it and never rewritten: it proves that a plain-text record's folder
 //! is the same folder on the same drive.
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};

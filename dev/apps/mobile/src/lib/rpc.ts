@@ -644,11 +644,6 @@ export async function rpcVaultIngestOpen(id: string, password: string): Promise<
   await nativeInvokeRaw(MOBILE_ONLY_RPC_COMMANDS.VAULT_INGEST_OPEN, { id, password });
 }
 
-/** One folder, including parents, inside an import session. */
-export async function rpcVaultIngestDirectory(id: string, path: string): Promise<void> {
-  await nativeInvokeRaw(MOBILE_ONLY_RPC_COMMANDS.VAULT_INGEST_DIRECTORY, { id, path });
-}
-
 /** The `vault_close` reason of each way a phone import ends. */
 const IMPORT_CLOSE_REASON = {
   whole: "import",
@@ -679,24 +674,32 @@ export async function rpcVaultDiscardImport(id: string): Promise<void> {
 }
 
 /**
- * Stream one Android `content://` file into the open import session, as the
- * job `job`. A job has no deadline: Stop ends it (`job_cancel`).
+ * Stream one Android `content://` file into the open vault as `name` in the
+ * folder `parentPath`, as the job `job`, and answer the path it took: core
+ * makes the name portable and takes the first free one. A job has no
+ * deadline: Stop ends it (`job_cancel`).
  */
 export async function rpcImportContentUri(
   vaultId: string,
-  logicalPath: string,
+  parentPath: string,
+  name: string,
   contentUri: string,
   job: string,
-): Promise<void> {
+): Promise<string> {
   const native = getUprivCoreNative();
   if (!native) {
     throw new RpcError(BRIDGE.BRIDGE_INVOKE_FAILED, "UprivCore native module not loaded");
   }
-  await settleInvocation(
+  const raw = await settleInvocation(
     "import_content_uri",
     NO_DEADLINE_MS,
-    native.importContentUri(vaultId, logicalPath, contentUri, job),
+    native.importContentUri(vaultId, parentPath, name, contentUri, job),
   );
+  const path = (raw as { path?: unknown } | null)?.path;
+  if (typeof path !== "string" || path === "") {
+    throw new RpcError(BRIDGE.BRIDGE_INVOKE_FAILED, "import_content_uri answered no path");
+  }
+  return path;
 }
 
 export async function rpcVaultClose(

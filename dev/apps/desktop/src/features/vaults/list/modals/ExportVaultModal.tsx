@@ -122,7 +122,7 @@ interface ExportIncludeSwitchesProps {
   onChange: (include: VaultExportInclude) => void;
 }
 
-/** What `.upriv-config/` carries beside the vault folder. */
+/** What `.upriv-meta/` carries beside the vault folder. */
 function ExportIncludeSwitches({ include, disabled, onChange }: ExportIncludeSwitchesProps) {
   const { t } = useTranslation();
   return (

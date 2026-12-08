@@ -1,6 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
-import { importStoppedOutText } from "../vault-create/importBlocked";
+import { importRenamedText, importStoppedOutText } from "../vault-create/importBlocked";
 
 export type ImportOutcomeToast = {
   primary: I18nKey;
@@ -8,85 +8,67 @@ export type ImportOutcomeToast = {
   extra: { key: I18nKey; count: number }[];
 };
 
+/**
+ * The toast a batch that ran to its end shows: what got in and what was
+ * skipped, then how many names core made portable, when it made any.
+ */
 export function formatImportOutcomeToast(
   imported: number,
-  skippedInvalid: number,
+  renamed: number,
   skippedUnsupported: number,
   tr: (key: I18nKey, params?: I18nParams) => string,
 ): string | null {
-  const outcome = importOutcomeToast(imported, skippedInvalid, skippedUnsupported);
+  const outcome = importOutcomeToast(imported, skippedUnsupported);
   if (!outcome) return null;
-  let message = tr(outcome.primary, { count: outcome.primaryCount });
+  const parts = [tr(outcome.primary, { count: outcome.primaryCount })];
   for (const extra of outcome.extra) {
-    message += ` ${tr(extra.key, { count: extra.count })}`;
+    parts.push(tr(extra.key, { count: extra.count }));
   }
-  return message;
+  parts.push(importRenamedText(renamed, tr));
+  return parts.filter(Boolean).join(" ");
 }
 
 /**
  * The toast a batch the person stopped ends with: how many files got in, and
  * how many did not (those the stop kept out and those that could not be
- * read).
+ * read), then how many names core made portable.
  */
 export function formatStoppedImportToast(
   imported: number,
   notIn: number,
+  renamed: number,
   tr: (key: I18nKey, params?: I18nParams) => string,
 ): string {
   const stopped = tr("modal.file_manager.toast.import_stopped", { count: String(imported) });
-  const out = importStoppedOutText(notIn, tr);
-  return out ? `${stopped} ${out}` : stopped;
+  return [stopped, importStoppedOutText(notIn, tr), importRenamedText(renamed, tr)]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Toast parts after an import batch — never treat skipped binaries as imported. */
 export function importOutcomeToast(
   imported: number,
-  skippedInvalid: number,
   skippedUnsupported: number,
 ): ImportOutcomeToast | null {
   if (imported === 0) {
-    if (skippedUnsupported === 0 && skippedInvalid === 0) return null;
-    if (skippedUnsupported > 0 && skippedInvalid === 0) {
-      return {
-        primary: "modal.file_manager.toast.import_skipped_unsupported",
-        primaryCount: skippedUnsupported,
-        extra: [],
-      };
-    }
-    if (skippedInvalid > 0 && skippedUnsupported === 0) {
-      return {
-        primary: "modal.file_manager.toast.import_skipped_invalid",
-        primaryCount: skippedInvalid,
-        extra: [],
-      };
-    }
+    if (skippedUnsupported === 0) return null;
     return {
-      primary: "modal.file_manager.toast.import_skipped_invalid",
-      primaryCount: skippedInvalid,
-      extra: [
-        {
-          key: "modal.file_manager.toast.import_skipped_unsupported_suffix",
-          count: skippedUnsupported,
-        },
-      ],
+      primary: "modal.file_manager.toast.import_skipped_unsupported",
+      primaryCount: skippedUnsupported,
+      extra: [],
     };
-  }
-  const extra: ImportOutcomeToast["extra"] = [];
-  if (skippedInvalid > 0) {
-    extra.push({
-      key: "modal.file_manager.toast.import_skipped_suffix",
-      count: skippedInvalid,
-    });
-  }
-  if (skippedUnsupported > 0) {
-    extra.push({
-      key: "modal.file_manager.toast.import_skipped_unsupported_suffix",
-      count: skippedUnsupported,
-    });
   }
   return {
     primary: "modal.file_manager.toast.imported",
     primaryCount: imported,
-    extra,
+    extra:
+      skippedUnsupported > 0
+        ? [
+            {
+              key: "modal.file_manager.toast.import_skipped_unsupported_suffix",
+              count: skippedUnsupported,
+            },
+          ]
+        : [],
   };
 }

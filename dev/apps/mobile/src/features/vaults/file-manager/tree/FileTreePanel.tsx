@@ -36,7 +36,7 @@ import {
   fileProblemRows,
   findNode,
   formatBytes,
-  LOGICAL_FILE_NAME_MAX_LENGTH,
+  LOGICAL_FILE_NAME_MAX_BYTES,
   isTreeStatusRow,
   renameBasenameSelection,
   searchResultRows,
@@ -1341,7 +1341,7 @@ const FileTreeRow = memo(function FileTreeRow({
             <TextInput
               autoFocus
               value={renameValue}
-              maxLength={LOGICAL_FILE_NAME_MAX_LENGTH}
+              maxLength={LOGICAL_FILE_NAME_MAX_BYTES}
               onChangeText={(text) => {
                 noteIdleActivity();
                 setRenameValue(text);
@@ -1377,12 +1377,7 @@ const FileTreeRow = memo(function FileTreeRow({
             />
             {renameError ? (
               <Text style={[styles.renameError, { color: colors.onErrorContainer }]}>
-                {t(
-                  fileNameErrorI18nKey(renameError),
-                  renameError === "too_long"
-                    ? { max: String(LOGICAL_FILE_NAME_MAX_LENGTH) }
-                    : undefined,
-                )}
+                {t(fileNameErrorI18nKey(renameError))}
               </Text>
             ) : null}
           </View>

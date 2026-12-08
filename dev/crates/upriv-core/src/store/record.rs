@@ -50,7 +50,6 @@
 //! place of its old one when it fits, so editing the file keeps its size
 //! ([`swap_records`]).
 
-#[allow(unused_imports)]
 use crate::host_fs::HostFsQuery;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
