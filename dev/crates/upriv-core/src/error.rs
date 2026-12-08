@@ -419,6 +419,12 @@ pub enum UprivError {
     #[error("this backup name cannot be used")]
     BackupNameInvalid,
 
+    /// A backup name that does not fit in the zip's file name where it is,
+    /// even with no id: the path would pass Windows' limit, or the name 255
+    /// bytes. The window stops at the room the backup's listing gives.
+    #[error("this backup name is too long for its folder")]
+    BackupNameTooLong,
+
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -466,8 +472,6 @@ pub enum ImportBlockReason {
     Unreadable,
     /// A socket, pipe, or device, which holds no content to copy.
     Special,
-    /// A name a vault cannot hold: reserved by Upriv, unsafe, or not Unicode.
-    Name,
     /// The chosen item is a link. Links inside a chosen folder are skipped.
     Link,
     /// Larger than the data folder's drive can hold as one file (FAT32).
@@ -481,7 +485,6 @@ impl ImportBlockReason {
             Self::Missing => "missing",
             Self::Unreadable => "unreadable",
             Self::Special => "special",
-            Self::Name => "name",
             Self::Link => "link",
             Self::TooLarge => "too_large",
         }

@@ -124,7 +124,7 @@ fn backup_details(root: &VaultRoot, row: &Row, vault_id: Option<&str>) -> Option
             let vault_dir = root.vault_dir(id).ok()?;
             let place = BackupPlace::VaultRow(row.clone());
             let dir = place.dir(&vault_dir, &folder_id(&vault_dir, id));
-            (vec![dir], zip_bytes_of(&vault_dir))
+            (vec![dir], zip_bytes_of(&vault_dir, id))
         }
         None => (vec![shared_container(&base)], None),
     };

@@ -1,9 +1,11 @@
 //! Logical tree mutations on a [`VaultIndex`]. Chunk I/O stays in `chunk`.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use super::chunk::{validate_logical_path, RetiredFileChunks, SEED_LOGICAL_PATH};
 use super::index::{VaultIndex, VaultNode};
+use super::portable::utf8_prefix;
 use crate::error::{Result, UprivError};
 
 /// Hidden from the explorer; still a real logical file in `store/`.
@@ -13,22 +15,22 @@ pub const INTERNAL_WORKSPACE_FILE: &str = ".upriv-workspace.json";
 /// marker and its temporary files.
 pub const PLAIN_RESERVED_PREFIX: &str = ".upriv-plain";
 
-/// Folder beside the vault folder in the package of a `.7z` or a plain-text
-/// `.zip`. It carries the vault's settings and file-manager layout. A vault
-/// never holds this name, and every import skips it at any depth, so the folder
-/// never becomes a vault file, also when an unpacked export comes in as a
-/// folder.
-pub const EXPORT_CONFIG_DIR: &str = ".upriv-config";
+/// Folder beside the vault folder in a package, holding what Upriv keeps about
+/// the file: the settings and file-manager layout of a `.7z` or plain-text
+/// `.zip`, or a backup's `.upriv-backup.json`. A vault never holds this name,
+/// and every import skips it at any depth, so the folder never becomes a
+/// vault file, also when an unpacked export comes in as a folder.
+pub const META_DIR: &str = ".upriv-meta";
 
 /// Paths the vault keeps for itself: the seed at the root, the file-manager
 /// layout in every folder, anything under a [`PLAIN_RESERVED_PREFIX`] name, and
-/// [`EXPORT_CONFIG_DIR`]. They are never listed, mounted, exported as vault
-/// files, or written to a plaintext folder.
+/// [`META_DIR`]. They are never listed, mounted, exported as vault files, or
+/// written to a plaintext folder.
 pub fn is_reserved_logical(path: &str) -> bool {
     path == SEED_LOGICAL_PATH
         || file_name(path) == INTERNAL_WORKSPACE_FILE
         || is_plain_internal(path)
-        || is_export_config(path)
+        || is_meta_folder(path)
 }
 
 /// True when any part of `path` starts with [`PLAIN_RESERVED_PREFIX`].
@@ -37,16 +39,26 @@ pub fn is_plain_internal(path: &str) -> bool {
         .any(|part| part.starts_with(PLAIN_RESERVED_PREFIX))
 }
 
-/// True when any part of `path` is [`EXPORT_CONFIG_DIR`].
-pub fn is_export_config(path: &str) -> bool {
-    path.split('/').any(|part| part == EXPORT_CONFIG_DIR)
+/// True when any part of `path` is [`META_DIR`].
+pub fn is_meta_folder(path: &str) -> bool {
+    path.split('/').any(|part| part == META_DIR)
 }
 
 /// Paths an import skips instead of refusing: a copy of a plaintext folder
-/// carries its marker, a `.7z` or plain-text `.zip` carries its settings folder,
-/// and neither is vault data.
+/// carries its marker, a package carries its [`META_DIR`], and neither is
+/// vault data.
 pub fn is_skipped_on_import(path: &str) -> bool {
-    is_plain_internal(path) || is_export_config(path)
+    is_plain_internal(path) || is_meta_folder(path)
+}
+
+/// A path of Upriv's own that a person's file or folder takes only with a
+/// number, as a name already taken: the seed at the root, the file-manager
+/// layout in any folder, and [`META_DIR`] (`upriv-seed_2.txt`,
+/// `.upriv-workspace_2.json`, `.upriv-meta_2`). A name under
+/// [`PLAIN_RESERVED_PREFIX`] keeps that prefix whatever its number, so it is
+/// refused, never numbered.
+pub fn is_upriv_name(path: &str) -> bool {
+    is_reserved_logical(path) && !is_plain_internal(path)
 }
 
 /// Longest file or folder name, in bytes of UTF-8 (`NAME_MAX`); matches
@@ -94,7 +106,7 @@ pub(crate) fn require_parent_dir(index: &VaultIndex, path: &str) -> Result<()> {
     }
 }
 
-fn sibling_names(index: &VaultIndex, parent: &str) -> Vec<String> {
+fn sibling_names(index: &VaultIndex, parent: &str) -> HashSet<String> {
     index
         .nodes()
         .iter()
@@ -103,59 +115,70 @@ fn sibling_names(index: &VaultIndex, parent: &str) -> Vec<String> {
         .collect()
 }
 
-/// Index paths are canonical, so `parent/base` is taken exactly when a node
-/// has that path: one string comparison per node.
-fn name_taken(index: &VaultIndex, parent: &str, base: &str) -> bool {
+/// `parent/name`, or `name` in the root.
+pub(crate) fn join_name(parent: &str, name: &str) -> String {
     if parent.is_empty() {
-        index.find(base).is_some()
+        name.to_string()
     } else {
-        index.find(&format!("{parent}/{base}")).is_some()
+        format!("{parent}/{name}")
     }
 }
 
-/// `base`, or the first of `base_2`, `base_3`, … that `existing` does not
-/// hold. A file's number goes before its extension (`photo_2.jpg`), a
-/// folder's after its whole name (`Photos_2`).
-fn unique_with_pattern(existing: &[String], base: &str, folder: bool) -> String {
-    if !existing.iter().any(|n| n == base) {
+/// `name` with `_{number}`: a file's before its extension (`photo_2.jpg`), a
+/// folder's after its whole name (`Photos_2`). The part before the number is
+/// cut between characters so the whole holds at most [`LOGICAL_NAME_MAX`]
+/// bytes; an extension that leaves no room for it is numbered as part of the
+/// name. `@upriv/shared` `numberedName` mirrors it.
+pub fn numbered_name(name: &str, number: usize, folder: bool) -> String {
+    let suffix = format!("_{number}");
+    let dot = name.rfind('.').filter(|&dot| dot > 0 && !folder);
+    if let Some(dot) = dot {
+        let extension = &name[dot..];
+        let room = LOGICAL_NAME_MAX.saturating_sub(suffix.len() + extension.len());
+        let stem = utf8_prefix(&name[..dot], room);
+        if !stem.is_empty() {
+            return format!("{stem}{suffix}{extension}");
+        }
+    }
+    let room = LOGICAL_NAME_MAX - suffix.len();
+    format!("{}{suffix}", utf8_prefix(name, room))
+}
+
+/// `base`, or the first of its numbered names ([`numbered_name`]) that
+/// `taken` does not hold.
+pub(crate) fn first_free(base: &str, folder: bool, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
         return base.to_string();
     }
-    if folder {
-        let mut index = 2;
-        loop {
-            let candidate = format!("{base}_{index}");
-            if !existing.iter().any(|n| n == &candidate) {
-                return candidate;
-            }
-            index += 1;
-        }
-    }
-    let (stem, ext) = match base.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
-        _ => (base, String::new()),
-    };
-    let mut index = 2;
+    let mut number = 2;
     loop {
-        let candidate = format!("{stem}_{index}{ext}");
-        if !existing.iter().any(|n| n == &candidate) {
+        let candidate = numbered_name(base, number, folder);
+        if !taken(&candidate) {
             return candidate;
         }
-        index += 1;
+        number += 1;
     }
+}
+
+/// A free name in `parent` for `base`: a name of its siblings or one of
+/// Upriv's ([`is_upriv_name`]) is taken.
+fn free_name(index: &VaultIndex, parent: &str, base: &str, folder: bool) -> String {
+    let upriv = |name: &str| is_upriv_name(&join_name(parent, name));
+    // Index paths are canonical, so `parent/base` is taken exactly when a node
+    // has that path: the siblings are listed only when it is.
+    if index.find(&join_name(parent, base)).is_none() && !upriv(base) {
+        return base.to_string();
+    }
+    let siblings = sibling_names(index, parent);
+    first_free(base, folder, |name| siblings.contains(name) || upriv(name))
 }
 
 pub fn unique_file_name(index: &VaultIndex, parent: &str, base: &str) -> String {
-    if !name_taken(index, parent, base) {
-        return base.to_string();
-    }
-    unique_with_pattern(&sibling_names(index, parent), base, false)
+    free_name(index, parent, base, false)
 }
 
 pub fn unique_folder_name(index: &VaultIndex, parent: &str, base: &str) -> String {
-    if !name_taken(index, parent, base) {
-        return base.to_string();
-    }
-    unique_with_pattern(&sibling_names(index, parent), base, true)
+    free_name(index, parent, base, true)
 }
 
 /// `parent/name` after validating the new component (root parent is `""`).
@@ -496,35 +519,54 @@ mod tests {
     }
 
     #[test]
-    fn a_taken_name_takes_the_next_number_after_an_underscore() {
-        let taken = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    fn a_taken_name_takes_the_first_free_number_after_an_underscore() {
+        let among = |names: &'static [&'static str]| move |name: &str| names.contains(&name);
         assert_eq!(
-            unique_with_pattern(&taken(&["notes.md"]), "photo.jpg", false),
+            first_free("photo.jpg", false, among(&["notes.md"])),
             "photo.jpg"
         );
         assert_eq!(
-            unique_with_pattern(&taken(&["photo.jpg"]), "photo.jpg", false),
+            first_free("photo.jpg", false, among(&["photo.jpg"])),
             "photo_2.jpg"
         );
         assert_eq!(
-            unique_with_pattern(&taken(&["photo.jpg", "photo_2.jpg"]), "photo.jpg", false),
+            first_free("photo.jpg", false, among(&["photo.jpg", "photo_2.jpg"])),
             "photo_3.jpg"
         );
         assert_eq!(
-            unique_with_pattern(&taken(&["archive.tar.gz"]), "archive.tar.gz", false),
-            "archive.tar_2.gz"
-        );
-        assert_eq!(
-            unique_with_pattern(&taken(&[".env"]), ".env", false),
-            ".env_2"
-        );
-        assert_eq!(
-            unique_with_pattern(&taken(&["Photos"]), "Photos", true),
-            "Photos_2"
-        );
-        assert_eq!(
-            unique_with_pattern(&taken(&["v1.0", "v1.0_2"]), "v1.0", true),
+            first_free("v1.0", true, among(&["v1.0", "v1.0_2"])),
             "v1.0_3"
+        );
+    }
+
+    #[test]
+    fn upriv_s_own_names_are_taken_and_the_next_free_number_is_given() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        mkdir_logical(&mut opened.index, "docs").unwrap();
+        assert_eq!(
+            unique_file_name(&opened.index, "", SEED_LOGICAL_PATH),
+            "upriv-seed_2.txt"
+        );
+        assert_eq!(
+            unique_file_name(&opened.index, "docs", SEED_LOGICAL_PATH),
+            SEED_LOGICAL_PATH
+        );
+        assert_eq!(
+            unique_file_name(&opened.index, "docs", INTERNAL_WORKSPACE_FILE),
+            ".upriv-workspace_2.json"
+        );
+        assert_eq!(
+            unique_folder_name(&opened.index, "", META_DIR),
+            ".upriv-meta_2"
+        );
+        // A plain-text folder's name keeps its prefix whatever its number:
+        // it comes back as it is, for the caller to refuse.
+        assert_eq!(
+            unique_file_name(&opened.index, "", ".upriv-plain-x"),
+            ".upriv-plain-x"
         );
     }
 

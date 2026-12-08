@@ -20,6 +20,7 @@ export function backupEntry(
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
+    nameRoom: null,
     ...patch,
   };
 }

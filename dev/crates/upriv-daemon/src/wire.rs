@@ -254,8 +254,6 @@ mod tests {
         assert!(is_argon2_bound_method("vault_open", &empty));
         assert!(is_argon2_bound_method("vault_ingest_open", &empty));
         assert!(is_lifecycle_io_method("vault_discard_import"));
-        assert!(!is_argon2_bound_method("vault_ingest_directory", &empty));
-        assert!(!is_heavy_method("vault_ingest_directory", &empty));
         assert!(is_argon2_bound_method("vault_create", &empty));
         assert!(!is_argon2_bound_method("vault_export", &empty));
         assert!(!is_argon2_bound_method("vault_import_7z", &empty));

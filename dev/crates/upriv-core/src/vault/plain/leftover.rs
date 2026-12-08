@@ -1359,8 +1359,8 @@ mod tests {
         let (tmp, root) = vault_root_with(&[]);
         let folder = open_plain_vault(&tmp, &root);
         // A name the vault never holds: the closing pass leaves it in the folder.
-        std::fs::create_dir_all(folder.join(".upriv-config")).unwrap();
-        std::fs::write(folder.join(".upriv-config/notes.txt"), b"not the vault's").unwrap();
+        std::fs::create_dir_all(folder.join(".upriv-meta")).unwrap();
+        std::fs::write(folder.join(".upriv-meta/notes.txt"), b"not the vault's").unwrap();
 
         let summary = crate::close_vault(&root, "notes").unwrap().plain.unwrap();
         assert_eq!((summary.kept, summary.leftover), (1, true));

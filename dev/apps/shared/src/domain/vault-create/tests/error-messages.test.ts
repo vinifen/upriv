@@ -65,7 +65,7 @@ describe("archiveTestErrorMessage", () => {
       count: 2,
       items: [
         { path: "a.txt", reason: "too_large" },
-        { path: "b.txt", reason: "name" },
+        { path: "b.txt", reason: "special" },
       ],
       whole: true,
     });

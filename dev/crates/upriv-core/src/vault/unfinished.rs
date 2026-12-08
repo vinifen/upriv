@@ -571,6 +571,7 @@ mode = "encrypted_dir"
         crate::vault::ingest_import_reader(
             root,
             "notes",
+            "/",
             "a.txt",
             &mut &b"alpha"[..],
             &test_job_id(),

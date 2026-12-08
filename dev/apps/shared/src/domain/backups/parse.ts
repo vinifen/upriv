@@ -4,6 +4,7 @@ import { parseDeviceRef } from "../device";
 import { parseFolderState, parseSwitches } from "../folder-lists";
 import type {
   BackupDeleteOutcome,
+  BackupNameRoom,
   BackupSectionKind,
   VaultBackupDeleting,
   VaultBackupEntry,
@@ -25,6 +26,19 @@ function text(raw: unknown): string {
   return typeof raw === "string" ? raw : "";
 }
 
+function count(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : null;
+}
+
+/** A backup's `nameRoom`; `null` when it is missing or not two counts. */
+function parseNameRoom(raw: unknown): BackupNameRoom | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const record = raw as Record<string, unknown>;
+  const units = count(record.units);
+  const bytes = count(record.bytes);
+  return units === null || bytes === null ? null : { units, bytes };
+}
+
 /** One `backup_list` entry, as `backup_rename` also answers. */
 export function parseBackupEntry(raw: unknown): VaultBackupEntry {
   const record = asRecord(raw, "backup");
@@ -44,6 +58,7 @@ export function parseBackupEntry(raw: unknown): VaultBackupEntry {
     weakerUnlock: record.weakerUnlock === true,
     strongerUnlock: record.strongerUnlock === true,
     differentPassword: record.differentPassword === true,
+    nameRoom: parseNameRoom(record.nameRoom),
   };
 }
 
@@ -55,7 +70,6 @@ function parseBackupDeleting(raw: unknown): VaultBackupDeleting {
   }
   return {
     key: record.key,
-    stamp: text(record.stamp),
     fileName: text(record.fileName),
     name: text(record.name),
     saved: record.saved === true,

@@ -2,10 +2,11 @@
 //! tree on ordinary disk. Export packing lives in `seven_zip_pack` (same crate).
 //!
 //! A path is read from the file; in-memory bytes are only the mobile/RPC
-//! payload. The header is read and every member classified before a vault
-//! exists: an unsafe or reserved path, a member that is a file and a folder at
-//! once, or sizes whose total passes 2^64 bytes refuse the archive with
-//! nothing made. Each member is held to the size its entry declares, so the
+//! payload. The header is read and every member classified and named before a
+//! vault exists: an anti-item, a member outside its package, or sizes whose
+//! total passes 2^64 bytes refuse the archive with nothing made, and every
+//! name takes the one the vault gives it, portable and free
+//! ([`ImportNames`]). Each member is held to the size its entry declares, so the
 //! files to keep must fit on the data folder's drive before a vault exists,
 //! and the password test says so too: each as one file (an archive imports
 //! whole, so one the drive cannot hold refuses it, `ImportBlocked`), and all
@@ -34,9 +35,9 @@
 //! answer.
 //!
 //! An export holds a two-folder package (`<outer>/<vault>/…`, with optional
-//! `<outer>/.upriv-config/` as the first block, so a password test reads
+//! `<outer>/.upriv-meta/` as the first block, so a password test reads
 //! settings without decoding a vault file). Import also accepts a re-packed
-//! single-folder package (`<vault>/…` with optional `.upriv-config/`) or an
+//! single-folder package (`<vault>/…` with optional `.upriv-meta/`) or an
 //! ordinary `.7z` of loose files and folders.
 
 use std::collections::{HashMap, HashSet};
@@ -53,21 +54,22 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::{File, Metadata};
 use crate::paths::VaultRoot;
 use crate::session::{Job, JobKind, ProgressReader};
-use crate::store::{is_reserved_logical, is_skipped_on_import, KdfCost, EXPORT_CONFIG_DIR};
+use crate::store::{is_skipped_on_import, KdfCost, META_DIR};
 use crate::sys_memory::mem_available_bytes;
 
-use super::config_folder::{
-    config_member, read_carried_layout, read_carried_settings, ConfigMember, ImportExtras,
-};
 use super::embedded_settings::EmbeddedVaultSettings;
 use super::fs::{
     fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
 };
 use super::import_job::{fill_new_vault, ImportedVault};
+use super::import_names::ImportNames;
 use super::import_slots::import_slots;
-use super::os_import::ensure_archive_fits;
+use super::meta_folder::{
+    meta_member, read_carried_layout, read_carried_settings, ImportExtras, MetaMember,
+};
+use super::os_import::{ensure_archive_fits, log_renamed};
 use super::package::{imported_vault_name, is_os_junk, Package};
-use super::seven_zip_pack::{sevenz_member_name_unsafe, sevenz_password, AesKeyWipe};
+use super::seven_zip_pack::{sevenz_password, AesKeyWipe};
 
 /// The AES decoder asks for 512 bytes at a time, and a storage-access file
 /// pays for each read.
@@ -286,8 +288,8 @@ fn normalize_member_name(name: &str, is_dir: bool) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SevenZipLayout {
     /// A Upriv package: two folders (`<outer>/<vault>/` + optional
-    /// `<outer>/.upriv-config/`) or one folder (`<vault>/` + optional
-    /// `.upriv-config/`).
+    /// `<outer>/.upriv-meta/`) or one folder (`<vault>/` + optional
+    /// `.upriv-meta/`).
     Package(Package),
     /// Ordinary documents packed directly in a `.7z` (loose files or multiple
     /// top-level folders with no Upriv package wrapper).
@@ -301,17 +303,17 @@ enum ArchiveMember {
     Directory(Option<String>),
     /// Logical path in the new vault.
     File(String),
-    /// `config.toml` of `.upriv-config/`, beside the vault folder.
+    /// `config.toml` of `.upriv-meta/`, beside the vault folder.
     Settings,
-    /// `.upriv-workspace.json` of `.upriv-config/`.
+    /// `.upriv-workspace.json` of `.upriv-meta/`.
     Workspace,
-    /// A file that is not vault data: the rest of `.upriv-config/`, OS junk,
-    /// or a name a vault never holds.
+    /// A file that is not vault data: the rest of `.upriv-meta/`, OS junk,
+    /// or a name an import skips.
     Skipped,
 }
 
 /// Determine how a `.7z`'s members map into the vault from its header listing,
-/// validating every member path before decoding any bytes.
+/// before decoding any bytes.
 fn resolve_archive_layout(entries: &[(&str, bool, bool)]) -> Result<SevenZipLayout> {
     let mut usable: Vec<(String, bool)> = Vec::with_capacity(entries.len());
     for &(raw_name, is_dir, is_anti_item) in entries {
@@ -319,9 +321,6 @@ fn resolve_archive_layout(entries: &[(&str, bool, bool)]) -> Result<SevenZipLayo
             return Err(archive_invalid("refusing a .7z anti-item"));
         }
         let name = normalize_member_name(raw_name, is_dir);
-        if sevenz_member_name_unsafe(&name) {
-            return Err(archive_invalid("refusing an unsafe .7z member path"));
-        }
         if is_os_junk(&name) {
             continue;
         }
@@ -334,14 +333,14 @@ fn resolve_archive_layout(entries: &[(&str, bool, bool)]) -> Result<SevenZipLayo
     if let Some(package) = Package::find_two_folder(members()) {
         return Ok(SevenZipLayout::Package(package));
     }
-    // An archive holding only `.upriv-config/` (with or without its outer
+    // An archive holding only `.upriv-meta/` (with or without its outer
     // directory entry) has no vault content at all.
     let has_vault_entry = usable.iter().any(|(name, is_dir)| {
         if is_skipped_on_import(name) {
             return false;
         }
         if *is_dir {
-            let prefix = format!("{name}/{EXPORT_CONFIG_DIR}");
+            let prefix = format!("{name}/{META_DIR}");
             let sub = format!("{prefix}/");
             return !usable
                 .iter()
@@ -373,9 +372,6 @@ fn classify_archive_member(entry: &ArchiveEntry, layout: &SevenZipLayout) -> Res
         return Err(archive_invalid("refusing a .7z anti-item"));
     }
     let name = normalize_member_name(&entry.name, entry.is_directory);
-    if sevenz_member_name_unsafe(&name) {
-        return Err(archive_invalid("refusing an unsafe .7z member path"));
-    }
     if is_os_junk(&name) {
         return Ok(ArchiveMember::Skipped);
     }
@@ -389,14 +385,14 @@ fn classify_archive_member(entry: &ArchiveEntry, layout: &SevenZipLayout) -> Res
                 }
                 return Ok(ArchiveMember::Directory(None));
             }
-            if let Some(file) = package.config(&name) {
+            if let Some(file) = package.meta(&name) {
                 if entry.is_directory {
                     return Ok(ArchiveMember::Directory(None));
                 }
-                return Ok(match config_member(file) {
-                    ConfigMember::Settings => ArchiveMember::Settings,
-                    ConfigMember::Workspace => ArchiveMember::Workspace,
-                    ConfigMember::Other => ArchiveMember::Skipped,
+                return Ok(match meta_member(file) {
+                    MetaMember::Settings => ArchiveMember::Settings,
+                    MetaMember::Workspace => ArchiveMember::Workspace,
+                    MetaMember::Other => ArchiveMember::Skipped,
                 });
             }
             let Some(logical) = package.inside(&name) else {
@@ -416,9 +412,6 @@ fn classify_archive_member(entry: &ArchiveEntry, layout: &SevenZipLayout) -> Res
     }
     if is_skipped_on_import(&logical) {
         return Ok(ArchiveMember::Skipped);
-    }
-    if is_reserved_logical(&logical) {
-        return Err(archive_invalid("reserved internal file in .7z"));
     }
     Ok(ArchiveMember::File(logical))
 }
@@ -443,7 +436,7 @@ enum Part {
     File(String),
     /// A file with no data, made once every block is in.
     Empty(String),
-    /// The file-manager layout `.upriv-config/` carries, kept for the new vault.
+    /// The file-manager layout `.upriv-meta/` carries, kept for the new vault.
     Workspace,
 }
 
@@ -457,28 +450,39 @@ struct ImportPlan {
     folders: Vec<String>,
     /// The blocks that hold a member to keep, in archive order.
     blocks: Vec<usize>,
+    /// Folders and files whose own name the vault made portable.
+    renamed: usize,
 }
 
 impl ImportPlan {
-    /// The files to keep, with data or without: each one's path in the new
-    /// vault, and the size its entry in `archive` declares.
-    fn kept_files<'p>(&'p self, archive: &'p Archive) -> impl Iterator<Item = (&'p str, u64)> {
+    /// The files to keep, with data or without, of `archive`, whose members
+    /// `members` classifies: each one's path from the vault's top as the
+    /// archive names it, and the size its entry declares.
+    fn kept_files<'p>(
+        &'p self,
+        archive: &'p Archive,
+        members: &'p [ArchiveMember],
+    ) -> impl Iterator<Item = (&'p str, u64)> {
         self.parts
             .iter()
+            .zip(members)
             .zip(&archive.files)
-            .filter_map(|(part, entry)| match part {
-                Part::File(logical) | Part::Empty(logical) => Some((logical.as_str(), entry.size)),
-                Part::Pass | Part::Workspace => None,
+            .filter_map(|((part, member), entry)| match (part, member) {
+                (Part::File(_) | Part::Empty(_), ArchiveMember::File(raw)) => {
+                    Some((raw.as_str(), entry.size))
+                }
+                _ => None,
             })
     }
 }
 
 /// Plan the import of `archive`, whose members `members` classifies. Of two
 /// files with one path the later is kept, as a later write would replace the
-/// earlier. A path that is a file and a folder at once refuses the archive,
-/// and so do sizes whose total passes 2^64 bytes. The reader takes the size
-/// of each block's last member from the block's own, so a block declares no
-/// more than its members.
+/// earlier. Every name takes the one the vault gives it ([`ImportNames`]), in
+/// archive order, so a file and a folder of one name take a number apart.
+/// Sizes whose total passes 2^64 bytes refuse the archive. The reader takes
+/// the size of each block's last member from the block's own, so a block
+/// declares no more than its members.
 fn plan_import(
     archive: &Archive,
     members: &[ArchiveMember],
@@ -504,52 +508,39 @@ fn plan_import(
         .iter()
         .rposition(|member| matches!(member, ArchiveMember::Workspace))
         .filter(|&index| keep_workspace && archive.files[index].size > 0);
+    let mut names = ImportNames::new(true);
     let mut folders = Vec::new();
     let mut listed = HashSet::new();
+    // Each kept file's path in the new vault, by member.
+    let mut files = Vec::with_capacity(members.len());
     for (index, member) in members.iter().enumerate() {
-        let folder = match member {
-            ArchiveMember::Directory(Some(logical)) if !is_reserved_logical(logical) => {
-                Some(logical.as_str())
+        let (file, folder) = match member {
+            ArchiveMember::Directory(Some(raw)) => (None, Some(names.folder(raw))),
+            ArchiveMember::File(raw) if kept(index, raw) => {
+                let path = names.file(raw);
+                let parent = path.rsplit_once('/').map(|(parent, _)| parent.to_string());
+                (Some(path), parent)
             }
-            ArchiveMember::File(logical) if kept(index, logical) => {
-                logical.rsplit_once('/').map(|(parent, _)| parent)
-            }
-            _ => None,
+            _ => (None, None),
         };
-        if let Some(folder) = folder.filter(|folder| listed.insert(*folder)) {
-            folders.push(folder.to_string());
+        if let Some(folder) = folder.filter(|folder| listed.insert(folder.clone())) {
+            folders.push(folder);
         }
-    }
-    // Every folder made, and each folder above one. A folder already listed
-    // has its parents listed with it.
-    let mut above = HashSet::new();
-    for folder in &folders {
-        let mut path = folder.as_str();
-        while above.insert(path) {
-            match path.rsplit_once('/') {
-                Some((parent, _)) => path = parent,
-                None => break,
-            }
-        }
-    }
-    if last_file.keys().any(|path| above.contains(path)) {
-        return Err(archive_invalid(
-            "a .7z member is a file and a folder at once",
-        ));
+        files.push(file);
     }
     let mut parts = Vec::with_capacity(members.len());
     let mut blocks = Vec::new();
     let mut planned = vec![false; archive.blocks.len()];
-    for (index, member) in members.iter().enumerate() {
-        let part = match member {
-            ArchiveMember::File(logical) if kept(index, logical) => {
+    for (index, (member, file)) in members.iter().zip(files).enumerate() {
+        let part = match (member, file) {
+            (ArchiveMember::File(_), Some(path)) => {
                 if archive.files[index].size == 0 {
-                    Part::Empty(logical.clone())
+                    Part::Empty(path)
                 } else {
-                    Part::File(logical.clone())
+                    Part::File(path)
                 }
             }
-            ArchiveMember::Workspace if workspace == Some(index) => Part::Workspace,
+            (ArchiveMember::Workspace, _) if workspace == Some(index) => Part::Workspace,
             _ => Part::Pass,
         };
         if matches!(part, Part::File(_) | Part::Workspace) {
@@ -577,6 +568,7 @@ fn plan_import(
         parts,
         folders,
         blocks,
+        renamed: names.renamed(),
     })
 }
 
@@ -973,7 +965,7 @@ where
     let layout = archive_layout(archive)?;
     let members = classify_all(archive, &layout)?;
     let plan = plan_import(archive, &members, extras.keep_workspace)?;
-    ensure_archive_fits(root, plan.kept_files(archive))?;
+    ensure_archive_fits(root, plan.kept_files(archive, &members))?;
     let decoders = plan
         .blocks
         .iter()
@@ -983,7 +975,7 @@ where
     let available = mem_available_bytes();
     let workers = import_workers(input.slots.min(plan.blocks.len()), available, decoders)?;
     let mut more = input.more;
-    fill_new_vault(root, config, new_password, cost, job, |id| {
+    let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
         make_folders(root, id, &plan.folders, job)?;
         job.advance(skipped_bytes(archive, &plan.blocks));
         let decode = Decode {
@@ -1015,13 +1007,18 @@ where
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
         extras.seal(root, id, workspace)
+    })?;
+    log_renamed(plan.renamed);
+    Ok(ImportedVault {
+        renamed: plan.renamed,
+        ..filled
     })
 }
 
 /// What a `.7z`'s password test learns.
 #[derive(Debug, Clone)]
 pub struct SevenZipProbe {
-    /// The settings its `.upriv-config/` carries.
+    /// The settings its `.upriv-meta/` carries.
     pub settings: Option<EmbeddedVaultSettings>,
     /// The name the new vault takes: the name those settings hold, or else
     /// its package's vault folder (`super::package::imported_vault_name`).
@@ -1199,7 +1196,7 @@ fn probe_archive<S: Read + Seek>(
     let layout = archive_layout(archive)?;
     let members = classify_all(archive, &layout)?;
     let plan = plan_import(archive, &members, false)?;
-    ensure_archive_fits(root, plan.kept_files(archive))?;
+    ensure_archive_fits(root, plan.kept_files(archive, &members))?;
     let probe = probe_plan(archive, &members, header.proves_password);
     // Data that fails is a wrong password only where one changes it: an
     // encrypted member, before anything proved the password.
@@ -1377,13 +1374,13 @@ mod import_mem_tests {
             ("Notes-sevenzip/notes", true, false),
             ("Notes-sevenzip/notes/config.toml", false, false),
             ("Notes-sevenzip/notes/docs/hi.txt", false, false),
-            ("Notes-sevenzip/.upriv-config/config.toml", false, false),
+            ("Notes-sevenzip/.upriv-meta/config.toml", false, false),
             (
-                "Notes-sevenzip/.upriv-config/.upriv-workspace.json",
+                "Notes-sevenzip/.upriv-meta/.upriv-workspace.json",
                 false,
                 false,
             ),
-            ("Notes-sevenzip/.upriv-config/README.md", false, false),
+            ("Notes-sevenzip/.upriv-meta/README.md", false, false),
         ])
         .unwrap();
         assert_eq!(
@@ -1412,16 +1409,26 @@ mod import_mem_tests {
             other => panic!("expected a file, got {other:?}"),
         }
 
-        for reserved in [
-            "Notes-sevenzip/notes/docs/.upriv-workspace.json",
-            "Notes-sevenzip/notes/.upriv-workspace.json",
+        // Upriv's own names are files of the vault, which the plan numbers.
+        for (upriv, logical) in [
+            (
+                "Notes-sevenzip/notes/docs/.upriv-workspace.json",
+                "docs/.upriv-workspace.json",
+            ),
+            (
+                "Notes-sevenzip/notes/.upriv-workspace.json",
+                ".upriv-workspace.json",
+            ),
         ] {
-            assert!(classify_archive_member(&member(reserved, false), &layout).is_err());
+            match classify_archive_member(&member(upriv, false), &layout).unwrap() {
+                ArchiveMember::File(path) => assert_eq!(path, logical),
+                other => panic!("expected a file, got {other:?}"),
+            }
         }
 
         assert!(matches!(
             classify_archive_member(
-                &member("Notes-sevenzip/.upriv-config/config.toml", false),
+                &member("Notes-sevenzip/.upriv-meta/config.toml", false),
                 &layout
             )
             .unwrap(),
@@ -1429,7 +1436,7 @@ mod import_mem_tests {
         ));
         assert!(matches!(
             classify_archive_member(
-                &member("Notes-sevenzip/.upriv-config/.upriv-workspace.json", false),
+                &member("Notes-sevenzip/.upriv-meta/.upriv-workspace.json", false),
                 &layout
             )
             .unwrap(),
@@ -1437,16 +1444,16 @@ mod import_mem_tests {
         ));
         assert!(matches!(
             classify_archive_member(
-                &member("Notes-sevenzip/.upriv-config/README.md", false),
+                &member("Notes-sevenzip/.upriv-meta/README.md", false),
                 &layout
             )
             .unwrap(),
             ArchiveMember::Skipped
         ));
-        // A vault never holds `.upriv-config/`: inside the vault folder it is skipped.
+        // A vault never holds `.upriv-meta/`: inside the vault folder it is skipped.
         for inside in [
-            "Notes-sevenzip/notes/.upriv-config/config.toml",
-            "Notes-sevenzip/notes/docs/.upriv-config/config.toml",
+            "Notes-sevenzip/notes/.upriv-meta/config.toml",
+            "Notes-sevenzip/notes/docs/.upriv-meta/config.toml",
         ] {
             assert!(matches!(
                 classify_archive_member(&member(inside, false), &layout).unwrap(),
@@ -1455,19 +1462,18 @@ mod import_mem_tests {
         }
         assert!(matches!(
             classify_archive_member(
-                &member("Notes-sevenzip/notes/docs/.upriv-config", true),
+                &member("Notes-sevenzip/notes/docs/.upriv-meta", true),
                 &layout
             )
             .unwrap(),
             ArchiveMember::Directory(None)
         ));
 
-        // Anything outside the resolved package or using traversal is refused.
+        // Anything outside the resolved package is refused.
         for stray in [
             ("Other/notes/notes.txt", false),
             ("Notes-sevenzip/Other/notes.txt", false),
             ("Notes-sevenzip/notes.txt", false),
-            ("Notes-sevenzip/notes/../secret.txt", false),
         ] {
             assert!(
                 classify_archive_member(&member(stray.0, stray.1), &layout).is_err(),
@@ -1481,7 +1487,7 @@ mod import_mem_tests {
         let repacked = resolve_archive_layout(&[
             ("notes", true, false),
             ("notes/docs/hi.txt", false, false),
-            (".upriv-config/config.toml", false, false),
+            (".upriv-meta/config.toml", false, false),
         ])
         .unwrap();
         assert_eq!(
@@ -1489,8 +1495,7 @@ mod import_mem_tests {
             SevenZipLayout::Package(Package::single_folder("notes"))
         );
         assert!(matches!(
-            classify_archive_member(&member(".upriv-config/config.toml", false), &repacked)
-                .unwrap(),
+            classify_archive_member(&member(".upriv-meta/config.toml", false), &repacked).unwrap(),
             ArchiveMember::Settings
         ));
         match classify_archive_member(&member("notes/docs/hi.txt", false), &repacked).unwrap() {
@@ -1519,10 +1524,13 @@ mod import_mem_tests {
             ArchiveMember::File(logical) => assert_eq!(logical, "docs/hi.txt"),
             other => panic!("expected a file, got {other:?}"),
         }
-        assert!(classify_archive_member(&member(".upriv-workspace.json", false), &loose).is_err());
+        assert!(matches!(
+            classify_archive_member(&member(".upriv-workspace.json", false), &loose).unwrap(),
+            ArchiveMember::File(_)
+        ));
 
         // Directory entries with a trailing slash (produced by some 7-Zip tools)
-        // normalize cleanly, while files ending in `/` stay refused.
+        // normalize cleanly.
         let trailing = resolve_archive_layout(&[
             ("Notes-sevenzip/", true, false),
             ("Notes-sevenzip/notes/", true, false),
@@ -1539,16 +1547,14 @@ mod import_mem_tests {
                 .unwrap(),
             ArchiveMember::Directory(Some(ref d)) if d == "docs"
         ));
-        assert!(resolve_archive_layout(&[("notes/file.txt/", false, false)]).is_err());
 
         // Config-only archives or empty archives have no vault content.
         assert!(resolve_archive_layout(&[]).is_err());
-        assert!(resolve_archive_layout(&[(".upriv-config/config.toml", false, false)]).is_err());
+        assert!(resolve_archive_layout(&[(".upriv-meta/config.toml", false, false)]).is_err());
         assert!(
-            resolve_archive_layout(&[("Outer/.upriv-config/config.toml", false, false)]).is_err()
+            resolve_archive_layout(&[("Outer/.upriv-meta/config.toml", false, false)]).is_err()
         );
-        // Traversal and anti-items are always refused.
-        assert!(resolve_archive_layout(&[("a/../b.txt", false, false)]).is_err());
+        // Anti-items are always refused.
         assert!(resolve_archive_layout(&[("a.txt", false, true)]).is_err());
     }
 
@@ -1943,30 +1949,28 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn a_reserved_member_refuses_the_archive_before_a_vault_is_made() {
+    fn a_member_with_upriv_s_name_takes_a_number() {
         let (_tmp, root) = vault_root_with(&[]);
-        // A vault never holds a top `.upriv-workspace.json` of its own.
         let archive = seven_zip(
             &[(".upriv-workspace.json", b"{}"), ("b.txt", b"beta")],
             false,
             true,
         );
-        // No block is read: the refusal comes from the header alone.
-        let blocks = block_bytes(&archive, 0).start..block_bytes(&archive, 1).end;
-        let error = import_through(
+        let imported = import_through(
             &root,
-            "refused",
+            "numbered",
             &test_job_id(),
             4,
-            fenced(&archive, blocks),
-            || None,
+            Cursor::new(archive.clone()),
+            || Some(Cursor::new(archive.clone())),
         )
-        .unwrap_err();
-        assert!(
-            matches!(&error, UprivError::ImportArchiveInvalid { detail } if detail.contains("reserved")),
-            "{error:?}"
+        .unwrap();
+        assert_eq!(imported.renamed, 0);
+        read_back(
+            &root,
+            "numbered",
+            &[("/.upriv-workspace_2.json", b"{}"), ("/b.txt", b"beta")],
         );
-        assert!(!root.vault_dir("refused").unwrap().exists());
     }
 
     #[test]
@@ -2004,7 +2008,7 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n";
         let files: [(&str, &[u8]); 3] = [
-            (".upriv-config/config.toml", settings),
+            (".upriv-meta/config.toml", settings),
             ("notes/a.txt", b"alpha"),
             ("notes/b.txt", b"beta"),
         ];
@@ -2304,7 +2308,7 @@ mode = "encrypted_dir"
     #[test]
     fn the_plan_keeps_the_carried_layout_only_when_asked() {
         let archive = listing(&[
-            (".upriv-config/.upriv-workspace.json", 9, Some(0)),
+            (".upriv-meta/.upriv-workspace.json", 9, Some(0)),
             ("notes/a.txt", 1, Some(1)),
         ]);
         let kept = plan_of(&archive, true).unwrap();
@@ -2319,18 +2323,40 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn the_plan_refuses_a_path_that_is_a_file_and_a_folder() {
-        for entries in [
-            vec![("notes/a", 1, Some(0)), ("notes/a/b.txt", 1, Some(1))],
-            vec![("notes/a/", 0, None), ("notes/a", 1, Some(0))],
-            vec![("notes/a/b/", 0, None), ("notes/a", 0, None)],
-        ] {
-            let error = plan_of(&listing(&entries), false).unwrap_err();
-            assert!(
-                matches!(&error, UprivError::ImportArchiveInvalid { detail } if detail.contains("file and a folder")),
-                "{entries:?}: {error:?}"
-            );
-        }
+    fn the_plan_names_each_member_as_the_vault_holds_it() {
+        let plan = plan_of(
+            &listing(&[
+                ("notes/a:b.txt", 1, Some(0)),
+                ("notes/a_b.txt", 1, Some(1)),
+                ("notes/.upriv-workspace.json", 1, Some(2)),
+                ("notes/a", 1, Some(3)),
+                ("notes/a/b.txt", 1, Some(4)),
+            ]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.parts,
+            vec![
+                Part::File("a_b.txt".into()),
+                Part::File("a_b_2.txt".into()),
+                Part::File(".upriv-workspace_2.json".into()),
+                Part::File("a".into()),
+                Part::File("a_2/b.txt".into()),
+            ]
+        );
+        assert_eq!(plan.folders, vec!["a_2".to_string()]);
+        // `a:b.txt`; a number is not a change of name.
+        assert_eq!(plan.renamed, 1);
+
+        // A folder listed first keeps its name, and the file takes a number.
+        let plan = plan_of(
+            &listing(&[("notes/a/", 0, None), ("notes/a", 1, Some(0))]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(plan.parts, vec![Part::Pass, Part::File("a_2".into())]);
+        assert_eq!(plan.folders, vec!["a".to_string()]);
         // Data a member declares but no block holds.
         assert!(plan_of(&listing(&[("notes/a.txt", 5, None)]), false).is_err());
     }
@@ -2344,9 +2370,10 @@ mode = "encrypted_dir"
             ("notes/empty.txt", 0, None),
             ("notes/a.txt", 3, Some(3)),
         ]);
-        let plan = plan_of(&archive, false).unwrap();
+        let members = classify_all(&archive, &archive_layout(&archive).unwrap()).unwrap();
+        let plan = plan_import(&archive, &members, false).unwrap();
         // `b.txt`, the empty file, and the later `a.txt`, with their sizes.
-        let kept: Vec<(&str, u64)> = plan.kept_files(&archive).collect();
+        let kept: Vec<(&str, u64)> = plan.kept_files(&archive, &members).collect();
         assert_eq!(kept, [("b.txt", 5), ("empty.txt", 0), ("a.txt", 3)]);
         let overflowing = listing(&[("notes/a", u64::MAX, Some(0)), ("notes/b", 1, Some(1))]);
         assert!(matches!(
@@ -2482,7 +2509,7 @@ mode = "encrypted_dir"
         // Carried settings that cost little are read, even past a cheaper
         // file, and prove the password when they can.
         let carried = [
-            (".upriv-config/config.toml", 100, Some(0)),
+            (".upriv-meta/config.toml", 100, Some(0)),
             ("notes/a", 10, Some(1)),
         ];
         let settings = at(0, 0);
@@ -2512,11 +2539,11 @@ mode = "encrypted_dir"
         let far = listing_encrypted(
             &[
                 (
-                    ".upriv-config/.upriv-workspace.json",
+                    ".upriv-meta/.upriv-workspace.json",
                     SETTINGS_PROBE_CAP,
                     Some(0),
                 ),
-                (".upriv-config/config.toml", 1, Some(0)),
+                (".upriv-meta/config.toml", 1, Some(0)),
                 ("notes/a", 10, Some(1)),
             ],
             &[0, 1],
@@ -2566,7 +2593,7 @@ mode = "encrypted_dir"
         let settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n";
         // The settings and `a.txt` in the clear, `b.txt` under the password.
         let archive = mixed_archive(&[
-            (".upriv-config/config.toml", settings, false),
+            (".upriv-meta/config.toml", settings, false),
             ("notes/a.txt", b"al", false),
             ("notes/b.txt", b"beta beta", true),
         ]);

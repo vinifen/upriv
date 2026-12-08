@@ -1,5 +1,6 @@
 export type {
   BackupDeleteOutcome,
+  BackupNameRoom,
   BackupSectionKind,
   VaultBackupDeleting,
   VaultBackupEntry,
@@ -22,11 +23,11 @@ export {
   type BackupTierGroup,
 } from "./sections";
 export {
-  BACKUP_NAME_MAX_CHARS,
   backupExportFilename,
   backupExportRowKey,
+  backupNameMaxChars,
+  fitBackupName,
   formatBackupDate,
-  normalizeBackupName,
 } from "./format";
 export { backupDeleteConfirmPhrase, matchesBackupDeleteConfirmation } from "./deleteConfirm";
 export { BACKUP_EXPORT_PROGRESS_COPY, BACKUP_SAVE_PROGRESS_COPY } from "./progress";

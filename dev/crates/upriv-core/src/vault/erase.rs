@@ -983,7 +983,7 @@ mod tests {
     /// and a readme.
     #[cfg(unix)]
     fn backup_entries() -> Vec<(String, Vec<u8>)> {
-        vec![
+        [
             ("README.md".into(), vec![b'r'; 300]),
             ("config.toml".into(), vec![b'c'; 120]),
             ("store/header/vault.header".into(), vec![b'h'; 900]),
@@ -997,6 +997,9 @@ mod tests {
                 vec![b'x'; 200],
             ),
         ]
+        .into_iter()
+        .map(|(name, bytes): (String, Vec<u8>)| (format!("notes/{name}"), bytes))
+        .collect()
     }
 
     /// A Stored zip of [`backup_entries`] at `path`.
@@ -1022,13 +1025,14 @@ mod tests {
         let mut archive = ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
         for (name, entry) in backup_entries() {
             let start = archive.by_name(&name).unwrap().data_start() as usize;
-            let after = if name.ends_with(&format!("{LISTED}.blob")) {
+            let inner = name.strip_prefix("notes/").unwrap();
+            let after = if inner.ends_with(&format!("{LISTED}.blob")) {
                 blob_by_slots()
-            } else if name == "config.toml"
-                || name.starts_with("store/header/")
-                || name.starts_with("store/index/")
-                || name == "store/positions.json"
-                || name.starts_with("store/data/")
+            } else if inner == "config.toml"
+                || inner.starts_with("store/header/")
+                || inner.starts_with("store/index/")
+                || inner == "store/positions.json"
+                || inner.starts_with("store/data/")
             {
                 vec![0; entry.len()]
             } else {

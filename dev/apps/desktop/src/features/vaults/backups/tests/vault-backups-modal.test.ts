@@ -121,6 +121,7 @@ interface HarnessProps {
   onStopChangeBackup?: () => void;
   onCreateVaultFromBackup?: (backup: VaultBackupEntry) => void;
   canSaveNow?: boolean;
+  listRefreshToken?: number;
   exportJob?: BackupExportJob | null;
   onExport: (keys: readonly string[], destDir: string) => void;
   onExportBusy?: () => void;
@@ -141,6 +142,7 @@ function Harness({
   onStopChangeBackup = () => {},
   onCreateVaultFromBackup,
   canSaveNow = true,
+  listRefreshToken = 0,
   exportJob = null,
   onExport,
   onExportBusy = () => {},
@@ -163,7 +165,7 @@ function Harness({
     onStopCloseBackup,
     changeBackup,
     onStopChangeBackup,
-    listRefreshToken: 0,
+    listRefreshToken,
     onClose: () => {},
     onCreateVaultFromBackup,
     exportFolder,
@@ -272,7 +274,6 @@ function runningBackupDelete(
 /** A zip whose delete started in `all` mode and did not finish. */
 const LEFT: VaultBackupDeleting = {
   key: "data/20251231000000-notes.zip",
-  stamp: "20251231000000",
   fileName: "20251231000000-notes.zip",
   name: "",
   saved: false,
@@ -420,6 +421,45 @@ describe("VaultBackupsModal export", () => {
     });
 
     expect(rowButton(PLAIN, "modal.backup.export_stop").disabled).toBe(true);
+  });
+
+  it("bases the export hint on keys.length and falls back to the vault id when the backup's folder id is not a slug", async () => {
+    pickFolder.mockResolvedValue(null);
+    const invalidId = backupEntry("20260101000000", { vaultId: "My Notes" });
+    listing(dataSection([PIN, invalidId]));
+    listParams.length = 0;
+    const onExport = vi.fn<(keys: readonly string[], destDir: string) => void>();
+    const { rerender } = render(createElement(Harness, { onExport }));
+    await screen.findByText(invalidId.fileName);
+
+    fireEvent.click(rowAction(invalidId, "modal.backup.export"));
+    await within(row(invalidId)).findByLabelText("modal.export_folder.label");
+    expect(listParams).toContainEqual({
+      key: "vault.export.dialog.folder_hint",
+      params: {
+        filename: "20260101000000-notes-backup.zip",
+        numbered: "20260101000000-notes-backup_2.zip",
+      },
+    });
+    fireEvent.click(rowButton(invalidId, "action.cancel"));
+
+    // Selecting two backups stays a bundle hint even if one row disappears on refresh.
+    for (const box of sectionBoxes()) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "modal.backup.export_selected" }));
+    await screen.findByText("modal.backup.export_count");
+
+    listing(dataSection([invalidId]));
+    listParams.length = 0;
+    rerender(createElement(Harness, { onExport, listRefreshToken: 1 }));
+    await waitFor(() => expect(screen.queryByText(PIN.fileName)).toBeNull());
+    const hints = listParams.filter((entry) => entry.key === "vault.export.dialog.folder_hint");
+    expect(hints.at(-1)).toEqual({
+      key: "vault.export.dialog.folder_hint",
+      params: {
+        filename: "upriv-backups-notes.zip",
+        numbered: "upriv-backups-notes_2.zip",
+      },
+    });
   });
 });
 
@@ -821,14 +861,37 @@ describe("VaultBackupsModal rename", () => {
     await waitFor(() => expect(renameBackup).toHaveBeenCalledWith("notes", PLAIN_KEY, "Trip"));
   });
 
-  it("holds a name longer than a backup may have", async () => {
+  it("stops taking characters at the 80 a backup's name holds", async () => {
     await show();
 
     fireEvent.click(rowAction(PLAIN, "modal.backup.rename"));
-    fireEvent.change(within(row(PLAIN)).getByLabelText("modal.backup.rename_label"), {
-      target: { value: "x".repeat(81) },
-    });
-    expect(rowButton(PLAIN, "modal.backup.rename_save").disabled).toBe(true);
+    const field = within(row(PLAIN)).getByLabelText<HTMLInputElement>("modal.backup.rename_label");
+    fireEvent.change(field, { target: { value: "x".repeat(81) } });
+    expect(field.value).toBe("x".repeat(80));
+    expect(rowButton(PLAIN, "modal.backup.rename_save").disabled).toBe(false);
+  });
+
+  it("stops taking characters at the room its folder's path leaves", async () => {
+    const NARROW = backupEntry("20260102000000", { nameRoom: { units: 6, bytes: 227 } });
+    listing(dataSection([PLAIN, NARROW]));
+    await show();
+
+    fireEvent.click(rowAction(NARROW, "modal.backup.rename"));
+    const field = within(row(NARROW)).getByLabelText<HTMLInputElement>("modal.backup.rename_label");
+    fireEvent.change(field, { target: { value: "Before the trip" } });
+    expect(field.value).toBe("Before");
+  });
+
+  it("says when its folder's path leaves no room for a name", async () => {
+    const NONE = backupEntry("20260103000000", { nameRoom: { units: 0, bytes: 227 } });
+    listing(dataSection([PLAIN, NONE]));
+    await show();
+
+    fireEvent.click(rowAction(NONE, "modal.backup.rename"));
+    const field = within(row(NONE)).getByLabelText<HTMLInputElement>("modal.backup.rename_label");
+    fireEvent.change(field, { target: { value: "Trip" } });
+    expect(field.value).toBe("");
+    expect(within(row(NONE)).getByText("modal.backup.rename_no_room")).toBeTruthy();
   });
 });
 

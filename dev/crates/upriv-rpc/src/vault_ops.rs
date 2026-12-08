@@ -15,9 +15,9 @@ use upriv_core::{
     fs_truncate, fs_write_file, import_into_vault, import_logical_files_zip,
     import_logical_files_zip_path, import_logical_os_path, import_logical_seven_zip,
     import_logical_seven_zip_path, import_room, import_store_from_archive_path, import_store_zip,
-    ingest_import_directory, parse_backup_import_path, probe_import_zip_bytes,
-    probe_import_zip_path, probe_logical_seven_zip, probe_logical_seven_zip_path,
-    promote_backup_save, read_import_zip_bytes_settings, read_import_zip_settings, save_backup_now,
+    parse_backup_import_path, probe_import_zip_bytes, probe_import_zip_path,
+    probe_logical_seven_zip, probe_logical_seven_zip_path, promote_backup_save,
+    read_import_zip_bytes_settings, read_import_zip_settings, save_backup_now,
     seven_zip_export_available, sweep_unfinished, vault_list_item, BlockedItems, ChosenItem,
     DeleteMode, ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost,
     OsFolder, PreviewKind, VaultConfig, VaultRoot, ZipImportClass,
@@ -235,10 +235,10 @@ struct VaultExportParams {
     archive_password: Option<SecretString>,
     #[serde(default)]
     seven_zip: Option<upriv_core::config::vault_config::VaultSevenZipSection>,
-    /// `.upriv-config/` of a `.7z` or a plain-text `.zip` carries the file-manager layout.
+    /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the file-manager layout.
     #[serde(default)]
     include_workspace: bool,
-    /// `.upriv-config/` of a `.7z` or a plain-text `.zip` carries the vault settings.
+    /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the vault settings.
     #[serde(default)]
     include_settings: bool,
     /// The folder the export file goes into, named after the vault and what it holds.
@@ -945,27 +945,19 @@ pub(super) fn vault_discard_import(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn vault_ingest_directory(params: Value) -> RpcResponse {
-    let parsed: VaultFsPathParams = match serde_json::from_value(params) {
-        Ok(value) => value,
-        Err(error) => return err("invalid_request", error.to_string()),
-    };
-    let root = match require_vault_root() {
-        Ok(root) => root,
-        Err(response) => return response,
-    };
-    match ingest_import_directory(&root, parsed.id.trim(), parsed.path.trim()) {
-        Ok(()) => ok(json!(null)),
-        Err(error) => map_core_err(error),
-    }
-}
-
-/// Read one already-open file descriptor into the import session, as the job
-/// `job`.
+/// Read one already-open file descriptor into the open vault, as the job
+/// `job`: under `name` made portable in the folder `parent_path`, or the first
+/// free name there. Answers `{ path }`, the path it took.
 ///
 /// The caller transferred ownership of `fd` (Android `detachFd`). Not a JSON
 /// RPC: a desktop daemon must not import an arbitrary process file descriptor.
-pub fn ingest_content_fd(vault_id: &str, logical_path: &str, fd: i32, job: &str) -> RpcResponse {
+pub fn ingest_content_fd(
+    vault_id: &str,
+    parent_path: &str,
+    name: &str,
+    fd: i32,
+    job: &str,
+) -> RpcResponse {
     if fd < 0 {
         return err("invalid_request", "import file is unavailable".into());
     }
@@ -979,14 +971,21 @@ pub fn ingest_content_fd(vault_id: &str, logical_path: &str, fd: i32, job: &str)
             Ok(root) => root,
             Err(response) => return response,
         };
-        match ingest_import_reader(&root, vault_id.trim(), logical_path.trim(), &mut file, job) {
-            Ok(()) => ok(json!(null)),
+        match ingest_import_reader(
+            &root,
+            vault_id.trim(),
+            parent_path.trim(),
+            name,
+            &mut file,
+            job,
+        ) {
+            Ok(path) => ok(json!({ "path": path })),
             Err(error) => map_core_err(error),
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = (vault_id, logical_path, fd, job);
+        let _ = (vault_id, parent_path, name, fd, job);
         err("not_implemented", "content import is unavailable".into())
     }
 }
@@ -1152,7 +1151,8 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
 }
 
 /// The answer of an import that filled a new vault: the vault, `leftOut`
-/// (the items left out because they could not be imported), `unreadable`
+/// (the items left out because they could not be imported), `renamed` (the
+/// names the vault made portable), `unreadable`
 /// (files the copy had already failed to read), and `stopped` (the person
 /// stopped it). `removed` is true when that stop deleted the vault because
 /// no file got in: the answer then has no vault.
@@ -1161,6 +1161,7 @@ fn imported_vault_answer(root: &VaultRoot, imported: ImportedVault) -> RpcRespon
         Ok(item) => ok(json!({
             "vault": super::vault_list_item_json(&item),
             "leftOut": imported.left_out,
+            "renamed": imported.renamed,
             "unreadable": super::unreadable_json(&imported.unreadable),
             "notReached": imported.not_reached,
             "stopped": imported.stopped,
@@ -1375,6 +1376,7 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
                 "name": imported.name,
                 "imported": imported.imported,
                 "leftOut": imported.left_out,
+                "renamed": imported.renamed,
                 "unreadable": super::unreadable_json(&imported.unreadable),
                 "notReached": imported.not_reached,
                 "stopped": imported.stopped,
@@ -1460,7 +1462,7 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
     }
 }
 
-/// A `.zip` of readable files, with what its `.upriv-config/` carries.
+/// A `.zip` of readable files, with what its `.upriv-meta/` carries.
 fn files_zip_probe_body(probe: &ImportZipProbe) -> Value {
     let mut body = probe_ok_body(
         "files_zip",

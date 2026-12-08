@@ -13,6 +13,7 @@ const t = (key: string, params?: I18nParams) =>
 /** A create that left `walk` items out as the person chose, and `unread` files its copy could not read. */
 const leftOut = (walk: number, unread = 0) => ({
   leftOut: walk,
+  renamed: 0,
   unreadable: { ...emptyImportList(), count: unread },
   notReached: 0,
   stopped: false,
@@ -45,6 +46,18 @@ describe("createdVaultText", () => {
   it("says a stop that removed the new vault, because no file got in", () => {
     expect(createdVaultText("Work", { ...leftOut(1), stopped: true, removed: true }, t)).toBe(
       "toast.pipeline_complete_create_removed Work",
+    );
+  });
+
+  it("ends with how many names core made portable", () => {
+    expect(createdVaultText("Work", { ...leftOut(0), renamed: 1 }, t)).toBe(
+      "toast.pipeline_complete_create_then Work toast.import_renamed_one",
+    );
+    expect(createdVaultText("Work", { ...leftOut(2), renamed: 3 }, t)).toBe(
+      "toast.pipeline_complete_create_left_out Work 2 toast.import_renamed 3",
+    );
+    expect(createdVaultText("Work", { ...leftOut(0), renamed: 2, stopped: true }, t)).toBe(
+      "toast.pipeline_complete_create_stopped Work toast.import_renamed 2",
     );
   });
 });

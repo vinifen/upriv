@@ -24,8 +24,12 @@ pub fn unix_millis() -> u64 {
 
 /// Filename stamp `YYYYMMDDHHmmss` (UTC).
 pub fn utc_filename_stamp() -> String {
-    let duration = unix_now();
-    let (y, mo, d, h, mi, s) = utc_ymdhms(duration.as_secs());
+    filename_stamp_at(unix_now().as_secs())
+}
+
+/// Filename stamp `YYYYMMDDHHmmss` (UTC) of the Unix second `seconds`.
+pub fn filename_stamp_at(seconds: u64) -> String {
+    let (y, mo, d, h, mi, s) = utc_ymdhms(seconds);
     format!("{y:04}{mo:02}{d:02}{h:02}{mi:02}{s:02}")
 }
 
@@ -153,10 +157,12 @@ mod tests {
         assert_eq!(at("20260529120000"), Some(1_780_056_000));
         assert_eq!(at("20240229235959"), Some(1_709_251_199));
         for seconds in [0, 951_782_400, 1_780_056_000, 4_102_444_799] {
-            let (y, mo, d, h, mi, s) = utc_ymdhms(seconds);
-            let stamp = format!("{y:04}{mo:02}{d:02}{h:02}{mi:02}{s:02}");
+            let stamp = filename_stamp_at(seconds);
             assert_eq!(at(&stamp), Some(seconds), "{stamp}");
         }
+        // The second after the last one of a leap February, and of a year.
+        assert_eq!(filename_stamp_at(1_709_251_199 + 1), "20240301000000");
+        assert_eq!(filename_stamp_at(1_798_761_599 + 1), "20270101000000");
         for wrong in [
             "20230229000000",
             "20261301000000",

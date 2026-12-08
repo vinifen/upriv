@@ -4,6 +4,7 @@ import {
   RpcError,
   VAULT_ERROR_CODES,
   emptyImportList,
+  portableName,
   type CreateVaultInput,
   type VaultListItem,
 } from "@upriv/shared";
@@ -43,28 +44,43 @@ describe("contentTreeFromFolderPick", () => {
     expect(tree.directoryUri).toBe("content://tree/photos");
     expect(tree.directories).toEqual(["empty", "trip"]);
     expect(tree.files).toEqual([
-      { logicalPath: "trip/a.txt", uri: "content://doc/a", size: 5 },
-      { logicalPath: "note.txt", uri: "content://doc/note", size: 0 },
+      { relativePath: "trip/a.txt", uri: "content://doc/a", size: 5 },
+      { relativePath: "note.txt", uri: "content://doc/note", size: 0 },
     ]);
   });
 
-  it("skips the settings folder of an unpacked export at any depth", () => {
+  it("skips what every import leaves out, at any depth", () => {
     const tree = contentTreeFromFolderPick({
       folderName: "Notes",
       releaseSafTree: "content://tree/notes",
-      directories: ["Notes/.upriv-config", "Notes/docs"],
+      directories: ["Notes/.upriv-meta", "Notes/docs"],
       files: [
-        { relativePath: "Notes/.upriv-config/config.toml", uri: "content://doc/config", size: 0 },
+        { relativePath: "Notes/.upriv-meta/config.toml", uri: "content://doc/config", size: 0 },
         {
-          relativePath: "Notes/docs/.upriv-config/README.md",
+          relativePath: "Notes/docs/.upriv-meta/README.md",
           uri: "content://doc/readme",
           size: 0,
         },
+        { relativePath: "Notes/docs/.upriv-plain-id", uri: "content://doc/marker", size: 0 },
         { relativePath: "Notes/docs/a.txt", uri: "content://doc/a", size: 0 },
       ],
     });
     expect(tree.directories).toEqual(["docs"]);
-    expect(tree.files).toEqual([{ logicalPath: "docs/a.txt", uri: "content://doc/a", size: 0 }]);
+    expect(tree.files).toEqual([{ relativePath: "docs/a.txt", uri: "content://doc/a", size: 0 }]);
+  });
+
+  it("keeps every name as the picker gave it, for core to make portable", () => {
+    const tree = contentTreeFromFolderPick({
+      folderName: "Photos ",
+      releaseSafTree: "content://tree/photos",
+      directories: ["Photos /a:b"],
+      files: [
+        { relativePath: "Photos /a:b/c?.txt", uri: "content://doc/c", size: 0 },
+        { relativePath: "Photos /upriv-seed.txt", uri: "content://doc/seed", size: 0 },
+      ],
+    });
+    expect(tree.directories).toEqual(["a:b"]);
+    expect(tree.files.map((file) => file.relativePath)).toEqual(["a:b/c?.txt", "upriv-seed.txt"]);
   });
 
   it("rejects an entry outside the picked folder", () => {
@@ -75,40 +91,6 @@ describe("contentTreeFromFolderPick", () => {
         files: [{ relativePath: "Other/a.txt", uri: "content://doc/a", size: 0 }],
       }),
     ).toThrow(/outside the chosen folder/);
-  });
-
-  it("rejects two files that would land on the same vault path", () => {
-    expect(() =>
-      contentTreeFromFolderPick({
-        folderName: "Photos",
-        releaseSafTree: "content://tree/photos",
-        files: [
-          { relativePath: "Photos/a.txt", uri: "content://doc/a", size: 0 },
-          { relativePath: "Photos/a.txt", uri: "content://doc/b", size: 0 },
-        ],
-      }),
-    ).toThrow(/same name/);
-  });
-
-  it("rejects a file that is also used as a folder", () => {
-    expect(() =>
-      contentTreeFromFolderPick({
-        folderName: "Photos",
-        releaseSafTree: "content://tree/photos",
-        directories: ["Photos/a/b"],
-        files: [{ relativePath: "Photos/a", uri: "content://doc/a", size: 0 }],
-      }),
-    ).toThrow(/same name/);
-  });
-
-  it("rejects a reserved vault file before a vault is created", () => {
-    expect(() =>
-      contentTreeFromFolderPick({
-        folderName: "Photos",
-        releaseSafTree: "content://tree/photos",
-        files: [{ relativePath: "Photos/upriv-seed.txt", uri: "content://doc/seed", size: 0 }],
-      }),
-    ).toThrow(/reserved/);
   });
 });
 
@@ -124,22 +106,21 @@ describe("contentTreeFromPickedFile", () => {
     expect(tree.directories).toEqual([]);
     expect(tree.files).toEqual([
       {
-        logicalPath: "note.pdf",
+        relativePath: "note.pdf",
         uri: "file:///data/user/0/app/cache/DocumentPicker/note.pdf",
         size: 2048,
       },
     ]);
   });
 
-  it("rejects a reserved name before a vault is created", () => {
-    expect(() =>
-      contentTreeFromPickedFile({
-        path: "/data/user/0/app/cache/DocumentPicker/seed.txt",
-        uri: "file:///cache/seed.txt",
-        fileName: "upriv-seed.txt",
-        size: 0,
-      }),
-    ).toThrow(/reserved/);
+  it("keeps the name as picked, Upriv's own included, for core to number", () => {
+    const tree = contentTreeFromPickedFile({
+      path: "/data/user/0/app/cache/DocumentPicker/seed.txt",
+      uri: "file:///cache/seed.txt",
+      fileName: "upriv-seed.txt",
+      size: 0,
+    });
+    expect(tree.files.map((file) => file.relativePath)).toEqual(["upriv-seed.txt"]);
   });
 
   it("rejects an empty picker uri", () => {
@@ -170,6 +151,10 @@ describe("importContentTree", () => {
   const unreadable = () =>
     new RpcError(VAULT_ERROR_CODES.IMPORT_SOURCE_UNREADABLE, "could not read");
 
+  /** `name` in the vault's folder `parent`, without the leading `/`, as the steps name it. */
+  const at = (parent: string, name: string) =>
+    parent === "/" ? name : `${parent.slice(1)}/${name}`;
+
   function io(steps: string[], failAt?: string): ContentTreeImportIo {
     const created = { id: "notes" } as VaultListItem;
     const run = async (name: string) => {
@@ -186,13 +171,17 @@ describe("importContentTree", () => {
         return created;
       },
       openSession: () => run("open"),
-      addDirectory: async (_id, path) => {
+      // Core makes the name portable and answers the folder's path.
+      addDirectory: async (_id, parent, name) => {
+        const path = at(parent, portableName(name));
         steps.push(`dir:${path}`);
+        return `/${path}`;
       },
-      addFile: async (_id, path, uri, job) => {
+      addFile: async (_id, parent, name, uri, job) => {
         expect(job).toBe(JOB);
-        steps.push(`file:${path}:${uri}`);
+        steps.push(`file:${at(parent, name)}:${uri}`);
         if (failAt === "file") throw new Error("file");
+        return `/${at(parent, portableName(name))}`;
       },
       folderAnswers: async () => true,
       filling: () => undefined,
@@ -232,6 +221,7 @@ describe("importContentTree", () => {
     expect(created).toEqual({
       vault: { id: "notes" },
       leftOut: 0,
+      renamed: 0,
       unreadable: emptyImportList(),
       notReached: 0,
       stopped: false,
@@ -246,6 +236,33 @@ describe("importContentTree", () => {
     ]);
   });
 
+  it("makes each folder in core once, files under the path it answers, and counts names made portable", async () => {
+    const steps: string[] = [];
+    const named = contentTreeFromFolderPick({
+      folderName: "Photos",
+      releaseSafTree: "content://tree/photos",
+      directories: ["Photos/x:y"],
+      files: [
+        { relativePath: "Photos/x:y/a?.txt", uri: "content://doc/a", size: 1 },
+        { relativePath: "Photos/x:y/sub/b.txt", uri: "content://doc/b", size: 1 },
+        { relativePath: "Photos/x:y/sub/c.txt", uri: "content://doc/c", size: 1 },
+      ],
+    });
+    const created = await importContentTree(input, named, io(steps), JOB);
+    expect(steps).toEqual([
+      "create",
+      "open",
+      "dir:x_y",
+      "file:x_y/a?.txt:content://doc/a",
+      "dir:x_y/sub",
+      "file:x_y/sub/b.txt:content://doc/b",
+      "file:x_y/sub/c.txt:content://doc/c",
+      "close:whole",
+    ]);
+    // The folder `x:y` and the file `a?.txt`.
+    expect(created.renamed).toBe(2);
+  });
+
   const twoFiles = contentTreeFromFolderPick({
     folderName: "Photos",
     releaseSafTree: "content://tree/photos",
@@ -255,18 +272,20 @@ describe("importContentTree", () => {
     ],
   });
 
-  /** Every document added fails at `at` with `error`. */
+  /** Every document added fails at `failing` with `error`. */
   function failingAt(
     steps: string[],
-    at: string,
+    failing: string,
     error: () => unknown,
     base = io(steps),
   ): ContentTreeImportIo {
     return {
       ...base,
-      addFile: async (_id, path) => {
+      addFile: async (_id, parent, name) => {
+        const path = at(parent, name);
         steps.push(`file:${path}`);
-        if (path === at) throw error();
+        if (path === failing) throw error();
+        return `/${path}`;
       },
     };
   }
@@ -279,6 +298,7 @@ describe("importContentTree", () => {
     expect(created).toEqual({
       vault: { id: "notes" },
       leftOut: 0,
+      renamed: 0,
       unreadable: emptyImportList(),
       notReached: 1,
       stopped: true,
@@ -293,6 +313,7 @@ describe("importContentTree", () => {
     expect(created).toEqual({
       vault: null,
       leftOut: 0,
+      renamed: 0,
       unreadable: emptyImportList(),
       notReached: 2,
       stopped: true,
@@ -306,11 +327,16 @@ describe("importContentTree", () => {
     const ioFor = failingAt(steps, "a.txt", unreadable);
     const mixed: ContentTreeImportIo = {
       ...ioFor,
-      addFile: async (id, path, uri, jobId) => {
-        steps.push(`file:${path}`);
-        if (path === "a.txt") throw unreadable();
-        if (path === "b.txt") throw stop();
-        await ioFor.addFile(id, path, uri, jobId);
+      addFile: async (id, parent, name, uri, jobId) => {
+        if (name === "a.txt") {
+          steps.push(`file:${name}`);
+          throw unreadable();
+        }
+        if (name === "b.txt") {
+          steps.push(`file:${name}`);
+          throw stop();
+        }
+        return ioFor.addFile(id, parent, name, uri, jobId);
       },
     };
     const created = await importContentTree(input, twoFiles, mixed, JOB);
@@ -430,12 +456,14 @@ describe("importContentTree", () => {
     let held = true;
     const once: ContentTreeImportIo = {
       ...io(steps),
-      addFile: async (_id, path) => {
+      addFile: async (_id, parent, name) => {
+        const path = at(parent, name);
         steps.push(`file:${path}`);
         if (path === "a.txt" && held) {
           held = false;
           throw unreadable();
         }
+        return `/${path}`;
       },
     };
     const created = await importContentTree(input, twoFiles, once, JOB);
@@ -527,7 +555,7 @@ describe("createContentTreeRegistry", () => {
     registry.remember({ ...tree, files: [] });
     const first = registry.takeForJob(tree.directoryUri);
     expect(first?.files).toEqual([]);
-    const next = { ...tree, files: [{ logicalPath: "b.txt", uri: "content://doc/b", size: 0 }] };
+    const next = { ...tree, files: [{ relativePath: "b.txt", uri: "content://doc/b", size: 0 }] };
     registry.remember(next);
     expect(registry.releaseJob(first!)).toBe(false);
     expect(registry.has(tree.directoryUri)).toBe(true);

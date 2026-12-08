@@ -862,8 +862,13 @@ fn name_held(
 fn backup_index(zip: &Path, keys: &Keyring) -> Option<VaultIndex> {
     let file = crate::paths::open_nofollow(zip, crate::paths::NofollowMode::Read).ok()?;
     let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
-    let header_name = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{HEADER_FILE_NAME}");
-    let index_name = format!("{STORE_DIR_NAME}/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}");
+    let envelope = crate::vault::StoreEnvelope::find(&archive)?;
+    let header_name = envelope.member(&format!(
+        "{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{HEADER_FILE_NAME}"
+    ));
+    let index_name = envelope.member(&format!(
+        "{STORE_DIR_NAME}/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}"
+    ));
     let backup_header = parse_header_bytes(&zip_entry(
         &mut archive,
         &header_name,
@@ -1348,10 +1353,11 @@ mod tests {
         let mut zip = zip::ZipWriter::new(file);
         let options =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        zip.start_file("store/header/vault.header", options)
+        zip.start_file("notes/store/header/vault.header", options)
             .unwrap();
         zip.write_all(header).unwrap();
-        zip.start_file("store/index/root.idx.enc", options).unwrap();
+        zip.start_file("notes/store/index/root.idx.enc", options)
+            .unwrap();
         zip.write_all(index).unwrap();
         zip.finish().unwrap();
     }

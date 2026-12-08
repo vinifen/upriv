@@ -3,6 +3,7 @@ import type { I18nParams } from "../../i18n/types";
 import { switchesMessage } from "../../domain/folder-lists";
 import {
   importLeftOutCount,
+  importRenamedText,
   importStoppedOutCount,
   importStoppedOutText,
   parseImportEnding,
@@ -70,27 +71,30 @@ type Translate = (key: I18nKey, params?: I18nParams) => string;
 
 /**
  * What the import did: the files that came in and those left out, or the
- * stop, with the files that did not get in.
+ * stop, with the files that did not get in; then how many names core made
+ * portable, when it made any.
  */
 function importedIntoLine(result: ImportedInto, name: string, t: Translate): string {
   const landed = result.name;
+  const renamed = importRenamedText(result.renamed, t);
   if (result.stopped) {
     if (result.imported === 0) return t("toast.import_into_stopped_nothing", { name });
     const stopped = t("toast.import_into_stopped", { name, landed });
     const out = importStoppedOutText(importStoppedOutCount(result), t);
-    return out ? `${stopped} ${out}` : stopped;
+    return [stopped, out, renamed].filter(Boolean).join(" ");
   }
   const done =
     result.imported === 1
       ? t("toast.import_into_done_one", { name, landed })
       : t("toast.import_into_done", { name, landed, count: String(result.imported) });
   const leftOut = importLeftOutCount(result);
-  if (leftOut === 0) return done;
   const left =
-    leftOut === 1
-      ? t("toast.import_into_left_out_one")
-      : t("toast.import_into_left_out", { count: String(leftOut) });
-  return `${done} ${left}`;
+    leftOut === 0
+      ? ""
+      : leftOut === 1
+        ? t("toast.import_into_left_out_one")
+        : t("toast.import_into_left_out", { count: String(leftOut) });
+  return [done, left, renamed].filter(Boolean).join(" ");
 }
 
 /**

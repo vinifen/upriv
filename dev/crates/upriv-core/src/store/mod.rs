@@ -23,6 +23,7 @@ mod listing;
 mod locked;
 mod padme;
 mod pass;
+mod portable;
 mod record;
 mod storage;
 mod tree;
@@ -89,6 +90,7 @@ pub use listing::{
 pub use locked::harden_process_memory;
 pub(crate) use padme::padme;
 pub(crate) use pass::{pass_one, pass_targets, PassStep, PassTarget};
+pub use portable::{portable_name, portable_os_name};
 #[cfg(all(test, unix))]
 pub(crate) use record::fail_record_writes;
 #[cfg(test)]
@@ -103,11 +105,12 @@ pub(crate) use storage::known_or_default;
 pub use storage::{VaultPlainFiles, VaultStorage, VaultStorageMode};
 pub use tree::{
     child_logical_path, delete_empty_directory, delete_logical_path, ensure_folder, file_name,
-    from_ui_path, is_export_config, is_plain_internal, is_reserved_logical, is_skipped_on_import,
-    mkdir_logical, move_logical_path, parent_logical, relocate_logical_path, relocate_replacing,
-    rename_logical_path, to_ui_path, unique_file_name, unique_folder_name, EXPORT_CONFIG_DIR,
-    INTERNAL_WORKSPACE_FILE, LOGICAL_NAME_MAX, PLAIN_RESERVED_PREFIX,
+    from_ui_path, is_meta_folder, is_plain_internal, is_reserved_logical, is_skipped_on_import,
+    is_upriv_name, mkdir_logical, move_logical_path, numbered_name, parent_logical,
+    relocate_logical_path, relocate_replacing, rename_logical_path, to_ui_path, unique_file_name,
+    unique_folder_name, INTERNAL_WORKSPACE_FILE, LOGICAL_NAME_MAX, META_DIR, PLAIN_RESERVED_PREFIX,
 };
+pub(crate) use tree::{first_free, join_name};
 pub(crate) use unlock::{
     key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, OpenedHeader,
     PendingChange, PendingSide, Unlock,

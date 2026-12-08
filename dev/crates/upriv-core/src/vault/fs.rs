@@ -25,16 +25,17 @@ use crate::paths::VaultRoot;
 use crate::session::{with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession};
 use crate::store::{
     blobs_need_pack, child_logical_path, delete_empty_directory, delete_logical_path,
-    ensure_folder, file_name, flush_index_parts, from_ui_path, is_export_config, is_plain_internal,
-    is_reserved_logical, list_folders, mkdir_logical, move_logical_path, mutation_blob_ids,
-    pack_blob_waste, problem_count, problem_files, read_logical_file, read_logical_range,
-    read_logical_range_keeping, record_imported_file, relocate_logical_path, relocate_replacing,
-    rename_logical_path, require_parent_dir, restore_held, seal_import_chunk, search_tree,
-    stat_paths, to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name,
-    write_logical_file, write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList,
-    FileProblem, FileTreeNode, FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat,
-    ProblemFile, RecordsDue, ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE,
-    INTERNAL_WORKSPACE_FILE, VAULT_FS_MAX_INLINE_BYTES,
+    ensure_folder, file_name, first_free, flush_index_parts, from_ui_path, is_meta_folder,
+    is_plain_internal, is_reserved_logical, is_upriv_name, join_name, list_folders, mkdir_logical,
+    move_logical_path, mutation_blob_ids, pack_blob_waste, portable_name, problem_count,
+    problem_files, read_logical_file, read_logical_range, read_logical_range_keeping,
+    record_imported_file, relocate_logical_path, relocate_replacing, rename_logical_path,
+    require_parent_dir, restore_held, seal_import_chunk, search_tree, stat_paths, to_ui_path,
+    truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
+    write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
+    FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat, ProblemFile, RecordsDue,
+    ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE, INTERNAL_WORKSPACE_FILE,
+    VAULT_FS_MAX_INLINE_BYTES,
 };
 use crate::sys_memory::mem_available_bytes;
 
@@ -533,7 +534,7 @@ fn require_open(root: &VaultRoot, vault_id: &str) -> Result<std::path::PathBuf> 
 /// folder of an export: a vault never holds it.
 fn logical(ui_path: &str) -> Result<String> {
     let path = from_ui_path(ui_path)?;
-    if is_plain_internal(&path) || is_export_config(&path) {
+    if is_plain_internal(&path) || is_meta_folder(&path) {
         return Err(reserved_path(&path));
     }
     Ok(path)
@@ -1757,20 +1758,33 @@ fn place_empty_import(session: &mut OpenSession, path: &str) -> Result<()> {
     Ok(())
 }
 
-fn import_os_file_ahead(
+/// Stream one file of an import into the open vault under `name`, a name
+/// [`portable_name`] gave, in `parent`, or under the first free name there
+/// ([`unique_file_name`]): an import never replaces a file. It is encrypted
+/// without holding the session lock, so other imports can encrypt at the
+/// same time; the lock is taken to name it and stage it for the next seal
+/// (see [`stage_import`]). A folder deleted before the stream starts refuses
+/// it before any byte is encrypted, and one deleted meanwhile when it is
+/// named. A read of `file` that fails is `ImportSourceUnreadable`, naming
+/// `source`.
+fn import_file_ahead(
     dir: &Path,
     parent: &str,
-    base_name: &str,
+    name: &str,
     source: &Path,
     mut file: impl Read,
 ) -> Result<(String, u64)> {
+    // The record names the file where it is asked to go; a free name picked
+    // when it is named leaves that path stale, which a record allows.
+    let planned = child_logical_path(parent, name)?;
+    if is_plain_internal(&planned) {
+        return Err(reserved_path(&planned));
+    }
+    with_open_session(dir, |session| require_parent_dir(&session.index, &planned))?;
     let keys = session_secrets(dir)?;
     let file_id = uuid::Uuid::new_v4().to_string();
     let store = dir.join(crate::paths::STORE_DIR_NAME);
     let source_seal = source.to_path_buf();
-    // The record names the file where it is asked to go; a free name picked
-    // when it is named leaves that path stale, which a record allows.
-    let planned = child_logical_path(parent, base_name)?;
     let prepared = seal_into_new_blob(
         &store,
         &keys,
@@ -1784,12 +1798,12 @@ fn import_os_file_ahead(
     )?;
     let Some(mut prepared) = prepared else {
         return with_open_session(dir, |session| {
-            let path = import_destination(session, parent, base_name)?;
+            let path = import_destination(session, parent, name)?;
             place_empty_import(session, &path).map(|_| (to_ui_path(&path), session.tree_revision))
         });
     };
     with_open_session(dir, |session| {
-        let path = import_destination(session, parent, base_name)?;
+        let path = import_destination(session, parent, name)?;
         let mutation = std::mem::take(&mut prepared.mutation);
         if let Err(error) = record_imported_file(
             &mut session.index,
@@ -1811,16 +1825,29 @@ fn import_os_file_ahead(
 
 /// A free name in `parent` (`unique_file_name` never returns a taken path).
 /// A folder deleted while the file streamed refuses it.
-fn import_destination(session: &OpenSession, parent: &str, base_name: &str) -> Result<String> {
-    let name = unique_file_name(&session.index, parent, base_name);
-    let path = if parent.is_empty() {
-        name
-    } else {
-        format!("{parent}/{name}")
-    };
+fn import_destination(session: &OpenSession, parent: &str, name: &str) -> Result<String> {
+    let path = join_name(parent, &unique_file_name(&session.index, parent, name));
     require_user_visible_logical(&path)?;
     require_parent_dir(&session.index, &path)?;
     Ok(path)
+}
+
+/// Stream `reader`, a document a phone import reads by its content URI, into
+/// the open vault: under `name` made portable ([`portable_name`]) in the
+/// folder `parent_ui`, or the first free name there. Answers the path it
+/// took and the tree revision. See [`import_file_ahead`].
+pub(crate) fn fs_import_reader(
+    root: &VaultRoot,
+    vault_id: &str,
+    parent_ui: &str,
+    name: &str,
+    reader: impl Read,
+) -> Result<(String, u64)> {
+    let dir = require_open(root, vault_id)?;
+    let parent = logical(parent_ui)?;
+    let name = portable_name(name);
+    let source = PathBuf::from(join_name(&parent, &name));
+    import_file_ahead(&dir, &parent, &name, &source, reader)
 }
 
 /// Stream plaintext into the open session without the NDJSON inline size cap.
@@ -1905,6 +1932,8 @@ pub fn fs_write_from_reader(
 /// The source must be an absolute regular file (no symlink). The opened path
 /// is canonicalized, and ciphertext under this vault's `store/` is refused so
 /// a directory symlink cannot re-encrypt our own store.
+/// The file lands under `base_name` made portable ([`portable_name`]) in
+/// `parent_ui`, or the first free name there, which the answer gives.
 /// Encryption and the blob write run without the session lock, so other
 /// imports can encrypt at the same time. The lock is taken only to name the
 /// file and stage it for the next seal (see [`stage_import`]). Runs as the job
@@ -1928,7 +1957,8 @@ pub fn fs_import_from_os_path(
             let file = open_import_source(&source)?;
             let dir = require_open(root, vault_id)?;
             let parent = logical(parent_ui)?;
-            import_os_file_ahead(&dir, &parent, base_name, &source, job.progress_reader(file))
+            let name = portable_name(base_name);
+            import_file_ahead(&dir, &parent, &name, &source, job.progress_reader(file))
         })();
         match imported {
             Err(UprivError::ImportSourceUnreadable { reason, .. })
@@ -2080,6 +2110,10 @@ pub fn fs_mkdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> 
     })
 }
 
+/// Create an empty file under `base_name` made portable ([`portable_name`])
+/// in `parent_ui`, or the first free name there, and seal the index: the
+/// file manager's New file, and a file an import writes in parts after it.
+/// Answers the path it took and the tree revision.
 pub fn fs_create_file(
     root: &VaultRoot,
     vault_id: &str,
@@ -2088,13 +2122,12 @@ pub fn fs_create_file(
 ) -> Result<(String, u64)> {
     let dir = require_open(root, vault_id)?;
     let parent = logical(parent_ui)?;
+    let base_name = portable_name(base_name);
     with_open_session(&dir, |session| {
-        let name = unique_file_name(&session.index, &parent, base_name);
-        let path = if parent.is_empty() {
-            name
-        } else {
-            format!("{parent}/{name}")
-        };
+        let path = join_name(
+            &parent,
+            &unique_file_name(&session.index, &parent, &base_name),
+        );
         require_user_visible_logical(&path)?;
         // A folder deleted meanwhile refuses the file, as a folder create does.
         require_parent_dir(&session.index, &path)?;
@@ -2172,8 +2205,11 @@ pub fn fs_create_folder(
     })
 }
 
-/// The folder `parent/name` an import writes into: an existing folder is
-/// reused, and a missing one is staged with the import (see [`stage_import`]).
+/// The folder an import writes into for `name` in `parent_ui`: `name` made
+/// portable ([`portable_name`]). The folder of that name is reused; a file,
+/// or one of Upriv's names, there takes the folder to the first free number
+/// (`Photos_2`); a missing folder is staged with the import (see
+/// [`stage_import`]). Answers the folder's path and the tree revision.
 pub fn fs_ensure_folder(
     root: &VaultRoot,
     vault_id: &str,
@@ -2182,17 +2218,20 @@ pub fn fs_ensure_folder(
 ) -> Result<(String, u64)> {
     let dir = require_open(root, vault_id)?;
     let parent = logical(parent_ui)?;
-    require_user_visible_logical(name)?;
+    let name = portable_name(name);
     with_open_session(&dir, |session| {
-        let path = child_logical_path(&parent, name)?;
-        if let Some(node) = session.index.find(&path) {
-            if node.is_dir() {
-                return Ok((to_ui_path(&path), session.tree_revision));
-            }
-            return Err(UprivError::VaultPathExists(path));
+        let index = &session.index;
+        let leaf = first_free(&name, true, |candidate| {
+            let path = join_name(&parent, candidate);
+            is_upriv_name(&path) || index.find(&path).is_some_and(|node| !node.is_dir())
+        });
+        let path = child_logical_path(&parent, &leaf)?;
+        require_user_visible_logical(&path)?;
+        if session.index.find(&path).is_some() {
+            return Ok((to_ui_path(&path), session.tree_revision));
         }
         // Fails before it touches the index, or adds this one folder.
-        let created = ensure_folder(&mut session.index, &parent, name)?;
+        let created = ensure_folder(&mut session.index, &parent, &leaf)?;
         stage_import(session);
         Ok((to_ui_path(&created), session.tree_revision))
     })
@@ -4883,12 +4922,13 @@ mode = "encrypted_dir"
             .unwrap_err();
             assert!(matches!(err, UprivError::VaultPathNotFound(_)), "{err:?}");
         }
-        // The phone streams each document by its path.
+        // The phone streams each document into its folder.
         for body in [&b"orphan?"[..], &b""[..]] {
             let err = crate::vault::ingest_import_reader(
                 &root,
                 "notes",
-                "docs/b.txt",
+                &docs,
+                "b.txt",
                 &mut &body[..],
                 &test_job_id(),
             )
@@ -4915,6 +4955,33 @@ mode = "encrypted_dir"
             Ok(())
         })
         .unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_plain_reserved_import_name_is_refused_before_reading_or_encrypting() {
+        struct MustNotRead;
+        impl std::io::Read for MustNotRead {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                panic!("a reserved plain-internal import must fail before reading");
+            }
+        }
+        let (_tmp, root) = open_notes();
+        let blobs = blob_count(&root);
+        let err = crate::vault::ingest_import_reader(
+            &root,
+            "notes",
+            "/",
+            ".upriv-plain-marker",
+            &mut MustNotRead,
+            &test_job_id(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, UprivError::VaultStoreInvalid { .. }),
+            "{err:?}"
+        );
+        assert_eq!(blob_count(&root), blobs);
         close_vault(&root, "notes").unwrap();
     }
 
@@ -4999,8 +5066,15 @@ mode = "encrypted_dir"
         assert!(sealed_index_names(&root, "a.txt"));
 
         let mut body = b"streamed".as_slice();
-        crate::vault::ingest_import_reader(&root, "notes", "docs/b.txt", &mut body, &test_job_id())
-            .unwrap();
+        crate::vault::ingest_import_reader(
+            &root,
+            "notes",
+            "/docs",
+            "b.txt",
+            &mut body,
+            &test_job_id(),
+        )
+        .unwrap();
         assert!(!sealed_index_names(&root, "docs/b.txt"));
         close_vault(&root, "notes").unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();

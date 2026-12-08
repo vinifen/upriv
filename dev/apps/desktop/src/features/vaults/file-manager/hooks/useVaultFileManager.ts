@@ -1101,11 +1101,12 @@ export function useVaultFileManager({
         ? formatStoppedImportToast(
             result.importedPaths.length,
             result.notReached + result.leftOut.count,
+            result.renamed,
             (key, vars) => t(key, vars),
           )
         : formatImportOutcomeToast(
             result.importedPaths.length,
-            result.skippedInvalid,
+            result.renamed,
             result.skippedUnsupported,
             (key, vars) => t(key, vars),
           );

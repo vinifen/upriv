@@ -1,5 +1,5 @@
 //! Public vault settings carried inside a store `.zip`, a backup zip, or the
-//! `.upriv-config/` of a `.7z` or a plain-text `.zip`.
+//! `.upriv-meta/` of a `.7z` or a plain-text `.zip`.
 //! The bytes are `config.toml` plus one comment naming the unlock effort of
 //! the vault's header: `# upriv-export-kdf: memory_mib=<n> passes=<n>`. That
 //! comment is not a `[kdf]` section and is not written back to the new

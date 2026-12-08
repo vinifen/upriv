@@ -2,7 +2,6 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   BACKUP_EXPORT_PROGRESS_COPY,
-  BACKUP_NAME_MAX_CHARS,
   BACKUP_SAVE_PROGRESS_COPY,
   DEFAULT_DELETE_MODE,
   DELETE_MODE_I18N,
@@ -10,19 +9,21 @@ import {
   backupExportFilename,
   backupExportRowKey,
   backupListSections,
+  backupNameMaxChars,
   deleteModeOverwrites,
   deviceName,
   backupSectionSelection,
+  fitBackupName,
   formatBackupDate,
   fileNameOfPath,
   formatBytes,
   jobStepCopy,
   matchesBackupDeleteConfirmation,
-  normalizeBackupName,
   queuedBackupKeys,
   toggleBackupSection,
   vaultConfigEditLockedI18nKey,
   type BackupListSection,
+  type BackupNameRoom,
   type BackupSectionKind,
   type BackupSectionSelection,
   type DeleteMode,
@@ -319,7 +320,7 @@ export function VaultBackupsModal({
   };
 
   const handleRename = (key: string, name: string) => {
-    void renameBackup(key, normalizeBackupName(name))
+    void renameBackup(key, name.trim())
       .then(() => setRenaming(null))
       .catch((err: unknown) => {
         showToast(t(mobileErrorI18nKey(err, "toast.backup_rename_failed")));
@@ -332,11 +333,13 @@ export function VaultBackupsModal({
     });
   };
 
-  const exportStepHint = (keys: readonly string[]) =>
-    t("vault.export.dialog.folder_hint", {
-      filename: backupExportFilename(keys, vault.id),
-      numbered: backupExportFilename(keys, vault.id, 2),
+  const exportStepHint = (keys: readonly string[]) => {
+    const chosen = backups.filter((entry) => keys.includes(entry.key));
+    return t("vault.export.dialog.folder_hint", {
+      filename: backupExportFilename(chosen, vault.id, 1, keys.length),
+      numbered: backupExportFilename(chosen, vault.id, 2, keys.length),
     });
+  };
 
   /** The folder step of `keys`, or the export already running for them. */
   const exportPanel = (keys: readonly string[] | null, running: BackupExportJob | null) => {
@@ -1261,6 +1264,7 @@ function BackupRow({
         <View style={styles.rowExport}>
           <BackupRenameEditor
             initial={entry.name}
+            room={entry.nameRoom}
             busy={busy}
             onSave={onRename}
             onCancel={onRenameCancel}
@@ -1272,24 +1276,30 @@ function BackupRow({
   );
 }
 
-/** A backup's name: naming it pins it, an empty name takes the name away. */
+/**
+ * A backup's name: naming it pins it, an empty name takes the name away. The
+ * field stops taking characters where the name would not fit its file name
+ * (`fitBackupName`).
+ */
 function BackupRenameEditor({
   initial,
+  room,
   busy,
   onSave,
   onCancel,
 }: {
   initial: string;
+  room: BackupNameRoom | null;
   busy: boolean;
   onSave: (name: string) => void;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
-  const { colors, typography } = useTheme();
+  const { typography } = useTheme();
   const [name, setName] = useState(initial);
-  const unchanged = normalizeBackupName(name) === initial;
-  const tooLong = Array.from(name.trim()).length > BACKUP_NAME_MAX_CHARS;
-  const canSave = !unchanged && !tooLong && !busy;
+  const unchanged = name.trim() === initial;
+  const canSave = !unchanged && !busy;
+  const max = backupNameMaxChars(room);
   return (
     <View style={styles.renameEditor}>
       <ThemedInput
@@ -1297,16 +1307,15 @@ function BackupRenameEditor({
         autoFocus
         accessibilityLabel={t("modal.backup.rename_label")}
         placeholder={t("modal.backup.rename_label")}
-        onChangeText={setName}
+        onChangeText={(text) => setName(fitBackupName(name, text, room))}
         onSubmitEditing={() => {
           if (canSave) onSave(name);
         }}
       />
-      <Text
-        accessibilityRole={tooLong ? "alert" : "text"}
-        style={[typography.caption, tooLong ? { color: colors.onErrorContainer } : null]}
-      >
-        {t("modal.backup.rename_hint", { max: String(BACKUP_NAME_MAX_CHARS) })}
+      <Text style={typography.caption}>
+        {max > 0
+          ? t("modal.backup.rename_hint", { max: String(max) })
+          : t("modal.backup.rename_no_room")}
       </Text>
       <ModalFooterActions layout="dialog">
         <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onCancel} />

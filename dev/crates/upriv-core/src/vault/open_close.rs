@@ -689,7 +689,7 @@ fn write_close_backup(
                 if let Some(record) = persistence.this_device_record_mut() {
                     *record = BackupDeviceRecord {
                         index_hash: due.logical_hash,
-                        stamp: Some(written.stamp.clone()),
+                        zip: written.file_name(),
                         folder: Some(written.folder.clone()),
                         rewritten: false,
                     };
@@ -1142,7 +1142,7 @@ fn close_vault_inner(
             last_hash: this_device.and_then(|record| record.index_hash.clone()),
             last: this_device.and_then(|record| {
                 Some(LastBackup {
-                    stamp: record.stamp.clone()?,
+                    zip: record.zip.clone()?,
                     folder: record.folder.clone()?,
                 })
             }),
@@ -3708,7 +3708,7 @@ mod erase_tests {
         let mut carried = Vec::new();
         std::io::Read::read_to_end(
             &mut archive
-                .by_name(&format!("store/{POSITIONS_FILE_NAME}"))
+                .by_name(&format!("notes/store/{POSITIONS_FILE_NAME}"))
                 .unwrap(),
             &mut carried,
         )

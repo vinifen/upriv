@@ -1,5 +1,5 @@
-//! Import a `.zip` of `store/` (ciphertext copy) or unpack `backups/<stamp>-<id>.zip`
-//! into a new vault.
+//! Import a `.zip` of `store/` (ciphertext copy) or unpack a backup, named by
+//! its key (`super::backup`), into a new vault.
 
 use crate::host_fs::File;
 use crate::host_fs::HostFsQuery;
@@ -14,14 +14,14 @@ use crate::session::{with_vault_dir_lock, Job, JobKind};
 use crate::store::{content_hash_hex, load_header, VaultStorage, INDEX_DIR_NAME};
 
 use super::backup::{copy_ciphertext_tree, hold_backup_zip, split_backup_locator};
-use super::config_folder::read_carried_settings;
 use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
 use super::embedded_settings::{parse_embedded_settings, EmbeddedVaultSettings};
+use super::meta_folder::read_carried_settings;
 use super::package::imported_vault_name;
 use super::persistence::{save_vault_persistence, VaultPersistence};
 use super::unfinished::{forget_import, record_import};
 use super::zip_io::{
-    buffered_zip_reader, read_store_zip_config, unzip_store_bytes, unzip_store_path, StoreEnvelope,
+    buffered_zip_reader, read_store_zip_config, unzip_store_bytes, unzip_store_path,
 };
 
 pub(crate) fn map_archive_open_error(path: &Path, error: std::io::Error) -> UprivError {
@@ -228,8 +228,9 @@ pub struct StoreZipSettings {
     /// one that does not read ([`read_carried_settings`]).
     pub settings: Option<EmbeddedVaultSettings>,
     /// The name the new vault takes: the name its settings hold, as the
-    /// person typed it, or else an export's vault folder, the id of the vault
-    /// it came from (`super::package::imported_vault_name`).
+    /// person typed it, or else the zip's vault folder, the id of the vault
+    /// it came from (`super::package::imported_vault_name`). `None` when the
+    /// zip holds no store.
     pub vault_name: Option<String>,
 }
 
@@ -242,12 +243,7 @@ fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
     let carried = settings
         .as_ref()
         .map(|settings| settings.config.vault.display_name.as_str());
-    let vault_name = match envelope.as_ref().and_then(StoreEnvelope::package) {
-        Some(package) => Some(imported_vault_name(carried, package)),
-        None => carried
-            .filter(|name| !name.trim().is_empty())
-            .map(str::to_string),
-    };
+    let vault_name = envelope.map(|envelope| imported_vault_name(carried, envelope.package()));
     Ok(StoreZipSettings {
         settings,
         vault_name,
@@ -292,7 +288,7 @@ fn import_from_backup(
 }
 
 /// Zip file, ciphertext directory, or in-root backup locator
-/// (`vaults/<id>/backups/<stamp>`), as the job `job_id`.
+/// (`vaults/<id>/backups/<key>`, the backup's key), as the job `job_id`.
 pub fn import_store_from_archive_path(
     root: &VaultRoot,
     config: VaultConfig,
@@ -350,13 +346,13 @@ mode = "encrypted_dir"
             Some(("notes".into(), "data/20260528120000-notes.zip".into()))
         );
         assert_eq!(
-            parse_backup_import_path(
-                "/home/u/.upriv/vaults/notes/backups/f2/saves/20260528120000-notes Trip.zip"
-            ),
-            Some((
-                "notes".into(),
-                "f2/saves/20260528120000-notes Trip.zip".into()
-            ))
+            parse_backup_import_path("/home/u/.upriv/vaults/notes/backups/f2/saves/Trip.zip"),
+            Some(("notes".into(), "f2/saves/Trip.zip".into()))
+        );
+        // A backup is known by what it holds, so any zip file name is a key.
+        assert_eq!(
+            parse_backup_import_path("vaults/notes/backups/data/notes.zip"),
+            Some(("notes".into(), "data/notes.zip".into()))
         );
         assert_eq!(
             parse_backup_import_path(
@@ -364,9 +360,15 @@ mode = "encrypted_dir"
             ),
             Some(("notes".into(), "use/20260528120000-notes.zip".into()))
         );
+        // A name whose id was cut to fit its folder.
+        assert_eq!(
+            parse_backup_import_path("vaults/notes/backups/data/20260528120000.zip"),
+            Some(("notes".into(), "data/20260528120000.zip".into()))
+        );
         for refused in [
             "vaults/notes/backups/20260528120000-notes.zip",
-            "vaults/notes/backups/data/20260528120000.zip",
+            "vaults/notes/backups/data/CON.zip",
+            "vaults/notes/backups/data/notes.txt",
             "vaults/notes/backups/elsewhere/20260528120000-notes.zip",
             "vaults/notes/backups/data/saves/saves/20260528120000-notes.zip",
             "vaults/../backups/data/20260528120000-notes.zip",

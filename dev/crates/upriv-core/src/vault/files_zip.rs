@@ -9,8 +9,8 @@
 //! together (`ImportSpaceShort`), as a `.7z`'s do. A zip the import cannot
 //! use answers `ImportArchiveInvalid`, and a failure of the archive's own file
 //! answers as it is. A plain-text export holds its files in its package's
-//! vault folder (`super::package`), with `.upriv-config/` beside that folder;
-//! every part of `.upriv-config/` is optional. The new vault takes the name
+//! vault folder (`super::package`), with `.upriv-meta/` beside that folder;
+//! every part of `.upriv-meta/` is optional. The new vault takes the name
 //! its settings carry, or else the vault folder's
 //! (`super::package::imported_vault_name`).
 
@@ -28,29 +28,27 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{VaultRoot, STORE_DIR_NAME};
 use crate::session::{Job, JobKind};
-use crate::store::{
-    is_reserved_logical, is_skipped_on_import, KdfCost, EXPORT_CONFIG_DIR, HEADER_DIR_NAME,
-    HEADER_FILE_NAME,
-};
+use crate::store::{is_skipped_on_import, KdfCost, HEADER_DIR_NAME, HEADER_FILE_NAME, META_DIR};
 
-use super::config_folder::{
-    config_member, read_carried_layout, read_carried_settings, ConfigMember, ImportExtras,
-};
+use super::backup_meta::backup_meta_path;
 use super::embedded_settings::EmbeddedVaultSettings;
 use super::fs::{
     fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
 };
 use super::import_job::{fill_new_vault, ImportedVault};
-use super::os_import::ensure_archive_fits;
+use super::import_names::ImportNames;
+use super::meta_folder::{
+    meta_member, read_carried_layout, read_carried_settings, ImportExtras, MetaMember,
+};
+use super::os_import::{ensure_archive_fits, log_renamed};
 use super::package::{imported_vault_name, is_os_junk, Package};
-use super::seven_zip_pack::sevenz_member_name_unsafe;
 use super::zip_io::{buffered_zip_reader, StoreEnvelope};
 
 /// Deflate of text can be well above the store-zip factor. Still finite.
 const FILES_ZIP_EXPAND_FACTOR: u64 = 64;
 /// Zip comment of a plain-text export. Its package's vault folder is the
 /// vault root, and a `store/` there is a document. A zip tool that packs it
-/// again drops the comment; a carried `.upriv-config/` still marks it.
+/// again drops the comment; a carried `.upriv-meta/` still marks it.
 pub(crate) const PLAIN_ZIP_COMMENT: &str = "Upriv plain-text vault export";
 const S_IFMT: u32 = 0o170000;
 const S_IFLNK: u32 = 0o120000;
@@ -72,7 +70,7 @@ pub enum ZipImportClass {
     Files,
 }
 
-/// What a `.zip` is and what its `.upriv-config/` offers the new vault.
+/// What a `.zip` is and what its `.upriv-meta/` offers the new vault.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportZipProbe {
     pub class: ZipImportClass,
@@ -88,20 +86,31 @@ pub struct ImportZipProbe {
     pub vault_name: Option<String>,
 }
 
+/// What a files `.zip` brings into a new vault, in the archive's order.
+#[derive(Debug)]
+pub(crate) struct ZipPlan {
+    pub(crate) entries: Vec<PlannedZipEntry>,
+    /// Folders and files whose own name the vault made portable.
+    pub(crate) renamed: usize,
+}
+
 #[derive(Debug)]
 pub(crate) enum PlannedZipEntry {
     Directory(String),
     File {
         index: usize,
+        /// Its path in the vault.
         logical: String,
+        /// Its path from the vault's top as the archive names it.
+        raw: String,
         /// The size its entry declares.
         size: u64,
     },
-    /// `.upriv-config/config.toml`.
+    /// `.upriv-meta/config.toml`.
     Settings {
         index: usize,
     },
-    /// `.upriv-config/.upriv-workspace.json`.
+    /// `.upriv-meta/.upriv-workspace.json`.
     Workspace {
         index: usize,
         /// The size its entry declares.
@@ -151,11 +160,13 @@ fn is_upriv_store_entry(name: &str) -> bool {
 }
 
 /// The package of a plain-text export: a two-folder export package
-/// (`<outer>/<vault>/` + optional `<outer>/.upriv-config/`) or a re-packed
-/// single-folder package (`<vault>/` + `.upriv-config/`), when the zip's
-/// comment says it is one or `.upriv-config/` sits beside its vault folder.
-/// Its vault folder is the vault's root. A zip of documents a person packed
-/// has no such package, even when it has the same shape.
+/// (`<outer>/<vault>/` + optional `<outer>/.upriv-meta/`) or a re-packed
+/// single-folder package (`<vault>/` + `.upriv-meta/`), when the zip's
+/// comment says it is one, or `.upriv-meta/` sits beside its vault folder
+/// and holds no `.upriv-backup.json`: a backup, or an export of one, carries
+/// that folder too (`super::backup_meta`). Its vault folder is the vault's
+/// root. A zip of documents a person packed has no such package, even when
+/// it has the same shape.
 fn plain_text_package(entries: &[ZipEntryMeta], exported: bool) -> Option<Package> {
     let members = || {
         entries
@@ -164,12 +175,16 @@ fn plain_text_package(entries: &[ZipEntryMeta], exported: bool) -> Option<Packag
             .map(|entry| (entry.name.as_str(), entry.is_dir))
     };
     let check = |package: Package| {
-        let config_folder = package.beside(EXPORT_CONFIG_DIR);
-        let carries_config = entries.iter().any(|entry| {
-            let name = normalize_entry_name(&entry.name);
-            name == config_folder || package.config(&name).is_some()
-        });
-        (exported || carries_config).then_some(package)
+        let meta_folder = package.beside(META_DIR);
+        let backup_meta = package.beside(&backup_meta_path());
+        let names = || {
+            entries
+                .iter()
+                .map(|entry| normalize_entry_name(&entry.name))
+        };
+        let carries_meta = names().any(|name| name == meta_folder || package.meta(&name).is_some());
+        let backup = names().any(|name| name == backup_meta);
+        (exported || (carries_meta && !backup)).then_some(package)
     };
     if let Some(package) = Package::find_two_folder(members()).and_then(check) {
         return Some(package);
@@ -188,7 +203,7 @@ fn shared_root<'a>(entries: &[(&ZipEntryMeta, &'a str)]) -> Option<&'a str> {
             None if entry.is_dir => name,
             None => return None,
         };
-        if top == EXPORT_CONFIG_DIR {
+        if top == META_DIR {
             return None;
         }
         match root {
@@ -209,7 +224,8 @@ fn strip_root<'a>(name: &'a str, root: Option<&str>) -> Option<&'a str> {
 }
 
 /// A store zip when it holds a store envelope ([`StoreEnvelope`]) and is no
-/// plain-text export. Otherwise a files zip, or an error.
+/// plain-text export ([`plain_text_package`]): a backup, an export of one,
+/// and a vault's `-upriv.zip` all are. Otherwise a files zip, or an error.
 pub(crate) fn classify_zip_entries(
     entries: &[ZipEntryMeta],
     source_len: u64,
@@ -253,7 +269,7 @@ fn probe_reader<R: Read + Seek>(reader: R, source_len: u64) -> Result<ImportZipP
         workspace: false,
         vault_name: None,
     };
-    for entry in plan_files_zip(&entries, source_len, exported)? {
+    for entry in plan_files_zip(&entries, source_len, exported)?.entries {
         match entry {
             PlannedZipEntry::Settings { index } => {
                 let mut file = archive.by_index(index).map_err(zip_error)?;
@@ -296,13 +312,16 @@ fn is_plain_text_export<R: Read + Seek>(archive: &ZipArchive<R>) -> bool {
 
 /// Decide vault paths before any vault is created. `exported` is a zip this
 /// app wrote. A plain-text export's vault folder is the vault root
-/// ([`plain_text_package`]), and only it carries `.upriv-config/`; a zip of
-/// documents loses one shared top folder.
+/// ([`plain_text_package`]), and only its `.upriv-meta/` is read, for the
+/// settings and layout it carries; a zip of documents loses one shared top
+/// folder. Every name takes the one the vault
+/// gives it ([`ImportNames`]), in the archive's order; an archive that names
+/// one path twice is refused.
 pub(crate) fn plan_files_zip(
     entries: &[ZipEntryMeta],
     source_len: u64,
     exported: bool,
-) -> Result<Vec<PlannedZipEntry>> {
+) -> Result<ZipPlan> {
     let package = plain_text_package(entries, exported);
     let mut usable = Vec::new();
     for entry in entries {
@@ -311,9 +330,6 @@ pub(crate) fn plan_files_zip(
         // rest of the archive still imports.
         if name.is_empty() || is_os_junk(&name) || entry.symlink {
             continue;
-        }
-        if sevenz_member_name_unsafe(&name) {
-            return Err(archive_invalid("refusing an unsafe zip entry path"));
         }
         if package.is_none() && is_upriv_store_entry(&name) {
             return Err(archive_invalid(
@@ -334,25 +350,26 @@ pub(crate) fn plan_files_zip(
     let limit = source_len.saturating_mul(FILES_ZIP_EXPAND_FACTOR);
     let mut declared = 0u64;
     let mut seen = HashSet::new();
+    let mut names = ImportNames::new(true);
     let mut planned = Vec::new();
     for (entry, name) in &usable {
         let logical = match &package {
             Some(package) => {
                 // What the export carries about the vault, beside its folder.
-                if let Some(file) = package.config(name) {
+                if let Some(file) = package.meta(name) {
                     if !entry.is_dir {
-                        match config_member(file) {
-                            ConfigMember::Settings => {
+                        match meta_member(file) {
+                            MetaMember::Settings => {
                                 planned.push(PlannedZipEntry::Settings { index: entry.index })
                             }
-                            ConfigMember::Workspace => {
+                            MetaMember::Workspace => {
                                 declare(&mut declared, entry.declared_size, limit)?;
                                 planned.push(PlannedZipEntry::Workspace {
                                     index: entry.index,
                                     size: entry.declared_size,
                                 })
                             }
-                            ConfigMember::Other => {}
+                            MetaMember::Other => {}
                         }
                     }
                     continue;
@@ -361,30 +378,31 @@ pub(crate) fn plan_files_zip(
             }
             None => strip_root(name, root),
         };
-        let Some(logical) = logical else {
+        let Some(raw) = logical else {
             continue;
         };
-        if is_skipped_on_import(logical) {
+        if is_skipped_on_import(raw) {
             continue;
         }
-        if is_reserved_logical(logical) {
-            return Err(archive_invalid("reserved internal file in files .zip"));
-        }
-        if !seen.insert(logical.to_string()) {
+        if !seen.insert(raw.to_string()) {
             return Err(archive_invalid("duplicate path in files .zip"));
         }
         if entry.is_dir {
-            planned.push(PlannedZipEntry::Directory(logical.to_string()));
+            planned.push(PlannedZipEntry::Directory(names.folder(raw)));
             continue;
         }
         declare(&mut declared, entry.declared_size, limit)?;
         planned.push(PlannedZipEntry::File {
             index: entry.index,
-            logical: logical.to_string(),
+            logical: names.file(raw),
+            raw: raw.to_string(),
             size: entry.declared_size,
         });
     }
-    Ok(planned)
+    Ok(ZipPlan {
+        entries: planned,
+        renamed: names.renamed(),
+    })
 }
 
 /// Count `size` toward what the import reads, which may not pass `limit`.
@@ -549,6 +567,7 @@ fn ingest_planned<R: Read + Seek>(
                 index,
                 logical,
                 size,
+                ..
             } => {
                 if let Some((parent, _)) = logical.rsplit_once('/') {
                     fs_ensure_folder_path_staged(root, vault_id, parent, &mut folders)?;
@@ -593,11 +612,11 @@ fn import_reader<R: Read + Seek>(
     let mut archive =
         ZipArchive::new(source).map_err(|error| map_zip_error(error, &source_failed))?;
     let entries = collect_entries(&mut archive, &source_failed)?;
-    let planned = plan_files_zip(&entries, source_len, is_plain_text_export(&archive))?;
+    let plan = plan_files_zip(&entries, source_len, is_plain_text_export(&archive))?;
     ensure_archive_fits(
         root,
-        planned.iter().filter_map(|entry| match entry {
-            PlannedZipEntry::File { logical, size, .. } => Some((logical.as_str(), *size)),
+        plan.entries.iter().filter_map(|entry| match entry {
+            PlannedZipEntry::File { raw, size, .. } => Some((raw.as_str(), *size)),
             _ => None,
         }),
     )?;
@@ -609,17 +628,22 @@ fn import_reader<R: Read + Seek>(
             &[("count", links.to_string().as_str())],
         );
     }
-    fill_new_vault(root, config, new_password, cost, job, |id| {
+    let filled = fill_new_vault(root, config, new_password, cost, job, |id| {
         let layout = ingest_planned(
             root,
             id,
             &mut archive,
-            &planned,
+            &plan.entries,
             extras.keep_workspace,
             &source_failed,
             job,
         )?;
         extras.seal(root, id, layout)
+    })?;
+    log_renamed(plan.renamed);
+    Ok(ImportedVault {
+        renamed: plan.renamed,
+        ..filled
     })
 }
 
@@ -692,7 +716,7 @@ mod tests {
     use crate::test_support::FAST_KDF;
 
     fn plan(entries: &[ZipEntryMeta], source_len: u64) -> Result<Vec<PlannedZipEntry>> {
-        plan_files_zip(entries, source_len, false)
+        plan_files_zip(entries, source_len, false).map(|plan| plan.entries)
     }
 
     fn classify(entries: &[ZipEntryMeta], source_len: u64) -> Result<ZipImportClass> {
@@ -774,29 +798,29 @@ mod tests {
     }
 
     #[test]
-    fn the_config_folder_is_read_only_beside_a_plain_text_exports_vault_folder() {
+    fn the_meta_folder_is_read_only_beside_a_plain_text_exports_vault_folder() {
         let two_folder = plan(
             &[
-                meta(0, "Notes-plain-text/.upriv-config/", true, 0),
-                meta(1, "Notes-plain-text/.upriv-config/config.toml", false, 5),
+                meta(0, "Notes-plain-text/.upriv-meta/", true, 0),
+                meta(1, "Notes-plain-text/.upriv-meta/config.toml", false, 5),
                 meta(
                     2,
-                    "Notes-plain-text/.upriv-config/.upriv-workspace.json",
+                    "Notes-plain-text/.upriv-meta/.upriv-workspace.json",
                     false,
                     5,
                 ),
-                meta(3, "Notes-plain-text/.upriv-config/README.md", false, 5),
-                meta(4, "Notes-plain-text/.upriv-config/unknown.txt", false, 5),
+                meta(3, "Notes-plain-text/.upriv-meta/README.md", false, 5),
+                meta(4, "Notes-plain-text/.upriv-meta/unknown.txt", false, 5),
                 // A vault never holds the name, so inside the vault folder it is skipped.
                 meta(
                     5,
-                    "Notes-plain-text/notes/.upriv-config/config.toml",
+                    "Notes-plain-text/notes/.upriv-meta/config.toml",
                     false,
                     5,
                 ),
                 meta(
                     6,
-                    "Notes-plain-text/notes/docs/.upriv-config/config.toml",
+                    "Notes-plain-text/notes/docs/.upriv-meta/config.toml",
                     false,
                     5,
                 ),
@@ -813,14 +837,14 @@ mod tests {
                 "docs/hi.txt".to_string()
             ]
         );
-        // Re-packed without the outer folder: `.upriv-config/` at root beside the vault folder.
+        // Re-packed without the outer folder: `.upriv-meta/` at root beside the vault folder.
         let one_folder = plan(
             &[
-                meta(0, ".upriv-config/", true, 0),
-                meta(1, ".upriv-config/config.toml", false, 5),
-                meta(2, ".upriv-config/.upriv-workspace.json", false, 5),
-                meta(3, ".upriv-config/README.md", false, 5),
-                meta(4, "notes/.upriv-config/config.toml", false, 5),
+                meta(0, ".upriv-meta/", true, 0),
+                meta(1, ".upriv-meta/config.toml", false, 5),
+                meta(2, ".upriv-meta/.upriv-workspace.json", false, 5),
+                meta(3, ".upriv-meta/README.md", false, 5),
+                meta(4, "notes/.upriv-meta/config.toml", false, 5),
                 meta(5, "notes/docs/hi.txt", false, 5),
             ],
             100,
@@ -834,10 +858,10 @@ mod tests {
                 "docs/hi.txt".to_string()
             ]
         );
-        // A zip of documents carries no settings: its `.upriv-config/` stays out.
+        // A zip of documents carries no settings: its `.upriv-meta/` stays out.
         let documents = plan(
             &[
-                meta(0, "Notes/.upriv-config/config.toml", false, 5),
+                meta(0, "Notes/.upriv-meta/config.toml", false, 5),
                 meta(1, "Notes/docs/hi.txt", false, 5),
                 meta(2, "Notes/readme.txt", false, 5),
             ],
@@ -862,7 +886,7 @@ mod tests {
             Some("notes".to_string())
         );
         assert_eq!(
-            logicals(&plan_files_zip(&exported, 100, true).unwrap()),
+            logicals(&plan_files_zip(&exported, 100, true).unwrap().entries),
             vec!["docs/hi.txt".to_string()]
         );
         // The same shape a person packed is documents, with no name of its own.
@@ -877,7 +901,7 @@ mod tests {
     fn a_vault_copy_inside_a_plain_text_export_is_a_document() {
         for entries in [
             [
-                meta(0, "Notes-plain-text/.upriv-config/README.md", false, 5),
+                meta(0, "Notes-plain-text/.upriv-meta/README.md", false, 5),
                 meta(
                     1,
                     "Notes-plain-text/notes/store/header/vault.header",
@@ -886,7 +910,7 @@ mod tests {
                 ),
             ],
             [
-                meta(0, ".upriv-config/README.md", false, 5),
+                meta(0, ".upriv-meta/README.md", false, 5),
                 meta(1, "notes/store/header/vault.header", false, 5),
             ],
         ] {
@@ -919,10 +943,12 @@ mod tests {
 
     #[test]
     fn classifies_a_store_zip_separately_from_documents() {
-        assert_eq!(
-            classify(&[meta(0, "store/header/vault.header", false, 4)], 100).unwrap(),
-            ZipImportClass::Store
-        );
+        // A store at the zip root sits in no vault folder, so it is no store
+        // zip, and its ciphertext is no document either.
+        assert!(matches!(
+            classify(&[meta(0, "store/header/vault.header", false, 4)], 100),
+            Err(UprivError::ImportArchiveInvalid { .. })
+        ));
         assert_eq!(
             classify(&[meta(0, "Notes/docs/hi.txt", false, 4)], 100).unwrap(),
             ZipImportClass::Files
@@ -983,11 +1009,43 @@ mod tests {
     }
 
     #[test]
-    fn refuses_traversal_reserved_names_and_expansion() {
-        assert!(plan(&[meta(0, "Notes/../secret.txt", false, 1)], 100).is_err());
-        assert!(plan(&[meta(0, ".upriv-workspace.json", false, 1)], 100).is_err());
-        assert!(plan(&[meta(0, "upriv-seed.txt", false, 1)], 100).is_err());
-        assert!(plan(&[meta(0, "docs/.upriv-workspace.json", false, 1)], 100).is_err());
+    fn names_are_made_portable_and_upriv_s_own_take_a_number() {
+        let plan = plan_files_zip(
+            &[
+                meta(0, "Notes/../secret.txt", false, 1),
+                meta(1, "Notes/.upriv-workspace.json", false, 1),
+                meta(2, "Notes/upriv-seed.txt", false, 1),
+                meta(3, "Notes/docs/.upriv-workspace.json", false, 1),
+                meta(4, "Notes/a:b.txt", false, 1),
+                meta(5, "Notes/a_b.txt", false, 1),
+                meta(6, "Notes/x:y/", true, 0),
+                meta(7, "Notes/x_y/c.txt", false, 1),
+            ],
+            100,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            logicals(&plan.entries),
+            vec![
+                "_/secret.txt",
+                ".upriv-workspace_2.json",
+                "upriv-seed_2.txt",
+                "docs/.upriv-workspace_2.json",
+                "a_b.txt",
+                "a_b_2.txt",
+                "x_y",
+                "x_y/c.txt",
+            ]
+        );
+        // `..`, `a:b.txt`, and `x:y`; a number is not a change of name.
+        assert_eq!(plan.renamed, 3);
+    }
+
+    #[test]
+    fn refuses_a_path_named_twice_and_expansion() {
+        let twice = [meta(0, "a.txt", false, 1), meta(1, "a.txt", false, 1)];
+        assert!(plan(&twice, 100).is_err());
         assert!(plan(&[meta(0, "big.txt", false, 10_000)], 10).is_err());
     }
 

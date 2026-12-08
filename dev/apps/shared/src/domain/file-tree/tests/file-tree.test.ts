@@ -4,7 +4,6 @@ import {
   LOGICAL_FILE_NAME_MAX_BYTES,
   liveFileNameError,
   persistLogicalFileName,
-  sanitizeLogicalFileName,
   acceptedLogicalFileName,
   validateFileName,
 } from "../fileNameValidation";
@@ -16,6 +15,7 @@ import {
   importPathSegments,
   resolveImportDestination,
 } from "../importPaths";
+import { portableName } from "../portableName";
 import {
   TREE_SPLIT_MIN_PERCENT,
   clampCanonicalTreeSplitPercent,
@@ -115,73 +115,6 @@ describe("liveFileNameError", () => {
   });
 });
 
-describe("sanitizeLogicalFileName", () => {
-  it("keeps a valid original name", () => {
-    expect(sanitizeLogicalFileName("My  Notes.md")).toBe("My  Notes.md");
-  });
-
-  it.each([
-    "My  Notes.md",
-    "café.txt",
-    "日本語.md",
-    "🎉.png",
-    "it's ok.md",
-    "report (final).md",
-    "a,b;c.md",
-    ".env",
-    "README",
-  ])("does not rewrite %s", (name) => {
-    expect(sanitizeLogicalFileName(name)).toBe(name);
-  });
-
-  it.each([
-    ["Notes: 2026.md", "Notes_ 2026.md"],
-    ["file?.md", "file_.md"],
-    ["file|.md", "file_.md"],
-    ['say "hi".txt', "say _hi_.txt"],
-    ["a<b>c.txt", "a_b_c.txt"],
-    ["a\\b.txt", "a_b.txt"],
-    ["a/b.txt", "a_b.txt"],
-    ["star*.md", "star_.md"],
-    ["tab\there.md", "tab_here.md"],
-  ])("replaces only OS-forbidden characters in %s", (raw, expected) => {
-    expect(sanitizeLogicalFileName(raw)).toBe(expected);
-  });
-
-  it("rewrites reserved Windows stems, keeping the original case", () => {
-    expect(sanitizeLogicalFileName("CON.txt")).toBe("CON_.txt");
-    expect(sanitizeLogicalFileName("con.txt")).toBe("con_.txt");
-    expect(sanitizeLogicalFileName("NUL")).toBe("NUL_");
-    expect(sanitizeLogicalFileName("COM1.md")).toBe("COM1_.md");
-    expect(sanitizeLogicalFileName("AUX.")).toBe("AUX_");
-  });
-
-  it("does not treat CON_ as reserved after a forbidden-char rewrite", () => {
-    expect(sanitizeLogicalFileName("CON:.txt")).toBe("CON_.txt");
-  });
-
-  it("truncates to 255 bytes and keeps a short extension", () => {
-    const tooLong = `${"n".repeat(300)}.md`;
-    const next = sanitizeLogicalFileName(tooLong);
-    expect(next.length).toBe(LOGICAL_FILE_NAME_MAX_BYTES);
-    expect(next).toBe(`${"n".repeat(LOGICAL_FILE_NAME_MAX_BYTES - 3)}.md`);
-  });
-
-  it("truncates between characters, never inside one", () => {
-    // 84 three-byte characters and `.md` make 255 bytes.
-    expect(sanitizeLogicalFileName(`${"名".repeat(100)}.md`)).toBe(`${"名".repeat(84)}.md`);
-    // 63 four-byte characters make 252 bytes; a 64th would not fit.
-    expect(sanitizeLogicalFileName("🎉".repeat(70))).toBe("🎉".repeat(63));
-  });
-
-  it("falls back when the name is only dots", () => {
-    expect(sanitizeLogicalFileName("..")).toBe("file");
-    expect(sanitizeLogicalFileName("..", "folder")).toBe("folder");
-    expect(sanitizeLogicalFileName("...")).toBe("file");
-    expect(sanitizeLogicalFileName("   ", "folder")).toBe("folder");
-  });
-});
-
 describe("fileNameErrorI18nKey", () => {
   it("maps duplicate to the vault name key", () => {
     expect(fileNameErrorI18nKey("duplicate")).toBe("vault.name.duplicate");
@@ -234,7 +167,7 @@ describe("resolveImportDestination", () => {
     expect(created).toEqual(["//docs"]);
   });
 
-  it("sanitizes OS-illegal segments instead of skipping the file", async () => {
+  it("hands each name to core as it reads, which makes it portable", async () => {
     const created: string[] = [];
     const result = await resolveImportDestination(
       "v",
@@ -242,18 +175,22 @@ describe("resolveImportDestination", () => {
       "Notes: 2026/file?.md",
       (_id, parent, name) => {
         created.push(name);
-        return parent === "/" ? `/${name}` : `${parent}/${name}`;
+        return asCore(parent, name);
       },
     );
-    expect(result).toEqual({ parentPath: "/Notes_ 2026", fileName: "file_.md" });
-    expect(created).toEqual(["Notes_ 2026"]);
+    expect(result).toEqual({ parentPath: "/Notes_ 2026", fileName: "file?.md" });
+    expect(created).toEqual(["Notes: 2026"]);
   });
 
-  it("rewrites .. so import cannot walk out of the vault", async () => {
-    const result = await resolveImportDestination("v", "/", "../x.md", (_id, parent, name) => {
-      return parent === "/" ? `/${name}` : `${parent}/${name}`;
-    });
-    expect(result).toEqual({ parentPath: "/folder", fileName: "x.md" });
+  it("lets core name a .. segment, so an import cannot walk out of the vault", async () => {
+    const result = await resolveImportDestination("v", "/", "../x.md", (_id, parent, name) =>
+      asCore(parent, name),
+    );
+    expect(result).toEqual({ parentPath: "/_", fileName: "x.md" });
+  });
+
+  it("answers no place once a folder is gone", async () => {
+    expect(await resolveImportDestination("v", "/", "gone/x.md", () => null)).toBeNull();
   });
 
   it("keeps double spaces in every segment when nothing is illegal", async () => {
@@ -282,21 +219,31 @@ describe("resolveImportDestination", () => {
       "docs\\Notes: 2026\\a.md",
       (_id, parent, name) => {
         created.push(name);
-        return parent === "/" ? `/${name}` : `${parent}/${name}`;
+        return asCore(parent, name);
       },
     );
     expect(result).toEqual({ parentPath: "/docs/Notes_ 2026", fileName: "a.md" });
-    expect(created).toEqual(["docs", "Notes_ 2026"]);
+    expect(created).toEqual(["docs", "Notes: 2026"]);
   });
 });
 
+/** The folder core makes for `name` in `parent`: its portable name. */
+function asCore(parent: string, name: string): string {
+  return parent === "/" ? `/${portableName(name)}` : `${parent}/${portableName(name)}`;
+}
+
 describe("foldersToExpandForImportBatch", () => {
-  it("opens each folder once", () => {
-    expect(foldersToExpandForImportBatch("/", ["a/b/c.md", "a/d.md", "e.md"])).toEqual([
-      "/",
-      "/a",
-      "/a/b",
-    ]);
+  it("opens each folder once and skips internal import paths", () => {
+    expect(
+      foldersToExpandForImportBatch("/", [
+        "a/b/c.md",
+        "a/d.md",
+        "e.md",
+        ".upriv-meta/config.toml",
+        ".upriv-meta\\config.toml",
+        "sub\\.upriv-plain-marker",
+      ]),
+    ).toEqual(["/", "/a", "/a/b"]);
   });
 });
 
@@ -307,7 +254,7 @@ describe("foldersToExpandOnImport", () => {
     expect(foldersToExpandOnImport("/", "a   b/c.md")).toEqual(["/", "/a   b"]);
   });
 
-  it("uses sanitized folder segments so the UI expands the stored path", () => {
+  it("uses portable folder segments so the UI expands the stored path", () => {
     expect(foldersToExpandOnImport("/", "Notes: 2026/a.md")).toEqual(["/", "/Notes_ 2026"]);
     expect(importPathSegments("docs\\a.md")).toEqual(["docs", "a.md"]);
     expect(foldersToExpandOnImport("/", "docs\\sub\\a.md")).toEqual(["/", "/docs", "/docs/sub"]);

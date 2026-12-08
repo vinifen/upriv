@@ -23,7 +23,7 @@ export const VAULT_EXPORT_PROGRESS_COPY: JobProgressCopy = {
   finishing: "vault.export.dialog.finishing",
 };
 
-/** What `.upriv-config/` carries in a `.7z` or a plain-text `.zip`. */
+/** What `.upriv-meta/` carries in a `.7z` or a plain-text `.zip`. */
 export interface VaultExportInclude {
   /** The file manager layout (`.upriv-workspace.json`). */
   workspace: boolean;
@@ -186,7 +186,7 @@ const EXPORT_KIND_SUFFIX: Record<VaultExportFormat, string> = {
  * the **display name**, not the registry id) and what it holds:
  * `{name}-upriv.zip`, `{name}-plain-text.zip`, `{name}-sevenzip.7z`. Inside,
  * an outer folder named like the file holds the vault in a folder named after
- * its id (with optional `.upriv-config/` beside it), so renaming the file
+ * its id (with optional `.upriv-meta/` beside it), so renaming the file
  * never renames the vault. While that name is taken core adds the next free
  * `number` after an underscore (`{name}-upriv_2.zip`, `export_stem`,
  * `NumberedExportName`).

@@ -174,9 +174,13 @@ pub(super) fn check_readable(dir: &Path, limit: Duration) -> FolderState {
     .unwrap_or(FolderState::NotResponding)
 }
 
-/// Size of the next zip of this vault.
-pub(super) fn zip_bytes_of(vault_dir: &Path) -> Option<u64> {
-    super::zip_io::store_zip_bytes(&vault_dir.join(crate::paths::STORE_DIR_NAME)).ok()
+/// Size of the next zip of the vault `vault_id`.
+pub(super) fn zip_bytes_of(vault_dir: &Path, vault_id: &str) -> Option<u64> {
+    super::zip_io::store_zip_bytes(
+        &vault_dir.join(crate::paths::STORE_DIR_NAME),
+        &super::zip_io::StoreEnvelope::backup(vault_id),
+    )
+    .ok()
 }
 
 #[cfg(test)]

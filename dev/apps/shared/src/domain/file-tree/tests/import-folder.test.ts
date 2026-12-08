@@ -70,7 +70,7 @@ describe("folder import name policy", () => {
     expect(getVaultFileContent(VAULT, "/Viagem  2026/ok.md")?.content).toBe("ok");
   });
 
-  it("rewrites only OS-illegal segments and reuses the sanitized folder", async () => {
+  it("makes only names a system cannot hold portable, and joins the folder they share", async () => {
     const { paths, skipped } = await importRelativeTree([
       { relativePath: "Notes: 2026/dia 1.md", content: "one" },
       { relativePath: "Notes: 2026/dia 2.md", content: "two" },
@@ -107,7 +107,7 @@ describe("folder import name policy", () => {
     ]);
   });
 
-  it("rewrites reserved Windows files and suffixes collisions after sanitizing", async () => {
+  it("marks Windows device names and numbers names equal once portable", async () => {
     const { paths, skipped } = await importRelativeTree([
       { relativePath: "pack/CON.txt", content: "con" },
       { relativePath: "pack/file?.md", content: "q" },
@@ -126,17 +126,17 @@ describe("folder import name policy", () => {
     expect(findNode(getVaultFileTree(VAULT), "/empty")).toBeNull();
   });
 
-  it("skips the reserved workspace snapshot name", async () => {
+  it("numbers a file named as Upriv's own, as a name already taken", async () => {
     const { paths, skipped } = await importRelativeTree([
       { relativePath: ".upriv-workspace.json", content: "{}" },
       { relativePath: "readme.md", content: "hi" },
     ]);
-    expect(skipped).toBe(1);
-    expect(paths).toEqual(["/readme.md"]);
+    expect(skipped).toBe(0);
+    expect(paths).toEqual(["/.upriv-workspace_2.json", "/readme.md"]);
     expect(findNode(getVaultFileTree(VAULT), "/.upriv-workspace.json")).toBeNull();
   });
 
-  it("expands ancestors using sanitized folder names", () => {
+  it("expands ancestors using portable folder names", () => {
     expect(foldersToExpandOnImport("/", "Notes: 2026/a.md")).toEqual(["/", "/Notes_ 2026"]);
     expect(foldersToExpandOnImport("/", "Viagem  2026/fotos/a.jpg")).toEqual([
       "/",
@@ -153,14 +153,18 @@ describe("folder import name policy", () => {
     expect(paths).toEqual(["/Viagem  2026/fotos/praia.jpg"]);
   });
 
-  it("refuses slash names so joinPath cannot invent extra segments", () => {
+  it("refuses a name a person types that a system cannot hold", () => {
     expect(createVaultFile(VAULT, "/", "a/b.md")).toBeNull();
     expect(createVaultFolder(VAULT, "/", "a\\b")).toBeNull();
-    expect(ensureVaultFolder(VAULT, "/", "Notes: x")).toBeNull();
-    expect(importVaultFile(VAULT, "/", "file?.md", "x")).toBeNull();
     const path = createVaultFile(VAULT, "/", "ok.md");
     expect(renameVaultPath(VAULT, path!, "bad:name.md")).toBeNull();
     expect(findNode(getVaultFileTree(VAULT), "/ok.md")?.type).toBe("file");
+  });
+
+  it("makes an imported name portable, so joinPath cannot invent extra segments", () => {
+    expect(ensureVaultFolder(VAULT, "/", "Notes: x")).toBe("/Notes_ x");
+    expect(importVaultFile(VAULT, "/", "a/b.md", "x")).toBe("/a_b.md");
+    expect(importVaultFile(VAULT, "/", "file?.md", "x")).toBe("/file_.md");
   });
 
   it("keeps double spaces when creating a file", () => {

@@ -220,15 +220,17 @@ class UprivCoreModule : Module() {
     }
 
     /**
-     * Stream one `content://` document into the open import session, as the
-     * job `job` (`job_cancel` stops it). Returns the UniFFI JSON envelope.
-     * Does not copy the file into app cache.
+     * Stream one `content://` document into the open vault, under `name` in
+     * the folder `parentPath` or the first free name core gives there, as the
+     * job `job` (`job_cancel` stops it). Returns the UniFFI JSON envelope,
+     * whose result names the path the document took. Does not copy the file
+     * into app cache.
      */
-    AsyncFunction("importContentUri") Coroutine { vaultId: String, logicalPath: String, contentUri: String, job: String ->
+    AsyncFunction("importContentUri") Coroutine { vaultId: String, parentPath: String, name: String, contentUri: String, job: String ->
       ensureRuntimeConfigured()
       val context = requireContext()
       withContext(CoreLanes.importFiles) {
-        streamContentUri(context, vaultId, logicalPath, contentUri, job)
+        streamContentUri(context, vaultId, parentPath, name, contentUri, job)
       }
     }
 
@@ -431,6 +433,15 @@ private fun envelopeOk(raw: String): Boolean {
   }
 }
 
+/** The path an import envelope says its document took. */
+private fun importedPath(raw: String): String? {
+  return try {
+    org.json.JSONObject(raw).optJSONObject("result")?.optString("path")?.takeIf { it.isNotEmpty() }
+  } catch (_: Exception) {
+    null
+  }
+}
+
 /**
  * Hand the content file to Rust as a file descriptor. A provider that cannot
  * open a descriptor is copied through a pipe, which holds only a small buffer.
@@ -438,7 +449,8 @@ private fun envelopeOk(raw: String): Boolean {
 private fun streamContentUri(
   context: Context,
   vaultId: String,
-  logicalPath: String,
+  parentPath: String,
+  name: String,
   contentUri: String,
   job: String,
 ): String {
@@ -453,7 +465,7 @@ private fun streamContentUri(
   if (descriptor != null) {
     val fd = descriptor.detachFd()
     descriptor.close()
-    return importContentFd(vaultId, logicalPath, fd, job)
+    return importContentFd(vaultId, parentPath, name, fd, job)
   }
   val input =
     try {
@@ -486,7 +498,7 @@ private fun streamContentUri(
   val readFd = readSide.detachFd()
   val imported =
     try {
-      importContentFd(vaultId, logicalPath, readFd, job)
+      importContentFd(vaultId, parentPath, name, readFd, job)
     } catch (_: Exception) {
       // Rust takes the descriptor only after this call is entered. Closing it
       // here unblocks the writer when the call never reached Rust.
@@ -499,18 +511,18 @@ private fun streamContentUri(
   if (failed != null && envelopeOk(imported)) {
     // Closing the pipe is a normal end of file, so Rust stores the bytes it
     // already read. Drop that partial document before the batch seals it.
-    discardPartialImport(vaultId, logicalPath)
+    importedPath(imported)?.let { path -> discardPartialImport(vaultId, path) }
     return rpcError("import_source_unreadable", "could not read the import file")
   }
   return imported
 }
 
-/** Remove a document staged from a pipe that closed early. */
-private fun discardPartialImport(vaultId: String, logicalPath: String) {
+/** Remove a document staged from a pipe that closed early, at `path`. */
+private fun discardPartialImport(vaultId: String, path: String) {
   val params =
     org.json.JSONObject()
       .put("id", vaultId)
-      .put("paths", org.json.JSONArray().put(logicalPath))
+      .put("paths", org.json.JSONArray().put(path))
       .toString()
   runCatching { invoke("vault_fs_delete", params) }
 }

@@ -1,5 +1,5 @@
-import { sanitizeLogicalFileName } from "./fileNameValidation";
 import { importPathSegments } from "./importPaths";
+import { firstFreeName, isSkippedOnImport, isUprivName, portableName } from "./portableName";
 import { addChild, isDescendantPath, uniqueName } from "./treeOps";
 import type { FileTreeNode } from "./types";
 import { fileBaseName, findNode, joinPath } from "./treeUtils";
@@ -63,9 +63,11 @@ type ImportPlan = {
 };
 
 /**
- * Planned vault paths for a drop/picker batch — same sanitizing as
- * `resolveImportDestination`, and the same unique file names as
- * `fs_create_file`, in batch order. An existing file is not marked pending.
+ * Planned vault paths for a drop/picker batch, named as core names them, in
+ * batch order: every name made portable (`portableName`), a folder joining
+ * the folder of its name or numbered when a file or Upriv holds it (as
+ * `fs_ensure_folder`), and a file numbered when its name is taken (as
+ * `fs_import_os_file`). An existing file is not marked pending.
  */
 export function planPendingImport(
   parentPath: string,
@@ -86,40 +88,41 @@ export function planPendingImport(
     childrenAt(tree, parent).find((child) => child.name === name)?.type ?? null;
 
   const byPath = new Map<string, PendingImportEntry>();
+  // What the vault or this batch holds at a path.
+  const kindAt = (parent: string, name: string): FileTreeNode["type"] | null =>
+    childKind(parent, name) ?? byPath.get(joinPath(parent, name))?.type ?? null;
   const filePaths: (string | null)[] = [];
   for (const relative of relativePaths) {
     const segments = importPathSegments(relative);
-    if (segments.length === 0) {
+    if (segments.length === 0 || isSkippedOnImport(segments.join("/"))) {
       filePaths.push(null);
       continue;
     }
     let current = parentPath;
-    let blocked = false;
     for (let index = 0; index < segments.length; index += 1) {
-      const isFile = index === segments.length - 1;
-      const raw = sanitizeLogicalFileName(segments[index] ?? "", isFile ? "file" : "folder");
-      if (!isFile) {
-        if (childKind(current, raw) === "file") {
-          blocked = true;
-          break;
-        }
-        const next = joinPath(current, raw);
-        if (childKind(current, raw) !== "folder") {
-          const existing = byPath.get(next);
-          if (!existing || existing.type === "file") {
-            byPath.set(next, { path: next, type: "folder", sessionId });
-          }
-          if (!takenAt(current).includes(raw)) takenAt(current).push(raw);
+      const portable = portableName(segments[index] ?? "");
+      if (index < segments.length - 1) {
+        const folder = current;
+        const name = firstFreeName(
+          portable,
+          true,
+          (candidate) =>
+            isUprivName(joinPath(folder, candidate)) || kindAt(folder, candidate) === "file",
+        );
+        const next = joinPath(current, name);
+        if (kindAt(current, name) !== "folder") {
+          byPath.set(next, { path: next, type: "folder", sessionId });
+          takenAt(current).push(name);
         }
         current = next;
         continue;
       }
-      const name = uniqueName(takenAt(current), raw);
-      if (!takenAt(current).includes(name)) takenAt(current).push(name);
+      const name = uniqueName(takenAt(current), portable, current);
+      takenAt(current).push(name);
       current = joinPath(current, name);
       byPath.set(current, { path: current, type: "file", sessionId });
     }
-    filePaths.push(blocked ? null : current === parentPath ? null : current);
+    filePaths.push(current === parentPath ? null : current);
   }
   return { entries: [...byPath.values()], filePaths };
 }
@@ -168,9 +171,10 @@ export function importPlanFolders(parentPath: string, relativePaths: readonly st
   const folders = new Set<string>([parentPath]);
   for (const relative of relativePaths) {
     const segments = importPathSegments(relative);
+    if (segments.length === 0 || isSkippedOnImport(segments.join("/"))) continue;
     let current = parentPath;
     for (const segment of segments.slice(0, -1)) {
-      current = joinPath(current, sanitizeLogicalFileName(segment, "folder"));
+      current = joinPath(current, portableName(segment));
       folders.add(current);
     }
   }

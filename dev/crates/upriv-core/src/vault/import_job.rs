@@ -30,6 +30,9 @@ pub struct ImportedVault {
     /// Items the walk found that cannot be imported, which the person chose
     /// to leave out.
     pub left_out: usize,
+    /// Folders and files whose own name the vault made portable
+    /// ([`crate::store::portable_name`]), counted for the toast.
+    pub renamed: usize,
     /// Files the copy had already failed to read, named for the end window.
     /// A stop names the ones that had failed and does not try them again;
     /// the files it kept out are counted in `not_reached`, never named.
@@ -92,6 +95,7 @@ pub(super) fn fill_new_vault(
     Ok(ImportedVault {
         id,
         left_out: 0,
+        renamed: 0,
         unreadable: ImportUnreadable::default(),
         stopped: false,
         not_reached: 0,
@@ -121,6 +125,7 @@ fn end_unfinished_fill(
             Ok(ImportedVault {
                 id: vault_id.to_string(),
                 left_out: 0,
+                renamed: 0,
                 unreadable: ImportUnreadable::default(),
                 stopped: true,
                 not_reached: 0,
@@ -133,6 +138,7 @@ fn end_unfinished_fill(
             Ok(ImportedVault {
                 id: vault_id.to_string(),
                 left_out: 0,
+                renamed: 0,
                 unreadable: ImportUnreadable::default(),
                 stopped: true,
                 not_reached: 0,
@@ -299,6 +305,7 @@ mod tests {
             ImportedVault {
                 id: "notes".into(),
                 left_out: 0,
+                renamed: 0,
                 unreadable: ImportUnreadable::default(),
                 stopped: true,
                 not_reached: 0,

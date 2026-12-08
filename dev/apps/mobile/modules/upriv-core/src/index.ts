@@ -73,13 +73,15 @@ export type UprivCoreNativeModule = {
   /** The third-party notices the APK carries, from its assets. */
   thirdPartyNotices(): Promise<string>;
   /**
-   * Stream one `content://` file into an open import session, as the job
-   * `job` (`job_cancel` stops it).
-   * Returns the UniFFI JSON envelope (`{ ok, result | error }`).
+   * Stream one `content://` file into an open vault as `name` in the folder
+   * `parentPath`, as the job `job` (`job_cancel` stops it).
+   * Returns the UniFFI JSON envelope (`{ ok, result | error }`), whose
+   * result names the path the file took (`{ path }`).
    */
   importContentUri(
     vaultId: string,
-    logicalPath: string,
+    parentPath: string,
+    name: string,
     contentUri: string,
     job: string,
   ): Promise<string>;

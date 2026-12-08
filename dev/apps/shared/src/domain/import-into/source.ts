@@ -1,4 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
+import { portableName } from "../file-tree/portableName";
 import { uniqueFolderName, uniqueName } from "../file-tree/treeOps";
 import type { JobProgressCopy } from "../jobs/progress";
 
@@ -40,18 +41,14 @@ export interface ImportIntoRetry {
 }
 
 /**
- * Where the chosen item lands: under its own name in the vault's top folder,
- * or, when that name is taken there, the first numbered one, as core numbers
- * a file (`photo_2.jpg`) or a folder (`Photos_2`). The vault is closed, so
- * which one it takes is known only once it lands.
+ * Where the chosen item lands: under its own name made portable in the
+ * vault's top folder, or, when that name is taken there, the first numbered
+ * one, as core numbers a file (`photo_2.jpg`) or a folder (`Photos_2`). The
+ * vault is closed, so which one it takes is known only once it lands.
  */
 export function importIntoLanding(source: ImportIntoSource): { name: string; numbered: string } {
-  const taken = [source.name];
-  return {
-    name: source.name,
-    numbered:
-      source.kind === "folder"
-        ? uniqueFolderName(taken, source.name)
-        : uniqueName(taken, source.name),
-  };
+  const unique = source.kind === "folder" ? uniqueFolderName : uniqueName;
+  const portable = portableName(source.name);
+  const name = unique([], portable, "/");
+  return { name, numbered: unique([name], portable, "/") };
 }

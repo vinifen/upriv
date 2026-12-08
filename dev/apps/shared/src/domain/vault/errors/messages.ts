@@ -68,6 +68,7 @@ export const VAULT_ERROR_I18N_KEYS = {
   vault_mount_driver_missing: "error.vault_mount_driver_missing",
   backup_unavailable: "error.backup_unavailable",
   backup_name_invalid: "error.backup_name_invalid",
+  backup_name_too_long: "error.backup_name_too_long",
 } as const satisfies Record<VaultErrorCode, I18nKey>;
 
 export type VaultErrorI18nKey = (typeof VAULT_ERROR_I18N_KEYS)[VaultErrorCode];

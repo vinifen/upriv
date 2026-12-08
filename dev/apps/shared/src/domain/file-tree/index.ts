@@ -62,9 +62,15 @@ export {
   liveFileNameError,
   persistLogicalFileName,
   acceptedLogicalFileName,
-  sanitizeLogicalFileName,
   LOGICAL_FILE_NAME_MAX_BYTES,
 } from "./fileNameValidation";
+export {
+  firstFreeName,
+  isSkippedOnImport,
+  isUprivName,
+  numberedName,
+  portableName,
+} from "./portableName";
 export type { FileNameValidationResult } from "./fileNameValidation";
 export { renameBasenameSelection } from "./renameSelection";
 export {

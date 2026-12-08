@@ -33,11 +33,11 @@ use crate::store::{is_reserved_logical, open_store, VaultIndex};
 use crate::time::utc_filename_stamp;
 
 use super::backup::vault_id_log_field;
-use super::config_folder::{config_folder_files, ExportInclude};
 use super::embedded_settings::snapshot_settings_bytes;
 use super::export_folder::{
     check_export_folder, ExportedFile, NumberedExportName, NumberedExportTarget,
 };
+use super::meta_folder::{meta_folder_files, ExportInclude};
 use super::package::{export_stem, Package, PackageKind};
 use super::partial::{wipe_partial_behind, PartialWork};
 use super::plain_zip::write_plain_zip;
@@ -172,6 +172,7 @@ pub fn export_store_zip(
                         &StoreEnvelope::export(plan.package.clone()),
                         &settings,
                         &utc_filename_stamp(),
+                        false,
                         partial,
                         &HashSet::new(),
                         job,
@@ -304,7 +305,7 @@ fn with_logical_store<T>(
 
 /// Logical `.7z` of vault files (never `.enc` blobs), written into `dest_dir`
 /// as `{display_name}-sevenzip.7z` by the job `job_id`, in its package
-/// (`{display_name}-sevenzip/{vault_id}/`), with `.upriv-config/` beside the
+/// (`{display_name}-sevenzip/{vault_id}/`), with `.upriv-meta/` beside the
 /// vault folder inside the package folder carrying what `include` asks for.
 /// Plaintext stays in RAM; the file is 7-Zip AES ciphertext. This vault must
 /// be closed; `vault_password` unlocks `store/` for the read and
@@ -340,11 +341,11 @@ pub fn export_logical_seven_zip(
                     vault_id,
                     vault_password,
                     |vault_dir, source, index| {
-                        let config_files = config_folder_files(vault_dir, source, index, include)?;
+                        let meta_files = meta_folder_files(vault_dir, source, index, include)?;
                         let layout = ArchiveLayout {
                             package_folder,
                             vault_folder: &vault_folder,
-                            config_files: &config_files,
+                            meta_files: &meta_files,
                         };
                         let packed = pack_logical_seven_zip_to_path(
                             source,
@@ -370,7 +371,7 @@ pub fn export_logical_seven_zip(
 
 /// Readable `.zip` of vault files, written into `dest_dir` as
 /// `{display_name}-plain-text.zip` by the job `job_id`, in its package
-/// (`{display_name}-plain-text/{vault_id}/`), with `.upriv-config/` beside the
+/// (`{display_name}-plain-text/{vault_id}/`), with `.upriv-meta/` beside the
 /// vault folder inside the package folder carrying what `include` asks for.
 /// **Not encrypted:** anyone who gets the file reads the vault. This vault must
 /// be closed; the password unlocks `store/` for the read. A stop or a failure
@@ -398,9 +399,9 @@ pub fn export_plain_zip(
             Some(vault_id),
             |partial| {
                 with_logical_store(root, vault_id, password, |vault_dir, source, index| {
-                    let config_files = config_folder_files(vault_dir, source, index, include)?;
+                    let meta_files = meta_folder_files(vault_dir, source, index, include)?;
                     let written =
-                        write_plain_zip(source, index, &plan.package, &config_files, partial, job)?;
+                        write_plain_zip(source, index, &plan.package, &meta_files, partial, job)?;
                     unreadable = written.unreadable;
                     Ok(written.size)
                 })
@@ -434,10 +435,10 @@ mod tests {
     use crate::session::cancel_job;
     use crate::store::SEED_LOGICAL_PATH;
     use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
-    use crate::vault::config_folder::ImportExtras;
     use crate::vault::create::create_vault;
     use crate::vault::files_zip::{import_logical_files_zip, probe_import_zip_bytes};
     use crate::vault::fs::{fs_full_tree, fs_mkdir, fs_write_file};
+    use crate::vault::meta_folder::ImportExtras;
     use crate::vault::open_close::{close_vault, open_vault};
     use crate::vault::seven_zip::{import_logical_seven_zip, probe_logical_seven_zip};
     use crate::vault::VaultWelcome;
@@ -680,14 +681,14 @@ mod tests {
         zip_bodies_in(bytes, Package::inside)
     }
 
-    /// Each file of the `.upriv-config/` beside an export zip's vault folder
+    /// Each file of the `.upriv-meta/` beside an export zip's vault folder
     /// and its bytes, named as a path under that folder.
-    fn config_bodies(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-        zip_bodies_in(bytes, Package::config)
+    fn meta_bodies(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
+        zip_bodies_in(bytes, Package::meta)
     }
 
-    fn config_names(bytes: &[u8]) -> Vec<String> {
-        let mut names: Vec<String> = config_bodies(bytes).into_iter().map(|(n, _)| n).collect();
+    fn meta_names(bytes: &[u8]) -> Vec<String> {
+        let mut names: Vec<String> = meta_bodies(bytes).into_iter().map(|(n, _)| n).collect();
         names.sort();
         names
     }
@@ -801,7 +802,7 @@ mode = "encrypted_dir"
         let parsed = carried.settings.expect("config.toml");
         assert_eq!(parsed.config.vault.display_name, "Notes");
         assert_eq!(parsed.kdf, Some(FAST_KDF));
-        let readme = super::super::zip_io::read_zip_root_entry(
+        let readme = super::super::zip_io::read_store_zip_entry(
             std::io::Cursor::new(on_disk),
             super::super::embedded_settings::ZIP_README_ENTRY,
         )
@@ -1102,7 +1103,7 @@ mode = "encrypted_dir"
         // about the vault sits beside it inside the package folder.
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
         assert_eq!(
-            config_names(&zip),
+            meta_names(&zip),
             [".upriv-workspace.json", "README.md", "config.toml"]
         );
         let names: Vec<String> = zip::ZipArchive::new(std::io::Cursor::new(zip.as_slice()))
@@ -1110,9 +1111,9 @@ mode = "encrypted_dir"
             .file_names()
             .map(str::to_string)
             .collect();
-        assert!(names.contains(&"My notes-plain-text/.upriv-config/config.toml".to_string()));
+        assert!(names.contains(&"My notes-plain-text/.upriv-meta/config.toml".to_string()));
         let bodies = zip_bodies(&zip);
-        let configs = config_bodies(&zip);
+        let configs = meta_bodies(&zip);
         let body = |name: &str| {
             let found = bodies
                 .iter()
@@ -1133,14 +1134,14 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_with_a_layout();
         let bare = plain_zip(&root, "notes", VAULT_FILES_ONLY).unwrap();
         assert_eq!(zip_names(&bare), ["docs/", "docs/hi.txt", "empty/"]);
-        assert!(config_names(&bare).is_empty());
+        assert!(meta_names(&bare).is_empty());
         let only_settings = ExportInclude {
             workspace: false,
             settings: true,
         };
         let zip = plain_zip(&root, "notes", only_settings).unwrap();
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
-        assert_eq!(config_names(&zip), ["README.md", "config.toml"]);
+        assert_eq!(meta_names(&zip), ["README.md", "config.toml"]);
     }
 
     #[test]
@@ -1687,6 +1688,30 @@ mode = "encrypted_dir"
         );
         close_vault(&root, &imported_backup).unwrap();
 
+        // The backup zip itself, with `.upriv-meta/` beside its vault folder,
+        // is a store zip too, and so is the create from that backup by its key.
+        let probed_zip = crate::vault::probe_import_zip_path(&backups[0].path).unwrap();
+        assert_eq!(probed_zip.class, crate::vault::ZipImportClass::Store);
+        let from_backup = crate::vault::import_store_from_archive_path(
+            &root,
+            sample_config("imp-key", "Imp key"),
+            &format!("vaults/notes/backups/{}", backups[0].key),
+            &test_job_id(),
+        )
+        .unwrap();
+        // A new vault never keeps `.upriv-meta/`.
+        for imported in [&imported_backup, &from_backup] {
+            let dir = root.vault_dir(imported).unwrap();
+            assert!(
+                !dir.join(crate::store::META_DIR).host_exists(),
+                "{imported}"
+            );
+            assert!(!dir
+                .join(crate::paths::STORE_DIR_NAME)
+                .join(crate::store::META_DIR)
+                .host_exists());
+        }
+
         // 3. Plain-text zip export, renamed on disk.
         let plain_exported = export_plain_zip(
             &root,
@@ -1749,7 +1774,7 @@ mode = "encrypted_dir"
                 .map(|entry| entry.name())
                 .collect();
             assert!(
-                raw_names.contains(&"My notes-sevenzip/.upriv-config/config.toml"),
+                raw_names.contains(&"My notes-sevenzip/.upriv-meta/config.toml"),
                 "{raw_names:?}"
             );
             assert!(
@@ -1948,14 +1973,14 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn a_vault_never_holds_the_config_folder_name() {
+    fn a_vault_never_holds_the_meta_folder_name() {
         let (_tmp, root) = notes_root();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        assert!(fs_mkdir(&root, "notes", "/.upriv-config").is_err());
-        assert!(fs_write_file(&root, "notes", "/.upriv-config/config.toml", b"x").is_err());
+        assert!(fs_mkdir(&root, "notes", "/.upriv-meta").is_err());
+        assert!(fs_write_file(&root, "notes", "/.upriv-meta/config.toml", b"x").is_err());
         // The folder is there, so the name alone refuses the file.
         fs_mkdir(&root, "notes", "/docs").unwrap();
-        assert!(fs_write_file(&root, "notes", "/docs/.upriv-config", b"x").is_err());
+        assert!(fs_write_file(&root, "notes", "/docs/.upriv-meta", b"x").is_err());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -2086,7 +2111,7 @@ mode = "encrypted_dir"
             ArchiveLayout {
                 package_folder: "Notes-sevenzip",
                 vault_folder: "Notes-sevenzip/notes",
-                config_files: &[],
+                meta_files: &[],
             },
             &dest,
             &job,
@@ -2251,6 +2276,7 @@ mode = "encrypted_dir"
             &StoreEnvelope::export(Package::single_folder("notes")),
             &settings_bytes,
             "20261202190000",
+            false,
             &single_store_path,
             &HashSet::new(),
             &Job::untracked(),
@@ -2276,15 +2302,15 @@ mode = "encrypted_dir"
         );
         close_vault(&root, &imported_store).unwrap();
 
-        // 2. Plain-text zip re-packed without outer folder or zip comment, keeping `.upriv-config/`.
+        // 2. Plain-text zip re-packed without outer folder or zip comment, keeping `.upriv-meta/`.
         let mut repacked_plain = Cursor::new(Vec::new());
         {
             let mut zip = zip::ZipWriter::new(&mut repacked_plain);
             let opts = zip::write::FileOptions::default()
                 .compression_method(zip::CompressionMethod::Stored);
-            zip.start_file(".upriv-config/config.toml", opts).unwrap();
+            zip.start_file(".upriv-meta/config.toml", opts).unwrap();
             zip.write_all(&settings_bytes).unwrap();
-            zip.start_file(".upriv-config/.upriv-workspace.json", opts)
+            zip.start_file(".upriv-meta/.upriv-workspace.json", opts)
                 .unwrap();
             zip.write_all(LAYOUT).unwrap();
             zip.start_file("notes/docs/hi.txt", opts).unwrap();
@@ -2315,7 +2341,7 @@ mode = "encrypted_dir"
         assert_eq!(read_layout(&root, &imported_plain), LAYOUT);
         close_vault(&root, &imported_plain).unwrap();
 
-        // 3. `.7z` re-packed without outer folder, keeping `.upriv-config/`.
+        // 3. `.7z` re-packed without outer folder, keeping `.upriv-meta/`.
         let mut repacked_7z = Cursor::new(Vec::new());
         {
             let mut writer = sevenz_rust2::ArchiveWriter::new(&mut repacked_7z).unwrap();
@@ -2328,8 +2354,8 @@ mode = "encrypted_dir"
             writer
                 .push_archive_entries(
                     vec![
-                        sevenz_rust2::ArchiveEntry::new_file(".upriv-config/config.toml"),
-                        sevenz_rust2::ArchiveEntry::new_file(".upriv-config/.upriv-workspace.json"),
+                        sevenz_rust2::ArchiveEntry::new_file(".upriv-meta/config.toml"),
+                        sevenz_rust2::ArchiveEntry::new_file(".upriv-meta/.upriv-workspace.json"),
                         sevenz_rust2::ArchiveEntry::new_file("notes/docs/hi.txt"),
                     ],
                     vec![

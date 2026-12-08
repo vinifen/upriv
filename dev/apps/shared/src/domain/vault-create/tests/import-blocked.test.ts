@@ -302,7 +302,7 @@ describe("importBlockedUnnamed", () => {
       }),
     ).toBe(3);
     expect(
-      importBlockedUnnamed({ count: 1, items: [{ path: "a", reason: "name" }], whole: false }),
+      importBlockedUnnamed({ count: 1, items: [{ path: "a", reason: "link" }], whole: false }),
     ).toBe(0);
   });
 });
