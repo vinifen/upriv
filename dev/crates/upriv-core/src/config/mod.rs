@@ -18,9 +18,10 @@ pub mod vault_config;
 pub mod vault_groups;
 
 pub use app_settings::{
-    discover_bootstrap_root, load_app_settings, load_app_settings_at, parse_settings_toml_str,
-    save_app_settings_at, save_app_settings_session, serialize_settings_toml_str,
-    AppSectionSettings, AppSettings, LoadedAppSettings, LoggingSettings, UiSettings,
+    current_password_settings, discover_bootstrap_root, load_app_settings, load_app_settings_at,
+    parse_settings_toml_str, save_app_settings_at, save_app_settings_session,
+    serialize_settings_toml_str, AppSectionSettings, AppSettings, LoadedAppSettings,
+    LoggingSettings, PasswordSettings, UiSettings,
 };
 pub(crate) use app_settings::{note_os_name_in_settings, update_app_settings};
 pub use edit_policy::{
@@ -30,7 +31,7 @@ pub use edit_policy::{
 pub use list_saves::{AppListChanges, ListsSaved, VaultListChanges};
 pub use vault_config::{
     load_vault_config, save_vault_config, serialize_vault_config_toml, set_vault_hidden,
-    vault_config_path, VaultBackupMode, VaultConfig, VaultIdentitySection,
+    vault_config_path, VaultBackupMode, VaultClipboardSection, VaultConfig, VaultIdentitySection,
     VAULT_CONFIG_TOML_GROUPS_NOTE,
 };
 pub use vault_groups::{

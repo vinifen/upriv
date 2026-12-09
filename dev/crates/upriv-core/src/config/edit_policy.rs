@@ -149,6 +149,7 @@ pub fn save_vault_config_checked(
             })?;
         }
         crate::config::save_vault_config(vault_dir, &stored)?;
+        crate::clipboard::reconfigure_for_vault(vault_dir, &stored.clipboard);
         Ok(leaving)
     })?;
     if selects_here(&lists.backup) {

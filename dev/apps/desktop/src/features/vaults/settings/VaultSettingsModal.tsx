@@ -27,12 +27,11 @@ import { hereDevice, useDeviceInfo } from "@upriv/shared/react";
 import { useDeviceService, useVaultService } from "@/platform/services";
 import {
   SettingsField,
-  settingsControlClass,
-  settingsInvalidControlClass,
   VaultChangeKdfFields,
   VaultChangePasswordFields,
   VaultChangeStorageFields,
   VaultSettingsBackupSection,
+  VaultSettingsClipboardSection,
   VaultSettingsCloseSection,
   VaultSettingsUnlockedFolderSection,
   VaultSettingsVaultSection,
@@ -865,6 +864,7 @@ export function VaultSettingsModal({
         startedAt={changeJobHere.startedAt}
         label={modalTitle}
         copy={jobStepCopy(changeJobHere.progress, "job.step.unlocking")}
+        stages={changeScreen?.progressStages}
       />
       {activeArea === "kdf" && changeJobHere.progress?.step === "updating_key_copies" ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
@@ -1072,9 +1072,6 @@ export function VaultSettingsModal({
                         aria-invalid={passwordScreen.passwordFieldError ? true : undefined}
                         onChange={(event) => passwordScreen.editFinishPassword(event.target.value)}
                         autoComplete="current-password"
-                        inputClassName={[settingsControlClass, settingsInvalidControlClass].join(
-                          " ",
-                        )}
                       />
                       {passwordScreen.passwordFieldError ? (
                         <p role="alert" className="text-xs text-on-error-container">
@@ -1098,8 +1095,10 @@ export function VaultSettingsModal({
                       <li>{t("warning.password_change_backups")}</li>
                     </ul>
                     <VaultChangePasswordFields
+                      key={vaultId}
                       fields={passwordScreen.fields}
                       weakness={passwordWeakness}
+                      vaultText={vaultText}
                       backUpFirst={passwordScreen.backUpFirst}
                       onBackUpFirstChange={passwordScreen.setBackUpFirst}
                       blocked={changeBlocked}
@@ -1224,6 +1223,13 @@ function renderPreferenceSection(
         <VaultSettingsCloseSection
           autoClose={draft.auto_close}
           onAutoCloseChange={(patch) => patchDraft("auto_close", patch)}
+        />
+      );
+    case "clipboard":
+      return (
+        <VaultSettingsClipboardSection
+          clipboard={draft.clipboard}
+          onClipboardChange={(patch) => patchDraft("clipboard", patch)}
         />
       );
     case "backup":

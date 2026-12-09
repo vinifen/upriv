@@ -7,7 +7,12 @@ import {
   type EncryptedFolderSwitch,
 } from "../folder-lists";
 import { uniqueDisplayName } from "../vault/displayName";
-import { AUTO_CLOSE_WHEN_BUSY, kdfChoiceFromCost, parseKdfCost } from "../vault-settings";
+import {
+  AUTO_CLOSE_WHEN_BUSY,
+  kdfChoiceFromCost,
+  normalizeVaultClipboardSection,
+  parseKdfCost,
+} from "../vault-settings";
 import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
 import { createVaultChoosesStoreSettings } from "../vault-settings/kdf";
 import type { CreateVaultDraft } from "./types";
@@ -79,6 +84,7 @@ export function applyEmbeddedVaultSettings(
     }),
     backup: unchanged(draft.backup, snapshot.backup, { ...source.backup }),
     auto_close: unchanged(draft.auto_close, snapshot.auto_close, { ...source.auto_close }),
+    clipboard: unchanged(draft.clipboard, snapshot.clipboard, { ...source.clipboard }),
     security: unchanged(draft.security, snapshot.security, security),
     seven_zip: unchanged(draft.seven_zip, snapshot.seven_zip, { ...source.seven_zip }),
     file_manager: unchanged(draft.file_manager, snapshot.file_manager, { ...source.file_manager }),
@@ -98,6 +104,7 @@ const EMBEDDED_DRAFT_FIELDS = [
   "unlocked_folder",
   "backup",
   "auto_close",
+  "clipboard",
   "security",
   "seven_zip",
   "file_manager",
@@ -151,6 +158,7 @@ export function parseEmbeddedVaultSettings(
   const settings = record.settings;
   if (!isRecord(settings.vault) || !isRecord(settings.storage)) return null;
   const unlocked = isRecord(settings.unlocked_folder) ? settings.unlocked_folder : {};
+  const clipboard = isRecord(settings.clipboard) ? settings.clipboard : {};
   if (
     !isRecord(settings.backup) ||
     !isRecord(settings.security) ||
@@ -247,6 +255,7 @@ export function parseEmbeddedVaultSettings(
         idle_minutes: idle,
         when_busy: whenBusy,
       },
+      clipboard: normalizeVaultClipboardSection(clipboard),
       file_manager: { confirm_delete: confirmDelete },
       seven_zip: {
         encrypt_file_names: encryptNames,

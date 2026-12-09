@@ -568,10 +568,14 @@ function highlighted(node: PreviewTextNode, actions: PreviewActions): ReactNode 
   return pieces;
 }
 
+/** Vertical touch slop without overlapping the adjacent Copy / Show buttons horizontally. */
+const FENCE_BUTTON_HIT_SLOP = { top: 6, bottom: 6, left: 0, right: 0 } as const;
+
 /**
- * A fenced block with Copy. A hidden block (`secret`) shows the same mask
- * whatever its text until its eye shows it; Copy and the double tap copy the
- * text either way, and the search never looks inside it.
+ * A fenced block with icon-only Copy (and Show / Hide eye on the right for
+ * hidden `secret` blocks, matching `PasswordInput`). A hidden block shows the
+ * same mask whatever its text until its eye shows it; Copy and the double tap
+ * copy the text either way, and the search never looks inside it.
  */
 function CodeBlock({
   block,
@@ -586,7 +590,7 @@ function CodeBlock({
   const copied = actions.copiedKey === copyKey;
   const hidden = secret && !actions.shownSecrets.has(copyKey);
   const { colors } = actions;
-  const tint = copied ? colors.accent : colors.onSurfaceVariant;
+  const copyTint = copied ? colors.vaultStatusOpen : colors.onSurfaceVariant;
   const label = copied ? actions.copiedLabel : actions.copyLabel;
   const eyeLabel = hidden ? actions.secretLabels.show : actions.secretLabels.hide;
   return (
@@ -599,7 +603,18 @@ function CodeBlock({
         },
       ]}
     >
-      {lang ? <Text style={[styles.lang, { color: colors.onSurfaceVariant }]}>{lang}</Text> : null}
+      {lang ? (
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.lang,
+            secret ? styles.langSecret : null,
+            { color: colors.onSurfaceVariant },
+          ]}
+        >
+          {lang}
+        </Text>
+      ) : null}
       <Text
         selectable={!hidden}
         accessibilityLabel={hidden ? actions.secretLabels.hidden : undefined}
@@ -614,27 +629,27 @@ function CodeBlock({
         {hidden ? SECRET_FENCE_MASK : highlighted(block, actions)}
       </Text>
       <View style={styles.fenceButtons}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          hitSlop={FENCE_BUTTON_HIT_SLOP}
+          onPress={() => actions.copy(copyKey, text)}
+          style={styles.fenceButton}
+        >
+          <Icon name={copied ? "check" : "copy"} size={16} color={copyTint} />
+        </Pressable>
         {secret ? (
           <Pressable
             accessibilityRole="togglebutton"
             accessibilityLabel={eyeLabel}
             accessibilityState={{ checked: !hidden }}
-            hitSlop={6}
+            hitSlop={FENCE_BUTTON_HIT_SLOP}
             onPress={() => actions.toggleSecret(copyKey)}
             style={styles.fenceButton}
           >
-            <Icon name={hidden ? "eye" : "eye-off"} size={14} color={colors.onSurfaceVariant} />
+            <Icon name={hidden ? "eye" : "eye-off"} size={18} color={colors.onSurfaceVariant} />
           </Pressable>
         ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          onPress={() => actions.copy(copyKey, text)}
-          style={styles.fenceButton}
-        >
-          <Icon name="copy" size={12} color={tint} />
-          <Text style={[styles.copyText, { color: tint }]}>{label}</Text>
-        </Pressable>
       </View>
     </View>
   );
@@ -742,7 +757,11 @@ function Inline({
             accessibilityLabel={label}
           >
             {" "}
-            <Icon name="copy" size={13} color={copied ? colors.accent : colors.onSurfaceVariant} />
+            <Icon
+              name={copied ? "check" : "copy"}
+              size={13}
+              color={copied ? colors.vaultStatusOpen : colors.onSurfaceVariant}
+            />
           </Text>
         </Text>
       );
@@ -803,36 +822,36 @@ const styles = StyleSheet.create({
     fontFamily: "monospace",
     fontSize: 10,
     textTransform: "uppercase",
-    paddingHorizontal: 10,
+    paddingLeft: 10,
+    paddingRight: 44,
     paddingTop: 8,
   },
+  langSecret: { paddingRight: 76 },
   fenceButtons: {
     position: "absolute",
-    top: 6,
-    right: 6,
+    top: 4,
+    right: 4,
     flexDirection: "row",
     alignItems: "center",
   },
   fenceButton: {
-    flexDirection: "row",
+    width: 32,
+    height: 32,
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
+    justifyContent: "center",
   },
-  copyText: { fontSize: 12, fontWeight: "600" },
   fenceText: {
     fontFamily: "monospace",
     fontSize: 13,
     lineHeight: 20,
     paddingLeft: 10,
-    /* Room for the copy button in the top-right corner. */
-    paddingRight: 88,
+    /* Room for the icon-only Copy button in the top-right corner. */
+    paddingRight: 44,
     paddingTop: 10,
     paddingBottom: 10,
   },
-  /* Room for the eye beside the copy button. */
-  fenceTextSecret: { paddingRight: 120 },
+  /* Room for Copy and the Show / Hide eye side by side. */
+  fenceTextSecret: { paddingRight: 76 },
   fenceTextAfterLang: { paddingTop: 4 },
   footnotes: { marginTop: 16, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 10 },
   noteTitle: { fontSize: 14, fontWeight: "600", marginBottom: 8 },

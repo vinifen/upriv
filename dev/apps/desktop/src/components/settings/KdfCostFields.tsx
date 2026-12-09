@@ -164,9 +164,13 @@ function EffortChoice({ spec, field, disabled, onChange }: EffortChoiceProps) {
                     const left = spec.leave(field);
                     if (left.text !== field.text || left.last !== field.last) onChange(left);
                   }}
-                  className={`${settingsControlClass} max-w-28 tabular-nums`}
+                  className={[settingsControlClass, "min-w-0 flex-1 font-mono tabular-nums"].join(
+                    " ",
+                  )}
                 />
-                {unit ? <span className="text-sm text-on-surface-variant">{t(unit)}</span> : null}
+                {unit ? (
+                  <span className="shrink-0 text-sm text-on-surface-variant">{t(unit)}</span>
+                ) : null}
               </div>
               <p
                 id={lineId}

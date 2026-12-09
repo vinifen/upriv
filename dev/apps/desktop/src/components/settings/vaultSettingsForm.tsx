@@ -1,7 +1,9 @@
-import { useCallback, useId, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { Select, SwitchRow } from "@/components/ui";
 import {
   AUTO_CLOSE_WHEN_BUSY,
+  CLIPBOARD_CLEAR_MINUTES_MAX,
+  CLIPBOARD_CLEAR_MINUTES_MIN,
   COMPRESSION_PRESETS,
   ENCRYPTED_FOLDER_SWITCHES,
   POLICY_RADIO_BADGE_I18N,
@@ -44,6 +46,7 @@ import {
 } from "@upriv/shared";
 import { useDataFolderPath, useFolderStatuses } from "@upriv/shared/react";
 import { FolderList, StatusLine } from "@/components/folder-list";
+import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { useFolderListService, useVaultRootService } from "@/platform/services";
 import { IntegerInput } from "./IntegerInput";
@@ -52,12 +55,9 @@ import { UnlockedFolderDriverNotice, useUnlockedFolderDriver } from "./unlockedF
 export const settingsControlClass =
   "w-full rounded-lg border-0 bg-surface-container-highest px-2.5 py-2 text-sm text-on-surface outline-none ring-0 focus:ring-2 focus:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-60 sm:px-3 sm:py-2.5";
 
-/** Added to a control marked `aria-invalid`, such as a refused password. */
-export const settingsInvalidControlClass =
-  "aria-invalid:ring-2 aria-invalid:ring-on-error-container aria-invalid:focus:ring-on-error-container";
-
 interface SettingsFieldProps {
   label: string;
+  labelAction?: ReactNode;
   hint?: string;
   htmlFor?: string;
   disabled?: boolean;
@@ -66,22 +66,34 @@ interface SettingsFieldProps {
 
 export function SettingsField({
   label,
+  labelAction,
   hint,
   htmlFor,
   disabled = false,
   children,
 }: SettingsFieldProps) {
+  const labelNode = (
+    <label
+      htmlFor={htmlFor}
+      className={[
+        "block text-sm font-medium",
+        disabled ? "text-on-surface-variant opacity-60" : "text-on-surface",
+      ].join(" ")}
+    >
+      {label}
+    </label>
+  );
+
   return (
     <div className="min-w-0 space-y-1.5">
-      <label
-        htmlFor={htmlFor}
-        className={[
-          "block text-sm font-medium",
-          disabled ? "text-on-surface-variant opacity-60" : "text-on-surface",
-        ].join(" ")}
-      >
-        {label}
-      </label>
+      {labelAction ? (
+        <div className="flex items-center justify-between gap-2">
+          {labelNode}
+          {labelAction}
+        </div>
+      ) : (
+        labelNode
+      )}
       {hint ? (
         <p
           className={[
@@ -618,6 +630,54 @@ export function VaultSettingsCloseSection({
   );
 }
 
+interface VaultSettingsClipboardSectionProps {
+  clipboard: VaultSettingsConfig["clipboard"];
+  onClipboardChange: (patch: Partial<VaultSettingsConfig["clipboard"]>) => void;
+}
+
+export function VaultSettingsClipboardSection({
+  clipboard,
+  onClipboardChange,
+}: VaultSettingsClipboardSectionProps) {
+  const { t } = useTranslation();
+  const passwordSettings = useOptionalPasswordSettings();
+  const enabledId = useId();
+  const minutesId = useId();
+
+  return (
+    <SettingsFormGrid>
+      <SwitchRow
+        id={enabledId}
+        checked={clipboard.enabled}
+        onChange={(enabled) => onClipboardChange({ enabled })}
+        label={t("modal.settings.field.clipboard.enabled")}
+        hint={t("modal.settings.field.clipboard.enabled_help", {
+          seconds: String(passwordSettings.clipboard_clear_seconds),
+        })}
+      />
+      <SettingsField
+        label={t("modal.settings.field.clipboard.clear_minutes")}
+        hint={t("modal.settings.field.clipboard.clear_minutes_help")}
+        htmlFor={minutesId}
+        disabled={!clipboard.enabled}
+      >
+        <IntegerInput
+          id={minutesId}
+          min={CLIPBOARD_CLEAR_MINUTES_MIN}
+          max={CLIPBOARD_CLEAR_MINUTES_MAX}
+          value={clipboard.clear_minutes}
+          disabled={!clipboard.enabled}
+          onChange={(clear_minutes) => onClipboardChange({ clear_minutes })}
+          className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
+        />
+      </SettingsField>
+      <p className="text-xs leading-relaxed text-on-surface-variant">
+        {t("modal.settings.field.clipboard.limitations")}
+      </p>
+    </SettingsFormGrid>
+  );
+}
+
 interface VaultSettingsBackupSectionProps extends SectionPatchProps<"backup"> {
   /** As loaded; an empty list for a vault being created. */
   saved: DeviceGroups<VaultBackupChoice>;
@@ -930,6 +990,10 @@ const POLICY_RADIO_TONE_CLASS = {
   },
 };
 
+/** First editable text/number/password input inside a chosen option's footer. */
+const PRIMARY_FOOTER_INPUT_SELECTOR =
+  'input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([readonly]):not(:disabled), textarea:not([readonly]):not(:disabled)';
+
 interface PolicyRadioOptionProps {
   groupName: string;
   value: string;
@@ -955,8 +1019,6 @@ interface PolicyRadioOptionProps {
    * the option is chosen: they always show, disabled until it is.
    */
   footer?: ReactNode;
-  /** Click on an already-selected card (not its footer controls). */
-  onCardPress?: () => void;
   onSelect: () => void;
 }
 
@@ -973,13 +1035,47 @@ export function PolicyRadioOption({
   tone = "default",
   attention = false,
   footer,
-  onCardPress,
   onSelect,
 }: PolicyRadioOptionProps) {
   const { t } = useTranslation();
   const inputId = useId();
+  const footerRef = useRef<HTMLFieldSetElement>(null);
+  const clickActivatedRef = useRef(false);
+  const pendingFocusRef = useRef(false);
+  const focusTimerRef = useRef<number | null>(null);
   const toneClass = POLICY_RADIO_TONE_CLASS[tone];
   const insecure = tone === "insecure";
+
+  const focusPrimaryFooterInput = useCallback(() => {
+    const target = footerRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      PRIMARY_FOOTER_INPUT_SELECTOR,
+    );
+    target?.focus();
+  }, []);
+
+  const scheduleFocusPrimaryInput = useCallback(() => {
+    if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
+      focusPrimaryFooterInput();
+    }, 0);
+  }, [focusPrimaryFooterInput]);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!checked || disabled) {
+      pendingFocusRef.current = false;
+      return;
+    }
+    if (!pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    focusPrimaryFooterInput();
+  }, [checked, disabled, focusPrimaryFooterInput]);
 
   const borderClass = checked
     ? attention
@@ -1007,8 +1103,23 @@ export function PolicyRadioOption({
       ]
         .filter(Boolean)
         .join(" ")}
+      onClickCapture={(event) => {
+        if (disabled) return;
+        const target = event.target instanceof Node ? event.target : null;
+        if (checked && target && footerRef.current?.contains(target)) return;
+        // Pointer clicks and Space dispatch a click before radio `onChange`;
+        // ArrowUp/ArrowDown do not, keeping keyboard radio traversal intact.
+        // Reset on a microtask because React dispatches radio `onChange` after
+        // the `<label>` bubble `onClick` in the same event turn.
+        clickActivatedRef.current = true;
+        queueMicrotask(() => {
+          clickActivatedRef.current = false;
+        });
+      }}
       onClick={() => {
-        if (!disabled && checked) onCardPress?.();
+        // The card is a label for the radio, so clicking an already-chosen card
+        // focuses that radio right after this handler; defer until it has.
+        if (!disabled && checked && footer) scheduleFocusPrimaryInput();
       }}
     >
       <span className="flex gap-2.5 sm:gap-3">
@@ -1020,7 +1131,11 @@ export function PolicyRadioOption({
           checked={checked}
           disabled={disabled}
           onChange={() => {
-            if (!disabled) onSelect();
+            const fromClick = clickActivatedRef.current;
+            clickActivatedRef.current = false;
+            if (disabled) return;
+            if (footer && fromClick) pendingFocusRef.current = true;
+            onSelect();
           }}
           className={radioClass}
         />
@@ -1048,6 +1163,7 @@ export function PolicyRadioOption({
         // disabled (the fieldset reaches keyboard focus too), and a click on
         // it falls through to the card, which chooses the option.
         <fieldset
+          ref={footerRef}
           disabled={!checked}
           className={["mt-3 min-w-0 pl-6 sm:pl-7", checked ? "" : "pointer-events-none opacity-60"]
             .filter(Boolean)

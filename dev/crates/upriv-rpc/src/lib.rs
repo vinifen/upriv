@@ -70,6 +70,37 @@ pub struct RpcResponse {
     pub error: Option<RpcErrorBody>,
 }
 
+/// Overwrite every JSON string leaf in `value` in place before it is dropped,
+/// so responses that carry sensitive text (such as a generated password) do
+/// not leave plaintext strings in freed heap memory.
+pub fn zeroize_json_value(value: &mut Value) {
+    use zeroize::Zeroize;
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Array(items) => {
+            for item in items {
+                zeroize_json_value(item);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                zeroize_json_value(item);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+impl RpcResponse {
+    /// Zeroize all JSON string leaves in `result` after serializing the wire
+    /// payload, so generated passwords are not left behind in freed heap memory.
+    pub fn zeroize_result(&mut self) {
+        if let Some(value) = &mut self.result {
+            zeroize_json_value(value);
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ResolveParams {
@@ -188,6 +219,9 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_fs_os_path" => vault_ops::vault_fs_os_path(req.params),
         "vault_fs_move" => vault_ops::vault_fs_move(req.params),
         "vault_fs_clipboard_write" => vault_ops::vault_fs_clipboard_write(req.params),
+        "clipboard_write_sensitive" => vault_ops::clipboard_write_sensitive(req.params),
+        "clipboard_check_expired" => vault_ops::clipboard_check_expired(),
+        "password_generate" => vault_ops::password_generate(req.params),
         "backup_list" => vault_ops::backup_list(req.params),
         "backup_rename" => folder_ops::backup_rename(req.params),
         "backup_folder_forget" => folder_ops::backup_folder_forget(req.params),
@@ -2280,6 +2314,9 @@ mod contract_tests {
         "vault_fs_os_path",
         "vault_fs_move",
         "vault_fs_clipboard_write",
+        "clipboard_write_sensitive",
+        "clipboard_check_expired",
+        "password_generate",
         "backup_list",
         "backup_rename",
         "backup_folder_forget",
@@ -2694,6 +2731,7 @@ mod contract_tests {
             backup: Default::default(),
             security: Default::default(),
             auto_close: Default::default(),
+            clipboard: Default::default(),
             file_manager: Default::default(),
             seven_zip: Default::default(),
             deleting: None,
@@ -2725,5 +2763,41 @@ mod contract_tests {
             Some("vault_root_busy"),
             "idle setup must not return vault_root_busy: {after:?}"
         );
+    }
+
+    #[test]
+    fn password_generate_returns_requested_or_default_length() {
+        let default_res = call("password_generate", json!({}));
+        assert!(default_res.ok, "{default_res:?}");
+        let pw = default_res.result.unwrap()["password"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(pw.len(), upriv_core::VAULT_PASSWORD_LENGTH);
+
+        let seven_zip = call(
+            "password_generate",
+            json!({ "length": upriv_core::SEVEN_ZIP_PASSWORD_LENGTH }),
+        );
+        assert!(seven_zip.ok, "{seven_zip:?}");
+        let sz_pw = seven_zip.result.unwrap()["password"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(sz_pw.len(), upriv_core::SEVEN_ZIP_PASSWORD_LENGTH);
+
+        let too_short = call("password_generate", json!({ "length": 4 }));
+        assert_eq!(error_code(&too_short), Some("invalid_request"));
+    }
+
+    #[test]
+    fn clipboard_sensitive_and_check_expired_rpcs_answer() {
+        // Without a platform bridge registered, sensitive copy reports unavailable.
+        let write = call("clipboard_write_sensitive", json!({ "text": "secret" }));
+        assert_eq!(error_code(&write), Some("clipboard_unavailable"));
+
+        let check = call("clipboard_check_expired", json!({}));
+        assert!(check.ok, "{check:?}");
+        assert_eq!(check.result.unwrap()["cleared"], json!(false));
     }
 }

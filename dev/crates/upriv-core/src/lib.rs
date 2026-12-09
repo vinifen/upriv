@@ -19,6 +19,7 @@ pub mod lockfile;
 pub mod logging;
 pub mod mount;
 pub mod os_name;
+pub mod password;
 pub mod paths;
 pub mod runtime_state;
 pub mod session;
@@ -33,20 +34,25 @@ mod windows_security;
 mod test_support;
 
 pub use config::{
-    create_vault_group_with_sort, delete_vault_group, discover_bootstrap_root, known_vault_ids,
-    load_app_settings, load_app_settings_at, load_vault_config, load_vault_groups,
-    quiet_targets_changed, refuse_config_save_if_busy, remap_grouped_vault_id,
-    reorder_vault_group_grouped_vaults, reorder_vault_groups, repair_vault_groups,
-    save_app_settings_at, save_app_settings_session, save_vault_config, save_vault_config_checked,
-    serialize_settings_toml_str, update_vault_group, vault_config_path, vault_groups_path,
-    AppListChanges, AppSectionSettings, AppSettings, ListsSaved, LoadedAppSettings,
-    LoadedVaultGroups, LoggingSettings, UiSettings, UpdateVaultGroupParams, VaultConfig,
-    VaultGroup, VaultGroupCreate, VaultGroupUpdate, VaultGroupsFile, VaultIdentitySection,
-    VaultListChanges, CONFIG_SAVE_QUIET_TARGETS, VAULT_GROUPS_FILE_NAME,
+    create_vault_group_with_sort, current_password_settings, delete_vault_group,
+    discover_bootstrap_root, known_vault_ids, load_app_settings, load_app_settings_at,
+    load_vault_config, load_vault_groups, quiet_targets_changed, refuse_config_save_if_busy,
+    remap_grouped_vault_id, reorder_vault_group_grouped_vaults, reorder_vault_groups,
+    repair_vault_groups, save_app_settings_at, save_app_settings_session, save_vault_config,
+    save_vault_config_checked, serialize_settings_toml_str, update_vault_group, vault_config_path,
+    vault_groups_path, AppListChanges, AppSectionSettings, AppSettings, ListsSaved,
+    LoadedAppSettings, LoadedVaultGroups, LoggingSettings, PasswordSettings, UiSettings,
+    UpdateVaultGroupParams, VaultClipboardSection, VaultConfig, VaultGroup, VaultGroupCreate,
+    VaultGroupUpdate, VaultGroupsFile, VaultIdentitySection, VaultListChanges,
+    CONFIG_SAVE_QUIET_TARGETS, VAULT_GROUPS_FILE_NAME,
 };
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{ImportBlockReason, ImportBlockedItem, Result, UprivError};
 pub use os_name::{note_os_name, this_os_name, OsNames};
+pub use password::{
+    generate_password, PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH,
+    VAULT_PASSWORD_LENGTH,
+};
 pub use paths::{
     app_home_dir, data_folder_lost, default_vault_root_anchor, detect_app_distribution,
     discover_vault_root_upward, display_name_to_vault_id, distribution_str,

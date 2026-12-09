@@ -65,11 +65,24 @@ export function hostTmpdir(env: NodeJS.ProcessEnv): string | undefined {
   return env.UPRIV_PORTABLE_FILE === undefined ? env.TMPDIR : env.UPRIV_HOST_TMPDIR;
 }
 
+/** Exact keys added by npm when running Electron in dev (`npm run --prefix`). */
+const NPM_RUNNER_KEYS = new Set(["npm_command", "npm_execpath", "npm_node_execpath", "init_cwd"]);
+
+/** Prefixes added by npm (`npm_config_prefix` breaks `nvm` in opened shells). */
+const NPM_RUNNER_PREFIXES = ["npm_config_", "npm_lifecycle_", "npm_package_"] as const;
+
+function isNpmRunnerKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return (
+    NPM_RUNNER_KEYS.has(lower) || NPM_RUNNER_PREFIXES.some((prefix) => lower.startsWith(prefix))
+  );
+}
+
 /**
  * The environment of a terminal Upriv opens: Upriv's own, with the host's
- * TMPDIR, without what names the AppImage or Electron, and with the search
- * lists cleaned of everything inside `$APPDIR`. Windows lists are `;`
- * separated and stay as they are.
+ * TMPDIR, without what names the AppImage, Electron, or an npm dev launcher,
+ * and with the search lists cleaned of everything inside `$APPDIR`. Windows
+ * lists are `;` separated and stay as they are.
  */
 export function terminalEnv(
   env: NodeJS.ProcessEnv,
@@ -81,7 +94,7 @@ export function terminalEnv(
   else out.TMPDIR = tmpdir;
   for (const key of APPIMAGE_KEYS) delete out[key];
   for (const key of Object.keys(out)) {
-    if (key.startsWith("ELECTRON_")) delete out[key];
+    if (key.startsWith("ELECTRON_") || isNpmRunnerKey(key)) delete out[key];
   }
   if (platform !== "win32") cleanSearchLists(out, env.APPDIR);
   return out;

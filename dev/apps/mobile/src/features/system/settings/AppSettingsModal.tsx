@@ -5,13 +5,18 @@ import {
   APP_SETTINGS_ERROR_I18N_KEYS,
   APP_SETTINGS_SECTIONS,
   APP_UNLOCKED_LIST,
+  GENERATED_PASSWORD_LENGTH_MAX,
+  GENERATED_PASSWORD_LENGTH_MIN,
   LOG_ENTRIES_PER_FILE,
   LOG_KEEP_LAST_ENTRY_OPTIONS,
   LOG_KEEP_LAST_UNLIMITED,
   LOG_LEVEL_PRESETS,
+  PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
+  PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
   appListChanges,
   appSettingsEqual,
+  generatedPasswordEntropyBits,
   isRpcError,
   listDraftBlocks,
   shouldBumpVaultRootEpoch,
@@ -41,6 +46,7 @@ import {
   AppUnlockedFoldersSection,
   FieldHint,
   FieldLabel,
+  IntegerInput,
   PolicyRadioOption,
   SettingsAccordionSection,
   SwitchRow,
@@ -480,6 +486,12 @@ export function AppSettingsModal({
                   onChange={(patch) => patchDraft("ui", patch)}
                 />
               ) : null}
+              {sectionId === "passwords" ? (
+                <PasswordsFields
+                  config={formConfig.passwords}
+                  onChange={(patch) => patchDraft("passwords", patch)}
+                />
+              ) : null}
               {sectionId === "unlocked_folders" ? (
                 <AppUnlockedFoldersSection
                   config={formConfig.unlocked_folders}
@@ -854,6 +866,75 @@ function FieldGroup({
       <FieldLabel disabled={disabled}>{label}</FieldLabel>
       {hint ? <FieldHint disabled={disabled}>{hint}</FieldHint> : null}
       {children}
+    </View>
+  );
+}
+
+function PasswordsFields({
+  config,
+  onChange,
+}: {
+  config: AppSettingsConfig["passwords"];
+  onChange: (patch: Partial<AppSettingsConfig["passwords"]>) => void;
+}) {
+  const { t } = useTranslation();
+  const { colors, typography } = useTheme();
+  const vaultEntropyBits = generatedPasswordEntropyBits(config.vault_length);
+  const sevenZipEntropyBits = generatedPasswordEntropyBits(config.seven_zip_length);
+
+  return (
+    <View style={styles.fields}>
+      <FieldHint>{t("modal.app_settings.section.passwords_intro")}</FieldHint>
+
+      <FieldGroup
+        label={t("modal.app_settings.field.passwords.clipboard_clear_seconds")}
+        hint={t("modal.app_settings.field.passwords.clipboard_clear_seconds_help")}
+      >
+        <IntegerInput
+          min={PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN}
+          max={PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX}
+          value={config.clipboard_clear_seconds}
+          onChange={(clipboard_clear_seconds) => onChange({ clipboard_clear_seconds })}
+        />
+      </FieldGroup>
+
+      <FieldGroup
+        label={t("modal.app_settings.field.passwords.vault_length")}
+        hint={t("modal.app_settings.field.passwords.vault_length_help")}
+      >
+        <IntegerInput
+          min={GENERATED_PASSWORD_LENGTH_MIN}
+          max={GENERATED_PASSWORD_LENGTH_MAX}
+          value={config.vault_length}
+          onChange={(vault_length) => onChange({ vault_length })}
+        />
+        <Text style={[typography.mono, { color: colors.onSurfaceVariant }]}>
+          {t("modal.app_settings.field.passwords.entropy_estimate", {
+            length: String(config.vault_length),
+            bits: String(vaultEntropyBits),
+          })}
+        </Text>
+      </FieldGroup>
+
+      <FieldGroup
+        label={t("modal.app_settings.field.passwords.seven_zip_length")}
+        hint={t("modal.app_settings.field.passwords.seven_zip_length_help")}
+      >
+        <IntegerInput
+          min={GENERATED_PASSWORD_LENGTH_MIN}
+          max={GENERATED_PASSWORD_LENGTH_MAX}
+          value={config.seven_zip_length}
+          onChange={(seven_zip_length) => onChange({ seven_zip_length })}
+        />
+        <Text style={[typography.mono, { color: colors.onSurfaceVariant }]}>
+          {t("modal.app_settings.field.passwords.entropy_estimate", {
+            length: String(config.seven_zip_length),
+            bits: String(sevenZipEntropyBits),
+          })}
+        </Text>
+      </FieldGroup>
+
+      <FieldHint>{t("modal.app_settings.field.passwords.generator_info")}</FieldHint>
     </View>
   );
 }

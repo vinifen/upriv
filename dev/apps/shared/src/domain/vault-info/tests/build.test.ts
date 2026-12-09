@@ -118,6 +118,15 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "file_manager")).toBe("modal.info.value.eligible");
     expect(field(sections, "backup_when")).toBe("modal.settings.option.backup.changed");
     expect(field(sections, "backup_keep_current")).toBe("modal.info.value.yes");
+    expect(field(sections, "clipboard")).toBe('modal.info.value.clipboard_timed:{"minutes":"2"}');
+
+    const offClipboard = buildVaultInfoSections(
+      snapshot({
+        settings: vaultSettingsFixture({ clipboard: { enabled: false, clear_minutes: 5 } }),
+      }),
+      t,
+    );
+    expect(field(offClipboard, "clipboard")).toBe("modal.info.value.clipboard_on_close");
     expect(field(sections, "backup_count")).toBe("2");
     expect(field(sections, "backup_latest")).toBe("20260529120000-notes.zip");
     const tied = buildVaultInfoSections(

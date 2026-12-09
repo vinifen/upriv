@@ -229,7 +229,7 @@ export function memoryRange(mib: number): KdfRange {
   }
   if (mib < 256) return { text: { key: "modal.settings.kdf.range.memory_low" } };
   if (mib === 256) {
-    return { badge: "recommended", text: { key: "modal.settings.kdf.range.memory_default" } };
+    return { badge: "default", text: { key: "modal.settings.kdf.range.memory_default" } };
   }
   if (mib < 1024) return { text: { key: "modal.settings.kdf.range.memory_more" } };
   if (mib < 2048) {

@@ -20,8 +20,7 @@ import {
   type VaultListItem,
   type VaultSettingsAreaId,
 } from "@upriv/shared";
-import { disarmRowButton, useRowArming } from "@upriv/shared/react";
-import { ROW_ARM_ATTR } from "@/hooks/useRowArmingDismiss";
+import { useRowArming } from "@upriv/shared/react";
 import type { VaultPipelineListStatus } from "./VaultList";
 import { vaultStatusIconClass, vaultStatusRowClass } from "@/theme";
 import { useElementWidth } from "@/hooks/useElementWidth";
@@ -37,6 +36,7 @@ import { VaultLockButton } from "./VaultLockButton";
 import { VaultRowActions } from "./VaultRowActions";
 import { VaultStatusBadge } from "./VaultStatusBadge";
 import { vaultRowDensityClass } from "../lib/vaultListView";
+import { runVaultRowClick } from "./vaultRowClick";
 import type { VaultListPointerDragHandlers } from "./vaultListPointerDrag";
 import { useAppSettingsContext } from "@/features/system/settings";
 
@@ -57,6 +57,7 @@ interface VaultRowProps {
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
+  onOpenDataFolder: () => void;
   onOpenImportInto: (vaultId: string) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   onLockVault: (vault: VaultListItem) => void;
@@ -97,6 +98,7 @@ export function VaultRow({
   onOpenSettings,
   onOpenDelete,
   onExportVault,
+  onOpenDataFolder,
   onOpenImportInto,
   onOpenFileManager,
   onLockVault,
@@ -111,7 +113,6 @@ export function VaultRow({
   const { settings: appSettings } = useAppSettingsContext();
   const status = resolveVaultListStatus(vault, pipelineListStatus);
   const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
-  const isOpen = status === "open";
   const dragHeld = vaultRowControls(vault, pipelineListStatus).dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
   const density =
@@ -130,22 +131,27 @@ export function VaultRow({
   const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
 
   const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const rowClick = vaultRowClick(role, { open: isOpen, resumeOpen });
+  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus);
   const activateRow = () => {
     if (isReorderActive || isDragging || rowClick === null) return;
-    if (rowClick === "file_manager") onOpenFileManager(vault);
-    else if (rowClick === "resume_unlock") onUnlockVault(vault);
-    // The button's own arming: a second press may be needed, and a press just after a role change does nothing.
-    else if (role === "stop" || role === "cancel") arming.press(() => onStopWork(vault));
-    else arming.press(() => onUnlockVault(vault));
+    runVaultRowClick(rowClick, vault, {
+      onOpenFileManager,
+      onUnlockVault,
+      onOpenSettings,
+      onExportVault,
+      onOpenDataFolder,
+      onOpenImportInto,
+      onOpenBackups,
+      onOpenDelete,
+      pressUnlock: arming.press,
+    });
   };
-  const rowLabelKey = vaultRowClickLabelKey(role, rowClick);
+  const rowLabelKey = vaultRowClickLabelKey(rowClick);
 
   return (
     <article
       ref={articleRef}
       {...vaultListDropKeyProps(dropKey)}
-      {...{ [ROW_ARM_ATTR]: vault.id }}
       className={[
         "vault-row relative z-0 flex min-w-0 w-full flex-row items-center justify-between overflow-visible rounded-xl px-4 transition-[opacity,box-shadow,background-color]",
         dragDisabled ? "pl-4" : "pl-2",
@@ -247,25 +253,22 @@ export function VaultRow({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        {/* Another control in the row puts an armed button back to normal. */}
-        <span className="contents" onPointerDownCapture={() => disarmRowButton()}>
-          <VaultRowActions
-            vault={vault}
-            pipelineListStatus={pipelineListStatus}
-            includeLockAction={false}
-            onOpenBackups={onOpenBackups}
-            onOpenVaultInfo={onOpenVaultInfo}
-            onOpenSettings={onOpenSettings}
-            onOpenDelete={onOpenDelete}
-            onExportVault={onExportVault}
-            onOpenImportInto={onOpenImportInto}
-            onOpenFileManager={onOpenFileManager}
-            onLockVault={onLockVault}
-            onUnlockVault={onUnlockVault}
-            onCloseNow={onCloseNow}
-            onDeleteWork={onDeleteWork}
-          />
-        </span>
+        <VaultRowActions
+          vault={vault}
+          pipelineListStatus={pipelineListStatus}
+          includeLockAction={false}
+          onOpenBackups={onOpenBackups}
+          onOpenVaultInfo={onOpenVaultInfo}
+          onOpenSettings={onOpenSettings}
+          onOpenDelete={onOpenDelete}
+          onExportVault={onExportVault}
+          onOpenImportInto={onOpenImportInto}
+          onOpenFileManager={onOpenFileManager}
+          onLockVault={onLockVault}
+          onUnlockVault={onUnlockVault}
+          onCloseNow={onCloseNow}
+          onDeleteWork={onDeleteWork}
+        />
         <VaultLockButton
           vaultId={vault.id}
           status={status}

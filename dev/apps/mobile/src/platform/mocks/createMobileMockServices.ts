@@ -1,4 +1,5 @@
 import {
+  CLIPBOARD_UNAVAILABLE,
   CLOSING_PIPELINE_STEP_COUNT,
   OPENING_PIPELINE_STEP_COUNT,
   RpcError,
@@ -689,6 +690,15 @@ export function createMobileMockServices(): AppServices {
         registerMockVaultSettings({ ...getMockVaultSettings(vaultId), storage });
       },
     }),
+
+    clipboard: {
+      async copyPassword() {
+        throw new RpcError(CLIPBOARD_UNAVAILABLE, "mock: no system clipboard");
+      },
+      async checkExpired() {
+        return false;
+      },
+    },
 
     createVault: {
       async testImportPackagePassword(password) {

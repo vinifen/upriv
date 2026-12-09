@@ -159,11 +159,25 @@ export const CORE_RPC_COMMANDS = {
   VAULT_FS_MOVE: "vault_fs_move",
   /**
    * A copy made in an open vault's file manager: on the system clipboard
-   * with the system's sensitive mark, cleared at the vault's close while the
-   * clipboard still holds it. `clipboard_unavailable` where core has no
-   * clipboard bridge.
+   * with the system's sensitive mark, cleared after the vault's timer when
+   * enabled and at the vault's close while the clipboard still holds it.
+   * `clipboard_unavailable` where core has no clipboard bridge.
    */
   VAULT_FS_CLIPBOARD_WRITE: "vault_fs_clipboard_write",
+  /**
+   * A copied password: on the system clipboard with the system's sensitive
+   * mark, cleared after `[passwords].clipboard_clear_seconds` and on desktop
+   * shutdown while the clipboard still holds it. `clipboard_unavailable` where
+   * core has no clipboard bridge.
+   */
+  CLIPBOARD_WRITE_SENSITIVE: "clipboard_write_sensitive",
+  /**
+   * Check whether a tracked sensitive copy has passed its deadline (after
+   * sleep or returning to the foreground on mobile) and clear it if still in place.
+   */
+  CLIPBOARD_CHECK_EXPIRED: "clipboard_check_expired",
+  /** Generate a random password in core using the OS CSPRNG. */
+  PASSWORD_GENERATE: "password_generate",
   /**
    * Where a logical item is in the OS: in a plain-text vault's folder or on
    * an encrypted vault's mounted unlocked folder. While the attach runs it

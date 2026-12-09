@@ -24,6 +24,7 @@ const services = vi.hoisted(() => ({
 vi.mock("@/platform/services", () => ({
   useVaultService: () => services.vault,
   useCreateVaultService: () => services.create,
+  useOptionalClipboardService: () => null,
 }));
 
 const CLOSED: VaultListItem = {

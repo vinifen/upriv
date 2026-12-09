@@ -429,6 +429,16 @@ export function buildVaultInfoSections(
           t(`modal.settings.field.auto_close.when_busy.${read.auto_close.when_busy}`),
       },
       {
+        id: "clipboard",
+        label: t("modal.info.field.clipboard"),
+        value: (read) =>
+          read.clipboard.enabled
+            ? t("modal.info.value.clipboard_timed", {
+                minutes: String(read.clipboard.clear_minutes),
+              })
+            : t("modal.info.value.clipboard_on_close"),
+      },
+      {
         id: "file_manager_confirm_delete",
         label: t("modal.settings.field.file_manager.confirm_delete"),
         value: (read) => yesNo(t, read.file_manager.confirm_delete),

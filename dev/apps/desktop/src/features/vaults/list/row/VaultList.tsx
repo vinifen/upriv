@@ -100,6 +100,7 @@ interface VaultListProps {
   onOpenGroupDelete: (groupId: string) => void;
   onToggleGroupCollapsed: (groupId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
+  onOpenDataFolder: () => void;
   onOpenImportInto: (vaultId: string) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   onLockVault: (vault: VaultListItem) => void;
@@ -141,6 +142,7 @@ export function VaultList({
   onOpenGroupDelete,
   onToggleGroupCollapsed,
   onExportVault,
+  onOpenDataFolder,
   onOpenImportInto,
   onOpenFileManager,
   onLockVault,
@@ -292,6 +294,7 @@ export function VaultList({
         onOpenSettings={onOpenSettings}
         onOpenDelete={onOpenDelete}
         onExportVault={onExportVault}
+        onOpenDataFolder={onOpenDataFolder}
         onOpenImportInto={onOpenImportInto}
         onOpenFileManager={onOpenFileManager}
         onLockVault={onLockVault}
@@ -415,6 +418,7 @@ export function VaultList({
               onOpenSettings={onOpenSettings}
               onOpenDelete={onOpenDelete}
               onExportVault={onExportVault}
+              onOpenDataFolder={onOpenDataFolder}
               onOpenImportInto={onOpenImportInto}
               onOpenFileManager={onOpenFileManager}
               onLockVault={onLockVault}
@@ -485,6 +489,7 @@ export function VaultList({
                       onOpenSettings={onOpenSettings}
                       onOpenDelete={onOpenDelete}
                       onExportVault={onExportVault}
+                      onOpenDataFolder={onOpenDataFolder}
                       onOpenImportInto={onOpenImportInto}
                       onOpenFileManager={onOpenFileManager}
                       onLockVault={onLockVault}

@@ -161,6 +161,19 @@ struct VaultFsClipboardParams {
     text: SecretString,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClipboardWriteSensitiveParams {
+    text: SecretString,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PasswordGenerateParams {
+    #[serde(default)]
+    length: Option<usize>,
+}
+
 /// A delete of files and folders, in one seal. The file manager names it
 /// with `job`, so `job_cancel` stops its overwrite; a delete with none (a
 /// phone dropping a file its import could not finish) runs with no job.
@@ -428,6 +441,9 @@ pub(super) fn app_shutdown(params: Value) -> RpcResponse {
         Ok(None) => ok(json!(null)),
         Err(response) => response,
     };
+    // Clear any remaining tracked sensitive copy (such as a password copy when
+    // no vault was open) before the daemon exits.
+    upriv_core::clipboard::clear_on_shutdown();
     // A normal quit waits for the plain-text file a stop left to be
     // overwritten, as a close already running finishes first. Close now does
     // not, also at the core's exit: what the wipe has not reached keeps its
@@ -868,7 +884,8 @@ pub(super) fn vault_fs_move(params: Value) -> RpcResponse {
 }
 
 /// Put a copy made in an open vault's file manager on the system clipboard,
-/// marked sensitive and cleared at the vault's close while still in place.
+/// marked sensitive, cleared after the vault's clipboard timer when enabled,
+/// and cleared at the vault's close while still in place.
 pub(super) fn vault_fs_clipboard_write(params: Value) -> RpcResponse {
     let parsed: VaultFsClipboardParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -881,6 +898,54 @@ pub(super) fn vault_fs_clipboard_write(params: Value) -> RpcResponse {
     match upriv_core::clipboard::write_for_vault(&root, parsed.id.trim(), parsed.text.as_str()) {
         Ok(()) => ok(Value::Null),
         Err(error) => map_core_err(error),
+    }
+}
+
+/// Put a copied password on the system clipboard, marked sensitive, cleared
+/// after `[passwords].clipboard_clear_seconds` and on desktop shutdown while
+/// still in place.
+pub(super) fn clipboard_write_sensitive(params: Value) -> RpcResponse {
+    let parsed: ClipboardWriteSensitiveParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let clear_seconds = upriv_core::current_password_settings().clipboard_clear_seconds;
+    match upriv_core::clipboard::write_sensitive_password(parsed.text.as_str(), clear_seconds) {
+        Ok(()) => ok(Value::Null),
+        Err(error) => map_core_err(error),
+    }
+}
+
+/// Check whether a tracked sensitive copy has passed its deadline (after sleep
+/// or returning to the foreground on Android) and clear it while still in place.
+pub(super) fn clipboard_check_expired() -> RpcResponse {
+    let cleared = upriv_core::clipboard::check_expired();
+    ok(json!({ "cleared": cleared }))
+}
+
+/// Generate a random password using the OS CSPRNG in `upriv-core`.
+pub(super) fn password_generate(params: Value) -> RpcResponse {
+    let parsed: PasswordGenerateParams = if params.is_null() {
+        PasswordGenerateParams { length: None }
+    } else {
+        match serde_json::from_value(params) {
+            Ok(v) => v,
+            Err(error) => return err("invalid_request", error.to_string()),
+        }
+    };
+    let length = parsed
+        .length
+        .unwrap_or_else(|| upriv_core::current_password_settings().vault_length as usize);
+    match upriv_core::generate_password(length) {
+        Some(password) => ok(json!({ "password": password.as_str() })),
+        None => err(
+            "invalid_request",
+            format!(
+                "length must be between {} and {}",
+                upriv_core::PASSWORD_LENGTH_MIN,
+                upriv_core::PASSWORD_LENGTH_MAX
+            ),
+        ),
     }
 }
 

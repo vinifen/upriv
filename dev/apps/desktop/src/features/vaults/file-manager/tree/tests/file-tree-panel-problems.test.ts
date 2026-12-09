@@ -264,7 +264,9 @@ describe("FileTreePanel deletes", () => {
     const stop = vi.fn();
     await renderPanel(HEALTHY, heldWith(null), { work: work(), stop });
     const line = screen.getByRole("status");
+    expect(line.className).toContain("flex-wrap");
     expect(line.textContent).toContain("Deleting files…");
+    expect(within(line).getByText("Deleting files…").className).toContain("truncate");
     expect(within(line).getByLabelText(/^Running for/)).toBeTruthy();
     pressStop(within(line).getByRole("button", { name: "Stop" }));
     expect(stop).not.toHaveBeenCalled();

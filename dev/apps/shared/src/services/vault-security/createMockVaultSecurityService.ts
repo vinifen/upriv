@@ -1,6 +1,11 @@
 import { RpcError } from "../../domain/core-rpc/errors";
 import { delayMs } from "../../domain/timing/delay";
 import { VAULT_ERROR_CODES } from "../../domain/vault/errors/codes";
+import {
+  GENERATED_PASSWORD_LENGTH_MAX,
+  GENERATED_PASSWORD_LENGTH_MIN,
+  GENERATED_VAULT_PASSWORD_LENGTH,
+} from "../../domain/app-settings";
 import type { VaultStorage } from "../../domain/vault-settings";
 import { setMockVaultKdfCost } from "../vault/mockVaultHeaderKdf";
 import type { VaultSecurityService } from "./VaultSecurityService";
@@ -9,7 +14,7 @@ import type { VaultSecurityService } from "./VaultSecurityService";
  * Expo Go only. Reports success without rewriting `store/`. Live desktop and
  * native factories call `vault_change_password`, `vault_password_change_finish`,
  * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
- * `vault_key_status`, and `vault_rebuild`. A mock
+ * `vault_key_status`, `vault_rebuild`, and `password_generate`. A mock
  * vault's header and index always open, so a rebuild is refused.
  */
 const MOCK_WRONG_PASSWORD = "wrong";
@@ -17,6 +22,50 @@ const MOCK_CHANGE_PASSWORD_MS = 700;
 const MOCK_CHANGE_KDF_MS = 900;
 const MOCK_CHANGE_STORAGE_MS = 600;
 const MOCK_REBUILD_MS = 500;
+
+const MOCK_PASSWORD_CLASSES = [
+  "ABCDEFGHJKLMNPQRSTUVWXYZ",
+  "abcdefghijkmnopqrstuvwxyz",
+  "23456789",
+  "!@#$%&*-_=+?",
+] as const;
+const MOCK_PASSWORD_ALPHABET = MOCK_PASSWORD_CLASSES.join("");
+const MOCK_MIN_DISTINCT_CHARS = 8;
+
+function mockRandomIndex(max: number): number {
+  const cryptoApi = (globalThis as { crypto?: { getRandomValues?: (a: Uint32Array) => void } })
+    .crypto;
+  if (cryptoApi?.getRandomValues) {
+    const limit = Math.floor(0x1_0000_0000 / max) * max;
+    const buf = new Uint32Array(1);
+    for (;;) {
+      cryptoApi.getRandomValues(buf);
+      if (buf[0] < limit) return buf[0] % max;
+    }
+  }
+  return Math.floor(Math.random() * max);
+}
+
+function mockMeetsMix(chars: readonly string[]): boolean {
+  const seen = new Set(chars);
+  if (seen.size < MOCK_MIN_DISTINCT_CHARS) return false;
+  return MOCK_PASSWORD_CLASSES.every((cls) => chars.some((ch) => cls.includes(ch)));
+}
+
+function mockGeneratePassword(length: number): string {
+  const raw = Number.isFinite(length) ? Math.trunc(length) : GENERATED_VAULT_PASSWORD_LENGTH;
+  const target = Math.max(
+    GENERATED_PASSWORD_LENGTH_MIN,
+    Math.min(GENERATED_PASSWORD_LENGTH_MAX, raw),
+  );
+  for (;;) {
+    const chars: string[] = [];
+    for (let i = 0; i < target; i += 1) {
+      chars.push(MOCK_PASSWORD_ALPHABET[mockRandomIndex(MOCK_PASSWORD_ALPHABET.length)]);
+    }
+    if (mockMeetsMix(chars)) return chars.join("");
+  }
+}
 
 function rejectWrongPassword(password: string): void {
   if (password.trim() === MOCK_WRONG_PASSWORD) {
@@ -83,6 +132,9 @@ export function createMockVaultSecurityService(
       await delayMs(MOCK_REBUILD_MS);
       rejectWrongPassword(input.password);
       throw new RpcError(VAULT_ERROR_CODES.INDEX_READABLE, "mock: the index opens");
+    },
+    async generatePassword(length = GENERATED_VAULT_PASSWORD_LENGTH) {
+      return mockGeneratePassword(length);
     },
   };
 }

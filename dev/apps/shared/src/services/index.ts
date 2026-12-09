@@ -4,6 +4,7 @@ export type {
   AppSettingsService,
 } from "./app-settings/AppSettingsService";
 export type { BackupDeleteInput, BackupService } from "./backup/BackupService";
+export type { ClipboardService } from "./clipboard/ClipboardService";
 export type { CreateVaultService } from "./vault-create/CreateVaultService";
 export type { DataFolderService } from "./data-folder/DataFolderService";
 export type { DeviceService } from "./device/DeviceService";

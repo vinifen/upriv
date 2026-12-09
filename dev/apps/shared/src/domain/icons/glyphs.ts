@@ -111,6 +111,13 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
   ],
   "arrow-up": [p("M12 5v14M7 10l5-5 5 5", roundJoin)],
   "arrow-down": [p("M12 5v14M7 14l5 5 5-5", roundJoin)],
+  check: [
+    p("M5 13l4 4L19 7", {
+      strokeWidth: 2,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+    }),
+  ],
   "chevron-down": [
     p("M6 9l6 6 6-6", { strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }),
   ],

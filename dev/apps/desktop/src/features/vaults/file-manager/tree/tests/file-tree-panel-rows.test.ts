@@ -225,4 +225,39 @@ describe("FileTreePanel group selection", () => {
     fireEvent.keyDown(rowOf("c.md"), { key: "Escape" });
     expect(pressed()).toEqual(["/c.md"]);
   });
+
+  it("clears the folder drop highlight when a drag leaves the tree or ends outside it", async () => {
+    const folders: FileTreeNode = {
+      name: "Notes",
+      type: "folder",
+      children: [{ name: "photos", type: "folder", children: [] }],
+    };
+    await renderPanel(folders);
+    const nav = screen.getByRole("navigation");
+    const folderRow = rowOf("photos");
+
+    fireEvent.dragOver(folderRow, { dataTransfer: { dropEffect: "" } });
+    expect(calls.workspace.dropTargetPath).toBe("/photos");
+
+    // Moving between rows inside the tree keeps the target; leaving the tree clears it.
+    const innerLeave = new Event("dragleave", { bubbles: true });
+    Object.defineProperty(innerLeave, "relatedTarget", { value: folderRow });
+    fireEvent(nav, innerLeave);
+    expect(calls.workspace.dropTargetPath).toBe("/photos");
+    const outerLeave = new Event("dragleave", { bubbles: true });
+    Object.defineProperty(outerLeave, "relatedTarget", { value: null });
+    fireEvent(nav, outerLeave);
+    expect(calls.workspace.dropTargetPath).toBeNull();
+
+    // A missed dragleave (e.g. external drag cancelled off-window) clears on pointer activity.
+    fireEvent.dragOver(folderRow, { dataTransfer: { dropEffect: "" } });
+    expect(calls.workspace.dropTargetPath).toBe("/photos");
+    fireEvent.pointerMove(window, { buttons: 0 });
+    expect(calls.workspace.dropTargetPath).toBeNull();
+
+    fireEvent.dragOver(folderRow, { dataTransfer: { dropEffect: "" } });
+    expect(calls.workspace.dropTargetPath).toBe("/photos");
+    fireEvent.dragEnd(window);
+    expect(calls.workspace.dropTargetPath).toBeNull();
+  });
 });

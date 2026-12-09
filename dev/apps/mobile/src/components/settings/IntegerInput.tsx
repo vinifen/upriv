@@ -1,4 +1,5 @@
-import type { StyleProp, TextStyle } from "react-native";
+import { forwardRef } from "react";
+import type { StyleProp, TextInput, TextStyle } from "react-native";
 import { useIntegerDraft } from "@upriv/shared/react";
 import { ThemedInput } from "./settingsFields";
 
@@ -12,17 +13,14 @@ interface IntegerInputProps {
 }
 
 /** Whole-number field that may be cleared while typing; an empty field becomes 0 on blur. */
-export function IntegerInput({
-  value,
-  min,
-  max = Number.MAX_SAFE_INTEGER,
-  disabled,
-  style,
-  onChange,
-}: IntegerInputProps) {
+export const IntegerInput = forwardRef<TextInput, IntegerInputProps>(function IntegerInput(
+  { value, min, max = Number.MAX_SAFE_INTEGER, disabled, style, onChange },
+  ref,
+) {
   const draft = useIntegerDraft({ value, min, max, onChange });
   return (
     <ThemedInput
+      ref={ref}
       keyboardType="number-pad"
       value={draft.text}
       disabled={disabled}
@@ -33,4 +31,4 @@ export function IntegerInput({
       mono
     />
   );
-}
+});

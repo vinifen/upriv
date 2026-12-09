@@ -128,6 +128,7 @@ export function VaultListPage() {
           onOpenGroupDelete={list.onOpenGroupDelete}
           onToggleGroupCollapsed={list.onToggleGroupCollapsed}
           onExportVault={list.onExportVault}
+          onOpenDataFolder={header.onOpenDataFolder}
           onOpenImportInto={list.onOpenImportInto}
           onOpenFileManager={screen.openFromVault}
           onLockVault={list.onLockVault}

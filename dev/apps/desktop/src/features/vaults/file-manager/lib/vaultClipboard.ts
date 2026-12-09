@@ -3,9 +3,10 @@ import { copyMarkedOrPlain, type VaultFileSystemService } from "@upriv/shared";
 
 /**
  * Copy `text` from the open vault `vaultId`: on the system clipboard with the
- * system's sensitive mark, cleared at the vault's close while still in place.
- * Only where core has no clipboard does the browser copy it, unmarked; any
- * other failure rejects, and is the caller's failed copy.
+ * system's sensitive mark, cleared after the vault's clipboard timer and at
+ * the vault's close while still in place. Only where core has no clipboard
+ * does the browser copy it, unmarked; any other failure rejects, and is the
+ * caller's failed copy.
  */
 export function copyFromVault(
   fs: Pick<VaultFileSystemService, "copyText">,

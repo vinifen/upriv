@@ -14,6 +14,7 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { Modal } from "@/components/ui";
 import { SettingsAccordionSection, ThemedInput } from "@/components/settings";
+import { ThirdPartyNoticesModal } from "@/features/system/info/ThirdPartyNoticesModal";
 import { getMobileAppVersion } from "@/lib/appVersion";
 
 interface HelpModalProps {
@@ -30,9 +31,10 @@ const DISTRIBUTION_LABEL_KEYS: Record<AppDistribution, I18nKey> = {
 /** Help — same sections/search/footer pattern as desktop HelpModal. */
 export function HelpModal({ open, onClose }: HelpModalProps) {
   const { t } = useTranslation();
-  const { typography } = useTheme();
+  const { colors, typography } = useTheme();
   const [query, setQuery] = useState("");
   const [openSections, setOpenSections] = useState<Set<HelpSectionId>>(defaultOpenHelpSections);
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const [appVersion, setAppVersion] = useState(() => getMobileAppVersion().version);
   const [versionOffline, setVersionOffline] = useState(false);
   const [distribution, setDistribution] = useState<AppDistribution>("installed");
@@ -43,6 +45,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
     if (!open) {
       setQuery("");
       setOpenSections(defaultOpenHelpSections());
+      setNoticesOpen(false);
       return;
     }
     const info = getMobileAppVersion();
@@ -79,49 +82,61 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
   const footer = <Text style={[typography.caption, styles.footer]}>{versionCredit}</Text>;
 
   return (
-    <Modal
-      open={open}
-      title={t("modal.help.title")}
-      titleIcon="help"
-      onClose={onClose}
-      panelClassName="max-w-3xl"
-      footer={footer}
-    >
-      <View style={styles.content}>
-        <Text style={typography.bodyMuted}>{t("modal.help.hint")}</Text>
+    <>
+      <Modal
+        open={open}
+        title={t("modal.help.title")}
+        titleIcon="help"
+        onClose={onClose}
+        panelClassName="max-w-3xl"
+        footer={footer}
+      >
+        <View style={styles.content}>
+          <Text style={typography.bodyMuted}>{t("modal.help.hint")}</Text>
 
-        <ThemedInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder={t("modal.help.search_placeholder")}
-          autoCorrect={false}
-          autoCapitalize="none"
-          clearButtonMode="while-editing"
-          accessibilityLabel={t("modal.help.search_placeholder")}
-        />
+          <ThemedInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t("modal.help.search_placeholder")}
+            autoCorrect={false}
+            autoCapitalize="none"
+            clearButtonMode="while-editing"
+            accessibilityLabel={t("modal.help.search_placeholder")}
+          />
 
-        {visibleSections.length === 0 ? (
-          <Text style={[typography.bodyMuted, styles.empty]}>{t("modal.help.search_empty")}</Text>
-        ) : (
-          <View style={styles.sections}>
-            {visibleSections.map((section) => (
-              <SettingsAccordionSection
-                key={section.id}
-                title={t(helpSectionTitleKey(section.id) as I18nKey)}
-                open={searching ? true : openSections.has(section.id)}
-                onOpenChange={searching ? undefined : (next) => toggleSection(section.id, next)}
-              >
-                {HELP_SECTION_BODY_KEYS[section.id].map((bodyKey) => (
-                  <Text key={bodyKey} style={[typography.bodyMuted, styles.paragraph]}>
-                    {t(bodyKey as I18nKey)}
-                  </Text>
-                ))}
-              </SettingsAccordionSection>
-            ))}
-          </View>
-        )}
-      </View>
-    </Modal>
+          {visibleSections.length === 0 ? (
+            <Text style={[typography.bodyMuted, styles.empty]}>{t("modal.help.search_empty")}</Text>
+          ) : (
+            <View style={styles.sections}>
+              {visibleSections.map((section) => (
+                <SettingsAccordionSection
+                  key={section.id}
+                  title={t(helpSectionTitleKey(section.id) as I18nKey)}
+                  open={searching ? true : openSections.has(section.id)}
+                  onOpenChange={searching ? undefined : (next) => toggleSection(section.id, next)}
+                >
+                  {HELP_SECTION_BODY_KEYS[section.id].map((bodyKey) => (
+                    <Text key={bodyKey} style={[typography.bodyMuted, styles.paragraph]}>
+                      {t(bodyKey as I18nKey)}
+                    </Text>
+                  ))}
+                  {section.id === "licenses" ? (
+                    <Text
+                      accessibilityRole="link"
+                      onPress={() => setNoticesOpen(true)}
+                      style={[typography.mono, styles.link, { color: colors.onSurface }]}
+                    >
+                      {t("modal.info.value.third_party_notices")}
+                    </Text>
+                  ) : null}
+                </SettingsAccordionSection>
+              ))}
+            </View>
+          )}
+        </View>
+      </Modal>
+      <ThirdPartyNoticesModal open={noticesOpen} onClose={() => setNoticesOpen(false)} />
+    </>
   );
 }
 
@@ -130,5 +145,6 @@ const styles = StyleSheet.create({
   sections: { gap: spacing.sm },
   empty: { textAlign: "center", paddingVertical: spacing.xxl },
   paragraph: { lineHeight: 22 },
+  link: { textDecorationLine: "underline" },
   footer: { textAlign: "center" },
 });

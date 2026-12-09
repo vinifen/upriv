@@ -26,6 +26,7 @@ import { nativeVaultLifecycleService } from "./vaultLifecycleService";
 import { nativeVaultService } from "./vaultService";
 import { nativeVaultFileSystemService } from "./vaultFileSystemService";
 import { nativeBackupService } from "./backupService";
+import { nativeClipboardService } from "./clipboardService";
 import { nativeDataFolderService } from "./dataFolderService";
 import { nativeDeviceService } from "./deviceService";
 import { mountDeviceTrees } from "./deviceTrees";
@@ -201,5 +202,6 @@ export function createNativeServices(): AppServices {
     jobs: nativeJobService,
     createVault: nativeCreateVaultService,
     vaultSecurity: nativeVaultSecurityService,
+    clipboard: nativeClipboardService,
   };
 }

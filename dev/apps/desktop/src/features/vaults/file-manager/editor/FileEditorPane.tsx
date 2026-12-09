@@ -515,29 +515,44 @@ function ImagePreview({
 function ViewerDropZone({ fm, children }: { fm: FileManagerApi; children: ReactNode }) {
   const [dropActive, setDropActive] = useState(false);
 
+  useEffect(() => {
+    if (!dropActive) return;
+    const clear = () => setDropActive(false);
+    const onPointerMove = (event: PointerEvent) => {
+      if ((event.buttons ?? 0) === 0) setDropActive(false);
+    };
+    window.addEventListener("dragend", clear);
+    window.addEventListener("drop", clear);
+    window.addEventListener("pointerdown", clear);
+    window.addEventListener("pointermove", onPointerMove);
+    return () => {
+      window.removeEventListener("dragend", clear);
+      window.removeEventListener("drop", clear);
+      window.removeEventListener("pointerdown", clear);
+      window.removeEventListener("pointermove", onPointerMove);
+    };
+  }, [dropActive]);
+
   const handleDragOver = (event: DragEvent) => {
     allowFileManagerDrop(event, "copy");
     setDropActive(true);
   };
 
   const handleDragLeave = (event: DragEvent) => {
-    if (event.currentTarget.contains(event.relatedTarget as Node)) return;
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
     setDropActive(false);
   };
 
   const handleDrop = (event: DragEvent) => {
     setDropActive(false);
-    if (
-      beginOsFileImport(
-        event,
-        osFileImportParentPath(fm.nodeAt, fm.workspace),
-        fm.importOsDrop,
-        fm.showError,
-        { openFirstViewable: true },
-      )
-    ) {
-      fm.dispatch({ type: "set_drag", source: null, target: null });
-    }
+    beginOsFileImport(
+      event,
+      osFileImportParentPath(fm.nodeAt, fm.workspace),
+      fm.importOsDrop,
+      fm.showError,
+      { openFirstViewable: true },
+    );
+    fm.dispatch({ type: "set_drag", source: null, target: null });
   };
 
   return (

@@ -65,9 +65,90 @@ export function parseJobStatus(raw: unknown): JobProgress | null {
   };
 }
 
-/** Whole percent done, or `null` while the work is still being measured. */
-export function jobProgressPercent(progress: JobBytes | null): number | null {
-  if (!progress || progress.bytesTotal <= 0) return null;
+/** One step's share of a multi-step job's progress bar. */
+export interface JobProgressStage {
+  step: JobStep;
+  /** Relative share of the bar (stages are normalized by their sum). */
+  weight: number;
+  /**
+   * True for steps that count `bytesDone` / `bytesTotal`: while still
+   * measuring (`bytesTotal === 0`), the bar sits at the start of this stage
+   * so it never steps backwards once byte counting begins.
+   */
+  measured?: boolean;
+}
+
+/** Password change with Back up first on. */
+export const PASSWORD_CHANGE_PROGRESS_STAGES: readonly JobProgressStage[] = [
+  { step: "unlocking", weight: 8 },
+  { step: "backing_up", weight: 28, measured: true },
+  { step: "applying_effort", weight: 8 },
+  { step: "rewriting_files", weight: 40, measured: true },
+  { step: "finishing", weight: 4 },
+  { step: "updating_key_copies", weight: 12, measured: true },
+];
+
+/** Password change with Back up first off. */
+export const PASSWORD_CHANGE_NO_BACKUP_PROGRESS_STAGES: readonly JobProgressStage[] = [
+  { step: "unlocking", weight: 10 },
+  { step: "applying_effort", weight: 10 },
+  { step: "rewriting_files", weight: 60, measured: true },
+  { step: "finishing", weight: 5 },
+  { step: "updating_key_copies", weight: 15, measured: true },
+];
+
+/** Finish of a password change left unfinished by a crash. */
+export const PASSWORD_FINISH_PROGRESS_STAGES: readonly JobProgressStage[] = [
+  { step: "unlocking", weight: 12 },
+  { step: "rewriting_files", weight: 64, measured: true },
+  { step: "finishing", weight: 6 },
+  { step: "updating_key_copies", weight: 18, measured: true },
+];
+
+/** Unlock effort change. */
+export const KDF_CHANGE_PROGRESS_STAGES: readonly JobProgressStage[] = [
+  { step: "unlocking", weight: 22 },
+  { step: "applying_effort", weight: 28 },
+  { step: "finishing", weight: 6 },
+  { step: "updating_key_copies", weight: 44, measured: true },
+];
+
+/** Storage change. */
+export const STORAGE_CHANGE_PROGRESS_STAGES: readonly JobProgressStage[] = [
+  { step: "unlocking", weight: 60 },
+  { step: "finishing", weight: 40 },
+];
+
+/**
+ * Whole percent done, or `null` while indeterminate.
+ * When `stages` is passed, maps the current step and its byte progress onto a
+ * single 0..100 bar across all steps of the job.
+ */
+export function jobProgressPercent(
+  progress: JobProgress | JobBytes | null,
+  stages?: readonly JobProgressStage[],
+): number | null {
+  if (!progress) return null;
+  if (stages && stages.length > 0) {
+    const step = "step" in progress ? (progress.step ?? null) : null;
+    if (!step) return null;
+    const index = stages.findIndex((stage) => stage.step === step);
+    if (index < 0) return null;
+    const totalWeight = stages.reduce((sum, stage) => sum + stage.weight, 0);
+    if (totalWeight <= 0) return null;
+    let before = 0;
+    for (let i = 0; i < index; i += 1) before += stages[i].weight;
+    const stage = stages[index];
+    const within =
+      progress.bytesTotal > 0
+        ? Math.min(1, Math.max(0, progress.bytesDone / progress.bytesTotal))
+        : stage.measured
+          ? 0
+          : 0.5;
+    const ratio = Math.min(1, Math.max(0, (before + stage.weight * within) / totalWeight));
+    return Math.floor(ratio * 100);
+  }
+  if (progress.bytesTotal <= 0) return null;
   const ratio = Math.min(1, Math.max(0, progress.bytesDone / progress.bytesTotal));
   return Math.floor(ratio * 100);
 }

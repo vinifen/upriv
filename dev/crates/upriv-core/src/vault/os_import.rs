@@ -749,6 +749,11 @@ pub(super) fn ingest_planned(
     workers: usize,
     job: &Job,
 ) -> Result<Ingested> {
+    let total_bytes = planned
+        .files
+        .iter()
+        .fold(0u64, |sum, file| sum.saturating_add(file.size));
+    job.set_total(total_bytes);
     make_folders(root, vault_id, planned, job)?;
     let queue = FileQueue::new(&planned.files);
     let work = || stream_files(root, vault_id, planned, &queue, job);

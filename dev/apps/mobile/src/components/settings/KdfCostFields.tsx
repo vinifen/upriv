@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import { StyleSheet, Text, type TextInput, View } from "react-native";
 import {
   fieldFromValue,
   KDF_MEMORY_OTHER_START,
@@ -101,6 +102,7 @@ function EffortChoice({
 }) {
   const { t, locale } = useTranslation();
   const { colors, typography } = useTheme();
+  const inputRef = useRef<TextInput>(null);
   const shown = field ?? fieldFromValue(spec.otherStart, [], spec.otherStart);
   const otherChosen = field !== null && field.radio === null;
   const line = spec.line(shown, locale);
@@ -140,10 +142,12 @@ function EffortChoice({
           onSelect={() => {
             if (field) onChange({ ...field, radio: null });
           }}
+          primaryInputRef={inputRef}
           footer={
             <View style={styles.footer}>
               <View style={styles.inputRow}>
                 <ThemedInput
+                  ref={inputRef}
                   value={shown.text}
                   disabled={disabled}
                   keyboardType={spec.keyboardType}
@@ -158,10 +162,11 @@ function EffortChoice({
                     const left = spec.leave(field);
                     if (left.text !== field.text || left.last !== field.last) onChange(left);
                   }}
+                  mono
                   style={styles.input}
                 />
                 {unit ? (
-                  <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
+                  <Text style={[typography.body, styles.unit, { color: colors.onSurfaceVariant }]}>
                     {t(unit)}
                   </Text>
                 ) : null}
@@ -213,5 +218,6 @@ const styles = StyleSheet.create({
   field: { gap: spacing.sm },
   footer: { gap: spacing.xs },
   inputRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  input: { minWidth: 96, maxWidth: 140 },
+  input: { flex: 1, minWidth: 0 },
+  unit: { flexShrink: 0 },
 });

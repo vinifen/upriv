@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createEmptyCreateVaultDraft,
@@ -9,9 +9,12 @@ import {
 import { renderCreateVaultStep } from "../createVaultSteps";
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+const generatePassword = vi.fn(async () => "Ab3!Cd4@Ef5#Gh6$Jk");
 vi.mock("@/platform/services", () => ({
   useCreateVaultService: () => ({}),
   useVaultRootService: () => ({}),
+  useOptionalClipboardService: () => null,
+  useOptionalVaultSecurityService: () => ({ generatePassword }),
 }));
 
 const LOCK_NOTICE = "vault.create.settings_locked";
@@ -90,6 +93,7 @@ describe("the .7z field locks", () => {
       "modal.settings.section.kdf",
       "modal.settings.section.backup",
       "modal.settings.section.auto_close",
+      "modal.settings.section.clipboard",
       "modal.settings.section.overwriting",
     ]) {
       const section = screen.getByRole("button", { name: title }) as HTMLButtonElement;
@@ -102,7 +106,7 @@ describe("the .7z field locks", () => {
     const lockedSections = [...document.querySelectorAll("fieldset:disabled")].filter(
       (fieldset) => !fieldset.parentElement?.closest("fieldset:disabled"),
     );
-    expect(lockedSections.length).toBe(4);
+    expect(lockedSections.length).toBe(5);
     expect(isDisabled("modal.settings.field.group.new_name")).toBe(false);
   });
 
@@ -188,14 +192,17 @@ describe("the Overwriting section", () => {
     });
   }
 
-  it("sits on the General step after Auto-close, on the defaults, open", () => {
+  it("sits on the General step after Clipboard, on the defaults, open", () => {
     show("general", createEmptyCreateVaultDraft([]));
     const titles = screen
       .getAllByRole("button")
       .map((button) => button.textContent ?? "")
       .filter((text) => text.startsWith("modal.settings.section."));
-    expect(titles.indexOf("modal.settings.section.overwriting")).toBe(
+    expect(titles.indexOf("modal.settings.section.clipboard")).toBe(
       titles.indexOf("modal.settings.section.auto_close") + 1,
+    );
+    expect(titles.indexOf("modal.settings.section.overwriting")).toBe(
+      titles.indexOf("modal.settings.section.clipboard") + 1,
     );
     expect(mode("keys").checked).toBe(true);
     const sizes = screen.getByRole("switch", { name: "modal.settings.field.hide_sizes.title" });
@@ -257,5 +264,40 @@ describe("the import switches", () => {
     show("source", sevenZip({ importFileName: "Notes.zip", zipLayout: "store" }));
     expect(screen.queryByLabelText("vault.create.keep_workspace")).toBeNull();
     expect(screen.queryByLabelText("vault.create.keep_settings")).toBeNull();
+  });
+});
+
+describe("password generation and clipboard settings", () => {
+  afterEach(cleanup);
+
+  it("generates an 18-character vault password into the main field only and reveals it", async () => {
+    generatePassword.mockClear();
+    const draft = {
+      ...createEmptyCreateVaultDraft([]),
+      source: "scratch" as const,
+      displayName: "Notes",
+      passwordConfirm: "previous-confirm",
+    };
+    const onChange = show("password", draft);
+    fireEvent.click(screen.getByRole("button", { name: "action.generate_password_label" }));
+    await waitFor(() => expect(generatePassword).toHaveBeenCalledWith(18));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({
+        password: "Ab3!Cd4@Ef5#Gh6$Jk",
+        passwordConfirm: "",
+      }),
+    );
+    expect(input("vault.create.password").type).toBe("text");
+  });
+
+  it("renders the clipboard section on General and lets the user toggle timed clearing", () => {
+    const draft = createEmptyCreateVaultDraft([]);
+    const onChange = show("general", draft);
+    expect(switchOn("modal.settings.field.clipboard.enabled")).toBe(true);
+    expect(screen.getByText("modal.settings.field.clipboard.limitations")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "modal.settings.field.clipboard.enabled" }));
+    expect(onChange).toHaveBeenCalledWith({
+      clipboard: { ...draft.clipboard, enabled: false },
+    });
   });
 });

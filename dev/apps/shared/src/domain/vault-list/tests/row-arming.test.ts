@@ -40,39 +40,62 @@ describe("vaultRowButtonRole", () => {
     // A queued job of another kind keeps its Stop.
     expect(vaultRowButtonRole("changing_password", waiting)).toBe("stop");
   });
-
-  it("never runs Continue from a row click", () => {
-    expect(vaultRowClick("continue_delete", { open: false, resumeOpen: false })).toBe(null);
-  });
 });
 
 describe("vaultRowClick", () => {
-  const row = { open: false, resumeOpen: false };
-
-  it("reopens the password window of a running or waiting open", () => {
-    expect(vaultRowClick("stop", { ...row, resumeOpen: true })).toBe("resume_unlock");
+  it("opens the file manager for an open vault, and Unlock for closed or recovery", () => {
+    expect(vaultRowClick("open", "notes")).toBe("file_manager");
+    expect(vaultRowClick("closed", "notes")).toBe("unlock");
+    expect(vaultRowClick("recovery", "notes")).toBe("unlock");
   });
 
-  it("opens an open vault's file manager, never Lock", () => {
-    expect(vaultRowClick("lock", { ...row, open: true })).toBe("file_manager");
+  it("reopens the password window for a running or waiting open, never for a waiting close", () => {
+    expect(vaultRowClick("opening", "notes")).toBe("resume_unlock");
+    expect(vaultRowClick("queued", "notes", { queuedOpenVaultIds: ["notes"] })).toBe(
+      "resume_unlock",
+    );
+    expect(vaultRowClick("queued", "notes", { queuedOpenVaultIds: [] })).toBeNull();
   });
 
-  it("presses Unlock, Stop, or Cancel on any other row", () => {
-    expect(vaultRowClick("unlock", row)).toBe("button");
-    expect(vaultRowClick("stop", row)).toBe("button");
-    expect(vaultRowClick("cancel", row)).toBe("button");
+  it("opens each running process's own modal rather than stopping or cancelling", () => {
+    expect(vaultRowClick("changing_password", "notes")).toBe("settings_password");
+    expect(vaultRowClick("changing_kdf", "notes")).toBe("settings_kdf");
+    expect(vaultRowClick("changing_storage", "notes")).toBe("settings_storage");
+    expect(vaultRowClick("exporting", "notes", { exportingVaultIds: ["notes"] })).toBe("export");
+    expect(vaultRowClick("exporting", "notes", { dataFolderExporting: true })).toBe("data_folder");
+    expect(vaultRowClick("exporting", "notes")).toBeNull();
+    expect(vaultRowClick("backing_up", "notes")).toBe("backups");
+    expect(vaultRowClick("backing_up", "notes", { passwordChangeVaultIds: ["notes"] })).toBe(
+      "settings_password",
+    );
+    expect(vaultRowClick("closing", "notes", { backingUpVaultIds: ["notes"] })).toBe("backups");
+    expect(vaultRowClick("closing", "notes")).toBeNull();
+    expect(vaultRowClick("importing", "notes", { importIntoVaultIds: ["notes"] })).toBe(
+      "import_into",
+    );
+    expect(vaultRowClick("importing", "notes")).toBeNull();
+    expect(vaultRowClick("deleting", "notes")).toBe("delete");
+    expect(vaultRowClick("deleting_backups", "notes")).toBe("backups");
   });
 
-  it("names the row after the button it presses", () => {
-    expect(vaultRowClickLabelKey("stop", "button")).toBe("action.stop");
-    expect(vaultRowClickLabelKey("cancel", "button")).toBe("action.cancel");
-    expect(vaultRowClickLabelKey("unlock", "button")).toBe("action.unlock");
+  it("does nothing for background work that has no modal of its own", () => {
+    expect(vaultRowClick("creating", "notes")).toBeNull();
+    expect(vaultRowClick("recovering", "notes")).toBeNull();
   });
 
-  it("does nothing for a button that does nothing", () => {
-    for (const role of ["busy", "stop_final", "stopping"] as const) {
-      expect(vaultRowClick(role, row)).toBeNull();
-    }
+  it("names the row after the screen or modal it opens", () => {
+    expect(vaultRowClickLabelKey("file_manager")).toBe("action.open_upriv");
+    expect(vaultRowClickLabelKey("unlock")).toBe("action.unlock");
+    expect(vaultRowClickLabelKey("resume_unlock")).toBe("action.unlock");
+    expect(vaultRowClickLabelKey("settings_password")).toBe("modal.settings.area.password");
+    expect(vaultRowClickLabelKey("settings_kdf")).toBe("modal.settings.area.kdf");
+    expect(vaultRowClickLabelKey("settings_storage")).toBe("modal.settings.area.storage");
+    expect(vaultRowClickLabelKey("export")).toBe("action.export_vault");
+    expect(vaultRowClickLabelKey("data_folder")).toBe("app.menu.data_folder");
+    expect(vaultRowClickLabelKey("import_into")).toBe("action.import_into");
+    expect(vaultRowClickLabelKey("backups")).toBe("action.backups");
+    expect(vaultRowClickLabelKey("delete")).toBe("modal.delete_vault.title");
+    expect(vaultRowClickLabelKey(null)).toBeNull();
   });
 });
 

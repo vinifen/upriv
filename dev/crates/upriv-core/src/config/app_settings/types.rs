@@ -4,9 +4,15 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clipboard::{
+    PASSWORD_CLEAR_SECONDS_DEFAULT, PASSWORD_CLEAR_SECONDS_MAX, PASSWORD_CLEAR_SECONDS_MIN,
+};
 use crate::folder_list::backup::AppBackupFolders;
 use crate::folder_list::unlocked::AppUnlockedFolders;
 use crate::os_name::OsNames;
+use crate::password::{
+    PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH, VAULT_PASSWORD_LENGTH,
+};
 
 use super::toml::{
     default_entries, default_keep, default_locale, default_log_level, default_sort,
@@ -25,6 +31,8 @@ fn default_false() -> bool {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub ui: UiSettings,
+    #[serde(default)]
+    pub passwords: PasswordSettings,
     pub logging: LoggingSettings,
     pub app: AppSectionSettings,
     /// `[unlocked_folders]`: the app's unlocked folder list, per device.
@@ -103,6 +111,46 @@ pub struct UiSettings {
     pub lifecycle_confirm_lock: bool,
 }
 
+/// `[passwords]` in `.upriv/settings.toml` — global password generator lengths
+/// and sensitive password clipboard timeout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PasswordSettings {
+    /// Seconds before a password copied from a password field is cleared from
+    /// the clipboard (`10..=600`, default `120`). Always enabled.
+    pub clipboard_clear_seconds: u32,
+    /// Character count when generating a vault password (`12..=128`, default `18`).
+    pub vault_length: u32,
+    /// Character count when generating a `.7z` export password (`12..=128`, default `20`).
+    pub seven_zip_length: u32,
+}
+
+impl Default for PasswordSettings {
+    fn default() -> Self {
+        Self {
+            clipboard_clear_seconds: PASSWORD_CLEAR_SECONDS_DEFAULT,
+            vault_length: VAULT_PASSWORD_LENGTH as u32,
+            seven_zip_length: SEVEN_ZIP_PASSWORD_LENGTH as u32,
+        }
+    }
+}
+
+impl PasswordSettings {
+    pub fn clamped(&self) -> Self {
+        Self {
+            clipboard_clear_seconds: self
+                .clipboard_clear_seconds
+                .clamp(PASSWORD_CLEAR_SECONDS_MIN, PASSWORD_CLEAR_SECONDS_MAX),
+            vault_length: self
+                .vault_length
+                .clamp(PASSWORD_LENGTH_MIN as u32, PASSWORD_LENGTH_MAX as u32),
+            seven_zip_length: self
+                .seven_zip_length
+                .clamp(PASSWORD_LENGTH_MIN as u32, PASSWORD_LENGTH_MAX as u32),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LoggingSettings {
     pub enabled: bool,
@@ -155,6 +203,7 @@ impl Default for AppSettings {
                 lifecycle_confirm_stop: true,
                 lifecycle_confirm_lock: false,
             },
+            passwords: PasswordSettings::default(),
             logging: LoggingSettings {
                 enabled: true,
                 level: default_log_level(),

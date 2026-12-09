@@ -289,6 +289,7 @@ fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultC
         backup: Default::default(),
         security: config.security.clone(),
         auto_close: Default::default(),
+        clipboard: Default::default(),
         file_manager: Default::default(),
         seven_zip: Default::default(),
         deleting: Some(choice),

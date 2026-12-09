@@ -52,6 +52,10 @@ describe("MarkdownPreview", () => {
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: "Copy" }).length).toBeGreaterThan(0);
     });
+    // Both inline code and fenced code blocks use icon-only Copy buttons.
+    for (const button of screen.getAllByRole("button", { name: "Copy" })) {
+      expect(button.textContent).toBe("");
+    }
 
     expect(container.querySelector("img")).toBeNull();
     expect(container.innerHTML).not.toContain("javascript:");
@@ -217,6 +221,44 @@ describe("MarkdownPreview hidden blocks", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("hunter2"));
     expect(container.textContent).not.toContain("hunter2");
+  });
+
+  it("places icon-only Copy on the left of the Show/Hide eye in hidden blocks", async () => {
+    const { container } = renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: SECRET_NOTE,
+        parser,
+        copyText: noCopy,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    await screen.findByRole("button", { name: "Copy" });
+    const secretBlock = container.querySelector("[data-secret]");
+    expect(secretBlock).toBeTruthy();
+    const buttons = [...(secretBlock?.querySelectorAll("button") ?? [])];
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Copy", "Show"]);
+    expect(buttons.every((button) => button.textContent === "")).toBe(true);
+  });
+
+  it("pairs card-hover scrollbar classes on fenced blocks and isolates unlabeled buttons from overflow", async () => {
+    const { container } = renderWithI18n(
+      createElement(MarkdownPreview, {
+        markdown: "```*\nlong-secret\n```\n\n```*password\nlong-labeled-secret\n```\n",
+        parser,
+        copyText: noCopy,
+        onCopyFailed: () => undefined,
+      }),
+    );
+    await screen.findAllByRole("button", { name: "Copy" });
+    const cards = [...container.querySelectorAll(".code-block-card")];
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card.querySelector("pre.code-block-scroll")).toBeTruthy();
+    }
+    const [unlabeledCard, labeledCard] = cards;
+    expect(unlabeledCard.className).toContain("flex");
+    expect(unlabeledCard.querySelector("pre")?.className).toContain("flex-1");
+    expect(labeledCard.className).not.toContain("flex ");
   });
 
   it("never counts a match inside a hidden block, shown or not", async () => {

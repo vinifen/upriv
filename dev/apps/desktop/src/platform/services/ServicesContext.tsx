@@ -68,6 +68,14 @@ export function useVaultSecurityService(): AppServices["vaultSecurity"] {
   return useServices().vaultSecurity;
 }
 
+export function useOptionalVaultSecurityService(): AppServices["vaultSecurity"] | null {
+  return useContext(ServicesContext)?.vaultSecurity ?? null;
+}
+
+export function useOptionalClipboardService(): AppServices["clipboard"] | null {
+  return useContext(ServicesContext)?.clipboard ?? null;
+}
+
 export function useFolderListService(): AppServices["folderLists"] {
   return useServices().folderLists;
 }

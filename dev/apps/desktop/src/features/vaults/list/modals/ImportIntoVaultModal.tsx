@@ -12,11 +12,7 @@ import {
 } from "@upriv/shared";
 import { useImportIntoBackup, type ImportIntoJob } from "@upriv/shared/react";
 import { PathField } from "@/components/PathField";
-import {
-  SettingsField,
-  settingsControlClass,
-  settingsInvalidControlClass,
-} from "@/components/settings";
+import { SettingsField } from "@/components/settings";
 import {
   Button,
   JobProgressBar,
@@ -179,7 +175,6 @@ function ImportIntoVaultWindow({
                 if (event.key === "Enter") submit();
               }}
               autoComplete="current-password"
-              inputClassName={[settingsControlClass, settingsInvalidControlClass].join(" ")}
             />
             {passwordError ? (
               <p

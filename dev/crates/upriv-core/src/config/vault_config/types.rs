@@ -166,6 +166,37 @@ impl Default for VaultAutoCloseSection {
     }
 }
 
+/// Settings control and the clipboard timer share this range.
+pub const CLIPBOARD_CLEAR_MINUTES_MIN: u32 = 1;
+pub const CLIPBOARD_CLEAR_MINUTES_MAX: u32 = 1440;
+pub const DEFAULT_CLIPBOARD_CLEAR_MINUTES: u32 = 2;
+
+pub(crate) fn clamp_clipboard_clear_minutes(minutes: u32) -> u32 {
+    minutes.clamp(CLIPBOARD_CLEAR_MINUTES_MIN, CLIPBOARD_CLEAR_MINUTES_MAX)
+}
+
+/// `[clipboard]`. Timed clearing of copies made in this vault's file manager.
+/// Closing the vault always clears its copy when still on the clipboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultClipboardSection {
+    /// Clear a copy after [`Self::clear_minutes`]. Default true.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Load and save clamp this to [`CLIPBOARD_CLEAR_MINUTES_MIN`]..=[`CLIPBOARD_CLEAR_MINUTES_MAX`].
+    #[serde(default = "default_clipboard_clear_minutes")]
+    pub clear_minutes: u32,
+}
+
+impl Default for VaultClipboardSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            clear_minutes: DEFAULT_CLIPBOARD_CLEAR_MINUTES,
+        }
+    }
+}
+
 /// `[file_manager]`. In-app file manager choices for this vault.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +255,10 @@ fn default_idle_minutes() -> u32 {
     15
 }
 
+fn default_clipboard_clear_minutes() -> u32 {
+    DEFAULT_CLIPBOARD_CLEAR_MINUTES
+}
+
 /// Full vault `config.toml` model — must stay aligned with TS `VaultSettingsConfig`
 /// **before** settings write becomes a real RPC, or a full-file save drops sections.
 /// `[kdf]` stays out: unlock cost lives in `vault.header`.
@@ -245,6 +280,8 @@ pub struct VaultConfig {
     pub security: VaultSecuritySection,
     #[serde(default)]
     pub auto_close: VaultAutoCloseSection,
+    #[serde(default)]
+    pub clipboard: VaultClipboardSection,
     #[serde(default)]
     pub file_manager: VaultFileManagerSection,
     #[serde(default)]

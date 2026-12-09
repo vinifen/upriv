@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { Alert, StyleSheet, Text, type TextInput, View } from "react-native";
 import {
   JOB_ERROR_CODES,
   VAULT_ROOT_ERROR_CODES,
@@ -103,6 +103,7 @@ export function VaultRootDataFolderModal({
   const openRef = useRef(open);
   openRef.current = open;
   const appliedHideRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const exportNameRef = useRef<TextInput>(null);
   const draftDirty = !vaultActivityBlocksChange && list.dirty;
 
   useEffect(() => {
@@ -358,9 +359,14 @@ export function VaultRootDataFolderModal({
                 busy || appliedVisible || (exportControls.job == null && !exportControls.canStart)
               }
               onSelect={selectExport}
+              primaryInputRef={exportNameRef}
               // Shown always, and inactive until the option is chosen.
               footer={
-                <DataFolderExportPanel controls={exportControls} destination={exportDestination} />
+                <DataFolderExportPanel
+                  controls={exportControls}
+                  destination={exportDestination}
+                  nameInputRef={exportNameRef}
+                />
               }
             />
           </View>

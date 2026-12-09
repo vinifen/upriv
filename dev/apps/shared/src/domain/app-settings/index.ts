@@ -4,10 +4,23 @@ export type {
   AppSettingsSectionId,
   LocaleId,
   LogLevel,
+  PasswordSettingsConfig,
   UiTheme,
 } from "./types";
 export { APP_SETTINGS_SECTIONS, DEFAULT_UI_THEME, appSettingsEqual } from "./types";
 export { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
+export {
+  DEFAULT_PASSWORD_CLIPBOARD_CLEAR_SECONDS,
+  DEFAULT_PASSWORD_SETTINGS,
+  GENERATED_PASSWORD_LENGTH_MAX,
+  GENERATED_PASSWORD_LENGTH_MIN,
+  GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
+  GENERATED_VAULT_PASSWORD_LENGTH,
+  PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
+  PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
+  generatedPasswordEntropyBits,
+  normalizePasswordSettings,
+} from "./passwords";
 export {
   LOG_ENTRIES_PER_FILE,
   LOG_KEEP_LAST_DEFAULT,

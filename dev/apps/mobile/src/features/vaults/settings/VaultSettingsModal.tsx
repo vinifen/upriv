@@ -944,6 +944,7 @@ export function VaultSettingsModal({
         startedAt={changeJobHere.startedAt}
         label={modalTitle}
         copy={jobStepCopy(changeJobHere.progress, "job.step.unlocking")}
+        stages={changeScreen?.progressStages}
       />
       {activeArea === "kdf" && changeJobHere.progress?.step === "updating_key_copies" ? (
         <FieldHint>{t("vault.change_kdf.key_copies_running")}</FieldHint>
@@ -1088,8 +1089,10 @@ export function VaultSettingsModal({
                   <FieldHint>{t("vault.change_password.unreadable_note")}</FieldHint>
                   <FieldHint>{t("warning.password_change_backups")}</FieldHint>
                   <VaultChangePasswordFields
+                    key={vaultId}
                     fields={passwordScreen.fields}
                     weakness={passwordWeakness}
+                    vaultText={vaultText}
                     backUpFirst={passwordScreen.backUpFirst}
                     onBackUpFirstChange={passwordScreen.setBackUpFirst}
                     blocked={changeBlocked}

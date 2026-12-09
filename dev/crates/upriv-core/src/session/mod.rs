@@ -98,9 +98,8 @@ pub struct OpenSession {
     /// session, even when the reset could not be written.
     #[zeroize(skip)]
     pub storage_reset: bool,
-    /// The last copy this vault's file manager made. It drops with the
-    /// session, by every way a session ends, and then clears the clipboard
-    /// while the clipboard still holds that copy.
+    /// Drop guard for copies made in this vault's file manager. When the
+    /// session ends, clears the clipboard if it still holds this vault's copy.
     #[zeroize(skip)]
     pub(crate) clip: crate::clipboard::ClipHold,
 }
@@ -141,6 +140,7 @@ impl OpenSession {
         vault_dir: PathBuf,
         opened: OpenedStore,
     ) -> Self {
+        let clip = crate::clipboard::ClipHold::new(vault_dir.clone());
         Self {
             vault_id,
             display_name,
@@ -164,7 +164,7 @@ impl OpenSession {
             pending_layout: None,
             blobs_update: None,
             storage_reset: false,
-            clip: crate::clipboard::ClipHold::default(),
+            clip,
         }
     }
 

@@ -18,9 +18,6 @@ import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { useVaultLifecycleService } from "@/platform/services";
 import { SettingsField, UnlockedFolderLineView } from "@/components/settings";
 
-const lifecyclePasswordClass =
-  "w-full rounded-lg border border-transparent bg-surface-container-highest px-2.5 py-2 text-sm text-on-surface outline-none focus:border-[var(--accent)] sm:px-3 sm:py-2.5";
-
 interface VaultLifecycleModalProps {
   vault: VaultListItem | null;
   open: boolean;
@@ -174,7 +171,6 @@ export function VaultLifecycleModal({
             }}
             autoComplete="current-password"
             autoFocus
-            inputClassName={lifecyclePasswordClass}
           />
         </SettingsField>
         {error ? <p className="text-sm text-on-error-container">{error}</p> : null}

@@ -71,11 +71,11 @@ enum HeavyJob {
 }
 
 fn write_out(stdout: &Mutex<io::Stdout>, message: &WireOut) -> io::Result<()> {
-    let line = serde_json::to_string(message)?;
+    let line = Zeroizing::new(serde_json::to_string(message)?);
     let mut guard = stdout
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    writeln!(guard, "{line}")?;
+    writeln!(guard, "{}", line.as_str())?;
     guard.flush()
 }
 

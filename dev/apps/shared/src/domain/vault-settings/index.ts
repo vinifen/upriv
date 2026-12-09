@@ -13,10 +13,14 @@ export type {
 } from "./types";
 export {
   AUTO_CLOSE_WHEN_BUSY,
+  CLIPBOARD_CLEAR_MINUTES_MAX,
+  CLIPBOARD_CLEAR_MINUTES_MIN,
   COMPRESSION_PRESETS,
   compressionPresetFromSevenZip,
+  DEFAULT_CLIPBOARD_CLEAR_MINUTES,
   DEFAULT_SEVEN_ZIP,
   normalizeSevenZipSection,
+  normalizeVaultClipboardSection,
   normalizeVaultSettingsConfig,
   sevenZipPatchFromCompressionPreset,
   VAULT_SETTINGS_SECTIONS,

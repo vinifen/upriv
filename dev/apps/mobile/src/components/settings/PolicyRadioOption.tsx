@@ -1,5 +1,5 @@
-import { type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { Pressable, StyleSheet, Text, type TextInput, View } from "react-native";
 import {
   mixHex,
   POLICY_RADIO_BADGE_I18N,
@@ -43,6 +43,8 @@ interface PolicyRadioOptionProps {
    * on them chooses the option.
    */
   footer?: ReactNode;
+  /** Primary editable input inside `footer`: focused (opening the keyboard) on press. */
+  primaryInputRef?: { readonly current: TextInput | null };
   onSelect: () => void;
   accessibilityLabel?: string;
 }
@@ -97,11 +99,50 @@ export function PolicyRadioOption({
   tone = "default",
   attention = false,
   footer,
+  primaryInputRef,
   onSelect,
   accessibilityLabel,
 }: PolicyRadioOptionProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
+  const pendingFocusRef = useRef(false);
+  const focusFrameRef = useRef<number | null>(null);
+
+  const scheduleFocus = useCallback(() => {
+    if (!primaryInputRef) return;
+    if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
+    // Defer one frame so pointerEvents / layout updates land before Android opens the IME.
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      primaryInputRef.current?.focus();
+    });
+  }, [primaryInputRef]);
+
+  useEffect(() => {
+    return () => {
+      if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!checked || disabled) {
+      pendingFocusRef.current = false;
+      return;
+    }
+    if (!pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    scheduleFocus();
+  }, [checked, disabled, scheduleFocus]);
+
+  const handlePress = () => {
+    if (disabled) return;
+    if (checked) {
+      scheduleFocus();
+      return;
+    }
+    if (primaryInputRef) pendingFocusRef.current = true;
+    onSelect();
+  };
 
   const insecure = tone === "insecure";
 
@@ -134,10 +175,7 @@ export function PolicyRadioOption({
         ]}
       >
         <Pressable
-          onPress={() => {
-            if (disabled) return;
-            onSelect();
-          }}
+          onPress={handlePress}
           disabled={disabled}
           accessibilityRole="radio"
           accessibilityState={{ checked, disabled }}
@@ -196,22 +234,25 @@ export function PolicyRadioOption({
           </View>
         </Pressable>
         {footer ? (
-          checked ? (
-            <View style={styles.footer}>{footer}</View>
-          ) : (
-            <Pressable
-              onPress={() => {
-                if (disabled) return;
-                onSelect();
-              }}
-              disabled={disabled}
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              style={[styles.footer, styles.footerInactive]}
+          <View style={styles.footerWrap}>
+            <View
+              pointerEvents={checked ? "auto" : "none"}
+              accessibilityElementsHidden={!checked}
+              importantForAccessibility={checked ? "auto" : "no-hide-descendants"}
+              style={[styles.footer, !checked && styles.footerInactive]}
             >
-              <View pointerEvents="none">{footer}</View>
-            </Pressable>
-          )
+              {footer}
+            </View>
+            {!checked ? (
+              <Pressable
+                onPress={handlePress}
+                disabled={disabled}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+          </View>
         ) : null}
       </View>
     </View>
@@ -267,6 +308,7 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   description: {},
+  footerWrap: { position: "relative" },
   footer: { marginTop: spacing.sm, gap: spacing.sm },
   footerInactive: { opacity: 0.6 },
 });

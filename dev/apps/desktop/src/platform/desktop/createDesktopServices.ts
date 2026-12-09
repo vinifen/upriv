@@ -1,6 +1,7 @@
 import type { AppServices } from "@upriv/shared";
 import { desktopAppSettingsService } from "./services/appSettingsService";
 import { desktopBackupService } from "./services/backupService";
+import { desktopClipboardService } from "./services/clipboardService";
 import { desktopCreateVaultService } from "./services/createVaultService";
 import { desktopDataFolderService } from "./services/dataFolderService";
 import { desktopDeviceService } from "./services/deviceService";
@@ -31,5 +32,6 @@ export function createDesktopServices(): AppServices {
     jobs: desktopJobService,
     createVault: desktopCreateVaultService,
     vaultSecurity: desktopVaultSecurityService,
+    clipboard: desktopClipboardService,
   };
 }

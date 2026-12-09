@@ -1,5 +1,11 @@
 import type { I18nKey } from "../../i18n/catalog";
-import { isVaultPipelineDisplayBusy, type VaultDisplayStatus, type VaultRowWork } from "../vault";
+import {
+  isVaultOpenResumeTarget,
+  isVaultPipelineDisplayBusy,
+  type VaultDisplayStatus,
+  type VaultPipelineListStatus,
+  type VaultRowWork,
+} from "../vault";
 
 /**
  * Two-press buttons on a vault row: the first press arms the button (it turns
@@ -66,38 +72,91 @@ export function vaultRowButtonRole(
 }
 
 /**
- * What a click on the row itself does. A running or waiting open reopens its
- * password window, and an open vault opens its file manager: a row click
- * never locks. Any other row presses its button when that is Unlock, Stop, or
- * Cancel (through the same arming), and does nothing otherwise.
+ * What a click on the row itself (outside its buttons) does. A row click never
+ * locks, stops, or cancels — those stay on the row's own button. An open vault
+ * opens its file manager, a closed or recovery vault opens Unlock, and active
+ * work reopens its own window whenever one exists.
  */
-export type VaultRowClick = "file_manager" | "resume_unlock" | "button" | null;
+export type VaultRowClick =
+  | "file_manager"
+  | "unlock"
+  | "resume_unlock"
+  | "settings_password"
+  | "settings_kdf"
+  | "settings_storage"
+  | "export"
+  | "data_folder"
+  | "import_into"
+  | "backups"
+  | "delete"
+  | null;
 
 export function vaultRowClick(
-  role: VaultRowButtonRole,
-  row: { open: boolean; resumeOpen: boolean },
+  status: VaultDisplayStatus,
+  vaultId: string,
+  pipeline: VaultPipelineListStatus = {},
 ): VaultRowClick {
-  if (row.resumeOpen) return "resume_unlock";
-  if (row.open) return "file_manager";
-  return role === "stop" || role === "cancel" || role === "unlock" ? "button" : null;
+  switch (status) {
+    case "open":
+      return "file_manager";
+    case "closed":
+    case "recovery":
+      return "unlock";
+    case "opening":
+      return "resume_unlock";
+    case "queued":
+      return isVaultOpenResumeTarget(status, vaultId, pipeline) ? "resume_unlock" : null;
+    case "closing":
+      return pipeline.backingUpVaultIds?.includes(vaultId) ? "backups" : null;
+    case "changing_password":
+      return "settings_password";
+    case "changing_kdf":
+      return "settings_kdf";
+    case "changing_storage":
+      return "settings_storage";
+    case "exporting":
+      if (pipeline.exportingVaultIds?.includes(vaultId)) return "export";
+      if (pipeline.dataFolderExporting) return "data_folder";
+      return null;
+    case "backing_up":
+      if (pipeline.passwordChangeVaultIds?.includes(vaultId)) return "settings_password";
+      return "backups";
+    case "importing":
+      return pipeline.importIntoVaultIds?.includes(vaultId) ? "import_into" : null;
+    case "deleting":
+      return "delete";
+    case "deleting_backups":
+      return "backups";
+    case "creating":
+    case "recovering":
+      return null;
+  }
 }
 
-/** The accessible name of the row while a click does something (`vaultRowClick`). */
-export function vaultRowClickLabelKey(
-  role: VaultRowButtonRole,
-  click: VaultRowClick,
-): I18nKey | null {
+/** The accessible name of the row while a click opens something (`vaultRowClick`). */
+export function vaultRowClickLabelKey(click: VaultRowClick): I18nKey | null {
   switch (click) {
     case "file_manager":
       return "action.open_upriv";
+    case "unlock":
     case "resume_unlock":
       return "action.unlock";
-    case "button":
-      return role === "stop"
-        ? "action.stop"
-        : role === "cancel"
-          ? "action.cancel"
-          : "action.unlock";
+    case "settings_password":
+      return "modal.settings.area.password";
+    case "settings_kdf":
+      return "modal.settings.area.kdf";
+    case "settings_storage":
+      return "modal.settings.area.storage";
+    case "export":
+      return "action.export_vault";
+    case "data_folder":
+      return "app.menu.data_folder";
+    case "import_into":
+      return "action.import_into";
+    case "backups":
+      return "action.backups";
+    case "delete":
+      return "modal.delete_vault.title";
     case null:
       return null;
   }

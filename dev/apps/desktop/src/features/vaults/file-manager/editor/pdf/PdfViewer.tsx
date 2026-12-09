@@ -186,7 +186,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
                 aria-invalid={state.wrong}
                 autoComplete="off"
                 spellCheck={false}
-                inputClassName="w-full rounded-lg border border-transparent bg-surface-container-highest px-3 py-2 text-sm text-on-surface outline-none focus:border-[var(--accent)]"
               />
               {state.wrong ? (
                 <p role="alert" className="text-xs text-error">

@@ -13,7 +13,10 @@ export interface PasswordChangeTarget {
 }
 
 /** The password change, or its Finish, in flight. */
-export type PasswordChangeJob = CoreJob<PasswordChangeTarget>;
+export type PasswordChangeJob = CoreJob<PasswordChangeTarget> & {
+  /** Whether a `change` job started with Back up first on. */
+  backUpFirst?: boolean;
+};
 
 /**
  * The zip Back up first writes before the change, as the row and the Backups
@@ -87,12 +90,17 @@ export function usePasswordChangeJob(
     onStopRefused: (error, target) => events.onStopRefused(error, target),
   });
 
+  const [changeBackUpFirst, setChangeBackUpFirst] = useState(true);
+
   /** False while another change runs. */
   const changePassword = useCallback(
-    (vaultId: string, input: Omit<ChangeVaultPasswordInput, "job">) =>
-      startJob({ vaultId, kind: "change" }, (id) =>
+    (vaultId: string, input: Omit<ChangeVaultPasswordInput, "job">) => {
+      const started = startJob({ vaultId, kind: "change" }, (id) =>
         security.changePassword(vaultId, { ...input, job: id }),
-      ),
+      );
+      if (started) setChangeBackUpFirst(input.backUpFirst);
+      return started;
+    },
     [security, startJob],
   );
 
@@ -139,5 +147,10 @@ export function usePasswordChangeJob(
     }, keepGoing);
   }, [backingUp, jobs, skipAsked]);
 
-  return { job, changePassword, finish, stop, backupStep, skipBackup };
+  const passwordJob = useMemo<PasswordChangeJob | null>(() => {
+    if (!job) return null;
+    return job.kind === "change" ? { ...job, backUpFirst: changeBackUpFirst } : job;
+  }, [changeBackUpFirst, job]);
+
+  return { job: passwordJob, changePassword, finish, stop, backupStep, skipBackup };
 }

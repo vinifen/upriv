@@ -10,12 +10,7 @@ import { useTranslation } from "@/i18n";
 import { PasswordInput } from "@/components/ui";
 import { rpcVaultUnlockedDestination } from "@/lib/rpc";
 import { UnlockedFolderLineView } from "./UnlockedFolderLineView";
-import {
-  settingsControlClass,
-  settingsInvalidControlClass,
-  SettingsField,
-  VaultSettingsStorageSection,
-} from "./vaultSettingsForm";
+import { SettingsField, VaultSettingsStorageSection } from "./vaultSettingsForm";
 
 interface VaultChangeStorageFieldsProps {
   vaultId: string;
@@ -81,7 +76,6 @@ export function VaultChangeStorageFields({
               aria-errormessage={passwordFieldError ? `${passwordId}-error` : undefined}
               onChange={(e) => onChange({ password: e.target.value })}
               autoComplete="current-password"
-              inputClassName={[settingsControlClass, settingsInvalidControlClass].join(" ")}
             />
             {passwordFieldError ? (
               <p

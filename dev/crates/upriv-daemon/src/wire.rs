@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use upriv_rpc::{handle_rpc, RpcErrorBody, RpcRequest};
+use upriv_rpc::{handle_rpc, zeroize_json_value, RpcErrorBody, RpcRequest};
 
 /// Stdio transport envelope (`type: "request"`). Fields map 1:1 to `RpcRequest` in `upriv-rpc`.
 #[derive(Debug, Deserialize)]
@@ -31,6 +31,18 @@ pub enum WireOut {
         name: String,
         payload: Value,
     },
+}
+
+impl Drop for WireOut {
+    fn drop(&mut self) {
+        if let WireOut::Response {
+            result: Some(value),
+            ..
+        } = self
+        {
+            zeroize_json_value(value);
+        }
+    }
 }
 
 /// Methods whose whole call is Argon2id. Handled on the daemon `upriv-argon2`
@@ -142,6 +154,7 @@ pub fn is_folder_method(method: &str) -> bool {
             | "vault_disk_usage"
             | "data_folder_size"
             | "import_room"
+            | "clipboard_check_expired"
     )
 }
 
@@ -232,12 +245,12 @@ pub fn is_heavy_method(method: &str, params: &Value) -> bool {
 pub const SHUTDOWN_METHOD: &str = "app_shutdown";
 
 pub fn handle_request(id: u64, method: String, params: Value) -> WireOut {
-    let response = handle_rpc(RpcRequest { method, params });
+    let mut response = handle_rpc(RpcRequest { method, params });
     WireOut::Response {
         id,
         ok: response.ok,
-        result: response.result,
-        error: response.error,
+        result: response.result.take(),
+        error: response.error.take(),
     }
 }
 
@@ -341,6 +354,7 @@ mod tests {
             "vault_disk_usage",
             "data_folder_size",
             "import_room",
+            "clipboard_check_expired",
         ] {
             assert_eq!(
                 heavy_lane(method, &empty),
