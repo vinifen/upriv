@@ -144,7 +144,6 @@ pub fn save_app_settings_at(
         after.os_names = saved.os_names.clone();
         let leaving = apply_app_lists(&vault_root, &saved, &mut after, lists)?;
         write_settings_toml_only(root, &after)?;
-        crate::clipboard::reconfigure_password_timer(after.passwords.clipboard_clear_seconds);
         leaving
     };
     if selects_here(&lists.backups) {
@@ -169,16 +168,17 @@ pub fn save_app_settings_session(
     settings: &AppSettings,
     lists: &AppListChanges,
 ) -> Result<Option<ListsSaved>> {
-    match discover_bootstrap_root()? {
-        Some(root) => save_app_settings_at(root.root(), settings, lists).map(Some),
-        None if crate::logging::vault_root_was_ready() => Err(crate::paths::data_folder_lost()),
-        None => {
-            crate::clipboard::reconfigure_password_timer(
-                settings.passwords.clamped().clipboard_clear_seconds,
-            );
-            Ok(None)
+    let saved = match discover_bootstrap_root()? {
+        Some(root) => Some(save_app_settings_at(root.root(), settings, lists)?),
+        None if crate::logging::vault_root_was_ready() => {
+            return Err(crate::paths::data_folder_lost());
         }
-    }
+        None => None,
+    };
+    crate::clipboard::reconfigure_password_timer(
+        settings.passwords.clamped().clipboard_clear_seconds,
+    );
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -264,6 +264,9 @@ mod tests {
     #[test]
     fn a_session_save_writes_the_data_folder_in_use_and_never_makes_one() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_ROOT_ANCHOR",
@@ -298,6 +301,9 @@ mod tests {
     #[test]
     fn a_session_save_after_the_data_folder_is_gone_fails_loud() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_ROOT_ANCHOR",
@@ -320,6 +326,9 @@ mod tests {
     #[test]
     fn an_incomplete_data_folder_is_not_saved_over() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_ROOT_ANCHOR",

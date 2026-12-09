@@ -757,6 +757,11 @@ pub fn clear_on_shutdown() {
     }
 }
 
+/// Process-wide clipboard bridge and tracker state are shared by clipboard
+/// tests and session-level app-settings save tests; serialize them in tests.
+#[cfg(test)]
+pub(crate) static CLIPBOARD_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -766,9 +771,6 @@ mod tests {
     use std::sync::MutexGuard;
 
     const PW: &[u8] = b"pass-word-ok";
-
-    /// The bridge and tracker are process-wide: the tests run one at a time.
-    static BRIDGE_TESTS: Mutex<()> = Mutex::new(());
 
     /// A clipboard in RAM. Each write is a new copy with a number of its own,
     /// as a bridge's copy id is; `outside` is a copy another app made.
@@ -836,6 +838,7 @@ mod tests {
     fn reset_clipboard_for_test() {
         *BRIDGE.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let mut state = lock_tracker();
+        state.generation = state.generation.wrapping_add(1);
         state.current = None;
         state.expired_pending = None;
         state.in_flight_clear = None;
@@ -858,7 +861,11 @@ mod tests {
     /// A data folder with the open vaults `ids`, and a fake clipboard set as
     /// the bridge until the returned [`BridgeSet`] drops.
     fn open_vaults(ids: &[&str]) -> (BridgeSet, Arc<FakeClipboard>, tempfile::TempDir, VaultRoot) {
-        let set = BridgeSet(BRIDGE_TESTS.lock().unwrap_or_else(PoisonError::into_inner));
+        let set = BridgeSet(
+            CLIPBOARD_TEST_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         reset_clipboard_for_test();
         let clipboard = Arc::new(FakeClipboard::default());
         set_bridge(clipboard.clone());
@@ -871,7 +878,11 @@ mod tests {
     }
 
     fn setup_bridge_only() -> (BridgeSet, Arc<FakeClipboard>) {
-        let set = BridgeSet(BRIDGE_TESTS.lock().unwrap_or_else(PoisonError::into_inner));
+        let set = BridgeSet(
+            CLIPBOARD_TEST_LOCK
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         reset_clipboard_for_test();
         let clipboard = Arc::new(FakeClipboard::default());
         set_bridge(clipboard.clone());
@@ -997,6 +1008,28 @@ mod tests {
         assert_eq!(
             lock_tracker().current.as_ref().unwrap().ttl,
             Some(Duration::from_secs(45))
+        );
+        clear_on_shutdown();
+        assert_eq!(clipboard.state().text, None);
+    }
+
+    #[test]
+    fn saving_settings_at_a_path_leaves_the_active_password_timer_alone() {
+        let (_set, clipboard) = setup_bridge_only();
+        write_sensitive_password("pw-1", 30).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        crate::paths::initialize_vault_root(dir.path()).unwrap();
+        let mut settings = crate::config::AppSettings::default();
+        settings.passwords.clipboard_clear_seconds = 300;
+        crate::config::save_app_settings_at(
+            dir.path(),
+            &settings,
+            &crate::config::AppListChanges::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            lock_tracker().current.as_ref().unwrap().ttl,
+            Some(Duration::from_secs(30))
         );
         clear_on_shutdown();
         assert_eq!(clipboard.state().text, None);
