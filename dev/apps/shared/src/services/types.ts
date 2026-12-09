@@ -1,5 +1,6 @@
 import type { AppSettingsService } from "./app-settings/AppSettingsService";
 import type { BackupService } from "./backup/BackupService";
+import type { ClipboardService } from "./clipboard/ClipboardService";
 import type { CreateVaultService } from "./vault-create/CreateVaultService";
 import type { DataFolderService } from "./data-folder/DataFolderService";
 import type { DeviceService } from "./device/DeviceService";
@@ -49,4 +50,6 @@ export interface AppServices {
   createVault: CreateVaultService;
   /** The password change, Finish, the Unlock effort change, the pass, and the rebuild. */
   vaultSecurity: VaultSecurityService;
+  /** Sensitive password clipboard and expiration checks. */
+  clipboard: ClipboardService;
 }

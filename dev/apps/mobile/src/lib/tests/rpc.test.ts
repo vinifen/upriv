@@ -426,3 +426,36 @@ describe("import into a vault rpc", () => {
     await expect(rpcVaultImportInto("notes", input, "job-5")).rejects.toBeInstanceOf(RpcError);
   });
 });
+
+describe("password generation and sensitive clipboard RPCs", () => {
+  beforeEach(() => {
+    native.invoke.mockReset();
+  });
+
+  it("parses password_generate and rejects empty or malformed payloads with RpcError", async () => {
+    native.invoke.mockResolvedValueOnce(
+      JSON.stringify({ ok: true, result: { password: "Ab3!Cd4@Ef5#Gh6$Jk" } }),
+    );
+    const { rpcPasswordGenerate } = await import("../rpc");
+    await expect(rpcPasswordGenerate(18)).resolves.toBe("Ab3!Cd4@Ef5#Gh6$Jk");
+    expect(native.invoke).toHaveBeenCalledWith("password_generate", JSON.stringify({ length: 18 }));
+
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { password: "" } }));
+    await expect(rpcPasswordGenerate()).rejects.toBeInstanceOf(RpcError);
+  });
+
+  it("forwards clipboard_write_sensitive and reads clipboard_check_expired boolean", async () => {
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: null }));
+    native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { cleared: true } }));
+    const { rpcClipboardCheckExpired, rpcClipboardWriteSensitive } = await import("../rpc");
+
+    await expect(rpcClipboardWriteSensitive("secret-pw")).resolves.toBeUndefined();
+    expect(native.invoke).toHaveBeenNthCalledWith(
+      1,
+      "clipboard_write_sensitive",
+      JSON.stringify({ text: "secret-pw" }),
+    );
+    await expect(rpcClipboardCheckExpired()).resolves.toBe(true);
+    expect(native.invoke).toHaveBeenNthCalledWith(2, "clipboard_check_expired", "{}");
+  });
+});

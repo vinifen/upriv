@@ -1,14 +1,25 @@
+import { useState } from "react";
 import {
   createVaultErrorI18nKey,
   requireVaultConfigEditLockedI18nKey,
   type ChangePasswordFieldsState,
   type PasswordWeakness,
 } from "@upriv/shared";
+import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useTranslation } from "@/i18n";
 import { View } from "react-native";
 import { PasswordWeaknessNotice } from "@/components/ui";
 import { spacing } from "@/theme/tokens";
-import { FieldHint, FieldLabel, PasswordInput, SwitchRow, Warning } from "./settingsFields";
+import {
+  FieldHint,
+  FieldLabel,
+  FieldLabelRow,
+  GeneratePasswordButton,
+  PasswordInput,
+  SwitchRow,
+  Warning,
+} from "./settingsFields";
 
 export function VaultChangePasswordFields({
   fields,
@@ -16,6 +27,7 @@ export function VaultChangePasswordFields({
   backUpFirst,
   onBackUpFirstChange,
   weakness,
+  vaultText = [],
   passwordFieldError,
   error,
   blocked = false,
@@ -27,12 +39,25 @@ export function VaultChangePasswordFields({
   onBackUpFirstChange: (on: boolean) => void;
   /** What is wrong with the new password; `null` when nothing is. */
   weakness: PasswordWeakness | null;
+  /** Public text of this vault so generated passwords stay clear of it. */
+  vaultText?: readonly string[];
   passwordFieldError?: string | null;
   error?: string | null;
   /** Blocked when the vault is not strictly closed (`vault_closed` gate). */
   blocked?: boolean;
 }) {
   const { t } = useTranslation();
+  const passwordSettings = useOptionalPasswordSettings();
+  const [newRevealSignal, setNewRevealSignal] = useState(0);
+  const passwordGen = useGeneratePassword({
+    length: passwordSettings.vault_length,
+    vaultText,
+    avoidPassword: fields.currentPassword,
+    onGenerated: (newPassword) => {
+      onChange({ newPassword, confirmPassword: "" });
+      setNewRevealSignal((count) => count + 1);
+    },
+  });
   const passwordsMatch =
     fields.newPassword.length > 0 && fields.newPassword === fields.confirmPassword;
 
@@ -51,14 +76,31 @@ export function VaultChangePasswordFields({
         autoCorrect={false}
       />
       {passwordFieldError ? <Warning>{passwordFieldError}</Warning> : null}
-      <FieldLabel disabled={blocked}>{t("vault.change_password.new")}</FieldLabel>
+      <FieldLabelRow
+        label={t("vault.change_password.new")}
+        disabled={blocked}
+        action={
+          passwordGen.available ? (
+            <GeneratePasswordButton
+              disabled={blocked}
+              busy={passwordGen.busy}
+              onPress={passwordGen.generate}
+            />
+          ) : undefined
+        }
+      />
       <PasswordInput
         value={fields.newPassword}
+        revealSignal={newRevealSignal}
         disabled={blocked}
-        onChangeText={(newPassword) => onChange({ newPassword })}
+        onChangeText={(newPassword) => {
+          passwordGen.clearFailed();
+          onChange({ newPassword });
+        }}
         autoCapitalize="none"
         autoCorrect={false}
       />
+      {passwordGen.failed ? <Warning>{t("action.generate_password_failed")}</Warning> : null}
       <PasswordWeaknessNotice weakness={weakness} />
       <FieldLabel disabled={blocked}>{t("vault.change_password.confirm")}</FieldLabel>
       <PasswordInput

@@ -9,6 +9,8 @@ export {
   useFolderListService,
   useJobService,
   useLogService,
+  useOptionalClipboardService,
+  useOptionalVaultSecurityService,
   useServices,
   useVaultFileSystemService,
   useVaultGroupService,

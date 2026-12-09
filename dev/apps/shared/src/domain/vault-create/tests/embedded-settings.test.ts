@@ -41,6 +41,10 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
       idle_minutes: 5,
       when_busy: "close",
     },
+    clipboard: {
+      enabled: false,
+      clear_minutes: 10,
+    },
     file_manager: { confirm_delete: false },
     seven_zip: {
       encrypt_file_names: false,
@@ -79,6 +83,7 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.security.wipe_passes).toBe(2);
     expect(next.security.overwrite).toBe("all");
     expect(next.security.hide_sizes).toBe(false);
+    expect(next.clipboard).toEqual({ enabled: false, clear_minutes: 10 });
     expect(next.seven_zip.solid).toBe(true);
     expect(next.file_manager.confirm_delete).toBe(false);
     expect(kdfCostFromChoice(next.kdf)).toEqual({ memoryMib: 2048, passes: 3 });

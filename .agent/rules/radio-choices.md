@@ -15,6 +15,7 @@ One pattern for every `PolicyRadioOption` group, desktop and mobile.
 9. **Windows start with the first option chosen** when that option needs no extra step (Data folder: the folder in use; "Where should the files go?": Beside the data folder).
 10. **A folder list is one radio group.** A row's radio part (radio, label, path, status) is the only part that selects it; its actions (Edit for the name and the path, open, move, delete) sit in its ⋯ menu outside the radio, which stays enabled and never selects it. Other devices' groups have no radio.
 11. **Enter moves to the next step.** In a field before an export folder (a vault export password, the Export a copy name), Enter (Return on a phone) stays put while that field's own step is missing. While the folder is missing it opens the picker (`chooseIfMissing`): desktop also puts the cursor in the folder field, so a cancelled pick can be typed. Once nothing is missing it runs the primary action.
+12. **Choosing an option focuses its primary input.** When a `PolicyRadioOption`'s `footer` holds an editable text, number, or password input, selecting or tapping the card focuses that primary input (desktop finds the first editable input in the footer; mobile takes `primaryInputRef` so the soft keyboard opens). Mounting with an option already chosen does not steal focus.
 
 ## Do not
 

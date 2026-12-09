@@ -11,7 +11,9 @@ use crate::folder_list::unlocked::AppUnlockedFolders;
 use crate::os_name::OsNames;
 use crate::paths::VAULT_ROOT_SETTINGS_REL;
 
-use super::types::{AppSectionSettings, AppSettings, LoggingSettings, UiSettings};
+use super::types::{
+    AppSectionSettings, AppSettings, LoggingSettings, PasswordSettings, UiSettings,
+};
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +21,8 @@ pub(super) struct SettingsToml {
     pub(super) package: PackageToml,
     #[serde(default)]
     pub(super) ui: UiToml,
+    #[serde(default)]
+    pub(super) passwords: PasswordsToml,
     #[serde(default)]
     pub(super) logging: LoggingToml,
     #[serde(default)]
@@ -180,6 +184,43 @@ pub(super) fn ui_settings_from_toml(ui: &UiToml) -> UiSettings {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct PasswordsToml {
+    pub(super) clipboard_clear_seconds: u32,
+    pub(super) vault_length: u32,
+    pub(super) seven_zip_length: u32,
+}
+
+impl Default for PasswordsToml {
+    fn default() -> Self {
+        let d = PasswordSettings::default();
+        Self {
+            clipboard_clear_seconds: d.clipboard_clear_seconds,
+            vault_length: d.vault_length,
+            seven_zip_length: d.seven_zip_length,
+        }
+    }
+}
+
+pub(super) fn password_settings_from_toml(p: &PasswordsToml) -> PasswordSettings {
+    PasswordSettings {
+        clipboard_clear_seconds: p.clipboard_clear_seconds,
+        vault_length: p.vault_length,
+        seven_zip_length: p.seven_zip_length,
+    }
+    .clamped()
+}
+
+fn passwords_toml_from_settings(p: &PasswordSettings) -> PasswordsToml {
+    let clamped = p.clamped();
+    PasswordsToml {
+        clipboard_clear_seconds: clamped.clipboard_clear_seconds,
+        vault_length: clamped.vault_length,
+        seven_zip_length: clamped.seven_zip_length,
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 pub(super) struct LoggingToml {
     #[serde(default = "default_true")]
@@ -269,6 +310,7 @@ pub fn parse_settings_toml_str(raw: &str) -> Result<AppSettings> {
     let parsed = parse_settings_toml(raw, &PathBuf::from("settings.toml"))?;
     Ok(AppSettings {
         ui: ui_settings_from_toml(&parsed.ui),
+        passwords: password_settings_from_toml(&parsed.passwords),
         logging: LoggingSettings {
             enabled: parsed.logging.enabled,
             level: crate::logging::LogLevel::parse_filter(&parsed.logging.level)
@@ -297,6 +339,7 @@ pub fn serialize_settings_toml_str(settings: &AppSettings) -> Result<String> {
             version: SETTINGS_FORMAT_VERSION,
         },
         ui: ui_toml_from_settings(&settings.ui),
+        passwords: passwords_toml_from_settings(&settings.passwords),
         logging: LoggingToml {
             enabled: settings.logging.enabled,
             level: crate::logging::LogLevel::parse_filter(&settings.logging.level)
@@ -627,5 +670,31 @@ show_header_more_button = false
                 "{raw}: {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn parse_and_serialize_passwords_section_with_clamping() {
+        let raw = r#"
+[package]
+version = 1
+
+[passwords]
+clipboard_clear_seconds = 3
+vault_length = 4
+seven_zip_length = 999
+"#;
+        let parsed = parse_settings_toml_str(raw).unwrap();
+        assert_eq!(parsed.passwords.clipboard_clear_seconds, 10);
+        assert_eq!(parsed.passwords.vault_length, 12);
+        assert_eq!(parsed.passwords.seven_zip_length, 128);
+
+        let mut custom = AppSettings::default();
+        custom.passwords.clipboard_clear_seconds = 45;
+        custom.passwords.vault_length = 24;
+        custom.passwords.seven_zip_length = 30;
+        let toml_text = serialize_settings_toml_str(&custom).unwrap();
+        assert!(toml_text.contains("[passwords]"), "{toml_text}");
+        let roundtrip = parse_settings_toml_str(&toml_text).unwrap();
+        assert_eq!(roundtrip.passwords, custom.passwords);
     }
 }

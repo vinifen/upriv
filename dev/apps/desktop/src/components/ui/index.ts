@@ -18,6 +18,7 @@ export {
   type ModalProps,
   type ModalTitleClusterProps,
 } from "./Modal";
+export { GeneratePasswordButton, type GeneratePasswordButtonProps } from "./GeneratePasswordButton";
 export { PasswordInput, type PasswordInputProps } from "./PasswordInput";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
 export { Switch, SwitchRow, type SwitchProps, type SwitchRowProps } from "./Switch";

@@ -8,6 +8,7 @@ export function vaultSettingsFixture(
     sevenZip?: Partial<VaultSettingsConfig["seven_zip"]>;
     vault?: Partial<VaultSettingsConfig["vault"]>;
     security?: Partial<VaultSettingsConfig["security"]>;
+    clipboard?: Partial<VaultSettingsConfig["clipboard"]>;
   } = {},
 ): VaultSettingsConfig {
   const storageMode = overrides.storageMode ?? "encrypted_dir";
@@ -40,6 +41,11 @@ export function vaultSettingsFixture(
       enabled: false,
       idle_minutes: 15,
       when_busy: "wait",
+    },
+    clipboard: {
+      enabled: true,
+      clear_minutes: 2,
+      ...overrides.clipboard,
     },
     file_manager: { confirm_delete: true },
     seven_zip: {

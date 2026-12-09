@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { AppState } from "react-native";
 import {
   AppSettingsProvider,
   SettingsPersistErrorToast,
@@ -7,13 +8,62 @@ import {
 import { FileManagerProvider } from "@/features/vaults/file-manager";
 import { DropdownOverlayProvider } from "@/components/ui/DropdownOverlayHost";
 import { ThemeProvider } from "@/theme";
-import { createServices, ServicesProvider } from "@/platform/services";
+import { createServices, ServicesProvider, useClipboardService } from "@/platform/services";
 
 interface AppProvidersProps {
   children: ReactNode;
 }
 
 const appServices = createServices();
+
+/** Delay before one post-resume recheck so Android 10+ window focus has settled. */
+const ANDROID_FOCUS_RETRY_MS = 350;
+
+/**
+ * Re-checks expired sensitive clipboard marks when returning to the foreground.
+ * On Android 10+, background apps cannot read the clipboard to verify a mark,
+ * and `AppState` emits `"active"` before window focus is granted, so an
+ * unmatched immediate check retries once after focus settles.
+ */
+function ClipboardExpiryWatcher() {
+  const clipboard = useClipboardService();
+  useEffect(() => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let active = AppState.currentState === "active";
+    let gen = 0;
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+    const sub = AppState.addEventListener("change", (next) => {
+      gen += 1;
+      const myGen = gen;
+      active = next === "active";
+      clearRetry();
+      if (!active) return;
+      void clipboard
+        .checkExpired()
+        .then((cleared) => {
+          if (cleared || !active || myGen !== gen) return;
+          clearRetry();
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            if (active && myGen === gen) void clipboard.checkExpired().catch(() => undefined);
+          }, ANDROID_FOCUS_RETRY_MS);
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      gen += 1;
+      active = false;
+      clearRetry();
+      sub.remove();
+    };
+  }, [clipboard]);
+  return null;
+}
 
 /**
  * Provider order (invariant — matches desktop + theme):
@@ -27,6 +77,7 @@ const appServices = createServices();
 export function AppProviders({ children }: AppProvidersProps) {
   return (
     <ServicesProvider services={appServices}>
+      <ClipboardExpiryWatcher />
       <AppSettingsProvider>
         <ThemeProvider>
           <DropdownOverlayProvider>

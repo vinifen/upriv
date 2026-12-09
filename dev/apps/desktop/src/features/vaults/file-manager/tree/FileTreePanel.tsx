@@ -489,27 +489,29 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
+      className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
     >
-      <Icon
-        name="warning"
-        size={11}
-        className="shrink-0 text-[var(--vault-status-recovery)]"
-        aria-hidden
-      />
-      <span className="min-w-0 flex-1">
-        {t(
-          only
-            ? "modal.file_manager.explorer.problems_shown"
-            : "modal.file_manager.explorer.problems_found",
-          { count },
-        )}
-      </span>
+      <div className="flex min-w-0 flex-1 basis-[7rem] items-center gap-1.5">
+        <Icon
+          name="warning"
+          size={11}
+          className="shrink-0 text-[var(--vault-status-recovery)]"
+          aria-hidden
+        />
+        <span className="min-w-0 break-words">
+          {t(
+            only
+              ? "modal.file_manager.explorer.problems_shown"
+              : "modal.file_manager.explorer.problems_found",
+            { count },
+          )}
+        </span>
+      </div>
       <button
         type="button"
         aria-pressed={only}
         onClick={() => show(!only)}
-        className="shrink-0 rounded px-1 font-medium text-on-surface outline-none hover:bg-surface-container-highest focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        className="ml-auto shrink-0 rounded px-1 font-medium text-on-surface outline-none hover:bg-surface-container-highest focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
       >
         {t(
           only
@@ -542,21 +544,25 @@ function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
     <>
       <div
         role="status"
-        className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
+        className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
       >
-        <Icon name="trash" size={11} className="shrink-0" aria-hidden />
-        <span className="min-w-0 flex-1">{t("modal.file_manager.deleting")}</span>
-        {work.startedAt === null ? (
-          <span className="shrink-0">{t("vault.status.queued")}</span>
-        ) : work.stoppingSince === null ? (
-          <ElapsedTime startedAt={work.startedAt} layout="inline" />
-        ) : null}
-        <JobStopButton
-          stoppingSince={work.stoppingSince}
-          stoppable={work.stoppable}
-          onStop={() => setConfirmStopOpen(true)}
-          size="sm"
-        />
+        <div className="flex min-w-0 flex-1 basis-[7.5rem] items-center gap-1.5">
+          <Icon name="trash" size={11} className="shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">{t("modal.file_manager.deleting")}</span>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {work.startedAt === null ? (
+            <span className="shrink-0">{t("vault.status.queued")}</span>
+          ) : work.stoppingSince === null ? (
+            <ElapsedTime startedAt={work.startedAt} layout="inline" />
+          ) : null}
+          <JobStopButton
+            stoppingSince={work.stoppingSince}
+            stoppable={work.stoppable}
+            onStop={() => setConfirmStopOpen(true)}
+            size="sm"
+          />
+        </div>
       </div>
       <DeleteNowModal
         open={confirmStopOpen && work.stoppingSince === null}
@@ -579,18 +585,20 @@ function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
   return (
     <div
       role="status"
-      className="flex shrink-0 items-center gap-1.5 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
+      className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pb-1 text-[11px] leading-snug text-on-surface-variant"
     >
-      <Icon name="archive" size={11} className="shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">
-        {summary.files.length > 0
-          ? t("modal.file_manager.held.bar_files", { count: summary.files.length })
-          : t("modal.file_manager.held.bar_pieces", { size: formatBytes(summary.pieceBytes) })}
-      </span>
+      <div className="flex min-w-0 flex-1 basis-[7rem] items-center gap-1.5">
+        <Icon name="archive" size={11} className="shrink-0" aria-hidden />
+        <span className="min-w-0 break-words">
+          {summary.files.length > 0
+            ? t("modal.file_manager.held.bar_files", { count: summary.files.length })
+            : t("modal.file_manager.held.bar_pieces", { size: formatBytes(summary.pieceBytes) })}
+        </span>
+      </div>
       <button
         type="button"
         onClick={() => show(true)}
-        className="shrink-0 rounded px-1 font-medium text-on-surface outline-none hover:bg-surface-container-highest focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+        className="ml-auto shrink-0 rounded px-1 font-medium text-on-surface outline-none hover:bg-surface-container-highest focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
       >
         {t("modal.file_manager.held.review")}
       </button>
@@ -1099,6 +1107,34 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
     }
   };
 
+  const handleNavDragLeave = (event: DragEvent) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    if (fm.workspace.dropTargetPath !== null) {
+      fm.dispatch({ type: "set_drag", source: fm.workspace.dragSourcePath, target: null });
+    }
+  };
+
+  const dragActive = fm.workspace.dragSourcePath !== null || fm.workspace.dropTargetPath !== null;
+  useEffect(() => {
+    if (!dragActive) return;
+    const clearDrag = () => fm.dispatch({ type: "set_drag", source: null, target: null });
+    const onPointerMove = (event: PointerEvent) => {
+      // No HTML5 drag can stay active once the pointer moves with no buttons held
+      // (catches missed dragleave/dragend events on Linux X11/Wayland).
+      if ((event.buttons ?? 0) === 0) clearDrag();
+    };
+    window.addEventListener("dragend", clearDrag);
+    window.addEventListener("drop", clearDrag);
+    window.addEventListener("pointerdown", clearDrag);
+    window.addEventListener("pointermove", onPointerMove);
+    return () => {
+      window.removeEventListener("dragend", clearDrag);
+      window.removeEventListener("drop", clearDrag);
+      window.removeEventListener("pointerdown", clearDrag);
+      window.removeEventListener("pointermove", onPointerMove);
+    };
+  }, [dragActive, fm]);
+
   const handleNavDrop = (event: DragEvent) => {
     if (event.target !== event.currentTarget) return;
 
@@ -1188,6 +1224,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
         onContextMenu={handleNavContextMenu}
         onDragEnter={handleNavDragOver}
         onDragOver={handleNavDragOver}
+        onDragLeave={handleNavDragLeave}
         onDrop={handleNavDrop}
         aria-busy={fm.treeStatus === "loading" ? true : undefined}
       >

@@ -14,6 +14,7 @@ vi.mock("@/i18n", () => ({
 }));
 vi.mock("@/platform/services", () => ({
   useVaultLifecycleService: () => ({ validateLifecyclePassword: (value: string) => value !== "" }),
+  useOptionalClipboardService: () => null,
 }));
 vi.mock("@/lib/rpc", () => ({ rpcVaultUnlockedDestination: vi.fn() }));
 

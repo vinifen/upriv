@@ -107,7 +107,7 @@ export const KDF_MEMORY_RADIO_META: Record<KdfMemoryRadio, KdfRadioMeta> = {
   256: {
     titleKey: "modal.settings.option.kdf.256mib",
     descKey: "modal.settings.kdf.range.memory_default",
-    badge: "recommended",
+    badge: "default",
   },
   1024: {
     titleKey: "modal.settings.option.kdf.1gib",

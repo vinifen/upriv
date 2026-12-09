@@ -105,6 +105,7 @@ export interface CreateVaultDraft {
   /** What a vault made from a `.7z` opens with. */
   vaultPasswordChoice: CreateVaultPasswordChoice;
   auto_close: VaultSettingsConfig["auto_close"];
+  clipboard: VaultSettingsConfig["clipboard"];
   /** The backup choices, with every device's group a file's settings carried. */
   backup: VaultSettingsConfig["backup"];
   /** The unlock effort the new store is sealed with — written to `vault.header`, not `config.toml`. */

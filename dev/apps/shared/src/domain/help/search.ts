@@ -11,9 +11,11 @@ function normalize(text: string): string {
 }
 
 export function sectionSearchText(sectionId: HelpSectionId, t: Translate): string {
+  const extra = sectionId === "licenses" ? [t("modal.info.value.third_party_notices")] : [];
   return [
     t(helpSectionTitleKey(sectionId)),
     ...HELP_SECTION_BODY_KEYS[sectionId].map((key) => t(key)),
+    ...extra,
   ].join("\n");
 }
 

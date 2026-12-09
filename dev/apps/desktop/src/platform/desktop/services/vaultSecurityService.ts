@@ -1,5 +1,6 @@
 import type { VaultSecurityService } from "@upriv/shared";
 import {
+  rpcPasswordGenerate,
   rpcVaultBlobsUpdate,
   rpcVaultChangeKdf,
   rpcVaultChangePassword,
@@ -41,5 +42,9 @@ export const desktopVaultSecurityService: VaultSecurityService = {
 
   rebuildIndex(vaultId, input) {
     return rpcVaultRebuild(vaultId, input.password, input.job);
+  },
+
+  generatePassword(length) {
+    return rpcPasswordGenerate(length);
   },
 };

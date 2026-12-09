@@ -13,6 +13,7 @@ import { useAppSettingsService, useDeviceService } from "@/platform/services";
 import { I18nProvider, useTranslation } from "@/i18n";
 import { applyDocumentTheme } from "@/theme";
 import {
+  DEFAULT_PASSWORD_SETTINGS,
   NO_LISTS_SAVED,
   createDefaultAppSettings,
   isEmptyAppListChanges,
@@ -28,6 +29,7 @@ import type {
   AppSettingsPatch,
   ListsSaved,
   OsNames,
+  PasswordSettingsConfig,
 } from "@upriv/shared";
 import { DeviceNamesProvider, useDeviceInfo, useToast } from "@upriv/shared/react";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
@@ -306,6 +308,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
         const next = normalizeAppSettings({
           ...current,
           ui: patch.ui ? { ...current.ui, ...patch.ui } : current.ui,
+          passwords: patch.passwords
+            ? { ...current.passwords, ...patch.passwords }
+            : current.passwords,
           logging: patch.logging ? { ...current.logging, ...patch.logging } : current.logging,
           app: patch.app ? { ...current.app, ...patch.app } : current.app,
         });
@@ -392,4 +397,12 @@ export function useAppSettingsContext(): AppSettingsContextValue {
     throw new Error("useAppSettingsContext must be used within AppSettingsProvider");
   }
   return ctx;
+}
+
+/**
+ * Global `[passwords]` settings when rendered inside `AppSettingsProvider`,
+ * falling back to defaults in isolated component tests.
+ */
+export function useOptionalPasswordSettings(): PasswordSettingsConfig {
+  return useContext(AppSettingsContext)?.settings.passwords ?? DEFAULT_PASSWORD_SETTINGS;
 }

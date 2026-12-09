@@ -696,7 +696,14 @@ function sendPower(payload: "suspend" | "resume"): void {
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return;
   powerMonitor.on("suspend", () => sendPower("suspend"));
-  powerMonitor.on("resume", () => sendPower("resume"));
+  powerMonitor.on("resume", () => {
+    sendPower("resume");
+    if (daemon?.alive && !quitting) {
+      void daemonRpc(daemon, "clipboard_check_expired", {}, QUIT_PROBE_TIMEOUT_MS).catch(
+        () => undefined,
+      );
+    }
+  });
   // Linux and macOS shutdown: the OS will not wait for a full close.
   powerMonitor.on("shutdown", () => {
     void gracefulShutdown(0, true);

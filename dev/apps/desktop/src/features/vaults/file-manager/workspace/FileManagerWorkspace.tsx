@@ -139,17 +139,14 @@ function OpenFileManagerWorkspace({
   };
 
   const handleWorkspaceDrop = (event: DragEvent) => {
-    if (
-      beginOsFileImport(
-        event,
-        osFileImportParentPath(fm.nodeAt, fm.workspace),
-        fm.importOsDrop,
-        fm.showError,
-        { openFirstViewable: true },
-      )
-    ) {
-      fm.dispatch({ type: "set_drag", source: null, target: null });
-    }
+    beginOsFileImport(
+      event,
+      osFileImportParentPath(fm.nodeAt, fm.workspace),
+      fm.importOsDrop,
+      fm.showError,
+      { openFirstViewable: true },
+    );
+    fm.dispatch({ type: "set_drag", source: null, target: null });
   };
 
   return (

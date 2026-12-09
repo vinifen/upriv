@@ -1,4 +1,4 @@
-import { forwardRef, useState, type ReactNode } from "react";
+import { forwardRef, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
   Switch,
@@ -10,6 +10,8 @@ import {
 } from "react-native";
 import { Icon } from "@/components/icons";
 import { noteIdleActivity } from "@/lib/idleActivity";
+import { copySensitivePassword } from "@/lib/passwordClipboard";
+import { useOptionalClipboardService } from "@/platform/services";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { controlFocusRing, radii, spacing } from "@/theme/tokens";
@@ -18,6 +20,10 @@ import {
   displayNameErrorI18nKey,
   liveDisplayNameError,
 } from "@upriv/shared";
+
+const COPIED_FEEDBACK_MS = 1600;
+/** Vertical touch slop without overlapping the adjacent Copy / Show buttons horizontally. */
+const PASSWORD_ACTION_HIT_SLOP = { top: 6, bottom: 6, left: 0, right: 0 } as const;
 
 export function FieldLabel({
   children,
@@ -37,6 +43,62 @@ export function FieldLabel({
     >
       {children}
     </Text>
+  );
+}
+
+export function FieldLabelRow({
+  label,
+  disabled = false,
+  action,
+}: {
+  label: string;
+  disabled?: boolean;
+  action?: ReactNode;
+}) {
+  return (
+    <View style={styles.labelRow}>
+      <View style={styles.labelRowMain}>
+        <FieldLabel disabled={disabled}>{label}</FieldLabel>
+      </View>
+      {action}
+    </View>
+  );
+}
+
+/**
+ * Compact action placed on the label row of new-password fields so it stays
+ * distinct from the Show/Hide and Copy buttons inside `PasswordInput`.
+ */
+export function GeneratePasswordButton({
+  disabled = false,
+  busy = false,
+  onPress,
+}: {
+  disabled?: boolean;
+  busy?: boolean;
+  onPress: () => void;
+}) {
+  const { colors, typography } = useTheme();
+  const { t } = useTranslation();
+  const isDisabled = disabled || busy;
+  return (
+    <Pressable
+      disabled={isDisabled}
+      onPress={onPress}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={t("action.generate_password_label")}
+      style={({ pressed }) => [
+        styles.generateBtn,
+        pressed && !isDisabled ? { backgroundColor: colors.surfaceContainerHighest } : null,
+        isDisabled ? styles.labelDisabled : null,
+      ]}
+    >
+      <Icon name="refresh" size={14} color={colors.accent} />
+      <Text style={[typography.caption, { color: colors.accent, fontWeight: "500" }]}>
+        {t("action.generate_password")}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -109,16 +171,22 @@ export const ThemedInput = forwardRef<
   );
 });
 
-/** Masked field with show/hide — eye sits inside the same chrome as desktop `PasswordInput`. */
+/** Masked field with copy (when filled) and show/hide inside the same chrome as desktop `PasswordInput`. */
 export const PasswordInput = forwardRef<
   TextInput,
-  Omit<TextInputProps, "secureTextEntry"> & { disabled?: boolean; invalid?: boolean }
+  Omit<TextInputProps, "secureTextEntry"> & {
+    disabled?: boolean;
+    invalid?: boolean;
+    /** Increment to reveal the password (e.g. after generating a new password). */
+    revealSignal?: number;
+  }
 >(function PasswordInput(
   {
     style,
     editable = true,
     disabled = false,
     invalid = false,
+    revealSignal,
     onFocus,
     onBlur,
     onChangeText,
@@ -128,59 +196,143 @@ export const PasswordInput = forwardRef<
 ) {
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
-  const [visible, setVisible] = useState(false);
+  const clipboard = useOptionalClipboardService();
+  const [visible, setVisible] = useState(Boolean(revealSignal && revealSignal > 0));
   const [focused, setFocused] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRevealRef = useRef(revealSignal ?? 0);
+  const mountedRef = useRef(true);
+  const copyReqRef = useRef(0);
   const fill = colors.surfaceContainerHighest;
   const isEditable = editable && !disabled;
+  const textValue = typeof rest.value === "string" ? rest.value : "";
+  const hasValue = textValue.length > 0;
+
+  useEffect(() => {
+    if (revealSignal !== undefined && revealSignal !== lastRevealRef.current) {
+      lastRevealRef.current = revealSignal;
+      setVisible(revealSignal > 0);
+    }
+  }, [revealSignal]);
+
+  useEffect(() => {
+    copyReqRef.current += 1;
+    setCopied(false);
+    setCopyFailed(false);
+    if (copiedTimerRef.current !== null) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+  }, [textValue]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopy = useCallback(() => {
+    if (!textValue) return;
+    const reqId = ++copyReqRef.current;
+    setCopyFailed(false);
+    void copySensitivePassword(clipboard, textValue).then(
+      () => {
+        if (!mountedRef.current || copyReqRef.current !== reqId) return;
+        setCopied(true);
+        if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = setTimeout(() => {
+          if (!mountedRef.current) return;
+          setCopied(false);
+          copiedTimerRef.current = null;
+        }, COPIED_FEEDBACK_MS);
+      },
+      () => {
+        if (!mountedRef.current || copyReqRef.current !== reqId) return;
+        setCopied(false);
+        setCopyFailed(true);
+      },
+    );
+  }, [clipboard, textValue]);
+
   return (
-    <View
-      collapsable={false}
-      style={[
-        styles.passwordField,
-        {
-          backgroundColor: fill,
-          opacity: isEditable ? 1 : 0.6,
-          ...(invalid
-            ? { borderWidth: 2 as const, borderColor: colors.onErrorContainer }
-            : controlFocusRing(colors.accent, fill, focused && isEditable)),
-        },
-      ]}
-    >
-      <TextInput
-        ref={ref}
+    <View style={styles.passwordWrap}>
+      <View
         collapsable={false}
-        {...rest}
-        aria-invalid={invalid || undefined}
-        editable={isEditable}
-        secureTextEntry={!visible}
-        blurOnSubmit={rest.blurOnSubmit ?? false}
-        underlineColorAndroid="transparent"
-        placeholderTextColor={colors.onSurfaceVariant}
-        onFocus={(event) => {
-          setFocused(true);
-          onFocus?.(event);
-        }}
-        onBlur={(event) => {
-          setFocused(false);
-          onBlur?.(event);
-        }}
-        onChangeText={(text) => {
-          noteIdleActivity();
-          onChangeText?.(text);
-        }}
-        style={[typography.body, styles.passwordText, { color: colors.onSurface }, style]}
-      />
-      <Pressable
-        onPress={() => setVisible((current) => !current)}
-        // Reveal stays available while `editable={false}`.
-        disabled={disabled}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel={visible ? t("action.hide_password") : t("action.show_password")}
-        style={styles.eyeBtn}
+        style={[
+          styles.passwordField,
+          {
+            backgroundColor: fill,
+            opacity: isEditable ? 1 : 0.6,
+            ...(invalid
+              ? { borderWidth: 2 as const, borderColor: colors.onErrorContainer }
+              : controlFocusRing(colors.accent, fill, focused && isEditable)),
+          },
+        ]}
       >
-        <Icon name={visible ? "eye-off" : "eye"} size={18} color={colors.onSurfaceVariant} />
-      </Pressable>
+        <TextInput
+          ref={ref}
+          collapsable={false}
+          {...rest}
+          aria-invalid={invalid || undefined}
+          editable={isEditable}
+          secureTextEntry={!visible}
+          autoCapitalize={rest.autoCapitalize ?? "none"}
+          autoCorrect={rest.autoCorrect ?? false}
+          spellCheck={rest.spellCheck ?? false}
+          blurOnSubmit={rest.blurOnSubmit ?? false}
+          underlineColorAndroid="transparent"
+          placeholderTextColor={colors.onSurfaceVariant}
+          onFocus={(event) => {
+            setFocused(true);
+            onFocus?.(event);
+          }}
+          onBlur={(event) => {
+            setFocused(false);
+            onBlur?.(event);
+          }}
+          onChangeText={(text) => {
+            noteIdleActivity();
+            onChangeText?.(text);
+          }}
+          style={[typography.body, styles.passwordText, { color: colors.onSurface }, style]}
+        />
+        {hasValue ? (
+          <Pressable
+            onPress={handleCopy}
+            // Copy stays available while `editable={false}`; only `disabled` blocks it.
+            disabled={disabled}
+            hitSlop={PASSWORD_ACTION_HIT_SLOP}
+            accessibilityRole="button"
+            accessibilityLabel={copied ? t("action.password_copied") : t("action.copy_password")}
+            style={styles.eyeBtn}
+          >
+            <Icon
+              name={copied ? "check" : "copy"}
+              size={16}
+              color={copied ? colors.vaultStatusOpen : colors.onSurfaceVariant}
+            />
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={() => setVisible((current) => !current)}
+          // Reveal stays available while `editable={false}`.
+          disabled={disabled}
+          hitSlop={PASSWORD_ACTION_HIT_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel={visible ? t("action.hide_password") : t("action.show_password")}
+          style={styles.eyeBtn}
+        >
+          <Icon name={visible ? "eye-off" : "eye"} size={18} color={colors.onSurfaceVariant} />
+        </Pressable>
+      </View>
+      {copyFailed ? <Warning>{t("action.copy_password_failed")}</Warning> : null}
     </View>
   );
 });
@@ -260,12 +412,29 @@ export function DisplayNameFieldError({
 
 const styles = StyleSheet.create({
   radioGroup: { gap: spacing.sm },
+  labelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+  },
+  labelRowMain: { flex: 1, minWidth: 0 },
+  generateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+    flexShrink: 0,
+  },
   input: {
     borderRadius: radii.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
     minHeight: 44,
   },
+  passwordWrap: { gap: spacing.xs },
   passwordField: {
     flexDirection: "row",
     alignItems: "center",

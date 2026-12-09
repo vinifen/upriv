@@ -131,6 +131,7 @@ describe("hidden vaults", () => {
         dataFolderBytes: "measuring",
         inventory: { vaultsTotal: 1, vaultsOpen: 0, groupsTotal: 0 },
         ui: settings.ui,
+        passwords: settings.passwords,
         logging: settings.logging,
         unlockedFolders: settings.unlocked_folders,
         backups: settings.backups,

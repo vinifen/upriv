@@ -91,7 +91,7 @@ pub fn invoke(method: String, params_json: String) -> String {
     };
 
     let name = method.clone();
-    let response = catch_unwind(AssertUnwindSafe(|| {
+    let mut response = catch_unwind(AssertUnwindSafe(|| {
         handle_rpc(RpcRequest { method, params })
     }))
     .unwrap_or_else(|_| {
@@ -106,7 +106,9 @@ pub fn invoke(method: String, params_json: String) -> String {
             }),
         }
     });
-    serde_json::to_string(&response).unwrap_or_else(|_| internal_error_envelope())
+    let serialized = serde_json::to_string(&response).unwrap_or_else(|_| internal_error_envelope());
+    response.zeroize_result();
+    serialized
 }
 
 /// Vault I/O for a user-chosen Android data folder.

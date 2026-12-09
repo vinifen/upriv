@@ -5,6 +5,7 @@ import {
   normalizeLogKeepLastEntries,
   normalizeLogLevel,
 } from "./logging";
+import { DEFAULT_PASSWORD_SETTINGS, normalizePasswordSettings } from "./passwords";
 import { DEFAULT_UI_THEME, type AppSettingsConfig } from "./types";
 
 /** Max characters for `[ui].vault_list_search` (matches vault display-name cap). */
@@ -54,6 +55,7 @@ export function createDefaultAppSettings(): AppSettingsConfig {
       lifecycle_confirm_stop: true,
       lifecycle_confirm_lock: false,
     },
+    passwords: { ...DEFAULT_PASSWORD_SETTINGS },
     logging: {
       enabled: true,
       level: "info",
@@ -104,6 +106,7 @@ export function normalizeAppSettings(config: AppSettingsConfig): AppSettingsConf
       lifecycle_confirm_stop: config.ui.lifecycle_confirm_stop !== false,
       lifecycle_confirm_lock: config.ui.lifecycle_confirm_lock === true,
     },
+    passwords: normalizePasswordSettings(config.passwords),
     logging,
     app: {
       last_opened_vault:

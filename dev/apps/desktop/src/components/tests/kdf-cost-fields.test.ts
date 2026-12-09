@@ -60,6 +60,21 @@ describe("KdfCostFields", () => {
     expect(input(PASSES).value).toBe("12");
   });
 
+  it("fills the row width with each custom effort input and keeps the memory unit on the same row", () => {
+    show();
+    const memoryInput = input(MEMORY);
+    const passesInput = input(PASSES);
+    for (const field of [memoryInput, passesInput]) {
+      expect(field.className).toContain("flex-1");
+      expect(field.className).toContain("min-w-0");
+      expect(field.className).not.toContain("max-w-");
+    }
+    const unit = within(group(MEMORY)).getByText("modal.settings.kdf.unit_mib");
+    expect(unit.parentElement).toBe(memoryInput.parentElement);
+    expect(unit.parentElement?.className).toContain("flex");
+    expect(unit.className).toContain("shrink-0");
+  });
+
   it("chooses a radio, keeping what Another's input holds", () => {
     const changes = show();
     fireEvent.click(radios(MEMORY)[2]);
@@ -96,6 +111,18 @@ describe("KdfCostFields", () => {
     expect(screen.getByText('modal.settings.kdf.read.passes_empty{"n":"3"}')).toBeTruthy();
     fireEvent.blur(passes);
     expect(changes.at(-1)?.passes).toEqual({ radio: null, text: "3", last: 3 });
+  });
+
+  it("focuses Another's input when chosen, without stealing focus on mount", () => {
+    show(kdfChoiceFromCost({ memoryMib: 2048, passes: 8 }));
+    expect(document.activeElement).not.toBe(input(MEMORY));
+    cleanup();
+
+    show();
+    fireEvent.click(radios(MEMORY)[3]);
+    expect(document.activeElement).toBe(input(MEMORY));
+    fireEvent.click(radios(PASSES)[3]);
+    expect(document.activeElement).toBe(input(PASSES));
   });
 
   it("wears the badge of the range Another's number falls in, only while it is chosen", () => {

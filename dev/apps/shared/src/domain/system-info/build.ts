@@ -1,4 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
+import { generatedPasswordEntropyBits } from "../app-settings";
 import { deviceName, deviceSystemI18nKey, isPhoneSystem } from "../device";
 import {
   APP_BACKUP_LIST,
@@ -97,6 +98,7 @@ export function buildSystemInfoSections(
     dataFolderBytes,
     inventory,
     ui,
+    passwords,
     logging,
     unlockedFolders,
     backups,
@@ -399,6 +401,35 @@ export function buildSystemInfoSections(
           id: "always_show_hidden_vaults",
           label: t("modal.info.field.always_show_hidden_vaults"),
           value: yesNo(t, ui.always_show_hidden_vaults),
+        },
+      ],
+    },
+    {
+      id: "passwords",
+      title: t("modal.info.section.passwords"),
+      fields: [
+        {
+          id: "password_clipboard_clear_seconds",
+          label: t("modal.info.field.password_clipboard_clear_seconds"),
+          value: t("modal.info.value.seconds", {
+            seconds: String(passwords.clipboard_clear_seconds),
+          }),
+        },
+        {
+          id: "password_vault_length",
+          label: t("modal.info.field.password_vault_length"),
+          value: t("modal.info.value.password_length", {
+            length: String(passwords.vault_length),
+            bits: String(generatedPasswordEntropyBits(passwords.vault_length)),
+          }),
+        },
+        {
+          id: "password_seven_zip_length",
+          label: t("modal.info.field.password_seven_zip_length"),
+          value: t("modal.info.value.password_length", {
+            length: String(passwords.seven_zip_length),
+            bits: String(generatedPasswordEntropyBits(passwords.seven_zip_length)),
+          }),
         },
       ],
     },

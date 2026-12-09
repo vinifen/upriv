@@ -14,15 +14,21 @@ import {
   errorOnPasswordField,
   formatBytes,
   insufficientRamText,
+  KDF_CHANGE_PROGRESS_STAGES,
   kdfChangeReportLines,
   kdfChoiceFromCost,
   leaveKdfChoice,
+  PASSWORD_CHANGE_NO_BACKUP_PROGRESS_STAGES,
+  PASSWORD_CHANGE_PROGRESS_STAGES,
+  PASSWORD_FINISH_PROGRESS_STAGES,
   passwordChangeReportLines,
   passwordChangeSpaceShort,
+  STORAGE_CHANGE_PROGRESS_STAGES,
   storageChangeReportLines,
   type ChangeKdfFieldsState,
   type ChangePasswordFieldsState,
   type ChangeStorageFieldsState,
+  type JobProgressStage,
   type KdfCost,
   type KeyChangeReportLine,
   type VaultDisplayStatus,
@@ -53,6 +59,8 @@ export interface VaultChangeScreen {
   canSubmit: boolean;
   /** This screen's change, while it runs for this vault. */
   job: CoreJob<{ vaultId: string }> | null;
+  /** Ordered stages of this change's progress bar so it advances monotonically. */
+  progressStages: readonly JobProgressStage[];
   /** The footer action's label. */
   labelKey: I18nKey;
   /** The footer's line while the action waits for its confirmation. */
@@ -385,11 +393,18 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
         vaultListStatus,
         submitting: passwordJob !== null,
       });
+  const passwordProgressStages =
+    passwordJob?.kind === "finish" || (passwordJob === null && finishing)
+      ? PASSWORD_FINISH_PROGRESS_STAGES
+      : (passwordJob?.backUpFirst ?? backUpFirst)
+        ? PASSWORD_CHANGE_PROGRESS_STAGES
+        : PASSWORD_CHANGE_NO_BACKUP_PROGRESS_STAGES;
   const password: PasswordChangeScreen = {
     area: "password",
     dirty: finishing ? finishPassword.length > 0 : changePasswordFormIsDirty(passwordFields),
     canSubmit: passwordCanSubmit,
     job: passwordJob,
+    progressStages: passwordProgressStages,
     labelKey: finishing
       ? passwordJob
         ? "vault.change_password.finishing"
@@ -459,6 +474,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
       changeKdfFormIsDirty({ ...kdfFields, current: currentKdf }),
     canSubmit: kdfCanSubmit,
     job: kdfJob,
+    progressStages: KDF_CHANGE_PROGRESS_STAGES,
     labelKey: kdfJob ? "vault.change_kdf.submitting" : "vault.change_kdf.submit",
     confirmKey: "modal.settings.area.kdf_save_confirm",
     submit: () => {
@@ -506,6 +522,7 @@ export function useVaultChangeScreens(options: UseVaultChangeScreensOptions): Va
       changeStorageFormIsDirty({ ...storageFields, current: currentStorage }),
     canSubmit: storageCanSubmit,
     job: storageJob,
+    progressStages: STORAGE_CHANGE_PROGRESS_STAGES,
     labelKey: storageJob ? "vault.change_storage.submitting" : "vault.change_storage.submit",
     confirmKey: "modal.settings.area.storage_save_confirm",
     submit: () => {

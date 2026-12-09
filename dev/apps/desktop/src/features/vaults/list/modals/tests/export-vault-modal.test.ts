@@ -16,6 +16,9 @@ const services = vi.hoisted(() => ({
     getSettings: async () => null,
     exportCapabilities: async () => ({ sevenZip: true }),
   },
+  vaultSecurity: {
+    generatePassword: vi.fn(async () => "Ab3!Cd4@Ef5#Gh6$Jk7%"),
+  },
   toast: { showError: () => {} },
 }));
 services.vaultRoot.pickFolder = pickFolder;
@@ -25,6 +28,8 @@ vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast })
 vi.mock("@/platform/services", () => ({
   useVaultRootService: () => services.vaultRoot,
   useVaultService: () => services.vault,
+  useOptionalClipboardService: () => null,
+  useOptionalVaultSecurityService: () => services.vaultSecurity,
 }));
 
 const vault: VaultListItem = {
@@ -587,5 +592,24 @@ describe("ExportVaultModal", () => {
     fireEvent.change(folderInputs()[0], { target: { value: "Downloads" } });
     expect(screen.getByText("modal.export_folder.not_absolute")).toBeDefined();
     expect(exportButton().disabled).toBe(true);
+  });
+
+  it("generates a 20-character password for a new .7z password without filling confirmation", async () => {
+    services.vaultSecurity.generatePassword.mockClear();
+    show();
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    fireEvent.click(screen.getByText(ARCHIVE_OWN));
+    fireEvent.click(screen.getByRole("button", { name: "action.generate_password_label" }));
+    await waitFor(() => expect(services.vaultSecurity.generatePassword).toHaveBeenCalledWith(20));
+    await waitFor(() => expect(newPasswordInput().value).toBe("Ab3!Cd4@Ef5#Gh6$Jk7%"));
+    expect(newPasswordInput().type).toBe("text");
+    expect(
+      (
+        screen.getByLabelText(
+          "vault.export.dialog.seven_zip_new_password_confirm",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("");
   });
 });

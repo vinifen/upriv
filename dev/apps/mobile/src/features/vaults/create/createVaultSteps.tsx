@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Platform, StyleSheet, Text, View, type TextInput } from "react-native";
 import {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
@@ -21,6 +21,7 @@ import {
   groupAssignmentClearOption,
   NO_VAULT_GROUPS,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
+  vaultPublicText,
   type CreateVaultDraft,
   type CreateVaultStepId,
   type CreateVaultValidationCode,
@@ -34,6 +35,8 @@ import {
   subscribeImportFolderListing,
 } from "@/platform/native/contentTreeImport";
 import { useCreateVaultService } from "@/platform/services";
+import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -54,16 +57,20 @@ import {
 import {
   FieldHint,
   FieldLabel,
+  FieldLabelRow,
+  GeneratePasswordButton,
   PasswordInput,
   RadioGroup,
   SwitchRow,
   ThemedInput,
+  Warning,
   DisplayNameFieldError,
 } from "@/components/settings/settingsFields";
 import {
   KdfSection,
   VaultSettingsAutoCloseSection,
   VaultSettingsBackupSection,
+  VaultSettingsClipboardSection,
   VaultSettingsStorageSection,
   type VaultListsContext,
 } from "@/features/vaults/settings/vaultSettingsForm";
@@ -482,8 +489,6 @@ function CreateVaultPasswordStep({
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const ownPasswordRef = useRef<TextInput | null>(null);
-  /** Set by choosing a new password: its field takes the focus once it is enabled. */
-  const focusOwnPassword = useRef(false);
   const isImport = draft.source === "import";
   const wrapsDocuments = importZipWrapsDocuments(draft);
   const setsVaultPassword = createVaultSetsPassword(draft);
@@ -494,28 +499,40 @@ function CreateVaultPasswordStep({
     (code) => code === "password_empty" || code === "password_mismatch",
   );
   const bindPassword = bindFieldRef?.("password");
-
-  useEffect(() => {
-    if (draft.vaultPasswordChoice !== "own" || !focusOwnPassword.current) return;
-    focusOwnPassword.current = false;
-    ownPasswordRef.current?.focus();
-  }, [draft.vaultPasswordChoice]);
+  const passwordSettings = useOptionalPasswordSettings();
+  const [passwordRevealSignal, setPasswordRevealSignal] = useState(0);
+  const vaultText = useMemo(
+    () => vaultPublicText({ displayName: draft.displayName }),
+    [draft.displayName],
+  );
+  const passwordGen = useGeneratePassword({
+    length: passwordSettings.vault_length,
+    vaultText,
+    avoidPassword: draft.archivePassword,
+    onGenerated: (password) => {
+      onChange({ password, passwordConfirm: "" });
+      setPasswordRevealSignal((count) => count + 1);
+    },
+  });
 
   const chooseOwnPassword = () => {
-    if (draft.vaultPasswordChoice === "own") {
-      ownPasswordRef.current?.focus();
-      return;
-    }
-    focusOwnPassword.current = true;
-    onChange({ vaultPasswordChoice: "own" });
+    if (draft.vaultPasswordChoice !== "own") onChange({ vaultPasswordChoice: "own" });
   };
 
   /** The new vault's own password and its confirmation. */
   const vaultPasswordFields = (
     <View style={styles.fields}>
-      <FieldLabel>{t("vault.create.password")}</FieldLabel>
+      <FieldLabelRow
+        label={t("vault.create.password")}
+        action={
+          passwordGen.available ? (
+            <GeneratePasswordButton busy={passwordGen.busy} onPress={passwordGen.generate} />
+          ) : undefined
+        }
+      />
       <PasswordInput
         value={draft.password}
+        revealSignal={passwordRevealSignal}
         ref={(node) => {
           ownPasswordRef.current = node;
           bindPassword?.(node);
@@ -525,8 +542,12 @@ function CreateVaultPasswordStep({
         onSubmitEditing={() => onFieldSubmit?.("password")}
         returnKeyType="next"
         submitBehavior="submit"
-        onChangeText={(password) => onChange({ password })}
+        onChangeText={(password) => {
+          passwordGen.clearFailed();
+          onChange({ password });
+        }}
       />
+      {passwordGen.failed ? <Warning>{t("action.generate_password_failed")}</Warning> : null}
       {setsVaultPassword ? <PasswordWeaknessNotice weakness={passwordWeakness} /> : null}
       <FieldErrors errors={createVaultErrorsForField(errors, "password")} />
       <FieldLabel>{t("vault.create.password_confirm")}</FieldLabel>
@@ -635,6 +656,7 @@ function CreateVaultPasswordStep({
               description={t("vault.create.vault_password_own_desc")}
               attention={ownPasswordMissing}
               onSelect={chooseOwnPassword}
+              primaryInputRef={ownPasswordRef}
               footer={vaultPasswordFields}
             />
           </RadioGroup>
@@ -703,6 +725,15 @@ function CreateVaultGeneralStep({
             onAutoCloseChange={(patch) =>
               onChange({ auto_close: { ...draft.auto_close, ...patch } })
             }
+          />
+        </SettingsLockedFields>
+      </SettingsAccordionSection>
+
+      <SettingsAccordionSection title={t("modal.settings.section.clipboard")} defaultOpen>
+        <SettingsLockedFields draft={draft}>
+          <VaultSettingsClipboardSection
+            clipboard={draft.clipboard}
+            onClipboardChange={(patch) => onChange({ clipboard: { ...draft.clipboard, ...patch } })}
           />
         </SettingsLockedFields>
       </SettingsAccordionSection>

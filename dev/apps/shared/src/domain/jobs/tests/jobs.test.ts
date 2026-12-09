@@ -5,12 +5,18 @@ import { JOB_ERROR_CODES, isJobCancelled } from "../errors";
 import { newJobId } from "../jobId";
 import { VAULT_EXPORT_PROGRESS_COPY } from "../../vault-list/export";
 import {
+  KDF_CHANGE_PROGRESS_STAGES,
+  PASSWORD_CHANGE_NO_BACKUP_PROGRESS_STAGES,
+  PASSWORD_CHANGE_PROGRESS_STAGES,
+  PASSWORD_FINISH_PROGRESS_STAGES,
+  STORAGE_CHANGE_PROGRESS_STAGES,
   jobProgressFinishing,
   jobProgressLine,
   jobProgressPercent,
   jobStepCopy,
   parseJobStatus,
   type JobProgress,
+  type JobProgressStage,
 } from "../progress";
 
 /** Same rule as core `is_valid_job_id`. */
@@ -72,6 +78,45 @@ describe("jobProgressPercent", () => {
     expect(jobProgressPercent({ bytesDone: 1, bytesTotal: 3 })).toBe(33);
     expect(jobProgressPercent({ bytesDone: 3, bytesTotal: 3 })).toBe(100);
     expect(jobProgressPercent({ bytesDone: 9, bytesTotal: 3 })).toBe(100);
+  });
+
+  it("advances monotonically across every stage of a multi-step job", () => {
+    const checkPlan = (stages: readonly JobProgressStage[]) => {
+      let prev = -1;
+      for (const stage of stages) {
+        const samples: JobProgress[] = stage.measured
+          ? [
+              { bytesDone: 0, bytesTotal: 0, stoppable: true, step: stage.step },
+              { bytesDone: 0, bytesTotal: 100, stoppable: true, step: stage.step },
+              { bytesDone: 50, bytesTotal: 100, stoppable: true, step: stage.step },
+              { bytesDone: 100, bytesTotal: 100, stoppable: true, step: stage.step },
+            ]
+          : [{ bytesDone: 0, bytesTotal: 0, stoppable: true, step: stage.step }];
+        for (const sample of samples) {
+          const next = jobProgressPercent(sample, stages);
+          expect(next).not.toBeNull();
+          expect(next!).toBeGreaterThanOrEqual(prev);
+          prev = next!;
+        }
+      }
+      if (stages[stages.length - 1]?.measured) expect(prev).toBe(100);
+    };
+
+    checkPlan(PASSWORD_CHANGE_PROGRESS_STAGES);
+    checkPlan(PASSWORD_CHANGE_NO_BACKUP_PROGRESS_STAGES);
+    checkPlan(PASSWORD_FINISH_PROGRESS_STAGES);
+    checkPlan(KDF_CHANGE_PROGRESS_STAGES);
+    checkPlan(STORAGE_CHANGE_PROGRESS_STAGES);
+  });
+
+  it("returns null for staged jobs until core reports a known step", () => {
+    expect(jobProgressPercent(null, PASSWORD_CHANGE_PROGRESS_STAGES)).toBeNull();
+    expect(
+      jobProgressPercent(
+        { bytesDone: 0, bytesTotal: 0, stoppable: true, step: null },
+        PASSWORD_CHANGE_PROGRESS_STAGES,
+      ),
+    ).toBeNull();
   });
 });
 

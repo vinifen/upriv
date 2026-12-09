@@ -5,6 +5,7 @@ export {
   type UseCreateVaultWizardOptions,
 } from "./useCreateVaultWizard";
 export { useElapsed, type Elapsed } from "./useElapsed";
+export { useGeneratePassword, type UseGeneratePasswordOptions } from "./useGeneratePassword";
 export { usePasswordWeakness } from "./usePasswordWeakness";
 export { disarmRowButton, useArmedRowButton, useRowArming } from "./useRowArming";
 export { useOperationLimit } from "./useOperationLimit";

@@ -2,10 +2,10 @@ import { useCallback, useEffect } from "react";
 import { AppState, BackHandler } from "react-native";
 import { disarmRowButton, useArmedRowButton } from "@upriv/shared/react";
 
-/** The row whose touch is on its way up to the screen; its own taps keep it armed. */
+/** The armed row button whose touch is on its way up to the screen; its own taps keep it armed. */
 let rowTouch: string | null = null;
 
-/** A row marks its touches (`onTouchStart`), which reach the screen after it. */
+/** A row button marks its touches (`onTouchStart`), which reach the screen after it. */
 export function claimRowArmTouch(vaultId: string): void {
   rowTouch = vaultId;
 }

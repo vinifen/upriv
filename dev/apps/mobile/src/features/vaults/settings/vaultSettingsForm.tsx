@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useRef, type ReactNode } from "react";
+import { StyleSheet, Text, type TextInput, View } from "react-native";
 import {
   AUTO_CLOSE_WHEN_BUSY,
+  CLIPBOARD_CLEAR_MINUTES_MAX,
+  CLIPBOARD_CLEAR_MINUTES_MIN,
   IDLE_AUTO_CLOSE_MINUTES_MAX,
   IDLE_AUTO_CLOSE_MINUTES_MIN,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
@@ -24,6 +26,7 @@ import {
   kdfChoiceFromCost,
   requireVaultConfigEditLockedI18nKey,
 } from "@upriv/shared";
+import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
@@ -177,6 +180,13 @@ function renderSection(
         <VaultSettingsAutoCloseSection
           autoClose={draft.auto_close}
           onAutoCloseChange={(patch) => patchDraft("auto_close", patch)}
+        />
+      );
+    case "clipboard":
+      return (
+        <VaultSettingsClipboardSection
+          clipboard={draft.clipboard}
+          onClipboardChange={(patch) => patchDraft("clipboard", patch)}
         />
       );
     case "backup":
@@ -410,6 +420,44 @@ export function VaultSettingsAutoCloseSection({
   );
 }
 
+export function VaultSettingsClipboardSection({
+  clipboard,
+  onClipboardChange,
+}: {
+  clipboard: VaultSettingsConfig["clipboard"];
+  onClipboardChange: (patch: Partial<VaultSettingsConfig["clipboard"]>) => void;
+}) {
+  const { t } = useTranslation();
+  const passwordSettings = useOptionalPasswordSettings();
+
+  return (
+    <View style={styles.fields}>
+      <SwitchRow
+        label={t("modal.settings.field.clipboard.enabled")}
+        hint={t("modal.settings.field.clipboard.enabled_help", {
+          seconds: String(passwordSettings.clipboard_clear_seconds),
+        })}
+        value={clipboard.enabled}
+        onValueChange={(enabled) => onClipboardChange({ enabled })}
+      />
+      <FieldLabel disabled={!clipboard.enabled}>
+        {t("modal.settings.field.clipboard.clear_minutes")}
+      </FieldLabel>
+      <FieldHint disabled={!clipboard.enabled}>
+        {t("modal.settings.field.clipboard.clear_minutes_help")}
+      </FieldHint>
+      <IntegerInput
+        min={CLIPBOARD_CLEAR_MINUTES_MIN}
+        max={CLIPBOARD_CLEAR_MINUTES_MAX}
+        disabled={!clipboard.enabled}
+        value={clipboard.clear_minutes}
+        onChange={(clear_minutes) => onClipboardChange({ clear_minutes })}
+      />
+      <FieldHint>{t("modal.settings.field.clipboard.limitations")}</FieldHint>
+    </View>
+  );
+}
+
 export function VaultSettingsBackupSection({
   config,
   lists,
@@ -420,6 +468,7 @@ export function VaultSettingsBackupSection({
   onChange: (patch: Partial<VaultSettingsConfig["backup"]>) => void;
 }) {
   const { t } = useTranslation();
+  const keepLastRef = useRef<TextInput>(null);
   return (
     <View style={styles.fields}>
       <SwitchRow
@@ -464,10 +513,12 @@ export function VaultSettingsBackupSection({
           title={t("modal.settings.option.backup.keep_last")}
           description={t("modal.settings.option.backup.keep_last_desc")}
           onSelect={() => onChange({ mode: "keep_last" })}
+          primaryInputRef={keepLastRef}
           footer={
             <View style={styles.fieldGroup}>
               <FieldLabel>{t("modal.settings.field.backup.keep_last")}</FieldLabel>
               <IntegerInput
+                ref={keepLastRef}
                 min={1}
                 max={99}
                 disabled={!config.enabled}

@@ -695,6 +695,7 @@ export function VaultListScreen() {
         onStopWork={(rowVault) => stopRowWork(rowVault.id)}
         onDeleteWork={handleDeleteWork}
         onExport={handleRowExport}
+        onOpenDataFolder={() => setDataFolderOpen(true)}
         onOpenImportInto={openImportInto}
         onOpenBackups={(rowVault) => setBackupsVault(rowVault)}
         onOpenVaultInfo={(rowVault) => setVaultInfoVaultId(rowVault.id)}

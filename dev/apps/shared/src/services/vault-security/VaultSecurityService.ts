@@ -99,4 +99,6 @@ export interface VaultSecurityService {
    * vault whose header and index open is refused (`vault_index_readable`).
    */
   rebuildIndex(vaultId: string, input: RebuildVaultInput): Promise<VaultRebuildResult>;
+  /** Generate a random password in `upriv-core` using the OS CSPRNG (`password_generate`). */
+  generatePassword(length?: number): Promise<string>;
 }

@@ -40,6 +40,7 @@ function security(rebuildIndex: VaultSecurityService["rebuildIndex"]): VaultSecu
     updateBlobs: vi.fn(),
     keyStatus: vi.fn(),
     rebuildIndex,
+    generatePassword: vi.fn(),
   };
 }
 

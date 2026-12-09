@@ -1,0 +1,238 @@
+/** @vitest-environment jsdom */
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createDefaultAppSettings,
+  ROW_ARM_CONFIRM_AFTER_MS,
+  type VaultListItem,
+  type VaultPipelineListStatus,
+} from "@upriv/shared";
+import { disarmRowButton } from "@upriv/shared/react";
+import { useRowArmingDismiss } from "@/hooks/useRowArmingDismiss";
+import { VaultBlockCard } from "../VaultBlockCard";
+import { VaultRow } from "../VaultRow";
+
+const VAULT: VaultListItem = {
+  id: "notes",
+  displayName: "Notes",
+  storageMode: "encrypted_dir",
+  session: null,
+  lastAccessedWhen: "never",
+  lastAccessedAt: "",
+};
+
+const STOPPABLE_WORK = {
+  startedAt: 1_000,
+  timed: true,
+  stop: "ready",
+  stoppingSince: null,
+} as const;
+
+vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
+vi.mock("@/features/system/settings", () => ({
+  useAppSettingsContext: () => ({ settings: createDefaultAppSettings() }),
+}));
+vi.mock("../VaultFileManagerIndicator", () => ({
+  VaultFileManagerIndicator: () => null,
+}));
+vi.mock("@/platform/services", () => ({
+  useVaultService: () => ({ canExportVault: true, canImportInto: true }),
+  useVaultFileSystemService: () => ({ osPath: vi.fn(async () => ({ state: "none" })) }),
+}));
+
+const pointerDrag = {
+  onStart: () => {},
+  onMove: () => {},
+  onEnd: () => {},
+  onCancel: () => {},
+};
+
+function makeHandlers() {
+  return {
+    onOpenBackups: vi.fn(),
+    onOpenVaultInfo: vi.fn(),
+    onOpenSettings: vi.fn(),
+    onOpenDelete: vi.fn(),
+    onExportVault: vi.fn(),
+    onOpenDataFolder: vi.fn(),
+    onOpenImportInto: vi.fn(),
+    onOpenFileManager: vi.fn(),
+    onLockVault: vi.fn(),
+    onUnlockVault: vi.fn(),
+    onCloseNow: vi.fn(),
+    onStopWork: vi.fn(),
+    onDeleteWork: vi.fn(),
+    onPlainRecordRetry: vi.fn(),
+    onPlainRecordForget: vi.fn(),
+  };
+}
+
+function renderRow(
+  pipelineListStatus: VaultPipelineListStatus,
+  variant: "row" | "block" = "row",
+  vault: VaultListItem = VAULT,
+) {
+  const handlers = makeHandlers();
+  function Harness() {
+    useRowArmingDismiss();
+    if (variant === "block") {
+      return createElement(VaultBlockCard, {
+        vault,
+        dropKey: `vault:${vault.id}`,
+        pipelineListStatus,
+        dragDisabled: true,
+        pointerDrag,
+        ...handlers,
+      });
+    }
+    return createElement(VaultRow, {
+      vault,
+      dropKey: `vault:${vault.id}`,
+      pipelineListStatus,
+      viewMode: "default",
+      dragDisabled: true,
+      isDragging: false,
+      isDragOver: false,
+      isReorderActive: false,
+      pointerDrag,
+      ...handlers,
+    });
+  }
+  const rendered = render(createElement(Harness));
+  const article = rendered.container.querySelector("article") as HTMLElement;
+  return { article, handlers };
+}
+
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+});
+
+beforeEach(() => {
+  disarmRowButton();
+});
+
+afterEach(() => {
+  disarmRowButton();
+  cleanup();
+});
+
+describe("VaultRow click while work runs", () => {
+  it("opens the running process modal and never stops or arms Stop from a row click", () => {
+    const cases: Array<{
+      pipeline: VaultPipelineListStatus;
+      assertOpened: (h: ReturnType<typeof makeHandlers>) => void;
+    }> = [
+      {
+        pipeline: { passwordChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "password"),
+      },
+      {
+        pipeline: { kdfChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "kdf"),
+      },
+      {
+        pipeline: { storageChangeVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onOpenSettings).toHaveBeenCalledWith("notes", "storage"),
+      },
+      {
+        pipeline: { exportingVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onExportVault).toHaveBeenCalledWith(VAULT),
+      },
+      {
+        pipeline: { dataFolderExporting: true },
+        assertOpened: (h) => expect(h.onOpenDataFolder).toHaveBeenCalledOnce(),
+      },
+      {
+        pipeline: {
+          importingVaultIds: ["notes"],
+          importIntoVaultIds: ["notes"],
+          rowWork: { notes: STOPPABLE_WORK },
+        },
+        assertOpened: (h) => expect(h.onOpenImportInto).toHaveBeenCalledWith("notes"),
+      },
+      {
+        pipeline: { backupJobVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onOpenBackups).toHaveBeenCalledWith("notes"),
+      },
+      {
+        pipeline: { deletingVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onOpenDelete).toHaveBeenCalledWith("notes"),
+      },
+      {
+        pipeline: { deletingBackupsVaultIds: ["notes"], rowWork: { notes: STOPPABLE_WORK } },
+        assertOpened: (h) => expect(h.onOpenBackups).toHaveBeenCalledWith("notes"),
+      },
+    ];
+
+    for (const variant of ["row", "block"] as const) {
+      for (const item of cases) {
+        const { article, handlers } = renderRow(item.pipeline, variant);
+        fireEvent.click(article);
+        item.assertOpened(handlers);
+        expect(handlers.onStopWork).not.toHaveBeenCalled();
+        expect(screen.queryByRole("button", { name: "action.press_again_to_stop" })).toBeNull();
+        cleanup();
+      }
+    }
+  });
+
+  it("does nothing on a row click when stoppable background work has no modal", () => {
+    const { article, handlers } = renderRow({
+      creatingVaultIds: ["notes"],
+      rowWork: { notes: STOPPABLE_WORK },
+    });
+    expect(article.getAttribute("role")).toBeNull();
+    fireEvent.click(article);
+    expect(handlers.onStopWork).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "action.press_again_to_stop" })).toBeNull();
+  });
+
+  it("stops only via two clicks on the Stop button, and disarms Stop when the row is clicked", () => {
+    let now = 20_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const { article, handlers } = renderRow({
+        passwordChangeVaultIds: ["notes"],
+        rowWork: { notes: STOPPABLE_WORK },
+      });
+
+      const stopButton = screen.getByRole("button", { name: "action.stop" });
+      fireEvent.pointerDown(stopButton);
+      fireEvent.click(stopButton);
+      expect(handlers.onStopWork).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "action.press_again_to_stop" })).toBeTruthy();
+
+      // Clicking the row outside Stop disarms Stop and opens the password change modal.
+      fireEvent.pointerDown(article);
+      fireEvent.click(article);
+      expect(handlers.onOpenSettings).toHaveBeenCalledWith("notes", "password");
+      expect(handlers.onStopWork).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "action.stop" })).toBeTruthy();
+
+      // Two presses directly on Stop confirm and stop the job.
+      const stopAgain = screen.getByRole("button", { name: "action.stop" });
+      fireEvent.pointerDown(stopAgain);
+      fireEvent.click(stopAgain);
+      now += ROW_ARM_CONFIRM_AFTER_MS + 10;
+      const armedStop = screen.getByRole("button", { name: "action.press_again_to_stop" });
+      fireEvent.pointerDown(armedStop);
+      fireEvent.click(armedStop);
+      expect(handlers.onStopWork).toHaveBeenCalledWith(VAULT);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});

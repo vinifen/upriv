@@ -11,7 +11,6 @@ export { UnlockedFolderDriverNotice, useUnlockedFolderDriver } from "./unlockedF
 export {
   PolicyRadioOption,
   settingsControlClass,
-  settingsInvalidControlClass,
   SettingsField,
   SettingsFormGrid,
   DisplayNameFieldError,
@@ -19,6 +18,7 @@ export {
   usePickFolder,
   useRowStatuses,
   VaultSettingsBackupSection,
+  VaultSettingsClipboardSection,
   VaultSettingsCloseSection,
   VaultSettingsUnlockedFolderSection,
   VaultSettingsSevenZipSection,

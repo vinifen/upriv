@@ -30,6 +30,7 @@ export interface SystemInfoSnapshot {
     groupsTotal: number;
   };
   ui: AppSettingsConfig["ui"];
+  passwords: AppSettingsConfig["passwords"];
   logging: AppSettingsConfig["logging"];
   unlockedFolders: AppSettingsConfig["unlocked_folders"];
   backups: AppSettingsConfig["backups"];

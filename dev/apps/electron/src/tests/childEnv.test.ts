@@ -112,6 +112,29 @@ describe("terminalEnv", () => {
     expect(terminalEnv(host, "linux")).toEqual(host);
   });
 
+  it("strips npm dev-launcher variables such as npm_config_prefix while keeping user env", () => {
+    const env = terminalEnv(
+      {
+        PATH: "/usr/bin:/bin",
+        HOME: "/home/someone",
+        NPM_TOKEN: "keep-me",
+        npm_config_prefix: "/repo/dev/apps/electron",
+        npm_lifecycle_event: "dev",
+        npm_package_name: "upriv-electron",
+        npm_command: "run-script",
+        npm_execpath: "/usr/lib/node_modules/npm/bin/npm-cli.js",
+        npm_node_execpath: "/usr/bin/node",
+        INIT_CWD: "/repo/dev",
+      },
+      "linux",
+    );
+    expect(env).toEqual({
+      PATH: "/usr/bin:/bin",
+      HOME: "/home/someone",
+      NPM_TOKEN: "keep-me",
+    });
+  });
+
   it("leaves Windows search lists as they are", () => {
     const env = terminalEnv(
       { Path: "C:\\Windows\\system32;C:\\Tools", ELECTRON_RUN_AS_NODE: "1" },

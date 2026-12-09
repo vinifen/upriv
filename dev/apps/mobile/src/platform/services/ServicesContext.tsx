@@ -69,3 +69,12 @@ export function useFolderListService() {
 export function useVaultSecurityService() {
   return useServices().vaultSecurity;
 }
+export function useOptionalVaultSecurityService() {
+  return useContext(ServicesContext)?.vaultSecurity ?? null;
+}
+export function useClipboardService() {
+  return useServices().clipboard;
+}
+export function useOptionalClipboardService() {
+  return useContext(ServicesContext)?.clipboard ?? null;
+}

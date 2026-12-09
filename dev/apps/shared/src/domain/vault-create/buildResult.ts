@@ -38,6 +38,7 @@ export function buildCreateVaultResult(
     backup: { ...draft.backup },
     security: { ...draft.security },
     auto_close: { ...draft.auto_close },
+    clipboard: { ...draft.clipboard },
     file_manager: { ...draft.file_manager },
     seven_zip: { ...draft.seven_zip },
   });

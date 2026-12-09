@@ -31,6 +31,7 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
     dataFolderBytes: 3 * 1024 * 1024 * 1024,
     inventory: { vaultsTotal: 3, vaultsOpen: 1, groupsTotal: 2 },
     ui: settings.ui,
+    passwords: settings.passwords,
     logging: settings.logging,
     unlockedFolders: {
       encrypted_vaults: true,
@@ -102,6 +103,7 @@ describe("buildSystemInfoSections", () => {
       "data_folder",
       "inventory",
       "preferences",
+      "passwords",
       "logging",
       "folders",
       "paths",
@@ -251,5 +253,25 @@ describe("buildSystemInfoSections", () => {
       ),
     );
     expect(byId.data_folder_size).toBeUndefined();
+  });
+
+  it("reports password clipboard timeout and generated password lengths with entropy", () => {
+    const byId = fields(
+      buildSystemInfoSections(
+        snapshot({
+          passwords: { clipboard_clear_seconds: 60, vault_length: 18, seven_zip_length: 20 },
+        }),
+        t,
+      ),
+    );
+    expect(byId.password_clipboard_clear_seconds.value).toBe(
+      'modal.info.value.seconds {"seconds":"60"}',
+    );
+    expect(byId.password_vault_length.value).toBe(
+      'modal.info.value.password_length {"length":"18","bits":"110"}',
+    );
+    expect(byId.password_seven_zip_length.value).toBe(
+      'modal.info.value.password_length {"length":"20","bits":"122"}',
+    );
   });
 });

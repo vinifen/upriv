@@ -1,6 +1,8 @@
 export {
   FieldHint,
   FieldLabel,
+  FieldLabelRow,
+  GeneratePasswordButton,
   PasswordInput,
   SwitchRow,
   ThemedInput,

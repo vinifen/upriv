@@ -1,5 +1,6 @@
 import type { VaultSecurityService } from "@upriv/shared";
 import {
+  rpcPasswordGenerate,
   rpcVaultBlobsUpdate,
   rpcVaultChangeKdf,
   rpcVaultChangePassword,
@@ -12,7 +13,7 @@ import {
 /**
  * Native → `vault_change_password`, `vault_password_change_finish`,
  * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
- * `vault_key_status`, and `vault_rebuild`.
+ * `vault_key_status`, `vault_rebuild`, and `password_generate`.
  */
 export const nativeVaultSecurityService: VaultSecurityService = {
   changePassword(vaultId, input) {
@@ -41,5 +42,9 @@ export const nativeVaultSecurityService: VaultSecurityService = {
 
   rebuildIndex(vaultId, input) {
     return rpcVaultRebuild(vaultId, input.password, input.job);
+  },
+
+  generatePassword(length) {
+    return rpcPasswordGenerate(length);
   },
 };

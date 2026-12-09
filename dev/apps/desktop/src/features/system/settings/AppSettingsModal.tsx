@@ -38,6 +38,7 @@ import {
   AppSettingsHiddenVaultsSection,
   AppSettingsLanguageSection,
   AppSettingsLoggingSection,
+  AppSettingsPasswordsSection,
   AppSettingsUnlockedFoldersSection,
   AppSettingsVaultListSection,
 } from "./appSettingsForm";
@@ -519,6 +520,13 @@ function renderAppSettingsSection(
         <AppSettingsGeneralSection
           config={draft.ui}
           onChange={(patch) => patchDraft("ui", patch)}
+        />
+      );
+    case "passwords":
+      return (
+        <AppSettingsPasswordsSection
+          config={draft.passwords}
+          onChange={(patch) => patchDraft("passwords", patch)}
         />
       );
     case "unlocked_folders":

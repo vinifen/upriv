@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
 
+pub(crate) use types::clamp_clipboard_clear_minutes;
 pub use types::{
     AutoCloseWhenBusy, VaultArchiveMode, VaultAutoCloseSection, VaultBackupMode,
-    VaultBackupSection, VaultConfig, VaultDeletingSection, VaultFileManagerSection,
-    VaultIdentitySection, VaultImportingSection, VaultSecuritySection, VaultSevenZipSection,
-    VaultWipePattern,
+    VaultBackupSection, VaultClipboardSection, VaultConfig, VaultDeletingSection,
+    VaultFileManagerSection, VaultIdentitySection, VaultImportingSection, VaultSecuritySection,
+    VaultSevenZipSection, VaultWipePattern, CLIPBOARD_CLEAR_MINUTES_MAX,
+    CLIPBOARD_CLEAR_MINUTES_MIN, DEFAULT_CLIPBOARD_CLEAR_MINUTES,
 };
 
 const CONFIG_FILE_NAME: &str = "config.toml";
@@ -140,6 +142,7 @@ pub(crate) fn default_recovered_config(id: String, display_name: String) -> Vaul
         backup: VaultBackupSection::default(),
         security: VaultSecuritySection::default(),
         auto_close: VaultAutoCloseSection::default(),
+        clipboard: VaultClipboardSection::default(),
         file_manager: VaultFileManagerSection::default(),
         seven_zip: VaultSevenZipSection::default(),
         deleting: None,
@@ -152,6 +155,8 @@ pub(crate) fn parse_vault_config_toml(raw: &str, path: &Path) -> Result<VaultCon
     let mut parsed: VaultConfig =
         toml::from_str(raw).map_err(|error| invalid_config(path, &error))?;
     parsed.auto_close.idle_minutes = types::clamp_idle_minutes(parsed.auto_close.idle_minutes);
+    parsed.clipboard.clear_minutes =
+        types::clamp_clipboard_clear_minutes(parsed.clipboard.clear_minutes);
     let lists = parsed
         .unlocked_folder
         .devices
@@ -245,6 +250,8 @@ pub fn serialize_vault_config_toml(config: &VaultConfig) -> Result<String> {
     let mut config = config.clone();
     config.vault.display_name = crate::paths::normalize_stored_name(&config.vault.display_name);
     config.auto_close.idle_minutes = types::clamp_idle_minutes(config.auto_close.idle_minutes);
+    config.clipboard.clear_minutes =
+        types::clamp_clipboard_clear_minutes(config.clipboard.clear_minutes);
     let body = toml::to_string_pretty(&config).map_err(|error| UprivError::VaultConfigInvalid {
         path: PathBuf::from("config.toml"),
         detail: format!("serialize config.toml: {error}"),
@@ -413,6 +420,19 @@ not_a_field = true
     }
 
     #[test]
+    fn unknown_clipboard_fields_are_rejected() {
+        toml::from_str::<VaultClipboardSection>("not_a_field = true")
+            .expect_err("unknown clipboard field");
+    }
+
+    #[test]
+    fn a_missing_clipboard_section_clears_after_two_minutes() {
+        let section: VaultClipboardSection = toml::from_str("").unwrap();
+        assert!(section.enabled);
+        assert_eq!(section.clear_minutes, DEFAULT_CLIPBOARD_CLEAR_MINUTES);
+    }
+
+    #[test]
     fn unknown_file_manager_fields_are_rejected() {
         toml::from_str::<VaultFileManagerSection>("not_a_field = true")
             .expect_err("unknown file manager field");
@@ -548,6 +568,8 @@ display_name = "X"
         assert!(!cfg.auto_close.enabled);
         assert_eq!(cfg.auto_close.idle_minutes, 15);
         assert_eq!(cfg.auto_close.when_busy, AutoCloseWhenBusy::Wait);
+        assert!(cfg.clipboard.enabled);
+        assert_eq!(cfg.clipboard.clear_minutes, DEFAULT_CLIPBOARD_CLEAR_MINUTES);
         assert!(cfg.seven_zip.encrypt_file_names);
         assert_eq!(cfg.seven_zip.archive_mode, VaultArchiveMode::EncryptOnly);
         assert_eq!(
@@ -650,6 +672,10 @@ path = "relative/backups"
                 idle_minutes: 30,
                 when_busy: AutoCloseWhenBusy::Close,
             },
+            clipboard: VaultClipboardSection {
+                enabled: false,
+                clear_minutes: 10,
+            },
             file_manager: VaultFileManagerSection {
                 confirm_delete: false,
             },
@@ -676,6 +702,7 @@ path = "relative/backups"
             "[backup]",
             "[security]",
             "[auto_close]",
+            "[clipboard]",
             "[file_manager]",
             "[seven_zip]",
             "[unlocked_folder]",
@@ -692,6 +719,7 @@ path = "relative/backups"
         assert_eq!(loaded.unlocked_folder, cfg.unlocked_folder);
         assert_eq!(loaded.security, cfg.security);
         assert_eq!(loaded.auto_close, cfg.auto_close);
+        assert_eq!(loaded.clipboard, cfg.clipboard);
         assert_eq!(loaded.file_manager, cfg.file_manager);
         assert_eq!(loaded.seven_zip, cfg.seven_zip);
         assert!(loaded.vault.hidden);

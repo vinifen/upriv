@@ -42,6 +42,20 @@ describe("normalizeVaultSettingsConfig", () => {
       hide_sizes: false,
     });
   });
+
+  it("normalizes missing or out-of-range clipboard clear settings", () => {
+    const raw = vaultSettingsFixture();
+    const missing = { ...raw, clipboard: undefined } as unknown as typeof raw;
+    expect(normalizeVaultSettingsConfig(missing).clipboard).toEqual({
+      enabled: true,
+      clear_minutes: 2,
+    });
+    const clamped = vaultSettingsFixture({ clipboard: { enabled: false, clear_minutes: 9999 } });
+    expect(normalizeVaultSettingsConfig(clamped).clipboard).toEqual({
+      enabled: false,
+      clear_minutes: 1440,
+    });
+  });
 });
 
 describe("VAULT_SETTINGS_SECTIONS", () => {
@@ -51,6 +65,7 @@ describe("VAULT_SETTINGS_SECTIONS", () => {
       "unlocked_folder",
       "backup",
       "auto_close",
+      "clipboard",
       "overwriting",
     ]);
   });

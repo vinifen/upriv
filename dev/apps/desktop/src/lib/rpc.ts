@@ -1264,10 +1264,46 @@ export async function rpcVaultFsMove(
 
 /**
  * Put text copied in the open vault `id`'s file manager on the system
- * clipboard, marked sensitive and cleared at its close while still in place.
+ * clipboard, marked sensitive, cleared after the vault's timer when enabled,
+ * and cleared at its close while still in place.
  */
 export async function rpcVaultFsClipboardWrite(id: string, text: string): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_CLIPBOARD_WRITE, { id, text });
+}
+
+/**
+ * Put a copied password on the system clipboard, marked sensitive, cleared
+ * after `[passwords].clipboard_clear_seconds` and on desktop shutdown while
+ * still in place.
+ */
+export async function rpcClipboardWriteSensitive(text: string): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.CLIPBOARD_WRITE_SENSITIVE, { text });
+}
+
+/** Check whether a tracked sensitive copy has expired and clear it now. */
+export async function rpcClipboardCheckExpired(): Promise<boolean> {
+  const record = requireRecord(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.CLIPBOARD_CHECK_EXPIRED, {}),
+    "clipboard_check_expired",
+  );
+  return record.cleared === true;
+}
+
+/** Generate a random password in core using the OS CSPRNG. */
+export async function rpcPasswordGenerate(length?: number): Promise<string> {
+  const params = length === undefined ? {} : { length };
+  const record = requireRecord(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.PASSWORD_GENERATE, params),
+    "password_generate",
+  );
+  if (typeof record.password !== "string" || record.password.length === 0) {
+    throw new RpcError(
+      BRIDGE_ERROR_CODES.INVALID_RESPONSE,
+      "password_generate: expected { password }",
+      record,
+    );
+  }
+  return record.password;
 }
 
 export async function rpcVaultFsOsPath(id: string, path: string): Promise<OsFolderAnswer> {

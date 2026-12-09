@@ -6,8 +6,13 @@ use std::sync::{Mutex, MutexGuard};
 use crate::error::{Result, UprivError};
 use crate::paths::{VaultRoot, VAULT_ROOT_SETTINGS_REL};
 
-use super::toml::{parse_settings_toml, ui_settings_from_toml, write_settings_toml_only};
-use super::types::{AppSectionSettings, AppSettings, LoadedAppSettings, LoggingSettings};
+use super::toml::{
+    parse_settings_toml, password_settings_from_toml, ui_settings_from_toml,
+    write_settings_toml_only,
+};
+use super::types::{
+    AppSectionSettings, AppSettings, LoadedAppSettings, LoggingSettings, PasswordSettings,
+};
 use crate::config::list_saves::{
     apply_app_lists, carry_device_removals, release_unlocked_rows, reuse_selected_backup_folders,
     selects_here, AppListChanges, ListsSaved,
@@ -53,6 +58,14 @@ fn defaults() -> LoadedAppSettings {
     }
 }
 
+/// Read `[passwords]` from the active data folder's `settings.toml`, or
+/// defaults when no data folder is active or settings cannot be read.
+pub fn current_password_settings() -> PasswordSettings {
+    load_app_settings()
+        .map(|loaded| loaded.settings.passwords.clamped())
+        .unwrap_or_default()
+}
+
 /// Load `.upriv/settings.toml` at `root`.
 pub fn load_app_settings_at(root: &Path) -> Result<LoadedAppSettings> {
     // Same marker rules as discover / inspect (reject incomplete before serde defaults).
@@ -62,6 +75,7 @@ pub fn load_app_settings_at(root: &Path) -> Result<LoadedAppSettings> {
     let parsed = parse_settings_toml(&raw, &path)?;
     let settings = AppSettings {
         ui: ui_settings_from_toml(&parsed.ui),
+        passwords: password_settings_from_toml(&parsed.passwords),
         logging: LoggingSettings {
             enabled: parsed.logging.enabled,
             level: crate::logging::LogLevel::parse_filter(&parsed.logging.level)
@@ -125,6 +139,7 @@ pub fn save_app_settings_at(
         let _guard = lock_settings_write();
         let saved = load_app_settings_at(root)?.settings;
         let mut after = settings.clone();
+        after.passwords = after.passwords.clamped();
         // Each device writes its own OS name: a save keeps the file's.
         after.os_names = saved.os_names.clone();
         let leaving = apply_app_lists(&vault_root, &saved, &mut after, lists)?;
@@ -153,11 +168,17 @@ pub fn save_app_settings_session(
     settings: &AppSettings,
     lists: &AppListChanges,
 ) -> Result<Option<ListsSaved>> {
-    match discover_bootstrap_root()? {
-        Some(root) => save_app_settings_at(root.root(), settings, lists).map(Some),
-        None if crate::logging::vault_root_was_ready() => Err(crate::paths::data_folder_lost()),
-        None => Ok(None),
-    }
+    let saved = match discover_bootstrap_root()? {
+        Some(root) => Some(save_app_settings_at(root.root(), settings, lists)?),
+        None if crate::logging::vault_root_was_ready() => {
+            return Err(crate::paths::data_folder_lost());
+        }
+        None => None,
+    };
+    crate::clipboard::reconfigure_password_timer(
+        settings.passwords.clamped().clipboard_clear_seconds,
+    );
+    Ok(saved)
 }
 
 #[cfg(test)]
@@ -175,10 +196,16 @@ mod tests {
         initialize_vault_root(dir.path()).unwrap();
         let mut settings = AppSettings::default();
         settings.ui.locale = "pt-BR".into();
+        settings.passwords.clipboard_clear_seconds = 90;
+        settings.passwords.vault_length = 22;
+        settings.passwords.seven_zip_length = 28;
         save_app_settings(dir.path(), &settings).unwrap();
 
         let loaded = load_app_settings_at(dir.path()).unwrap();
         assert_eq!(loaded.settings.ui.locale, "pt-BR");
+        assert_eq!(loaded.settings.passwords.clipboard_clear_seconds, 90);
+        assert_eq!(loaded.settings.passwords.vault_length, 22);
+        assert_eq!(loaded.settings.passwords.seven_zip_length, 28);
         assert!(loaded.on_disk);
     }
 
@@ -237,6 +264,9 @@ mod tests {
     #[test]
     fn a_session_save_writes_the_data_folder_in_use_and_never_makes_one() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_ROOT_ANCHOR",
@@ -271,6 +301,9 @@ mod tests {
     #[test]
     fn a_session_save_after_the_data_folder_is_gone_fails_loud() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_ROOT_ANCHOR",
@@ -293,6 +326,9 @@ mod tests {
     #[test]
     fn an_incomplete_data_folder_is_not_saved_over() {
         let _guard = ENV_LOCK.lock().unwrap();
+        let _clip = crate::clipboard::CLIPBOARD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
             "UPRIV_DEFAULT_ROOT_ANCHOR",

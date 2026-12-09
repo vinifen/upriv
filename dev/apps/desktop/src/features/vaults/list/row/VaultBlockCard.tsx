@@ -16,8 +16,7 @@ import {
   type VaultListItem,
   type VaultSettingsAreaId,
 } from "@upriv/shared";
-import { disarmRowButton, useRowArming } from "@upriv/shared/react";
-import { ROW_ARM_ATTR } from "@/hooks/useRowArmingDismiss";
+import { useRowArming } from "@upriv/shared/react";
 import type { VaultPipelineListStatus } from "./VaultList";
 import { vaultStatusIconClass, vaultStatusRowClass } from "@/theme";
 import { vaultListDropOverClass } from "../lib/dropOverClass";
@@ -31,6 +30,7 @@ import { VaultPlaintextIndicator } from "./VaultPlaintextIndicator";
 import { VaultLockButton } from "./VaultLockButton";
 import { VaultRowActions } from "./VaultRowActions";
 import { VaultStatusBadge } from "./VaultStatusBadge";
+import { runVaultRowClick } from "./vaultRowClick";
 import type { VaultListPointerDragHandlers } from "./vaultListPointerDrag";
 import { useAppSettingsContext } from "@/features/system/settings";
 
@@ -50,6 +50,7 @@ interface VaultBlockCardProps {
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
+  onOpenDataFolder: () => void;
   onOpenImportInto: (vaultId: string) => void;
   onOpenFileManager: (vault: VaultListItem) => void;
   onLockVault: (vault: VaultListItem) => void;
@@ -84,6 +85,7 @@ export function VaultBlockCard({
   onOpenSettings,
   onOpenDelete,
   onExportVault,
+  onOpenDataFolder,
   onOpenImportInto,
   onOpenFileManager,
   onLockVault,
@@ -101,26 +103,30 @@ export function VaultBlockCard({
   const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
   const role = vaultRowButtonRole(status, work, isVaultDeleteUnfinished(vault, pipelineListStatus));
   const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
-  const isOpen = status === "open";
   const dragHeld = vaultRowControls(vault, pipelineListStatus).dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
 
   const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const cardClick = vaultRowClick(role, { open: isOpen, resumeOpen });
+  const cardClick = vaultRowClick(status, vault.id, pipelineListStatus);
   const activateCard = () => {
     if (isReorderActive || isDragging || cardClick === null) return;
-    if (cardClick === "file_manager") onOpenFileManager(vault);
-    else if (cardClick === "resume_unlock") onUnlockVault(vault);
-    // The button's own arming: a second press may be needed, and a press just after a role change does nothing.
-    else if (role === "stop" || role === "cancel") arming.press(() => onStopWork(vault));
-    else arming.press(() => onUnlockVault(vault));
+    runVaultRowClick(cardClick, vault, {
+      onOpenFileManager,
+      onUnlockVault,
+      onOpenSettings,
+      onExportVault,
+      onOpenDataFolder,
+      onOpenImportInto,
+      onOpenBackups,
+      onOpenDelete,
+      pressUnlock: arming.press,
+    });
   };
-  const cardLabelKey = vaultRowClickLabelKey(role, cardClick);
+  const cardLabelKey = vaultRowClickLabelKey(cardClick);
 
   return (
     <article
       {...vaultListDropKeyProps(dropKey)}
-      {...{ [ROW_ARM_ATTR]: vault.id }}
       className={[
         "vault-row relative z-0 flex min-h-0 min-w-0 w-full flex-col gap-2.5 overflow-visible rounded-xl p-3.5 transition-[opacity,box-shadow,background-color] sm:gap-3 sm:p-4",
         vaultStatusRowClass[status],
@@ -197,7 +203,6 @@ export function VaultBlockCard({
           className="flex shrink-0 self-stretch"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
-          onPointerDownCapture={() => disarmRowButton()}
         >
           <VaultRowActions
             vault={vault}

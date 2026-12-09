@@ -5,6 +5,7 @@ export const ICON_NAMES = [
   "arrow-down",
   "arrow-up",
   "backups",
+  "check",
   "chevron-down",
   "chevron-right",
   "clock",

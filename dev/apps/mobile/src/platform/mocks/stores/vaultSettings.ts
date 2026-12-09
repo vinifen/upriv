@@ -29,6 +29,10 @@ const DEFAULTS: VaultSettingsConfig = {
     idle_minutes: 15,
     when_busy: "wait",
   },
+  clipboard: {
+    enabled: true,
+    clear_minutes: 2,
+  },
   file_manager: { confirm_delete: true },
   seven_zip: {
     encrypt_file_names: true,
@@ -115,6 +119,7 @@ export function getMockVaultSettings(vaultId: string): VaultSettingsConfig {
     backup: { ...DEFAULTS.backup, ...custom?.backup },
     security: { ...DEFAULTS.security, ...custom?.security },
     auto_close: { ...DEFAULTS.auto_close, ...custom?.auto_close },
+    clipboard: { ...DEFAULTS.clipboard, ...custom?.clipboard },
     file_manager: { ...DEFAULTS.file_manager, ...custom?.file_manager },
     seven_zip: { ...DEFAULTS.seven_zip, ...custom?.seven_zip },
   };

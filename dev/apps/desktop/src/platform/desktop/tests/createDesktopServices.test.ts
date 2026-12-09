@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDesktopServices } from "../createDesktopServices";
 import { desktopAppSettingsService } from "../services/appSettingsService";
 import { desktopBackupService } from "../services/backupService";
+import { desktopClipboardService } from "../services/clipboardService";
 import { desktopCreateVaultService } from "../services/createVaultService";
 import { desktopLogService } from "../services/logService";
 import { desktopVaultFileSystemService } from "../services/vaultFileSystemService";
@@ -24,5 +25,6 @@ describe("createDesktopServices", () => {
     expect(services.backups).toBe(desktopBackupService);
     expect(services.createVault).toBe(desktopCreateVaultService);
     expect(services.vaultSecurity).toBe(desktopVaultSecurityService);
+    expect(services.clipboard).toBe(desktopClipboardService);
   });
 });

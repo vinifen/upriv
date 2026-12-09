@@ -17,6 +17,7 @@ export type LogLevel = "error" | "warn" | "info" | "debug";
 export const APP_SETTINGS_SECTIONS = [
   "language",
   "general",
+  "passwords",
   "unlocked_folders",
   "backups",
   "vault_list",
@@ -26,6 +27,15 @@ export const APP_SETTINGS_SECTIONS = [
 ] as const;
 
 export type AppSettingsSectionId = (typeof APP_SETTINGS_SECTIONS)[number];
+
+export interface PasswordSettingsConfig {
+  /** Seconds before a copied password is cleared from the clipboard (`10..=600`). */
+  clipboard_clear_seconds: number;
+  /** Generated password length for vaults (`12..=128`). */
+  vault_length: number;
+  /** Generated password length for `.7z` exports (`12..=128`). */
+  seven_zip_length: number;
+}
 
 export interface AppSettingsConfig {
   ui: {
@@ -101,6 +111,7 @@ export interface AppSettingsConfig {
      */
     lifecycle_confirm_lock: boolean;
   };
+  passwords: PasswordSettingsConfig;
   logging: {
     enabled: boolean;
     level: LogLevel;
@@ -122,6 +133,7 @@ export interface AppSettingsConfig {
 
 export type AppSettingsPatch = {
   ui?: Partial<AppSettingsConfig["ui"]>;
+  passwords?: Partial<AppSettingsConfig["passwords"]>;
   logging?: Partial<AppSettingsConfig["logging"]>;
   app?: Partial<AppSettingsConfig["app"]>;
   unlocked_folders?: Partial<AppSettingsConfig["unlocked_folders"]>;
@@ -155,6 +167,9 @@ export function appSettingsEqual(a: AppSettingsConfig, b: AppSettingsConfig): bo
     a.ui.lifecycle_confirm_close_now === b.ui.lifecycle_confirm_close_now &&
     a.ui.lifecycle_confirm_stop === b.ui.lifecycle_confirm_stop &&
     a.ui.lifecycle_confirm_lock === b.ui.lifecycle_confirm_lock &&
+    a.passwords.clipboard_clear_seconds === b.passwords.clipboard_clear_seconds &&
+    a.passwords.vault_length === b.passwords.vault_length &&
+    a.passwords.seven_zip_length === b.passwords.seven_zip_length &&
     a.logging.enabled === b.logging.enabled &&
     a.logging.level === b.logging.level &&
     a.logging.entries_per_file === b.logging.entries_per_file &&

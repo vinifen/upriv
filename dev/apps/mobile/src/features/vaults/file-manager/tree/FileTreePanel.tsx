@@ -866,24 +866,28 @@ function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
   if (!work || !asked?.visible) return null;
   return (
     <>
-      <View accessibilityLiveRegion="polite" style={styles.problemsBar}>
-        <Icon name="trash" size={11} color={colors.onSurfaceVariant} />
-        <Text style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
-          {t("modal.file_manager.deleting")}
-        </Text>
-        {work.startedAt === null ? (
-          <Text style={[styles.deletesQueued, { color: colors.onSurfaceVariant }]}>
-            {t("vault.status.queued")}
+      <View accessibilityLiveRegion="polite" style={styles.deletesBar}>
+        <View style={styles.deletesLabel}>
+          <Icon name="trash" size={11} color={colors.onSurfaceVariant} />
+          <Text numberOfLines={1} style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
+            {t("modal.file_manager.deleting")}
           </Text>
-        ) : work.stoppingSince === null ? (
-          <ElapsedTime startedAt={work.startedAt} layout="inline" />
-        ) : null}
-        <JobStopButton
-          stoppingSince={work.stoppingSince}
-          stoppable={work.stoppable}
-          onStop={() => setConfirmStopOpen(true)}
-          size="sm"
-        />
+        </View>
+        <View style={styles.deletesControls}>
+          {work.startedAt === null ? (
+            <Text style={[styles.deletesQueued, { color: colors.onSurfaceVariant }]}>
+              {t("vault.status.queued")}
+            </Text>
+          ) : work.stoppingSince === null ? (
+            <ElapsedTime startedAt={work.startedAt} layout="inline" />
+          ) : null}
+          <JobStopButton
+            stoppingSince={work.stoppingSince}
+            stoppable={work.stoppable}
+            onStop={() => setConfirmStopOpen(true)}
+            size="sm"
+          />
+        </View>
       </View>
       <DeleteNowModal
         open={confirmStopOpen && work.stoppingSince === null}
@@ -1672,6 +1676,32 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   problemsText: { flex: 1, minWidth: 0, fontSize: 11, lineHeight: 14 },
+  deletesBar: {
+    flexShrink: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    columnGap: 6,
+    rowGap: 4,
+    paddingHorizontal: 8,
+    paddingBottom: 4,
+  },
+  deletesLabel: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 120,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  deletesControls: {
+    marginLeft: "auto",
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   deletesQueued: { flexShrink: 0, fontSize: 11, lineHeight: 14 },
   folderEmpty: {
     flexShrink: 0,

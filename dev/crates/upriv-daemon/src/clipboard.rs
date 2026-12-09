@@ -1,7 +1,7 @@
-//! The desktop's clipboard bridge (upriv-core `clipboard`): a copy made in a
-//! vault's file manager goes on the system clipboard with the system's
-//! sensitive mark, and the vault's close takes it off while it is still the
-//! copy in place.
+//! The desktop's clipboard bridge (upriv-core `clipboard`): sensitive copies
+//! made in a vault's file manager or from a password field go on the system
+//! clipboard with the system's sensitive mark, and core clears them on timer
+//! expiry, vault close, or desktop shutdown while still in place.
 //!
 //! - Windows (`clipboard-win`): the text, then the formats that keep it out
 //!   of clipboard monitors, the clipboard history (Win+V), and the cloud
@@ -108,6 +108,7 @@ mod platform {
 #[cfg(target_os = "linux")]
 mod platform {
     use std::io;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
 
     use arboard::{Clipboard, SetExtLinux};
@@ -121,6 +122,9 @@ mod platform {
         /// that paste it, and the copy goes with the daemon. Made at the first
         /// copy, so a daemon with no display starts as any other.
         serving: Mutex<Option<Clipboard>>,
+        /// Incremented under `serving` on every write so an in-flight clear
+        /// never wipes a fresher copy made while `get_text()` was running.
+        write_seq: AtomicU64,
     }
 
     /// The bridge [`super::install`] registers.
@@ -147,6 +151,7 @@ mod platform {
                 .exclude_from_history()
                 .text(text.to_owned())
                 .map_err(io::Error::other)?;
+            self.write_seq.fetch_add(1, Ordering::Release);
             Ok(ClipMark::of_text(text))
         }
 
@@ -156,6 +161,7 @@ mod platform {
         /// On X11 the handle shares the serving one's connection, and letting
         /// it go leaves that one serving.
         fn clear_if_current(&self, mark: &ClipMark) -> io::Result<bool> {
+            let seq = self.write_seq.load(Ordering::Acquire);
             let mut clipboard = reach()?;
             let current = match clipboard.get_text() {
                 Ok(text) => Zeroizing::new(text),
@@ -163,6 +169,10 @@ mod platform {
                 Err(error) => return Err(io::Error::other(error)),
             };
             if ClipMark::of_text(&current) != *mark {
+                return Ok(false);
+            }
+            let _serving = self.serving.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.write_seq.load(Ordering::Acquire) != seq {
                 return Ok(false);
             }
             clipboard.clear().map_err(io::Error::other)?;

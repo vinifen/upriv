@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { disarmRowButton, useArmedRowButton } from "@upriv/shared/react";
 
-/** Marks the element whose presses belong to an armed row button (the row and its button). */
+/** Marks the armed row button whose presses keep it armed. */
 export const ROW_ARM_ATTR = "data-row-arm";
 
 /**

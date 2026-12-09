@@ -3,6 +3,7 @@ import { Select, SwitchRow } from "@/components/ui";
 import { FolderList } from "@/components/folder-list";
 import {
   DisplayNameFieldError,
+  IntegerInput,
   PolicyRadioOption,
   settingsControlClass,
   SettingsField,
@@ -17,16 +18,21 @@ import { useTranslation } from "@/i18n";
 import {
   APP_BACKUP_LIST,
   APP_UNLOCKED_LIST,
+  GENERATED_PASSWORD_LENGTH_MAX,
+  GENERATED_PASSWORD_LENGTH_MIN,
   LOG_ENTRIES_PER_FILE,
   LOG_KEEP_LAST_DEFAULT,
   LOG_KEEP_LAST_ENTRY_OPTIONS,
   LOG_KEEP_LAST_UNLIMITED,
   LOG_LEVEL_PRESETS,
+  PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
+  PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
   appUnlockedFixedFolders,
   besideFolder,
   encryptedFolderUnchosen,
+  generatedPasswordEntropyBits,
   liveDisplayNameError,
   isPhoneSystem,
   logFileCountForKeepLast,
@@ -172,6 +178,85 @@ export function AppSettingsGeneralSection({ config, onChange }: SectionPatchProp
         label={t("modal.app_settings.field.lifecycle_confirm_lock")}
         hint={t("modal.app_settings.field.lifecycle_confirm_lock_help")}
       />
+    </SettingsFormGrid>
+  );
+}
+
+export function AppSettingsPasswordsSection({ config, onChange }: SectionPatchProps<"passwords">) {
+  const { t } = useTranslation();
+  const clearSecondsId = useId();
+  const vaultLengthId = useId();
+  const sevenZipLengthId = useId();
+
+  const vaultEntropyBits = generatedPasswordEntropyBits(config.vault_length);
+  const sevenZipEntropyBits = generatedPasswordEntropyBits(config.seven_zip_length);
+
+  return (
+    <SettingsFormGrid>
+      <p className="text-xs leading-relaxed text-on-surface-variant">
+        {t("modal.app_settings.section.passwords_intro")}
+      </p>
+
+      <SettingsField
+        label={t("modal.app_settings.field.passwords.clipboard_clear_seconds")}
+        hint={t("modal.app_settings.field.passwords.clipboard_clear_seconds_help")}
+        htmlFor={clearSecondsId}
+      >
+        <IntegerInput
+          id={clearSecondsId}
+          min={PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN}
+          max={PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX}
+          value={config.clipboard_clear_seconds}
+          onChange={(clipboard_clear_seconds) => onChange({ clipboard_clear_seconds })}
+          className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
+        />
+      </SettingsField>
+
+      <SettingsField
+        label={t("modal.app_settings.field.passwords.vault_length")}
+        hint={t("modal.app_settings.field.passwords.vault_length_help")}
+        htmlFor={vaultLengthId}
+      >
+        <IntegerInput
+          id={vaultLengthId}
+          min={GENERATED_PASSWORD_LENGTH_MIN}
+          max={GENERATED_PASSWORD_LENGTH_MAX}
+          value={config.vault_length}
+          onChange={(vault_length) => onChange({ vault_length })}
+          className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
+        />
+        <p className="font-mono text-xs text-on-surface-variant">
+          {t("modal.app_settings.field.passwords.entropy_estimate", {
+            length: String(config.vault_length),
+            bits: String(vaultEntropyBits),
+          })}
+        </p>
+      </SettingsField>
+
+      <SettingsField
+        label={t("modal.app_settings.field.passwords.seven_zip_length")}
+        hint={t("modal.app_settings.field.passwords.seven_zip_length_help")}
+        htmlFor={sevenZipLengthId}
+      >
+        <IntegerInput
+          id={sevenZipLengthId}
+          min={GENERATED_PASSWORD_LENGTH_MIN}
+          max={GENERATED_PASSWORD_LENGTH_MAX}
+          value={config.seven_zip_length}
+          onChange={(seven_zip_length) => onChange({ seven_zip_length })}
+          className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
+        />
+        <p className="font-mono text-xs text-on-surface-variant">
+          {t("modal.app_settings.field.passwords.entropy_estimate", {
+            length: String(config.seven_zip_length),
+            bits: String(sevenZipEntropyBits),
+          })}
+        </p>
+      </SettingsField>
+
+      <p className="text-xs leading-relaxed text-on-surface-variant">
+        {t("modal.app_settings.field.passwords.generator_info")}
+      </p>
     </SettingsFormGrid>
   );
 }

@@ -1,5 +1,10 @@
 import { DEFAULT_DELETE_MODE } from "../delete-mode";
-import { DEFAULT_KDF_COST, DEFAULT_SEVEN_ZIP, kdfChoiceFromCost } from "../vault-settings";
+import {
+  DEFAULT_CLIPBOARD_CLEAR_MINUTES,
+  DEFAULT_KDF_COST,
+  DEFAULT_SEVEN_ZIP,
+  kdfChoiceFromCost,
+} from "../vault-settings";
 import type { CreateVaultDraft } from "./types";
 
 /**
@@ -56,6 +61,10 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
       enabled: false,
       idle_minutes: 15,
       when_busy: "wait",
+    },
+    clipboard: {
+      enabled: true,
+      clear_minutes: DEFAULT_CLIPBOARD_CLEAR_MINUTES,
     },
     backup: {
       enabled: true,

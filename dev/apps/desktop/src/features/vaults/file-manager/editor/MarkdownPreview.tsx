@@ -580,14 +580,16 @@ function secondClickCopyProps(actions: PreviewActions, copyKey: string, text: st
 }
 
 const CODE_BUTTON_CLASS = [
-  "inline-flex select-none items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
-  "hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+  "inline-flex h-8 w-8 shrink-0 select-none items-center justify-center rounded-md transition-colors",
+  "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
 ].join(" ");
 
 /**
- * A fenced block with Copy. A hidden block (`secret`) shows the same mask
- * whatever its text until its eye shows it; Copy and the second click copy
- * the text either way, and the explorer's search never looks inside it.
+ * A fenced block with icon-only Copy (and Show / Hide eye on the right for
+ * hidden `secret` blocks, matching `PasswordInput`). A hidden block shows the
+ * same mask whatever its text until its eye shows it; Copy and the second
+ * click copy the text either way, and the explorer's search never looks inside.
  */
 function CodeBlock({
   text,
@@ -604,18 +606,61 @@ function CodeBlock({
 }) {
   const copied = actions.copiedKey === copyKey;
   const hidden = secret && !actions.shownSecrets.has(copyKey);
+  const copyLabel = copied ? actions.copiedLabel : actions.copyLabel;
   const eyeLabel = hidden ? actions.secretLabels.show : actions.secretLabels.hide;
+  const buttons = (
+    <div
+      className={["flex shrink-0 items-center", lang ? "" : "py-1.5 pr-1.5"]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      <button
+        type="button"
+        aria-label={copyLabel}
+        title={copyLabel}
+        onClick={() => actions.copy(copyKey, text)}
+        className={CODE_BUTTON_CLASS}
+      >
+        <Icon
+          name={copied ? "check" : "copy"}
+          size={16}
+          className={copied ? "text-vault-open" : undefined}
+        />
+      </button>
+      <span aria-live="polite" className="sr-only select-none">
+        {copied ? actions.copiedLabel : ""}
+      </span>
+      {secret ? (
+        <button
+          type="button"
+          aria-pressed={!hidden}
+          aria-label={eyeLabel}
+          title={eyeLabel}
+          onClick={() => actions.toggleSecret(copyKey)}
+          className={CODE_BUTTON_CLASS}
+        >
+          <Icon name={hidden ? "eye" : "eye-off"} size={18} />
+        </button>
+      ) : null}
+    </div>
+  );
   return (
     <div
       data-secret={secret ? "" : undefined}
       className={[
-        "relative mb-3 overflow-hidden rounded-lg bg-surface-container-highest ring-inset transition-shadow",
+        "code-block-card mb-3 overflow-hidden rounded-lg bg-surface-container-highest ring-inset transition-shadow",
+        lang ? "" : "flex items-start",
         copied ? "ring-1 ring-accent" : "",
-      ].join(" ")}
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
       {lang ? (
-        <div className="select-none px-3 pt-2 font-mono text-[10px] uppercase tracking-wide text-on-surface-variant">
-          {lang}
+        <div className="flex items-center justify-between gap-2 pl-3 pr-1.5 pt-1.5">
+          <div className="min-w-0 select-none truncate font-mono text-[10px] uppercase tracking-wide text-on-surface-variant">
+            {lang}
+          </div>
+          {buttons}
         </div>
       ) : null}
       <pre
@@ -623,39 +668,16 @@ function CodeBlock({
         role={hidden ? "img" : undefined}
         aria-label={hidden ? actions.secretLabels.hidden : undefined}
         className={[
-          "overflow-x-auto pb-3 pl-3 font-mono text-[13px] leading-5 whitespace-pre text-on-surface",
-          secret ? "pr-28" : "pr-20",
+          "code-block-scroll overflow-x-auto font-mono text-[13px] leading-5 whitespace-pre text-on-surface",
+          lang ? "px-3 pb-3 pt-0.5" : "min-w-0 flex-1 py-3 pl-3 pr-2",
           hidden ? "select-none" : "",
-          lang ? "pt-1" : "pt-3",
-        ].join(" ")}
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         {hidden ? SECRET_FENCE_MASK : text}
       </pre>
-      <div className="absolute right-2 top-2 flex items-center gap-0.5">
-        {secret ? (
-          <button
-            type="button"
-            aria-pressed={!hidden}
-            aria-label={eyeLabel}
-            title={eyeLabel}
-            onClick={() => actions.toggleSecret(copyKey)}
-            className={[CODE_BUTTON_CLASS, "text-on-surface-variant"].join(" ")}
-          >
-            <Icon name={hidden ? "eye" : "eye-off"} size={12} />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          aria-live="polite"
-          onClick={() => actions.copy(copyKey, text)}
-          className={[CODE_BUTTON_CLASS, copied ? "text-accent" : "text-on-surface-variant"].join(
-            " ",
-          )}
-        >
-          <Icon name="copy" size={12} />
-          {copied ? actions.copiedLabel : actions.copyLabel}
-        </button>
-      </div>
+      {lang ? null : buttons}
     </div>
   );
 }
@@ -761,7 +783,11 @@ function Inline({
             onClick={() => actions.copy(copyKey, node.text)}
             className="ml-0.5 inline-flex shrink-0 translate-y-0.5 select-none items-center justify-center rounded-sm text-on-surface-variant hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <Icon name="copy" size={12} className={copied ? "text-accent" : undefined} />
+            <Icon
+              name={copied ? "check" : "copy"}
+              size={12}
+              className={copied ? "text-vault-open" : undefined}
+            />
           </button>
         </span>
       );

@@ -1,3 +1,7 @@
-export { AppSettingsProvider, useAppSettingsContext } from "./AppSettingsContext";
+export {
+  AppSettingsProvider,
+  useAppSettingsContext,
+  useOptionalPasswordSettings,
+} from "./AppSettingsContext";
 export { SettingsPersistErrorToast } from "./SettingsPersistErrorToast";
 export { VaultRootGate } from "./VaultRootGate";

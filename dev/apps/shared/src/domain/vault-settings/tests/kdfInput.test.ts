@@ -169,7 +169,7 @@ describe("the range of a memory amount", () => {
     [127, "memory_least", "less-secure"],
     [128, "memory_low", undefined],
     [255, "memory_low", undefined],
-    [256, "memory_default", "recommended"],
+    [256, "memory_default", "default"],
     [257, "memory_more", undefined],
     [1023, "memory_more", undefined],
     [1024, "memory_much", "more-secure"],

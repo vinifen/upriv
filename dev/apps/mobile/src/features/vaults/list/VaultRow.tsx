@@ -20,7 +20,7 @@ import {
 import { Icon } from "@/components/icons";
 import { ElapsedTime } from "@/components/ui";
 import { useTranslation } from "@/i18n";
-import { disarmRowButton, useRowArming } from "@upriv/shared/react";
+import { useRowArming } from "@upriv/shared/react";
 import { claimRowArmTouch } from "@/hooks/useRowArmingDismiss";
 import { useTheme } from "@/theme";
 import { radii, spacing, vaultRowBoxShadow } from "@/theme/tokens";
@@ -75,6 +75,7 @@ interface VaultRowProps {
    */
   onDeleteWork: (vault: VaultListItem, now: boolean) => void;
   onExport: (vault: VaultListItem) => void;
+  onOpenDataFolder: () => void;
   /** Import, from More options: the Import into vault window. */
   onOpenImportInto: (vault: VaultListItem) => void;
   onOpenBackups: (vault: VaultListItem) => void;
@@ -110,6 +111,7 @@ export function VaultRow({
   onStopWork,
   onDeleteWork,
   onExport,
+  onOpenDataFolder,
   onOpenImportInto,
   onOpenBackups,
   onOpenVaultInfo,
@@ -121,7 +123,6 @@ export function VaultRow({
   const { settings: appSettings } = useAppSettingsContext();
   const status = resolveVaultListStatus(vault, pipelineListStatus);
   const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
-  const isOpen = status === "open";
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
   const density = VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode];
   const blockTitleSize = VAULT_ROW_DENSITY.blocks.titleSize;
@@ -138,18 +139,46 @@ export function VaultRow({
   const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
   const claimTouch = () => claimRowArmTouch(vault.id);
   const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const rowClick = vaultRowClick(role, { open: isOpen, resumeOpen });
+  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus);
   const activateRow = () => {
     if (isDragging || rowClick === null) return;
-    if (rowClick === "file_manager") onOpenFileManager(vault);
-    else if (rowClick === "resume_unlock") onUnlock(vault);
-    // The button's own arming: a second tap may be needed, and a tap just after a role change does nothing.
-    else if (role === "stop" || role === "cancel") arming.press(() => onStopWork(vault));
-    else arming.press(() => onUnlock(vault));
+    switch (rowClick) {
+      case "file_manager":
+        onOpenFileManager(vault);
+        return;
+      case "unlock":
+        arming.press(() => onUnlock(vault));
+        return;
+      case "resume_unlock":
+        onUnlock(vault);
+        return;
+      case "settings_password":
+        onOpenSettings(vault, "password");
+        return;
+      case "settings_kdf":
+        onOpenSettings(vault, "kdf");
+        return;
+      case "settings_storage":
+        onOpenSettings(vault, "storage");
+        return;
+      case "export":
+        onExport(vault);
+        return;
+      case "data_folder":
+        onOpenDataFolder();
+        return;
+      case "import_into":
+        onOpenImportInto(vault);
+        return;
+      case "backups":
+        onOpenBackups(vault);
+        return;
+      case "delete":
+        onOpenDelete(vault);
+        return;
+    }
   };
-  const rowLabelKey = vaultRowClickLabelKey(role, rowClick);
-  // A row that presses its button keeps that button armed for a tap anywhere on it.
-  const claimRowTouch = rowClick === "button" ? claimTouch : undefined;
+  const rowLabelKey = vaultRowClickLabelKey(rowClick);
   // The work's elapsed time takes the last-accessed text's place.
   const lastAccessedOrElapsed = (
     <ElapsedTime
@@ -214,8 +243,6 @@ export function VaultRow({
       onUnlockVault={onUnlock}
       onCloseNow={onCloseNow}
       onDeleteWork={onDeleteWork}
-      // Another control in the row puts an armed button back to normal.
-      onTouchStart={claimRowTouch ? disarmRowButton : undefined}
     />
   );
 
@@ -313,7 +340,6 @@ export function VaultRow({
       <Pressable
         {...dropTargetProps}
         onLayout={handleLayout}
-        onTouchStart={claimRowTouch}
         onPress={rowLabelKey ? activateRow : undefined}
         accessibilityRole={rowLabelKey ? "button" : undefined}
         accessibilityLabel={activateLabel}
@@ -336,9 +362,7 @@ export function VaultRow({
               onDragCancel={onDragCancel}
             />
           ) : null}
-          <View style={styles.blockIdentityTouch} onTouchStart={claimTouch}>
-            {blockIdentity}
-          </View>
+          {blockIdentity}
           {actions}
         </View>
         {lockButton("block")}
@@ -350,7 +374,6 @@ export function VaultRow({
     <Pressable
       {...dropTargetProps}
       onLayout={handleLayout}
-      onTouchStart={claimRowTouch}
       onPress={rowLabelKey ? activateRow : undefined}
       accessibilityRole={rowLabelKey ? "button" : undefined}
       accessibilityLabel={activateLabel}
@@ -368,7 +391,7 @@ export function VaultRow({
       ]}
     >
       {dropRing}
-      <View style={styles.rowTop} onTouchStart={claimTouch}>
+      <View style={styles.rowTop}>
         {showGrip ? (
           <VaultDragHandle
             disabled={gripDisabled}
@@ -447,8 +470,6 @@ const styles = StyleSheet.create({
   },
   blockTop: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   blockIdentity: { flex: 1, minWidth: 0, gap: 6 },
-  /** Carries the identity's flex so the touch marker does not change the layout. */
-  blockIdentityTouch: { flex: 1, minWidth: 0 },
   blockLock: { alignSelf: "stretch" },
   blockTitleRow: { flexDirection: "row", alignItems: "center", gap: 10, minWidth: 0 },
   blockTitleText: {

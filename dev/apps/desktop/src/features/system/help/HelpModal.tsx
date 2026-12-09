@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { I18nKey } from "@/i18n";
-import { Modal } from "@/components/ui";
+import { Modal, Toast } from "@/components/ui";
 import { VaultSettingsSection, settingsControlClass } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 import { APP_VERSION, getAppVersion, getSessionAppVersion } from "@/lib";
+import { rpcOpenThirdPartyNotices } from "@/lib/rpc";
 import { useDesktopEvent } from "@/lib/useDesktopEvent";
 import type { AppDistribution } from "@upriv/shared";
+import { useToast } from "@upriv/shared/react";
 import {
   defaultOpenHelpSections,
   HELP_SECTION_BODY_KEYS,
@@ -40,6 +42,7 @@ function initialDistribution(): AppDistribution | null {
 
 export function HelpModal({ open, onClose }: HelpModalProps) {
   const { t } = useTranslation();
+  const { toast, show, dismiss } = useToast();
   const [query, setQuery] = useState("");
   const [openSections, setOpenSections] = useState<Set<HelpSectionId>>(defaultOpenHelpSections);
   const [appVersion, setAppVersion] = useState(initialVersionLabel);
@@ -87,6 +90,14 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
     });
   };
 
+  const openNotices = async () => {
+    try {
+      await rpcOpenThirdPartyNotices();
+    } catch {
+      show(t("modal.info.toast.third_party_notices_failed"));
+    }
+  };
+
   const versionCredit = (
     <>
       {distribution ? <>{t(distributionLabelKey(distribution))} · </> : null}
@@ -98,55 +109,69 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
   );
 
   return (
-    <Modal
-      open={open}
-      title={t("modal.help.title")}
-      titleIcon="help"
-      onClose={onClose}
-      panelClassName="max-w-3xl"
-      footer={
-        <p className="text-center font-mono text-xs text-on-surface-variant/80">{versionCredit}</p>
-      }
-    >
-      <p className="mb-4 text-sm text-on-surface-variant">{t("modal.help.hint")}</p>
+    <>
+      <Modal
+        open={open}
+        title={t("modal.help.title")}
+        titleIcon="help"
+        onClose={onClose}
+        panelClassName="max-w-3xl"
+        footer={
+          <p className="text-center font-mono text-xs text-on-surface-variant/80">
+            {versionCredit}
+          </p>
+        }
+      >
+        <p className="mb-4 text-sm text-on-surface-variant">{t("modal.help.hint")}</p>
 
-      <label className="mb-4 block">
-        <span className="sr-only">{t("modal.help.search_placeholder")}</span>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t("modal.help.search_placeholder")}
-          className={`${settingsControlClass} placeholder:text-on-surface-variant/70`}
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </label>
+        <label className="mb-4 block">
+          <span className="sr-only">{t("modal.help.search_placeholder")}</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("modal.help.search_placeholder")}
+            className={`${settingsControlClass} placeholder:text-on-surface-variant/70`}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
 
-      {visibleSections.length === 0 ? (
-        <p className="py-10 text-center text-sm text-on-surface-variant">
-          {t("modal.help.search_empty")}
-        </p>
-      ) : (
-        <div className="space-y-1.5 sm:space-y-2">
-          {visibleSections.map((section) => (
-            <VaultSettingsSection
-              key={section.id}
-              title={t(helpSectionTitleKey(section.id) as I18nKey)}
-              open={searching ? true : openSections.has(section.id)}
-              onOpenChange={searching ? undefined : (next) => toggleSection(section.id, next)}
-            >
-              <div className="space-y-3">
-                {HELP_SECTION_BODY_KEYS[section.id].map((bodyKey) => (
-                  <p key={bodyKey} className="text-sm leading-relaxed text-on-surface-variant">
-                    {t(bodyKey as I18nKey)}
-                  </p>
-                ))}
-              </div>
-            </VaultSettingsSection>
-          ))}
-        </div>
-      )}
-    </Modal>
+        {visibleSections.length === 0 ? (
+          <p className="py-10 text-center text-sm text-on-surface-variant">
+            {t("modal.help.search_empty")}
+          </p>
+        ) : (
+          <div className="space-y-1.5 sm:space-y-2">
+            {visibleSections.map((section) => (
+              <VaultSettingsSection
+                key={section.id}
+                title={t(helpSectionTitleKey(section.id) as I18nKey)}
+                open={searching ? true : openSections.has(section.id)}
+                onOpenChange={searching ? undefined : (next) => toggleSection(section.id, next)}
+              >
+                <div className="space-y-3">
+                  {HELP_SECTION_BODY_KEYS[section.id].map((bodyKey) => (
+                    <p key={bodyKey} className="text-sm leading-relaxed text-on-surface-variant">
+                      {t(bodyKey as I18nKey)}
+                    </p>
+                  ))}
+                  {section.id === "licenses" ? (
+                    <button
+                      type="button"
+                      onClick={() => void openNotices()}
+                      className="text-left font-mono text-sm text-on-surface underline"
+                    >
+                      {t("modal.info.value.third_party_notices")}
+                    </button>
+                  ) : null}
+                </div>
+              </VaultSettingsSection>
+            ))}
+          </div>
+        )}
+      </Modal>
+      <Toast toast={toast} onDismiss={dismiss} />
+    </>
   );
 }

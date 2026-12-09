@@ -14,17 +14,22 @@ import {
 } from "../folder-lists";
 
 /**
- * Preference sections of vault settings, Backup before Auto-close as the
- * create window lists them, and Overwriting last. Lock is always close. The
- * storage value has its own screen (Storage), which takes the password.
+ * Preference sections of vault settings, Backup before Auto-close and Clipboard
+ * as the create window lists them, and Overwriting last. Lock is always close.
+ * The storage value has its own screen (Storage), which takes the password.
  */
 export const VAULT_SETTINGS_SECTIONS = [
   "vault",
   "unlocked_folder",
   "backup",
   "auto_close",
+  "clipboard",
   "overwriting",
 ] as const;
+
+export const CLIPBOARD_CLEAR_MINUTES_MIN = 1;
+export const CLIPBOARD_CLEAR_MINUTES_MAX = 1440;
+export const DEFAULT_CLIPBOARD_CLEAR_MINUTES = 2;
 
 export type VaultSettingsSectionId = (typeof VAULT_SETTINGS_SECTIONS)[number];
 export type BackupMode = "keep_last" | "keep_all";
@@ -87,10 +92,29 @@ export function sevenZipPatchFromCompressionPreset(
 
 const ENCRYPTED_SWITCHES = new Set<EncryptedFolderSwitch>(ENCRYPTED_FOLDER_SWITCHES);
 
+function clampClipboardMinutes(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return DEFAULT_CLIPBOARD_CLEAR_MINUTES;
+  }
+  return Math.max(
+    CLIPBOARD_CLEAR_MINUTES_MIN,
+    Math.min(CLIPBOARD_CLEAR_MINUTES_MAX, Math.round(raw)),
+  );
+}
+
+export function normalizeVaultClipboardSection(raw: unknown): VaultSettingsConfig["clipboard"] {
+  const src =
+    typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
+  return {
+    enabled: src?.enabled !== false,
+    clear_minutes: clampClipboardMinutes(src?.clear_minutes),
+  };
+}
+
 /**
- * Normalize display name, the lists, seven_zip, and the overwriting settings:
- * a mode that is absent or unknown reads as `keys`, and Hide file sizes is on
- * unless it is off.
+ * Normalize display name, the lists, clipboard, seven_zip, and the overwriting
+ * settings: a mode that is absent or unknown reads as `keys`, Hide file sizes
+ * is on unless off, and clipboard timed clearing defaults to on after 2 min.
  */
 export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): VaultSettingsConfig {
   const encrypted = config.unlocked_folder?.encrypted;
@@ -114,6 +138,7 @@ export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): Vault
       ...config.backup,
       devices: parseDeviceGroups(config.backup?.devices, VAULT_BACKUP_LIST),
     },
+    clipboard: normalizeVaultClipboardSection(config.clipboard),
     seven_zip: normalizeSevenZipSection(config.seven_zip),
   };
 }
@@ -193,6 +218,12 @@ export interface VaultSettingsConfig {
     idle_minutes: number;
     /** What happens when the time is up while work keeps the vault open. */
     when_busy: AutoCloseWhenBusy;
+  };
+  clipboard: {
+    /** Clear copies made in this vault's file manager after `clear_minutes`. Default true. */
+    enabled: boolean;
+    /** Minutes before a copy made in this vault's file manager is cleared. */
+    clear_minutes: number;
   };
   file_manager: {
     /** Ask before deleting a file or folder. "Don't ask again" turns it off. */

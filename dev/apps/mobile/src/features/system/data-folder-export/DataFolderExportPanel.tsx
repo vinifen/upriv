@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, type RefObject } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
@@ -23,6 +23,7 @@ import { dataFolderExportReady, startDataFolderExport } from "./startDataFolderE
 interface DataFolderExportPanelProps {
   controls: DataFolderExportControls;
   destination: DataFolderExportDestination;
+  nameInputRef?: RefObject<TextInput>;
 }
 
 /**
@@ -30,13 +31,18 @@ interface DataFolderExportPanelProps {
  * where it goes, then the running copy, and a saved line once this window saw
  * the zip written. The window footer starts and stops it.
  */
-export function DataFolderExportPanel({ controls, destination }: DataFolderExportPanelProps) {
+export function DataFolderExportPanel({
+  controls,
+  destination,
+  nameInputRef,
+}: DataFolderExportPanelProps) {
   const { job, written } = controls;
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
-  const nameRef = useRef<TextInput>(null);
+  const fallbackNameRef = useRef<TextInput>(null);
+  const nameRef = nameInputRef ?? fallbackNameRef;
 
   /** Return in the name: on to the folder picker while no folder is picked, then Export. */
   const nameEntered = () => {

@@ -1,17 +1,20 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import {
   requireVaultConfigEditLockedI18nKey,
   type ChangePasswordFieldsState,
   type PasswordWeakness,
 } from "@upriv/shared";
+import { useOptionalPasswordSettings } from "@/features/system/settings";
+import { useGeneratePassword } from "@/hooks/useGeneratePassword";
 import { useTranslation } from "@/i18n";
 import { createVaultErrorI18nKey } from "@/lib/errorMessages";
-import { PasswordInput, PasswordWeaknessNotice, SwitchRow } from "@/components/ui";
 import {
-  settingsControlClass,
-  settingsInvalidControlClass,
-  SettingsField,
-} from "./vaultSettingsForm";
+  GeneratePasswordButton,
+  PasswordInput,
+  PasswordWeaknessNotice,
+  SwitchRow,
+} from "@/components/ui";
+import { SettingsField } from "./vaultSettingsForm";
 
 interface VaultChangePasswordFieldsProps {
   fields: ChangePasswordFieldsState;
@@ -21,6 +24,8 @@ interface VaultChangePasswordFieldsProps {
   onBackUpFirstChange: (on: boolean) => void;
   /** What is wrong with the new password; `null` when nothing is. */
   weakness: PasswordWeakness | null;
+  /** Public text of this vault so generated passwords stay clear of it. */
+  vaultText?: readonly string[];
   /** A refused current password — ring and message on that field. */
   passwordFieldError?: string | null;
   /** Form-level failure (no room, closed vault, mismatch). */
@@ -35,6 +40,7 @@ export function VaultChangePasswordFields({
   backUpFirst,
   onBackUpFirstChange,
   weakness,
+  vaultText = [],
   passwordFieldError,
   error,
   blocked = false,
@@ -44,6 +50,17 @@ export function VaultChangePasswordFields({
   const newId = useId();
   const weaknessId = useId();
   const confirmId = useId();
+  const passwordSettings = useOptionalPasswordSettings();
+  const [newRevealSignal, setNewRevealSignal] = useState(0);
+  const passwordGen = useGeneratePassword({
+    length: passwordSettings.vault_length,
+    vaultText,
+    avoidPassword: fields.currentPassword,
+    onGenerated: (newPassword) => {
+      onChange({ newPassword, confirmPassword: "" });
+      setNewRevealSignal((count) => count + 1);
+    },
+  });
 
   const passwordsMatch =
     fields.newPassword.length > 0 && fields.newPassword === fields.confirmPassword;
@@ -68,7 +85,6 @@ export function VaultChangePasswordFields({
           aria-errormessage={passwordFieldError ? `${currentId}-error` : undefined}
           onChange={(e) => onChange({ currentPassword: e.target.value })}
           autoComplete="current-password"
-          inputClassName={[settingsControlClass, settingsInvalidControlClass].join(" ")}
         />
         {passwordFieldError ? (
           <p id={`${currentId}-error`} role="alert" className="text-xs text-on-error-container">
@@ -77,16 +93,37 @@ export function VaultChangePasswordFields({
         ) : null}
       </SettingsField>
 
-      <SettingsField label={t("vault.change_password.new")} htmlFor={newId} disabled={blocked}>
+      <SettingsField
+        label={t("vault.change_password.new")}
+        htmlFor={newId}
+        disabled={blocked}
+        labelAction={
+          passwordGen.available ? (
+            <GeneratePasswordButton
+              disabled={blocked}
+              busy={passwordGen.busy}
+              onClick={passwordGen.generate}
+            />
+          ) : undefined
+        }
+      >
         <PasswordInput
           id={newId}
           value={fields.newPassword}
+          revealSignal={newRevealSignal}
           disabled={blocked}
           aria-describedby={weaknessId}
-          onChange={(e) => onChange({ newPassword: e.target.value })}
+          onChange={(e) => {
+            passwordGen.clearFailed();
+            onChange({ newPassword: e.target.value });
+          }}
           autoComplete="new-password"
-          inputClassName={settingsControlClass}
         />
+        {passwordGen.failed ? (
+          <p role="alert" className="text-xs text-on-error-container">
+            {t("action.generate_password_failed")}
+          </p>
+        ) : null}
         <PasswordWeaknessNotice id={weaknessId} weakness={weakness} />
       </SettingsField>
 
@@ -101,7 +138,6 @@ export function VaultChangePasswordFields({
           disabled={blocked}
           onChange={(e) => onChange({ confirmPassword: e.target.value })}
           autoComplete="new-password"
-          inputClassName={settingsControlClass}
         />
       </SettingsField>
 

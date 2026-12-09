@@ -10,11 +10,7 @@ import {
 import { useTranslation } from "@/i18n";
 import { PasswordInput } from "@/components/ui";
 import { KdfCostFields } from "./KdfCostFields";
-import {
-  settingsControlClass,
-  settingsInvalidControlClass,
-  SettingsField,
-} from "./vaultSettingsForm";
+import { SettingsField } from "./vaultSettingsForm";
 
 interface VaultChangeKdfFieldsProps {
   /** The vault's effort, from `store/header/vault.header`. */
@@ -72,7 +68,6 @@ export function VaultChangeKdfFields({
           aria-errormessage={passwordFieldError ? `${passwordId}-error` : undefined}
           onChange={(e) => onChange({ password: e.target.value })}
           autoComplete="current-password"
-          inputClassName={[settingsControlClass, settingsInvalidControlClass].join(" ")}
         />
         {passwordFieldError ? (
           <p id={`${passwordId}-error`} role="alert" className="text-xs text-on-error-container">

@@ -9,17 +9,18 @@ import java.util.UUID
 import uniffi.upriv_ffi.ClipboardCallback
 
 /**
- * The phone's sensitive clipboard: core's bridge for the copies a vault's
- * file manager makes (upriv-core `clipboard`).
+ * The phone's sensitive clipboard: core's bridge for sensitive copies made in a
+ * vault's file manager or from password fields (upriv-core `clipboard`).
  *
  * A copy goes on the clipboard with the sensitive extra (Android 13 and later
  * show dots in the copy preview, and keyboards keep it out of their history;
  * the same key goes on older versions, where some keyboards read it) and an
- * id of Upriv's own. At the vault's close core asks to clear it: the clip
- * goes only while the clip in place carries that id, read from its
- * description and never from its text, so another app's clip raises no
- * "pasted from your clipboard" notice. While Android lets Upriv read none of
- * it (Upriv not in front), nothing is cleared.
+ * id of Upriv's own. When the copy's timer expires or the vault closes, core
+ * asks to clear it: the clip goes only while the clip in place carries that
+ * id, read from its description and never from its text, so another app's clip
+ * raises no "pasted from your clipboard" notice. While Android withholds
+ * clipboard metadata (Upriv in background or without window focus), nothing is
+ * cleared and core retries on foreground return.
  *
  * A copy Android makes on its own (press and hold in the editor, a selection
  * in the PDF page) is the system's: Upriv does not mark it, watch for it, or
@@ -30,6 +31,7 @@ internal class SensitiveClipboard(context: Context) : ClipboardCallback {
     context.applicationContext.getSystemService(ClipboardManager::class.java)
 
   /** The id of the copy now on the clipboard, or `""` when it took none. */
+  @Synchronized
   override fun writeSensitive(text: String): String {
     val manager = clipboard ?: return ""
     return try {
@@ -48,6 +50,7 @@ internal class SensitiveClipboard(context: Context) : ClipboardCallback {
   }
 
   /** Whether the copy `mark` was still on the clipboard and is gone now. */
+  @Synchronized
   override fun clearIfCurrent(mark: String): Boolean {
     val manager = clipboard ?: return false
     return try {
