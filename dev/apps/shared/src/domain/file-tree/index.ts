@@ -56,7 +56,15 @@ export {
   type HeldSummary,
 } from "./heldFiles";
 export { searchResultRows } from "./searchTree";
-export { vaultFileLanguageFromPath, imageMimeFromPath, imageDataUrlFromBase64 } from "./language";
+export {
+  AUDIO_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+  vaultFileLanguageFromPath,
+  isMediaLanguage,
+  isTextLanguage,
+  imageMimeFromPath,
+  imageDataUrlFromBase64,
+} from "./language";
 export {
   validateFileName,
   liveFileNameError,

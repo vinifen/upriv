@@ -33,8 +33,10 @@ export function markdownViewMode(value: unknown): MarkdownViewMode {
 }
 
 /**
- * Per-file view, outline, word wrap, and in-file search. A missing field uses the
- * default: Read (`preview`), outline shown at the platform width, wrapped, no search.
+ * Per-file view, outline, word wrap, and in-file search, a PDF's page and zoom,
+ * and where an audio or video file was. A missing field uses the default: Read
+ * (`preview`), outline shown at the platform width, wrapped, no search, the
+ * first page at fit, the start.
  */
 export interface PerFileWorkspaceState {
   markdownView?: MarkdownViewMode;
@@ -46,6 +48,8 @@ export interface PerFileWorkspaceState {
   /** The page a PDF shows (1-based). */
   pdfPage?: number;
   pdfZoom?: PdfZoom;
+  /** Where an audio or video file was, in whole seconds from its start. */
+  mediaPosition?: number;
 }
 
 export interface VaultWorkspaceState {

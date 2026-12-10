@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
 import { fileBaseName, filePdfPage, filePdfZoom } from "@upriv/shared";
-import { Button } from "@/components/ui";
-import { useTranslation } from "@/i18n";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { EditorPathBar } from "../EditorPathBar";
+import { UnlockedFolderAction } from "../UnlockedFolderAction";
 import { PdfControls } from "./PdfControls";
 import { PdfViewer, type PdfViewerHandle } from "./PdfViewer";
 
@@ -23,15 +22,12 @@ export function PdfPane({
   path: string;
   size: number;
 }) {
-  const { t } = useTranslation();
   const viewerRef = useRef<PdfViewerHandle>(null);
   const [pages, setPages] = useState<number | null>(null);
   const [scale, setScale] = useState(1);
   const page = filePdfPage(fm.workspace, path);
   const zoom = filePdfZoom(fm.workspace, path);
   const name = fileBaseName(path);
-  const presence = fm.folderPresence?.get(path);
-  const sendable = presence === "none";
 
   return (
     <>
@@ -61,17 +57,7 @@ export function PdfPane({
           fm.dispatch({ type: "set_file_pdf_zoom", path, zoom: next });
         }}
         onReadFailed={(error) => fm.pdfReadFailed(path, error)}
-        invalidAction={
-          sendable ? (
-            <Button variant="ghost" size="sm" onClick={() => void fm.sendToFolder([path])}>
-              {t("modal.file_manager.context.send_to_folder")}
-            </Button>
-          ) : fm.osFolderAvailable ? (
-            <Button variant="ghost" size="sm" onClick={() => void fm.openInSystemFileManager(path)}>
-              {t("modal.file_manager.context.show_in_unlocked_folder")}
-            </Button>
-          ) : null
-        }
+        invalidAction={<UnlockedFolderAction fm={fm} path={path} />}
       />
     </>
   );

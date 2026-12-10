@@ -2,12 +2,7 @@ import { useRef, useState } from "react";
 import { clampPdfPage, stepPdfZoom, type PdfZoom } from "@upriv/shared";
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
-
-const roundButton = [
-  "flex h-6 shrink-0 items-center justify-center rounded-full transition-colors",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-  "text-on-surface-variant hover:bg-surface-container-highest/60 hover:text-on-surface",
-].join(" ");
+import { viewerToggleClass, ZoomStepper } from "../ViewerControls";
 
 /**
  * Path-bar controls of a PDF tab: page {page} of {count}, zoom − and +, and
@@ -65,38 +60,14 @@ export function PdfControls({
       <span className="whitespace-nowrap tabular-nums">
         {t("modal.file_manager.pdf.page_count", { count: String(pages) })}
       </span>
-      <button
-        type="button"
-        aria-label={t("modal.file_manager.pdf.zoom_out")}
-        title={t("modal.file_manager.pdf.zoom_out")}
-        onClick={() => onZoom(stepPdfZoom(scale, -1))}
-        className={`${roundButton} w-6`}
-      >
-        <Icon name="minus" size={14} />
-      </button>
-      <span className="w-10 text-center tabular-nums" aria-live="polite">
-        {t("modal.file_manager.pdf.zoom_value", { percent: String(Math.round(scale * 100)) })}
-      </span>
-      <button
-        type="button"
-        aria-label={t("modal.file_manager.pdf.zoom_in")}
-        title={t("modal.file_manager.pdf.zoom_in")}
-        onClick={() => onZoom(stepPdfZoom(scale, 1))}
-        className={`${roundButton} w-6`}
-      >
-        <Icon name="add" size={14} />
-      </button>
+      <ZoomStepper scale={scale} onStep={(direction) => onZoom(stepPdfZoom(scale, direction))} />
       <button
         type="button"
         aria-label={fitLabel}
         aria-pressed={fit}
         title={fitLabel}
         onClick={toggleFit}
-        className={[
-          roundButton,
-          "w-6",
-          fit ? "bg-surface-container-highest text-on-surface" : "",
-        ].join(" ")}
+        className={viewerToggleClass(fit)}
       >
         <Icon name="fit-width" size={14} />
       </button>

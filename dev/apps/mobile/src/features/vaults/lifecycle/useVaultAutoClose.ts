@@ -19,7 +19,9 @@ interface UseVaultAutoCloseOptions {
 
 /**
  * Closes each opted-in open vault from the device clock.
- * Leaving the app is a pause (the OS freezes Upriv). Coming back is not activity.
+ * Activity is a touch or keystroke inside Upriv, or audio or video playing in
+ * the file manager — not paused playback. Leaving the app is a pause (the OS
+ * freezes Upriv). Coming back is not activity.
  */
 export function useVaultAutoClose({
   vaults,

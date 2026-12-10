@@ -24,7 +24,7 @@ function fsReading(read: (path: string) => Promise<VaultFileContent | null>, ram
     getFileContent,
     previewFits,
     isFileViewable: () => true,
-    isFilePdf: (_vaultId: string, path: string) => path.endsWith(".pdf"),
+    readsByRange: (_vaultId: string, path: string) => /\.(pdf|mp4|mp3)$/.test(path),
   };
 }
 
@@ -267,7 +267,7 @@ describe("useOpenTabContents", () => {
     );
     await waitFor(() =>
       expect(result.current.contents["/book.pdf"]).toEqual({
-        state: "pdf",
+        state: "ranged",
         size: 2048,
         stamp: "sha256:a",
         revision: 0,
@@ -280,11 +280,39 @@ describe("useOpenTabContents", () => {
     rerender({ workspace: { ...open, treeRevision: 2 } });
     await waitFor(() =>
       expect(result.current.contents["/book.pdf"]).toMatchObject({
-        state: "pdf",
+        state: "ranged",
         stamp: "sha256:b",
       }),
     );
     expect(fs.getFileContent).not.toHaveBeenCalled();
+  });
+
+  it("keeps a video's or a song's size and stamp, never its bytes", async () => {
+    const fs = fsReading(async (path) => text(path));
+    fs.previewFits.mockResolvedValue({ fits: true, size: 9_000_000_000, stamp: "sha256:v" });
+    const { result } = renderContents(
+      fs,
+      workspaceWith({ openTabs: ["/trip.mp4", "/song.mp3"], activeTabPath: "/trip.mp4" }),
+    );
+    await waitFor(() =>
+      expect(result.current.contents["/trip.mp4"]).toEqual({
+        state: "ranged",
+        size: 9_000_000_000,
+        stamp: "sha256:v",
+        revision: 0,
+      }),
+    );
+    expect(fs.getFileContent).not.toHaveBeenCalled();
+  });
+
+  it("reads a video core finds no stamp for as a failed read", async () => {
+    const fs = fsReading(async (path) => text(path));
+    fs.previewFits.mockResolvedValue({ fits: false, size: 0, stamp: "" });
+    const { result } = renderContents(
+      fs,
+      workspaceWith({ openTabs: ["/gone.mp4"], activeTabPath: "/gone.mp4" }),
+    );
+    await waitFor(() => expect(result.current.contents["/gone.mp4"]?.state).toBe("failed"));
   });
 
   it("does not open a PDF that free RAM cannot hold", async () => {

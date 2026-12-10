@@ -160,7 +160,12 @@ function OpenFileManagerWorkspace({
             saving={fm.saving}
             onSave={fm.saveAllFiles}
           />
-          <FileEditorPane fm={fm} vaultName={entry.displayName} searchRef={searchRef} />
+          <FileEditorPane
+            fm={fm}
+            vaultName={entry.displayName}
+            searchRef={searchRef}
+            active={active}
+          />
         </View>
       </View>
       <FileManagerDialogs fm={fm} promptsOpen={active} />

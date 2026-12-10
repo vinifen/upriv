@@ -23,6 +23,8 @@ const appVersion = fs.readFileSync(path.join(repoRoot, "VERSION"), "utf8").trim(
  * - `style-src 'unsafe-inline'`: the `style` attributes of the boot cover in
  *   `index.html`.
  * - `img-src data:`: image previews are `data:` URLs.
+ * - `media-src upriv-media:`: audio and video play only from the stream
+ *   Electron main serves by range from RAM, each file behind its own token.
  * - `worker-src blob:`: a `file://` page has no origin pdf.js can compare, so
  *   it starts its worker from a `blob:` module that imports the worker file.
  * - `connect-src 'self'`: pdf.js reads its CMaps and standard fonts by XHR.
@@ -32,6 +34,7 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data:",
+  "media-src upriv-media:",
   "font-src 'self'",
   "worker-src 'self' blob:",
   "connect-src 'self'",

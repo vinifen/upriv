@@ -28,7 +28,7 @@ function createMockFm(overrides: Partial<FileManagerApi> = {}) {
     isFileEditable: vi.fn(() => true),
     isFileViewable: vi.fn(() => true),
     isFileImage: vi.fn(() => false),
-    pdfFile: vi.fn(() => null),
+    rangedFile: vi.fn(() => null),
     isImportPending: vi.fn(() => false),
     isImportProcessing: vi.fn(() => false),
     editorImportStartedAt: null,
@@ -79,6 +79,66 @@ describe("FileEditorPane preview notice", () => {
     expect(await screen.findByText(/too large for the memory available/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send to folder" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Show in unlocked folder" })).toBeNull();
+  });
+});
+
+describe("FileEditorPane viewers", () => {
+  function renderTab(path: string, overrides: Partial<FileManagerApi>) {
+    const { fm } = createMockFm(overrides);
+    fm.workspace.openTabs = [path];
+    fm.workspace.activeTabPath = path;
+    const view = render(
+      createElement(I18nProvider, {
+        locale: "en",
+        children: createElement(FileEditorPane, { fm, vaultName: "Personal", active: true }),
+      }),
+    );
+    const rerender = (active: boolean) =>
+      view.rerender(
+        createElement(I18nProvider, {
+          locale: "en",
+          children: createElement(FileEditorPane, { fm, vaultName: "Personal", active }),
+        }),
+      );
+    return { fm, rerender };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("plays a video tab from its stream, with no search, and pauses it when hidden", async () => {
+    const { fm, rerender } = renderTab("/clips/trip.mp4", {
+      isFileEditable: vi.fn(() => false),
+      rangedFile: vi.fn(() => ({ size: 4096, stamp: "sha256:a" })),
+      openMediaStream: vi.fn(async () => ({ token: "t", url: "upriv-media://stream/t" })),
+      closeMediaStream: vi.fn(),
+      saveMediaPosition: vi.fn(),
+    });
+    const video = await screen.findByLabelText("Play trip.mp4");
+    expect(fm.openMediaStream).toHaveBeenCalledWith("/clips/trip.mp4");
+    expect(screen.queryByRole("button", { name: /Find in file/ })).toBeNull();
+    const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+    pause.mockClear();
+    rerender(false);
+    expect(pause).toHaveBeenCalled();
+    expect(screen.getByLabelText("Play trip.mp4")).toBe(video);
+  });
+
+  it("shows an image tab in the image viewer, whole", async () => {
+    renderTab("/photos/beach.png", {
+      isFileImage: vi.fn(() => true),
+      isFileEditable: vi.fn(() => false),
+      getEditorContent: vi.fn(() => "data:image/png;base64,AAAA"),
+    });
+    expect(await screen.findByRole("region", { name: "Preview beach.png" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Find in file/ })).toBeNull();
   });
 });
 

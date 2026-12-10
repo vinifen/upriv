@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor } from "electron";
-import { nativeImage, powerSaveBlocker, session, shell } from "electron";
+import { nativeImage, powerSaveBlocker, protocol, session, shell } from "electron";
 import {
   connectDaemonEvents,
   daemonRpc,
@@ -43,10 +43,29 @@ import {
 } from "./ensureFuse";
 import { createDefaultTerminalHost, openOsPathInTerminal } from "./openInTerminal";
 import { cleanSearchLists, terminalEnv } from "./childEnv";
+import { keepMemoryOutOfCrashDumps } from "./coreDumps";
 import { systemOpener } from "./systemOpener";
 import { thirdPartyNoticesPath } from "./thirdPartyNotices";
+import {
+  isMediaStreamUrl,
+  MEDIA_FEATURES_OFF,
+  MEDIA_SCHEME,
+  MEDIA_SCHEME_PRIVILEGES,
+  MediaStreamRegistry,
+  mediaFileSize,
+  mediaMimeFromPath,
+  mediaResponse,
+  rangeBytes,
+  streamsEndedBy,
+  type MediaStreamTarget,
+} from "./mediaStream";
 
 if (process.platform === "linux") cleanSearchLists(process.env);
+
+// Both before the app is ready: the scheme audio and video play from, and no
+// media keys or system media surface (MPRIS, the Windows media overlay).
+protocol.registerSchemesAsPrivileged([MEDIA_SCHEME_PRIVILEGES]);
+app.commandLine.appendSwitch("disable-features", MEDIA_FEATURES_OFF.join(","));
 
 /** Opens folders, a file's folder, and links, without the AppImage's environment. */
 const opener = systemOpener(shell, {
@@ -73,6 +92,8 @@ let work: WorkReport = IDLE_WORK;
 /** Resolves the wait of a normal quit once the jobs end, or Close now is asked. */
 let jobsSettled: (() => void) | null = null;
 let keepAwakeId: number | null = null;
+/** The audio and video files the window may play now, each by its token. */
+const mediaStreams = new MediaStreamRegistry();
 
 type QuitChoice = "flush" | "now" | "cancel";
 
@@ -116,7 +137,8 @@ function resolveWindowIcon(): string | undefined {
   return undefined;
 }
 
-const ALLOWED_PERMISSIONS = new Set<string>(["clipboard-sanitized-write"]);
+/** Fullscreen: an image or a video asks for it (`requestFullscreen`), as does the video's own control. */
+const ALLOWED_PERMISSIONS = new Set<string>(["clipboard-sanitized-write", "fullscreen"]);
 
 function restrictPermissions(): void {
   const ses = session.defaultSession;
@@ -161,6 +183,7 @@ async function ensureDaemon(): Promise<DaemonConnection> {
     daemon = connection;
     setDaemonExitHandler(() => {
       daemon = null;
+      mediaStreams.clear();
       // Notify renderer so version cache can clear before we force-quit (B9).
       mainWindow?.webContents.send("upriv-event", "daemon_exited", null);
       dialog.showErrorBox("Upriv", "The vault backend stopped unexpectedly. The app will close.");
@@ -229,6 +252,7 @@ async function gracefulShutdown(exitCode = 0, now = false): Promise<void> {
   }
   quitting = true;
   quitNow = now;
+  mediaStreams.clear();
   await showQuitClosing(now);
   if (!now) await jobsToSettle();
   await teardownDaemon(quitNow);
@@ -404,6 +428,11 @@ async function createWindow(): Promise<void> {
   mainWindow.webContents.on("will-attach-webview", (event) => {
     event.preventDefault();
   });
+  // A page that loaded again has no player left: its streams go. Only a navigation that took
+  // place counts: one blocked above (a file dropped on the window) leaves every player as it is.
+  mainWindow.webContents.on("did-navigate", () => {
+    mediaStreams.clear();
+  });
 
   try {
     if (isDev) {
@@ -446,6 +475,7 @@ async function createWindow(): Promise<void> {
   let lastRendererReloadAt: number | null = null;
   mainWindow.webContents.on("render-process-gone", (_event, details) => {
     applyWorkReport(IDLE_WORK);
+    mediaStreams.clear();
     const now = Date.now();
     const reload = shouldReloadRenderer({
       reason: details.reason,
@@ -461,6 +491,7 @@ async function createWindow(): Promise<void> {
   mainWindow.on("closed", () => {
     mainWindow = null;
     applyWorkReport(IDLE_WORK);
+    mediaStreams.clear();
   });
 }
 
@@ -641,8 +672,64 @@ async function handleInvoke(
     return { ok: code === 0 && fuseRuntimePresent() };
   }
 
+  if (method === "media_stream_open") {
+    return openMediaStream(params, finiteTimeoutMs(timeoutMs));
+  }
+
+  if (method === "media_stream_close") {
+    if (typeof params?.token === "string") mediaStreams.close(params.token);
+    return null;
+  }
+
+  const ended = streamsEndedBy(method, params);
+  if (ended === "all") mediaStreams.clear();
+  else if (ended) mediaStreams.closeVault(ended.vaultId);
+
   const activeDaemon = await ensureDaemon();
   return daemonRpc(activeDaemon, method, params, finiteTimeoutMs(timeoutMs));
+}
+
+/**
+ * A token for one audio or video file of an open vault. Its size comes from
+ * core, so a stream never reads past the file the vault holds.
+ */
+async function openMediaStream(
+  params: Record<string, unknown>,
+  timeoutMs: number | undefined,
+): Promise<{ token: string; url: string }> {
+  const vaultId = typeof params?.id === "string" ? params.id.trim() : "";
+  const filePath = typeof params?.path === "string" ? params.path : "";
+  const mime = mediaMimeFromPath(filePath);
+  if (!vaultId || !mime) {
+    throw new Error("invalid_request: a stream plays one audio or video file of a vault");
+  }
+  const activeDaemon = await ensureDaemon();
+  const fit = await daemonRpc(
+    activeDaemon,
+    "vault_fs_preview_fits",
+    { id: vaultId, path: filePath, kind: "media" },
+    timeoutMs,
+  );
+  const size = mediaFileSize(fit);
+  if (size === null) throw new Error("vault_path_not_found: the vault holds no such file");
+  return mediaStreams.open({ vaultId, path: filePath, size, mime });
+}
+
+/** One part of a stream's file, read into RAM by the daemon running now. */
+async function readMediaRange(
+  stream: MediaStreamTarget,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  const connection = daemon;
+  if (!connection?.alive) throw new Error("media read failed");
+  const reply = await daemonRpc(connection, "vault_fs_read_range", {
+    id: stream.vaultId,
+    path: stream.path,
+    offset,
+    len: length,
+  });
+  return rangeBytes(reply);
 }
 
 function winFspRuntimePresent(): Promise<boolean> {
@@ -695,6 +782,9 @@ function sendPower(payload: "suspend" | "resume"): void {
 
 app.whenReady().then(() => {
   if (!gotSingleInstanceLock) return;
+  // Before any vault opens: the window's processes, and those they start, keep
+  // their memory out of a crash dump.
+  if (process.platform === "linux") keepMemoryOutOfCrashDumps(process.pid);
   powerMonitor.on("suspend", () => sendPower("suspend"));
   powerMonitor.on("resume", () => {
     sendPower("resume");
@@ -712,6 +802,11 @@ app.whenReady().then(() => {
     app.setAppUserModelId("com.upriv.desktop");
   }
   restrictPermissions();
+  protocol.handle(MEDIA_SCHEME, (request) => mediaResponse(request, mediaStreams, readMediaRange));
+  // A file the window plays is never saved: no download of its stream starts.
+  session.defaultSession.on("will-download", (event, item) => {
+    if (item.getURLChain().some(isMediaStreamUrl)) event.preventDefault();
+  });
   Menu.setApplicationMenu(isDev ? null : buildApplicationMenu());
   void createWindow().catch((error) => {
     console.error("failed to start Upriv", error);

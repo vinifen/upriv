@@ -13,28 +13,37 @@ const IMAGE_EXTENSIONS = [
 ] as const;
 
 /**
+ * Video the file manager plays, by range from RAM. Whether a file plays is up
+ * to its codecs: one the player cannot decode shows a notice instead.
+ */
+export const VIDEO_EXTENSIONS = [".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".3gp"] as const;
+
+/** Audio the file manager plays, by range from RAM, as {@link VIDEO_EXTENSIONS}. */
+export const AUDIO_EXTENSIONS = [
+  ".mp3",
+  ".m4a",
+  ".m4b",
+  ".aac",
+  ".flac",
+  ".wav",
+  ".ogg",
+  ".oga",
+  ".opus",
+  ".weba",
+] as const;
+
+/**
  * Opaque in the in-app editor (still stored). Classification only — import does
- * not skip these types.
+ * not skip these types. The video and audio here hold codecs neither player
+ * decodes.
  */
 const BINARY_EXTENSIONS = [
-  ".mp4",
-  ".m4v",
-  ".mov",
-  ".mkv",
-  ".webm",
-  ".avi",
+  ".ogv",
   ".wmv",
   ".flv",
   ".mpeg",
   ".mpg",
-  ".mp3",
-  ".wav",
-  ".flac",
-  ".ogg",
-  ".aac",
-  ".m4a",
   ".wma",
-  ".opus",
   ".zip",
   ".7z",
   ".rar",
@@ -64,17 +73,36 @@ const BINARY_EXTENSIONS = [
   ".jar",
 ] as const;
 
+function endsWithAny(lower: string, extensions: readonly string[]): boolean {
+  return extensions.some((ext) => lower.endsWith(ext));
+}
+
 export function vaultFileLanguageFromPath(path: string, mimeHint?: string): VaultFileLanguage {
   const lower = path.toLowerCase();
-  if (BINARY_EXTENSIONS.some((ext) => lower.endsWith(ext))) return "binary";
+  if (endsWithAny(lower, VIDEO_EXTENSIONS)) return "video";
+  if (endsWithAny(lower, AUDIO_EXTENSIONS)) return "audio";
+  if (endsWithAny(lower, BINARY_EXTENSIONS)) return "binary";
   const mime = mimeHint?.trim().toLowerCase() ?? "";
-  if (mime.startsWith("video/") || mime.startsWith("audio/")) return "binary";
-  if (IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext))) return "image";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  if (endsWithAny(lower, IMAGE_EXTENSIONS)) return "image";
   if (lower.endsWith(".pdf")) return "pdf";
   if (lower.endsWith(".md")) return "markdown";
   if (lower.endsWith(".sh")) return "shell";
   if (lower.endsWith(".env") || lower.includes(".env.")) return "env";
   return "text";
+}
+
+/** Audio or video: played by range, never read whole. */
+export function isMediaLanguage(language: VaultFileLanguage): language is "video" | "audio" {
+  return language === "video" || language === "audio";
+}
+
+/** A file the editor shows and edits as text: a note, plain text, a shell script, an env file. */
+export function isTextLanguage(language: VaultFileLanguage): boolean {
+  return (
+    language === "markdown" || language === "text" || language === "shell" || language === "env"
+  );
 }
 
 /** MIME for an image path (used when materializing a data URL). */

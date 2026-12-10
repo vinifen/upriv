@@ -120,6 +120,8 @@ export { useTreeFolderPresence } from "./useTreeFolderPresence";
 export { useVaultFileTree } from "./useVaultFileTree";
 export { useExplorerSearchResults, type ExplorerSearchResults } from "./useExplorerSearchResults";
 export { useOpenTabContents } from "./useOpenTabContents";
+export { MEDIA_POSITION_SAVE_STEP_SECONDS, useMediaPositions } from "./useMediaPositions";
+export { MEDIA_ACTIVITY_MS, usePlaybackActivity } from "./usePlaybackActivity";
 export { useValueAfterPaint } from "./useValueAfterPaint";
 export { useDataFolderPath } from "./useDataFolderPath";
 export { useVaultInfoData, type UseVaultInfoDataOptions } from "./useVaultInfoData";

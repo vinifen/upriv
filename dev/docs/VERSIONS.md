@@ -79,8 +79,9 @@
 | `@babel/core` | **7.26.10** | Babel |
 | `vite` | **6.4.6** | Builds the PDF viewer page into the Expo module's Android assets (`npm run build:pdf-viewer`); same pin as desktop |
 | `androidx.webkit` (Gradle, `modules/upriv-core`) | **1.12.1** | The PDF viewer's WebView: assets on an https origin (`WebViewAssetLoader`) and a message channel only that origin reaches |
+| `androidx.media3` `media3-exoplayer`, `media3-ui` (Gradle, `modules/upriv-core`) | **1.5.1** | The audio and video player (`UprivMediaView`): ExoPlayer and its `PlayerView` controls, built against compileSdk 35 as the module is. No session module, so nothing reaches the system's media controls |
 
-**Expo config:** `newArchEnabled: false` in `app.json` until `upriv-core` native module is tested on New Architecture.
+**Expo config:** `newArchEnabled: true` in `app.json`; the `upriv-core` module's views (`UprivPdfView`, `UprivMediaView`) run on the New Architecture.
 
 **Not used:** Expo SDK 53+ / RN 0.79 / React 19 on mobile (kept for a later coordinated upgrade with desktop).
 
@@ -99,4 +100,3 @@
 | Vite **6**, not a later major | A Vite major is its own migration, tested on both builds (the desktop renderer and the phone's PDF viewer page); the 6.4 line still takes security fixes, and Vitest 3 runs on it |
 | Tailwind **3** not 4 | Stable PostCSS workflow; v4 is a separate migration |
 | Expo **52** + RN **0.76** | Matches React **18** desktop; SDK 53/RN 0.79 deferred |
-| `newArchEnabled: false` | The `upriv-core` Expo module (UniFFI / JNA) is tested on the old architecture only |

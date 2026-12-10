@@ -58,7 +58,10 @@ export interface VaultFileSystemService {
   listProblems(vaultId: string): Promise<ProblemFileEntry[]>;
   /** Whether each path is a file, a folder, or gone (`vault_fs_stat`). */
   statPaths(vaultId: string, paths: readonly string[]): Promise<PathKinds>;
-  /** A text file's text or an image's data URL. A PDF is read by range, so it comes back empty. */
+  /**
+   * A text file's text or an image's data URL. A PDF, audio, or video is read
+   * by range, so it comes back empty.
+   */
   getFileContent(vaultId: string, path: string): Promise<VaultFileContent | null>;
   /** Whether free RAM holds a preview of this file, with its size and stamp. */
   previewFits(vaultId: string, path: string): Promise<PreviewFit>;
@@ -67,7 +70,11 @@ export interface VaultFileSystemService {
   isFileEditable(vaultId: string, path: string): boolean;
   isFileViewable(vaultId: string, path: string): boolean;
   isFileImage(vaultId: string, path: string): boolean;
-  isFilePdf(vaultId: string, path: string): boolean;
+  /**
+   * A PDF, audio, or video: its viewer reads it by range while it shows, so
+   * its tab keeps only its size and stamp, never its bytes.
+   */
+  readsByRange(vaultId: string, path: string): boolean;
   setFileContent(vaultId: string, path: string, content: string): Promise<number>;
   createFile(vaultId: string, parentPath: string, baseName: string): Promise<string | null>;
   importFile(

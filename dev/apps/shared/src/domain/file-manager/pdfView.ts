@@ -1,3 +1,5 @@
+import { clampZoom, stepZoom } from "./zoom";
+
 /** A PDF tab's zoom: the page width fitted to the pane, or a scale (1 is 100%). */
 export type PdfZoom = "fit" | number;
 
@@ -12,8 +14,7 @@ export const PDF_ZOOM_STEPS: readonly number[] = [
 /** `scale` within {@link PDF_ZOOM_MIN} and {@link PDF_ZOOM_MAX}, to two decimals. */
 export function clampPdfZoom(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
-  const kept = Math.min(PDF_ZOOM_MAX, Math.max(PDF_ZOOM_MIN, scale));
-  return Math.round(kept * 100) / 100;
+  return clampZoom(scale, PDF_ZOOM_MIN, PDF_ZOOM_MAX);
 }
 
 /**
@@ -21,10 +22,7 @@ export function clampPdfZoom(scale: number): number {
  * last step in that direction stays where it is.
  */
 export function stepPdfZoom(scale: number, direction: 1 | -1): number {
-  const current = clampPdfZoom(scale);
-  const steps = direction > 0 ? PDF_ZOOM_STEPS : [...PDF_ZOOM_STEPS].reverse();
-  const next = steps.find((step) => (direction > 0 ? step > current : step < current));
-  return next ?? current;
+  return stepZoom(clampPdfZoom(scale), direction, PDF_ZOOM_STEPS);
 }
 
 /** Whether a tab can keep `value` as its zoom. */

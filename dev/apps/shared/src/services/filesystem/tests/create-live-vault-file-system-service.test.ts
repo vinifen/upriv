@@ -221,9 +221,32 @@ describe("createLiveVaultFileSystemService", () => {
   it("does not load binary vault files into the editor buffer", async () => {
     const readRange = vi.fn(async () => ({ contentB64: "" }));
     const fs = createLiveVaultFileSystemService(rpcStub({ readRange }));
-    const file = await fs.getFileContent("v", "/demo.mkv");
+    const file = await fs.getFileContent("v", "/demo.wmv");
     expect(file).toEqual({ language: "binary", content: "" });
     expect(readRange).not.toHaveBeenCalled();
+  });
+
+  it("plays audio and video by range only, never whole into the editor", async () => {
+    const readRange = vi.fn(async () => ({ contentB64: "" }));
+    const fs = createLiveVaultFileSystemService(rpcStub({ readRange }));
+    await expect(fs.getFileContent("v", "/clip.mkv")).resolves.toEqual({
+      language: "video",
+      content: "",
+    });
+    await expect(fs.getFileContent("v", "/song.flac")).resolves.toEqual({
+      language: "audio",
+      content: "",
+    });
+    expect(readRange).not.toHaveBeenCalled();
+    for (const path of ["/clip.mkv", "/song.flac"]) {
+      expect(fs.readsByRange("v", path)).toBe(true);
+      expect(fs.isFileViewable("v", path)).toBe(true);
+      expect(fs.isFileEditable("v", path)).toBe(false);
+      expect(fs.isFileImage("v", path)).toBe(false);
+    }
+    expect(fs.readsByRange("v", "/notes.md")).toBe(false);
+    expect(fs.readsByRange("v", "/pic.png")).toBe(false);
+    expect(fs.readsByRange("v", "/.upriv-workspace.json")).toBe(false);
   });
 
   it("reads a PDF by range only, never whole into the editor", async () => {
@@ -236,7 +259,7 @@ describe("createLiveVaultFileSystemService", () => {
       content: "",
     });
     expect(readRange).not.toHaveBeenCalled();
-    expect(fs.isFilePdf("v", "/manual.PDF")).toBe(true);
+    expect(fs.readsByRange("v", "/manual.PDF")).toBe(true);
     expect(fs.isFileViewable("v", "/manual.pdf")).toBe(true);
     expect(fs.isFileEditable("v", "/manual.pdf")).toBe(false);
     expect(fs.isFileImage("v", "/manual.pdf")).toBe(false);
@@ -436,10 +459,14 @@ describe("createLiveVaultFileSystemService", () => {
     });
     await fs.previewFits("v", "/book.pdf");
     await fs.previewFits("v", "/notes.md");
+    await fs.previewFits("v", "/clip.mp4");
+    await fs.previewFits("v", "/song.mp3");
     expect(previewFits.mock.calls).toEqual([
       ["v", "/big.png", "image"],
       ["v", "/book.pdf", "pdf"],
       ["v", "/notes.md", "text"],
+      ["v", "/clip.mp4", "media"],
+      ["v", "/song.mp3", "media"],
     ]);
   });
 

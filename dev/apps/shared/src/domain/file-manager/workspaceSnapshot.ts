@@ -1,5 +1,6 @@
 import {
   clampCanonicalTreeSplitPercent,
+  isMediaLanguage,
   vaultFileLanguageFromPath,
   type FileTreeNode,
   type PathKinds,
@@ -27,8 +28,8 @@ export interface WorkspaceSnapshot {
   /** Missing or not a string loads as no search. */
   explorerSearchQuery: string;
   /**
-   * Per-file view, outline and its width, word wrap, and search, and a PDF's
-   * page and zoom; defaults are left out.
+   * Per-file view, outline and its width, word wrap, and search, a PDF's page
+   * and zoom, and where an audio or video file was; defaults are left out.
    */
   files?: Record<string, PerFileWorkspaceState>;
   /** Vault-specific explorer/editor split percentage (4–65). */
@@ -82,10 +83,19 @@ function cleanPdfState(entry: Record<string, unknown>): PerFileWorkspaceState {
   return state;
 }
 
+/** Where an audio or video file was, past its start, in whole seconds; anything else reads as the start. */
+function cleanMediaState(entry: Record<string, unknown>): PerFileWorkspaceState | null {
+  const seconds = entry.mediaPosition;
+  return typeof seconds === "number" && Number.isSafeInteger(seconds) && seconds > 0
+    ? { mediaPosition: seconds }
+    : null;
+}
+
 /**
  * The fields that mean something for this file, without their defaults. An
- * image or a binary file has none of them, a PDF only its page and zoom, and
- * only a note keeps markdown fields. `null` when nothing is left.
+ * image or binary file has none of them, a PDF only its page and zoom, an
+ * audio or video file only where it was, and only a note keeps markdown
+ * fields. `null` when nothing is left.
  */
 function cleanFileState(
   path: string,
@@ -93,6 +103,7 @@ function cleanFileState(
 ): PerFileWorkspaceState | null {
   const language = vaultFileLanguageFromPath(path);
   if (language === "binary" || language === "image") return null;
+  if (isMediaLanguage(language)) return cleanMediaState(entry);
   if (language === "pdf") {
     const pdf = cleanPdfState(entry);
     return Object.keys(pdf).length > 0 ? pdf : null;
@@ -323,7 +334,10 @@ function fileStatesEqual(
       aVal?.markdownOutlineOpen !== bVal.markdownOutlineOpen ||
       aVal?.markdownOutlineWidth !== bVal.markdownOutlineWidth ||
       aVal?.wordWrap !== bVal.wordWrap ||
-      aVal?.searchQuery !== bVal.searchQuery
+      aVal?.searchQuery !== bVal.searchQuery ||
+      aVal?.pdfPage !== bVal.pdfPage ||
+      aVal?.pdfZoom !== bVal.pdfZoom ||
+      aVal?.mediaPosition !== bVal.mediaPosition
     ) {
       return false;
     }

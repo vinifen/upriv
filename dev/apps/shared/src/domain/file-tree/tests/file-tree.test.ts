@@ -8,7 +8,14 @@ import {
   validateFileName,
 } from "../fileNameValidation";
 import { fileNameErrorI18nKey } from "../errorMessages";
-import { vaultFileLanguageFromPath, imageDataUrlFromBase64 } from "../language";
+import {
+  AUDIO_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+  vaultFileLanguageFromPath,
+  imageDataUrlFromBase64,
+  isMediaLanguage,
+  isTextLanguage,
+} from "../language";
 import {
   foldersToExpandForImportBatch,
   foldersToExpandOnImport,
@@ -131,23 +138,46 @@ describe("vaultFileLanguageFromPath", () => {
     ["/.env", "env"],
     ["/app.env.local", "env"],
     ["/notes.txt", "text"],
-    ["/clip.mp4", "binary"],
-    ["/song.mp3", "binary"],
     ["/pack.zip", "binary"],
     ["/data.bin", "binary"],
   ] as const)("%s → %s", (path, language) => {
     expect(vaultFileLanguageFromPath(path)).toBe(language);
   });
 
-  it("keeps the editor language binary for opaque files", () => {
+  it.each(VIDEO_EXTENSIONS)("plays %s as video", (extension) => {
+    expect(vaultFileLanguageFromPath(`/clip${extension}`)).toBe("video");
+    expect(vaultFileLanguageFromPath(`/CLIP${extension.toUpperCase()}`)).toBe("video");
+  });
+
+  it.each(AUDIO_EXTENSIONS)("plays %s as audio", (extension) => {
+    expect(vaultFileLanguageFromPath(`/song${extension}`)).toBe("audio");
+  });
+
+  it("keeps video and audio no player decodes opaque", () => {
+    for (const path of ["/old.ogv", "/a.wmv", "/a.flv", "/a.mpeg", "/a.mpg", "/a.wma"]) {
+      expect(vaultFileLanguageFromPath(path)).toBe("binary");
+    }
     expect(vaultFileLanguageFromPath("sheet.xlsx")).toBe("binary");
-    expect(vaultFileLanguageFromPath("clip.mkv")).toBe("binary");
     expect(vaultFileLanguageFromPath("note.txt")).not.toBe("binary");
     expect(imageDataUrlFromBase64("AAAA", "pic.png")).toBe("data:image/png;base64,AAAA");
   });
 
-  it("treats video MIME as binary even without an extension", () => {
-    expect(vaultFileLanguageFromPath("clip", "video/x-matroska")).toBe("binary");
+  it("reads a video or audio MIME hint when the name has no known extension", () => {
+    expect(vaultFileLanguageFromPath("clip", "video/x-matroska")).toBe("video");
+    expect(vaultFileLanguageFromPath("voice", " Audio/AMR ")).toBe("audio");
+    expect(vaultFileLanguageFromPath("pack.zip", "video/mp4")).toBe("binary");
+  });
+
+  it("names the languages played by range and the ones edited as text", () => {
+    expect(isMediaLanguage("video")).toBe(true);
+    expect(isMediaLanguage("audio")).toBe(true);
+    expect(isMediaLanguage("pdf")).toBe(false);
+    for (const language of ["markdown", "text", "shell", "env"] as const) {
+      expect(isTextLanguage(language)).toBe(true);
+    }
+    for (const language of ["image", "pdf", "video", "audio", "binary"] as const) {
+      expect(isTextLanguage(language)).toBe(false);
+    }
   });
 });
 

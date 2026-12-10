@@ -76,6 +76,7 @@ import {
   useVaultPipelineRun,
 } from "@upriv/shared/react";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
+import { leaveFullscreen } from "@/lib/fullscreen";
 import {
   useDeviceService,
   useJobService,
@@ -1697,6 +1698,7 @@ export function useVaultLifecycleActions({
         (name, secondsLeft) => t("warning.auto_close_soon", { name, seconds: String(secondsLeft) }),
       );
       if (!message) return true;
+      leaveFullscreen();
       showIdleNotice(message);
       return true;
     },

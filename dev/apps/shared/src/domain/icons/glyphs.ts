@@ -184,13 +184,31 @@ export const ICON_GLYPHS: Record<IconName, readonly IconShape[]> = {
     p("M3 4v5h5", roundJoin),
     p("M12 7v5l3 2", roundJoin),
   ],
+  image: [
+    r(3, 5, 18, 14, { rx: 2, strokeWidth: 1.75 }),
+    p("M3 16l5-5 4 4 3-3 6 6", roundJoin),
+    c(15.5, 9, 1.5, stroke),
+  ],
   info: [c(12, 12, 9, stroke), c(12, 8.25, 0.85, { fill: "current" }), p("M12 11v5", round)],
   "fit-width": [
     p("M3 5v14M21 5v14", round),
     p("M7 12h10", round),
     p("M9.5 9.5L7 12l2.5 2.5M14.5 9.5L17 12l-2.5 2.5", roundJoin),
   ],
+  maximize: [
+    p(
+      "M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4",
+      roundJoin,
+    ),
+  ],
+  minimize: [
+    p(
+      "M9 4v4a1 1 0 0 1-1 1H4M20 9h-4a1 1 0 0 1-1-1V4M15 20v-4a1 1 0 0 1 1-1h4M4 15h4a1 1 0 0 1 1 1v4",
+      roundJoin,
+    ),
+  ],
   minus: [p("M6 12h12", { strokeWidth: 2, strokeLinecap: "round" })],
+  music: [p("M9 17V6l10-2v11", roundJoin), c(6.5, 17, 2.5, stroke), c(16.5, 15, 2.5, stroke)],
   lock: [r(5, 11, 14, 10, { rx: 2, strokeWidth: 1.75 }), p("M8 11V8a4 4 0 0 1 8 0v3", stroke)],
   "lock-open": [r(5, 11, 14, 10, { rx: 2, strokeWidth: 1.75 }), p("M8 11V8a4 4 0 0 1 8 0", stroke)],
   "more-horizontal": [

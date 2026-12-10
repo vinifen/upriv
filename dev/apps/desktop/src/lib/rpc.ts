@@ -1357,6 +1357,38 @@ export async function rpcOpenThirdPartyNotices(): Promise<void> {
   await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.OPEN_THIRD_PARTY_NOTICES, {});
 }
 
+/** A stream of one audio or video file: the address the player reads, and the token that ends it. */
+export interface MediaStreamAddress {
+  token: string;
+  url: string;
+}
+
+/**
+ * An `upriv-media:` address that plays one audio or video file of an open
+ * vault: Electron main serves it by range from RAM until the token closes.
+ */
+export async function rpcMediaStreamOpen(id: string, path: string): Promise<MediaStreamAddress> {
+  const raw = await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.MEDIA_STREAM_OPEN, { id, path });
+  const row = (raw ?? {}) as { token?: unknown; url?: unknown };
+  if (
+    typeof row.token !== "string" ||
+    !row.token ||
+    typeof row.url !== "string" ||
+    !row.url.startsWith("upriv-media:")
+  ) {
+    throw new RpcError(
+      BRIDGE_ERROR_CODES.INVALID_RESPONSE,
+      "media_stream_open: expected { token, url }",
+    );
+  }
+  return { token: row.token, url: row.url };
+}
+
+/** End a stream: what it still sends stops, and its address answers no more. */
+export async function rpcMediaStreamClose(token: string): Promise<void> {
+  await desktopInvokeRaw(SHELL_ONLY_RPC_COMMANDS.MEDIA_STREAM_CLOSE, { token });
+}
+
 export async function rpcBackupList(id: string): Promise<VaultBackupListing> {
   return parseBackupListing(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_LIST, { id }));
 }

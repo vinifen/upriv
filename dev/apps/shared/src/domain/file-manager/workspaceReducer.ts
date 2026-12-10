@@ -66,6 +66,8 @@ export type VaultWorkspaceAction =
   | { type: "set_file_search_query"; path: string; query: string }
   | { type: "set_file_pdf_page"; path: string; page: number }
   | { type: "set_file_pdf_zoom"; path: string; zoom: PdfZoom }
+  /** Where an audio or video file was, in whole seconds; 0 is its start. */
+  | { type: "set_file_media_position"; path: string; seconds: number }
   | { type: "set_tree_split_percent"; percent: number }
   | { type: "remap_paths"; map: Record<string, string> }
   | { type: "remove_paths"; paths: string[] }
@@ -558,6 +560,8 @@ export function vaultWorkspaceReducer(
       return patchFileState(state, action.path, "pdfPage", action.page);
     case "set_file_pdf_zoom":
       return patchFileState(state, action.path, "pdfZoom", action.zoom);
+    case "set_file_media_position":
+      return patchFileState(state, action.path, "mediaPosition", action.seconds);
     case "set_tree_split_percent":
       if (state.treeSplitPercent === action.percent) return state;
       return { ...state, treeSplitPercent: action.percent };

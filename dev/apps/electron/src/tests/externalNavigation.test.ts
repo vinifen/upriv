@@ -57,4 +57,12 @@ describe("appPageKey and isSameAppPage", () => {
     expect(appPageKey("not a url")).toBeNull();
     expect(isSameAppPage("http://localhost:1420/", null)).toBe(false);
   });
+
+  it("keeps the window and new windows off a media stream", () => {
+    const stream = "upriv-media://stream/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const prod = appPageKey("file:///opt/Upriv/resources/app.asar/renderer/index.html");
+    expect(appPageKey(stream)).toBeNull();
+    expect(isSameAppPage(stream, prod)).toBe(false);
+    expect(externalNavigationUrl(stream)).toBeNull();
+  });
 });

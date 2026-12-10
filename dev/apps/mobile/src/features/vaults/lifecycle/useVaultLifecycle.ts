@@ -63,6 +63,7 @@ import { useAppSettingsContext } from "@/features/system/settings";
 import { shownPath } from "@/components/folder-list";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
+import { leaveFullscreen } from "@/lib/fullscreen";
 import {
   useDeviceService,
   useJobService,
@@ -1049,6 +1050,7 @@ export function useVaultLifecycle({
         (name, secondsLeft) => t("warning.auto_close_soon", { name, seconds: String(secondsLeft) }),
       );
       if (!message) return true;
+      leaveFullscreen();
       showIdleNotice(message);
       return true;
     },

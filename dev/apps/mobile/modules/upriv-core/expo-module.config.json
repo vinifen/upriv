@@ -1,6 +1,6 @@
 {
   "platforms": ["android"],
   "android": {
-    "modules": ["expo.modules.uprivcore.UprivCoreModule"]
+    "modules": ["expo.modules.uprivcore.UprivCoreModule", "expo.modules.uprivcore.UprivMediaModule"]
   }
 }

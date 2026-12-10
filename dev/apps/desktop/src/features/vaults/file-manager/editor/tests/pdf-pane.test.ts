@@ -48,7 +48,7 @@ function renderPdfTab(overrides: Partial<FileManagerApi> = {}) {
     isFileEditable: vi.fn(() => false),
     isFileViewable: vi.fn(() => true),
     isFileImage: vi.fn(() => false),
-    pdfFile: vi.fn(() => ({ size: 2048, stamp: "sha256:a" })),
+    rangedFile: vi.fn(() => ({ size: 2048, stamp: "sha256:a" })),
     readPdfRange: vi.fn(async () => new Uint8Array([1, 2])),
     pdfReadFailed: vi.fn(),
     isImportPending: vi.fn(() => false),

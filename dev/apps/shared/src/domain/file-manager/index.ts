@@ -87,6 +87,22 @@ export {
   type ParsedFenceInfo,
 } from "./secretFence";
 export { clampPdfPage, clampPdfZoom, stepPdfZoom, type PdfZoom } from "./pdfView";
+export { wheelZoomFactor } from "./zoom";
+export {
+  anchoredImageScroll,
+  clampImageZoom,
+  IMAGE_ZOOM_MAX,
+  imageCloseUpScale,
+  imageFitScale,
+  imageScale,
+  imageStart,
+  placeImage,
+  stepImageZoom,
+  type ImagePlacement,
+  type ImageSize,
+  type ImageZoom,
+  type ViewPoint,
+} from "./imageZoom";
 export type {
   FileManagerAction,
   FileManagerDismissIntent,

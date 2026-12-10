@@ -6,6 +6,8 @@ import {
   firstFreeName,
   getParentPath,
   imageDataUrlFromBase64,
+  isMediaLanguage,
+  isTextLanguage,
   isUprivName,
   joinPath,
   moveNode,
@@ -237,7 +239,7 @@ export function isVaultFileEditable(vaultId: string, path: string): boolean {
   if (isInternalVaultPath(path)) return false;
   const file = getVaultFileContent(vaultId, path);
   if (!file) return false;
-  return file.language !== "binary" && file.language !== "image" && file.language !== "pdf";
+  return isTextLanguage(file.language);
 }
 
 export function isVaultFileViewable(vaultId: string, path: string): boolean {
@@ -253,9 +255,10 @@ export function isVaultFileImage(vaultId: string, path: string): boolean {
   return file?.language === "image";
 }
 
-function isVaultFilePdf(vaultId: string, path: string): boolean {
+function vaultFileReadsByRange(vaultId: string, path: string): boolean {
   if (isInternalVaultPath(path)) return false;
-  return getVaultFileContent(vaultId, path)?.language === "pdf";
+  const language = getVaultFileContent(vaultId, path)?.language;
+  return language === "pdf" || (language !== undefined && isMediaLanguage(language));
 }
 
 /** A mock file's bytes: its text as UTF-8. A mock keeps no bytes of a PDF or a binary file. */
@@ -365,7 +368,7 @@ async function bytesFromMockSource(source: VaultBinaryByteSource): Promise<Uint8
 
 function contentFromMockBytes(fileName: string, bytes: Uint8Array): string {
   const language = languageFromPath(fileName);
-  if (language === "binary" || language === "pdf") return "";
+  if (language === "binary" || language === "pdf" || isMediaLanguage(language)) return "";
   if (language === "image") return imageDataUrlFromBase64(mockBytesToB64(bytes), fileName);
   return new TextDecoder().decode(bytes);
 }
@@ -516,7 +519,7 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     isFileEditable: isVaultFileEditable,
     isFileViewable: isVaultFileViewable,
     isFileImage: isVaultFileImage,
-    isFilePdf: isVaultFilePdf,
+    readsByRange: vaultFileReadsByRange,
     readRange: async (vaultId, path, offset, length) =>
       mockFileBytes(vaultId, path).slice(offset, offset + length),
     setFileContent: async (vaultId, path, content) => setVaultFileContent(vaultId, path, content),
