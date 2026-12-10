@@ -15,6 +15,8 @@ export const ELECTRON_IPC_METHODS = [
   "winfsp_install",
   "fuse_status",
   "fuse_install",
+  "media_stream_open",
+  "media_stream_close",
   "app_version",
   "device_info",
   "folder_status",

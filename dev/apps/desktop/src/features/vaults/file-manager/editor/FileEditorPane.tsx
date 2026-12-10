@@ -24,6 +24,7 @@ import {
   fileSearchQuery,
   findTextMatches,
   FILE_PROBLEM_BODY_I18N_KEYS,
+  isMediaLanguage,
   lineStartOffsets,
   MARKDOWN_OUTLINE_SETTLE_MS,
   OUTLINE_WIDTH_MAX_PX,
@@ -47,6 +48,7 @@ import { ExplorerActions, ExplorerLabeledButton } from "../tree/ExplorerActions"
 import { PaneResizeHandle } from "../workspace/PaneResizeHandle";
 import { EditorPathBar } from "./EditorPathBar";
 import { FileEditorSearch, type FileEditorSearchHandle } from "./FileEditorSearch";
+import { ImageViewer } from "./image/ImageViewer";
 import {
   MarkdownOutlinePanel,
   MarkdownOutlineToggle,
@@ -55,7 +57,9 @@ import {
 } from "./MarkdownOutline";
 import { MarkdownPreview, type MarkdownPreviewHandle } from "./MarkdownPreview";
 import { MarkdownViewToggle } from "./MarkdownViewToggle";
+import { MediaPane } from "./media/MediaPane";
 import { PdfPane } from "./pdf/PdfPane";
+import { UnlockedFolderAction, unlockedFolderOffer } from "./UnlockedFolderAction";
 import { WordWrapToggle } from "./WordWrapToggle";
 
 interface FileEditorPaneProps {
@@ -490,28 +494,6 @@ function EditorWithLineNumbers({
   );
 }
 
-function ImagePreview({
-  src,
-  fileName,
-  ariaLabel,
-}: {
-  src: string;
-  fileName: string;
-  ariaLabel: string;
-}) {
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-surface-container-high p-4">
-      <img
-        src={src}
-        alt={ariaLabel}
-        draggable={false}
-        className="max-h-full max-w-full object-contain"
-        data-filename={fileName}
-      />
-    </div>
-  );
-}
-
 function ViewerDropZone({ fm, children }: { fm: FileManagerApi; children: ReactNode }) {
   const [dropActive, setDropActive] = useState(false);
 
@@ -665,18 +647,18 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
   const deferredContent = useDeferredValue(content);
   const deferredTabPath = useDeferredValue(activeTabPath);
   const shownContent = deferredTabPath === activeTabPath ? deferredContent : content;
+  const language = activeTabPath ? vaultFileLanguageFromPath(activeTabPath) : null;
   const isImage = activeTabPath ? isFileImage(activeTabPath) : false;
-  const isPdf = activeTabPath ? vaultFileLanguageFromPath(activeTabPath) === "pdf" : false;
+  const isPdf = language === "pdf";
+  const isMedia = language !== null && isMediaLanguage(language);
   const viewable = activeTabPath ? isFileViewable(activeTabPath) : false;
-  const canSearch = viewable && !isImage && !isPdf;
+  const canSearch = viewable && !isImage && !isPdf && !isMedia;
   const codeMatches = useMemo(
     () => (canSearch && searchQuery ? findTextMatches(shownContent, searchQuery) : []),
     [canSearch, searchQuery, shownContent],
   );
 
-  const markdownFile = activeTabPath
-    ? vaultFileLanguageFromPath(activeTabPath) === "markdown"
-    : false;
+  const markdownFile = language === "markdown";
   const showPreview = markdownFile && currentMarkdownView === "preview";
   const showOutline = markdownFile && currentOutlineOpen;
   const showWordWrap = canSearch && !showPreview;
@@ -878,32 +860,18 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
   }
 
   if (!viewable || (isImage && !loadError && !content)) {
-    const presence = fm.folderPresence?.get(activeTabPath);
-    const sendable = presence === "none";
-    const openable = fm.osFolderAvailable && !sendable;
+    const offer = unlockedFolderOffer(fm, activeTabPath);
     return fileNotice(
       t("modal.file_manager.viewer.preview_unavailable_kicker"),
       t(
-        sendable
+        offer === "send"
           ? "modal.file_manager.viewer.preview_send_body"
-          : openable
+          : offer === "show"
             ? "modal.file_manager.viewer.preview_open_body"
             : "modal.file_manager.viewer.preview_unavailable_body",
         { name: fileName },
       ),
-      sendable ? (
-        <Button variant="ghost" size="sm" onClick={() => void fm.sendToFolder([activeTabPath])}>
-          {t("modal.file_manager.context.send_to_folder")}
-        </Button>
-      ) : openable ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => void fm.openInSystemFileManager(activeTabPath)}
-        >
-          {t("modal.file_manager.context.show_in_unlocked_folder")}
-        </Button>
-      ) : null,
+      <UnlockedFolderAction fm={fm} path={activeTabPath} />,
     );
   }
 
@@ -911,16 +879,32 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
     return fileNotice(t("modal.file_manager.viewer.read_failed_kicker"), loadError);
   }
 
-  const pdf = fm.pdfFile(activeTabPath);
-  if (pdf) {
+  const ranged = fm.rangedFile(activeTabPath);
+  if (ranged && isPdf) {
     return (
       <ViewerDropZone fm={fm}>
         <PdfPane
-          key={`${activeTabPath}\0${pdf.size}\0${pdf.stamp}`}
+          key={`${activeTabPath}\0${ranged.size}\0${ranged.stamp}`}
           fm={fm}
           vaultName={vaultName}
           path={activeTabPath}
-          size={pdf.size}
+          size={ranged.size}
+        />
+      </ViewerDropZone>
+    );
+  }
+
+  if (ranged && isMedia) {
+    return (
+      <ViewerDropZone fm={fm}>
+        <MediaPane
+          key={`${activeTabPath}\0${ranged.size}\0${ranged.stamp}`}
+          fm={fm}
+          vaultName={vaultName}
+          path={activeTabPath}
+          size={ranged.size}
+          stamp={ranged.stamp}
+          active={active}
         />
       </ViewerDropZone>
     );
@@ -929,11 +913,13 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
   if (isImage) {
     return (
       <ViewerDropZone fm={fm}>
-        <EditorPathBar vaultName={vaultName} path={activeTabPath} />
-        <ImagePreview
+        <ImageViewer
+          key={activeTabPath}
+          vaultName={vaultName}
+          path={activeTabPath}
           src={content}
-          fileName={fileName}
-          ariaLabel={t("modal.file_manager.viewer.image_label", { name: fileName })}
+          name={fileName}
+          active={active}
         />
       </ViewerDropZone>
     );

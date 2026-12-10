@@ -119,6 +119,8 @@
     "winfsp_status",
     "winfsp_install",
     "fuse_status",
-    "fuse_install"
+    "fuse_install",
+    "media_stream_open",
+    "media_stream_close"
   ]
 }

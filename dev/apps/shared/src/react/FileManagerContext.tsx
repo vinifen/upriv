@@ -44,6 +44,12 @@ export interface FileManagerController {
    */
   flushWorkspaceSnapshot: (vaultId: string) => Promise<void>;
   /**
+   * The file manager of `vaultId` puts what its workspace does not hold yet
+   * (where a player is) into it with `flush`, run right before a dismiss or a
+   * flush writes the layout. Returns the call that stops it.
+   */
+  handleLayoutFlush: (vaultId: string, flush: () => void) => () => void;
+  /**
    * Stop this vault's import: the files still waiting are dropped, and the
    * ones being written stop and leave nothing. `by` goes to core's log.
    */
@@ -77,6 +83,7 @@ export function FileManagerProvider({
   const [store] = useState(() => createFileManagerStore());
   /** Layout writes by vault, so a close right after a dismiss waits for its write. */
   const [layoutWrites] = useState(() => new Map<string, Promise<void>>());
+  const [layoutFlushes] = useState(() => new Map<string, () => void>());
   const [importCancels] = useState(() => new Map<string, (by: JobStopBy) => void>());
   const [refreshHandlers] = useState(() => new Map<string, () => Promise<void>>());
 
@@ -104,13 +111,21 @@ export function FileManagerProvider({
       minimize: (vaultId) => store.dispatch({ type: "minimize", vaultId }),
       maximize: (vaultId) => store.dispatch({ type: "maximize", vaultId }),
       dismiss(vaultId) {
+        layoutFlushes.get(vaultId)?.();
         const entry = getEntry(vaultId);
         if (entry) void writeLayout(vaultId, entry.workspace);
         store.dispatch({ type: "dismiss", vaultId });
       },
       async flushWorkspaceSnapshot(vaultId) {
+        layoutFlushes.get(vaultId)?.();
         const entry = getEntry(vaultId);
         await (entry ? writeLayout(vaultId, entry.workspace) : layoutWrites.get(vaultId));
+      },
+      handleLayoutFlush(vaultId, flush) {
+        layoutFlushes.set(vaultId, flush);
+        return () => {
+          if (layoutFlushes.get(vaultId) === flush) layoutFlushes.delete(vaultId);
+        };
       },
       cancelImports(vaultId, by = "user") {
         importCancels.get(vaultId)?.(by);

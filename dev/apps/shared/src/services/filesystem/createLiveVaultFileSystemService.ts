@@ -3,6 +3,8 @@ import {
   isRpcError,
   imageDataUrlFromBase64,
   isInternalVaultPath,
+  isMediaLanguage,
+  isTextLanguage,
   parseFolderListings,
   parsePathKinds,
   parseProblemFiles,
@@ -155,23 +157,25 @@ function pathKindFlags(path: string): {
   editable: boolean;
   viewable: boolean;
   image: boolean;
-  pdf: boolean;
+  ranged: boolean;
 } {
   if (isInternalVaultPath(path)) {
-    return { editable: false, viewable: false, image: false, pdf: false };
+    return { editable: false, viewable: false, image: false, ranged: false };
   }
   const language = vaultFileLanguageFromPath(path);
   return {
-    editable: language !== "binary" && language !== "image" && language !== "pdf",
+    editable: isTextLanguage(language),
     viewable: language !== "binary",
     image: language === "image",
-    pdf: language === "pdf",
+    ranged: language === "pdf" || isMediaLanguage(language),
   };
 }
 
 function previewKind(path: string): PreviewKind {
-  const { image, pdf } = pathKindFlags(path);
-  return pdf ? "pdf" : image ? "image" : "text";
+  const language = vaultFileLanguageFromPath(path);
+  if (isMediaLanguage(language)) return "media";
+  if (language === "pdf" || language === "image") return language;
+  return "text";
 }
 
 async function readAllBytes(
@@ -300,12 +304,12 @@ export function createLiveVaultFileSystemService(
 
     async getFileContent(vaultId, path) {
       // Hidden from the editor, but this is the persisted open-tab snapshot.
-      const { viewable, pdf } = pathKindFlags(path);
-      if (!isInternalVaultPath(path) && (!viewable || pdf)) {
+      const { viewable, ranged, image } = pathKindFlags(path);
+      if (!isInternalVaultPath(path) && (!viewable || ranged)) {
         return { language: vaultFileLanguageFromPath(path), content: "" };
       }
       try {
-        if (pathKindFlags(path).image) {
+        if (image) {
           const b64 = await readAllB64(rpc, vaultId, path, VAULT_FS_PREVIEW_MAX_BYTES);
           return { language: "image", content: imageDataUrlFromBase64(b64, path) };
         }
@@ -339,8 +343,8 @@ export function createLiveVaultFileSystemService(
       return pathKindFlags(path).image;
     },
 
-    isFilePdf(_vaultId, path) {
-      return pathKindFlags(path).pdf;
+    readsByRange(_vaultId, path) {
+      return pathKindFlags(path).ranged;
     },
 
     async setFileContent(vaultId, path, content) {

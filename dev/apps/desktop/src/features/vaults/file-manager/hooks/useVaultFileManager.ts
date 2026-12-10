@@ -18,6 +18,7 @@ import {
   yieldToPaint,
   getParentPath,
   isInternalVaultPath,
+  isMediaLanguage,
   isInternalVaultFileName,
   resolveUnsavedPrompt,
   validateFileName,
@@ -50,6 +51,7 @@ import {
   leftOutReport,
   releaseLandedImportPaths,
   topMostPaths,
+  vaultFileLanguageFromPath,
   type ActiveImportWrite,
   type FileDeleteTarget,
   type FileManagerEntry,
@@ -69,6 +71,7 @@ import {
   useFileDeleteJobs,
   useFolderFallback,
   useOpenTabContents,
+  useMediaPositions,
   useOsFolderReady,
   useOsFolderSync,
   useToast,
@@ -80,7 +83,12 @@ import {
 import { useFileManager } from "../FileManagerContext";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { isElectronRenderer } from "@/lib/invoke";
-import { rpcOpenInTerminal, rpcRevealInFileManager } from "@/lib/rpc";
+import {
+  rpcMediaStreamClose,
+  rpcMediaStreamOpen,
+  rpcOpenInTerminal,
+  rpcRevealInFileManager,
+} from "@/lib/rpc";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { revealFailureKey } from "@/lib/revealInOs";
 import {
@@ -136,7 +144,8 @@ export function useVaultFileManager({
   const fs = useVaultFileSystemService();
   const vaultService = useVaultService();
   const jobs = useJobService();
-  const { setImportInFlight, handleImportCancel, handleRefresh } = useFileManager();
+  const { setImportInFlight, handleImportCancel, handleRefresh, handleLayoutFlush } =
+    useFileManager();
   const vaultId = entry.vaultId;
   const workspace = entry.workspace;
   const {
@@ -1414,16 +1423,20 @@ export function useVaultFileManager({
       !unresolvedImportPaths.has(path),
     [contents, fs, unresolvedImportPaths, vaultId],
   );
+  /** Audio and video play only in the Electron window, whose main serves their stream. */
   const isFileViewable = useCallback(
-    (path: string) => fs.isFileViewable(vaultId, path) && contents[path]?.state !== "too_large",
+    (path: string) =>
+      fs.isFileViewable(vaultId, path) &&
+      contents[path]?.state !== "too_large" &&
+      (isElectronRenderer() || !isMediaLanguage(vaultFileLanguageFromPath(path))),
     [contents, fs, vaultId],
   );
   const isFileImage = useCallback((path: string) => fs.isFileImage(vaultId, path), [fs, vaultId]);
-  /** A PDF tab's size and stamp once core answered for it; its bytes are read by range. */
-  const pdfFile = useCallback(
+  /** A PDF, audio, or video tab's size and stamp once core answered for it; its bytes are read by range. */
+  const rangedFile = useCallback(
     (path: string) => {
       const content = contents[path];
-      return content?.state === "pdf" ? { size: content.size, stamp: content.stamp } : null;
+      return content?.state === "ranged" ? { size: content.size, stamp: content.stamp } : null;
     },
     [contents],
   );
@@ -1435,6 +1448,28 @@ export function useVaultFileManager({
   const pdfReadFailed = useCallback(
     (path: string, error: unknown) => showReadFailed(path, fileProblemOfError(error)),
     [showReadFailed],
+  );
+  /** The address an audio or video tab plays from, until `closeMediaStream`. */
+  const openMediaStream = useCallback(
+    (path: string) => rpcMediaStreamOpen(vaultId, path),
+    [vaultId],
+  );
+  const closeMediaStream = useCallback((token: string) => {
+    void rpcMediaStreamClose(token).catch(() => undefined);
+  }, []);
+  /**
+   * The player could not read or decode a file: the tree is fetched again, so
+   * a file core found damaged on the way shows as such in its tab.
+   */
+  const mediaFailed = useCallback(() => {
+    void syncTree().catch(() => undefined);
+  }, [syncTree]);
+  const { mediaPosition, keepMediaPosition, saveMediaPosition, saveMediaPositions } =
+    useMediaPositions(workspace, dispatch);
+  // A dismiss or a close writes the layout with where each player is.
+  useEffect(
+    () => handleLayoutFlush(vaultId, saveMediaPositions),
+    [handleLayoutFlush, saveMediaPositions, vaultId],
   );
   const isImportPending = useCallback(
     (path: string) => unresolvedImportPaths.has(path),
@@ -1464,9 +1499,15 @@ export function useVaultFileManager({
     isFileEditable,
     isFileViewable,
     isFileImage,
-    pdfFile,
+    rangedFile,
     readPdfRange,
     pdfReadFailed,
+    openMediaStream,
+    closeMediaStream,
+    mediaFailed,
+    mediaPosition,
+    keepMediaPosition,
+    saveMediaPosition,
     isImportPending,
     isImportProcessing,
     /** Same sets as the two checks above, for the explorer's rows. */

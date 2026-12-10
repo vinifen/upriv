@@ -21,7 +21,7 @@ import {
 interface UseOpenTabContentsOptions {
   fs: Pick<
     VaultFileSystemService,
-    "getFileContent" | "isFileViewable" | "isFilePdf" | "previewFits"
+    "getFileContent" | "isFileViewable" | "readsByRange" | "previewFits"
   >;
   vaultId: string;
   workspace: VaultWorkspaceState;
@@ -44,11 +44,11 @@ async function readTabContent(
 ): Promise<TabContent> {
   if (!fs.isFileViewable(vaultId, path)) return { state: "loaded", text: "", revision };
   try {
-    if (fs.isFilePdf(vaultId, path)) {
+    if (fs.readsByRange(vaultId, path)) {
       const fit = await fs.previewFits(vaultId, path);
       if (!fit.stamp) return { state: "failed", revision };
       if (!fit.fits && !alreadyShown) return { state: "too_large", revision };
-      return { state: "pdf", size: fit.size, stamp: fit.stamp, revision };
+      return { state: "ranged", size: fit.size, stamp: fit.stamp, revision };
     }
     if (!alreadyShown && !(await fs.previewFits(vaultId, path)).fits) {
       return { state: "too_large", revision };
@@ -137,7 +137,7 @@ export function useOpenTabContents({
     const read = { revision };
     inFlightRef.current.set(path, read);
     const shown = contentsRef.current[path]?.state;
-    const alreadyShown = shown === "loaded" || shown === "pdf";
+    const alreadyShown = shown === "loaded" || shown === "ranged";
     return readTabContent(fsRef.current, vaultRef.current, path, revision, alreadyShown).then(
       (content) => {
         if (inFlightRef.current.get(path) !== read) return;

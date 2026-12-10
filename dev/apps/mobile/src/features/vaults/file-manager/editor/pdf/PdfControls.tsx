@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import { clampPdfPage, stepPdfZoom, type PdfZoom } from "@upriv/shared";
-import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
+import { ViewerButton, ZoomStepper } from "../ViewerControls";
 
 /**
  * Path-bar controls of a PDF tab: page {page} of {count}, zoom − and +, and
@@ -61,43 +61,13 @@ export function PdfControls({
       <Text style={[styles.label, text]}>
         {t("modal.file_manager.pdf.page_count", { count: String(pages) })}
       </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("modal.file_manager.pdf.zoom_out")}
-        hitSlop={6}
-        onPress={() => onZoom(stepPdfZoom(scale, -1))}
-        style={({ pressed }) => [styles.round, { opacity: pressed ? 0.7 : 1 }]}
-      >
-        <Icon name="minus" size={14} color={colors.onSurfaceVariant} />
-      </Pressable>
-      <Text style={[styles.label, styles.percent, text]}>
-        {t("modal.file_manager.pdf.zoom_value", { percent: String(Math.round(scale * 100)) })}
-      </Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("modal.file_manager.pdf.zoom_in")}
-        hitSlop={6}
-        onPress={() => onZoom(stepPdfZoom(scale, 1))}
-        style={({ pressed }) => [styles.round, { opacity: pressed ? 0.7 : 1 }]}
-      >
-        <Icon name="add" size={14} color={colors.onSurfaceVariant} />
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={t("modal.file_manager.pdf.fit_width")}
-        accessibilityState={{ selected: fit }}
-        hitSlop={6}
+      <ZoomStepper scale={scale} onStep={(direction) => onZoom(stepPdfZoom(scale, direction))} />
+      <ViewerButton
+        label={t("modal.file_manager.pdf.fit_width")}
+        icon="fit-width"
+        selected={fit}
         onPress={toggleFit}
-        style={({ pressed }) => [
-          styles.round,
-          {
-            backgroundColor: fit ? colors.surfaceContainerHighest : "transparent",
-            opacity: pressed ? 0.7 : 1,
-          },
-        ]}
-      >
-        <Icon name="fit-width" size={14} color={fit ? colors.onSurface : colors.onSurfaceVariant} />
-      </Pressable>
+      />
     </View>
   );
 }
@@ -114,12 +84,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   label: { fontSize: 12 },
-  percent: { minWidth: 36, textAlign: "center" },
-  round: {
-    width: 24,
-    height: 24,
-    borderRadius: 999,
-    alignItems: "center",
-    justifyContent: "center",
-  },
 });

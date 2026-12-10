@@ -8,6 +8,7 @@ import { useFileManagerSelector, useFileManagerShell } from "@upriv/shared/react
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useLogService } from "@/platform/services";
+import { ImageFullscreenProvider } from "./editor/image/ImageFullscreen";
 import { useFileManager } from "./FileManagerContext";
 import { retryPendingPickerCacheWipes, setPickerCacheWipeFailedReporter } from "./lib/osFileImport";
 import { FileManagerDock } from "./shell/FileManagerDock";
@@ -73,7 +74,7 @@ export const FileManagerLayer = memo(function FileManagerLayer() {
   }, [logService]);
 
   return (
-    <>
+    <ImageFullscreenProvider>
       {entries.length > 0 ? (
         <FileManagerModal
           open={maximizedEntry !== null}
@@ -119,6 +120,6 @@ export const FileManagerLayer = memo(function FileManagerLayer() {
         onRestore={maximize}
         onDismiss={requestDismiss}
       />
-    </>
+    </ImageFullscreenProvider>
   );
 });

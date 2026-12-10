@@ -158,6 +158,33 @@ pub fn is_folder_method(method: &str) -> bool {
     )
 }
 
+/// The file manager's reads of an open vault: a file's bytes by range (the
+/// editor's, an image's, a PDF's, and a player's, which reads all the time it
+/// plays), a whole file, the tree, a path, the search, and what an open tab or
+/// the explorer asks. Each waits for its vault's session while that session
+/// seals (an import, a close), so it stays off stdin, where `job_status`,
+/// `job_cancel`, and Close now arrive. Its writes stay on stdin, in the order
+/// they come: stdin runs a write to its end before it reads the next request,
+/// and the app sends a read that must see a write once that write answered
+/// (the phone's lanes, the same as these, keep only the second). Several
+/// threads, so a vault whose session is busy does not hold another vault's
+/// reads.
+pub fn is_read_method(method: &str) -> bool {
+    matches!(
+        method,
+        "vault_fs_read_range"
+            | "vault_fs_read"
+            | "vault_fs_list"
+            | "vault_fs_stat"
+            | "vault_fs_search"
+            | "vault_fs_problems"
+            | "vault_fs_preview_fits"
+            | "vault_fs_revision"
+            | "vault_fs_held"
+            | "vault_fs_os_path"
+    )
+}
+
 /// One vault file copied in from the operating system, the password test of
 /// a `.7z` before an import, and the file manager's deletes, whose overwrite
 /// of what they let go of can take long. Several slots, so none waits behind
@@ -196,6 +223,7 @@ pub enum HeavyLane {
     Import,
     DataFolder,
     Folder,
+    Read,
 }
 
 pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
@@ -231,6 +259,9 @@ pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
     }
     if is_folder_method(method) {
         return Some(HeavyLane::Folder);
+    }
+    if is_read_method(method) {
+        return Some(HeavyLane::Read);
     }
     None
 }
@@ -386,6 +417,40 @@ mod tests {
             Some(HeavyLane::DataFolder)
         );
         assert_eq!(heavy_lane("data_folder_apply", &empty), None);
+        // A read that waits for a busy session holds a read thread, never stdin.
+        for method in [
+            "vault_fs_read_range",
+            "vault_fs_read",
+            "vault_fs_list",
+            "vault_fs_stat",
+            "vault_fs_search",
+            "vault_fs_problems",
+            "vault_fs_preview_fits",
+            "vault_fs_revision",
+            "vault_fs_held",
+            "vault_fs_os_path",
+        ] {
+            assert_eq!(
+                heavy_lane(method, &empty),
+                Some(HeavyLane::Read),
+                "{method}"
+            );
+        }
+        // A write runs to its end on stdin before the next request is read, so
+        // a read sent after it sees it.
+        for method in [
+            "vault_fs_write",
+            "vault_fs_write_range",
+            "vault_fs_truncate",
+            "vault_fs_create_file",
+            "vault_fs_create_folder",
+            "vault_fs_ensure_folder",
+            "vault_fs_rename",
+            "vault_fs_move",
+            "vault_fs_held_restore",
+        ] {
+            assert_eq!(heavy_lane(method, &empty), None, "{method}");
+        }
         // Progress and stop answer at once, beside the job they name.
         assert_eq!(heavy_lane("job_status", &empty), None);
         assert_eq!(heavy_lane("job_cancel", &empty), None);
@@ -432,6 +497,7 @@ mod tests {
             "importFiles" => HeavyLane::Import,
             "dataFolder" => HeavyLane::DataFolder,
             "folder" => HeavyLane::Folder,
+            "read" => HeavyLane::Read,
             other => panic!("CoreLanes has no lane {other} the daemon knows"),
         }
     }

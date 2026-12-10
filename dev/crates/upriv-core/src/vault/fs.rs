@@ -573,16 +573,26 @@ pub enum PreviewKind {
     Text,
     Image,
     Pdf,
+    /// Audio or video, played by range.
+    Media,
 }
 
+/// RAM a player holds ahead of where it plays: the phone's player buffers at
+/// most this much (`UprivMediaView`), and the desktop's keeps a window of the
+/// same order.
+const MEDIA_STREAM_RAM_BYTES: u64 = 32 * 1024 * 1024;
+
 impl PreviewKind {
-    /// RAM a preview holds per byte of the file. Text and images: the base64
-    /// on its way to the UI and the UTF-16 text or data URL the viewer keeps.
-    /// A PDF: the one buffer of the file's length the viewer fills by range.
-    fn ram_per_byte(self) -> u64 {
+    /// RAM a preview of a file of `size` bytes holds. Text and images: the
+    /// base64 on its way to the UI and the UTF-16 text or data URL the viewer
+    /// keeps, four bytes per byte. A PDF: the one buffer of the file's length
+    /// the viewer fills by range. Audio and video: the player's window,
+    /// whatever the file's size.
+    fn ram_needed(self, size: u64) -> u64 {
         match self {
-            Self::Text | Self::Image => 4,
-            Self::Pdf => 1,
+            Self::Text | Self::Image => size.saturating_mul(4),
+            Self::Pdf => size,
+            Self::Media => MEDIA_STREAM_RAM_BYTES,
         }
     }
 }
@@ -591,9 +601,7 @@ impl PreviewKind {
 const PREVIEW_RAM_SPARE: u64 = 64 * 1024 * 1024;
 
 fn preview_fits(size: u64, kind: PreviewKind, available: Option<u64>) -> bool {
-    let needed = size
-        .saturating_mul(kind.ram_per_byte())
-        .saturating_add(PREVIEW_RAM_SPARE);
+    let needed = kind.ram_needed(size).saturating_add(PREVIEW_RAM_SPARE);
     available.is_none_or(|free| needed <= free)
 }
 
@@ -2889,8 +2897,39 @@ mod tests {
     }
 
     #[test]
+    fn a_media_preview_needs_the_players_window_whatever_the_size() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let needed = MEDIA_STREAM_RAM_BYTES + PREVIEW_RAM_SPARE;
+        for size in [0, 1, 64 * GIB, u64::MAX] {
+            assert!(
+                preview_fits(size, PreviewKind::Media, Some(needed)),
+                "{size}"
+            );
+            assert!(
+                !preview_fits(size, PreviewKind::Media, Some(needed - 1)),
+                "{size}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_preview_kind_reads_its_lowercase_name() {
+        for (name, kind) in [
+            ("text", PreviewKind::Text),
+            ("image", PreviewKind::Image),
+            ("pdf", PreviewKind::Pdf),
+            ("media", PreviewKind::Media),
+        ] {
+            let read: PreviewKind = serde_json::from_value(serde_json::json!(name)).unwrap();
+            assert_eq!(read, kind);
+        }
+        assert!(serde_json::from_value::<PreviewKind>(serde_json::json!("video")).is_err());
+    }
+
+    #[test]
     fn a_system_that_hides_free_ram_gets_the_read() {
         assert!(preview_fits(u64::MAX, PreviewKind::Pdf, None));
+        assert!(preview_fits(u64::MAX, PreviewKind::Media, None));
     }
 
     #[test]

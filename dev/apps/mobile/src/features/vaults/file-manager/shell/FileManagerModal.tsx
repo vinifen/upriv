@@ -152,15 +152,18 @@ export function FileManagerModal({
     return () => releaseOpenModal();
   }, [open]);
 
+  const back = useRef({ onMinimize, suspendMinimize });
+  back.current = { onMinimize, suspendMinimize };
+  // Registered once per opening, so a viewer that fills the screen over it,
+  // registered after, takes Back first.
   useEffect(() => {
     if (!open) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (suspendMinimize) return true;
-      onMinimize();
+      if (!back.current.suspendMinimize) back.current.onMinimize();
       return true;
     });
     return () => sub.remove();
-  }, [open, onMinimize, suspendMinimize]);
+  }, [open]);
 
   if (!mounted) return null;
 

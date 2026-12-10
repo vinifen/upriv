@@ -72,6 +72,8 @@ export type UprivCoreNativeModule = {
   revealInFileManager(osPath: string): void;
   /** The third-party notices the APK carries, from its assets. */
   thirdPartyNotices(): Promise<string>;
+  /** Hides or shows the status and navigation bars, while an image fills the screen. */
+  setSystemBarsHidden(hidden: boolean): Promise<void>;
   /**
    * Stream one `content://` file into an open vault as `name` in the folder
    * `parentPath`, as the job `job` (`job_cancel` stops it).
@@ -156,4 +158,54 @@ export function getUprivPdfView(): ComponentType<UprivPdfViewProps> | null {
     ? requireNativeViewManager<UprivPdfViewProps>("UprivCore")
     : null;
   return pdfView;
+}
+
+/** What `UprivMediaView` reports, each as `nativeEvent`. */
+export interface UprivMediaViewEvents {
+  /** The file opened, and plays when asked. */
+  onReady: Record<string, never>;
+  onPlayingChange: { playing: boolean };
+  /** Where it is, in seconds: each second while it plays, and on a pause, a seek, and the end (0). */
+  onPosition: { seconds: number };
+  /** A video whose picture this phone cannot show: its sound plays. */
+  onNoPicture: Record<string, never>;
+  /** `unsupported`: a format the player cannot take. `read_failed`: core could not read it. */
+  onFailed: { kind: "unsupported" | "read_failed" };
+}
+
+/** Commands of a mounted `UprivMediaView`. */
+export interface UprivMediaViewHandle {
+  enterFullscreen(): Promise<void>;
+  exitFullscreen(): Promise<void>;
+}
+
+export type UprivMediaViewProps = ViewProps & {
+  ref?: Ref<UprivMediaViewHandle>;
+  vaultId: string;
+  /** The vault file the player reads, by range, through Kotlin. */
+  path: string;
+  size: number;
+  kind: "video" | "audio";
+  /** The second it starts at. */
+  start: number;
+  /** False while its file manager is hidden: it pauses. */
+  active: boolean;
+} & {
+  [Name in keyof UprivMediaViewEvents]: (event: {
+    nativeEvent: UprivMediaViewEvents[Name];
+  }) => void;
+};
+
+let mediaView: ComponentType<UprivMediaViewProps> | null | undefined;
+
+/**
+ * The native audio and video player (`UprivMediaView.kt`, Media3). `null`
+ * without the native module (Expo Go).
+ */
+export function getUprivMediaView(): ComponentType<UprivMediaViewProps> | null {
+  if (mediaView !== undefined) return mediaView;
+  mediaView = isNativeBridgeAvailable()
+    ? requireNativeViewManager<UprivMediaViewProps>("UprivMedia")
+    : null;
+  return mediaView;
 }

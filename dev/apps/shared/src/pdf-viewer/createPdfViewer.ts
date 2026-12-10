@@ -14,6 +14,7 @@ import {
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { PDF_RANGE_BYTES, readCoveringRange } from "../domain/file-manager/pdfRanges";
 import { clampPdfPage, clampPdfZoom, type PdfZoom } from "../domain/file-manager/pdfView";
+import { wheelZoomFactor } from "../domain/file-manager/zoom";
 import "./pdfViewer.css";
 
 /**
@@ -29,10 +30,6 @@ const DRAW_MARGIN = "100% 0px";
 const KEEP_MARGIN = "300% 0px";
 /** Space around the pages, in CSS px (`.upriv-pdf-pages` in `pdfViewer.css`). */
 const PAGES_PADDING_PX = 16;
-/** Ctrl and the wheel zoom by this much per pixel of travel, compounding. */
-const WHEEL_ZOOM_PER_PX = 0.002;
-/** A wheel that reports lines moves about this many pixels per line. */
-const WHEEL_LINE_PX = 33;
 
 /** Why the viewer stopped: a read of the file failed, or pdf.js cannot read it as a PDF. */
 export type PdfViewerFailure = { kind: "read"; error: unknown } | { kind: "invalid" };
@@ -586,9 +583,10 @@ class PdfViewerCore implements PdfViewer {
   readonly #onWheel = (event: WheelEvent) => {
     if (!(event.ctrlKey || event.metaKey) || !this.#slots.length) return;
     event.preventDefault();
-    const pixels =
-      event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * WHEEL_LINE_PX : event.deltaY;
-    this.#wheelFactor *= Math.exp(-pixels * WHEEL_ZOOM_PER_PX);
+    this.#wheelFactor *= wheelZoomFactor(
+      event.deltaY,
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE,
+    );
     if (!this.#wheelAnchor) {
       const rect = this.#scroller.getBoundingClientRect();
       this.#wheelAnchor = this.#anchorAt(event.clientX - rect.left, event.clientY - rect.top);

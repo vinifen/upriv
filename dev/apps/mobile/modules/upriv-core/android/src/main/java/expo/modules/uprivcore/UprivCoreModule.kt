@@ -6,6 +6,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Coroutine
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
@@ -244,6 +245,13 @@ class UprivCoreModule : Module() {
       requireContext().assets.open("third-party-notices.txt").bufferedReader().use { it.readText() }
     }
 
+    // ---- Viewers ----------------------------------------------------
+
+    /** Hides or shows the status and navigation bars while an image fills the screen. */
+    AsyncFunction("setSystemBarsHidden") { hidden: Boolean ->
+      appContext.currentActivity?.window?.let { setSystemBarsHidden(it, hidden) }
+    }.runOnQueue(Queues.MAIN)
+
     // ---- PDF viewer -------------------------------------------------
 
     /** A PDF of an open vault in pdf.js, read by range from core (`UprivPdfView`). */
@@ -315,13 +323,16 @@ private val PROBE_METHODS = setOf("vault_close_phase", "vault_close_hurry")
  * lane for everything else. Argon2, close, keys, delete, the blobs update,
  * and pack are one thread each. File import, which the file manager's deletes
  * share, uses up to two threads, the phone cap in `import_slots_for`. A
- * one-core phone uses one thread.
+ * one-core phone uses one thread. The file manager's reads (a range for a PDF
+ * or a player, a whole file, the tree, a search) have four threads, so a read
+ * that waits for a busy session holds neither the light lane nor another
+ * vault's reads.
  *
  * Method names match `is_argon2_bound_method`, `is_lifecycle_io_method`,
  * `is_keys_io_method`, `is_delete_io_method`, `is_blobs_update_io_method`,
- * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`, and
- * `is_folder_method`. A `wire.rs` test reads [dispatcher] and [laneFor] and
- * fails when a method's lane differs.
+ * `is_import_io_method`, `is_pack_io_method`, `is_data_folder_io_method`,
+ * `is_folder_method`, and `is_read_method`. A `wire.rs` test reads
+ * [dispatcher] and [laneFor] and fails when a method's lane differs.
  */
 internal object CoreLanes {
   private fun single(name: String): CoroutineDispatcher =
@@ -349,6 +360,21 @@ internal object CoreLanes {
   private val folder: CoroutineDispatcher =
     Executors.newFixedThreadPool(FOLDER_LANE_SLOTS) { runnable ->
       Thread(runnable, "upriv-folder-${folderNames.getAndIncrement()}").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+  private val readNames = AtomicInteger()
+
+  /** Same as the desktop core's read lane. Declared before the pool, as [FOLDER_LANE_SLOTS]. */
+  private const val READ_LANE_SLOTS = 4
+
+  /**
+   * The file manager's reads, each of which waits for its vault's session
+   * while that session seals: same as `is_read_method`. Its writes stay on
+   * the light lane, in the order they come; a read that must see a write is
+   * sent once that write answered.
+   */
+  private val read: CoroutineDispatcher =
+    Executors.newFixedThreadPool(READ_LANE_SLOTS) { runnable ->
+      Thread(runnable, "upriv-read-${readNames.getAndIncrement()}").apply { isDaemon = true }
     }.asCoroutineDispatcher()
   private val importNames = AtomicInteger()
   val importFiles: CoroutineDispatcher =
@@ -388,6 +414,9 @@ internal object CoreLanes {
     "backup_promote", "backup_rename", "backup_folder_forget",
     "vault_disk_usage", "data_folder_size", "import_room",
     "clipboard_check_expired" -> folder
+    "vault_fs_read_range", "vault_fs_read", "vault_fs_list", "vault_fs_stat",
+    "vault_fs_search", "vault_fs_problems", "vault_fs_preview_fits",
+    "vault_fs_revision", "vault_fs_held", "vault_fs_os_path" -> read
     else -> light
   }
 

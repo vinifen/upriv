@@ -271,8 +271,8 @@ encrypted_dir / upriv_plain:
 | RF-33 | Session keys stay in RAM. Lock flushes with those keys | P0 |
 | RF-35 | **Auto-close per vault:** `[auto_close]` in `vaults/<id>/config.toml` | P1 |
 | RF-36 | Auto-close after `idle_minutes` with no activity inside Upriv. The clock is the device time. The interval is 1 to 1440 minutes. One vault failing does not reset the others | P1 |
-| RF-37 | Activity that resets the clock is input inside Upriv. Focus, returning to the app, and edits in the mounted folder do not reset it | P1 |
-| RF-38 | One notice 60 seconds before idle auto-close (30 seconds when idle is 1 minute). Fixed; not a vault setting | P2 |
+| RF-37 | Activity that resets the clock is input inside Upriv, and audio or video playing in its file manager. Focus, returning to the app, paused playback, and edits in the mounted folder do not reset it | P1 |
+| RF-38 | One notice 60 seconds before idle auto-close (30 seconds when idle is 1 minute), which leaves full screen so it shows. Fixed; not a vault setting | P2 |
 | RF-39 | Auto-close uses the same close as a user close: flush `store/`, unmount, drop the session. No `.7z` pack | P0 |
 | RF-40 | Global default: `enabled = false` if section missing | P0 |
 | RF-41 | `upriv_plain` close and discard overwrite the plaintext folder before delete | P1 |
@@ -396,6 +396,7 @@ The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8,
 | RF-A08 | A volume that stops answering shows the reconnect screen (`unreachable`); a session lost with it is a dirty close (recovery A) on the next unlock | P1 |
 | RF-A09 | Plan B: user-exported `{display_name}-sevenzip.7z` opens with ZArchiver / similar without Upriv (an export, not rest) | P0 |
 | RF-A10 | Do not support "portable app" as extracted APK folder on HD (APK → install only) | — |
+| RF-A11 | From Android 13, the recent apps screen shows no picture of Upriv's window; screenshots and screen recording stay allowed. Earlier Android keeps the picture, since only `FLAG_SECURE`, which blocks screenshots too, would hide it | P1 |
 
 **Android UX summary**
 
@@ -509,6 +510,8 @@ Opened by **`action.settings`** on vault row.
 | RF-UI-19 | **File manager — group selection:** several explorer rows selected at once, as in VS Code on desktop (Ctrl/⌘, Shift, arrows, Ctrl/⌘+A, Esc, Delete) and through a selection mode with checkboxes on the phone; a group's menu (Save all, Send to folder / Remove from folder, Copy paths, Delete) and a group's drag act on its top-most items in one call and one seal; the group lives in RAM only (SDD §9.5) | P1 |
 | RF-UI-20 | **File manager — PDF tabs:** a `.pdf` opens as pages read by range in RAM (pdf.js; on the phone in a WebView with no cache or file access), never written to a file, with no Save or Print of the viewer's own; page {page} of {count}, zoom, Fit width, text selection and copy; the PDF's own password asked in the pane and kept only by the viewer; each PDF's page and zoom kept per file. No search, outline, clickable links, forms, or print (SDD §9.5) | P1 |
 | RF-UI-21 | **File manager — hidden blocks:** in Read, a fenced block whose info string starts with `*` (```` ```* ````, ```` ```*label ````, or ```` ```* label ````, SDD §9.5) shows `********` with an eye to show it and Copy that copies the real text; the leading `*` is dropped from the displayed label; Read's search never finds its text; it is a screen mask, not encryption. The welcome `README.md` carries unlabeled and labeled examples | P1 |
+| RF-UI-22 | **File manager — image tabs:** an image opens whole (Fit, never above 100%); the path bar holds zoom − and +, the zoom shown, Fit (pressed again, back to the zoom before), and full screen; Ctrl/⌘+wheel (desktop) or a pinch (phone) zooms around the pointer or the fingers, a drag moves a zoomed image, and a double-click or double tap goes from Fit to a close-up and back. Full screen holds the image and its controls: Esc leaves on desktop; on the phone Back leaves, a tap shows or hides the bar, and the system bars hide. The zoom is not kept. The image is read into RAM, never written to a file (SDD §9.5) | P1 |
+| RF-UI-23 | **File manager — audio and video tabs:** video (`.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`, `.avi`, `.3gp`) and audio (`.mp3`, `.m4a`, `.m4b`, `.aac`, `.flac`, `.wav`, `.ogg`, `.oga`, `.opus`, `.weba`) play by range from RAM, never through a file, a cache, or a download, with the platform player's own controls (Chromium's on desktop, Media3's on Android); a video fills the screen from the path bar; audio, and a video with no picture, play in a compact layout. Each file goes on where it was, in the same session or a later one: the vault's workspace keeps that per file in whole seconds, a file that ended starts at the start, and so does a file that changed while its tab was open. Playback pauses when its file manager is hidden or its tab closes, and on the phone when Upriv leaves the screen, another app takes the sound, or headphones are unplugged; nothing plays in the background, and nothing shows on the lock screen, in the notifications, in the system's media controls, or on another device (no casting, no picture-in-picture). Playing counts as activity for auto-close; paused does not. A file the player cannot play says so and offers Send to folder or Show in unlocked folder; Upriv opens no other player. Screen capture stays allowed (SDD §9.5) | P1 |
 
 ### 3.7.5 File manager — minimized dock
 
@@ -693,7 +696,7 @@ Suggested Rust modules: `upriv_core::store`, `::session`, `::plain`.
 | **`session`** | Virtual mount + keys in RAM (`encrypted_dir`) |
 | **`plain`** | Plaintext unlocked folder on disk while `upriv_plain` is open |
 | **Unlocked folder** | The folder on a device where an open vault's files appear to other apps: `{folder}/upriv-unlocked/{vault name}` |
-| **Workspace** | The in-app file manager's working area for one vault (open tabs, expanded folders, unsaved edits, view choices), kept in `.upriv-workspace.json` |
+| **Workspace** | The in-app file manager's working area for one vault (open tabs, expanded folders, unsaved edits, view choices, where each audio or video file was), kept in `.upriv-workspace.json` |
 | **Device group** | What one folder list keeps for one device: its system, rows, and selection. The screen names the device by its system and the first 5 characters of its ID |
 | Close vault | Flush session into `store/` → unmount → zeroize RAM |
 | `open` | Active `session` (runtime) |

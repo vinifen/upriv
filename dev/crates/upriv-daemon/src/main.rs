@@ -25,6 +25,11 @@
 //!   an unlocked folder's attach, the backup folders). Several threads, so the
 //!   rows of a list check side by side; a folder that stopped answering holds
 //!   one of them, never stdin.
+//! - `upriv-read`: the file manager's reads (a file's bytes by range for the
+//!   editor, an image, a PDF, or a player; a whole file, the tree, a path, the
+//!   search). A read waits for its vault's session while it seals; four
+//!   threads, so that wait holds neither stdin nor another vault's reads. The
+//!   file manager's writes stay on stdin, in the order they come.
 //!
 //! Light RPCs stay on the stdin loop, so `job_status` and `job_cancel` answer
 //! beside every job. Electron matches responses by `id`. One Argon2 at a time:
@@ -134,6 +139,10 @@ fn run_request_caught(id: u64, method: String, params: serde_json::Value) -> Wir
 /// side while a stuck drive holds one.
 const FOLDER_LANE_SLOTS: usize = 4;
 
+/// Threads of the read lane: one vault's reads go on while another vault's
+/// wait for its session, even with a player's reads among those waiting.
+const READ_LANE_SLOTS: usize = 4;
+
 fn spawn_worker_pool(
     count: usize,
     thread_name: &'static str,
@@ -233,6 +242,8 @@ fn run() -> io::Result<()> {
         spawn_named_worker("upriv-data-folder", Arc::clone(&stdout));
     let (folder_tx, folder_joins) =
         spawn_worker_pool(FOLDER_LANE_SLOTS, "upriv-folder", Arc::clone(&stdout));
+    let (read_tx, read_joins) =
+        spawn_worker_pool(READ_LANE_SLOTS, "upriv-read", Arc::clone(&stdout));
     let import_count = upriv_core::import_slots();
     let (import_tx, import_joins) =
         spawn_worker_pool(import_count, "upriv-import", Arc::clone(&stdout));
@@ -364,6 +375,7 @@ fn run() -> io::Result<()> {
                         HeavyLane::Import => &import_tx,
                         HeavyLane::DataFolder => &data_folder_tx,
                         HeavyLane::Folder => &folder_tx,
+                        HeavyLane::Read => &read_tx,
                     };
                     if tx.send(HeavyJob::Request { id, method, params }).is_err() {
                         let _ = write_out(&stdout, &internal_error_response(id));
@@ -420,12 +432,15 @@ fn run() -> io::Result<()> {
         log_stderr(format_args!("data-folder worker join panicked: {error:?}"));
     }
     // A call stuck on a dead drive must not hold the core open: these workers
-    // are left to the process exit rather than joined.
-    for _ in 0..folder_joins.len() {
-        let _ = folder_tx.send(HeavyJob::Shutdown);
+    // are left to the process exit rather than joined. A read writes nothing
+    // the next launch needs.
+    for (tx, joins) in [(folder_tx, folder_joins), (read_tx, read_joins)] {
+        for _ in 0..joins.len() {
+            let _ = tx.send(HeavyJob::Shutdown);
+        }
+        drop(tx);
+        drop(joins);
     }
-    drop(folder_tx);
-    drop(folder_joins);
     for _ in 0..import_joins.len() {
         let _ = import_tx.send(HeavyJob::Shutdown);
     }

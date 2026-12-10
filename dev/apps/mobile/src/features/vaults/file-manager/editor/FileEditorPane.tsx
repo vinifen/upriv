@@ -7,8 +7,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Image, StyleSheet, Text, View } from "react-native";
-import { getUprivPdfView } from "upriv-core";
+import { StyleSheet, Text, View } from "react-native";
+import { getUprivMediaView, getUprivPdfView } from "upriv-core";
 import {
   createMarkdownParser,
   fileBaseName,
@@ -19,6 +19,7 @@ import {
   fileSearchQuery,
   findTextMatches,
   FILE_PROBLEM_BODY_I18N_KEYS,
+  isMediaLanguage,
   MARKDOWN_OUTLINE_SETTLE_MS,
   stepMatchIndex,
   vaultFileLanguageFromPath,
@@ -39,10 +40,13 @@ import { PaneResizeHandle } from "../workspace/PaneResizeHandle";
 import { CodeEditor, type CodeEditorHandle } from "./CodeEditor";
 import { EditorPathBar } from "./EditorPathBar";
 import { FileEditorSearch, type FileEditorSearchHandle } from "./FileEditorSearch";
+import { ImageViewer } from "./image/ImageViewer";
 import { MarkdownOutlinePanel, MarkdownOutlineToggle, OUTLINE_MAX_WIDTH } from "./MarkdownOutline";
 import { MarkdownPreview, type MarkdownPreviewHandle } from "./MarkdownPreview";
 import { MarkdownViewToggle } from "./MarkdownViewToggle";
+import { MediaPane } from "./media/MediaPane";
 import { PdfPane } from "./pdf/PdfPane";
+import { UnlockedFolderAction, unlockedFolderOffer } from "./UnlockedFolderAction";
 import { WordWrapToggle } from "./WordWrapToggle";
 
 interface FileEditorPaneProps {
@@ -51,20 +55,8 @@ interface FileEditorPaneProps {
   vaultName: string;
   /** Lets a touch anywhere in the file manager leave the search field. */
   searchRef: RefObject<FileEditorSearchHandle>;
-}
-
-function ImagePreview({ src, ariaLabel }: { src: string; ariaLabel: string }) {
-  const { colors } = useTheme();
-  return (
-    <View style={[styles.imageWrap, { backgroundColor: colors.surfaceContainerHigh }]}>
-      <Image
-        source={{ uri: src }}
-        accessibilityLabel={ariaLabel}
-        resizeMode="contain"
-        style={styles.image}
-      />
-    </View>
-  );
+  /** Its file manager is the one on screen: a viewer pauses or leaves full screen when not. */
+  active: boolean;
 }
 
 function EmptyState({
@@ -88,7 +80,7 @@ function EmptyState({
   );
 }
 
-export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps) {
+export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorPaneProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const {
@@ -152,17 +144,18 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
   const deferredTabPath = useDeferredValue(activeTabPath);
   const shownContent = deferredTabPath === activeTabPath ? deferredContent : content;
   const searchQuery = fileSearchQuery(workspace, activeTabPath);
+  const language = activeTabPath ? vaultFileLanguageFromPath(activeTabPath) : null;
   const isImage = activeTabPath ? isFileImage(activeTabPath) : false;
-  const isPdf = activeTabPath ? vaultFileLanguageFromPath(activeTabPath) === "pdf" : false;
-  // Expo Go has no native PDF view.
+  const isPdf = language === "pdf";
+  const isMedia = language !== null && isMediaLanguage(language);
+  // Expo Go has no native PDF view or player.
   const viewable =
     activeTabPath !== null &&
     isFileViewable(activeTabPath) &&
-    (!isPdf || getUprivPdfView() !== null);
-  const canSearch = viewable && !isImage && !isPdf;
-  const markdownFile = activeTabPath
-    ? vaultFileLanguageFromPath(activeTabPath) === "markdown"
-    : false;
+    (!isPdf || getUprivPdfView() !== null) &&
+    (!isMedia || getUprivMediaView() !== null);
+  const canSearch = viewable && !isImage && !isPdf && !isMedia;
+  const markdownFile = language === "markdown";
   const showPreview = markdownFile && fileMarkdownView(workspace, activeTabPath) === "preview";
   const codeMatches = useMemo(
     () => (canSearch && searchQuery ? findTextMatches(shownContent, searchQuery) : []),
@@ -267,34 +260,18 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
   }
 
   if (!viewable || (isImage && !loadError && !content)) {
-    const presence = fm.folderPresence?.get(activeTabPath);
-    const sendable = presence === "none";
-    const openable = fm.osFolderAvailable && !sendable;
+    const offer = unlockedFolderOffer(fm, activeTabPath);
     return fileNotice(
       t("modal.file_manager.viewer.preview_unavailable_kicker"),
       t(
-        sendable
+        offer === "send"
           ? "modal.file_manager.viewer.preview_send_body"
-          : openable
+          : offer === "show"
             ? "modal.file_manager.viewer.preview_open_body"
             : "modal.file_manager.viewer.preview_unavailable_body",
         { name: fileName },
       ),
-      sendable ? (
-        <Button
-          label={t("modal.file_manager.context.send_to_folder")}
-          variant="ghost"
-          size="sm"
-          onPress={() => void fm.sendToFolder([activeTabPath])}
-        />
-      ) : openable ? (
-        <Button
-          label={t("modal.file_manager.context.show_in_unlocked_folder")}
-          variant="ghost"
-          size="sm"
-          onPress={() => void fm.openInSystemFileManager(activeTabPath)}
-        />
-      ) : null,
+      <UnlockedFolderAction fm={fm} path={activeTabPath} />,
     );
   }
 
@@ -302,28 +279,43 @@ export function FileEditorPane({ fm, vaultName, searchRef }: FileEditorPaneProps
     return fileNotice(t("modal.file_manager.viewer.read_failed_kicker"), loadError);
   }
 
-  const pdf = fm.pdfFile(activeTabPath);
-  if (pdf) {
+  const ranged = fm.rangedFile(activeTabPath);
+  if (ranged && isPdf) {
     return (
       <PdfPane
-        key={`${activeTabPath}\0${pdf.size}\0${pdf.stamp}`}
+        key={`${activeTabPath}\0${ranged.size}\0${ranged.stamp}`}
         fm={fm}
         vaultName={vaultName}
         path={activeTabPath}
-        size={pdf.size}
+        size={ranged.size}
+      />
+    );
+  }
+
+  if (ranged && isMedia) {
+    return (
+      <MediaPane
+        key={`${activeTabPath}\0${ranged.size}\0${ranged.stamp}`}
+        fm={fm}
+        vaultName={vaultName}
+        path={activeTabPath}
+        size={ranged.size}
+        stamp={ranged.stamp}
+        active={active}
       />
     );
   }
 
   if (isImage) {
     return (
-      <View style={styles.editorColumn}>
-        <EditorPathBar vaultName={vaultName} path={activeTabPath} />
-        <ImagePreview
-          src={content}
-          ariaLabel={t("modal.file_manager.viewer.image_label", { name: fileName })}
-        />
-      </View>
+      <ImageViewer
+        key={activeTabPath}
+        vaultName={vaultName}
+        path={activeTabPath}
+        src={content}
+        name={fileName}
+        active={active}
+      />
     );
   }
 
@@ -487,12 +479,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   body: { textAlign: "center", maxWidth: 360 },
-  imageWrap: {
-    flex: 1,
-    minHeight: 0,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: spacing.md,
-  },
-  image: { width: "100%", height: "100%" },
 });

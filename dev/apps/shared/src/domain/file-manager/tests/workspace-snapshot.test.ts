@@ -332,8 +332,10 @@ describe("workspaceSnapshot", () => {
           stale: "field",
         },
         "/plain.txt": { markdownView: "source", markdownOutlineOpen: false, wordWrap: false },
-        "/photo.png": { searchQuery: "x", wordWrap: false },
-        "/clip.mp4": { searchQuery: "x" },
+        "/photo.png": { searchQuery: "x", wordWrap: false, mediaPosition: 30 },
+        "/clip.mp4": { searchQuery: "x", pdfPage: 2 },
+        "/song.mp3": { wordWrap: false, pdfZoom: 2 },
+        "/old.wmv": { searchQuery: "x", mediaPosition: 30 },
         "/bad.md": {
           markdownView: "code",
           markdownOutlineOpen: "no",
@@ -374,6 +376,45 @@ describe("workspaceSnapshot", () => {
       "/fit.pdf": { pdfPage: 3 },
       "/first.pdf": { pdfZoom: 2 },
       "/note.md": { wordWrap: false },
+    });
+  });
+
+  it("keeps where an audio or video file was, in whole seconds past the start, and nothing else of it", () => {
+    const raw = JSON.stringify({
+      format_version: 1,
+      openTabs: [],
+      activeTabPath: null,
+      expandedPaths: ["/"],
+      selectedPath: null,
+      explorerCollapsed: false,
+      files: {
+        "/trip.mp4": { mediaPosition: 754, wordWrap: false, pdfPage: 2 },
+        "/book.m4b": { mediaPosition: 41_000 },
+        "/start.mp3": { mediaPosition: 0 },
+        "/half.ogg": { mediaPosition: 12.5 },
+        "/back.webm": { mediaPosition: -3 },
+        "/word.wav": { mediaPosition: "754" },
+        "/note.md": { mediaPosition: 30, wordWrap: false },
+        "/book.pdf": { mediaPosition: 30, pdfPage: 4 },
+      },
+    });
+
+    expect(parseWorkspaceSnapshot(raw)?.files).toEqual({
+      "/trip.mp4": { mediaPosition: 754 },
+      "/book.m4b": { mediaPosition: 41_000 },
+      "/note.md": { wordWrap: false },
+      "/book.pdf": { pdfPage: 4 },
+    });
+  });
+
+  it("writes where a player was, and leaves out a file back at its start", () => {
+    const state = {
+      ...createDefaultWorkspaceState(),
+      fileStates: { "/trip.mp4": { mediaPosition: 754 }, "/song.mp3": { mediaPosition: 0 } },
+    };
+
+    expect(workspaceSnapshotFromState(state).files).toEqual({
+      "/trip.mp4": { mediaPosition: 754 },
     });
   });
 

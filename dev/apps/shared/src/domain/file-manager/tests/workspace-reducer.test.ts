@@ -585,6 +585,32 @@ describe("vaultWorkspaceReducer", () => {
     expect(state.fileStates["/folder/doc.md"]).toBeUndefined();
   });
 
+  it("keeps where an audio or video file was past its tab, through a rename, until a delete", () => {
+    let state = vaultWorkspaceReducer(createDefaultWorkspaceState(), {
+      type: "open_file",
+      path: "/films/trip.mp4",
+    });
+    state = vaultWorkspaceReducer(state, {
+      type: "set_file_media_position",
+      path: "/films/trip.mp4",
+      seconds: 754,
+    });
+    const once = state;
+    state = vaultWorkspaceReducer(state, {
+      type: "set_file_media_position",
+      path: "/films/trip.mp4",
+      seconds: 754,
+    });
+    expect(state).toBe(once);
+    state = vaultWorkspaceReducer(state, { type: "close_tab", path: "/films/trip.mp4" });
+    expect(state.fileStates["/films/trip.mp4"]?.mediaPosition).toBe(754);
+    state = vaultWorkspaceReducer(state, { type: "remap_paths", map: { "/films": "/trips" } });
+    expect(state.fileStates["/trips/trip.mp4"]?.mediaPosition).toBe(754);
+    expect(state.fileStates["/films/trip.mp4"]).toBeUndefined();
+    state = vaultWorkspaceReducer(state, { type: "remove_paths", paths: ["/trips/trip.mp4"] });
+    expect(state.fileStates["/trips/trip.mp4"]).toBeUndefined();
+  });
+
   it("sets the tree split percent per vault and ignores a repeat", () => {
     let state = createDefaultWorkspaceState();
     expect(state.treeSplitPercent).toBeNull();

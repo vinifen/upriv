@@ -71,15 +71,20 @@ export interface MovedPath {
 /** What each asked path is now (`vault_fs_stat`): a file, a folder, or gone (`null`). */
 export type PathKinds = ReadonlyMap<string, FileTreeNodeType | null>;
 
-export type VaultFileLanguage = "markdown" | "text" | "shell" | "env" | "image" | "pdf" | "binary";
+export type VaultFileLanguage =
+  "markdown" | "text" | "shell" | "env" | "image" | "pdf" | "video" | "audio" | "binary";
 
 export interface VaultFileContent {
   content: string;
   language: VaultFileLanguage;
 }
 
-/** How the file manager shows a file, which sets the RAM core weighs its preview at. */
-export type PreviewKind = "text" | "image" | "pdf";
+/**
+ * How the file manager shows a file, which sets the RAM core weighs its
+ * preview at: text and images whole, a PDF by its length, audio and video by
+ * the player's window, whatever their length.
+ */
+export type PreviewKind = "text" | "image" | "pdf" | "media";
 
 /**
  * `vault_fs_preview_fits`: whether free RAM holds the file's preview, its size,

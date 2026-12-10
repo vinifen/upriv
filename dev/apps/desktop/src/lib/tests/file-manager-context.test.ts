@@ -20,9 +20,13 @@ const notes = openVault("notes", "Notes");
 const work = openVault("work", "Work");
 
 const syncPlainFolder = vi.fn(async () => undefined);
+const setFileContent = vi.fn<VaultFileSystemService["setFileContent"]>(async () => 1);
 const fs = {
   resetSession: () => undefined,
   syncPlainFolder,
+  statPaths: async (_vaultId: string, paths: readonly string[]) =>
+    new Map(paths.map((path) => [path, "file" as const])),
+  setFileContent,
 } as unknown as VaultFileSystemService;
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -146,5 +150,31 @@ describe("FileManagerProvider", () => {
     await result.current.controller.refreshAll(["notes"]);
     expect(refreshNotes).not.toHaveBeenCalled();
     expect(syncPlainFolder).toHaveBeenCalledWith("notes");
+  });
+
+  it("puts what a file manager holds into its layout before a flush or a dismiss writes it", async () => {
+    setFileContent.mockClear();
+    const { result } = renderFileManager();
+    const { controller } = result.current;
+    act(() => controller.openFromVault(notes));
+    act(() => controller.dispatchWorkspace("notes", { type: "open_file", path: "/trip.mp4" }));
+    let seconds = 754;
+    controller.handleLayoutFlush("notes", () =>
+      controller.dispatchWorkspace("notes", {
+        type: "set_file_media_position",
+        path: "/trip.mp4",
+        seconds,
+      }),
+    );
+    const written = () => JSON.parse(String(setFileContent.mock.lastCall?.[2])).files;
+
+    await act(() => controller.flushWorkspaceSnapshot("notes"));
+    expect(written()).toEqual({ "/trip.mp4": { mediaPosition: 754 } });
+
+    seconds = 800;
+    act(() => controller.dismiss("notes"));
+    await act(() => controller.flushWorkspaceSnapshot("notes"));
+    expect(setFileContent).toHaveBeenCalledTimes(2);
+    expect(written()).toEqual({ "/trip.mp4": { mediaPosition: 800 } });
   });
 });

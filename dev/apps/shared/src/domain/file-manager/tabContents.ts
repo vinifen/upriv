@@ -8,10 +8,10 @@ import type { VaultWorkspaceState } from "./workspaceTypes";
 export type TabContent =
   | { state: "loaded"; text: string; revision: number }
   /**
-   * A PDF, read by range while it shows: only its size and stamp are kept, and
-   * the viewer loads it again when either changes.
+   * A PDF, audio, or video, read by range while it shows: only its size and
+   * stamp are kept, and the viewer loads it again when either changes.
    */
-  | { state: "pdf"; size: number; stamp: string; revision: number }
+  | { state: "ranged"; size: number; stamp: string; revision: number }
   /** `problem` when core found the file's data missing or damaged. */
   | { state: "failed"; revision: number; problem?: FileProblem }
   /** Over the preview cap or free RAM. Kept until the tab closes, so it is not read again. */

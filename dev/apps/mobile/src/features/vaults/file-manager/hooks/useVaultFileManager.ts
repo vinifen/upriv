@@ -68,6 +68,7 @@ import {
   useExplorerSearch,
   useFileDeleteJobs,
   useFolderFallback,
+  useMediaPositions,
   useOpenTabContents,
   useOsFolderReady,
   useOsFolderSync,
@@ -121,7 +122,8 @@ export function useVaultFileManager({
   const fs = useVaultFileSystemService();
   const vaultService = useVaultService();
   const jobs = useJobService();
-  const { setImportInFlight, handleImportCancel, handleRefresh } = useFileManager();
+  const { setImportInFlight, handleImportCancel, handleRefresh, handleLayoutFlush } =
+    useFileManager();
   const vaultId = entry.vaultId;
   const workspace = entry.workspace;
   const {
@@ -1320,11 +1322,11 @@ export function useVaultFileManager({
     [contents, fs, vaultId],
   );
   const isFileImage = useCallback((path: string) => fs.isFileImage(vaultId, path), [fs, vaultId]);
-  /** A PDF tab's size and stamp once core answered for it; the native view reads it by range. */
-  const pdfFile = useCallback(
+  /** A PDF, audio, or video tab's size and stamp once core answered for it; its bytes are read by range. */
+  const rangedFile = useCallback(
     (path: string) => {
       const content = contents[path];
-      return content?.state === "pdf" ? { size: content.size, stamp: content.stamp } : null;
+      return content?.state === "ranged" ? { size: content.size, stamp: content.stamp } : null;
     },
     [contents],
   );
@@ -1337,6 +1339,20 @@ export function useVaultFileManager({
     (path: string, code: string) =>
       showReadFailed(path, code === VAULT_ERROR_CODES.FILE_UNREADABLE ? "damaged" : null),
     [showReadFailed],
+  );
+  /**
+   * The player could not read or decode a file: the tree is fetched again, so
+   * a file core found damaged on the way shows as such in its tab.
+   */
+  const mediaFailed = useCallback(() => {
+    void syncTree().catch(() => undefined);
+  }, [syncTree]);
+  const { mediaPosition, keepMediaPosition, saveMediaPosition, saveMediaPositions } =
+    useMediaPositions(workspace, dispatch);
+  // A dismiss or a close writes the layout with where each player is.
+  useEffect(
+    () => handleLayoutFlush(vaultId, saveMediaPositions),
+    [handleLayoutFlush, saveMediaPositions, vaultId],
   );
   const isImportPending = useCallback(
     (path: string) => unresolvedImportPaths.has(path),
@@ -1366,8 +1382,12 @@ export function useVaultFileManager({
     isFileEditable,
     isFileViewable,
     isFileImage,
-    pdfFile,
+    rangedFile,
     pdfReadFailed,
+    mediaFailed,
+    mediaPosition,
+    keepMediaPosition,
+    saveMediaPosition,
     isImportPending,
     isImportProcessing,
     /** Same sets as the two checks above, for the explorer's rows. */
