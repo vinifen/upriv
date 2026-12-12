@@ -67,6 +67,8 @@ function roleCopy(
       return { icon: "lock-open", label: "action.unlock", aria: "action.unlock" };
     case "continue_delete":
       return { icon: "trash", label: "action.continue_delete", aria: "action.continue_delete" };
+    case "too_new":
+      return { icon: "warning", label: "vault.status.too_new", aria: "vault.status.too_new" };
     case "busy":
       return {
         icon: "lock-open",
@@ -79,8 +81,9 @@ function roleCopy(
 /**
  * The row's open/close button. While the row's work can stop it is Stop, in
  * the same place, Cancel while a delete of the vault or of its backups waits,
- * and Continue on a delete that did not finish. A press goes through the
- * row's arming, so it may wait for a second press (System settings).
+ * Continue on a delete that did not finish, and Needs a newer Upriv, inert,
+ * on a row a newer Upriv's file holds. A press goes through the row's arming,
+ * so it may wait for a second press (System settings).
  */
 export function VaultLockButton({
   vaultId,
@@ -110,7 +113,10 @@ export function VaultLockButton({
   const resumeOpenCredential =
     role === "busy" && (resumeUnlock ?? isVaultOpenCredentialResumeStatus(status));
   const inert =
-    role === "stop_final" || role === "stopping" || (role === "busy" && !resumeOpenCredential);
+    role === "stop_final" ||
+    role === "stopping" ||
+    role === "too_new" ||
+    (role === "busy" && !resumeOpenCredential);
 
   const run = () => {
     if (role === "stop" || role === "cancel") press(() => onStop?.());

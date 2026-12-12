@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use upriv_core::{
     attach_unlocked_folder_with_decision, data_folder_status, device_trees, folder_status,
     forget_backup_folder, plain_record_forget, rename_backup, unlocked_destination,
-    unlocked_folder_info, AttachDecision, StatusList, VaultStorageMode,
+    unlocked_folder_info, AttachDecision, PlainRecordTarget, StatusList, VaultStorageMode,
 };
 
 use super::{err, map_core_err, ok, require_vault_root, RpcResponse};
@@ -68,7 +68,7 @@ pub(super) fn folder_status_rpc(params: Value) -> RpcResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AttachUnlockedFolderParams {
     id: String,
-    /// Names this attach for `job_status` and `job_cancel`.
+    /// Names this attach for `job_status` and `job_stop`.
     job: String,
     /// Optional explicit user decision after a `needs_confirmation` prompt.
     #[serde(default)]
@@ -156,20 +156,37 @@ pub(super) fn device_trees_rpc() -> RpcResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PlainRecordParams {
     id: String,
-    token: String,
+    /// The record that reads with this token.
+    #[serde(default)]
+    token: Option<String>,
+    /// Every record of the vault that does not read. One of the two, never
+    /// both.
+    #[serde(default)]
+    unreadable: bool,
 }
 
-/// Forget a plain-text folder on record. Its files stay as they are.
+/// Forget a plain-text folder on record, or every record of the vault that
+/// does not read. Their files stay as they are.
 pub(super) fn plain_record_forget_rpc(params: Value) -> RpcResponse {
     let parsed: PlainRecordParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
+    let target = match (parsed.token, parsed.unreadable) {
+        (Some(token), false) => PlainRecordTarget::Token(token.trim().to_string()),
+        (None, true) => PlainRecordTarget::Unreadable,
+        _ => {
+            return err(
+                "invalid_request",
+                "give either token or unreadable: true".into(),
+            )
+        }
+    };
     let root = match require_vault_root() {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match plain_record_forget(&root, parsed.id.trim(), parsed.token.trim()) {
+    match plain_record_forget(&root, parsed.id.trim(), &target) {
         Ok(()) => ok(json!(null)),
         Err(error) => map_core_err(error),
     }

@@ -1,6 +1,6 @@
 import { RpcError } from "../core-rpc/errors";
 import { normalizeVaultGroup } from "./normalize";
-import type { VaultGroup, VaultGroupListResult } from "./types";
+import type { VaultGroup } from "./types";
 
 const INVALID_RESPONSE = "invalid_response";
 
@@ -18,9 +18,9 @@ export function parseVaultGroupWire(raw: unknown): VaultGroup {
     displayName: typeof r.displayName === "string" ? r.displayName : r.id,
     order: typeof r.order === "number" ? r.order : 0,
     collapsed: r.collapsed === true,
-    groupedVaults: r.groupedVaults,
-    groupedVaultSort: r.groupedVaultSort,
-    groupedVaultSortDirection: r.groupedVaultSortDirection,
+    vaults: r.vaults,
+    vaultSort: r.vaultSort,
+    vaultSortDirection: r.vaultSortDirection,
     hidden: r.hidden,
   });
   if (!group.id) {
@@ -29,18 +29,11 @@ export function parseVaultGroupWire(raw: unknown): VaultGroup {
   return group;
 }
 
-/** Parse `vault_group_list` result. */
-export function parseVaultGroupListResult(raw: unknown): VaultGroupListResult {
+/** Parse `vault_group_list`: the groups. */
+export function parseVaultGroupList(raw: unknown): VaultGroup[] {
   if (typeof raw !== "object" || raw === null) {
     throw new RpcError(INVALID_RESPONSE, "vault_group_list: expected object", raw);
   }
   const r = raw as Record<string, unknown>;
-  const groups = Array.isArray(r.groups) ? r.groups.map(parseVaultGroupWire) : [];
-  return {
-    groups,
-    invalid: r.invalid === true,
-    droppedOrphans: typeof r.droppedOrphans === "number" ? r.droppedOrphans : 0,
-    droppedDuplicateAssignments:
-      typeof r.droppedDuplicateAssignments === "number" ? r.droppedDuplicateAssignments : 0,
-  };
+  return Array.isArray(r.groups) ? r.groups.map(parseVaultGroupWire) : [];
 }

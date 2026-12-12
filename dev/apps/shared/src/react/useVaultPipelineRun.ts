@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   CLOSING_BACKUP_STEP,
   CLOSING_ERASE_STEP,
-  isJobCancelled,
+  isJobStopped,
   newJobId,
   type JobProgress,
   type VaultPipelineKind,
@@ -207,7 +207,7 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
           const current = runRef.current;
           if (current?.vaultId !== vaultId) return;
 
-          if (isJobCancelled(error)) {
+          if (isJobStopped(error)) {
             syncRun(null);
             onStopped?.();
           } else {
@@ -276,7 +276,7 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
       if (current.errorKey || current.stoppingSince !== null) return;
       const job = current.job;
       syncRun({ ...current, stoppingSince: Date.now() });
-      void jobs.cancel(job, "user").catch((error: unknown) => {
+      void jobs.stop(job, "user").catch((error: unknown) => {
         const now = runRef.current;
         if (now?.job !== job) return;
         syncRun({ ...now, stoppingSince: null });

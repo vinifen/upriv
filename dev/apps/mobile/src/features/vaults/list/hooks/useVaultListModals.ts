@@ -51,7 +51,6 @@ export function useVaultListModals() {
   const [deleteGroup, setDeleteGroup] = useState<VaultGroup | null>(null);
   const [groupFormError, setGroupFormError] = useState<string | null>(null);
   const [groupBusy, setGroupBusy] = useState(false);
-  const [repairBusy, setRepairBusy] = useState(false);
 
   return {
     settingsOpen,
@@ -115,7 +114,5 @@ export function useVaultListModals() {
     setGroupFormError,
     groupBusy,
     setGroupBusy,
-    repairBusy,
-    setRepairBusy,
   };
 }

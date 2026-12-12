@@ -53,10 +53,10 @@ describe("insufficientRam", () => {
 describe("the message with sizes", () => {
   it("names the memory needed and what is free", () => {
     expect(insufficientRamText(short, t)).toBe(
-      "Opening this vault takes 320.0 MB of free memory, and 200.0 MB is free now. Close other programs and try again.",
+      "Unlocking this vault takes 320.0 MB of free memory, and 200.0 MB is free now. Close other programs and try again.",
     );
     expect(insufficientRamText(unread, t)).toBe(
-      "Opening this vault takes 320.0 MB of free memory, and this device could not give it. Close other programs and try again.",
+      "Unlocking this vault takes 320.0 MB of free memory, and this device could not give it. Close other programs and try again.",
     );
   });
 

@@ -15,7 +15,7 @@ interface VaultGroupRowProps {
   viewMode: VaultListViewMode;
   dragDisabled: boolean;
   isDragging: boolean;
-  /** When expanded with groupedVaults, soften bottom corners so the box reads as one unit. */
+  /** When expanded with its vaults, soften bottom corners so the box reads as one unit. */
   expanded: boolean;
   dropKey: string;
   pointerDrag: VaultListPointerDragHandlers;

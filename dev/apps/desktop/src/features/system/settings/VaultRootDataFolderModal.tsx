@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
 import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
-import { VAULT_ROOT_ERROR_CODES, dataFolderExportPending, isRpcError } from "@upriv/shared";
+import { dataFolderExportPending } from "@upriv/shared";
 import { hereDevice, useDataFolderList, useDeviceInfo } from "@upriv/shared/react";
 import { useDeviceService, useVaultRootService } from "@/platform/services";
 import {
@@ -200,7 +200,6 @@ export function VaultRootDataFolderModal({
     void (async () => {
       const applied = await vaultRoot.apply({
         changes: list.changes,
-        replacePolicy: list.replacePolicy ?? undefined,
         bootstrap: { locale: settings.ui.locale },
       });
       if (gen !== busyGen.current) return;
@@ -222,10 +221,6 @@ export function VaultRootDataFolderModal({
         if (gen !== busyGen.current) return;
         // The folder may have changed since its check: check again.
         list.retryStatuses();
-        if (isRpcError(caught) && caught.code === VAULT_ROOT_ERROR_CODES.INCOMPLETE) {
-          if (openRef.current) setConfirmOpen(false);
-          return;
-        }
         const message = t(desktopErrorI18nKey(caught, "modal.vault_root_setup.error_init"));
         if (openRef.current) {
           setConfirmOpen(false);
@@ -270,7 +265,6 @@ export function VaultRootDataFolderModal({
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
-      confirmDanger={list.replacePolicy === "delete"}
       noteKeys={list.gate.confirmNotes}
       successKey={appliedVisible ? "modal.data_folder.applied" : undefined}
       onRequestPrimary={requestApply}
@@ -318,6 +312,7 @@ export function VaultRootDataFolderModal({
           showInUse
           disabled={listLocked}
           noneChecked={exportSelected}
+          tooNewLine={t("modal.data_folder.list_too_new")}
           onEdit={onListEdit}
         />
         {exportControls ? (

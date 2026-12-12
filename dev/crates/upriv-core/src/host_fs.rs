@@ -1615,6 +1615,19 @@ fn open_bridge_file(bridge: &Bridged, rel: &str, flags: &OpenFlags) -> io::Resul
     }
 }
 
+/// The mode of a new file on Unix unless its opener names another: only its
+/// owner reads or writes it. Every file Upriv keeps is made so.
+#[cfg(unix)]
+const OWNER_ONLY_FILE_MODE: u32 = 0o600;
+
+/// The mode the system gives a new file before its umask: a file the person
+/// takes out of Upriv ([`OpenOptions::shared`]).
+#[cfg(unix)]
+const SYSTEM_DEFAULT_FILE_MODE: u32 = 0o666;
+
+/// Open `path` as `flags` say. A file made on Unix takes `unix_mode`, or
+/// [`OWNER_ONLY_FILE_MODE`] when none is named; a file of a storage-access
+/// tree, and a file on another system, has no mode.
 fn open_routed(
     path: &Path,
     flags: &OpenFlags,
@@ -1634,9 +1647,7 @@ fn open_routed(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::OpenOptionsExt;
-                if let Some(mode) = unix_mode {
-                    opts.mode(mode);
-                }
+                opts.mode(unix_mode.unwrap_or(OWNER_ONLY_FILE_MODE));
                 if let Some(custom) = unix_custom {
                     opts.custom_flags(custom);
                 }
@@ -1717,11 +1728,24 @@ impl File {
         OpenOptions::new().read(true).open(path)
     }
 
+    /// Create or truncate `path` for writing. A file made on Unix is
+    /// owner-only, as every file Upriv keeps.
     pub fn create<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
+            .open(path)
+    }
+
+    /// [`File::create`] for a file the person takes out of Upriv, such as an
+    /// export: made with the mode the system gives a new file.
+    pub fn create_shared<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .shared()
             .open(path)
     }
 
@@ -1903,6 +1927,17 @@ impl OpenOptions {
 
     pub fn create_new(&mut self, create_new: bool) -> &mut Self {
         self.flags.create_new = create_new;
+        self
+    }
+
+    /// A file this makes takes the mode the system gives a new file, not
+    /// the owner-only mode of every file Upriv keeps: for a file the person
+    /// takes out, such as an export. Only Unix has modes.
+    pub fn shared(&mut self) -> &mut Self {
+        #[cfg(unix)]
+        {
+            self.mode = Some(SYSTEM_DEFAULT_FILE_MODE);
+        }
         self
     }
 
@@ -2384,7 +2419,7 @@ mod tests {
         }
         assert_eq!(
             crate::paths::inspect_vault_root_at(logical),
-            crate::paths::VaultRootDirStatus::Unreadable
+            crate::paths::DataFolderContent::Unreadable
         );
         match crate::paths::VaultRoot::discover(logical) {
             Err(crate::UprivError::Io(error)) => assert!(super::is_unreachable(&error)),
@@ -2394,7 +2429,7 @@ mod tests {
         mounted.bridge.unreachable.store(false, Ordering::Relaxed);
         assert_eq!(
             crate::paths::inspect_vault_root_at(logical),
-            crate::paths::VaultRootDirStatus::Valid
+            crate::paths::DataFolderContent::Valid
         );
     }
 
@@ -2574,7 +2609,7 @@ mode = "encrypted_dir"
     }
 
     /// On a phone each call is a provider query, and each miss one more for
-    /// the tree's reach. An open looks once for a `held/` that is not there,
+    /// the tree's reach. An open looks once for an `unclaimed/` that is not there,
     /// and a close once for a waiting folder that is not there.
     #[test]
     fn an_open_and_a_close_look_once_for_folders_that_are_not_there() {
@@ -2610,7 +2645,7 @@ mode = "encrypted_dir"
         looks("");
 
         crate::vault::open_vault(&root, "notes", PASSWORD).unwrap();
-        assert_eq!(looks(crate::paths::HELD_DIR_NAME), 1);
+        assert_eq!(looks(crate::paths::UNCLAIMED_DIR_NAME), 1);
         crate::vault::close_vault(&root, "notes").unwrap();
         assert_eq!(looks(crate::paths::ERASING_DIR_NAME), 1);
     }

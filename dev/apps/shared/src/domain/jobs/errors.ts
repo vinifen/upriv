@@ -3,16 +3,16 @@ import { isRpcError } from "../core-rpc/errors";
 
 /** Job wire codes from `upriv-rpc` (`map_core_err`). */
 export const JOB_ERROR_CODES = {
-  /** `job_cancel` stopped the job, or Upriv is quitting. What it wrote was removed. */
-  CANCELLED: "job_cancelled",
-  /** The job is in its last step, which always finishes: `job_cancel` refused. */
+  /** `job_stop` stopped the job, or Upriv is quitting. What it wrote was removed. */
+  STOPPED: "job_stopped",
+  /** The job is in its last step, which always finishes: `job_stop` refused. */
   NOT_STOPPABLE: "job_not_stoppable",
 } as const;
 
 export type JobErrorCode = (typeof JOB_ERROR_CODES)[keyof typeof JOB_ERROR_CODES];
 
 const JOB_ERROR_I18N_KEYS = {
-  [JOB_ERROR_CODES.CANCELLED]: "error.job_cancelled",
+  [JOB_ERROR_CODES.STOPPED]: "error.job_stopped",
   [JOB_ERROR_CODES.NOT_STOPPABLE]: "error.job_not_stoppable",
 } as const satisfies Record<JobErrorCode, I18nKey>;
 
@@ -27,6 +27,6 @@ export function jobErrorI18nKey(code: JobErrorCode): I18nKey {
 }
 
 /** The job was stopped: not a failure to report. */
-export function isJobCancelled(error: unknown): boolean {
-  return isRpcError(error) && error.code === JOB_ERROR_CODES.CANCELLED;
+export function isJobStopped(error: unknown): boolean {
+  return isRpcError(error) && error.code === JOB_ERROR_CODES.STOPPED;
 }

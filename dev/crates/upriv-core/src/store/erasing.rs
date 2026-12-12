@@ -1,8 +1,8 @@
-//! The waiting folder: `vaults/<id>/erasing/`, beside `store/` and `held/`.
+//! The waiting folder: `vaults/<id>/erasing/`, beside `store/` and `unclaimed/`.
 //!
 //! A blob the open vault let go of waits here, under its file id, for an
 //! overwrite of every byte: in Overwrite everything, once its strip is on the
-//! disk; a Set-aside blob deleted for good; and a blob a Stop left before its
+//! disk; an unclaimed blob deleted for good; and a blob a Stop left before its
 //! strip. No index names an item, so nothing reads one as a file, the walk
 //! at the unlock never looks here, backups and store zips copy `store/` only,
 //! and Export data folder leaves the folder out. Vault Info counts its items

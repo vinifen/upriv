@@ -1,5 +1,5 @@
 /**
- * The unlock effort fields, Memory to open and Passes: three radios each, then
+ * The unlock effort fields, Memory to unlock and Passes: three radios each, then
  * Another amount or Another number with its own input. How Upriv reads what
  * is typed, what it saves, and what it says about it. Pure, with no React,
  * shared by desktop and mobile.

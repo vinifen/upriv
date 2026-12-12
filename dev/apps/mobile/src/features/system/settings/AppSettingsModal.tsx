@@ -17,6 +17,7 @@ import {
   appListChanges,
   appSettingsEqual,
   generatedPasswordEntropyBits,
+  holdsTooNew,
   isRpcError,
   listDraftBlocks,
   shouldBumpVaultRootEpoch,
@@ -59,7 +60,7 @@ import {
   useToast,
   useVaultRootIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
 
 const SAVED_INDICATOR_MS = 1500;
 const THEMES: UiTheme[] = ["dark", "neutral", "light"];
@@ -115,6 +116,7 @@ export function AppSettingsModal({
   );
   const vaultRootService = useVaultRootService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
+  const settingsTooNew = holdsTooNew(useTooNew(), "settings");
   const {
     settings,
     replaceSettings,
@@ -122,6 +124,7 @@ export function AppSettingsModal({
     setShowHiddenVaultsSession,
     settingsOnDisk,
     reportVaultRootIntegrityFailure,
+    getSettingsSnapshot,
   } = useAppSettingsContext();
 
   const [draft, setDraft] = useState<AppSettingsConfig | null>(null);
@@ -187,7 +190,9 @@ export function AppSettingsModal({
     let cancelled = false;
     void (async () => {
       try {
-        const resolved = await vaultRootService.resolve();
+        const resolved = await vaultRootService.resolve({
+          bootstrap: { locale: getSettingsSnapshot().ui.locale },
+        });
         if (cancelled) return;
         setResolveFailure(resolved.status === "found" ? null : vaultRootGoneRpcError());
       } catch (error) {
@@ -197,7 +202,7 @@ export function AppSettingsModal({
     return () => {
       cancelled = true;
     };
-  }, [open, vaultRootService]);
+  }, [getSettingsSnapshot, open, vaultRootService]);
 
   useEffect(() => {
     if (!open) {
@@ -360,7 +365,7 @@ export function AppSettingsModal({
         if (generation !== saveBusyGen.current) return;
         setSaveConfirmOpen(false);
         if (shouldBumpVaultRootEpoch(error)) {
-          // Context already toasted + bumped Gate epoch; dismiss so Setup/Repair is usable.
+          // Context already toasted + bumped Gate epoch; dismiss so the Gate's list is usable.
           setDraft(settings);
           if (openRef.current) handleClose();
           return;
@@ -466,13 +471,22 @@ export function AppSettingsModal({
         titleIcon="settings"
         onClose={requestClose}
         panelClassName="max-w-3xl"
-        footer={footer}
+        footer={settingsTooNew ? undefined : footer}
       >
         <View style={styles.content} {...dismissConfirmOnBodyTap}>
+          {settingsTooNew ? (
+            <Text
+              accessibilityRole="alert"
+              style={[typography.caption, { color: colors.onSurface }]}
+            >
+              {t("modal.app_settings.too_new")}
+            </Text>
+          ) : null}
           {APP_SETTINGS_SECTIONS.map((sectionId) => (
             <SettingsAccordionSection
               key={sectionId}
               title={t(`modal.app_settings.section.${sectionId}`)}
+              readOnly={settingsTooNew}
             >
               {sectionId === "language" ? (
                 <LanguageFields
@@ -879,8 +893,8 @@ function PasswordsFields({
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const vaultEntropyBits = generatedPasswordEntropyBits(config.vault_length);
-  const sevenZipEntropyBits = generatedPasswordEntropyBits(config.seven_zip_length);
+  const vaultEntropyBits = generatedPasswordEntropyBits(config.generated_vault_length);
+  const sevenZipEntropyBits = generatedPasswordEntropyBits(config.generated_seven_zip_length);
 
   return (
     <View style={styles.fields}>
@@ -899,36 +913,36 @@ function PasswordsFields({
       </FieldGroup>
 
       <FieldGroup
-        label={t("modal.app_settings.field.passwords.vault_length")}
-        hint={t("modal.app_settings.field.passwords.vault_length_help")}
+        label={t("modal.app_settings.field.passwords.generated_vault_length")}
+        hint={t("modal.app_settings.field.passwords.generated_vault_length_help")}
       >
         <IntegerInput
           min={GENERATED_PASSWORD_LENGTH_MIN}
           max={GENERATED_PASSWORD_LENGTH_MAX}
-          value={config.vault_length}
-          onChange={(vault_length) => onChange({ vault_length })}
+          value={config.generated_vault_length}
+          onChange={(generated_vault_length) => onChange({ generated_vault_length })}
         />
         <Text style={[typography.mono, { color: colors.onSurfaceVariant }]}>
           {t("modal.app_settings.field.passwords.entropy_estimate", {
-            length: String(config.vault_length),
+            length: String(config.generated_vault_length),
             bits: String(vaultEntropyBits),
           })}
         </Text>
       </FieldGroup>
 
       <FieldGroup
-        label={t("modal.app_settings.field.passwords.seven_zip_length")}
-        hint={t("modal.app_settings.field.passwords.seven_zip_length_help")}
+        label={t("modal.app_settings.field.passwords.generated_seven_zip_length")}
+        hint={t("modal.app_settings.field.passwords.generated_seven_zip_length_help")}
       >
         <IntegerInput
           min={GENERATED_PASSWORD_LENGTH_MIN}
           max={GENERATED_PASSWORD_LENGTH_MAX}
-          value={config.seven_zip_length}
-          onChange={(seven_zip_length) => onChange({ seven_zip_length })}
+          value={config.generated_seven_zip_length}
+          onChange={(generated_seven_zip_length) => onChange({ generated_seven_zip_length })}
         />
         <Text style={[typography.mono, { color: colors.onSurfaceVariant }]}>
           {t("modal.app_settings.field.passwords.entropy_estimate", {
-            length: String(config.seven_zip_length),
+            length: String(config.generated_seven_zip_length),
             bits: String(sevenZipEntropyBits),
           })}
         </Text>

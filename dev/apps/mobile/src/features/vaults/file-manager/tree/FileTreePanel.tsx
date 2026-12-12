@@ -660,7 +660,7 @@ export function FileTreePanel({ fm }: FileTreePanelProps) {
       ) : null}
       <FileDeletesBar fm={fm} />
       <FileProblemsBar fm={fm} />
-      <HeldFilesBar fm={fm} />
+      <UnclaimedFilesBar fm={fm} />
       {/*
         A long press on a row starts the drag; from then on this view owns the
         gesture, so a row drawing again or leaving the list cannot strand it.
@@ -847,7 +847,7 @@ function SelectionBar({ fm, selectable }: { fm: FileManagerApi; selectable: read
 }
 
 /**
- * The file manager's deletes, Set-aside data's Delete for good too, once they
+ * The file manager's deletes, Unclaimed data's Delete for good too, once they
  * run past one second: Deleting files…, how long core has run them (Queued
  * while they wait for their lane), and Stop, which asks first before removing
  * what was not overwritten yet as it is.
@@ -937,22 +937,24 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
   );
 }
 
-/** Data the vault set aside, and the way to the window that reviews it. */
-function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
+/** Data the vault found unclaimed, and the way to the window that reviews it. */
+function UnclaimedFilesBar({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { summary, show } = fm.held;
+  const { summary, show } = fm.unclaimed;
   if (!summary) return null;
   return (
     <View accessibilityLiveRegion="polite" style={styles.problemsBar}>
       <Icon name="archive" size={11} color={colors.onSurfaceVariant} />
       <Text style={[styles.problemsText, { color: colors.onSurfaceVariant }]}>
         {summary.files.length > 0
-          ? t("modal.file_manager.held.bar_files", { count: summary.files.length })
-          : t("modal.file_manager.held.bar_pieces", { size: formatBytes(summary.pieceBytes) })}
+          ? t("modal.file_manager.unclaimed.bar_files", { count: summary.files.length })
+          : t("modal.file_manager.unclaimed.bar_pieces", {
+              size: formatBytes(summary.pieceBytes),
+            })}
       </Text>
       <Button
-        label={t("modal.file_manager.held.review")}
+        label={t("modal.file_manager.unclaimed.review")}
         variant="ghost"
         size="sm"
         onPress={() => show(true)}

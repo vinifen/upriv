@@ -2,6 +2,7 @@ import type { I18nKey } from "../../i18n/catalog";
 import { vaultConfigEditAllowed } from "../edit-policy";
 import type { IconName } from "../icons";
 import {
+  isVaultTooNewHeld,
   resolveVaultListStatus,
   type VaultDisplayStatus,
   type VaultPipelineListStatus,
@@ -51,13 +52,15 @@ export function vaultSettingsAreaTitleKey(area: VaultSettingsAreaId): I18nKey {
  * and show its progress. Delete vault is last, and only while a delete can
  * start (`action.delete`: closed or in recovery), so an open vault has none.
  * A vault being deleted offers that window alone, so it can reopen with its
- * progress or Continue.
+ * progress or Continue. A vault a newer Upriv's file holds offers none.
  */
 export function vaultSettingsMenuEntries(
   vault: VaultRow,
   pipeline: VaultPipelineListStatus = {},
 ): readonly VaultSettingsMenuEntry[] {
-  if (resolveVaultListStatus(vault, pipeline) === "deleting") return ["delete"];
+  const status = resolveVaultListStatus(vault, pipeline);
+  if (isVaultTooNewHeld(vault, status)) return [];
+  if (status === "deleting") return ["delete"];
   const changesAllowed =
     vaultConfigEditAllowed("action.change_password", vault, pipeline) &&
     vaultConfigEditAllowed("action.change_kdf", vault, pipeline) &&
@@ -90,6 +93,12 @@ export type VaultRowControls = {
   settingsSaveBlocked: boolean;
   /** Drag handle and the order write. Same statuses as Save: a reorder is a config write. */
   dragBlocked: boolean;
+  /**
+   * A file a newer Upriv wrote holds the row (`isVaultTooNewHeld`): its
+   * button reads Needs a newer Upriv, More options hold only Info, and the
+   * Settings menu is not offered.
+   */
+  tooNew: boolean;
 };
 
 const MORE_MENU_BLOCKED = new Set<VaultDisplayStatus>(["opening", "creating", "queued"]);
@@ -139,6 +148,7 @@ export function vaultRowControls(
     settingsGearBlocked,
     settingsSaveBlocked,
     dragBlocked: settingsSaveBlocked,
+    tooNew: isVaultTooNewHeld(vault, status),
   };
 }
 

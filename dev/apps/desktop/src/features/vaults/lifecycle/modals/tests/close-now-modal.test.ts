@@ -28,7 +28,7 @@ function modal(props: Partial<Parameters<typeof CloseNowModal>[0]>) {
 }
 
 function confirm() {
-  fireEvent.click(screen.getByRole("button", { name: "modal.close_now.confirm" }));
+  fireEvent.click(screen.getByRole("button", { name: "modal.lock_now.confirm" }));
 }
 
 describe("CloseNowModal", () => {
@@ -44,40 +44,40 @@ describe("CloseNowModal", () => {
 
   it("stays closed with no target", () => {
     render(modal({ target: null }));
-    expect(screen.queryByText("modal.close_now.title")).toBeNull();
+    expect(screen.queryByText("modal.lock_now.title")).toBeNull();
   });
 
   it("says the folder is not wiped only on a plain-text vault", () => {
     const { rerender } = render(modal({}));
-    expect(screen.getByText("modal.close_now.no_backup")).toBeTruthy();
-    expect(screen.getByText("modal.close_now.changes_lost")).toBeTruthy();
-    expect(screen.queryByText("modal.close_now.not_wiped")).toBeNull();
+    expect(screen.getByText("modal.lock_now.no_backup")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.changes_lost")).toBeTruthy();
+    expect(screen.queryByText("modal.lock_now.not_wiped")).toBeNull();
     rerender(modal({ target: vault("notes", "upriv_plain") }));
-    expect(screen.getByText("modal.close_now.no_backup")).toBeTruthy();
-    expect(screen.getByText("modal.close_now.changes_lost_plain")).toBeTruthy();
-    expect(screen.getByText("modal.close_now.not_wiped")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.no_backup")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.changes_lost_plain")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.not_wiped")).toBeTruthy();
   });
 
   it("names unsaved editor tabs only when there are some", () => {
     const { rerender } = render(modal({}));
-    expect(screen.queryByText("modal.close_now.unsaved")).toBeNull();
+    expect(screen.queryByText("modal.lock_now.unsaved")).toBeNull();
     rerender(modal({ target: vault("notes", "encrypted_dir", true) }));
-    expect(screen.getByText("modal.close_now.unsaved")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.unsaved")).toBeTruthy();
   });
 
   it("lists what the quit gives up for every vault and the running work", () => {
     render(modal({ target: QUIT }));
-    expect(screen.getByText("modal.close_now.quit_title")).toBeTruthy();
-    expect(screen.getByText("modal.close_now.quit_intro")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.quit_title")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.quit_intro")).toBeTruthy();
     for (const key of [
-      "modal.close_now.quit_stops_work",
-      "modal.close_now.quit_no_backup",
-      "modal.close_now.quit_changes_lost",
-      "modal.close_now.quit_not_wiped",
+      "modal.lock_now.quit_stops_work",
+      "modal.lock_now.quit_no_backup",
+      "modal.lock_now.quit_changes_lost",
+      "modal.lock_now.quit_not_wiped",
     ]) {
       expect(screen.getByText(key)).toBeTruthy();
     }
-    expect(screen.queryByText("modal.close_now.unsaved")).toBeNull();
+    expect(screen.queryByText("modal.lock_now.unsaved")).toBeNull();
   });
 
   it("offers Don't ask again only while the setting is on, for a vault and the quit alike", () => {
@@ -95,7 +95,7 @@ describe("CloseNowModal", () => {
     confirm();
     expect(onConfirm).toHaveBeenLastCalledWith(false);
     fireEvent.click(screen.getByRole("checkbox"));
-    expect(screen.getByText("modal.close_now.dont_ask_hint")).toBeTruthy();
+    expect(screen.getByText("modal.lock_now.dont_ask_hint")).toBeTruthy();
     confirm();
     expect(onConfirm).toHaveBeenLastCalledWith(true);
   });

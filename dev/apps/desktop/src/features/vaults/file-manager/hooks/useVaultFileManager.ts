@@ -78,7 +78,7 @@ import {
   useTreeFolderPresence,
   useExplorerSearchResults,
   useVaultFileTree,
-  useVaultHeld,
+  useVaultUnclaimed,
 } from "@upriv/shared/react";
 import { useFileManager } from "../FileManagerContext";
 import { useTranslation, type I18nKey } from "@/i18n";
@@ -748,7 +748,7 @@ export function useVaultFileManager({
     () => showToast(t("modal.file_manager.toast.delete_stopped")),
     [showToast, t],
   );
-  const held = useVaultHeld(
+  const unclaimed = useVaultUnclaimed(
     fs,
     vaultId,
     { mutated: treeMutated, synced: syncTree, failed: showError, stopped: deleteStopped },
@@ -1289,7 +1289,7 @@ export function useVaultFileManager({
     (by: JobStopBy = "user") => {
       importAbortRef.current.abort();
       for (const job of importJobsRef.current) {
-        void jobs.cancel(job, by).catch(() => undefined);
+        void jobs.stop(job, by).catch(() => undefined);
       }
       setPendingImports([]);
       commitLandedImportPaths(new Set());
@@ -1520,7 +1520,7 @@ export function useVaultFileManager({
     explorerSearch,
     explorerProblems,
     fileProblem,
-    held,
+    unclaimed,
     openFile,
     createFile,
     createFolder,
@@ -1528,7 +1528,7 @@ export function useVaultFileManager({
     requestDelete,
     confirmDelete,
     stopAskingBeforeDelete,
-    /** The deletes in flight (Set-aside data's Delete for good too), for the Deleting files… line. */
+    /** The deletes in flight (Unclaimed data's Delete for good too), for the Deleting files… line. */
     deleteWork,
     stopDeletes,
     movePaths,

@@ -5,9 +5,9 @@
 //!
 //! It seals as a session does: the blobs a seal drops are listed as released
 //! in the index it writes, and taken out once that seal is flushed, by the
-//! vault's setting ([`take_out_released`]). Its index and the records it
-//! writes are padded as the vault's Hide file sizes says when the store is
-//! unlocked ([`hide_sizes_setting`]). Every write of the header or index
+//! vault's Overwriting mode ([`take_out_released`]). Its index and the
+//! records it writes are padded as the vault's Hide file sizes says when the
+//! store is unlocked ([`hide_sizes_setting`]). Every write of the header or index
 //! records the store's hash in the same step, so the list never reads one as
 //! a change outside Upriv.
 //!
@@ -34,12 +34,14 @@ use crate::session::{
 };
 use crate::store::{
     erasing_items, flush_index_parts, index_file_hash, remove_empty_erasing, remove_vacated,
-    settle_held, unlock, Kek, Keyring, ReleasedBlob, Sealed, Unlock, VaultHeader, VaultIndex,
+    settle_unclaimed, unlock, Kek, Keyring, ReleasedBlob, Sealed, Unlock, VaultHeader, VaultIndex,
 };
 
+use super::erase::DeleteMode;
 use super::header_commit::{commit_header, CommitRecord};
 use super::persistence::load_vault_persistence;
-use super::release::{release_setting, take_out_released, ReleaseSetting};
+use super::release::{overwrite_mode, take_out_released};
+use super::wipe::PreviousCopies;
 
 /// A closed vault's store whose header and index opened together.
 pub(crate) struct ClosedStore {
@@ -51,7 +53,7 @@ pub(crate) struct ClosedStore {
     /// settings needs no derive. Wiped when it drops.
     pub kek: Kek,
     pub index: VaultIndex,
-    /// `data/` and `held/` were matched with the tree ([`Self::settle`]), and
+    /// `data/` and `unclaimed/` were matched with the tree ([`Self::settle`]), and
     /// no file was found missing for the first time: only then are released
     /// blobs taken out.
     pub settled: bool,
@@ -145,7 +147,7 @@ impl ClosedStore {
     /// unlock still notes every file rewritten: the sealed tree does not
     /// carry that note.
     pub(crate) fn changing<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.check_rewritten(release_setting(&self.vault_dir).mode.overwrites());
+        self.check_rewritten(overwrite_mode(&self.vault_dir).overwrites());
         let store = self.store_dir();
         self.take_list_out();
         let answer = work(self);
@@ -163,8 +165,8 @@ impl ClosedStore {
         answer
     }
 
-    /// Overwrite every item of the waiting folder in full with the vault's
-    /// wipe setting, between the steps of a job on the closed vault: with
+    /// Overwrite every item of the waiting folder in full, between the steps
+    /// of a job on the closed vault: with
     /// `job`'s stop, or to its end with no job, once the change is made.
     /// Never fails: what it could not overwrite, or a stop left, stays for
     /// the next close or job. Then the waiting folder goes once empty, and
@@ -179,8 +181,7 @@ impl ClosedStore {
         if !items.is_empty() {
             // The job's own bar and step stay as they are.
             let job = job.map_or_else(Job::untracked, |job| Job::stopped_by(job.stop_flag()));
-            let wipe = release_setting(&self.vault_dir).wipe;
-            let erased = super::erase::erase_waiting(&store, items, wipe, &job);
+            let erased = super::erase::erase_waiting(&store, items, &job);
             let items = erased.items.to_string();
             log_event(
                 LogLevel::Info,
@@ -202,16 +203,17 @@ impl ClosedStore {
         remove_vacated(std::mem::take(&mut self.index.vacated));
     }
 
-    /// Match `data/` and `held/` with the tree, as an open does
-    /// ([`settle_held`]), and seal what that changed. When the walk found a
-    /// file missing for the first time, it set the released blobs aside and
-    /// emptied the list, so what a later seal releases is safe to take out.
+    /// Match `data/` and `unclaimed/` with the tree, as an open does
+    /// ([`settle_unclaimed`]), and seal what that changed. When the walk found
+    /// a file missing for the first time, it moved the released blobs to
+    /// `unclaimed/` and emptied the list, so what a later seal releases is
+    /// safe to take out.
     pub(crate) fn settle(&mut self) -> Result<()> {
         let store = self.store_dir();
         let vault_dir = self.vault_dir.clone();
         let backup_zips = || super::backup::backup_zips_newest_first(&vault_dir);
         self.settled = true;
-        let moved = settle_held(&store, &self.keys, &mut self.index, &backup_zips);
+        let moved = settle_unclaimed(&store, &self.keys, &mut self.index, &backup_zips);
         if moved || std::mem::take(&mut self.seal_due) {
             self.seal(Vec::new())?;
         }
@@ -252,16 +254,16 @@ impl ClosedStore {
     /// and record the store's hash. A seal that flushed takes out what the
     /// released list holds, once the store is settled. An error takes
     /// `dropped` off the list again and leaves the previous index on disk.
-    /// The vault's setting is read for each seal.
+    /// The vault's Overwriting mode is read for each seal.
     pub(crate) fn seal_under(
         &mut self,
         keys: &Keyring,
         dropped: Vec<ReleasedBlob>,
     ) -> Result<Sealed> {
         let store = self.store_dir();
-        let setting = release_setting(&self.vault_dir);
+        let mode = overwrite_mode(&self.vault_dir);
         let listed = self.index.list_released(dropped);
-        let previous = setting.previous_copies();
+        let previous = PreviousCopies::of(mode);
         let sealed = match flush_index_parts(&store, keys, &mut self.index, previous) {
             Ok((bytes, sealed)) => {
                 self.index_hash = Some(index_file_hash(&bytes));
@@ -275,17 +277,17 @@ impl ClosedStore {
         };
         if sealed == Sealed::Flushed {
             self.index.clear_unsealed_holes();
-            self.take_out(Some(keys), setting);
+            self.take_out(Some(keys), mode);
         }
         self.record(CommitRecord::Hash);
         Ok(sealed)
     }
 
     /// After a seal that flushed, under `keys` or the store's own: take out
-    /// what the released list holds by `setting`, once the store is settled
+    /// what the released list holds by `mode`, once the store is settled
     /// ([`take_out_released`]). It runs to its end: the job takes a stop
     /// between its own steps.
-    fn take_out(&mut self, keys: Option<&Keyring>, setting: ReleaseSetting) {
+    fn take_out(&mut self, keys: Option<&Keyring>, mode: DeleteMode) {
         if !self.settled || !self.index.has_released_to_take_out() {
             return;
         }
@@ -293,7 +295,7 @@ impl ClosedStore {
             &self.store_dir(),
             &mut self.index,
             keys.unwrap_or(&self.keys),
-            setting,
+            mode,
             &Job::untracked(),
         );
     }
@@ -303,7 +305,7 @@ impl ClosedStore {
     /// `record` says. The index is sealed with `key_copies_due` on. The
     /// store then holds `keys` and `kek`.
     pub(crate) fn commit(&mut self, keys: Keyring, kek: Kek, record: CommitRecord) -> Result<()> {
-        let setting = release_setting(&self.vault_dir);
+        let mode = overwrite_mode(&self.vault_dir);
         let committed = commit_header(
             &self.vault_dir,
             &self.vault_id,
@@ -311,7 +313,7 @@ impl ClosedStore {
             &keys,
             &mut self.index,
             record,
-            setting.previous_copies(),
+            PreviousCopies::of(mode),
         )?;
         if self.keys.write_logical_hash() != keys.write_logical_hash() {
             let old_hash = crate::store::index_logical_hash(&self.index, &self.keys);
@@ -329,7 +331,7 @@ impl ClosedStore {
         self.index_hash = Some(committed.index_hash);
         self.list_fits = true;
         if committed.sealed == Sealed::Flushed {
-            self.take_out(None, setting);
+            self.take_out(None, mode);
         }
         Ok(())
     }
@@ -356,7 +358,7 @@ pub(crate) fn unlock_counted<T>(
     }
     check_unlock_allowed(vault_dir)?;
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
-    let previous = release_setting(vault_dir).previous_copies();
+    let previous = PreviousCopies::of(overwrite_mode(vault_dir));
     let answer = decide(unlock(&store, password, previous));
     match &answer {
         Ok(_) => record_unlock_success(vault_dir),
@@ -414,9 +416,9 @@ pub(crate) fn with_closed_vault<T>(
     })
 }
 
-/// Run `work` on the closed vault `vault_id` under its locks: the vault
-/// closed and not held by another app, no plain-text folder left, no delete
-/// started.
+/// Run `work` on the closed vault `vault_id` under its locks: no file of it
+/// a newer Upriv wrote, the vault closed and not held by another app, no
+/// plain-text folder left, no delete started.
 pub(crate) fn lock_closed_vault<T>(
     root: &VaultRoot,
     vault_id: &str,
@@ -426,6 +428,7 @@ pub(crate) fn lock_closed_vault<T>(
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
+    super::refuse_newer_vault_files(root, &vault_dir)?;
     ensure_vault_session_closed(&vault_dir)?;
     refuse_if_held_elsewhere(root, vault_id)?;
     let _preparing = PreparingGuard::enter_exclusive(&vault_dir)?;

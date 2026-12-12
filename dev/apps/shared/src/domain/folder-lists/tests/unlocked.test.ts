@@ -19,9 +19,9 @@ import {
 const HERE = "a".repeat(32);
 const DESK: HereDevice = { id: HERE, system: "linux" };
 
-function app(encrypted_vaults: boolean, selected?: "beside" | 1): AppUnlockedFolders {
+function app(when_encrypted: boolean, selected?: AppUnlockedChoice | 1): AppUnlockedFolders {
   return {
-    encrypted_vaults,
+    when_encrypted,
     devices: selected
       ? {
           [HERE]: {
@@ -35,10 +35,13 @@ function app(encrypted_vaults: boolean, selected?: "beside" | 1): AppUnlockedFol
   };
 }
 
-function vault(encrypted: VaultUnlockedFolder["encrypted"], ownRow = false): VaultUnlockedFolder {
+function vault(
+  when_encrypted: VaultUnlockedFolder["when_encrypted"],
+  ownRow = false,
+): VaultUnlockedFolder {
   return {
-    encrypted,
-    confirm: true,
+    when_encrypted,
+    confirm_changes: true,
     devices: ownRow
       ? {
           [HERE]: {
@@ -68,7 +71,7 @@ describe("encryptedFolderUnchosen", () => {
   });
 
   it("does not hold once a folder is chosen here", () => {
-    expect(encryptedFolderUnchosen(app(true, "beside"), null, DESK)).toBe(false);
+    expect(encryptedFolderUnchosen(app(true, "beside_data_folder"), null, DESK)).toBe(false);
     expect(encryptedFolderUnchosen(app(true, 1), null, DESK)).toBe(false);
     expect(encryptedFolderUnchosen(app(false), vault("on", true), DESK)).toBe(false);
   });
@@ -102,10 +105,12 @@ describe("the folder a choice names", () => {
       rows: [{ number: 1, name: "", path: " /mnt/usb " }],
     };
     const fixed = (choice: AppUnlockedChoice) =>
-      choice === "beside" ? "/data/upriv-unlocked" : null;
+      choice === "beside_data_folder" ? "/data/upriv-unlocked" : null;
     expect(selectionFolder<AppUnlockedChoice>(1, group, fixed)).toBe("/mnt/usb");
     expect(selectionFolder<AppUnlockedChoice>(2, group, fixed)).toBeNull();
-    expect(selectionFolder<AppUnlockedChoice>("beside", group, fixed)).toBe("/data/upriv-unlocked");
+    expect(selectionFolder<AppUnlockedChoice>("beside_data_folder", group, fixed)).toBe(
+      "/data/upriv-unlocked",
+    );
     expect(selectionFolder<AppUnlockedChoice>(NOTHING_SELECTED, group, fixed)).toBeNull();
   });
 });

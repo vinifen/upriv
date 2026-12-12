@@ -21,10 +21,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function jobStub(cancel: JobService["cancel"] = vi.fn(async () => undefined)): JobService {
+function jobStub(stop: JobService["stop"] = vi.fn(async () => undefined)): JobService {
   return {
     status: vi.fn(async () => null),
-    cancel,
+    stop,
     skipBackup: async () => false,
     hurry: async () => false,
   };
@@ -35,7 +35,7 @@ function renderPipeline(jobs: JobService = jobStub(), onStopRefused = vi.fn()) {
   return renderHook(() => useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }));
 }
 
-const cancelled = () => new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped");
+const stopped = () => new RpcError(JOB_ERROR_CODES.STOPPED, "stopped");
 
 describe("useVaultPipelineRun", () => {
   it("returns false when the same vault is already running or queued", () => {
@@ -212,7 +212,7 @@ describe("useVaultPipelineRun", () => {
 
     expect(onStopped).toHaveBeenCalledOnce();
     expect(result.current.queued).toEqual([]);
-    expect(jobs.cancel).not.toHaveBeenCalled();
+    expect(jobs.stop).not.toHaveBeenCalled();
   });
 
   it("asks core to stop a running open, and ends it as stopped, not failed", async () => {
@@ -245,11 +245,11 @@ describe("useVaultPipelineRun", () => {
     const job = result.current.run?.job;
 
     act(() => result.current.stop("vault-a"));
-    expect(jobs.cancel).toHaveBeenCalledWith(job, "user");
+    expect(jobs.stop).toHaveBeenCalledWith(job, "user");
     expect(result.current.runWork?.stoppingSince).not.toBeNull();
 
     await act(async () => {
-      hang.reject(cancelled());
+      hang.reject(stopped());
     });
 
     await waitFor(() => {
@@ -341,7 +341,7 @@ describe("useVaultPipelineRun", () => {
     });
 
     act(() => result.current.stop("vault-a"));
-    expect(jobs.cancel).not.toHaveBeenCalled();
+    expect(jobs.stop).not.toHaveBeenCalled();
     expect(result.current.runWork).toMatchObject({ stoppable: false, stoppingSince: null });
     expect(result.current.runWork?.startedAt).toBe(result.current.run?.sentAt);
   });

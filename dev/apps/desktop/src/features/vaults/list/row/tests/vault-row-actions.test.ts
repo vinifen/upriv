@@ -90,7 +90,7 @@ function itemShown(label: string): Promise<HTMLButtonElement> {
 }
 
 function closeNowItem(): HTMLButtonElement | null {
-  return menuItem("action.close_now");
+  return menuItem("action.lock_now");
 }
 
 beforeAll(() => {

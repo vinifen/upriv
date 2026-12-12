@@ -4,14 +4,14 @@ import {
   rpcVaultBlobsUpdate,
   rpcVaultChangeKdf,
   rpcVaultChangePassword,
+  rpcVaultChangePasswordFinish,
   rpcVaultChangeStorage,
   rpcVaultKeyStatus,
-  rpcVaultPasswordChangeFinish,
   rpcVaultRebuild,
 } from "@/lib/rpc";
 
 /**
- * Desktop → daemon `vault_change_password`, `vault_password_change_finish`,
+ * Desktop → daemon `vault_change_password`, `vault_change_password_finish`,
  * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
  * `vault_key_status`, and `vault_rebuild`.
  */
@@ -21,7 +21,7 @@ export const desktopVaultSecurityService: VaultSecurityService = {
   },
 
   finishPasswordChange(vaultId, input) {
-    return rpcVaultPasswordChangeFinish(vaultId, input.password, input.job);
+    return rpcVaultChangePasswordFinish(vaultId, input.password, input.job);
   },
 
   changeKdf(vaultId, input) {

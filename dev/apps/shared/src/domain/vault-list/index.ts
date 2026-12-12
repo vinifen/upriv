@@ -1,5 +1,5 @@
 export type { VaultListItem, VaultRuntimePatch } from "./types";
-export { parseVaultListItemWire, parseVaultListResult } from "./parse";
+export { parseVaultListItemWire, parseVaultListResult, type VaultListAnswer } from "./parse";
 export type {
   GroupedVaultSort,
   GroupedVaultSortMode,

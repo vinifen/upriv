@@ -3,16 +3,14 @@ import { buildGroupedVaultPickerItems, groupAssignmentClearOption } from "../pic
 import type { VaultGroup } from "../types";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 
-function group(
-  partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "groupedVaults">,
-): VaultGroup {
+function group(partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "vaults">): VaultGroup {
   return {
     displayName: partial.id,
     order: 0,
     collapsed: false,
     hidden: false,
-    groupedVaultSort: "order",
-    groupedVaultSortDirection: "asc",
+    vaultSort: "order",
+    vaultSortDirection: "asc",
     ...partial,
   };
 }
@@ -27,7 +25,7 @@ describe("buildGroupedVaultPickerItems", () => {
   it("filters by query and keeps name order", () => {
     const items = buildGroupedVaultPickerItems({
       vaults,
-      groups: [group({ id: "g1", groupedVaults: ["c"] })],
+      groups: [group({ id: "g1", vaults: ["c"] })],
       query: "alp",
     });
     expect(items.map((i) => i.vault.id)).toEqual(["a"]);
@@ -36,7 +34,7 @@ describe("buildGroupedVaultPickerItems", () => {
   it("includes vaults already in another group and labels them", () => {
     const items = buildGroupedVaultPickerItems({
       vaults,
-      groups: [group({ id: "g1", groupedVaults: ["a", "c"] })],
+      groups: [group({ id: "g1", vaults: ["a", "c"] })],
     });
     expect(items.map((i) => i.vault.id)).toEqual(["a", "b", "c"]);
     expect(items.find((i) => i.vault.id === "a")?.otherGroup?.id).toBe("g1");
@@ -47,7 +45,7 @@ describe("buildGroupedVaultPickerItems", () => {
   it("excludes the edited group from other-group labeling", () => {
     const items = buildGroupedVaultPickerItems({
       vaults,
-      groups: [group({ id: "g1", groupedVaults: ["b"] })],
+      groups: [group({ id: "g1", vaults: ["b"] })],
       excludeGroupId: "g1",
     });
     expect(items.find((i) => i.vault.id === "b")?.otherGroup).toBeNull();

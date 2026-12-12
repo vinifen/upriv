@@ -10,7 +10,7 @@ import { VaultLifecycleLayer } from "@/features/vaults/lifecycle";
 import { VaultSettingsModal } from "@/features/vaults/settings";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
 import { AppShell } from "@/components/layout";
-import { Button, Toast } from "@/components/ui";
+import { Toast } from "@/components/ui";
 import { appConfigEditAllowed } from "@upriv/shared";
 import { useTranslation } from "@/i18n";
 import { VaultListHeader } from "./header/VaultListHeader";
@@ -22,8 +22,8 @@ import { ExportVaultModal } from "./modals/ExportVaultModal";
 import { ImportIntoVaultModal } from "./modals/ImportIntoVaultModal";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { VaultDeleteModal } from "./modals/VaultDeleteModal";
-import { VaultGroupsInvalidBanner } from "./VaultGroupsInvalidBanner";
 import { VaultList } from "./row/VaultList";
+import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { useVaultListScreen } from "./hooks/useVaultListScreen";
 
 export function VaultListPage() {
@@ -74,28 +74,6 @@ export function VaultListPage() {
         onDragLeave={importDrop.onDragLeave}
         onDrop={importDrop.onDrop}
       >
-        {list.groupsSanitizeNotice ? (
-          <div
-            className="mb-4 flex flex-col gap-3 rounded-xl border border-outline-variant/50 bg-surface-container px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-            role="status"
-          >
-            <p className="text-sm text-on-surface-variant">
-              {t("vault.group.sanitize_notice", {
-                orphans: String(list.groupsSanitizeNotice.orphans),
-                duplicates: String(list.groupsSanitizeNotice.duplicates),
-              })}
-            </p>
-            <Button variant="ghost" size="sm" onClick={list.onDismissGroupsSanitizeNotice}>
-              {t("vault.group.dismiss")}
-            </Button>
-          </div>
-        ) : null}
-        <VaultGroupsInvalidBanner
-          visible={list.groupsInvalid}
-          busy={list.groupsRepairBusy}
-          onRepair={list.onRepairGroups}
-          onDismiss={list.onDismissGroupsInvalid}
-        />
         <VaultListSectionHeader
           sort={list.sort}
           onSortChange={list.onSortChange}
@@ -105,6 +83,7 @@ export function VaultListPage() {
           onSearchChange={list.onSearchChange}
           onNewVault={list.onNewVault}
         />
+        <VaultListTooNewNotices groupsUnavailable={list.groupsUnavailable} />
         <VaultList
           rows={list.displayRows}
           pipelineListStatus={list.pipelineListStatus}
@@ -303,6 +282,7 @@ export function VaultListPage() {
         existingOrders={createVault.existingOrders}
         existingDisplayNames={createVault.existingDisplayNames}
         groups={createVault.groups}
+        groupsUnavailable={createVault.groupsUnavailable}
         initialDraft={createVault.initialDraft}
         initialStep={createVault.initialStep}
         onClose={createVault.onClose}

@@ -18,19 +18,19 @@ describe("normalizePasswordSettings", () => {
   it("falls back to defaults when missing or invalid", () => {
     expect(normalizePasswordSettings(undefined)).toEqual({
       clipboard_clear_seconds: DEFAULT_PASSWORD_CLIPBOARD_CLEAR_SECONDS,
-      vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
-      seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
+      generated_vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
+      generated_seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
     });
     expect(
       normalizePasswordSettings({
         clipboard_clear_seconds: Number.NaN,
-        vault_length: "20",
-        seven_zip_length: null,
+        generated_vault_length: "20",
+        generated_seven_zip_length: null,
       }),
     ).toEqual({
       clipboard_clear_seconds: DEFAULT_PASSWORD_CLIPBOARD_CLEAR_SECONDS,
-      vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
-      seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
+      generated_vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
+      generated_seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
     });
   });
 
@@ -38,25 +38,25 @@ describe("normalizePasswordSettings", () => {
     expect(
       normalizePasswordSettings({
         clipboard_clear_seconds: 1,
-        vault_length: 4,
-        seven_zip_length: 500,
+        generated_vault_length: 4,
+        generated_seven_zip_length: 500,
       }),
     ).toEqual({
       clipboard_clear_seconds: PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
-      vault_length: GENERATED_PASSWORD_LENGTH_MIN,
-      seven_zip_length: GENERATED_PASSWORD_LENGTH_MAX,
+      generated_vault_length: GENERATED_PASSWORD_LENGTH_MIN,
+      generated_seven_zip_length: GENERATED_PASSWORD_LENGTH_MAX,
     });
 
     expect(
       normalizePasswordSettings({
         clipboard_clear_seconds: 9999,
-        vault_length: 24.9,
-        seven_zip_length: 30,
+        generated_vault_length: 24.9,
+        generated_seven_zip_length: 30,
       }),
     ).toEqual({
       clipboard_clear_seconds: PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
-      vault_length: 24,
-      seven_zip_length: 30,
+      generated_vault_length: 24,
+      generated_seven_zip_length: 30,
     });
   });
 

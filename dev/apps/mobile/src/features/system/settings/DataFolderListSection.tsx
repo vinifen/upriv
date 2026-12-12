@@ -4,23 +4,20 @@ import {
   DATA_FOLDER_LIST,
   dataFolderStatusLine,
   dataFolderVolumeWarning,
+  holdsTooNew,
   selectionHere,
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
 import { DeviceNamesProvider, useDeviceInfo, type DataFolderListDraft } from "@upriv/shared/react";
-import { FolderList, StatusLine, shownPath } from "@/components/folder-list";
+import { FolderList, StatusLine } from "@/components/folder-list";
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
-import { useDeviceService, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
-import { VaultRootIncompleteReplacePanel } from "./VaultRootIncompleteReplacePanel";
-
-/** Default on a phone: Documents/Upriv, whatever the grant behind it is called. */
-const DEFAULT_FOLDER = "Documents/Upriv";
 
 interface DataFolderListSectionProps {
   list: DataFolderListDraft;
@@ -31,15 +28,20 @@ interface DataFolderListSectionProps {
   disabled: boolean;
   /** Another option of the window is chosen: no choice of the list shows chosen. */
   noneChecked?: boolean;
-  /** Any edit of the list or of the replace choice. */
+  /**
+   * A newer Upriv wrote the list: it reads as this device's Default alone,
+   * nothing in it changes, and this line says why.
+   */
+  tooNewLine: string;
+  /** Any edit of the list. */
   onEdit?: () => void;
 }
 
 /**
  * The data folder list as Setup and the Data folder window show it on a
  * phone: this device's picked folders with Default (Documents/Upriv) below
- * them, each with its status, the other devices, the step the selected
- * folder still misses, and the replace choice for a broken `.upriv/`.
+ * them, each with its status, the other devices, and the step the selected
+ * folder still misses.
  */
 export function DataFolderListSection({
   list,
@@ -47,11 +49,13 @@ export function DataFolderListSection({
   showInUse,
   disabled,
   noneChecked = false,
+  tooNewLine,
   onEdit,
 }: DataFolderListSectionProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const vaultRoot = useVaultRootService();
+  const listTooNew = holdsTooNew(useTooNew(), "data_folder_list");
   const device = useDeviceInfo(useDeviceService());
   const { view, loadError, gate } = list;
 
@@ -84,12 +88,6 @@ export function DataFolderListSection({
     typeof list.selection === "number"
       ? (list.draft[hereId ?? ""]?.rows.find((row) => row.number === list.selection) ?? null)
       : null;
-  const selectedFolder =
-    list.selection === "default"
-      ? DEFAULT_FOLDER
-      : selectedRow
-        ? shownPath(selectedRow.path)
-        : null;
   const selectedStatus =
     list.selection === "default"
       ? list.defaultStatus
@@ -108,29 +106,20 @@ export function DataFolderListSection({
     ) : null;
   // What the chosen folder still needs, inside its card under the status that
   // names the problem (desktop parity): Retry for a folder whose check
-  // failed, or the choice for a broken `.upriv`. A path the rules refuse says
-  // why on its row, and checking it again changes nothing.
+  // failed. A path the rules refuse says why on its row, and checking it
+  // again changes nothing.
   const retryable = gate.problem !== undefined && gate.problem !== "folder_list.status.refused";
-  const selectedFooter = noneChecked ? null : retryable ? (
-    <Button
-      label={t("action.retry")}
-      variant="secondary"
-      size="sm"
-      disabled={disabled}
-      onPress={list.retryStatuses}
-      style={styles.retry}
-    />
-  ) : gate.needsReplacePolicy && selectedFolder ? (
-    <VaultRootIncompleteReplacePanel
-      folder={selectedFolder}
-      replacePolicy={list.replacePolicy}
-      disabled={disabled}
-      onReplacePolicyChange={(policy) => {
-        list.setReplacePolicy(policy);
-        onEdit?.();
-      }}
-    />
-  ) : null;
+  const selectedFooter =
+    noneChecked || !retryable ? null : (
+      <Button
+        label={t("action.retry")}
+        variant="secondary"
+        size="sm"
+        disabled={disabled}
+        onPress={list.retryStatuses}
+        style={styles.retry}
+      />
+    );
 
   return (
     <View style={styles.wrap}>
@@ -155,6 +144,7 @@ export function DataFolderListSection({
               status: defaultStatus,
             },
           ]}
+          lockedHint={listTooNew ? tooNewLine : null}
           disabled={disabled}
           noneChecked={noneChecked}
           renderStatus={(path) => (

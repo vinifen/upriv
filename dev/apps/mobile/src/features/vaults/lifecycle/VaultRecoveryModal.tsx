@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
+  plainLeftoverHint,
   vaultRecoveryCase,
   type PlainLeftover,
   type PlainRecoveryAction,
@@ -50,6 +51,7 @@ export function VaultRecoveryModal({
   if (!open || !vault) return null;
 
   const recovery = vaultRecoveryCase(vault, leftover);
+  const leftoverHint = plainLeftoverHint(vault.displayName, leftover);
   const resume = () => onAction({ kind: "resume_store" });
   const text = (body: string) => <Text style={typography.bodyMuted}>{body}</Text>;
 
@@ -78,9 +80,7 @@ export function VaultRecoveryModal({
       );
       body = (
         <View style={styles.stack}>
-          {text(
-            t("recovery.hint_plain", { name: vault.displayName, since: leftover?.since ?? "" }),
-          )}
+          {text(t(leftoverHint.key, leftoverHint.params))}
           {text(t("recovery.remove_desc"))}
         </View>
       );

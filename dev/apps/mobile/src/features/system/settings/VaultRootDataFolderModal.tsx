@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, type TextInput, View } from "react-native";
-import {
-  JOB_ERROR_CODES,
-  VAULT_ROOT_ERROR_CODES,
-  dataFolderExportPending,
-  isRpcError,
-} from "@upriv/shared";
+import { JOB_ERROR_CODES, dataFolderExportPending, isRpcError } from "@upriv/shared";
 import { hereDevice, useDataFolderList, useDeviceInfo } from "@upriv/shared/react";
 import { useDeviceService, useVaultRootService } from "@/platform/services";
 import {
@@ -217,7 +212,6 @@ export function VaultRootDataFolderModal({
     void (async () => {
       const applied = await vaultRoot.apply({
         changes: list.changes,
-        replacePolicy: list.replacePolicy ?? undefined,
         bootstrap: { locale: settings.ui.locale },
         job,
       });
@@ -253,8 +247,7 @@ export function VaultRootDataFolderModal({
         list.retryStatuses();
         if (openRef.current) setConfirmOpen(false);
         // Documents was not confirmed, or the copy was stopped: nothing changed.
-        if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.CANCELLED) return;
-        if (isRpcError(caught) && caught.code === VAULT_ROOT_ERROR_CODES.INCOMPLETE) return;
+        if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
         const message = t(mobileErrorI18nKey(caught, "modal.vault_root_setup.error_init"));
         if (openRef.current) setError(message);
         else onNotice?.(message);
@@ -298,7 +291,6 @@ export function VaultRootDataFolderModal({
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
-      confirmDanger={list.replacePolicy === "delete"}
       noteKeys={list.gate.confirmNotes}
       successKey={appliedVisible ? "modal.data_folder.applied" : undefined}
       onRequestPrimary={requestApply}
@@ -341,6 +333,7 @@ export function VaultRootDataFolderModal({
           showInUse
           disabled={listLocked}
           noneChecked={exportSelected}
+          tooNewLine={t("modal.data_folder.list_too_new")}
           onEdit={onListEdit}
         />
         {exportControls ? (

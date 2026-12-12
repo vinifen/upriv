@@ -17,8 +17,8 @@ mod jobs;
 
 pub(crate) use jobs::{active_job_for_vault, is_quitting, Job, JobKind, JobWatch, ProgressReader};
 pub use jobs::{
-    cancel_job, hurry_job, job_status, log_request_panic, note_panic, skip_job_backup,
-    stop_all_jobs, JobStatus, JobStep, JobStop,
+    hurry_job, job_status, log_request_panic, note_panic, skip_job_backup, stop_all_jobs, stop_job,
+    JobStatus, JobStep, JobStop,
 };
 
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
@@ -43,7 +43,7 @@ pub struct OpenSession {
     /// Writers must set this; `close_vault` reseals the index regardless until then.
     pub dirty: bool,
     /// Explorer cache invalidation — bumped on every committed mutation, when
-    /// a file's problem mark changes, and when a held blob is deleted.
+    /// a file's problem mark changes, and when an unclaimed blob is deleted.
     #[zeroize(skip)]
     pub tree_revision: u64,
     /// OS mount (FUSE/WinFsp). Declared before `lock` so drop unmounts before

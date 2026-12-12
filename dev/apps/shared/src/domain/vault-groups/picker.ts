@@ -34,7 +34,7 @@ export function buildGroupedVaultPickerItems(options: {
   const otherByVaultId = new Map<string, VaultGroup>();
   for (const group of options.groups) {
     if (options.excludeGroupId && group.id === options.excludeGroupId) continue;
-    for (const id of group.groupedVaults) {
+    for (const id of group.vaults) {
       otherByVaultId.set(id, group);
     }
   }

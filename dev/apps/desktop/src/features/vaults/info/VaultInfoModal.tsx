@@ -6,6 +6,7 @@ import { useAppSettingsContext } from "@/features/system/settings";
 import {
   useBackupService,
   useFolderListService,
+  useTooNew,
   useVaultRootService,
   useVaultSecurityService,
   useVaultService,
@@ -52,6 +53,7 @@ export function VaultInfoModal({
     folderListService,
     securityService,
     osNames: useOsNames(),
+    tooNew: useTooNew(),
     fallbackVaultRootBase: "",
   });
 

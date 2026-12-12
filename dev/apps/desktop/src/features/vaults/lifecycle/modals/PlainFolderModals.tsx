@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Modal, Toast } from "@/components/ui";
 import { PathField } from "@/components/PathField";
 import { StatusLine, problemKey } from "@/components/folder-list";
@@ -53,7 +53,9 @@ export function PlainPlaceModal({
   onClose,
   onContinue,
 }: PlainPlaceModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const { toast, showError, dismiss } = useErrorToast();
   const vaultRootService = useVaultRootService();
   const folderLists = useFolderListService();
@@ -78,13 +80,13 @@ export function PlainPlaceModal({
   // vault's own list is left.
   useEffect(() => {
     if (!open) return;
-    setChoice((current) => (appChoices ? (current ?? "beside") : "vault_folder"));
+    setChoice((current) => (appChoices ? (current ?? "beside_data_folder") : "vault_folder"));
   }, [open, appChoices]);
 
   useEffect(() => {
     if (!open || !system) return;
     let cancelled = false;
-    void vaultRootService.resolve().then(
+    void vaultRootService.resolve({ bootstrap: { locale: localeRef.current } }).then(
       (resolved) => {
         if (!cancelled) setDataFolder(resolved.status === "found" ? resolved.rootPath : null);
       },
@@ -161,7 +163,7 @@ export function PlainPlaceModal({
   // carries the attention border and holds Continue; choosing it opens nothing.
   const besideMissing = besidePath !== null && besidePath.trim() === "";
   const canContinue =
-    (appChoices && choice === "beside" && Boolean(besidePath?.trim())) ||
+    (appChoices && choice === "beside_data_folder" && Boolean(besidePath?.trim())) ||
     (appChoices && choice === "app_folder" && !appCheck.holds) ||
     (choice === "vault_folder" && !vaultCheck.holds);
 
@@ -222,14 +224,14 @@ export function PlainPlaceModal({
             ) : null}
             <PolicyRadioOption
               groupName={group}
-              value="beside"
-              checked={choice === "beside"}
+              value="beside_data_folder"
+              checked={choice === "beside_data_folder"}
               attention={besideMissing}
               title={t("plain.place.beside")}
               badge="default"
               description={t("plain.place.beside_desc")}
               disabled={submitting || !appChoices}
-              onSelect={() => setChoice("beside")}
+              onSelect={() => setChoice("beside_data_folder")}
               footer={<PathField value={besidePath ?? ""} readOnly />}
             />
             <PolicyRadioOption

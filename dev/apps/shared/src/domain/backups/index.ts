@@ -5,14 +5,14 @@ export type {
   VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupListing,
-  VaultBackupSaved,
   VaultBackupSection,
+  VaultBackupWritten,
 } from "./types";
 export {
   parseBackupDeleteOutcome,
   parseBackupEntry,
   parseBackupListing,
-  parseBackupSaved,
+  parseBackupWritten,
 } from "./parse";
 export {
   backupListSections,
@@ -30,5 +30,5 @@ export {
   formatBackupDate,
 } from "./format";
 export { backupDeleteConfirmPhrase, matchesBackupDeleteConfirmation } from "./deleteConfirm";
-export { BACKUP_EXPORT_PROGRESS_COPY, BACKUP_SAVE_PROGRESS_COPY } from "./progress";
+export { BACKUP_EXPORT_PROGRESS_COPY, BACKUP_WRITE_PROGRESS_COPY } from "./progress";
 export { vaultCanSaveBackupNow } from "./saveNow";

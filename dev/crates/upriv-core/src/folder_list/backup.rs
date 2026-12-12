@@ -41,7 +41,7 @@ impl FixedChoice for AppBackupChoice {
 /// A vault list's fixed choices, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultBackupChoice {
-    /// Use the app's.
+    /// As System settings: the app's list.
     Inherit,
     DataFolder,
 }

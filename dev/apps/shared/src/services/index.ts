@@ -5,9 +5,15 @@ export type {
 } from "./app-settings/AppSettingsService";
 export type { BackupDeleteInput, BackupService } from "./backup/BackupService";
 export type { ClipboardService } from "./clipboard/ClipboardService";
-export type { CreateVaultService } from "./vault-create/CreateVaultService";
+export {
+  NO_IMPORT_PACKAGE_PROBE,
+  type CreateVaultService,
+  type ImportPackageProbe,
+} from "./vault-create/CreateVaultService";
 export type { DataFolderService } from "./data-folder/DataFolderService";
 export type { DeviceService } from "./device/DeviceService";
+export { createFileNoticeFeed, type FileNoticeFeed } from "./file-notices/FileNoticeFeed";
+export { createTooNewStore, type TooNewStore } from "./too-new/TooNewStore";
 export type { FolderListService, FolderStatusList } from "./folder-lists/FolderListService";
 export type { JobService, JobStopBy } from "./jobs/JobService";
 export type {
@@ -29,6 +35,7 @@ export {
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
   parseCloseVaultOutcome,
+  persistenceSkippedToastKey,
 } from "./lifecycle/VaultLifecycleService";
 export type { LogService } from "./logs/LogService";
 export type { PickedFolderGrants } from "./picked-folders/PickedFolderGrants";

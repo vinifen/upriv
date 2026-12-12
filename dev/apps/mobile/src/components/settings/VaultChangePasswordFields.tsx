@@ -50,7 +50,7 @@ export function VaultChangePasswordFields({
   const passwordSettings = useOptionalPasswordSettings();
   const [newRevealSignal, setNewRevealSignal] = useState(0);
   const passwordGen = useGeneratePassword({
-    length: passwordSettings.vault_length,
+    length: passwordSettings.generated_vault_length,
     vaultText,
     avoidPassword: fields.currentPassword,
     onGenerated: (newPassword) => {

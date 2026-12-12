@@ -11,19 +11,16 @@ import type { DataFolderCopy } from "./useDataFolderCopy";
 
 interface VaultRootConfirmFooterProps {
   busy: boolean;
-  /** Gate unresolved (incomplete without policy, missing path, …) or no draft change. */
+  /** The selected folder still misses its step (a check, a path, …), or nothing changed. */
   blocked: boolean;
   confirmOpen: boolean;
   /** Side-effect reminders shown only while confirming. */
   noteKeys?: readonly I18nKey[];
   /**
-   * Blocking gates (Setup / Repair / Recovery) use Continue;
-   * Data folder uses Apply.
+   * The Gate's Setup uses Continue; the Data folder window uses Apply.
    * @default "continue"
    */
   primaryAction?: VaultRootConfirmAction;
-  /** Style the confirm button as danger (e.g. incomplete delete). */
-  confirmDanger?: boolean;
   /** Shown above the primary when not confirming (e.g. folder inspect in progress). */
   idleStatusKey?: I18nKey;
   /** Success line (e.g. Applied) — replaces idle/confirm copy while set. */
@@ -42,8 +39,8 @@ interface VaultRootConfirmFooterProps {
 
 /**
  * Two-step primary footer: first tap opens confirm + notes; second tap commits.
- * Mirrors desktop `VaultRootConfirmFooter` semantics (busy timeout, confirmDanger,
- * success line) using RN Button primitives.
+ * Mirrors desktop `VaultRootConfirmFooter` semantics (busy timeout, success
+ * line) using RN Button primitives.
  */
 export function VaultRootConfirmFooter({
   busy,
@@ -51,7 +48,6 @@ export function VaultRootConfirmFooter({
   confirmOpen,
   noteKeys = [],
   primaryAction = "continue",
-  confirmDanger = false,
   idleStatusKey,
   successKey,
   onRequestPrimary,
@@ -132,7 +128,7 @@ export function VaultRootConfirmFooter({
       ) : (
         <ModalFooterActions layout="confirm">
           <Button
-            variant={confirmOpen && confirmDanger ? "danger" : "primary"}
+            variant="primary"
             label={
               confirmOpen
                 ? t(

@@ -111,9 +111,7 @@ fn allocate_id(root: &VaultRoot, old_id: &str, display_name: &str) -> Result<Str
 pub(super) fn patch_last_opened(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<bool> {
     let loaded = match load_app_settings_at(root.root()) {
         Ok(loaded) => loaded,
-        Err(UprivError::VaultRootNotFound(_)) | Err(UprivError::VaultRootIncomplete { .. }) => {
-            return Ok(false);
-        }
+        Err(UprivError::VaultRootNotFound(_)) => return Ok(false),
         Err(error) => return Err(error),
     };
     if loaded.settings.app.last_opened_vault.trim() != old_id {
@@ -215,6 +213,7 @@ pub fn rename_vault(
 
     with_vault_registry_lock(|| {
         refuse_if_busy(&old_dir)?;
+        super::refuse_newer_vault_files(root, &old_dir)?;
         super::delete::refuse_deleting(&old_dir)?;
         // The core of an app that went away may still be closing it, in the
         // folder a rename would move.
@@ -428,8 +427,8 @@ mode = "encrypted_dir"
 
         let known = known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
-        let work = groups.groups.iter().find(|g| g.id == "work").unwrap();
-        assert_eq!(work.grouped_vaults, vec!["work-docs", "other"]);
+        let work = groups.iter().find(|g| g.id == "work").unwrap();
+        assert_eq!(work.vaults, vec!["work-docs", "other"]);
     }
 
     #[test]
@@ -529,8 +528,8 @@ mode = "encrypted_dir"
         assert_eq!(cfg.vault.display_name, "Notes");
         let known = known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
-        let work = groups.groups.iter().find(|g| g.id == "work").unwrap();
-        assert_eq!(work.grouped_vaults, vec!["notes", "other"]);
+        let work = groups.iter().find(|g| g.id == "work").unwrap();
+        assert_eq!(work.vaults, vec!["notes", "other"]);
     }
 
     #[test]

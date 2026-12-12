@@ -39,11 +39,11 @@ function service(exportTo: DataFolderService["exportTo"]): DataFolderService {
 
 function jobs(progress: JobProgress | null = null): JobService & {
   status: ReturnType<typeof vi.fn>;
-  cancel: ReturnType<typeof vi.fn>;
+  stop: ReturnType<typeof vi.fn>;
 } {
   return {
     status: vi.fn(async () => progress),
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: async () => false,
     hurry: async () => false,
   };
@@ -187,11 +187,11 @@ describe("useDataFolderExportJob", () => {
       result.current.stop();
     });
     expect(result.current.job?.stoppingSince).not.toBeNull();
-    expect(runner.cancel).toHaveBeenCalledTimes(1);
-    expect(runner.cancel).toHaveBeenCalledWith(jobOf(exportTo), "user");
+    expect(runner.stop).toHaveBeenCalledTimes(1);
+    expect(runner.stop).toHaveBeenCalledWith(jobOf(exportTo), "user");
 
     await act(async () => {
-      run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "cancelled"));
+      run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped"));
     });
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledTimes(1);
@@ -238,7 +238,7 @@ describe("useDataFolderExportJob", () => {
       await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1_000);
     });
     expect(result.current.job).not.toBeNull();
-    expect(runner.cancel).not.toHaveBeenCalled();
+    expect(runner.stop).not.toHaveBeenCalled();
 
     await act(async () => {
       run.resolve(written);
@@ -249,7 +249,7 @@ describe("useDataFolderExportJob", () => {
   it("keeps running when core refuses the stop while the zip is put in place", async () => {
     const refusal = new RpcError(JOB_ERROR_CODES.NOT_STOPPABLE, "finishing");
     const runner = jobs();
-    runner.cancel.mockRejectedValueOnce(refusal);
+    runner.stop.mockRejectedValueOnce(refusal);
     const on = events();
     const exportTo = vi.fn<DataFolderService["exportTo"]>(
       () => new Promise<VaultPathWriteResult>(() => undefined),

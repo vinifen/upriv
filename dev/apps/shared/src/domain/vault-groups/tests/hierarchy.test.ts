@@ -4,16 +4,14 @@ import type { VaultGroup } from "../types";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 import { DEFAULT_VAULT_LIST_SORT } from "../../vault-list/sort";
 
-function group(
-  partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "groupedVaults">,
-): VaultGroup {
+function group(partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "vaults">): VaultGroup {
   return {
     displayName: partial.id,
     order: 0,
     collapsed: false,
     hidden: false,
-    groupedVaultSort: "order",
-    groupedVaultSortDirection: "asc",
+    vaultSort: "order",
+    vaultSortDirection: "asc",
     ...partial,
   };
 }
@@ -25,14 +23,14 @@ describe("applyVaultListHierarchySort", () => {
       vaultListItemFixture({ id: "taxes", displayName: "Taxes", order: 2 }),
     ];
     const groups = [
-      group({ id: "work", groupedVaults: ["notes"], order: 1 }),
-      group({ id: "dup", groupedVaults: ["notes", "taxes"], order: 2 }),
+      group({ id: "work", vaults: ["notes"], order: 1 }),
+      group({ id: "dup", vaults: ["notes", "taxes"], order: 2 }),
     ];
     const rows = applyVaultListHierarchySort(vaults, groups, DEFAULT_VAULT_LIST_SORT);
     const work = rows.find((r) => r.kind === "group" && r.group.id === "work");
     const dup = rows.find((r) => r.kind === "group" && r.group.id === "dup");
-    expect(work?.kind === "group" ? work.groupedVaults.map((v) => v.id) : []).toEqual(["notes"]);
-    expect(dup?.kind === "group" ? dup.groupedVaults.map((v) => v.id) : []).toEqual(["taxes"]);
+    expect(work?.kind === "group" ? work.vaults.map((v) => v.id) : []).toEqual(["notes"]);
+    expect(dup?.kind === "group" ? dup.vaults.map((v) => v.id) : []).toEqual(["taxes"]);
     expect(rows.some((r) => r.kind === "vault")).toBe(false);
   });
 
@@ -41,16 +39,16 @@ describe("applyVaultListHierarchySort", () => {
       vaultListItemFixture({ id: "notes", displayName: "Notes", order: 1, hidden: false }),
       vaultListItemFixture({ id: "secret", displayName: "Secret", order: 2, hidden: true }),
     ];
-    const groups = [group({ id: "work", groupedVaults: ["notes", "secret"], order: 1 })];
+    const groups = [group({ id: "work", vaults: ["notes", "secret"], order: 1 })];
     const rows = applyVaultListHierarchySort(vaults, groups, DEFAULT_VAULT_LIST_SORT);
     const work = rows.find((r) => r.kind === "group" && r.group.id === "work");
-    expect(work?.kind === "group" ? work.groupedVaults.map((v) => v.id) : []).toEqual(["notes"]);
+    expect(work?.kind === "group" ? work.vaults.map((v) => v.id) : []).toEqual(["notes"]);
     expect(work?.kind === "group" ? work.hiddenVaultCount : -1).toBe(1);
   });
 
   it("omits hidden groups while still claiming their vaults", () => {
     const vaults = [vaultListItemFixture({ id: "notes", displayName: "Notes", order: 1 })];
-    const groups = [group({ id: "secrets", groupedVaults: ["notes"], order: 1, hidden: true })];
+    const groups = [group({ id: "secrets", vaults: ["notes"], order: 1, hidden: true })];
     const rows = applyVaultListHierarchySort(vaults, groups, DEFAULT_VAULT_LIST_SORT);
     expect(rows).toEqual([]);
   });
@@ -59,15 +57,13 @@ describe("applyVaultListHierarchySort", () => {
     const vaults = [
       vaultListItemFixture({ id: "notes", displayName: "Notes", order: 1, hidden: true }),
     ];
-    const groups = [group({ id: "secrets", groupedVaults: ["notes"], order: 1, hidden: true })];
+    const groups = [group({ id: "secrets", vaults: ["notes"], order: 1, hidden: true })];
     const rows = applyVaultListHierarchySort(vaults, groups, DEFAULT_VAULT_LIST_SORT, {
       showHiddenVaults: true,
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]?.kind === "group" ? rows[0].group.id : "").toBe("secrets");
-    expect(rows[0]?.kind === "group" ? rows[0].groupedVaults.map((v) => v.id) : []).toEqual([
-      "notes",
-    ]);
+    expect(rows[0]?.kind === "group" ? rows[0].vaults.map((v) => v.id) : []).toEqual(["notes"]);
   });
 });
 
@@ -81,7 +77,7 @@ describe("filterVaultListRowsBySearch", () => {
     group({
       id: "work",
       displayName: "Work",
-      groupedVaults: ["notes", "taxes"],
+      vaults: ["notes", "taxes"],
       order: 10,
     }),
   ];
@@ -106,7 +102,7 @@ describe("filterVaultListRowsBySearch", () => {
     expect(row?.kind).toBe("group");
     if (row?.kind !== "group") return;
     expect(row.group.collapsed).toBe(false);
-    expect(row.groupedVaults.map((vault) => vault.id)).toEqual(["notes", "taxes"]);
+    expect(row.vaults.map((vault) => vault.id)).toEqual(["notes", "taxes"]);
   });
 
   it("matches vaults inside a group without forcing the group open", () => {
@@ -121,6 +117,6 @@ describe("filterVaultListRowsBySearch", () => {
     expect(row?.kind).toBe("group");
     if (row?.kind !== "group") return;
     expect(row.group.collapsed).toBe(true);
-    expect(row.groupedVaults.map((vault) => vault.id)).toEqual(["taxes"]);
+    expect(row.vaults.map((vault) => vault.id)).toEqual(["taxes"]);
   });
 });

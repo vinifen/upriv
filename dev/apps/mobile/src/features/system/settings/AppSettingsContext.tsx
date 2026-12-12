@@ -12,6 +12,7 @@ import {
   DEFAULT_PASSWORD_SETTINGS,
   NO_LISTS_SAVED,
   createDefaultAppSettings,
+  holdsTooNew,
   isEmptyAppListChanges,
   normalizeAppSettings,
   shouldBumpVaultRootEpoch,
@@ -26,7 +27,7 @@ import {
   type PasswordSettingsConfig,
 } from "@upriv/shared";
 import { DeviceNamesProvider, useDeviceInfo } from "@upriv/shared/react";
-import { useAppSettingsService, useDeviceService } from "@/platform/services";
+import { useAppSettingsService, useDeviceService, useServices } from "@/platform/services";
 import { I18nProvider } from "@/i18n";
 
 interface PersistOptions {
@@ -47,6 +48,10 @@ interface AppSettingsContextValue {
    * `onDisk: false` — Gate must offer Retry instead of looking ready.
    */
   settingsLoadFailed: boolean;
+  /**
+   * True when a data folder is in use (its settings.toml, or the defaults
+   * standing in for one a newer Upriv wrote), not bootstrap defaults.
+   */
   settingsOnDisk: boolean;
   vaultRootEpoch: number;
   /** Save `next`; resolves with what a list change left beyond `settings.toml`. */
@@ -73,6 +78,7 @@ const AppSettingsContext = createContext<AppSettingsContextValue | null>(null);
 
 export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const appSettingsService = useAppSettingsService();
+  const tooNewStore = useServices().tooNew;
   const device = useDeviceInfo(useDeviceService());
   const [settings, setSettings] = useState<AppSettingsConfig>(() => createDefaultAppSettings());
   /** The data folder's `[os_names]`: every window names devices by them. */
@@ -128,7 +134,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setSettingsOnDisk(loaded.onDisk);
       setOsNames(loaded.osNames);
       if (!loaded.onDisk) {
-        // First-run / incomplete: keep RAM so the Gate locale picker still works.
+        // No data folder yet: keep RAM so the Gate locale picker still works.
         // A missing `.upriv` (case B) resets via `forgetVaultRootSession` instead.
         setSettingsReady(true);
         return;
@@ -204,9 +210,10 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        // No `.upriv/settings.toml` yet: keep UI prefs in memory only until a
-        // data folder exists; making one stamps the locale.
-        if (!settingsOnDiskRef.current) {
+        // No data folder yet, or a settings.toml a newer Upriv wrote, which
+        // nothing writes: keep UI prefs in memory only. Making a data folder
+        // stamps the locale.
+        if (!settingsOnDiskRef.current || holdsTooNew(tooNewStore.get(), "settings")) {
           settingsRef.current = normalized;
           setSettings(normalized);
           return NO_LISTS_SAVED;
@@ -235,7 +242,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [appSettingsService, applyVaultRootIntegrityFailure, reloadSettings],
+    [appSettingsService, applyVaultRootIntegrityFailure, reloadSettings, tooNewStore],
   );
 
   const replaceSettings = useCallback(

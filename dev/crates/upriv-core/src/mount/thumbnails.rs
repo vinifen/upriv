@@ -380,15 +380,10 @@ fn purge_thumbnail_caches(
     ThumbnailScan { removed, fault }
 }
 
-/// Overwrite the preview, sync it, then unlink. One random pass is the vault
-/// wipe default. If the overwrite fails, the name is still removed and the
-/// caller logs the miss.
+/// Overwrite the preview, sync it, then unlink. If the overwrite fails, the
+/// name is still removed and the caller logs the miss.
 fn discard_thumbnail_file(path: &Path) -> Result<(), ()> {
-    let opts = crate::vault::wipe::WipeOptions {
-        passes: 1,
-        pattern: crate::config::vault_config::VaultWipePattern::Random,
-    };
-    if crate::vault::wipe::secure_wipe_path(path, &opts).is_ok() {
+    if crate::vault::wipe::secure_wipe_path(path).is_ok() {
         return Ok(());
     }
     match std::fs::remove_file(path) {

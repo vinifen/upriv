@@ -4,12 +4,14 @@ import type { ClipboardService } from "./clipboard/ClipboardService";
 import type { CreateVaultService } from "./vault-create/CreateVaultService";
 import type { DataFolderService } from "./data-folder/DataFolderService";
 import type { DeviceService } from "./device/DeviceService";
+import type { FileNoticeFeed } from "./file-notices/FileNoticeFeed";
 import type { FolderListService } from "./folder-lists/FolderListService";
 import type { JobService } from "./jobs/JobService";
 import type { VaultFileSystemService } from "./filesystem/VaultFileSystemService";
 import type { VaultLifecycleService } from "./lifecycle/VaultLifecycleService";
 import type { LogService } from "./logs/LogService";
 import type { PickedFolderGrants } from "./picked-folders/PickedFolderGrants";
+import type { TooNewStore } from "./too-new/TooNewStore";
 import type { VaultService } from "./vault/VaultService";
 import type { VaultGroupService } from "./vault-groups/VaultGroupService";
 import type { VaultRootService } from "./vault-root/VaultRootService";
@@ -52,4 +54,14 @@ export interface AppServices {
   vaultSecurity: VaultSecurityService;
   /** Sensitive password clipboard and expiration checks. */
   clipboard: ClipboardService;
+  /**
+   * What core did on its own to a file it could not read: `vaultRoot.resolve`
+   * and `vault.listVaults` hand each notice here, and one place toasts it.
+   */
+  fileNotices: FileNoticeFeed;
+  /**
+   * Core's set of files a newer Upriv wrote: `vaultRoot.resolve` and
+   * `vault.listVaults` set what each answer carried.
+   */
+  tooNew: TooNewStore;
 }

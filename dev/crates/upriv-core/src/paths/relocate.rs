@@ -59,7 +59,8 @@ fn relocate(source_parent: &Path, dest_parent: &Path, job: &Job) -> Result<Upriv
         return Ok(UprivDirRelocate::Absent);
     }
     // A file (or anything else that is not a missing path) already occupies the
-    // destination. Leave it so Repair can rename or delete it. A symlink is refused.
+    // destination: it is not Upriv's, so it stays as it is and nothing moves. A
+    // symlink is refused.
     if destination_occupied(&dest)? {
         return Ok(UprivDirRelocate::DestinationOccupied);
     }
@@ -320,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn file_at_destination_stays_so_repair_can_remove_it() {
+    fn a_file_at_the_destination_stays_and_nothing_moves() {
         let src_parent = tempfile::tempdir().unwrap();
         let dst_parent = tempfile::tempdir().unwrap();
         write_tree(src_parent.path());
@@ -400,9 +401,9 @@ mod tests {
         let dst_parent = tempfile::tempdir().unwrap();
         write_tree(src_parent.path());
         let job = crate::test_support::test_job_id();
-        crate::session::cancel_job(&job).unwrap();
+        crate::session::stop_job(&job).unwrap();
         let error = copy_data_folder_into(src_parent.path(), dst_parent.path(), &job).unwrap_err();
-        assert!(matches!(error, UprivError::JobCancelled));
+        assert!(matches!(error, UprivError::JobStopped));
         assert!(src_parent.path().join(".upriv/settings.toml").is_file());
         assert!(!dst_parent.path().join(".upriv").exists());
         assert!(!dst_parent.path().join(COPY_NAME).exists());

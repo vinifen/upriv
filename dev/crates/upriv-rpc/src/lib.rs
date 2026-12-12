@@ -14,23 +14,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use upriv_core::host_fs::HostFsQuery;
 use upriv_core::logging::{
-    clear_logging_session, delete_session_log_files, ensure_logging_session,
-    list_session_log_files, log_app_start, log_event, log_vault_root_entered,
-    log_vault_root_leaving_on, log_vault_root_ready, read_session_log_file, reset_vault_root_ready,
-    vault_root_was_ready, LogLevel, Logger,
+    clear_logging_session, data_folder_was_ready, delete_session_log_files, ensure_logging_session,
+    list_session_log_files, log_app_started, log_data_folder_entered, log_data_folder_leaving_on,
+    log_data_folder_ready, log_event, read_session_log_file, reset_data_folder_ready, LogLevel,
+    Logger,
 };
 use upriv_core::{
     change_vault_kdf, change_vault_password, change_vault_storage, close_state, close_vault,
     close_vault_auto, close_vault_now, create_vault_as_job, create_vault_group_with_sort,
-    data_folder_lost, data_folder_size, delete_vault_group, discover_bootstrap_root,
-    finish_import_session, finish_password_change, hurry_close, known_vault_ids, list_vaults,
-    load_app_settings, load_vault_config, load_vault_groups, open_import_session, rebuild_vault,
-    rename_vault, reorder_vault_group_grouped_vaults, reorder_vault_groups, repair_vault_groups,
-    resolve_vault_root, save_app_settings_session, suggested_vault_root, update_blobs,
-    update_vault_group, vault_disk_usage, vault_key_status, vault_list_item, AppSettings,
-    CloseState, ImportEnd, IncompleteReplacePolicy, KdfCost, ResolveVaultRoot,
-    ResolveVaultRootOptions, UpdateVaultGroupParams, VaultConfig, VaultGroup, VaultListItem,
-    VaultPlainFiles, VaultRootBootstrapPrefs, VaultRootDirStatus, VaultStorage, VaultStorageMode,
+    data_folder_lost, data_folder_quarantined_files, data_folder_size, delete_vault_group,
+    discover_bootstrap_root, finish_import_session, finish_password_change, hurry_close,
+    known_vault_ids, list_vaults, load_app_settings, load_vault_config, load_vault_groups,
+    open_import_session, rebuild_vault, rename_vault, reorder_vault_group_vaults,
+    reorder_vault_groups, resolve_vault_root, save_app_settings_session, suggested_vault_root,
+    update_blobs, update_vault_group, vault_disk_usage, vault_key_status, vault_list_item,
+    vault_quarantined_files, AppSettings, CloseState, DataFolderContent, ImportEnd, KdfCost,
+    ResolveVaultRoot, ResolveVaultRootOptions, UpdateVaultGroupParams, VaultConfig, VaultGroup,
+    VaultListItem, VaultPlainFiles, VaultRootBootstrapPrefs, VaultStorage, VaultStorageMode,
     VaultWelcome,
 };
 
@@ -109,13 +109,16 @@ struct ResolveParams {
     /// Debug-only alternate app home (`UPRIV_DEV` must be set); rejected otherwise.
     #[serde(default)]
     binary_dir: Option<String>,
+    bootstrap: Option<BootstrapPrefsParams>,
 }
 
-/// Bootstrap UI prefs applied only when creating a new `.upriv/`.
+/// Bootstrap UI prefs that seed a data folder's `settings.toml` only when
+/// it is written new: a data folder an apply makes, or one whose
+/// `settings.toml` is missing.
 ///
 /// Wire nests these under `bootstrap` (camelCase) so future pre-root UI prefs
-/// (theme selector on Gate, high-contrast, etc.) extend this bag. Opening an
-/// already-valid data folder ignores it — see AGENT.md § "Selecting an
+/// (theme selector on Gate, high-contrast, etc.) extend this bag. Settings
+/// that read are never rewritten from it — see AGENT.md § "Selecting an
 /// existing `.upriv`".
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -139,7 +142,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "app_settings_save" => app_settings_save(req.params),
         "vault_root_resolve" => vault_root_resolve(req.params),
         "vault_root_suggested_custom_path" => vault_root_suggested_custom_path(),
-        "data_folder_list" => data_folder_ops::list(req.params),
+        "data_folder_list" => data_folder_ops::list(),
         "data_folder_apply" => data_folder_ops::apply(req.params),
         "data_folder_search" => data_folder_ops::search(req.params),
         "log_list" => log_list(),
@@ -152,14 +155,13 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_group_delete" => vault_group_delete(req.params),
         "vault_group_set_collapsed" => vault_group_set_collapsed(req.params),
         "vault_group_reorder" => vault_group_reorder(req.params),
-        "vault_group_reorder_grouped_vaults" => vault_group_reorder_grouped_vaults(req.params),
-        "vault_group_repair" => vault_group_repair(),
+        "vault_group_reorder_vaults" => vault_group_reorder_vaults(req.params),
         "vault_list" => vault_list(),
         "vault_create" => vault_create(req.params),
         "vault_open" => plain_ops::vault_open(req.params),
         "vault_unlocked_destination" => folder_ops::vault_unlocked_destination(req.params),
         "vault_plain_leftover" => plain_ops::vault_plain_leftover(req.params),
-        "vault_plain_remove" => plain_ops::vault_plain_remove(req.params),
+        "vault_plain_leftover_remove" => plain_ops::vault_plain_leftover_remove(req.params),
         "vault_plain_sync" => plain_ops::vault_plain_sync(req.params),
         "vault_plain_status" => plain_ops::vault_plain_status(req.params),
         "vault_plain_deletions" => plain_ops::vault_plain_deletions(req.params),
@@ -170,7 +172,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_unlocked_folder_info" => folder_ops::vault_unlocked_folder_info(req.params),
         "vault_close" => vault_close(req.params),
         "vault_change_password" => vault_change_password(req.params),
-        "vault_password_change_finish" => vault_password_change_finish(req.params),
+        "vault_change_password_finish" => vault_change_password_finish(req.params),
         "vault_change_kdf" => vault_change_kdf(req.params),
         "vault_change_storage" => vault_change_storage(req.params),
         "vault_blobs_update" => vault_blobs_update(req.params),
@@ -181,6 +183,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_config_get" => vault_config_get(req.params),
         "vault_disk_usage" => vault_disk_usage_rpc(req.params),
         "data_folder_size" => data_folder_size_rpc(),
+        "quarantined_file_list" => quarantined_file_list(req.params),
         "vault_key_status" => vault_key_status_rpc(req.params),
         "vault_config_save" => vault_config_save(req.params),
         "vault_rename" => vault_rename(req.params),
@@ -200,9 +203,9 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "vault_fs_search" => vault_ops::vault_fs_search(req.params),
         "vault_fs_problems" => vault_ops::vault_fs_problems(req.params),
         "vault_fs_stat" => vault_ops::vault_fs_stat(req.params),
-        "vault_fs_held" => vault_ops::vault_fs_held(req.params),
-        "vault_fs_held_restore" => vault_ops::vault_fs_held_restore(req.params),
-        "vault_fs_held_delete" => vault_ops::vault_fs_held_delete(req.params),
+        "vault_fs_unclaimed_list" => vault_ops::vault_fs_unclaimed_list(req.params),
+        "vault_fs_unclaimed_put_back" => vault_ops::vault_fs_unclaimed_put_back(req.params),
+        "vault_fs_unclaimed_delete" => vault_ops::vault_fs_unclaimed_delete(req.params),
         "vault_fs_revision" => vault_ops::vault_fs_revision(req.params),
         "vault_fs_preview_fits" => vault_ops::vault_fs_preview_fits(req.params),
         "vault_fs_read" => vault_ops::vault_fs_read(req.params),
@@ -226,12 +229,12 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "backup_rename" => folder_ops::backup_rename(req.params),
         "backup_folder_forget" => folder_ops::backup_folder_forget(req.params),
         "backup_delete" => vault_ops::backup_delete(req.params),
-        "backup_promote" => vault_ops::backup_promote(req.params),
         "backup_save" => vault_ops::backup_save(req.params),
+        "backup_write" => vault_ops::backup_write(req.params),
         "backup_export" => vault_ops::backup_export(req.params),
         "data_folder_export" => data_folder_ops::export(req.params),
         "job_status" => job_ops::status(req.params),
-        "job_cancel" => job_ops::cancel(req.params),
+        "job_stop" => job_ops::stop(req.params),
         "job_skip_backup" => job_ops::skip_backup(req.params),
         "job_hurry" => job_ops::hurry(req.params),
         other => err("unknown_method", format!("unknown method: {other}")),
@@ -293,7 +296,12 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
             );
         }
     };
+    let bootstrap = match bootstrap_prefs(parsed.bootstrap.as_ref()) {
+        Ok(prefs) => prefs,
+        Err(response) => return response,
+    };
     let options = ResolveVaultRootOptions {
+        bootstrap: Some(bootstrap),
         explicit: match parsed.explicit_path.filter(|s| !s.trim().is_empty()) {
             Some(path) => {
                 let path = PathBuf::from(path);
@@ -315,18 +323,20 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
             let source = source.as_str();
             upriv_core::data_folder_entered(root.root());
             upriv_core::note_os_name(root.root());
-            log_app_start("vault_root_resolve");
-            log_vault_root_ready(source, &root_path);
+            log_app_started("vault_root_resolve");
+            log_data_folder_ready(source, &root_path);
             // Probe can run more than once on Gate launch — keep at DEBUG.
             log_event(
                 LogLevel::Debug,
-                "vault_root_resolve",
+                "data_folder_resolved",
                 &[("status", "found"), ("source", source)],
             );
             ok(with_relocate_notice(json!({
                 "status": "found",
                 "rootPath": root_path,
                 "source": source,
+                "fileNotices": file_notices(),
+                "tooNew": too_new(Some(root.root())),
             })))
         }
         Ok(ResolveVaultRoot::NeedsSetup {
@@ -343,6 +353,8 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
                 "defaultRootAnchor": default_root,
                 "distribution": upriv_core::distribution_str(distribution),
                 "ended": ended,
+                "fileNotices": file_notices(),
+                "tooNew": too_new(None),
             })))
         }
         Ok(ResolveVaultRoot::SelectedFailed { place, reason }) => {
@@ -352,19 +364,40 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
                 "choice": place.choice_name(),
                 "reason": reason,
                 "ended": ended,
+                "fileNotices": file_notices(),
+                "tooNew": too_new(None),
             })))
         }
         Err(error) => fail_loud_vault_root_resolve(error),
     }
 }
 
+/// What core did on its own to a file it could not read, since the last
+/// answer that carried it: each notice is carried once.
+fn file_notices() -> Value {
+    json!(upriv_core::config::file_notices::take_file_notices())
+}
+
+/// The files a newer Upriv wrote, as their last reads found them: those of
+/// the data folder at `root`, and the data folder list. Every answer carries
+/// the whole set.
+fn too_new(root: Option<&Path>) -> Value {
+    let list = upriv_core::app_home_dir()
+        .ok()
+        .map(|home| upriv_core::folder_list::data_folder::list_path(&home));
+    json!(upriv_core::config::too_new::too_new_files(
+        root,
+        list.as_deref()
+    ))
+}
+
 /// No data folder is in use now (the first run, or a selection that does
 /// not answer, also one lost while Upriv ran): drop the writer so it cannot
-/// recreate `.upriv/logs`, and the next data folder logs `vault_root_ready`
+/// recreate `.upriv/logs`, and the next data folder logs `data_folder_ready`
 /// again.
 fn leave_no_data_folder() {
     clear_logging_session();
-    reset_vault_root_ready();
+    reset_data_folder_ready();
 }
 
 /// The selected choice holds no data folder that answers: the one in use,
@@ -376,42 +409,17 @@ fn leave_lost_data_folder() -> Vec<String> {
 }
 
 fn fail_loud_vault_root_resolve(error: upriv_core::UprivError) -> RpcResponse {
-    match &error {
-        upriv_core::UprivError::VaultRootIncomplete { .. }
-        | upriv_core::UprivError::VaultRootNotFound(_)
-        | upriv_core::UprivError::DataFolderListInvalid { .. } => leave_no_data_folder(),
-        _ => {}
+    if matches!(error, upriv_core::UprivError::VaultRootNotFound(_)) {
+        leave_no_data_folder();
     }
     map_core_err(error)
 }
 
-fn parse_replace_policy_flag(
-    replace_incomplete: bool,
-    replace_policy: Option<&str>,
-) -> Result<Option<IncompleteReplacePolicy>, RpcResponse> {
-    if !replace_incomplete {
-        return Ok(None);
-    }
-    match replace_policy {
-        Some("reset_settings") => Ok(Some(IncompleteReplacePolicy::ResetSettings)),
-        Some("rename") => Ok(Some(IncompleteReplacePolicy::Rename)),
-        Some("delete") => Ok(Some(IncompleteReplacePolicy::Delete)),
-        Some(other) => Err(err(
-            "invalid_request",
-            format!(
-                "replacePolicy must be \"reset_settings\", \"rename\", or \"delete\", got {other:?}"
-            ),
-        )),
-        None => Err(err(
-            "invalid_request",
-            "replacePolicy is required when replaceIncomplete is true".into(),
-        )),
-    }
-}
-
-/// The preferences a new data folder starts with. `bootstrap.locale` is
-/// required on every apply, checked before anything is written, so a folder
-/// an apply makes never starts on the built-in default locale.
+/// The preferences a data folder's settings start with, when an apply makes
+/// it or a resolve or an apply finds its `settings.toml` missing.
+/// `bootstrap.locale` is required on every resolve and apply, checked before
+/// anything is written, so those settings never start on the built-in
+/// default locale.
 fn bootstrap_prefs(
     bootstrap: Option<&BootstrapPrefsParams>,
 ) -> Result<VaultRootBootstrapPrefs, RpcResponse> {
@@ -425,17 +433,8 @@ fn bootstrap_prefs(
         }),
         None => Err(err(
             "invalid_request",
-            "bootstrap.locale is required to apply the data folder list".into(),
+            "bootstrap.locale is required".into(),
         )),
-    }
-}
-
-fn vault_root_status_str(status: VaultRootDirStatus) -> &'static str {
-    match status {
-        VaultRootDirStatus::Absent => "absent",
-        VaultRootDirStatus::Valid => "valid",
-        VaultRootDirStatus::Incomplete => "incomplete",
-        VaultRootDirStatus::Unreadable => "unreadable",
     }
 }
 
@@ -472,7 +471,7 @@ fn app_settings_get() -> RpcResponse {
                 },
                 None => None,
             };
-            // Logging session opens lazily on the first `log_event` (e.g. settings_save).
+            // Logging session opens lazily on the first `log_event` (e.g. settings_saved).
             ok(json!({
                 "settings": loaded.settings,
                 "rootPath": root_path,
@@ -602,10 +601,7 @@ fn log_delete(params: Value) -> RpcResponse {
             }
             err("invalid_request", error.to_string())
         }
-        Err(
-            error @ (upriv_core::UprivError::VaultRootNotFound(_)
-            | upriv_core::UprivError::VaultRootIncomplete { .. }),
-        ) => map_core_err(error),
+        Err(error @ upriv_core::UprivError::VaultRootNotFound(_)) => map_core_err(error),
         Err(error) => {
             let touched_active = parsed
                 .filenames
@@ -625,14 +621,14 @@ fn log_delete(params: Value) -> RpcResponse {
     }
 }
 
-/// Bootstrap (never `vault_root_ready` this process, no `.upriv` yet) → `Ok(None)`.
+/// Bootstrap (never `data_folder_ready` this process, no `.upriv` yet) → `Ok(None)`.
 /// After a data folder was ready, finding none is mid-session integrity: the
 /// data folder in use was lost (case B). Its selection stays, and the call
 /// answers `vault_root_not_found`, so the Gate resolves again.
 fn optional_vault_root() -> Result<Option<upriv_core::VaultRoot>, RpcResponse> {
     match discover_bootstrap_root() {
         Ok(Some(root)) => Ok(Some(root)),
-        Ok(None) if vault_root_was_ready() => Err(map_core_err(data_folder_lost())),
+        Ok(None) if data_folder_was_ready() => Err(map_core_err(data_folder_lost())),
         Ok(None) => Ok(None),
         Err(error) => Err(map_core_err(error)),
     }
@@ -649,15 +645,6 @@ fn require_vault_root() -> Result<upriv_core::VaultRoot, RpcResponse> {
     }
 }
 
-fn empty_group_list_json() -> Value {
-    json!({
-        "groups": [],
-        "droppedOrphans": 0,
-        "droppedDuplicateAssignments": 0,
-        "invalid": false,
-    })
-}
-
 fn group_to_json(group: &VaultGroup) -> Value {
     json!({
         "id": group.id,
@@ -665,16 +652,18 @@ fn group_to_json(group: &VaultGroup) -> Value {
         "order": group.order,
         "collapsed": group.collapsed,
         "hidden": group.hidden,
-        "groupedVaults": group.grouped_vaults,
-        "groupedVaultSort": group.grouped_vault_sort,
-        "groupedVaultSortDirection": group.grouped_vault_sort_direction,
+        "vaults": group.vaults,
+        "vaultSort": group.vault_sort,
+        "vaultSortDirection": group.vault_sort_direction,
     })
 }
 
+/// The groups as they read: what does not read is left out, and a file that
+/// does not parse is quarantined and reads as no groups.
 fn vault_group_list() -> RpcResponse {
     let root = match optional_vault_root() {
         Ok(Some(root)) => root,
-        Ok(None) => return ok(empty_group_list_json()),
+        Ok(None) => return ok(json!({ "groups": [] })),
         Err(response) => return response,
     };
     let known = match known_vault_ids(&root) {
@@ -682,19 +671,8 @@ fn vault_group_list() -> RpcResponse {
         Err(error) => return map_core_err(error),
     };
     match load_vault_groups(&root, &known) {
-        Ok(loaded) => ok(json!({
-            "groups": loaded.groups.iter().map(group_to_json).collect::<Vec<_>>(),
-            "droppedOrphans": loaded.dropped_orphans,
-            "droppedDuplicateAssignments": loaded.dropped_duplicate_assignments,
-            // Dual membership is soft-dropped on list but still on disk until mutate
-            // heals it — surface repair so the UI is not stuck without a banner.
-            "invalid": loaded.dropped_duplicate_assignments > 0,
-        })),
-        Err(upriv_core::UprivError::VaultGroupsInvalid { .. }) => ok(json!({
-            "groups": [],
-            "droppedOrphans": 0,
-            "droppedDuplicateAssignments": 0,
-            "invalid": true,
+        Ok(groups) => ok(json!({
+            "groups": groups.iter().map(group_to_json).collect::<Vec<_>>(),
         })),
         Err(error) => map_core_err(error),
     }
@@ -706,11 +684,11 @@ struct VaultGroupCreateParams {
     id: String,
     display_name: String,
     #[serde(default)]
-    grouped_vaults: Option<Vec<String>>,
+    vaults: Option<Vec<String>>,
     #[serde(default)]
-    grouped_vault_sort: Option<String>,
+    vault_sort: Option<String>,
     #[serde(default)]
-    grouped_vault_sort_direction: Option<String>,
+    vault_sort_direction: Option<String>,
     #[serde(default)]
     hidden: Option<bool>,
 }
@@ -724,14 +702,14 @@ fn vault_group_create(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let grouped_vaults = parsed.grouped_vaults.unwrap_or_default();
+    let vaults = parsed.vaults.unwrap_or_default();
     match create_vault_group_with_sort(
         &root,
         &parsed.id,
         &parsed.display_name,
-        &grouped_vaults,
-        parsed.grouped_vault_sort.as_deref(),
-        parsed.grouped_vault_sort_direction.as_deref(),
+        &vaults,
+        parsed.vault_sort.as_deref(),
+        parsed.vault_sort_direction.as_deref(),
         parsed.hidden.unwrap_or(false),
     ) {
         Ok(created) => {
@@ -767,11 +745,11 @@ struct VaultGroupUpdateParams {
     #[serde(default)]
     order: Option<i64>,
     #[serde(default)]
-    grouped_vaults: Option<Vec<String>>,
+    vaults: Option<Vec<String>>,
     #[serde(default)]
-    grouped_vault_sort: Option<String>,
+    vault_sort: Option<String>,
     #[serde(default)]
-    grouped_vault_sort_direction: Option<String>,
+    vault_sort_direction: Option<String>,
     #[serde(default)]
     hidden: Option<bool>,
 }
@@ -792,14 +770,14 @@ fn vault_group_update(params: Value) -> RpcResponse {
             display_name: parsed.display_name.as_deref(),
             collapsed: parsed.collapsed,
             order: parsed.order,
-            grouped_vaults: parsed.grouped_vaults.as_deref(),
-            grouped_vault_sort: parsed.grouped_vault_sort.as_deref(),
-            grouped_vault_sort_direction: parsed.grouped_vault_sort_direction.as_deref(),
+            vaults: parsed.vaults.as_deref(),
+            vault_sort: parsed.vault_sort.as_deref(),
+            vault_sort_direction: parsed.vault_sort_direction.as_deref(),
             hidden: parsed.hidden,
         },
     ) {
         Ok(updated) => {
-            if updated.grouped_vaults_changed {
+            if updated.vaults_changed {
                 log_event(
                     LogLevel::Info,
                     "vault_group_vaults_moved",
@@ -812,10 +790,10 @@ fn vault_group_update(params: Value) -> RpcResponse {
             let metadata_patched = parsed.display_name.is_some()
                 || parsed.collapsed.is_some()
                 || parsed.order.is_some()
-                || parsed.grouped_vault_sort.is_some()
-                || parsed.grouped_vault_sort_direction.is_some()
+                || parsed.vault_sort.is_some()
+                || parsed.vault_sort_direction.is_some()
                 || parsed.hidden.is_some();
-            let is_pure_membership_move = updated.grouped_vaults_changed && !metadata_patched;
+            let is_pure_membership_move = updated.vaults_changed && !metadata_patched;
             if !is_pure_membership_move {
                 log_event(
                     LogLevel::Info,
@@ -930,14 +908,14 @@ fn vault_group_reorder(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultGroupReorderGroupedVaultsParams {
+struct VaultGroupReorderVaultsParams {
     id: String,
     #[serde(default)]
-    grouped_vaults: Option<Vec<String>>,
+    vaults: Option<Vec<String>>,
 }
 
-fn vault_group_reorder_grouped_vaults(params: Value) -> RpcResponse {
-    let parsed: VaultGroupReorderGroupedVaultsParams = match serde_json::from_value(params) {
+fn vault_group_reorder_vaults(params: Value) -> RpcResponse {
+    let parsed: VaultGroupReorderVaultsParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -945,29 +923,15 @@ fn vault_group_reorder_grouped_vaults(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    let grouped_vaults = parsed.grouped_vaults.unwrap_or_default();
-    match reorder_vault_group_grouped_vaults(&root, &parsed.id, &grouped_vaults) {
+    let vaults = parsed.vaults.unwrap_or_default();
+    match reorder_vault_group_vaults(&root, &parsed.id, &vaults) {
         Ok(group) => {
             log_event(
                 LogLevel::Info,
-                "vault_group_grouped_vaults_reordered",
+                "vault_group_vaults_reordered",
                 &[("id", group.id.as_str())],
             );
             ok(json!({ "group": group_to_json(&group) }))
-        }
-        Err(error) => map_core_err(error),
-    }
-}
-
-fn vault_group_repair() -> RpcResponse {
-    let root = match require_vault_root() {
-        Ok(root) => root,
-        Err(response) => return response,
-    };
-    match repair_vault_groups(&root) {
-        Ok(()) => {
-            log_event(LogLevel::Warn, "vault_groups_repaired", &[]);
-            ok(json!(null))
         }
         Err(error) => map_core_err(error),
     }
@@ -990,21 +954,31 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
         "importUnfinished": item.import_unfinished,
         "plainLeftover": item.plain_leftover,
         "plainRecords": item.plain_records,
+        "plainRecordUnreadable": item.plain_record_unreadable,
         "outsideBackups": item.outside_backups,
         "overwrite": item.overwrite.as_str(),
         "activeJob": item.active_job,
+        "tooNew": item.too_new.map(|file| file.as_str()),
     })
 }
 
 fn vault_list() -> RpcResponse {
     let root = match optional_vault_root() {
         Ok(Some(root)) => root,
-        Ok(None) => return ok(json!({ "vaults": [] })),
+        Ok(None) => {
+            return ok(json!({
+                "vaults": [],
+                "fileNotices": file_notices(),
+                "tooNew": too_new(None),
+            }));
+        }
         Err(response) => return response,
     };
     match list_vaults(&root) {
         Ok(items) => ok(json!({
             "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
+            "fileNotices": file_notices(),
+            "tooNew": too_new(Some(root.root())),
         })),
         Err(error) => map_core_err(error),
     }
@@ -1143,15 +1117,15 @@ fn vault_change_password(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultPasswordChangeFinishParams {
+struct VaultChangePasswordFinishParams {
     id: String,
     password: SecretString,
     job: String,
 }
 
 /// Rewrite the files an unfinished password change left on earlier keys.
-fn vault_password_change_finish(params: Value) -> RpcResponse {
-    let parsed: VaultPasswordChangeFinishParams = match serde_json::from_value(params) {
+fn vault_change_password_finish(params: Value) -> RpcResponse {
+    let parsed: VaultChangePasswordFinishParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -1361,6 +1335,7 @@ pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Val
         "backupKept": outcome.backup_kept,
         "plain": outcome.plain,
         "outsideBackups": outcome.outside_backups,
+        "persistenceSkipped": outcome.persistence_skipped,
     })
 }
 
@@ -1437,6 +1412,35 @@ fn data_folder_size_rpc() -> RpcResponse {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QuarantinedFileListParams {
+    #[serde(default)]
+    vault_id: Option<String>,
+}
+
+/// The files Upriv renamed aside because they did not parse, for Info:
+/// `{ names }`, those of the vault `vaultId`, or with none those of the data
+/// folder and its list. A listing of folders, so it runs on the folder lane.
+fn quarantined_file_list(params: Value) -> RpcResponse {
+    let parsed: QuarantinedFileListParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_vault_root() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    let names = match parsed.vault_id {
+        Some(id) => vault_quarantined_files(&root, id.trim()),
+        None => data_folder_quarantined_files(&root, upriv_core::app_home_dir().ok().as_deref()),
+    };
+    match names {
+        Ok(names) => ok(json!({ "names": names })),
+        Err(error) => map_core_err(error),
+    }
+}
+
 fn vault_disk_usage_rpc(params: Value) -> RpcResponse {
     let parsed: VaultIdParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -1449,7 +1453,7 @@ fn vault_disk_usage_rpc(params: Value) -> RpcResponse {
     match vault_disk_usage(&root, parsed.id.trim()) {
         Ok(usage) => ok(json!({
             "storeBytes": usage.store_bytes,
-            "heldBytes": usage.held_bytes,
+            "unclaimedBytes": usage.unclaimed_bytes,
             "filesBytes": usage.files_bytes,
             "erasingItems": usage.erasing_items,
             "erasingBytes": usage.erasing_bytes,
@@ -1596,7 +1600,7 @@ fn app_settings_save(params: Value) -> RpcResponse {
             let _ = ensure_logging_session();
             log_event(
                 LogLevel::Info,
-                "settings_save",
+                "settings_saved",
                 &[
                     ("wrote", if wrote { "true" } else { "false" }),
                     ("locale", settings.ui.locale.as_str()),
@@ -1624,14 +1628,6 @@ fn app_settings_save(params: Value) -> RpcResponse {
             log_event(LogLevel::Error, "settings_save_failed", &[]);
             map_core_err_response(error, false)
         }
-    }
-}
-
-fn replace_policy_str(policy: IncompleteReplacePolicy) -> &'static str {
-    match policy {
-        IncompleteReplacePolicy::ResetSettings => "reset_settings",
-        IncompleteReplacePolicy::Rename => "rename",
-        IncompleteReplacePolicy::Delete => "delete",
     }
 }
 
@@ -1666,43 +1662,33 @@ fn leave_then_reopen_logging(
 ) {
     if let (Some(logger), Some(from)) = (prev_logger, from) {
         if !root_paths_equal(from, to) {
-            log_vault_root_leaving_on(logger, from, to, source);
+            log_data_folder_leaving_on(logger, from, to, source);
         }
     }
     let _ = ensure_logging_session();
 }
 
-fn log_vault_root_setup(
+fn log_data_folder_applied(
     source: &str,
     created: bool,
-    prior_status: VaultRootDirStatus,
-    replace: Option<IncompleteReplacePolicy>,
+    prior: DataFolderContent,
     root_path: &str,
     from_path: Option<&str>,
 ) {
-    if prior_status == VaultRootDirStatus::Incomplete {
-        if let Some(policy) = replace {
-            log_event(
-                LogLevel::Warn,
-                "vault_root_replace_incomplete",
-                &[("policy", replace_policy_str(policy)), ("source", source)],
-            );
-        }
-    }
-    log_app_start("vault_root_setup");
+    log_app_started("data_folder_apply");
     if let Some(from) = from_path.filter(|from| !root_paths_equal(from, root_path)) {
         // Entered writes on the new root (session already points there after setup).
-        log_vault_root_entered(from, root_path, source);
+        log_data_folder_entered(from, root_path, source);
     } else {
-        log_vault_root_ready(source, root_path);
+        log_data_folder_ready(source, root_path);
     }
     log_event(
         LogLevel::Info,
-        "vault_root_setup",
+        "data_folder_applied",
         &[
             ("source", source),
             ("created", if created { "true" } else { "false" }),
-            ("prior", vault_root_status_str(prior_status)),
+            ("prior", prior.as_str()),
             ("path", root_path),
         ],
     );
@@ -1715,10 +1701,10 @@ fn map_core_err(error: upriv_core::UprivError) -> RpcResponse {
 fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcResponse {
     let (code, path) = match &error {
         upriv_core::UprivError::VaultRootNotFound(p) => ("vault_root_not_found", Some(p.as_path())),
-        upriv_core::UprivError::VaultRootIncomplete { path, .. } => {
-            ("vault_root_incomplete", Some(path.as_path()))
+        upriv_core::UprivError::VaultRootUnrecognized(p) => {
+            ("vault_root_unrecognized", Some(p.as_path()))
         }
-        upriv_core::UprivError::DataFolderListInvalid { .. } => ("data_folder_list_invalid", None),
+        upriv_core::UprivError::FileTooNew { .. } => ("file_too_new", None),
         upriv_core::UprivError::DataFolderUnavailable(_) => ("data_folder_unavailable", None),
         upriv_core::UprivError::VaultRootBusy => ("vault_root_busy", None),
         upriv_core::UprivError::VaultNotFound(p) => ("vault_not_found", Some(p.as_path())),
@@ -1756,6 +1742,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             ("unlocked_folder_unavailable", Some(p.as_path()))
         }
         upriv_core::UprivError::PlainFolderUnreachable { .. } => ("plain_folder_unreachable", None),
+        upriv_core::UprivError::PlainRecordUnreadable(_) => ("plain_record_unreadable", None),
         upriv_core::UprivError::FolderListInvalid { .. } => ("folder_list_invalid", None),
         upriv_core::UprivError::FolderPathRefused { issue, .. } => (
             match issue {
@@ -1769,8 +1756,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::FolderPathDuplicate { .. } => ("folder_path_duplicate", None),
         upriv_core::UprivError::FolderInUse { .. } => ("folder_in_use", None),
         upriv_core::UprivError::MountDriverMissing => ("vault_mount_driver_missing", None),
-        upriv_core::UprivError::MountFilesystemUnsupported(p) => {
-            ("vault_mount_filesystem", Some(p.as_path()))
+        upriv_core::UprivError::MountUnsupported(p) => {
+            ("vault_mount_unsupported", Some(p.as_path()))
         }
         upriv_core::UprivError::BackupUnavailable(_) => ("backup_unavailable", None),
         upriv_core::UprivError::BackupNameInvalid => ("backup_name_invalid", None),
@@ -1780,14 +1767,14 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         }
         upriv_core::UprivError::VaultPathNotFound(_) => ("vault_path_not_found", None),
         upriv_core::UprivError::VaultPathExists(_) => ("vault_path_exists", None),
-        upriv_core::UprivError::VaultHeldNotFound(_) => ("vault_held_not_found", None),
-        upriv_core::UprivError::VaultHeldInUse(_) => ("vault_held_in_use", None),
+        upriv_core::UprivError::VaultUnclaimedNotFound(_) => ("vault_unclaimed_not_found", None),
+        upriv_core::UprivError::VaultUnclaimedInUse(_) => ("vault_unclaimed_in_use", None),
         upriv_core::UprivError::VaultFileTooLarge { path, .. } => {
             ("vault_file_too_large", Some(path.as_path()))
         }
         upriv_core::UprivError::VaultFileUnreadable { .. } => ("vault_file_unreadable", None),
         upriv_core::UprivError::VaultIndexUnreadable { .. } => ("vault_index_unreadable", None),
-        upriv_core::UprivError::VaultIndexReadable => ("vault_index_readable", None),
+        upriv_core::UprivError::VaultRebuildNotNeeded => ("vault_rebuild_not_needed", None),
         upriv_core::UprivError::VaultHeaderUnreadable => ("vault_header_unreadable", None),
         upriv_core::UprivError::PasswordOutdated => ("password_outdated", None),
         upriv_core::UprivError::PasswordChangeInterrupted => ("password_change_interrupted", None),
@@ -1797,7 +1784,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::VaultDeleting => ("vault_deleting", None),
         upriv_core::UprivError::VaultImportUnfinished => ("vault_import_unfinished", None),
         upriv_core::UprivError::VaultNotImporting => ("vault_not_importing", None),
-        upriv_core::UprivError::VaultLocked(p) => ("vault_locked", Some(p.as_path())),
+        upriv_core::UprivError::VaultOpenElsewhere(p) => {
+            ("vault_open_elsewhere", Some(p.as_path()))
+        }
         upriv_core::UprivError::VaultMountFailed(_) => ("vault_mount_failed", None),
         upriv_core::UprivError::ImportArchiveNotFound(p) => {
             ("import_archive_not_found", Some(p.as_path()))
@@ -1815,7 +1804,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::KdfUnchanged => ("kdf_unchanged", None),
         upriv_core::UprivError::StorageUnchanged => ("storage_unchanged", None),
         upriv_core::UprivError::ClipboardUnavailable => ("clipboard_unavailable", None),
-        upriv_core::UprivError::JobCancelled => ("job_cancelled", None),
+        upriv_core::UprivError::JobStopped => ("job_stopped", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
         upriv_core::UprivError::DataFolderBusy => ("data_folder_busy", None),
@@ -1843,7 +1832,8 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
     let message = error.to_string();
     if emit_log {
         let level = match code {
-            "vault_root_incomplete"
+            "vault_root_unrecognized"
+            | "file_too_new"
             | "vault_root_busy"
             | "wrong_password"
             | "password_outdated"
@@ -1854,7 +1844,7 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             | "storage_unchanged"
             | "key_not_reproducible"
             | "clipboard_unavailable"
-            | "job_cancelled"
+            | "job_stopped"
             | "job_not_stoppable"
             | "import_blocked"
             | "import_archive_invalid" => LogLevel::Warn,
@@ -1871,6 +1861,10 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             Some(json!({ "retryAfterSecs": retry_after_secs }))
         }
         upriv_core::UprivError::VaultConfigBusy { target } => Some(json!({ "target": target })),
+        upriv_core::UprivError::FileTooNew {
+            file,
+            format_version,
+        } => Some(json!({ "file": file.as_str(), "formatVersion": format_version })),
         upriv_core::UprivError::VaultFileTooLarge { size, max, .. } => {
             Some(json!({ "size": size, "max": max }))
         }
@@ -1918,7 +1912,19 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
             device,
             system,
             path,
+            too_new: false,
         } => Some(json!({ "device": device, "system": system, "path": path })),
+        upriv_core::UprivError::PlainFolderUnreachable {
+            device,
+            system,
+            path,
+            too_new: true,
+        } => Some(json!({
+            "device": device,
+            "system": system,
+            "path": path,
+            "reason": "too_new",
+        })),
         upriv_core::UprivError::FolderPathRefused { path, issue } => {
             Some(json!({ "path": path, "issue": issue.as_str() }))
         }
@@ -2142,17 +2148,17 @@ mod error_mapping_tests {
     }
 
     #[test]
-    fn a_held_file_that_cannot_be_put_back_has_its_own_code() {
+    fn an_unclaimed_file_that_cannot_be_put_back_has_its_own_code() {
         let response = super::map_core_err_response(
-            upriv_core::UprivError::VaultHeldNotFound("x.blob".into()),
+            upriv_core::UprivError::VaultUnclaimedNotFound("x.blob".into()),
             false,
         );
-        assert_eq!(response.error.unwrap().code, "vault_held_not_found");
+        assert_eq!(response.error.unwrap().code, "vault_unclaimed_not_found");
         let response = super::map_core_err_response(
-            upriv_core::UprivError::VaultHeldInUse("x.blob".into()),
+            upriv_core::UprivError::VaultUnclaimedInUse("x.blob".into()),
             false,
         );
-        assert_eq!(response.error.unwrap().code, "vault_held_in_use");
+        assert_eq!(response.error.unwrap().code, "vault_unclaimed_in_use");
     }
 
     #[test]
@@ -2188,9 +2194,9 @@ mod error_mapping_tests {
     }
 
     #[test]
-    fn held_calls_need_names() {
+    fn unclaimed_calls_need_names() {
         crate::isolate_app_home();
-        for method in ["vault_fs_held_restore", "vault_fs_held_delete"] {
+        for method in ["vault_fs_unclaimed_put_back", "vault_fs_unclaimed_delete"] {
             let response = super::handle_rpc(super::RpcRequest {
                 method: method.into(),
                 params: json!({ "id": "notes", "names": [] }),
@@ -2247,14 +2253,13 @@ mod contract_tests {
         "vault_group_delete",
         "vault_group_set_collapsed",
         "vault_group_reorder",
-        "vault_group_reorder_grouped_vaults",
-        "vault_group_repair",
+        "vault_group_reorder_vaults",
         "vault_list",
         "vault_create",
         "vault_open",
         "vault_unlocked_destination",
         "vault_plain_leftover",
-        "vault_plain_remove",
+        "vault_plain_leftover_remove",
         "vault_plain_sync",
         "vault_plain_status",
         "vault_plain_deletions",
@@ -2265,7 +2270,7 @@ mod contract_tests {
         "vault_unlocked_folder_info",
         "vault_close",
         "vault_change_password",
-        "vault_password_change_finish",
+        "vault_change_password_finish",
         "vault_change_kdf",
         "vault_change_storage",
         "vault_blobs_update",
@@ -2276,6 +2281,7 @@ mod contract_tests {
         "vault_config_get",
         "vault_disk_usage",
         "data_folder_size",
+        "quarantined_file_list",
         "vault_key_status",
         "vault_config_save",
         "vault_rename",
@@ -2295,9 +2301,9 @@ mod contract_tests {
         "vault_fs_search",
         "vault_fs_problems",
         "vault_fs_stat",
-        "vault_fs_held",
-        "vault_fs_held_restore",
-        "vault_fs_held_delete",
+        "vault_fs_unclaimed_list",
+        "vault_fs_unclaimed_put_back",
+        "vault_fs_unclaimed_delete",
         "vault_fs_revision",
         "vault_fs_preview_fits",
         "vault_fs_read",
@@ -2321,12 +2327,12 @@ mod contract_tests {
         "backup_rename",
         "backup_folder_forget",
         "backup_delete",
-        "backup_promote",
         "backup_save",
+        "backup_write",
         "backup_export",
         "data_folder_export",
         "job_status",
-        "job_cancel",
+        "job_stop",
         "job_skip_backup",
         "job_hurry",
     ];
@@ -2419,27 +2425,27 @@ mod contract_tests {
                 "step": null,
             }))
         );
-        let cancel = call(
-            "job_cancel",
+        let stop = call(
+            "job_stop",
             json!({ "job": "rpc-never-started", "by": "user" }),
         );
-        assert_eq!(cancel.result, Some(json!({ "stopping": false })));
+        assert_eq!(stop.result, Some(json!({ "stopping": false })));
         let by_auto_close = call(
-            "job_cancel",
+            "job_stop",
             json!({ "job": "rpc-never-started-2", "by": "auto_close" }),
         );
         assert_eq!(by_auto_close.result, Some(json!({ "stopping": false })));
-        let malformed = call("job_cancel", json!({ "job": "a/b", "by": "user" }));
+        let malformed = call("job_stop", json!({ "job": "a/b", "by": "user" }));
         assert_eq!(error_code(&malformed), Some("invalid_request"));
         let timeout = call(
-            "job_cancel",
+            "job_stop",
             json!({ "job": "rpc-never-started", "by": "timeout" }),
         );
         assert_eq!(error_code(&timeout), Some("invalid_request"));
         // A stop names who asked for it.
-        let unnamed = call("job_cancel", json!({ "job": "rpc-never-started" }));
+        let unnamed = call("job_stop", json!({ "job": "rpc-never-started" }));
         assert_eq!(error_code(&unnamed), Some("invalid_request"));
-        let unknown = call("job_cancel", json!({ "job": "x", "by": "admin" }));
+        let unknown = call("job_stop", json!({ "job": "x", "by": "admin" }));
         assert_eq!(error_code(&unknown), Some("invalid_request"));
         // No backup runs for a job that never started: nothing to stop.
         let skip = call("job_skip_backup", json!({ "job": "rpc-never-started" }));
@@ -2451,7 +2457,7 @@ mod contract_tests {
         assert_eq!(hurry.result, Some(json!({ "hurried": false })));
         let malformed = call("job_hurry", json!({ "job": "a/b" }));
         assert_eq!(error_code(&malformed), Some("invalid_request"));
-        for method in ["job_status", "job_cancel", "job_skip_backup", "job_hurry"] {
+        for method in ["job_status", "job_stop", "job_skip_backup", "job_hurry"] {
             assert_eq!(
                 error_code(&call(method, json!({}))),
                 Some("invalid_request")
@@ -2466,7 +2472,7 @@ mod contract_tests {
                 "vault_export",
                 json!({ "id": "notes", "destPath": "/media/usb/Notes.zip" }),
             ),
-            ("backup_save", json!({ "id": "notes" })),
+            ("backup_write", json!({ "id": "notes" })),
             (
                 "backup_export",
                 json!({ "id": "notes", "keys": ["data/20260101000000-notes.zip"], "destDir": "/media/usb" }),
@@ -2584,7 +2590,7 @@ mod contract_tests {
 
         let other = handle_rpc(RpcRequest {
             method: "log_event".into(),
-            params: json!({ "event": "app_start" }),
+            params: json!({ "event": "app_started" }),
         });
         assert_eq!(
             other.error.as_ref().map(|e| e.code.as_str()),
@@ -2658,11 +2664,23 @@ mod contract_tests {
             json!({ "bootstrap": { "locale": "en" }, "adoptPrivateRoot": true }),
         );
         assert_eq!(error_code(&no_job), Some("invalid_request"));
-        let no_policy = call(
-            "data_folder_apply",
-            json!({ "bootstrap": { "locale": "en" }, "replaceIncomplete": true }),
-        );
-        assert_eq!(error_code(&no_policy), Some("invalid_request"));
+    }
+
+    #[test]
+    fn the_resolve_needs_a_locale() {
+        let no_locale = call("vault_root_resolve", json!({}));
+        assert_eq!(error_code(&no_locale), Some("invalid_request"));
+    }
+
+    #[test]
+    fn forget_takes_a_token_or_the_unreadable_records_never_both() {
+        for params in [
+            json!({ "id": "notes" }),
+            json!({ "id": "notes", "token": "t1", "unreadable": true }),
+        ] {
+            let answer = call("plain_record_forget", params.clone());
+            assert_eq!(error_code(&answer), Some("invalid_request"), "{params}");
+        }
     }
 
     #[test]
@@ -2690,27 +2708,6 @@ mod contract_tests {
         assert_eq!(refused.result.expect("result")["state"], "refused");
         let no_path = call("folder_status", json!({ "list": "backup" }));
         assert_eq!(error_code(&no_path), Some("invalid_request"));
-    }
-
-    #[test]
-    fn replace_policy_flag_accepts_every_wire_policy() {
-        for policy in [
-            IncompleteReplacePolicy::ResetSettings,
-            IncompleteReplacePolicy::Rename,
-            IncompleteReplacePolicy::Delete,
-        ] {
-            let wire = replace_policy_str(policy);
-            assert_eq!(
-                parse_replace_policy_flag(true, Some(wire)).unwrap(),
-                Some(policy)
-            );
-        }
-        assert_eq!(
-            parse_replace_policy_flag(false, Some("bogus")).unwrap(),
-            None
-        );
-        assert!(parse_replace_policy_flag(true, Some("bogus")).is_err());
-        assert!(parse_replace_policy_flag(true, None).is_err());
     }
 
     #[test]
@@ -2756,7 +2753,7 @@ mod contract_tests {
         // The list is left alone: the app home is shared by every test here.
         let after = call(
             "data_folder_apply",
-            json!({ "bootstrap": { "locale": "en" }, "replaceIncomplete": true }),
+            json!({ "bootstrap": { "locale": "en" } }),
         );
         assert_ne!(
             after.error.as_ref().map(|e| e.code.as_str()),

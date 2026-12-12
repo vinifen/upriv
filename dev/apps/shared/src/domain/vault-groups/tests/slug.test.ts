@@ -45,17 +45,17 @@ describe("selectedGroupIdAfterAssignment", () => {
 });
 
 describe("normalizeVaultGroup", () => {
-  it("accepts snake_case wire aliases and defaults sort", () => {
+  it("trims ids, drops empty vault ids, and defaults an unknown sort", () => {
     const group = normalizeVaultGroup({
       id: "  work  ",
       displayName: "  Work  ",
-      grouped_vaults: [" notes ", ""],
-      grouped_vault_sort: "nope",
-      grouped_vault_sort_direction: "desc",
+      vaults: [" notes ", ""],
+      vaultSort: "nope",
+      vaultSortDirection: "desc",
     });
     expect(group.id).toBe("work");
-    expect(group.groupedVaults).toEqual(["notes"]);
-    expect(group.groupedVaultSort).toBe("order");
-    expect(group.groupedVaultSortDirection).toBe("desc");
+    expect(group.vaults).toEqual(["notes"]);
+    expect(group.vaultSort).toBe("order");
+    expect(group.vaultSortDirection).toBe("desc");
   });
 });

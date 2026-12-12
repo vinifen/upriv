@@ -9,18 +9,18 @@ use upriv_core::host_fs::HostFsQuery;
 use upriv_core::{
     abort_import_vault, backup_listing, close_all_vaults, close_all_vaults_now, delete_backups,
     delete_vault, export_backups, export_logical_seven_zip, export_plain_zip, export_store_zip,
-    fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_held_delete, fs_held_list,
-    fs_held_restore, fs_import_from_os_path, fs_list, fs_move, fs_os_path, fs_preview_fits,
-    fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat, fs_tree_revision,
-    fs_truncate, fs_write_file, import_into_vault, import_logical_files_zip,
+    fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list,
+    fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename,
+    fs_search, fs_stat, fs_tree_revision, fs_truncate, fs_unclaimed_delete, fs_unclaimed_list,
+    fs_unclaimed_put_back, fs_write_file, import_into_vault, import_logical_files_zip,
     import_logical_files_zip_path, import_logical_os_path, import_logical_seven_zip,
     import_logical_seven_zip_path, import_room, import_store_from_archive_path, import_store_zip,
     parse_backup_import_path, probe_import_zip_bytes, probe_import_zip_path,
-    probe_logical_seven_zip, probe_logical_seven_zip_path, promote_backup_save,
-    read_import_zip_bytes_settings, read_import_zip_settings, save_backup_now,
-    seven_zip_export_available, sweep_unfinished, vault_list_item, BlockedItems, ChosenItem,
-    DeleteMode, ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost,
-    OsFolder, PreviewKind, VaultConfig, VaultRoot, ZipImportClass,
+    probe_logical_seven_zip, probe_logical_seven_zip_path, read_import_zip_bytes_settings,
+    read_import_zip_settings, save_backup, save_backup_now, seven_zip_export_available,
+    sweep_unfinished, vault_list_item, BlockedItems, ChosenItem, DeleteMode, ExportInclude,
+    FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost, OsFolder, PreviewKind,
+    VaultConfig, VaultRoot, ZipImportClass,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -175,7 +175,7 @@ struct PasswordGenerateParams {
 }
 
 /// A delete of files and folders, in one seal. The file manager names it
-/// with `job`, so `job_cancel` stops its overwrite; a delete with none (a
+/// with `job`, so `job_stop` stops its overwrite; a delete with none (a
 /// phone dropping a file its import could not finish) runs with no job.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -188,19 +188,19 @@ struct VaultFsDeleteParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultHeldParams {
+struct VaultUnclaimedParams {
     id: String,
-    /// Held blob names, as `vault_fs_held` lists them.
+    /// Unclaimed blob names, as `vault_fs_unclaimed_list` lists them.
     names: Vec<String>,
 }
 
-/// Set-aside data deleted for good, as the job `job` when the file manager
+/// Unclaimed data deleted for good, as the job `job` when the file manager
 /// names one ([`VaultFsDeleteParams`]).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultHeldDeleteParams {
+struct VaultUnclaimedDeleteParams {
     id: String,
-    /// Held blob names, as `vault_fs_held` lists them.
+    /// Unclaimed blob names, as `vault_fs_unclaimed_list` lists them.
     names: Vec<String>,
     #[serde(default)]
     job: Option<String>,
@@ -232,7 +232,7 @@ struct BackupExportParams {
     id: String,
     keys: Vec<String>,
     dest_dir: String,
-    /// Names this export for `job_status` and `job_cancel`.
+    /// Names this export for `job_status` and `job_stop`.
     job: String,
 }
 
@@ -256,15 +256,15 @@ struct VaultExportParams {
     include_settings: bool,
     /// The folder the export file goes into, named after the vault and what it holds.
     dest_dir: String,
-    /// Names this export for `job_status` and `job_cancel`.
+    /// Names this export for `job_status` and `job_stop`.
     job: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BackupSaveParams {
+struct BackupWriteParams {
     id: String,
-    /// Names this save for `job_status` and `job_cancel`.
+    /// Names this save for `job_status` and `job_stop`.
     job: String,
 }
 
@@ -518,9 +518,9 @@ fn answer<T: serde::Serialize>(result: upriv_core::Result<T>) -> RpcResponse {
     }
 }
 
-/// The blobs the open vault keeps in `held/`: files it can put back, and
-/// pieces no index names.
-pub(super) fn vault_fs_held(params: Value) -> RpcResponse {
+/// The blobs the open vault keeps in `unclaimed/`: files it can put back,
+/// and pieces no index names.
+pub(super) fn vault_fs_unclaimed_list(params: Value) -> RpcResponse {
     let parsed: VaultIdParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -529,7 +529,7 @@ pub(super) fn vault_fs_held(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_held_list(&root, parsed.id.trim()) {
+    match fs_unclaimed_list(&root, parsed.id.trim()) {
         Ok(items) => {
             let items: Vec<Value> = items
                 .into_iter()
@@ -545,7 +545,7 @@ pub(super) fn vault_fs_held(params: Value) -> RpcResponse {
                     json!({
                         "name": item.name,
                         "size": item.size,
-                        "heldAt": item.held_at,
+                        "foundAt": item.found_at,
                         "file": file,
                     })
                 })
@@ -556,8 +556,8 @@ pub(super) fn vault_fs_held(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn vault_fs_held_restore(params: Value) -> RpcResponse {
-    let parsed: VaultHeldParams = match serde_json::from_value(params) {
+pub(super) fn vault_fs_unclaimed_put_back(params: Value) -> RpcResponse {
+    let parsed: VaultUnclaimedParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -568,16 +568,16 @@ pub(super) fn vault_fs_held_restore(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_held_restore(&root, parsed.id.trim(), &parsed.names) {
+    match fs_unclaimed_put_back(&root, parsed.id.trim(), &parsed.names) {
         Ok((paths, revision)) => ok(json!({ "paths": paths, "revision": revision })),
         Err(error) => map_core_err(error),
     }
 }
 
-/// Delete Set-aside data for good. `stopped`: the job's Stop ended its
+/// Delete Unclaimed data for good. `stopped`: the job's Stop ended its
 /// overwrite, and what that had not reached waits for the next normal close.
-pub(super) fn vault_fs_held_delete(params: Value) -> RpcResponse {
-    let parsed: VaultHeldDeleteParams = match serde_json::from_value(params) {
+pub(super) fn vault_fs_unclaimed_delete(params: Value) -> RpcResponse {
+    let parsed: VaultUnclaimedDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -588,7 +588,7 @@ pub(super) fn vault_fs_held_delete(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match fs_held_delete(
+    match fs_unclaimed_delete(
         &root,
         parsed.id.trim(),
         &parsed.names,
@@ -599,7 +599,7 @@ pub(super) fn vault_fs_held_delete(params: Value) -> RpcResponse {
     }
 }
 
-/// What `vault_fs_delete` and `vault_fs_held_delete` answer.
+/// What `vault_fs_delete` and `vault_fs_unclaimed_delete` answer.
 fn fs_deleted_json(deleted: FsDeleted) -> Value {
     json!({ "revision": deleted.revision, "stopped": deleted.stopped })
 }
@@ -804,7 +804,7 @@ pub(super) fn vault_fs_ensure_folder(params: Value) -> RpcResponse {
     }
 }
 
-/// Delete files and folders, answered as [`vault_fs_held_delete`] is.
+/// Delete files and folders, answered as [`vault_fs_unclaimed_delete`] is.
 pub(super) fn vault_fs_delete(params: Value) -> RpcResponse {
     let parsed: VaultFsDeleteParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -935,7 +935,7 @@ pub(super) fn password_generate(params: Value) -> RpcResponse {
     };
     let length = parsed
         .length
-        .unwrap_or_else(|| upriv_core::current_password_settings().vault_length as usize);
+        .unwrap_or_else(|| upriv_core::current_password_settings().generated_vault_length as usize);
     match upriv_core::generate_password(length) {
         Some(password) => ok(json!({ "password": password.as_str() })),
         None => err(
@@ -979,7 +979,7 @@ pub(super) fn vault_delete(params: Value) -> RpcResponse {
     };
     let choice = VaultDeletingSection {
         outside_backups: parsed.outside_backups,
-        mode: parsed.mode,
+        overwrite: parsed.mode,
     };
     let deleted = delete_vault(&root, parsed.id.trim(), choice, parsed.now, &parsed.job);
     match deleted {
@@ -1060,7 +1060,7 @@ pub(super) fn vault_export_capabilities(_params: Value) -> RpcResponse {
 }
 
 /// Write `{display_name}.zip` or `.7z` into the chosen folder. Returns when the file is in place, when it fails, or when
-/// `job_cancel` stops it.
+/// `job_stop` stops it.
 pub(super) fn vault_export(params: Value) -> RpcResponse {
     let parsed: VaultExportParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -1516,12 +1516,9 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
         }
     };
     match probed {
-        Ok((settings, vault_name)) => ok(probe_ok_body(
-            kind,
-            settings.as_ref(),
-            vault_name.as_deref(),
-        )),
+        Ok((settings, vault_name)) => ok(probe_ok_body(kind, &settings, vault_name.as_deref())),
         Err(upriv_core::UprivError::WrongPassword) => ok(json!({ "ok": false, "kind": kind })),
+        Err(error @ upriv_core::UprivError::FileTooNew { .. }) => map_core_err(error),
         Err(error) if kind == "seven_zip" => map_core_err(error),
         Err(_) => ok(json!({ "ok": false, "kind": kind })),
     }
@@ -1529,27 +1526,27 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
 
 /// A `.zip` of readable files, with what its `.upriv-meta/` carries.
 fn files_zip_probe_body(probe: &ImportZipProbe) -> Value {
-    let mut body = probe_ok_body(
-        "files_zip",
-        probe.settings.as_ref(),
-        probe.vault_name.as_deref(),
-    );
+    let mut body = probe_ok_body("files_zip", &probe.settings, probe.vault_name.as_deref());
     body["carriesWorkspace"] = json!(probe.workspace);
     body
 }
 
 /// `vaultName` is the vault's own name, when the file knows it: an export's
-/// vault folder, or the name a backup's settings hold.
+/// vault folder, or the name a backup's settings hold. `settingsTooNew` when
+/// the settings it carries are a newer Upriv's, which the wizard does not use.
 fn probe_ok_body(
     kind: &str,
-    settings: Option<&upriv_core::EmbeddedVaultSettings>,
+    settings: &upriv_core::CarriedSettings,
     vault_name: Option<&str>,
 ) -> Value {
     let mut body = json!({ "ok": true, "kind": kind });
     if let Some(name) = vault_name {
         body["vaultName"] = json!(name);
     }
-    let Some(parsed) = settings else {
+    if settings.too_new() {
+        body["settingsTooNew"] = json!(true);
+    }
+    let Some(parsed) = settings.read() else {
         return body;
     };
     if let Ok(mut value) = serde_json::to_value(&parsed.config) {
@@ -1601,10 +1598,10 @@ pub(super) fn backup_list(params: Value) -> RpcResponse {
 }
 
 /// Zip the closed vault into `saves/` where its backups go, now. Returns the
-/// new save and the switches its folder needed, or `job_cancelled` when
-/// `job_cancel` stopped it first.
-pub(super) fn backup_save(params: Value) -> RpcResponse {
-    let parsed: BackupSaveParams = match serde_json::from_value(params) {
+/// new save and the switches its folder needed, or `job_stopped` when
+/// `job_stop` stopped it first.
+pub(super) fn backup_write(params: Value) -> RpcResponse {
+    let parsed: BackupWriteParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -1654,7 +1651,7 @@ pub(super) fn backup_delete(params: Value) -> RpcResponse {
     }
 }
 
-pub(super) fn backup_promote(params: Value) -> RpcResponse {
+pub(super) fn backup_save(params: Value) -> RpcResponse {
     let parsed: BackupKeyParams = match serde_json::from_value(params) {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -1663,14 +1660,14 @@ pub(super) fn backup_promote(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match promote_backup_save(&root, parsed.id.trim(), parsed.key.trim()) {
+    match save_backup(&root, parsed.id.trim(), parsed.key.trim()) {
         Ok(()) => ok(json!(null)),
         Err(error) => map_core_err(error),
     }
 }
 
 /// Copy one backup, or bundle several, into the chosen folder. Returns when
-/// the file is in place, when it fails, or when `job_cancel` stops it.
+/// the file is in place, when it fails, or when `job_stop` stops it.
 pub(super) fn backup_export(params: Value) -> RpcResponse {
     let parsed: BackupExportParams = match serde_json::from_value(params) {
         Ok(v) => v,

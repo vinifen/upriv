@@ -3,7 +3,7 @@
 //! The index is the only authority on what a file holds, and nothing here is
 //! read by an open, a read, a write, or an export. A record serves only the
 //! person who holds the password, when the index cannot: a blob no index
-//! names (set aside in `held/`) names itself, and a vault whose two index
+//! names (moved to `unclaimed/`) names itself, and a vault whose two index
 //! files are both lost is rebuilt from its blobs (`vault::rebuild`).
 //!
 //! A record is the file's [`VaultNode`] as the seal that names it is about to
@@ -821,7 +821,7 @@ fn link_at_or_before<R: Read + Seek>(file: &mut R, newest: NewestRecord, at: u64
 
 /// The newest record of the blob `file_id` at `path` that opens and checks
 /// out, walking back the chain past one that does not. The id is the blob's
-/// name in `data/`; a blob set aside in `held/` may carry a number after it.
+/// name in `data/`; a blob in `unclaimed/` may carry a number after it.
 /// `scan` also searches the blob from its end when the chain gives none:
 /// chunks written after the last record by a session that did not close, or
 /// an append a crash cut short. That reads up to the whole blob, so only a
@@ -1048,7 +1048,7 @@ struct Named {
 /// Files are placed newest first, by save count, then time. A file takes its
 /// path, and each folder above it is made. A path a newer file took, or one
 /// under a file, is left: that blob stays in `data/`, as does every blob
-/// nothing names, and the next unlock sets them aside in `held/`. Nothing is
+/// nothing names, and the next unlock moves them to `unclaimed/`. Nothing is
 /// moved, rewritten, or deleted here. Folders and empty files have no blob:
 /// those of the newest backup whose index opens come back where their paths
 /// are free ([`place_empties`]), so a folder that was emptied or removed
@@ -1072,7 +1072,7 @@ pub(crate) fn rebuild_tree(
         )?);
     }
     step()?;
-    let backups = super::held::name_from_backups(&blobs, sources.keys, sources.backup_zips);
+    let backups = super::unclaimed::name_from_backups(&blobs, sources.keys, sources.backup_zips);
     let mut named: Vec<Named> = Vec::with_capacity(blobs.len());
     let mut unnamed = 0;
     for (record, backup) in records.into_iter().zip(backups.files) {
@@ -1869,12 +1869,12 @@ mod tests {
         let cancelled = read_record_cancellable(&blob, &id, &store.opened.keys, true, &mut || {
             ticks += 1;
             if ticks >= 5 {
-                Err(UprivError::JobCancelled)
+                Err(UprivError::JobStopped)
             } else {
                 Ok(())
             }
         });
-        assert!(matches!(cancelled, Err(UprivError::JobCancelled)));
+        assert!(matches!(cancelled, Err(UprivError::JobStopped)));
         assert!(ticks <= 10);
 
         // Without cancellation, the failed-candidate cap stops well before all 1,000 fake footers.

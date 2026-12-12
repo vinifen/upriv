@@ -162,9 +162,9 @@ impl Drop for Logger {
 
 /// Create `logs_dir` only when safe.
 ///
-/// Under a product path `…/.upriv/logs`, require a **valid** vault-root marker and
-/// create only the `logs` leaf — never `mkdir` a missing `.upriv` (that would
-/// resurrect an Incomplete tree and skip NeedsSetup / repair).
+/// Under a product path `…/.upriv/logs`, require a data folder (its `.upriv`
+/// a folder) and create only the `logs` leaf — never `mkdir` a missing
+/// `.upriv`, which would make a data folder where the person chose none.
 /// Bare test dirs (parent not named `.upriv`) may still use `create_dir_all`.
 fn ensure_logs_dir(logs_dir: &Path) -> io::Result<()> {
     if let Some(upriv) = logs_dir.parent() {

@@ -3,7 +3,7 @@ import type {
   PathKinds,
   ProblemFileEntry,
   TreeSearchResult,
-  HeldItem,
+  UnclaimedItem,
   MovedPath,
   PreviewFit,
   VaultFileContent,
@@ -27,7 +27,7 @@ export interface FolderRemoval {
 
 /**
  * What a delete of an open vault's files answered (`vault_fs_delete`,
- * `vault_fs_held_delete`): the tree revision after it, and whether the Stop
+ * `vault_fs_unclaimed_delete`): the tree revision after it, and whether the Stop
  * ended the overwrite of what it let go of, which then waits for the next
  * normal close.
  */
@@ -92,7 +92,7 @@ export interface VaultFileSystemService {
   /**
    * Daemon/FFI streams `osPath` into `store/` (no renderer/JSON file bytes),
    * as the job `job`. The file is in the sealed index when this resolves; a
-   * stop rejects with `job_cancelled` and leaves nothing of it. A file that
+   * stop rejects with `job_stopped` and leaves nothing of it. A file that
    * cannot be read rejects with `import_source_unreadable`, or with
    * `import_source_gone` when `sourceFolder`, the folder it came from (the
    * chosen folder, or the folder a chosen file sits in: `sourceFolderOf`),
@@ -117,7 +117,7 @@ export interface VaultFileSystemService {
   renamePath(vaultId: string, path: string, newName: string): Promise<string | null>;
   /**
    * Delete `paths` in one seal as the job `job` (`vault_fs_delete`), whose
-   * Stop (`job_cancel`) ends the overwrite of what the delete lets go of. A
+   * Stop (`job_stop`) ends the overwrite of what the delete lets go of. A
    * path gone already counts as deleted.
    */
   deletePaths(vaultId: string, paths: readonly string[], job: string): Promise<FileDeleteEnd>;
@@ -147,20 +147,23 @@ export interface VaultFileSystemService {
    * (`vault_plain_sync`). Resolves without error for encrypted-directory vaults.
    */
   syncPlainFolder(vaultId: string): Promise<void>;
-  /** Data the vault set aside because no file of its tree names it. */
-  getHeld(vaultId: string): Promise<HeldItem[]>;
+  /** Data the vault found unclaimed because no file of its tree names it. */
+  getUnclaimed(vaultId: string): Promise<UnclaimedItem[]>;
   /**
-   * Put these set-aside files back into the tree. Resolves to where each one
+   * Put these unclaimed files back into the tree. Resolves to where each one
    * is now (its own path, or a free name beside it when that path is taken)
    * and the tree revision.
    */
-  restoreHeld(vaultId: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
+  putBackUnclaimed(
+    vaultId: string,
+    names: string[],
+  ): Promise<{ paths: string[]; revision: number }>;
   /**
-   * Delete these set-aside items for good as the job `job`
-   * (`vault_fs_held_delete`), whose Stop ends the overwrite as `deletePaths`'s
-   * does.
+   * Delete these unclaimed items for good as the job `job`
+   * (`vault_fs_unclaimed_delete`), whose Stop ends the overwrite as
+   * `deletePaths`'s does.
    */
-  deleteHeld(vaultId: string, names: string[], job: string): Promise<FsDeleted>;
+  deleteUnclaimed(vaultId: string, names: string[], job: string): Promise<FsDeleted>;
   /**
    * Put `text` on the system clipboard with the system's sensitive mark
    * (`vault_fs_clipboard_write`); the vault's close clears it while the

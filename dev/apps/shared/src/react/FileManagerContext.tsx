@@ -50,6 +50,12 @@ export interface FileManagerController {
    */
   handleLayoutFlush: (vaultId: string, flush: () => void) => () => void;
   /**
+   * A newer Upriv wrote `vaultId`'s layout file: no layout is written there
+   * until the vault closes. `true` the first time while it is open, so the
+   * file manager says so once.
+   */
+  holdLayout: (vaultId: string) => boolean;
+  /**
    * Stop this vault's import: the files still waiting are dropped, and the
    * ones being written stop and leave nothing. `by` goes to core's log.
    */
@@ -84,12 +90,15 @@ export function FileManagerProvider({
   /** Layout writes by vault, so a close right after a dismiss waits for its write. */
   const [layoutWrites] = useState(() => new Map<string, Promise<void>>());
   const [layoutFlushes] = useState(() => new Map<string, () => void>());
+  /** Vaults whose layout file a newer Upriv wrote, until they close. */
+  const [heldLayouts] = useState(() => new Set<string>());
   const [importCancels] = useState(() => new Map<string, (by: JobStopBy) => void>());
   const [refreshHandlers] = useState(() => new Map<string, () => Promise<void>>());
 
   const controller = useMemo<FileManagerController>(() => {
     const getEntry = (vaultId: string) => store.getState().entries[vaultId] ?? null;
     const writeLayout = (vaultId: string, workspace: VaultWorkspaceState): Promise<void> => {
+      if (heldLayouts.has(vaultId)) return Promise.resolve();
       const write = persistWorkspaceSnapshot(fs, vaultId, workspace).then(
         () => undefined,
         () => {
@@ -127,6 +136,11 @@ export function FileManagerProvider({
           if (layoutFlushes.get(vaultId) === flush) layoutFlushes.delete(vaultId);
         };
       },
+      holdLayout(vaultId) {
+        if (heldLayouts.has(vaultId)) return false;
+        heldLayouts.add(vaultId);
+        return true;
+      },
       cancelImports(vaultId, by = "user") {
         importCancels.get(vaultId)?.(by);
       },
@@ -153,6 +167,7 @@ export function FileManagerProvider({
       },
       purgeForVaultClose(vaultId) {
         fs.resetSession(vaultId);
+        heldLayouts.delete(vaultId);
         store.dispatch({ type: "purge_for_vault_close", vaultId });
       },
       syncWithVaultList(vaults) {
@@ -163,6 +178,7 @@ export function FileManagerProvider({
         for (const vaultId of store.getState().order) {
           if (!knownIds.has(vaultId) || !openIds.has(vaultId)) {
             fs.resetSession(vaultId);
+            heldLayouts.delete(vaultId);
           }
         }
         store.dispatch({ type: "sync_with_vault_list", vaults });

@@ -4,8 +4,7 @@ import {
   rpcVaultGroupDelete,
   rpcVaultGroupList,
   rpcVaultGroupReorder,
-  rpcVaultGroupReorderGroupedVaults,
-  rpcVaultGroupRepair,
+  rpcVaultGroupReorderVaults,
   rpcVaultGroupSetCollapsed,
   rpcVaultGroupUpdate,
 } from "@/lib/rpc";
@@ -30,10 +29,7 @@ export const nativeVaultGroupService: VaultGroupService = {
   reorder: (orders) => {
     return rpcVaultGroupReorder(orders);
   },
-  reorderGroupedVaults: (id, groupedVaults) => {
-    return rpcVaultGroupReorderGroupedVaults(id, groupedVaults);
-  },
-  repair: () => {
-    return rpcVaultGroupRepair();
+  reorderVaults: (id, vaults) => {
+    return rpcVaultGroupReorderVaults(id, vaults);
   },
 };

@@ -1681,7 +1681,7 @@ pub(super) fn spawn(
         unsafe { (api.delete)(file_system) };
         drop(unsafe { Box::from_raw(context) });
         if status == STATUS_NOT_IMPLEMENTED && !volume_allows_directory_mount(&mount_point) {
-            return Err(UprivError::MountFilesystemUnsupported(mount_point));
+            return Err(UprivError::MountUnsupported(mount_point));
         }
         return Err(mount_failed(&mount_point, status));
     }

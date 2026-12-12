@@ -120,17 +120,17 @@ pub struct PasswordSettings {
     /// the clipboard (`10..=600`, default `120`). Always enabled.
     pub clipboard_clear_seconds: u32,
     /// Character count when generating a vault password (`12..=128`, default `18`).
-    pub vault_length: u32,
+    pub generated_vault_length: u32,
     /// Character count when generating a `.7z` export password (`12..=128`, default `20`).
-    pub seven_zip_length: u32,
+    pub generated_seven_zip_length: u32,
 }
 
 impl Default for PasswordSettings {
     fn default() -> Self {
         Self {
             clipboard_clear_seconds: PASSWORD_CLEAR_SECONDS_DEFAULT,
-            vault_length: VAULT_PASSWORD_LENGTH as u32,
-            seven_zip_length: SEVEN_ZIP_PASSWORD_LENGTH as u32,
+            generated_vault_length: VAULT_PASSWORD_LENGTH as u32,
+            generated_seven_zip_length: SEVEN_ZIP_PASSWORD_LENGTH as u32,
         }
     }
 }
@@ -141,11 +141,11 @@ impl PasswordSettings {
             clipboard_clear_seconds: self
                 .clipboard_clear_seconds
                 .clamp(PASSWORD_CLEAR_SECONDS_MIN, PASSWORD_CLEAR_SECONDS_MAX),
-            vault_length: self
-                .vault_length
+            generated_vault_length: self
+                .generated_vault_length
                 .clamp(PASSWORD_LENGTH_MIN as u32, PASSWORD_LENGTH_MAX as u32),
-            seven_zip_length: self
-                .seven_zip_length
+            generated_seven_zip_length: self
+                .generated_seven_zip_length
                 .clamp(PASSWORD_LENGTH_MIN as u32, PASSWORD_LENGTH_MAX as u32),
         }
     }
@@ -171,7 +171,27 @@ pub struct LoadedAppSettings {
     pub settings: AppSettings,
     /// Vault-root used when loading from disk (`None` = defaults, no root yet).
     pub root_path: Option<PathBuf>,
+    /// A data folder is in use and the settings are its `settings.toml`'s,
+    /// or the defaults standing in for one a newer Upriv wrote, which
+    /// nothing writes. False before a data folder: the UI keeps its
+    /// preferences in memory until one is made.
     pub on_disk: bool,
+}
+
+impl AppSettings {
+    /// The settings a data folder's `settings.toml` starts with: the
+    /// defaults, with the locale of `prefs` when it holds one.
+    pub(crate) fn seeded(prefs: Option<&crate::paths::VaultRootBootstrapPrefs>) -> Self {
+        let mut settings = Self::default();
+        if let Some(locale) = prefs
+            .and_then(|prefs| prefs.locale.as_deref())
+            .map(str::trim)
+            .filter(|locale| !locale.is_empty())
+        {
+            settings.ui.locale = locale.to_string();
+        }
+        settings
+    }
 }
 
 impl Default for AppSettings {

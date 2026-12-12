@@ -13,6 +13,8 @@ export interface ImportZipClassification {
    * came from. `null` for a zip of documents, named from its file.
    */
   vaultName: string | null;
+  /** The settings it carries are a newer Upriv's, so `embedded` is `null`. */
+  settingsTooNew: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ export function importZipClassificationFromProbe(probed: {
   embedded: EmbeddedVaultSettings | null;
   carriesWorkspace: boolean;
   vaultName: string | null;
+  settingsTooNew: boolean;
 }): ImportZipClassification | null {
   if (probed.kind === "files_zip") {
     if (!probed.ok) return null;
@@ -35,6 +38,7 @@ export function importZipClassificationFromProbe(probed: {
       zipLayout: "files",
       carriesWorkspace: probed.carriesWorkspace,
       vaultName: probed.vaultName,
+      settingsTooNew: probed.settingsTooNew,
     };
   }
   return {
@@ -42,5 +46,6 @@ export function importZipClassificationFromProbe(probed: {
     zipLayout: "store",
     carriesWorkspace: false,
     vaultName: probed.ok ? probed.vaultName : null,
+    settingsTooNew: probed.ok && probed.settingsTooNew,
   };
 }

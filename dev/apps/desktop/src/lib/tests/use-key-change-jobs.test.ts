@@ -38,10 +38,10 @@ const CHANGE = {
   backUpFirst: true,
 };
 
-function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
+function jobs(): JobService & { stop: ReturnType<typeof vi.fn> } {
   return {
     status: async () => null,
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: vi.fn(),
     hurry: vi.fn(),
   };
@@ -143,7 +143,7 @@ describe("usePasswordChangeJob", () => {
     expect(service.finishPasswordChange).not.toHaveBeenCalled();
   });
 
-  it("stops through job_cancel and reports a stop, not a failure", async () => {
+  it("stops through job_stop and reports a stop, not a failure", async () => {
     const run = deferred<PasswordChangeResult>();
     const service = jobs();
     const on = passwordEvents();
@@ -156,10 +156,10 @@ describe("usePasswordChangeJob", () => {
     });
     const id = result.current.job?.id;
     act(() => result.current.stop());
-    expect(service.cancel).toHaveBeenCalledWith(id, "user");
+    expect(service.stop).toHaveBeenCalledWith(id, "user");
     expect(result.current.job?.stoppingSince).not.toBeNull();
 
-    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped")));
+    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledWith({ vaultId: "notes", kind: "change" });
     expect(on.onFailed).not.toHaveBeenCalled();
@@ -171,7 +171,7 @@ describe("usePasswordChangeJob", () => {
     });
     const refused = new RpcError(JOB_ERROR_CODES.NOT_STOPPABLE, "finishing");
     const service = jobs();
-    service.cancel.mockRejectedValueOnce(refused);
+    service.stop.mockRejectedValueOnce(refused);
     const on = passwordEvents();
     const { result } = renderHook(() => usePasswordChangeJob(change, service, on));
 
@@ -188,7 +188,7 @@ describe("usePasswordChangeJob", () => {
   function changeIn(step: JobProgress["step"], skipped: boolean) {
     const service = {
       status: vi.fn(async () => ({ bytesDone: 1, bytesTotal: 4, stoppable: true, step })),
-      cancel: vi.fn(async () => undefined),
+      stop: vi.fn(async () => undefined),
       skipBackup: vi.fn(async () => skipped),
       hurry: vi.fn(async () => false),
     } satisfies JobService;
@@ -211,7 +211,7 @@ describe("usePasswordChangeJob", () => {
     act(() => result.current.skipBackup());
     expect(service.skipBackup).toHaveBeenCalledWith(result.current.job?.id);
     expect(result.current.backupStep?.stoppingSince).not.toBeNull();
-    expect(service.cancel).not.toHaveBeenCalled();
+    expect(service.stop).not.toHaveBeenCalled();
     expect(result.current.job?.stoppingSince).toBeNull();
   });
 
@@ -271,7 +271,7 @@ describe("useKdfChangeJob", () => {
       result.current.changeKdf("notes", "pw", LESS);
     });
     act(() => result.current.stop());
-    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped")));
+    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledWith({ vaultId: "notes", kdf: LESS });
   });
@@ -322,7 +322,7 @@ describe("useStorageChangeJob", () => {
       result.current.changeStorage("notes", "pw", PLAIN);
     });
     act(() => result.current.stop());
-    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped")));
+    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledWith({ vaultId: "notes", storage: PLAIN });
   });

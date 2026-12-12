@@ -1,10 +1,9 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   RpcError,
-  VAULT_ROOT_ERROR_CODES,
   createDefaultAppSettings,
   type FolderSwitch,
   type VaultRootResolveResult,
@@ -12,7 +11,7 @@ import {
 import type { SetupScreen } from "../VaultRootSetupModal";
 import { VaultRootGate } from "../VaultRootGate";
 
-const resolve = vi.fn<() => Promise<VaultRootResolveResult>>();
+const resolve = vi.fn<(options: unknown) => Promise<VaultRootResolveResult>>();
 let vaultRootEpoch = 0;
 
 vi.mock("@/i18n", () => ({
@@ -64,16 +63,35 @@ const firstRun: VaultRootResolveResult = {
   defaultRootAnchor: "/app",
   distribution: "dev",
   ended: [],
+  fileNotices: [],
+  tooNew: [],
 };
 
-const usbFailed: VaultRootResolveResult = {
+const usbFailed = {
   status: "selected_failed",
   choice: { kind: "row", number: 2, name: "USB" },
   reason: "missing",
   ended: [],
+  fileNotices: [],
+  tooNew: [],
+} satisfies VaultRootResolveResult;
+
+const found: VaultRootResolveResult = {
+  status: "found",
+  rootPath: "/home/Music",
+  source: "row",
+  fileNotices: [],
+  tooNew: [],
 };
 
-const found: VaultRootResolveResult = { status: "found", rootPath: "/home/Music", source: "row" };
+beforeAll(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  })) as unknown as typeof window.matchMedia;
+});
 
 afterEach(() => {
   cleanup();
@@ -118,15 +136,26 @@ describe("VaultRootGate", () => {
     expect(screen.getByText("folder_list.switch.data_folder_app")).toBeDefined();
   });
 
-  it("repairs a broken data folder and reads an unreadable list on their own screens", async () => {
-    resolve.mockRejectedValue(new RpcError(VAULT_ROOT_ERROR_CODES.INCOMPLETE, "broken"));
+  it("sends the UI locale with each resolve, for a settings file it writes new", async () => {
+    resolve.mockResolvedValue(found);
     render(createElement(VaultRootGate, null, createElement("main")));
-    expect(await screen.findByText("repair")).toBeDefined();
-    cleanup();
+    await vi.waitFor(() =>
+      expect(resolve).toHaveBeenCalledWith({
+        bootstrap: { locale: createDefaultAppSettings().ui.locale },
+      }),
+    );
+  });
 
-    resolve.mockRejectedValue(new RpcError(VAULT_ROOT_ERROR_CODES.LIST_INVALID, "unreadable"));
+  it("offers Retry, and no Setup, when the resolve fails", async () => {
+    resolve.mockRejectedValue(new RpcError("io_error", "unreadable"));
     render(createElement(VaultRootGate, null, createElement("main")));
-    expect(await screen.findByText("list_invalid")).toBeDefined();
+    const retry = await screen.findByText("action.retry");
+    expect(screen.queryByText("first_run")).toBeNull();
+    expect(screen.queryByText("selected_failed")).toBeNull();
+
+    resolve.mockResolvedValue(firstRun);
+    await act(async () => retry.click());
+    expect(await screen.findByText("first_run")).toBeDefined();
   });
 
   it("searches again when the data folder goes while Upriv runs, and names the vaults it closed", async () => {

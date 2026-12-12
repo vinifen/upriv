@@ -28,8 +28,8 @@ use crate::host_fs::{is_tree_mounted, tree_uri_of, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::runtime_state::{
-    add_unfinished_file, add_unfinished_import, remove_unfinished_file, remove_unfinished_import,
-    unfinished_files_here, unfinished_import_token, unfinished_imports_here, vault_is_live,
+    add_unfinished_create, add_unfinished_file, remove_unfinished_create, remove_unfinished_file,
+    unfinished_create_token, unfinished_creates_here, unfinished_files_here, vault_is_live,
     UnfinishedFileRecord, UnfinishedWork,
 };
 use crate::session::{job_status, Job};
@@ -39,7 +39,6 @@ use super::export_folder::PART_SUFFIX;
 use super::open_close::delete_failed_import;
 use super::partial::{discard_partial, is_wiping, wipe_partial_behind, PartialWork};
 use super::persistence::persistence_path;
-use super::wipe::WipeOptions;
 
 /// Marker file placed inside a new vault directory while a create or store
 /// copy is still in progress. Holds the same random token recorded in
@@ -61,7 +60,6 @@ pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
 pub(super) fn record_file(
     root: &VaultRoot,
     work: UnfinishedWork,
-    vault_id: Option<&str>,
     partial: &Path,
     job: &Job,
 ) -> Result<()> {
@@ -69,7 +67,6 @@ pub(super) fn record_file(
         root,
         UnfinishedFileRecord::written_here(
             work,
-            vault_id.map(str::to_string),
             partial.to_string_lossy().into_owned(),
             tree_uri_of(partial),
             job.id().to_string(),
@@ -90,7 +87,7 @@ pub(super) fn record_import(root: &VaultRoot, vault_id: &str, vault_dir: &Path) 
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
     crate::host_fs::write(&marker, token.as_bytes())?;
-    if let Err(error) = add_unfinished_import(root, vault_id, &token) {
+    if let Err(error) = add_unfinished_create(root, vault_id, &token) {
         let _ = crate::host_fs::remove_file(&marker);
         return Err(error);
     }
@@ -104,7 +101,7 @@ pub(super) fn forget_import(root: &VaultRoot, vault_id: &str, vault_dir: &Path) 
     if crate::host_fs::symlink_metadata(&marker).is_ok_and(|meta| meta.is_file()) {
         let _ = crate::host_fs::remove_file(&marker);
     }
-    let _ = remove_unfinished_import(root, vault_id);
+    let _ = remove_unfinished_create(root, vault_id);
 }
 
 fn has_matching_creating_marker(vault_dir: &Path, token: &str) -> bool {
@@ -148,7 +145,7 @@ pub(crate) fn vault_creating_unfinished(
     vault_id: &str,
     vault_dir: &Path,
 ) -> bool {
-    unfinished_import_token(root, vault_id)
+    unfinished_create_token(root, vault_id)
         .is_some_and(|token| vault_creating_matches(vault_dir, &token))
 }
 
@@ -222,7 +219,7 @@ pub fn sweep_unfinished(root: &VaultRoot) -> Result<SweepOutcome> {
 /// stays, in recovery, for the person.
 fn sweep_unfinished_vaults(root: &VaultRoot) -> Result<Vec<String>> {
     let mut removed = Vec::new();
-    for record in unfinished_imports_here(root)? {
+    for record in unfinished_creates_here(root)? {
         let vault_id = record.vault_id;
         let vault_dir = root.vault_dir(&vault_id)?;
         // A create running in this process, or in another Upriv on the same
@@ -232,7 +229,7 @@ fn sweep_unfinished_vaults(root: &VaultRoot) -> Result<Vec<String>> {
         }
         let fields: Vec<_> = vault_id_log_field(&vault_id).into_iter().collect();
         if !vault_dir.host_exists() {
-            let _ = remove_unfinished_import(root, &vault_id);
+            let _ = remove_unfinished_create(root, &vault_id);
             continue;
         }
         if !vault_creating_matches(&vault_dir, &record.token) {
@@ -243,7 +240,7 @@ fn sweep_unfinished_vaults(root: &VaultRoot) -> Result<Vec<String>> {
             if has_matching_creating_marker(&vault_dir, &record.token) {
                 let _ = crate::host_fs::remove_file(creating_marker_path(&vault_dir));
             }
-            let _ = remove_unfinished_import(root, &vault_id);
+            let _ = remove_unfinished_create(root, &vault_id);
             log_event(LogLevel::Warn, "vault_import_unfinished_skipped", &fields);
             continue;
         }
@@ -285,13 +282,8 @@ fn sweep_files(root: &VaultRoot) -> Result<Vec<String>> {
         let path = Path::new(&record.path);
         let work = partial_work(record.work);
         if record.work == UnfinishedWork::PlainExport {
-            // A vault deleted since then wipes with the default passes. The
-            // wipe forgets the record once the file is gone.
-            let vault_dir = match record.vault_id.as_deref() {
-                Some(id) => root.vault_dir(id)?,
-                None => std::path::PathBuf::new(),
-            };
-            wipe_partial_behind(root, path, work, WipeOptions::for_vault_dir(&vault_dir));
+            // The wipe forgets the record once the file is gone.
+            wipe_partial_behind(root, path, work);
             continue;
         }
         if discard_partial(path, work) {
@@ -318,7 +310,6 @@ mod tests {
     ) -> UnfinishedFileRecord {
         UnfinishedFileRecord::written_here(
             work,
-            Some("notes".into()),
             path.to_string_lossy().into_owned(),
             tree.map(str::to_string),
             job.into(),
@@ -344,6 +335,27 @@ mod tests {
             .unwrap()
             .unfinished_files
             .is_empty());
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_wipes_nothing() {
+        let (tmp, root) = vault_root_with(&[]);
+        let partial = tmp.path().join("Notes.zip.upriv-part");
+        crate::host_fs::write(&partial, b"readable").unwrap();
+        let here = crate::device::this_device().record_key();
+        let body = serde_json::json!({
+            "format_version": 1,
+            "vaults": {},
+            "unfinished_files": [
+                { "work": "a_later_work", "device": here, "path": partial.display().to_string(), "job": "ended-job" },
+                { "work": "plain_export", "device": here, "path": partial.display().to_string() },
+            ],
+        });
+        crate::host_fs::write(root.state_path(), body.to_string().as_bytes()).unwrap();
+
+        assert_eq!(sweep_unfinished(&root).unwrap(), SweepOutcome::default());
+        crate::vault::wait_for_partial_wipes();
+        assert_eq!(crate::host_fs::read(&partial).unwrap(), b"readable");
     }
 
     #[test]
@@ -498,7 +510,7 @@ mode = "encrypted_dir"
         assert!(!dir.host_exists());
         assert!(load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
     }
 
@@ -516,7 +528,7 @@ mode = "encrypted_dir"
         assert!(!dir.host_exists());
         assert!(load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
     }
 
@@ -531,7 +543,7 @@ mode = "encrypted_dir"
         assert_eq!(
             load_runtime_state(&root)
                 .unwrap()
-                .unfinished_imports
+                .unfinished_creates
                 .iter()
                 .map(|record| record.vault_id.as_str())
                 .collect::<Vec<_>>(),
@@ -716,7 +728,7 @@ mode = "encrypted_dir"
         assert!(!creating_marker_path(&dir).host_exists());
         assert!(load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
     }
 
@@ -731,7 +743,7 @@ mode = "encrypted_dir"
         assert!(!creating_marker_path(&dir).host_exists());
         assert!(load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
     }
 
@@ -739,7 +751,7 @@ mode = "encrypted_dir"
     fn a_sweep_never_deletes_a_closed_vault_named_only_in_state_json() {
         let (_tmp, root) = vault_root_with(&[]);
         create_notes(&root);
-        add_unfinished_import(&root, "notes", "forged-token").unwrap();
+        add_unfinished_create(&root, "notes", "forged-token").unwrap();
 
         // A forged `state.json` entry cannot mark a healthy vault as deleting,
         // refuse unlock, or allow `abort_import_vault` to delete it.
@@ -753,7 +765,7 @@ mode = "encrypted_dir"
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
         assert!(load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
 
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -765,13 +777,13 @@ mode = "encrypted_dir"
         let (_tmp, root) = vault_root_with(&[]);
         let dir = cut_off_create(&root);
         let mut state = load_runtime_state(&root).unwrap();
-        state.unfinished_imports[0].device = "3e301fc022fc5185e12822bc2a251f64".into();
+        state.unfinished_creates[0].device = "3e301fc022fc5185e12822bc2a251f64".into();
         save_runtime_state(&root, &state).unwrap();
 
         assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
         assert!(dir.host_is_dir());
         assert_eq!(
-            load_runtime_state(&root).unwrap().unfinished_imports.len(),
+            load_runtime_state(&root).unwrap().unfinished_creates.len(),
             1
         );
     }
@@ -789,7 +801,7 @@ mode = "encrypted_dir"
         assert!(!creating_marker_path(&dir).host_exists());
         assert!(load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
         crate::close_vault(&root, "notes").unwrap();
@@ -819,7 +831,7 @@ mode = "encrypted_dir"
         let outside = tmp.path().join("token.txt");
         std::fs::write(&outside, b"symlink-token").unwrap();
         std::os::unix::fs::symlink(&outside, creating_marker_path(&dir)).unwrap();
-        add_unfinished_import(&root, "notes", "symlink-token").unwrap();
+        add_unfinished_create(&root, "notes", "symlink-token").unwrap();
 
         assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
         assert!(dir.host_is_dir());

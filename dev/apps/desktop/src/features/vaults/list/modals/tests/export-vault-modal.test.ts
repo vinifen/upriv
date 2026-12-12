@@ -578,13 +578,20 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenCalledWith(
       expect.objectContaining({
         format: "seven_zip",
-        sevenZip: expect.objectContaining({
-          archive_mode: "compress_encrypt",
-          compression_level: 9,
-        }),
+        sevenZip: expect.objectContaining({ compression: "high" }),
       }),
       "/media/sevens",
     );
+  });
+
+  it("says in the .7z card when the vault's settings leave file names readable", async () => {
+    const warning = "modal.settings.field.seven_zip.encrypt_file_names_off_warn";
+    vi.spyOn(services.vault, "getSettings").mockResolvedValueOnce({
+      seven_zip: { encrypt_file_names: false, compression: "none" },
+    } as never);
+    show();
+    await capabilitiesLoaded();
+    await waitFor(() => expect(within(card(SEVEN_ZIP_TITLE)).getByText(warning)).toBeDefined());
   });
 
   it("refuses a relative folder", () => {

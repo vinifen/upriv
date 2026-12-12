@@ -1,11 +1,11 @@
 /** @vitest-environment jsdom */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { VaultGroupListResult, VaultListItem } from "@upriv/shared";
+import type { VaultGroup, VaultListItem } from "@upriv/shared";
 import { useAppRefresh } from "../hooks/useAppRefresh";
 
 const listVaults = vi.fn<() => Promise<VaultListItem[]>>();
-const listGroups = vi.fn<() => Promise<VaultGroupListResult>>();
+const listGroups = vi.fn<() => Promise<VaultGroup[]>>();
 const settings = vi.hoisted(() => ({
   reloadSettings: vi.fn(async () => undefined),
   vaultRootEpoch: 0,
@@ -18,7 +18,7 @@ vi.mock("@/platform/services", () => ({
 vi.mock("@/features/system/settings", () => ({ useAppSettingsContext: () => settings }));
 
 const ROWS = [{ id: "notes" }] as VaultListItem[];
-const GROUPS: VaultGroupListResult = { groups: [], invalid: false };
+const GROUPS: VaultGroup[] = [];
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -33,9 +33,12 @@ function deferred<T>() {
 function setup() {
   const applyVaultList = vi.fn();
   const applyGroups = vi.fn();
+  const onGroupsError = vi.fn();
   const onError = vi.fn();
-  const hook = renderHook(() => useAppRefresh({ applyVaultList, applyGroups, onError }));
-  return { ...hook, applyVaultList, applyGroups, onError };
+  const hook = renderHook(() =>
+    useAppRefresh({ applyVaultList, applyGroups, onGroupsError, onError }),
+  );
+  return { ...hook, applyVaultList, applyGroups, onGroupsError, onError };
 }
 
 afterEach(() => {
@@ -47,7 +50,7 @@ afterEach(() => {
 });
 
 describe("useAppRefresh", () => {
-  it("reloads settings, vaults, and groups together, and applies both", async () => {
+  it("reloads settings, vaults, and groups, and applies both", async () => {
     listVaults.mockResolvedValue(ROWS);
     listGroups.mockResolvedValue(GROUPS);
     const { result, applyVaultList, applyGroups, onError } = setup();
@@ -91,13 +94,27 @@ describe("useAppRefresh", () => {
     const gone = new Error("vault_root_not_found");
     listVaults.mockRejectedValue(gone);
     listGroups.mockRejectedValue(new Error("vault_root_not_found again"));
-    const { result, applyVaultList, applyGroups, onError } = setup();
+    const { result, applyVaultList, applyGroups, onGroupsError, onError } = setup();
 
     await act(() => result.current.refresh());
     expect(onError).toHaveBeenCalledOnce();
     expect(onError).toHaveBeenCalledWith(gone);
     expect(applyVaultList).not.toHaveBeenCalled();
     expect(applyGroups).not.toHaveBeenCalled();
+    expect(onGroupsError).not.toHaveBeenCalled();
+  });
+
+  it("applies the vault list when only the groups fail", async () => {
+    const tooNew = new Error("file_too_new");
+    listVaults.mockResolvedValue(ROWS);
+    listGroups.mockRejectedValue(tooNew);
+    const { result, applyVaultList, applyGroups, onGroupsError, onError } = setup();
+
+    await act(() => result.current.refresh());
+    expect(applyVaultList).toHaveBeenCalledWith(ROWS, expect.any(Number));
+    expect(applyGroups).not.toHaveBeenCalled();
+    expect(onGroupsError).toHaveBeenCalledWith(tooNew);
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it("drops a refresh that outlives a data folder change", async () => {
@@ -135,7 +152,13 @@ describe("useAppRefresh", () => {
     const applyGroups = vi.fn();
     const onError = vi.fn();
     const { result } = renderHook(() =>
-      useAppRefresh({ syncOpenVaults, applyVaultList, applyGroups, onError }),
+      useAppRefresh({
+        syncOpenVaults,
+        applyVaultList,
+        applyGroups,
+        onGroupsError: vi.fn(),
+        onError,
+      }),
     );
 
     await act(() => result.current.refresh());

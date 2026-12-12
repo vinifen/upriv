@@ -114,19 +114,19 @@ afterEach(() => {
 describe("PlainPlaceModal", () => {
   it("opens with Beside the data folder chosen, ready to continue", async () => {
     const onContinue = show(true);
-    expect(radio("beside").checked).toBe(true);
+    expect(radio("beside_data_folder").checked).toBe(true);
 
     const continueButton = screen.getByRole("button", { name: "action.continue" });
     await waitFor(() => expect(continueButton).toHaveProperty("disabled", false));
     expect(screen.getByDisplayValue("/data/upriv-unlocked")).toBeTruthy();
     fireEvent.click(continueButton);
-    expect(onContinue).toHaveBeenCalledWith("beside", "");
+    expect(onContinue).toHaveBeenCalledWith("beside_data_folder", "");
   });
 
   it("opens on a folder for this vault only while the app's folders are locked", () => {
     show(false);
     expect(radio("vault_folder").checked).toBe(true);
-    expect(radio("beside").checked).toBe(false);
+    expect(radio("beside_data_folder").checked).toBe(false);
     expect(needsStep("vault_folder")).toBe(true);
   });
 

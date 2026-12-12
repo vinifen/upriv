@@ -69,12 +69,14 @@ describe("vaultRowControls", () => {
     settingsGearBlocked: false,
     settingsSaveBlocked: false,
     dragBlocked: false,
+    tooNew: false,
   };
   const pipelineBusy: VaultRowControls = {
     moreMenuBlocked: true,
     settingsGearBlocked: true,
     settingsSaveBlocked: true,
     dragBlocked: true,
+    tooNew: false,
   };
 
   function controls(pipeline: VaultPipelineListStatus = {}): VaultRowControls {
@@ -123,5 +125,16 @@ describe("vaultRowControls", () => {
     expect(controls({ kdfChangeVaultIds: ["demo"] })).toEqual(working);
     expect(controls({ storageChangeVaultIds: ["demo"] })).toEqual(working);
     expect(controls({ deletingVaultIds: ["demo"] })).toEqual(working);
+  });
+
+  it("holds a locked row a newer Upriv's file names, and leaves an unlocked one its Lock", () => {
+    expect(vaultRowControls(vaultRowFixture({ tooNew: "config" })).tooNew).toBe(true);
+    expect(vaultRowControls(vaultRowFixture({ tooNew: "state", session: "recovery" })).tooNew).toBe(
+      true,
+    );
+    expect(vaultRowControls(vaultRowFixture({ tooNew: "state", session: "open" })).tooNew).toBe(
+      false,
+    );
+    expect(vaultSettingsMenuEntries(vaultRowFixture({ tooNew: "header" }))).toEqual([]);
   });
 });

@@ -181,7 +181,7 @@ function EffortChoice({
   );
 }
 
-/** Memory to open and Passes: the create wizard and the Unlock effort screen. */
+/** Memory to unlock and Passes: the create wizard and the Unlock effort screen. */
 export function KdfCostFields({
   value,
   disabled = false,

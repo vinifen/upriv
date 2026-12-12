@@ -19,7 +19,7 @@
 //!    every slot, and every record, and any other blob goes whole
 //!    ([`vault_reach`]).
 //! 5. The engine measures what it overwrites, then erases, in this order:
-//!    every file of `store/data/`, `held/`, and the waiting folder, the
+//!    every file of `store/data/`, `unclaimed/`, and the waiting folder, the
 //!    header and index files, the rest of `store/`, everything in
 //!    `backups/`, the zips outside the data folder (those it wrote when the
 //!    switch is on, and every zip whose delete did not finish),
@@ -48,7 +48,8 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    VaultRoot, ASIDE_MARK, ERASING_DIR_NAME, HELD_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
+    VaultRoot, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
+    UNCLAIMED_DIR_NAME,
 };
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
@@ -56,11 +57,13 @@ use crate::session::{
 };
 use crate::store::{blob_file_id, DATA_DIR_NAME, HEADER_DIR_NAME, INDEX_DIR_NAME};
 
-use super::backup::{backup_file_reach, outside_zips, OutsideZips};
+use super::backup::{
+    backup_file_reach, outside_zips, refuse_newer_data_folder_backups, OutsideZips,
+};
 use super::erase::{DeleteMode, Eraser, Reach};
 use super::persistence::persistence_path;
 use super::positions::PositionsList;
-use super::wipe::{CopyPart, PreviousCopies, WipeOptions};
+use super::wipe::{CopyPart, PreviousCopies};
 
 fn refuse_if_busy(vault_dir: &Path) -> Result<()> {
     if is_vault_open_at(vault_dir)
@@ -92,9 +95,7 @@ pub(crate) fn is_deleting(vault_dir: &Path) -> bool {
 fn clear_last_opened(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let loaded = match load_app_settings_at(root.root()) {
         Ok(loaded) => loaded,
-        Err(UprivError::VaultRootNotFound(_)) | Err(UprivError::VaultRootIncomplete { .. }) => {
-            return Ok(());
-        }
+        Err(UprivError::VaultRootNotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
     if loaded.settings.app.last_opened_vault.trim() != vault_id {
@@ -168,7 +169,7 @@ pub fn delete_vault(
 pub(crate) fn delete_unfinished_import(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let choice = VaultDeletingSection {
         outside_backups: false,
-        mode: DeleteMode::Keys,
+        overwrite: DeleteMode::Keys,
     };
     delete_as(root, vault_id, choice, false, &Job::untracked()).map(|_| ())
 }
@@ -201,21 +202,24 @@ fn delete_as(
                 target: "action.delete".into(),
             });
         }
-        super::plain::refuse_if_elsewhere(root, vault_id)?;
         let config = load_vault_config(&vault_dir)?;
-        let opts = WipeOptions::from_vault_config(&config);
+        super::refuse_newer_vault_files(root, &vault_dir)?;
+        super::plain::refuse_if_elsewhere(root, vault_id)?;
         release_vault(root, vault_id)?;
         let lock_path = root.runtime_lock_path(vault_id)?;
         // Hold the cross-process lock for the delete. A live flock means
         // another Upriv still has this vault open. Every refusal comes before
         // the delete is recorded, so a refused delete leaves no mark.
         let _lock = crate::lockfile::acquire_vault_lock(lock_path)?;
-        let choice = mark_deleting(&vault_dir, config, choice, opts)?;
-        super::plain::clear_for_delete(root, vault_id, &vault_dir)?;
+        // A delete that did not finish goes on with the choice it began with.
+        let choice = config.deleting.unwrap_or(choice);
+        refuse_newer_data_folder_backups(&vault_dir)?;
+        let outside = outside_zips(&vault_dir, choice.outside_backups)?;
+        mark_deleting(&vault_dir, config, choice)?;
+        super::plain::clear_for_delete(root, vault_id)?;
         let _ = crate::runtime_state::forget_vault(root, vault_id);
         record_unlock_success(&vault_dir);
-        let outside = outside_zips(&vault_dir, choice.outside_backups);
-        let kept = erase_vault(&vault_dir, opts, job, choice.mode, &outside)?;
+        let kept = erase_vault(&vault_dir, job, choice.overwrite, &outside)?;
         let outcome = outside_outcome(&outside, choice.outside_backups, kept);
         if outcome.outside != OutsideBackups::None {
             log_event(
@@ -231,7 +235,7 @@ fn delete_as(
             "vault_deleted",
             &[
                 ("id", vault_id),
-                ("mode", choice.mode.as_str()),
+                ("mode", choice.overwrite.as_str()),
                 ("now", if job.hurried() { "true" } else { "false" }),
             ],
         );
@@ -240,26 +244,23 @@ fn delete_as(
 }
 
 /// Record the delete in `config.toml` and flush it, unless a delete that did
-/// not finish recorded it already. Returns the choice the delete goes on
-/// with: the one it began with.
+/// not finish recorded it already.
 ///
 /// In a mode that overwrites, the file is written down to its mark
-/// ([`deleting_config`]), and the file it replaced is overwritten whole, with
-/// `opts`, once the new one is surely in place, as a header copy is. So the
-/// last step only removes its name, and a removal that fails leaves a file
-/// that reads.
+/// ([`deleting_config`]), and the file it replaced is overwritten whole once
+/// the new one is surely in place, as a header copy is. So the last step only
+/// removes its name, and a removal that fails leaves a file that reads.
 fn mark_deleting(
     vault_dir: &Path,
     mut config: VaultConfig,
     choice: VaultDeletingSection,
-    opts: WipeOptions,
-) -> Result<VaultDeletingSection> {
-    if let Some(recorded) = config.deleting {
-        return Ok(recorded);
+) -> Result<()> {
+    if config.deleting.is_some() {
+        return Ok(());
     }
-    if choice.mode.overwrites() {
+    if choice.overwrite.overwrites() {
         let body = serialize_vault_config_toml(&deleting_config(&config, choice))?;
-        PreviousCopies::Erase(opts).write_alone(
+        PreviousCopies::Erase.write_alone(
             &vault_dir.join(STORE_DIR_NAME),
             &vault_config_path(vault_dir),
             body.as_bytes(),
@@ -269,13 +270,13 @@ fn mark_deleting(
         config.deleting = Some(choice);
         save_vault_config(vault_dir, &config)?;
     }
-    Ok(choice)
+    Ok(())
 }
 
 /// `config.toml` of a vault a delete in a mode that overwrites runs on: what
-/// lists the row (`[vault]` id, name, order, hidden), its storage copy, the
-/// `[security]` a Continue erases with, its marks, and `choice`. Every list of
-/// folders and the other settings are left out.
+/// lists the row (`[vault]` id, name, order, hidden), its storage copy, its
+/// marks, and `choice`, which is all a Continue reads. Every list of folders
+/// and every other setting are left out.
 fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultConfig {
     VaultConfig {
         vault: VaultIdentitySection {
@@ -287,7 +288,7 @@ fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultC
         storage: config.storage,
         unlocked_folder: Default::default(),
         backup: Default::default(),
-        security: config.security.clone(),
+        security: Default::default(),
         auto_close: Default::default(),
         clipboard: Default::default(),
         file_manager: Default::default(),
@@ -315,7 +316,7 @@ fn release_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
 /// What `keys` mode overwrites in each file of the vault folder `vault_dir`:
 /// in each blob of `store/data/` that `list` places, its key copy, the block
 /// at the start of every slot, and every record ([`Reach::Pieces`]); any
-/// other file of `store/data/`, every file of `held/` and the waiting folder,
+/// other file of `store/data/`, every file of `unclaimed/` and the waiting folder,
 /// the header and index files, the positions list, `persistence.json`, and a
 /// `config.toml` a crash left aside whole; what opens each zip in
 /// `backups/`; nothing in any other file. `config.toml` itself loses only its
@@ -327,7 +328,7 @@ fn vault_reach<'a>(
     let store = vault_dir.join(STORE_DIR_NAME);
     let data = store.join(DATA_DIR_NAME);
     let whole = [
-        vault_dir.join(HELD_DIR_NAME),
+        vault_dir.join(UNCLAIMED_DIR_NAME),
         vault_dir.join(ERASING_DIR_NAME),
         store.join(HEADER_DIR_NAME),
         store.join(INDEX_DIR_NAME),
@@ -371,7 +372,6 @@ fn vault_reach<'a>(
 /// zip.
 fn erase_vault(
     vault_dir: &Path,
-    opts: WipeOptions,
     job: &Job,
     mode: DeleteMode,
     outside: &OutsideZips,
@@ -384,7 +384,7 @@ fn erase_vault(
     let reach = vault_reach(vault_dir, list.as_ref());
     let config = vault_config_path(vault_dir);
     let persistence = persistence_path(vault_dir);
-    let mut eraser = Eraser::new(opts, job);
+    let mut eraser = Eraser::new(job);
     eraser.measure_tree(vault_dir, &reach, mode);
     outside.measure(&mut eraser, mode);
     eraser.begin();
@@ -392,7 +392,7 @@ fn erase_vault(
     eraser.passes(mode == DeleteMode::All, |eraser| {
         let firsts = [
             store.join(DATA_DIR_NAME),
-            vault_dir.join(HELD_DIR_NAME),
+            vault_dir.join(UNCLAIMED_DIR_NAME),
             vault_dir.join(ERASING_DIR_NAME),
             store.join(HEADER_DIR_NAME),
             store.join(INDEX_DIR_NAME),
@@ -414,7 +414,7 @@ fn erase_vault(
         eraser.file(&persistence, Reach::Whole, mode)?;
         let handled = [
             store.clone(),
-            vault_dir.join(HELD_DIR_NAME),
+            vault_dir.join(UNCLAIMED_DIR_NAME),
             vault_dir.join(ERASING_DIR_NAME),
             backups,
             persistence.clone(),
@@ -505,7 +505,6 @@ fn outside_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::vault_config::VaultWipePattern;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
     use crate::test_support::{quiet_config, test_job_id, vault_root_with};
@@ -526,17 +525,16 @@ mod tests {
     fn choice(mode: DeleteMode) -> VaultDeletingSection {
         VaultDeletingSection {
             outside_backups: false,
-            mode,
+            overwrite: mode,
         }
     }
 
     /// A data folder with the closed vault `notes` holding two files, one
-    /// longer than a key copy, that overwrites with zeros.
+    /// longer than a key copy. Overwrites on this thread write zeros.
     fn notes() -> (tempfile::TempDir, VaultRoot) {
+        crate::vault::wipe::overwrite_with_zeros();
         let (tmp, root) = vault_root_with(&[]);
-        let mut config = quiet_config("notes", "Notes");
-        config.security.wipe_pattern = VaultWipePattern::Zeros;
-        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", &[1; 10_000]).unwrap();
         fs_write_file(&root, "notes", "/b.txt", b"second").unwrap();
@@ -821,12 +819,12 @@ mod tests {
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             calls += 1;
             if calls == 2 {
-                let _ = crate::session::cancel_job(&stop);
+                let _ = crate::session::stop_job(&stop);
             }
         })));
         let stopped = delete_vault(root, "notes", choice(mode), false, &job);
         crate::paths::observe_atomic_writes(None);
-        assert!(matches!(stopped, Err(UprivError::JobCancelled)));
+        assert!(matches!(stopped, Err(UprivError::JobStopped)));
     }
 
     #[test]
@@ -911,7 +909,7 @@ mod tests {
             );
             assert!(!dir.join(STORE_DIR_NAME).host_exists(), "{mode:?}");
             let kept = load_vault_config(&dir).unwrap();
-            assert_eq!(kept.deleting.map(|deleting| deleting.mode), Some(mode));
+            assert_eq!(kept.deleting.map(|deleting| deleting.overwrite), Some(mode));
             assert_eq!(kept.vault.display_name, "Notes");
             assert!(kept.backup.devices.is_empty());
             let item = crate::vault::vault_list_item(&root, "notes").unwrap();
@@ -937,7 +935,7 @@ mod tests {
 
     /// Overwrite the keys reaches files by place, whatever their name or
     /// shape: a file of `data/` the list does not place, everything in
-    /// `held/` and the waiting folder, and a zip that does not read, whole.
+    /// `unclaimed/` and the waiting folder, and a zip that does not read, whole.
     #[cfg(unix)]
     #[test]
     fn keys_reaches_files_by_place_whatever_their_name_or_shape() {
@@ -947,14 +945,14 @@ mod tests {
             .join(STORE_DIR_NAME)
             .join(DATA_DIR_NAME)
             .join("zz/unplaced.blob");
-        let held = dir.join(HELD_DIR_NAME).join("stray.bin");
+        let unclaimed = dir.join(UNCLAIMED_DIR_NAME).join("stray.bin");
         let waiting = dir
             .join(ERASING_DIR_NAME)
             .join(format!("{}.blob", uuid::Uuid::new_v4()));
         let broken = dir
             .join(DATA_FOLDER_BACKUPS_DIR)
             .join("20260101000000-notes.zip");
-        let files = [unplaced, held, waiting, broken];
+        let files = [unplaced, unclaimed, waiting, broken];
         for file in &files {
             crate::host_fs::create_dir_all(file.parent().unwrap()).unwrap();
             crate::host_fs::write(file, vec![5u8; 9000]).unwrap();
@@ -1004,10 +1002,35 @@ mod tests {
         let lock_path = root.runtime_lock_path("notes").unwrap();
         let _lock = crate::lockfile::acquire_vault_lock(lock_path).unwrap();
         let err = delete(&root, DeleteMode::Keys, false).unwrap_err();
-        assert!(matches!(err, UprivError::VaultLocked(_)));
+        assert!(matches!(err, UprivError::VaultOpenElsewhere(_)));
         let dir = root.vault_dir("notes").unwrap();
         assert!(dir.host_is_dir());
         assert!(!is_deleting(&dir));
+    }
+
+    /// A record a newer Upriv wrote refuses the delete before its mark, and
+    /// stays; one that does not parse lets it go on.
+    #[test]
+    fn a_newer_record_refuses_the_delete_and_one_that_does_not_parse_does_not() {
+        let (_tmp, root) = notes();
+        let dir = root.vault_dir("notes").unwrap();
+        let record = persistence_path(&dir);
+        let newer = r#"{"format_version":2}"#;
+        crate::host_fs::write(&record, newer).unwrap();
+        let err = delete(&root, DeleteMode::Keys, false).unwrap_err();
+        assert!(matches!(
+            err,
+            UprivError::FileTooNew {
+                file: crate::config::tolerant::FileKind::Persistence,
+                format_version: 2
+            }
+        ));
+        assert!(!is_deleting(&dir));
+        assert_eq!(crate::host_fs::read_to_string(&record).unwrap(), newer);
+
+        crate::host_fs::write(&record, "not json").unwrap();
+        delete(&root, DeleteMode::Keys, false).unwrap();
+        assert!(!dir.host_exists());
     }
 
     #[test]
@@ -1060,16 +1083,19 @@ mod tests {
         let path = vault_config_path(&dir);
         let toml = crate::host_fs::read_to_string(&path).unwrap();
         for (deleting, mode) in [
-            ("outside_backups = true\nmode = \"all\"\n", DeleteMode::All),
+            (
+                "outside_backups = true\noverwrite = \"all\"\n",
+                DeleteMode::All,
+            ),
             ("outside_backups = true\n", DeleteMode::Keys),
             (
-                "outside_backups = true\nmode = \"shred\"\n",
+                "outside_backups = true\noverwrite = \"shred\"\n",
                 DeleteMode::Keys,
             ),
         ] {
             crate::host_fs::write(&path, format!("{toml}\n[deleting]\n{deleting}")).unwrap();
             let recorded = load_vault_config(&dir).unwrap().deleting.unwrap();
-            assert_eq!(recorded.mode, mode, "{deleting}");
+            assert_eq!(recorded.overwrite, mode, "{deleting}");
             assert!(recorded.outside_backups);
         }
     }
@@ -1087,7 +1113,7 @@ mod tests {
             "alias",
             VaultDeletingSection {
                 outside_backups: false,
-                mode: DeleteMode::All,
+                overwrite: DeleteMode::All,
             },
             false,
             &Job::untracked(),

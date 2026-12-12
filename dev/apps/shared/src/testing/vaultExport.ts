@@ -27,9 +27,7 @@ export function mockVaultExportBytes(
     vault.id,
     vault.displayName,
     request.format,
-    sevenZip
-      ? `${sevenZip.archive_mode}:${sevenZip.compression_level}:${sevenZip.encrypt_file_names}`
-      : "",
+    sevenZip ? `${sevenZip.compression}:${sevenZip.encrypt_file_names}` : "",
   ].join("\n");
   const body = new TextEncoder().encode(meta);
   if (request.format === "seven_zip") {

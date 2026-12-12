@@ -108,14 +108,14 @@ pub(super) fn vault_plain_leftover(params: Value) -> RpcResponse {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct VaultPlainRemoveParams {
+struct VaultPlainLeftoverRemoveParams {
     id: String,
-    /// Names this wipe for `job_status` and `job_cancel`.
+    /// Names this wipe for `job_status` and `job_stop`.
     job: String,
 }
 
-pub(super) fn vault_plain_remove(params: Value) -> RpcResponse {
-    let parsed: VaultPlainRemoveParams = match serde_json::from_value(params) {
+pub(super) fn vault_plain_leftover_remove(params: Value) -> RpcResponse {
+    let parsed: VaultPlainLeftoverRemoveParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };

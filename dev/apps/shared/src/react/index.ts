@@ -17,6 +17,8 @@ export { useOptimisticValue } from "./useOptimisticValue";
 export { useSettledValue } from "./useSettledValue";
 export { useOutlineHeading } from "./useOutlineHeading";
 export { TOAST_DEFAULT_MS, useToast, type ToastState } from "./useToast";
+export { useFileNoticeToasts } from "./useFileNoticeToasts";
+export { useTooNewFiles } from "./useTooNewFiles";
 export {
   useDataFolderExportJob,
   type DataFolderExportJob,
@@ -46,7 +48,10 @@ export {
   type DataFolderListDraft,
   type UseDataFolderListOptions,
 } from "./useDataFolderList";
-export { usePlainRemoveJob, type PlainRemoveJobEvents } from "./usePlainRemoveJob";
+export {
+  usePlainLeftoverRemoveJob,
+  type PlainLeftoverRemoveJobEvents,
+} from "./usePlainLeftoverRemoveJob";
 export {
   useVaultBackupJob,
   type VaultBackupJob,
@@ -154,8 +159,12 @@ export {
 } from "./useTreeSplitDrag";
 export { useExplorerSearch, type ExplorerSearch } from "./useExplorerSearch";
 export { useExplorerProblems, type ExplorerProblems } from "./useExplorerProblems";
-export { useVaultHeld, type VaultHeld } from "./useVaultHeld";
-export { useHeldReview, type HeldDeleteAsk, type HeldReview } from "./useHeldReview";
+export { useVaultUnclaimed, type VaultUnclaimed } from "./useVaultUnclaimed";
+export {
+  useUnclaimedReview,
+  type UnclaimedDeleteAsk,
+  type UnclaimedReview,
+} from "./useUnclaimedReview";
 export {
   useOutlineWidthDrag,
   type OutlineWidthDrag,

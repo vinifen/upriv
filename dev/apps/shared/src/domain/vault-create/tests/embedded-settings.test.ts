@@ -21,18 +21,16 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
       hidden: true,
     },
     storage: { mode: "encrypted_dir", plain_files: "whole" },
-    unlocked_folder: { encrypted: "on", confirm: true, devices: {} },
+    unlocked_folder: { when_encrypted: "on", confirm_changes: true, devices: {} },
     backup: {
       enabled: false,
-      mode: "keep_all",
+      retention: "keep_all",
       keep_last: 3,
       skip_unchanged: false,
       keep_current: false,
       devices: {},
     },
     security: {
-      wipe_passes: 2,
-      wipe_pattern: "zeros",
       overwrite: "all",
       hide_sizes: false,
     },
@@ -48,9 +46,7 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
     file_manager: { confirm_delete: false },
     seven_zip: {
       encrypt_file_names: false,
-      archive_mode: "compress_encrypt",
-      compression_level: 5,
-      solid: true,
+      compression: "medium",
     },
     ...patch,
   };
@@ -77,14 +73,13 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.displayName).toBe("Renamed");
     expect(next.order).toBe(4);
     expect(next.hidden).toBe(true);
-    expect(next.backup.mode).toBe("keep_all");
+    expect(next.backup.retention).toBe("keep_all");
     expect(next.backup.skip_unchanged).toBe(false);
     expect(next.backup.keep_current).toBe(false);
-    expect(next.security.wipe_passes).toBe(2);
     expect(next.security.overwrite).toBe("all");
     expect(next.security.hide_sizes).toBe(false);
     expect(next.clipboard).toEqual({ enabled: false, clear_minutes: 10 });
-    expect(next.seven_zip.solid).toBe(true);
+    expect(next.seven_zip.compression).toBe("medium");
     expect(next.file_manager.confirm_delete).toBe(false);
     expect(kdfCostFromChoice(next.kdf)).toEqual({ memoryMib: 2048, passes: 3 });
     expect(next.kdf.memory.radio).toBeNull();
@@ -93,12 +88,12 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.storage.plain_files).toBe("whole");
   });
 
-  it("keeps a backup mode the user already changed", () => {
+  it("keeps a backup retention the user already changed", () => {
     const snapshot = {
       ...createEmptyCreateVaultDraft([]),
       backup: {
         enabled: true,
-        mode: "keep_all" as const,
+        retention: "keep_all" as const,
         keep_last: 1,
         skip_unchanged: true,
         keep_current: true,
@@ -109,14 +104,14 @@ describe("applyEmbeddedVaultSettings", () => {
       ...snapshot,
       source: "import" as const,
       importFileName: "Notes.zip",
-      backup: { ...snapshot.backup, mode: "keep_last" as const },
+      backup: { ...snapshot.backup, retention: "keep_last" as const },
     };
     const next = applyEmbeddedVaultSettings(
       draft,
       { settings: settings(), kdf: { memoryMib: 1024, passes: 8 } },
       snapshot,
     );
-    expect(next.backup.mode).toBe("keep_last");
+    expect(next.backup.retention).toBe("keep_last");
     expect(next.order).toBe(4);
     expect(next.archiveKdf).toEqual({ memoryMib: 1024, passes: 8 });
   });
@@ -153,7 +148,7 @@ describe("applyEmbeddedVaultSettings", () => {
       snapshot,
     );
     expect(applied.backup.devices).toEqual(devices);
-    expect(applied.unlocked_folder.encrypted).toBe("on");
+    expect(applied.unlocked_folder.when_encrypted).toBe("on");
 
     const reverted = revertEmbeddedVaultSettings(applied, applied, snapshot);
     expect(reverted.backup.devices).toEqual({});
@@ -247,7 +242,7 @@ describe("parseEmbeddedVaultSettings", () => {
     const carried = settings();
     const bare = {
       ...carried,
-      security: { wipe_passes: 2, wipe_pattern: "zeros", overwrite: "shred" },
+      security: { overwrite: "shred" },
     };
     expect(parseEmbeddedVaultSettings({ settings: bare })?.settings.security).toMatchObject({
       overwrite: "keys",

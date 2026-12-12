@@ -14,6 +14,7 @@ export {
   useOptionalVaultSecurityService,
   usePickedFolderGrants,
   useServices,
+  useTooNew,
   useVaultFileSystemService,
   useVaultGroupService,
   useVaultLifecycleService,

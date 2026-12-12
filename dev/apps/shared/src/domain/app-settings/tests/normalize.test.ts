@@ -21,7 +21,7 @@ describe("normalizeAppSettings", () => {
     const wire = {
       ...createDefaultAppSettings(),
       unlocked_folders: {
-        encrypted_vaults: true,
+        when_encrypted: true,
         devices: {
           [id]: {
             system: "linux",
@@ -33,7 +33,7 @@ describe("normalizeAppSettings", () => {
       backups: undefined,
     } as unknown as Parameters<typeof normalizeAppSettings>[0];
     const settings = normalizeAppSettings(wire);
-    expect(settings.unlocked_folders.encrypted_vaults).toBe(true);
+    expect(settings.unlocked_folders.when_encrypted).toBe(true);
     // The app's unlocked folders select nothing unless the group says so.
     expect(settings.unlocked_folders.devices[id].selected).toBe("none");
     expect(settings.backups).toEqual({ devices: {} });

@@ -136,7 +136,7 @@ describe("kdfCostLabel", () => {
   });
 });
 
-describe("the Memory to open radios", () => {
+describe("the Memory to unlock radios", () => {
   it("say what the range of their amount says, with its badge", () => {
     for (const mib of KDF_MEMORY_RADIOS) {
       const range = memoryRange(mib);

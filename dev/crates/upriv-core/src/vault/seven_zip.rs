@@ -57,7 +57,6 @@ use crate::session::{Job, JobKind, ProgressReader};
 use crate::store::{is_skipped_on_import, KdfCost, META_DIR};
 use crate::sys_memory::mem_available_bytes;
 
-use super::embedded_settings::EmbeddedVaultSettings;
 use super::fs::{
     fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
 };
@@ -65,7 +64,8 @@ use super::import_job::{fill_new_vault, ImportedVault};
 use super::import_names::ImportNames;
 use super::import_slots::import_slots;
 use super::meta_folder::{
-    meta_member, read_carried_layout, read_carried_settings, ImportExtras, MetaMember,
+    meta_member, read_carried_effort, read_carried_layout, read_carried_settings, CarriedSettings,
+    ImportExtras, MetaMember,
 };
 use super::os_import::{ensure_archive_fits, log_renamed};
 use super::package::{imported_vault_name, is_os_junk, Package};
@@ -305,6 +305,8 @@ enum ArchiveMember {
     File(String),
     /// `config.toml` of `.upriv-meta/`, beside the vault folder.
     Settings,
+    /// `export.json` of `.upriv-meta/`, the unlock effort.
+    Effort,
     /// `.upriv-workspace.json` of `.upriv-meta/`.
     Workspace,
     /// A file that is not vault data: the rest of `.upriv-meta/`, OS junk,
@@ -391,6 +393,7 @@ fn classify_archive_member(entry: &ArchiveEntry, layout: &SevenZipLayout) -> Res
                 }
                 return Ok(match meta_member(file) {
                     MetaMember::Settings => ArchiveMember::Settings,
+                    MetaMember::Effort => ArchiveMember::Effort,
                     MetaMember::Workspace => ArchiveMember::Workspace,
                     MetaMember::Other => ArchiveMember::Skipped,
                 });
@@ -1019,7 +1022,7 @@ where
 #[derive(Debug, Clone)]
 pub struct SevenZipProbe {
     /// The settings its `.upriv-meta/` carries.
-    pub settings: Option<EmbeddedVaultSettings>,
+    pub settings: CarriedSettings,
     /// The name the new vault takes: the name those settings hold, or else
     /// its package's vault folder (`super::package::imported_vault_name`).
     /// `None` for an ordinary `.7z` of loose files, which its file's name names.
@@ -1106,14 +1109,17 @@ fn probe_plan(archive: &Archive, members: &[ArchiveMember], password_proved: boo
 }
 
 /// Decode `target`'s block up to it and read it to its end, to its checksum:
-/// its settings when `settings`, as the carried `config.toml`.
+/// its settings when `settings`, as the carried `config.toml`, with the
+/// unlock effort of a `export.json` the walk passes on its way there
+/// (an export writes it just before the settings).
 fn probe_member<S: Read + Seek>(
     archive: &Archive,
+    members: &[ArchiveMember],
     password: &Password,
     source: &mut WorkerSource<'_, S>,
     target: ProbeTarget,
     settings: bool,
-) -> std::result::Result<Option<EmbeddedVaultSettings>, Failure> {
+) -> std::result::Result<CarriedSettings, Failure> {
     let available = mem_available_bytes();
     let worker = import_workers(
         1,
@@ -1122,7 +1128,8 @@ fn probe_member<S: Read + Seek>(
     )
     .map_err(Failure::Other)?;
     let mut index = archive.stream_map.block_first_file_index[target.block];
-    let mut carried = None;
+    let mut carried = CarriedSettings::None;
+    let mut effort = None;
     let walked = BlockDecoder::new_with_memory_limit(
         1,
         worker.limit_kb,
@@ -1136,6 +1143,9 @@ fn probe_member<S: Read + Seek>(
         index += 1;
         // Members before the target are decoded through and checked.
         if at < target.index {
+            if settings && matches!(members.get(at), Some(ArchiveMember::Effort)) {
+                effort = read_carried_effort(&mut SizedMember::new(payload, entry.size))?;
+            }
             return Ok(true);
         }
         let mut sized = SizedMember::new(payload, entry.size);
@@ -1147,7 +1157,7 @@ fn probe_member<S: Read + Seek>(
         Ok(false)
     });
     match walked {
-        Ok(_) => Ok(carried),
+        Ok(_) => Ok(carried.with_effort(effort)),
         Err(error) => Err(block_failure(error, available).or_source(source.failed.take())),
     }
 }
@@ -1171,7 +1181,7 @@ fn password_opens<S: Read + Seek>(
     };
     let halted = AtomicBool::new(false);
     let mut source = WorkerSource::new(source, &halted);
-    match probe_member(archive, password, &mut source, target, false) {
+    match probe_member(archive, members, password, &mut source, target, false) {
         Ok(_) => Ok(true),
         Err(Failure::Data(_)) => Ok(false),
         Err(Failure::Other(error)) => Err(error),
@@ -1202,7 +1212,7 @@ fn probe_archive<S: Read + Seek>(
     // encrypted member, before anything proved the password.
     let mut read = |target: ProbeTarget, settings: bool, proved: bool| {
         let password_proved = proved || !archive.is_file_encrypted(target.index);
-        probe_member(archive, &password, &mut source, target, settings)
+        probe_member(archive, &members, &password, &mut source, target, settings)
             .map_err(|failure| failure.answer(password_proved))
     };
     let mut proved = header.proves_password;
@@ -1212,10 +1222,10 @@ fn probe_archive<S: Read + Seek>(
     }
     let settings = match probe.settings {
         Some(target) => read(target, true, proved)?,
-        None => None,
+        None => CarriedSettings::None,
     };
     let carried = settings
-        .as_ref()
+        .read()
         .map(|settings| settings.config.vault.display_name.as_str());
     let vault_name = match &layout {
         SevenZipLayout::Package(package) => Some(imported_vault_name(carried, package)),
@@ -1699,7 +1709,7 @@ mode = "encrypted_dir"
             let at = self.inner.position();
             if self.fence.contains(&at) {
                 if let Some(id) = &self.stops {
-                    crate::session::cancel_job(id).unwrap();
+                    crate::session::stop_job(id).unwrap();
                 }
                 return Err(io::Error::other("read past the fence"));
             }
@@ -1982,7 +1992,7 @@ mode = "encrypted_dir"
         let fence = block_bytes(&clear, 0);
         let probe =
             probe_archive(&root, fenced(&clear, fence.clone()), ARCHIVE_PW.as_bytes()).unwrap();
-        assert!(probe.settings.is_none());
+        assert_eq!(probe.settings, CarriedSettings::None);
         assert_eq!(probe.vault_name, None);
         // An import reads block 0, where the fence fails it as the file.
         let error = import_through(
@@ -2025,10 +2035,12 @@ mode = "encrypted_dir"
                     };
                     let right = probe(ARCHIVE_PW.as_bytes()).unwrap();
                     assert_eq!(
-                        right
-                            .settings
-                            .map(|carried| carried.config.vault.display_name),
-                        Some("Notes".to_string()),
+                        right.settings.read().map(|carried| carried
+                            .config
+                            .vault
+                            .display_name
+                            .as_str()),
+                        Some("Notes"),
                         "{case}"
                     );
                     assert!(
@@ -2608,8 +2620,9 @@ mode = "encrypted_dir"
         assert_eq!(
             right
                 .settings
-                .map(|carried| carried.config.vault.display_name),
-            Some("Notes".to_string())
+                .read()
+                .map(|carried| carried.config.vault.display_name.as_str()),
+            Some("Notes")
         );
         assert!(matches!(
             probe(b"not-the-password"),

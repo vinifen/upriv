@@ -86,13 +86,13 @@ export function VaultClosePromptModal({
         ) : (
           <ModalFooterActions layout="dialog">
             <Button
-              label={t("modal.file_manager.import_in_progress.close_and_cancel")}
+              label={t("modal.file_manager.import_in_progress.lock_and_cancel")}
               variant="danger"
               size="sm"
               onPress={onCancelImport}
             />
             <Button
-              label={t("modal.file_manager.import_in_progress.stay")}
+              label={t("modal.file_manager.import_in_progress.keep_unlocked")}
               variant="primary"
               size="sm"
               onPress={onCancel}

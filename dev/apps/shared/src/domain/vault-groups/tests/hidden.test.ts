@@ -8,24 +8,22 @@ import {
 } from "../hidden";
 import type { VaultGroup } from "../types";
 
-function group(
-  partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "groupedVaults">,
-): VaultGroup {
+function group(partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "vaults">): VaultGroup {
   return {
     displayName: partial.id,
     order: 0,
     collapsed: false,
     hidden: false,
-    groupedVaultSort: "order",
-    groupedVaultSortDirection: "asc",
+    vaultSort: "order",
+    vaultSortDirection: "asc",
     ...partial,
   };
 }
 
 describe("hidden groups", () => {
   const groups = [
-    group({ id: "work", groupedVaults: ["notes"], hidden: true }),
-    group({ id: "home", groupedVaults: ["taxes"] }),
+    group({ id: "work", vaults: ["notes"], hidden: true }),
+    group({ id: "home", vaults: ["taxes"] }),
   ];
 
   it("lists members of hidden groups", () => {
@@ -54,8 +52,8 @@ describe("hidden groups", () => {
   });
 
   it("unhides members when a group flips from hidden to visible, not on delete", () => {
-    const previous = [group({ id: "work", groupedVaults: ["notes", "taxes"], hidden: true })];
-    const visible = [group({ id: "work", groupedVaults: ["notes", "taxes"], hidden: false })];
+    const previous = [group({ id: "work", vaults: ["notes", "taxes"], hidden: true })];
+    const visible = [group({ id: "work", vaults: ["notes", "taxes"], hidden: false })];
     expect(vaultIdsUnhiddenByGroups(previous, visible)).toEqual(["notes", "taxes"]);
     expect(vaultIdsUnhiddenByGroups(previous, [])).toEqual([]);
     expect(vaultIdsUnhiddenByGroups(visible, visible)).toEqual([]);

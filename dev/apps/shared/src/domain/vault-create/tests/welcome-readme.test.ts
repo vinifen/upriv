@@ -159,13 +159,13 @@ describe("buildVaultWelcomeFiles", () => {
     const snapshot = parseWorkspaceSnapshot(welcome?.workspace ?? "");
     expect(snapshot).toEqual({
       format_version: 1,
-      openTabs: [VAULT_WELCOME_README_PATH],
-      activeTabPath: VAULT_WELCOME_README_PATH,
-      expandedPaths: ["/"],
-      selectedPath: VAULT_WELCOME_README_PATH,
-      explorerCollapsed: false,
-      explorerSearchOpen: false,
-      explorerSearchQuery: "",
+      open_tabs: [VAULT_WELCOME_README_PATH],
+      active_tab_path: VAULT_WELCOME_README_PATH,
+      expanded_paths: ["/"],
+      selected_path: VAULT_WELCOME_README_PATH,
+      explorer_collapsed: false,
+      explorer_search_open: false,
+      explorer_search_query: "",
     });
   });
 });

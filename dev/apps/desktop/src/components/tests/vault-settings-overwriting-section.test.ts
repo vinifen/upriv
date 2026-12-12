@@ -8,8 +8,6 @@ import { VaultSettingsOverwritingSection } from "@/components/settings";
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 
 const SECURITY: VaultSettingsConfig["security"] = {
-  wipe_passes: 1,
-  wipe_pattern: "random",
   overwrite: "keys",
   hide_sizes: true,
 };

@@ -9,17 +9,23 @@ use crate::folder_list::PathIssue;
 
 #[derive(Debug, Error)]
 pub enum UprivError {
-    /// Path is not a vault-root (missing `.upriv/settings.toml`).
+    /// Path is not a data folder: no `.upriv` folder there (missing, or an
+    /// entry of that name that is not a folder).
     #[error("vault root not found: missing {0}")]
     VaultRootNotFound(PathBuf),
 
-    /// `.upriv` exists but required files/content are missing or invalid.
-    #[error("vault root incomplete at {path}: {detail}")]
-    VaultRootIncomplete { path: PathBuf, detail: String },
+    /// An entry named `.upriv` that is not a folder is in the folder: it is
+    /// not Upriv's, so no data folder is made beside it.
+    #[error("{0} is not an Upriv data folder")]
+    VaultRootUnrecognized(PathBuf),
 
-    /// The data folder list in the app home cannot be read as one.
-    #[error("data folder list unreadable: {detail}")]
-    DataFolderListInvalid { detail: String },
+    /// A newer Upriv wrote this file: its `format_version` is above the one
+    /// this Upriv reads. Nothing more of it was read, and nothing touches it.
+    #[error("{} needs a newer Upriv: format_version {format_version}", .file.as_str())]
+    FileTooNew {
+        file: crate::config::tolerant::FileKind,
+        format_version: u64,
+    },
 
     /// The folder a data folder list selects cannot hold a data folder now.
     #[error("this folder cannot hold a data folder now: {}", .0.as_str())]
@@ -152,16 +158,16 @@ pub enum UprivError {
     #[error("vault path exists: {0}")]
     VaultPathExists(String),
 
-    /// No held blob of this name holds a file that can be put back: it was
-    /// deleted or put back already, or no index names it.
-    #[error("vault held file not found: {0}")]
-    VaultHeldNotFound(String),
+    /// No unclaimed blob of this name holds a file that can be put back: it
+    /// was deleted or put back already, or no index names it.
+    #[error("vault unclaimed file not found: {0}")]
+    VaultUnclaimedNotFound(String),
 
-    /// A held blob holds a copy of a file the tree names under the same id
-    /// (a sync tool's copy, an earlier write of that file): it goes back only
-    /// once that file is deleted, since an id names one file.
-    #[error("vault held file in use: {0}")]
-    VaultHeldInUse(String),
+    /// An unclaimed blob holds a copy of a file the tree names under the same
+    /// id (a sync tool's copy, an earlier write of that file): it goes back
+    /// only once that file is deleted, since an id names one file.
+    #[error("vault unclaimed file in use: {0}")]
+    VaultUnclaimedInUse(String),
 
     /// Full-file RPC payload exceeds the stdio / FFI envelope.
     #[error("vault file too large: {size} bytes (max {max}) at {path}")]
@@ -187,7 +193,7 @@ pub enum UprivError {
     /// nothing to rebuild, and a rebuild would only lose what the index alone
     /// holds.
     #[error("the vault index opens, so there is nothing to rebuild")]
-    VaultIndexReadable,
+    VaultRebuildNotNeeded,
 
     /// A password change needs room for its largest file, twice the index,
     /// and a margin on the drive of the data folder.
@@ -215,8 +221,8 @@ pub enum UprivError {
     VaultNotImporting,
 
     /// `runtime/<id>.lock` is held by a live process (this host or another).
-    #[error("vault locked: {0}")]
-    VaultLocked(PathBuf),
+    #[error("vault open elsewhere: {0}")]
+    VaultOpenElsewhere(PathBuf),
 
     /// Virtual mount failed (missing FUSE/WinFsp, busy mountpoint, …).
     #[error("vault mount failed: {0}")]
@@ -309,8 +315,8 @@ pub enum UprivError {
 
     /// A job was stopped: by the person, by an auto-close set to close on
     /// time, or because Upriv is quitting. What it had written was removed.
-    #[error("job cancelled")]
-    JobCancelled,
+    #[error("job stopped")]
+    JobStopped,
 
     /// A job id is malformed or already names a running job.
     #[error("job id is malformed or already running")]
@@ -373,7 +379,15 @@ pub enum UprivError {
         device: String,
         system: crate::device::DeviceSystem,
         path: String,
+        /// The folder answers with a marker a newer Upriv wrote.
+        too_new: bool,
     },
+
+    /// A plain-text record of this vault in `state.json` does not read, so
+    /// no device can tell where its folder is. The vault does not unlock,
+    /// and is not deleted, until the person forgets that record.
+    #[error("a plain-text record of vault {0} cannot be read")]
+    PlainRecordUnreadable(String),
 
     /// A change to a folder list that breaks its rules: row numbers, or a
     /// selection that names no row.
@@ -408,7 +422,7 @@ pub enum UprivError {
     /// The folder's file system cannot hold an encrypted vault's unlocked
     /// folder (exFAT or FAT on Windows).
     #[error("this file system cannot hold an unlocked folder: {0}")]
-    MountFilesystemUnsupported(PathBuf),
+    MountUnsupported(PathBuf),
 
     /// No folder of the backup chain could take the zip, the data folder
     /// included. The reason is the selected folder's.

@@ -4,35 +4,39 @@ import { Button, Checkbox, IconButton, Modal, ModalFooterActions } from "@/compo
 import { Icon } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import {
-  HELD_FILE_STANDING_I18N_KEYS,
+  UNCLAIMED_FILE_STANDING_I18N_KEYS,
   fileBaseName,
   formatBytes,
   formatIsoDate,
   getParentPath,
-  heldFileStanding,
-  type HeldItem,
+  unclaimedFileStanding,
+  type UnclaimedItem,
 } from "@upriv/shared";
-import { useHeldReview, type HeldDeleteAsk, type HeldReview } from "@upriv/shared/react";
+import {
+  useUnclaimedReview,
+  type UnclaimedDeleteAsk,
+  type UnclaimedReview,
+} from "@upriv/shared/react";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 
 /**
- * The data a vault set aside because no file of its tree names it, laid out
- * like the Backups window. A file another copy of the vault names can be put
- * back or deleted; a piece nothing names can only be deleted. Items are
+ * The data a vault found unclaimed because no file of its tree names it, laid
+ * out like the Backups window. A file another copy of the vault names can be
+ * put back or deleted; a piece nothing names can only be deleted. Items are
  * chosen one by one or all at once, and a delete asks in the footer first.
  */
-export function HeldFilesDialog({ fm, open }: { fm: FileManagerApi; open: boolean }) {
+export function UnclaimedFilesDialog({ fm, open }: { fm: FileManagerApi; open: boolean }) {
   const { t } = useTranslation();
   const { typography } = useTheme();
-  const { held } = fm;
-  const summary = held.summary;
-  const review = useHeldReview(held, (paths) =>
+  const { unclaimed } = fm;
+  const summary = unclaimed.summary;
+  const review = useUnclaimedReview(unclaimed, (paths) =>
     fm.showToast(
       paths.length === 1
-        ? t("modal.file_manager.held.put_back_toast", { path: paths[0] })
-        : t("modal.file_manager.held.put_back_many_toast", { count: String(paths.length) }),
+        ? t("modal.file_manager.unclaimed.put_back_toast", { path: paths[0] })
+        : t("modal.file_manager.unclaimed.put_back_many_toast", { count: String(paths.length) }),
     ),
   );
   const asking = review.asking !== null;
@@ -41,11 +45,11 @@ export function HeldFilesDialog({ fm, open }: { fm: FileManagerApi; open: boolea
 
   return (
     <Modal
-      open={open && held.open}
-      title={t("modal.file_manager.held.title")}
+      open={open && unclaimed.open}
+      title={t("modal.file_manager.unclaimed.title")}
       titleIcon="archive"
       panelClassName="max-w-2xl"
-      onClose={() => held.show(false)}
+      onClose={() => unclaimed.show(false)}
       footer={
         review.asking ? (
           <DeleteQuestion
@@ -59,67 +63,67 @@ export function HeldFilesDialog({ fm, open }: { fm: FileManagerApi; open: boolea
       {summary ? (
         <>
           <Text style={[typography.bodyMuted, styles.hint]}>
-            {t("modal.file_manager.held.intro")}
+            {t("modal.file_manager.unclaimed.intro")}
           </Text>
           <View style={styles.list}>
             {selectable && !asking ? (
-              <HeldToolbar
+              <UnclaimedToolbar
                 review={review}
                 onPutBack={() => review.putBack(review.selectedFiles)}
                 onDelete={() => review.askDelete([...review.selected])}
               />
             ) : null}
             {summary.files.length > 0 ? (
-              <HeldSection
-                title={t("modal.file_manager.held.files_title")}
-                help={t("modal.file_manager.held.files_help")}
+              <UnclaimedSection
+                title={t("modal.file_manager.unclaimed.files_title")}
+                help={t("modal.file_manager.unclaimed.files_help")}
               >
                 {summary.files.map((item) => (
-                  <HeldRow
+                  <UnclaimedRow
                     key={item.name}
                     item={item}
                     checked={selectable && review.selected.has(item.name)}
                     selectable={selectable}
-                    disabled={asking || held.working.has(item.name)}
+                    disabled={asking || unclaimed.working.has(item.name)}
                     onToggle={review.toggle}
                     onPutBack={review.putBack}
                     onDelete={review.askDelete}
                   />
                 ))}
-              </HeldSection>
+              </UnclaimedSection>
             ) : null}
             {summary.pieces.length > 0 ? (
-              <HeldSection
-                title={t("modal.file_manager.held.pieces_title")}
-                help={t("modal.file_manager.held.pieces_body", {
+              <UnclaimedSection
+                title={t("modal.file_manager.unclaimed.pieces_title")}
+                help={t("modal.file_manager.unclaimed.pieces_body", {
                   count: summary.pieces.length,
                   size: formatBytes(summary.pieceBytes),
                 })}
                 action={
                   <Button
-                    label={t("modal.file_manager.held.pieces_delete")}
+                    label={t("modal.file_manager.unclaimed.pieces_delete")}
                     variant="danger"
                     size="sm"
                     disabled={
-                      asking || summary.pieces.some((piece) => held.working.has(piece.name))
+                      asking || summary.pieces.some((piece) => unclaimed.working.has(piece.name))
                     }
                     onPress={() => review.askDelete(summary.pieces.map((piece) => piece.name))}
                   />
                 }
               >
                 {summary.pieces.map((item) => (
-                  <HeldRow
+                  <UnclaimedRow
                     key={item.name}
                     item={item}
                     checked={selectable && review.selected.has(item.name)}
                     selectable={selectable}
-                    disabled={asking || held.working.has(item.name)}
+                    disabled={asking || unclaimed.working.has(item.name)}
                     onToggle={review.toggle}
                     onPutBack={review.putBack}
                     onDelete={review.askDelete}
                   />
                 ))}
-              </HeldSection>
+              </UnclaimedSection>
             ) : null}
           </View>
         </>
@@ -128,12 +132,12 @@ export function HeldFilesDialog({ fm, open }: { fm: FileManagerApi; open: boolea
   );
 }
 
-function HeldToolbar({
+function UnclaimedToolbar({
   review,
   onPutBack,
   onDelete,
 }: {
-  review: HeldReview;
+  review: UnclaimedReview;
   onPutBack: () => void;
   onDelete: () => void;
 }) {
@@ -147,18 +151,18 @@ function HeldToolbar({
           checked={review.allSelected}
           indeterminate={count > 0 && !review.allSelected}
           onChange={review.toggleAll}
-          label={t("modal.file_manager.held.select_all")}
+          label={t("modal.file_manager.unclaimed.select_all")}
         />
-        <Text style={typography.bodyMuted}>{t("modal.file_manager.held.select_all")}</Text>
+        <Text style={typography.bodyMuted}>{t("modal.file_manager.unclaimed.select_all")}</Text>
       </Pressable>
       {count > 0 ? (
         <View style={styles.toolbarActions}>
           <Text style={[typography.caption, styles.selectedCount]}>
-            {t("modal.file_manager.held.selected_count", { count: String(count) })}
+            {t("modal.file_manager.unclaimed.selected_count", { count: String(count) })}
           </Text>
           {review.selectedFiles.length > 0 ? (
             <IconButton
-              label={t("modal.file_manager.held.put_back_selected")}
+              label={t("modal.file_manager.unclaimed.put_back_selected")}
               icon="history"
               size={18}
               tone="muted"
@@ -166,7 +170,7 @@ function HeldToolbar({
             />
           ) : null}
           <IconButton
-            label={t("modal.file_manager.held.delete_selected")}
+            label={t("modal.file_manager.unclaimed.delete_selected")}
             icon="trash"
             size={18}
             tone="muted"
@@ -178,7 +182,7 @@ function HeldToolbar({
   );
 }
 
-function HeldSection({
+function UnclaimedSection({
   title,
   help,
   action,
@@ -205,8 +209,8 @@ function HeldSection({
   );
 }
 
-interface HeldRowProps {
-  item: HeldItem;
+interface UnclaimedRowProps {
+  item: UnclaimedItem;
   checked: boolean;
   selectable: boolean;
   disabled: boolean;
@@ -215,8 +219,8 @@ interface HeldRowProps {
   onDelete: (names: readonly string[]) => void;
 }
 
-/** Drawn again only when its own props change: a vault may set aside hundreds of items. */
-const HeldRow = memo(function HeldRow({
+/** Drawn again only when its own props change: a vault may keep hundreds of unclaimed items. */
+const UnclaimedRow = memo(function UnclaimedRow({
   item,
   checked,
   selectable,
@@ -224,18 +228,18 @@ const HeldRow = memo(function HeldRow({
   onToggle,
   onPutBack,
   onDelete,
-}: HeldRowProps) {
+}: UnclaimedRowProps) {
   const { locale, t } = useTranslation();
   const { colors, typography } = useTheme();
   const { file } = item;
   const date = (ms: number) => formatIsoDate(new Date(ms).toISOString(), locale);
-  const title = file ? fileBaseName(file.path) : t("modal.file_manager.held.piece");
+  const title = file ? fileBaseName(file.path) : t("modal.file_manager.unclaimed.piece");
   const meta = [
     file
-      ? t("modal.file_manager.held.changed", { date: date(file.modifiedAt) })
-      : t("modal.file_manager.held.set_aside", { date: date(item.heldAt) }),
+      ? t("modal.file_manager.unclaimed.changed", { date: date(file.modifiedAt) })
+      : t("modal.file_manager.unclaimed.found", { date: date(item.foundAt) }),
     formatBytes(file?.size ?? item.size),
-    ...(file ? [t(HELD_FILE_STANDING_I18N_KEYS[heldFileStanding(file)])] : []),
+    ...(file ? [t(UNCLAIMED_FILE_STANDING_I18N_KEYS[unclaimedFileStanding(file)])] : []),
   ].join(" · ");
   return (
     <View
@@ -284,7 +288,7 @@ const HeldRow = memo(function HeldRow({
         <View style={styles.rowActions}>
           {file ? (
             <IconButton
-              label={t("modal.file_manager.held.put_back")}
+              label={t("modal.file_manager.unclaimed.put_back")}
               icon="history"
               size={18}
               tone="muted"
@@ -311,7 +315,7 @@ function DeleteQuestion({
   onCancel,
   onConfirm,
 }: {
-  asking: HeldDeleteAsk;
+  asking: UnclaimedDeleteAsk;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -320,15 +324,19 @@ function DeleteQuestion({
   const count = asking.names.length;
   const size = formatBytes(asking.bytes);
   const question = asking.onlyPath
-    ? t("modal.file_manager.held.delete_question_file", { name: fileBaseName(asking.onlyPath) })
+    ? t("modal.file_manager.unclaimed.delete_question_file", {
+        name: fileBaseName(asking.onlyPath),
+      })
     : asking.files === 0
-      ? t("modal.file_manager.held.delete_question_pieces", { count, size })
-      : t("modal.file_manager.held.delete_question_many", { count: String(count), size });
+      ? t("modal.file_manager.unclaimed.delete_question_pieces", { count, size })
+      : t("modal.file_manager.unclaimed.delete_question_many", { count: String(count), size });
   return (
     <View style={styles.footerCol}>
       <View style={styles.question}>
         <Text style={typography.bodyMuted}>{question}</Text>
-        <Text style={typography.bodyMuted}>{t("modal.file_manager.held.delete_irreversible")}</Text>
+        <Text style={typography.bodyMuted}>
+          {t("modal.file_manager.unclaimed.delete_irreversible")}
+        </Text>
         <Text style={typography.caption}>{t("modal.file_manager.delete.disk_note")}</Text>
       </View>
       <ModalFooterActions layout="confirm">

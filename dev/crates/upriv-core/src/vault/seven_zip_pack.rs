@@ -8,8 +8,8 @@
 //! chunk at a time, into a short queue that the encoder reads. A copy-only or
 //! one-worker LZMA2 archive therefore holds a few chunks of plaintext at a
 //! time; several LZMA2 workers queue up to a block, which the RAM check counts.
-//! Files are grouped into 7z blocks that close at [`SEVEN_ZIP_BLOCK_BYTES`]
-//! (one block with `solid`). The archive has one random AES salt, and each
+//! Files are grouped into 7z blocks that close at [`SEVEN_ZIP_BLOCK_BYTES`].
+//! The archive has one random AES salt, and each
 //! block, and the encrypted header, its own random IV, so files that start
 //! alike do not encrypt alike. The key takes 2^24 SHA-256 rounds
 //! ([`SEVEN_ZIP_AES_CYCLES_POWER`]), derived once per pack and once per thread
@@ -26,7 +26,7 @@ use sevenz_rust2::encoder_options::{AesEncoderOptions, Lzma2Options};
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod, Password, SourceReader};
 use zeroize::Zeroizing;
 
-use crate::config::vault_config::{VaultArchiveMode, VaultSevenZipSection};
+use crate::config::vault_config::VaultSevenZipSection;
 use crate::error::{Result, UprivError};
 use crate::session::Job;
 use crate::store::{read_file_chunks_keeping, VaultIndex, VaultNode, CHUNK_SIZE};
@@ -194,10 +194,10 @@ fn lzma_encoder_bytes(level: u8) -> u64 {
 /// and finished chunks wait for the slowest one, so the largest block counts
 /// twice.
 fn coder_bytes(opts: &VaultSevenZipSection, threads: u32, largest_block: u64) -> u64 {
-    if opts.archive_mode == VaultArchiveMode::EncryptOnly {
+    let Some(preset) = opts.compression.lzma_preset() else {
         return 0;
-    }
-    let encoder = lzma_encoder_bytes(opts.compression_level);
+    };
+    let encoder = lzma_encoder_bytes(preset);
     if threads <= 1 {
         return encoder;
     }
@@ -209,14 +209,12 @@ fn coder_bytes(opts: &VaultSevenZipSection, threads: u32, largest_block: u64) ->
 /// Where a block closes. With several LZMA2 workers a block holds at least
 /// one chunk per worker, so each has work.
 fn block_limit(opts: &VaultSevenZipSection, threads: u32, block_bytes: u64) -> u64 {
-    if opts.solid {
-        return u64::MAX;
+    match opts.compression.lzma_preset() {
+        Some(preset) if threads > 1 => {
+            block_bytes.max(lzma_dict_bytes(preset).saturating_mul(u64::from(threads)))
+        }
+        _ => block_bytes,
     }
-    if opts.archive_mode == VaultArchiveMode::CompressEncrypt && threads > 1 {
-        let chunks = lzma_dict_bytes(opts.compression_level).saturating_mul(u64::from(threads));
-        return block_bytes.max(chunks);
-    }
-    block_bytes
 }
 
 /// Plaintext the decrypt stream holds at once: the queue, the chunk the
@@ -353,7 +351,7 @@ fn layout_seven_zip_pack<'a>(
     };
     let (mut blocks, mut ram) = layout(1);
     let mut threads = 1;
-    if opts.archive_mode == VaultArchiveMode::CompressEncrypt {
+    if opts.compression.lzma_preset().is_some() {
         for more in 2..=limits.cores.clamp(1, 8) {
             let (wider, needed) = layout(more);
             if limits.available.is_none_or(|free| needed > free) {
@@ -417,13 +415,12 @@ fn content_methods(
     threads: u32,
 ) -> Vec<sevenz_rust2::EncoderConfiguration> {
     let aes = key.coder().into();
-    let level = u32::from(opts.compression_level.min(9));
-    let data = if opts.archive_mode == VaultArchiveMode::EncryptOnly {
-        EncoderMethod::COPY.into()
-    } else if threads <= 1 {
-        Lzma2Options::from_level(level).into()
-    } else {
-        Lzma2Options::from_level_mt(level, threads, lzma_dict_bytes(opts.compression_level)).into()
+    let data = match opts.compression.lzma_preset() {
+        None => EncoderMethod::COPY.into(),
+        Some(preset) if threads <= 1 => Lzma2Options::from_level(u32::from(preset)).into(),
+        Some(preset) => {
+            Lzma2Options::from_level_mt(u32::from(preset), threads, lzma_dict_bytes(preset)).into()
+        }
     };
     vec![aes, data]
 }
@@ -564,11 +561,11 @@ pub(super) fn decrypt_in_order(
         let mut encoder_gone = false;
         let read = read_file_chunks_keeping(source.store_dir, source.keys, node, |chunk| {
             if job.is_stopped() {
-                return Err(UprivError::JobCancelled);
+                return Err(UprivError::JobStopped);
             }
             queue.send(chunk).map_err(|_| {
                 encoder_gone = true;
-                UprivError::JobCancelled
+                UprivError::JobStopped
             })
         });
         if encoder_gone {
@@ -614,8 +611,7 @@ fn push_blocks<W: Write + Seek>(
 }
 
 /// `.upriv-meta/` as the archive's first block, with its own IV. A password
-/// test reads it without decoding a vault file, also in a solid archive, whose
-/// vault files share one block after this one.
+/// test reads it without decoding a vault file.
 fn push_config_block<W: Write + Seek>(
     writer: &mut ArchiveWriter<W>,
     opts: &VaultSevenZipSection,
@@ -728,7 +724,8 @@ mod tests {
     use super::*;
     use std::io::{Cursor, SeekFrom};
 
-    use crate::session::{cancel_job, job_status};
+    use crate::config::vault_config::SevenZipCompression;
+    use crate::session::{job_status, stop_job};
     use crate::store::{blob_path, is_reserved_logical, open_store};
     use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
     use crate::vault::create::create_vault;
@@ -740,10 +737,9 @@ mod tests {
     const MIB: u64 = 1024 * 1024;
     const PASSWORD: &[u8] = b"pass-word-ok";
 
-    fn opts(archive_mode: VaultArchiveMode, compression_level: u8) -> VaultSevenZipSection {
+    fn compressed(compression: SevenZipCompression) -> VaultSevenZipSection {
         VaultSevenZipSection {
-            archive_mode,
-            compression_level,
+            compression,
             ..VaultSevenZipSection::default()
         }
     }
@@ -888,7 +884,7 @@ mod tests {
         let large = index_of(&[4096 * MIB, 4096 * MIB]);
         for opts in [
             VaultSevenZipSection::default(),
-            opts(VaultArchiveMode::CompressEncrypt, 5),
+            compressed(SevenZipCompression::Medium),
         ] {
             let small_ram = ram(&small, &opts, roomy(1));
             let large_ram = ram(&large, &opts, roomy(1));
@@ -900,7 +896,7 @@ mod tests {
     #[test]
     fn several_lzma_workers_count_the_largest_block_twice() {
         let index = index_of(&[512 * MIB]);
-        let lzma = opts(VaultArchiveMode::CompressEncrypt, 5);
+        let lzma = compressed(SevenZipCompression::Medium);
         assert_eq!(plan(&index, &lzma, roomy(4)).threads, 4);
         assert_eq!(
             ram(&index, &lzma, roomy(4)) - ram(&index, &lzma, roomy(1)),
@@ -911,7 +907,7 @@ mod tests {
     #[test]
     fn lzma_workers_grow_only_while_the_ram_fits() {
         let index = index_of(&[16 * MIB]);
-        let lzma = opts(VaultArchiveMode::CompressEncrypt, 5);
+        let lzma = compressed(SevenZipCompression::Medium);
         let fits_three = ram(&index, &lzma, roomy(3));
         assert_eq!(plan(&index, &lzma, limits(8, Some(fits_three))).threads, 3);
         assert_eq!(
@@ -926,7 +922,7 @@ mod tests {
         let index = index_of(&[16 * MIB]);
         for opts in [
             VaultSevenZipSection::default(),
-            opts(VaultArchiveMode::CompressEncrypt, 5),
+            compressed(SevenZipCompression::Medium),
         ] {
             let one = ram(&index, &opts, roomy(1));
             for limits in [limits(8, Some(one - 1)), limits(8, None)] {
@@ -948,19 +944,9 @@ mod tests {
     }
 
     #[test]
-    fn solid_puts_every_file_in_one_block() {
-        let index = index_of(&[40 * MIB, 200 * MIB, MIB]);
-        let solid = VaultSevenZipSection {
-            solid: true,
-            ..VaultSevenZipSection::default()
-        };
-        assert_eq!(plan(&index, &solid, roomy(1)).blocks, vec![0..3]);
-    }
-
-    #[test]
     fn several_lzma_workers_get_a_chunk_each_per_block() {
         let index = index_of(&[64 * MIB; 8]);
-        let lzma = opts(VaultArchiveMode::CompressEncrypt, 9);
+        let lzma = compressed(SevenZipCompression::High);
         let planned = plan(&index, &lzma, roomy(8));
         assert_eq!(planned.threads, 8);
         // Eight 64 MiB chunks: one per worker.
@@ -1154,7 +1140,7 @@ mod tests {
     fn an_export_packed_a_thousand_times_smaller_imports_whole() {
         let zeros = vec![0u8; 4 * MIB as usize];
         let (_tmp, root) = closed_vault(&[("/zeros.bin", &zeros)]);
-        let lzma = opts(VaultArchiveMode::CompressEncrypt, 1);
+        let lzma = compressed(SevenZipCompression::Low);
         let packed = pack_into(
             &root,
             Cursor::new(Vec::new()),
@@ -1201,7 +1187,7 @@ mod tests {
             ("/two/three.txt", &text[..1000]),
             ("/empty.txt", b""),
         ]);
-        let lzma = opts(VaultArchiveMode::CompressEncrypt, 1);
+        let lzma = compressed(SevenZipCompression::Low);
         // One worker streams, here in two blocks; two workers share one block.
         for (cores, blocks) in [(1, 2), (2, 1)] {
             let small_blocks = PackLimits {
@@ -1335,10 +1321,10 @@ mod tests {
         let (_tmp, root) = closed_vault(&[("/a.bin", &data), ("/b.bin", &data)]);
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        cancel_job(&id).unwrap();
+        stop_job(&id).unwrap();
         let copy = VaultSevenZipSection::default();
         let packed = pack_into(&root, Cursor::new(Vec::new()), &copy, roomy(1), &job);
-        assert!(matches!(job.settle(packed), Err(UprivError::JobCancelled)));
+        assert!(matches!(job.settle(packed), Err(UprivError::JobStopped)));
     }
 
     #[test]
@@ -1352,7 +1338,7 @@ mod tests {
             for _ in 0..1000 {
                 if let Some(status) = job_status(&id_clone) {
                     if status.bytes_done > 0 {
-                        cancel_job(&id_clone).unwrap();
+                        stop_job(&id_clone).unwrap();
                         return;
                     }
                 }
@@ -1362,6 +1348,6 @@ mod tests {
         let copy = VaultSevenZipSection::default();
         let packed = pack_into(&root, Cursor::new(Vec::new()), &copy, roomy(1), &job);
         let _ = cancel_thread.join();
-        assert!(matches!(job.settle(packed), Err(UprivError::JobCancelled)));
+        assert!(matches!(job.settle(packed), Err(UprivError::JobStopped)));
     }
 }

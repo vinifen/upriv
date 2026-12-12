@@ -110,7 +110,7 @@ fn wrote_here(vault_dir: &Path, dir: &Path) -> bool {
             saved
                 .backup_folders
                 .iter()
-                .any(|folder| folder.dir == dir && folder.device == key && !folder.reuse)
+                .any(|folder| folder.path == dir && folder.device == key && !folder.recreate_folder)
         })
 }
 

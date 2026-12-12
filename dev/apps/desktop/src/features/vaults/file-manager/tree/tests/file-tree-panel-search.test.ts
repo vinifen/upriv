@@ -14,7 +14,7 @@ import {
   useExplorerProblems,
   useExplorerSearch,
   useExplorerSearchResults,
-  type VaultHeld,
+  type VaultUnclaimed,
 } from "@upriv/shared/react";
 import { createAsyncVaultFileSystemService, seedVaultFileTree } from "@upriv/shared/testing";
 import { I18nProvider } from "@/i18n";
@@ -32,12 +32,12 @@ const TREE: FileTreeNode = {
 };
 const NOTHING: ReadonlySet<string> = new Set();
 const FS = createAsyncVaultFileSystemService();
-const NO_HELD: VaultHeld = {
+const NO_UNCLAIMED: VaultUnclaimed = {
   summary: null,
   open: false,
   show: () => undefined,
   working: NOTHING,
-  restore: async () => null,
+  putBack: async () => null,
   remove: async () => false,
 };
 
@@ -75,7 +75,7 @@ function Panel({ workspace: initial }: { workspace: VaultWorkspaceState }) {
     searchResults,
     failedFolders: NOTHING,
     retryFolder: () => undefined,
-    held: NO_HELD,
+    unclaimed: NO_UNCLAIMED,
     folderPresence: null,
     pendingImportPaths: NOTHING,
     processingImportPaths: NOTHING,
@@ -150,7 +150,7 @@ describe("FileTreePanel search", () => {
         },
         failedFolders: NOTHING,
         retryFolder: () => undefined,
-        held: NO_HELD,
+        unclaimed: NO_UNCLAIMED,
         folderPresence: null,
         pendingImportPaths: NOTHING,
         processingImportPaths: NOTHING,
@@ -223,20 +223,20 @@ describe("FileTreePanel search", () => {
   it("collapses a folder in the results and opens it again, saving no folder", async () => {
     await renderPanel({ explorerSearchOpen: true, explorerSearchQuery: "plan" });
     await waitFor(() => expect(row("plan-b.md")).not.toBeNull());
-    const expanded = JSON.parse(savedLayout()).expandedPaths;
+    const expanded = JSON.parse(savedLayout()).expanded_paths;
 
     fireEvent.click(row("docs")!);
     expect(row("plan-b.md")).toBeNull();
     expect(row("plan.md")).not.toBeNull();
     // The click selects the folder; the folders saved stay as they were.
     expect(JSON.parse(savedLayout())).toMatchObject({
-      expandedPaths: expanded,
-      selectedPath: "/docs",
+      expanded_paths: expanded,
+      selected_path: "/docs",
     });
 
     fireEvent.click(row("docs")!);
     expect(row("plan-b.md")).not.toBeNull();
-    expect(JSON.parse(savedLayout()).expandedPaths).toEqual(expanded);
+    expect(JSON.parse(savedLayout()).expanded_paths).toEqual(expanded);
   });
 
   it("leaves the saved folders as they were once the search ends", async () => {

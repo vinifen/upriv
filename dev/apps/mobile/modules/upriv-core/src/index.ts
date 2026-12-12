@@ -76,7 +76,7 @@ export type UprivCoreNativeModule = {
   setSystemBarsHidden(hidden: boolean): Promise<void>;
   /**
    * Stream one `content://` file into an open vault as `name` in the folder
-   * `parentPath`, as the job `job` (`job_cancel` stops it).
+   * `parentPath`, as the job `job` (`job_stop` stops it).
    * Returns the UniFFI JSON envelope (`{ ok, result | error }`), whose
    * result names the path the file took (`{ path }`).
    */

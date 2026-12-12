@@ -68,7 +68,7 @@ export function GroupedVaultPicker({
   );
 
   if (allItems.length === 0) {
-    return <Text style={typography.bodyMuted}>{t("vault.group.create.grouped_vaults_empty")}</Text>;
+    return <Text style={typography.bodyMuted}>{t("vault.group.create.vaults_empty")}</Text>;
   }
 
   return (

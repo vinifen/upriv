@@ -3,15 +3,17 @@ import { normalizeVaultSettingsConfig, VAULT_SETTINGS_SECTIONS } from "..";
 import { vaultSettingsFixture } from "./fixtures";
 
 describe("normalizeVaultSettingsConfig", () => {
-  it("normalizes seven_zip compression when encrypt-only", () => {
-    const raw = vaultSettingsFixture({
+  it("reads an unknown .7z compression as none and keeps a known one", () => {
+    const unknown = vaultSettingsFixture({
       storageMode: "upriv_plain",
-      sevenZip: { archive_mode: "encrypt_only", compression_level: 9 },
+      sevenZip: { compression: "ultra" as "high" },
     });
-    const normalized = normalizeVaultSettingsConfig(raw);
-    expect(normalized.seven_zip.compression_level).toBe(0);
+    const normalized = normalizeVaultSettingsConfig(unknown);
+    expect(normalized.seven_zip.compression).toBe("none");
     expect(normalized.backup.enabled).toBe(true);
     expect(normalized.backup.skip_unchanged).toBe(true);
+    const high = vaultSettingsFixture({ sevenZip: { compression: "high" } });
+    expect(normalizeVaultSettingsConfig(high).seven_zip.compression).toBe("high");
   });
 
   it("collapses extra spaces in the vault display name", () => {
@@ -25,7 +27,7 @@ describe("normalizeVaultSettingsConfig", () => {
     const raw = vaultSettingsFixture();
     const bare = {
       ...raw,
-      security: { wipe_passes: 1, wipe_pattern: "random" },
+      security: {},
     } as unknown as typeof raw;
     expect(normalizeVaultSettingsConfig(bare).security).toMatchObject({
       overwrite: "keys",

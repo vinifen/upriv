@@ -17,6 +17,7 @@ export const CREATE_VAULT_ERROR_I18N_KEYS = {
   import_file_missing: "vault.create.error.import_file_missing",
   import_zip_pending: "vault.create.error.import_zip_pending",
   import_zip_rejected: "vault.create.error.import_zip_rejected",
+  import_file_too_new: "error.file_too_new",
   password_empty: "vault.create.error.password_empty",
   password_mismatch: "vault.create.error.password_mismatch",
   archive_password_empty: "vault.create.error.password_empty",

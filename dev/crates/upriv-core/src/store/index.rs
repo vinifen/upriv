@@ -60,8 +60,9 @@ pub struct TrustedUnlockedFolders {
     /// vault on this device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub encrypted: bool,
-    /// Approved unlocked-folder destination keys on this device (`"beside"`
-    /// for `{data_folder}/upriv-unlocked`, or the container path of a row).
+    /// Approved unlocked-folder destination keys on this device
+    /// (`"beside_data_folder"` for `{data_folder}/upriv-unlocked`, or the
+    /// container path of a row).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub paths: BTreeSet<String>,
 }
@@ -81,7 +82,6 @@ impl TrustedUnlockedFolders {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "IndexFile")]
 pub struct VaultIndex {
-    pub format_version: u32,
     /// How many times this tree was sealed to the store: each seal counts one
     /// more ([`save_sealed_index`]). A recovery record carries the number of
     /// the seal it was written for, so a rebuild can tell the newer of two
@@ -103,25 +103,25 @@ pub struct VaultIndex {
     /// confirmation after unlock before mounting or writing plaintext.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
-    /// Skip unlocked-folder confirmation for every device on this vault.
-    /// Written only when `true` (default `false` = confirm new or changed
-    /// folders). `config.toml` holds a non-authoritative display copy
-    /// (`[unlocked_folder] confirm`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub trust_unlocked_folder: bool,
+    /// Ask before a new or changed unlocked folder is used, on every device
+    /// of this vault. Written only when `false`; a missing one reads `true`.
+    /// `config.toml` holds its copy (`[unlocked_folder] confirm_changes`),
+    /// which decides nothing.
+    #[serde(skip_serializing_if = "is_true")]
+    pub confirm_changes: bool,
     /// Every file and folder, in the order they joined the tree. Changed only
     /// through the methods below, which keep `lookup` in step with it.
     nodes: Vec<VaultNode>,
     /// Blobs an unlock found in `data/` with no file naming them, moved to the
-    /// vault's `held/` folder. Not part of the tree.
+    /// vault's `unclaimed/` folder. Not part of the tree.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub held: Vec<HeldBlob>,
+    pub unclaimed: Vec<UnclaimedBlob>,
     /// Blobs this tree let go of ([`ReleasedBlob`]), each with where its
     /// pieces were: the ones each seal dropped, and the ones a password
     /// change reserves for its next batch before they exist. Whichever index
     /// file a crash leaves, every blob of a seal cut short is named or listed
-    /// here, so none reaches `held/` as unnamed. The first seal that flushes
-    /// takes them out ([`Self::take_released`]), unless a file or a held
+    /// here, so none reaches `unclaimed/` as unnamed. The first seal that flushes
+    /// takes them out ([`Self::take_released`]), unless a file or an unclaimed
     /// entry names one again (a file emptied and written again keeps its id).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub released: Vec<ReleasedBlob>,
@@ -161,10 +161,20 @@ pub struct VaultIndex {
     lookup: PathLookup,
 }
 
-/// The sealed fields of [`VaultIndex`], as the index file holds them.
+/// [`VaultIndex::confirm_changes`] of an index without it.
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+/// The sealed fields of [`VaultIndex`], as the index file holds them. The
+/// store's number is outside the sealed tree, before its nonce, and the AAD
+/// binds it ([`INDEX_MAGIC`]).
 #[derive(Deserialize)]
 struct IndexFile {
-    format_version: u32,
     #[serde(default)]
     saves: u64,
     #[serde(default)]
@@ -173,12 +183,12 @@ struct IndexFile {
     storage: VaultStorage,
     #[serde(default)]
     unlocked_folders: BTreeMap<String, TrustedUnlockedFolders>,
-    #[serde(default)]
-    trust_unlocked_folder: bool,
+    #[serde(default = "default_true")]
+    confirm_changes: bool,
     #[serde(default)]
     nodes: Vec<VaultNode>,
     #[serde(default)]
-    held: Vec<HeldBlob>,
+    unclaimed: Vec<UnclaimedBlob>,
     #[serde(default)]
     released: Vec<ReleasedBlob>,
     #[serde(default)]
@@ -191,14 +201,13 @@ impl TryFrom<IndexFile> for VaultIndex {
     fn try_from(file: IndexFile) -> std::result::Result<Self, String> {
         let lookup = PathLookup::of(&file.nodes);
         let index = Self {
-            format_version: file.format_version,
             saves: file.saves,
             key_copies_due: file.key_copies_due,
             storage: file.storage,
             unlocked_folders: file.unlocked_folders,
-            trust_unlocked_folder: file.trust_unlocked_folder,
+            confirm_changes: file.confirm_changes,
             nodes: file.nodes,
-            held: file.held,
+            unclaimed: file.unclaimed,
             released: file.released,
             rewritten: file.rewritten,
             dead_until_seal: Vec::new(),
@@ -216,14 +225,13 @@ impl TryFrom<IndexFile> for VaultIndex {
 /// The lookup is derived from the nodes, so it takes no part in equality.
 impl PartialEq for VaultIndex {
     fn eq(&self, other: &Self) -> bool {
-        self.format_version == other.format_version
-            && self.saves == other.saves
+        self.saves == other.saves
             && self.key_copies_due == other.key_copies_due
             && self.storage == other.storage
             && self.unlocked_folders == other.unlocked_folders
-            && self.trust_unlocked_folder == other.trust_unlocked_folder
+            && self.confirm_changes == other.confirm_changes
             && self.nodes == other.nodes
-            && self.held == other.held
+            && self.unclaimed == other.unclaimed
             && self.released == other.released
             && self.rewritten == other.rewritten
             && self.dead_until_seal == other.dead_until_seal
@@ -251,9 +259,9 @@ impl Drop for VaultIndex {
         for node in &mut self.nodes {
             zeroize_node(node);
         }
-        for held in &mut self.held {
-            held.name.zeroize();
-            if let Some(file) = held.file.as_mut() {
+        for unclaimed in &mut self.unclaimed {
+            unclaimed.name.zeroize();
+            if let Some(file) = unclaimed.file.as_mut() {
                 zeroize_node(file);
             }
         }
@@ -515,16 +523,17 @@ impl FileProblem {
     }
 }
 
-/// A blob kept in the vault's `held/` folder because no file of the tree
+/// A blob kept in the vault's `unclaimed/` folder because no file of the tree
 /// names it. Only the person deletes it or puts it back.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct HeldBlob {
-    /// Its file name in `held/`.
+pub struct UnclaimedBlob {
+    /// Its file name in `unclaimed/`.
     pub name: String,
     /// Its length in bytes.
     pub size: u64,
-    /// When the unlock moved it there, in Unix epoch milliseconds.
-    pub held_at: u64,
+    /// When the unlock found it unclaimed and moved it there, in Unix epoch
+    /// milliseconds.
+    pub found_at: u64,
     /// The file it holds, as something else of this vault named it: the
     /// record the blob carries, or the index in a backup zip. `None` when
     /// none does, so it cannot be read.
@@ -536,9 +545,9 @@ pub struct HeldBlob {
 /// were then, so whichever later seal takes it out overwrites the same bytes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReleasedBlob {
-    /// A blob of `data/` by its file id, one of `held/` by its name there.
+    /// A blob of `data/` by its file id, one of `unclaimed/` by its name there.
     pub name: String,
-    /// `None` for a held blob, and for a blob a password change released
+    /// `None` for an unclaimed blob, and for a blob a password change released
     /// before it made it: only the blob's own newest record says where its
     /// pieces are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -916,14 +925,13 @@ impl VaultNode {
 impl VaultIndex {
     pub fn empty() -> Self {
         Self {
-            format_version: super::header::FORMAT_VERSION,
             saves: 0,
             key_copies_due: false,
             storage: VaultStorage::default(),
             unlocked_folders: BTreeMap::new(),
-            trust_unlocked_folder: false,
+            confirm_changes: true,
             nodes: Vec::new(),
-            held: Vec::new(),
+            unclaimed: Vec::new(),
             released: Vec::new(),
             rewritten: BTreeSet::new(),
             dead_until_seal: Vec::new(),
@@ -1160,17 +1168,19 @@ impl VaultIndex {
         Ok(())
     }
 
-    /// Every file of the tree, then every held blob's file: what a key of
+    /// Every file of the tree, then every unclaimed blob's file: what a key of
     /// the header serves.
-    fn files_and_held(&self) -> impl Iterator<Item = &VaultNode> {
-        self.nodes
-            .iter()
-            .chain(self.held.iter().filter_map(|entry| entry.file.as_ref()))
+    fn files_and_unclaimed(&self) -> impl Iterator<Item = &VaultNode> {
+        self.nodes.iter().chain(
+            self.unclaimed
+                .iter()
+                .filter_map(|entry| entry.file.as_ref()),
+        )
     }
 
-    /// The keys a chunk of a file, or of a held blob's file, is on.
+    /// The keys a chunk of a file, or of an unclaimed blob's file, is on.
     pub(crate) fn keys_in_use(&self) -> std::collections::BTreeSet<KeyId> {
-        self.files_and_held()
+        self.files_and_unclaimed()
             .filter_map(VaultNode::chunk_keys)
             .flatten()
             .copied()
@@ -1178,10 +1188,10 @@ impl VaultIndex {
             .collect()
     }
 
-    /// Files of the tree, and held blobs' files, with a chunk on a key
+    /// Files of the tree, and unclaimed blobs' files, with a chunk on a key
     /// `wanted` picks. A chunk with no key counts for none.
     pub(crate) fn files_on_keys(&self, wanted: impl Fn(KeyId) -> bool) -> u64 {
-        self.files_and_held()
+        self.files_and_unclaimed()
             .filter_map(VaultNode::chunk_keys)
             .filter(|keys| keys.iter().any(|key| !key.is_none() && wanted(*key)))
             .count() as u64
@@ -1191,7 +1201,7 @@ impl VaultIndex {
     /// files would rewrite.
     pub(crate) fn bytes_on_keys(&self) -> std::collections::BTreeMap<KeyId, u64> {
         let mut bytes = std::collections::BTreeMap::new();
-        for node in self.files_and_held() {
+        for node in self.files_and_unclaimed() {
             let (Some((_, size, _)), Some(keys)) = (node.as_file(), node.chunk_keys()) else {
                 continue;
             };
@@ -1207,12 +1217,15 @@ impl VaultIndex {
     }
 
     /// Give every chunk on a key `keep` refuses no key ([`KeyId::NONE`]), in
-    /// the tree and in held blobs' files: those keys leave the header, and
+    /// the tree and in unclaimed blobs' files: those keys leave the header, and
     /// such a chunk reads as damaged. True when a chunk changed.
     pub(crate) fn drop_keys(&mut self, keep: impl Fn(KeyId) -> bool) -> bool {
         let mut changed = false;
-        let held = self.held.iter_mut().filter_map(|entry| entry.file.as_mut());
-        for node in self.nodes.iter_mut().chain(held) {
+        let unclaimed = self
+            .unclaimed
+            .iter_mut()
+            .filter_map(|entry| entry.file.as_mut());
+        for node in self.nodes.iter_mut().chain(unclaimed) {
             if let VaultNodeKind::File { chunk_keys, .. } = &mut node.kind {
                 for key in chunk_keys.iter_mut() {
                     if !key.is_none() && !keep(*key) {
@@ -1248,7 +1261,7 @@ impl VaultIndex {
     }
 
     /// Empty the released list after a seal that flushed, and return what of
-    /// it to take out. An entry a held entry names, or a file with data, is
+    /// it to take out. An entry an unclaimed entry names, or a file with data, is
     /// not: one with a layout is a file emptied and written again under its
     /// id, whose blob joins the rewritten list, and one with none is a blob a
     /// password change reserved that its batch now names. An entry of
@@ -1263,7 +1276,7 @@ impl VaultIndex {
             .filter_map(VaultNode::as_file)
             .filter(|(_, size, _)| *size > 0)
             .map(|(file_id, _, _)| file_id.to_string())
-            .chain(self.held.iter().map(|entry| entry.name.clone()))
+            .chain(self.unclaimed.iter().map(|entry| entry.name.clone()))
             .collect();
         let mut taken = Vec::new();
         let mut kept = Vec::new();
@@ -1385,9 +1398,51 @@ pub fn index_copy_path(store_dir: impl AsRef<Path>) -> PathBuf {
         .join(INDEX_COPY_FILE_NAME)
 }
 
-/// Bytes a seal adds to the index's plaintext: AES-SIV's nonce and its
-/// synthetic IV.
-const SEALED_INDEX_OVERHEAD: u64 = (AES_SIV_NONCE_LEN + AES_SIV_TAG_LEN) as u64;
+/// The first bytes of every index file. The store's number follows as a u32
+/// LE, then the AES-SIV nonce and the sealed tree:
+///
+/// ```text
+/// 0    magic "UPRI"              4
+/// 4    format_version (u32 LE)   4
+/// 8    AES-SIV nonce            16
+/// 24   synthetic IV, then the sealed tree
+/// ```
+const INDEX_MAGIC: [u8; 4] = *b"UPRI";
+/// Bytes of an index file before its nonce.
+const INDEX_PREFIX_LEN: usize = 8;
+
+/// Bytes a seal adds to the index's plaintext: the magic and the number,
+/// AES-SIV's nonce, and its synthetic IV.
+const SEALED_INDEX_OVERHEAD: u64 = (INDEX_PREFIX_LEN + AES_SIV_NONCE_LEN + AES_SIV_TAG_LEN) as u64;
+
+/// An index file's bytes: the magic, the store's number, then `sealed` (the
+/// nonce and the sealed tree).
+fn index_file_bytes(sealed: &[u8]) -> Vec<u8> {
+    let mut file = Vec::with_capacity(INDEX_PREFIX_LEN + sealed.len());
+    file.extend_from_slice(&INDEX_MAGIC);
+    file.extend_from_slice(&super::header::STORE_FORMAT_VERSION.to_le_bytes());
+    file.extend_from_slice(sealed);
+    file
+}
+
+/// The nonce and the sealed tree of the index file `raw`. A file that does not
+/// start with the magic, or whose number is not the header's, is one that
+/// does not open: the header tells the store's number, and every store file
+/// carries it.
+fn sealed_part<'a>(path: &Path, raw: &'a [u8]) -> Result<&'a [u8]> {
+    let invalid = |detail: String| UprivError::VaultStoreInvalid {
+        path: path.to_path_buf(),
+        detail,
+    };
+    if raw.len() < INDEX_PREFIX_LEN || raw[..4] != INDEX_MAGIC {
+        return Err(invalid("not an index file".to_string()));
+    }
+    let number = u32::from_le_bytes(raw[4..8].try_into().expect("four bytes"));
+    if number != super::header::STORE_FORMAT_VERSION {
+        return Err(invalid(format!("index format_version {number}")));
+    }
+    Ok(&raw[INDEX_PREFIX_LEN..])
+}
 
 /// The index's plaintext: its JSON, then, when it hides sizes
 /// ([`VaultIndex::hide_sizes`]), spaces up to the length whose sealed file is
@@ -1456,7 +1511,7 @@ impl<'a> IndexPair<'a> {
 pub fn sealed_index_bytes(keys: &Keyring, index: &VaultIndex) -> Result<Vec<u8>> {
     let pair = IndexPair::of(keys)?;
     let plain = zeroize::Zeroizing::new(encode_index(index)?);
-    seal_index(pair.key, &plain, &pair.aad)
+    Ok(index_file_bytes(&seal_index(pair.key, &plain, &pair.aad)?))
 }
 
 /// How a seal reached the disk.
@@ -1720,18 +1775,11 @@ pub(crate) fn open_sealed_index(pair: &IndexPair<'_>, sealed: &[u8]) -> Result<V
 fn unseal_index(
     path: &Path,
     index_key: &[u8; INDEX_KEY_LEN],
-    sealed: &[u8],
+    raw: &[u8],
     aad: &[u8],
 ) -> Result<VaultIndex> {
-    let plain = open_index(index_key, sealed, aad)?;
-    let index = decode_index(&plain)?;
-    if index.format_version != super::header::FORMAT_VERSION {
-        return Err(UprivError::VaultStoreInvalid {
-            path: path.to_path_buf(),
-            detail: format!("unsupported index format_version {}", index.format_version),
-        });
-    }
-    Ok(index)
+    let plain = open_index(index_key, sealed_part(path, raw)?, aad)?;
+    decode_index(&plain)
 }
 
 fn log_index_restored(store_dir: &Path, file_name: &str) {
@@ -1787,7 +1835,6 @@ mod tests {
     #[test]
     fn file_node_without_chunk_offsets_does_not_decode() {
         let json = br#"{
-            "format_version": 1,
             "nodes": [{
                 "path": "note.txt",
                 "kind": {
@@ -2006,7 +2053,7 @@ mod tests {
                 format!(r#"{{"path":{path},"kind":{kind},"created_at":1,"modified_at":1}}"#)
             })
             .collect();
-        format!(r#"{{"format_version":1,"nodes":[{}]}}"#, nodes.join(","))
+        format!(r#"{{"nodes":[{}]}}"#, nodes.join(","))
     }
 
     #[test]
@@ -2061,12 +2108,14 @@ mod tests {
         let copy = index_copy_path(&dir);
         let original = crate::host_fs::read(&primary).unwrap();
         // Sealed under the vault's own pair: only the tree is wrong.
-        let escaping = seal_index(
-            opened.keys.write_index(),
-            index_file(&[("../outside.txt", Some("a"))]).as_bytes(),
-            &index_aad(opened.keys.identity(), &opened.keys.block().kdf).unwrap(),
-        )
-        .unwrap();
+        let escaping = index_file_bytes(
+            &seal_index(
+                opened.keys.write_index(),
+                index_file(&[("../outside.txt", Some("a"))]).as_bytes(),
+                &index_aad(opened.keys.identity(), &opened.keys.block().kdf).unwrap(),
+            )
+            .unwrap(),
+        );
 
         crate::host_fs::write(&primary, &escaping).unwrap();
         super::super::open_store(&dir, b"tree-rules-ok").unwrap();
@@ -2092,13 +2141,52 @@ mod tests {
         assert_eq!(detail, "missing index");
     }
 
+    /// An index file starts with its magic and the store's number. One
+    /// without the magic, or at a number other than the header's, does not
+    /// open, so the copy serves; with both so, the index is lost.
+    #[test]
+    fn an_index_file_carries_the_magic_and_the_stores_number() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("store");
+        super::super::create_empty_store(&dir, b"index-number-ok", crate::test_support::FAST_KDF)
+            .unwrap();
+        let primary = index_path(&dir);
+        let copy = index_copy_path(&dir);
+        let original = crate::host_fs::read(&primary).unwrap();
+        assert_eq!(&original[..4], b"UPRI");
+        assert_eq!(&original[4..8], 1u32.to_le_bytes().as_slice());
+        super::super::open_store(&dir, b"index-number-ok").unwrap();
+
+        let with = |edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut bytes = original.clone();
+            edit(&mut bytes);
+            bytes
+        };
+        let unmarked = with(&|bytes| bytes[0] = b'X');
+        let newer = with(&|bytes| bytes[4..8].copy_from_slice(&2u32.to_le_bytes()));
+        for refused in [&unmarked, &newer] {
+            crate::host_fs::write(&primary, refused).unwrap();
+            super::super::open_store(&dir, b"index-number-ok").unwrap();
+            assert_eq!(crate::host_fs::read(&primary).unwrap(), original);
+
+            crate::host_fs::write(&primary, refused).unwrap();
+            crate::host_fs::write(&copy, refused).unwrap();
+            assert!(matches!(
+                super::super::open_store(&dir, b"index-number-ok"),
+                Err(UprivError::VaultIndexUnreadable { .. })
+            ));
+            crate::host_fs::write(&primary, &original).unwrap();
+            crate::host_fs::write(&copy, &original).unwrap();
+        }
+    }
+
     const VERSION: ChunkVersion =
         ChunkVersion::from_bytes([0xa1, 0xb2, 0xc3, 0xd4, 0xe5, 0xf6, 0x07, 0x18]);
 
     #[test]
     fn an_index_file_reads_back_and_seals_to_the_same_bytes() {
         let file = concat!(
-            r#"{"format_version":1,"saves":12,"nodes":["#,
+            r#"{"saves":12,"nodes":["#,
             r#"{"path":"docs","kind":{"type":"dir"},"created_at":1,"modified_at":2},"#,
             r#"{"path":"docs/a.txt","kind":{"type":"file","#,
             r#""file_id":"00000000-0000-4000-8000-000000000001","size":5,"#,
@@ -2106,7 +2194,8 @@ mod tests {
             r#""created_at":3,"modified_at":4,"#,
             r#""content_digest":{"sha256":"sha256:aa","storage":"sha256:bb"},"#,
             r#""problem":"damaged"}],"#,
-            r#""held":[{"name":"00000000-0000-4000-8000-000000000002.blob","size":64,"held_at":7}]}"#,
+            r#""unclaimed":[{"name":"00000000-0000-4000-8000-000000000002.blob","size":64,"#,
+            r#""found_at":7}]}"#,
         );
         let index = decode_index(file.as_bytes()).unwrap();
         let (_, _, versions) = index.find("docs/a.txt").unwrap().as_file().unwrap();
@@ -2121,7 +2210,7 @@ mod tests {
     fn the_storage_value_reads_back_and_is_written_only_when_not_the_default() {
         use super::super::{VaultPlainFiles, VaultStorageMode};
         let file = concat!(
-            r#"{"format_version":1,"saves":3,"#,
+            r#"{"saves":3,"#,
             r#""storage":{"mode":"upriv_plain","plain_files":"whole"},"nodes":[]}"#,
         );
         let mut index = decode_index(file.as_bytes()).unwrap();
@@ -2136,11 +2225,24 @@ mod tests {
 
     #[test]
     fn an_index_without_a_storage_value_opens_as_encrypted() {
-        let index = decode_index(br#"{"format_version":1,"nodes":[]}"#).unwrap();
+        let index = decode_index(br#"{"nodes":[]}"#).unwrap();
         assert_eq!(index.storage, VaultStorage::default());
-        let index =
-            decode_index(br#"{"format_version":1,"storage":{"mode":"later"},"nodes":[]}"#).unwrap();
+        let index = decode_index(br#"{"storage":{"mode":"later"},"nodes":[]}"#).unwrap();
         assert_eq!(index.storage, VaultStorage::default());
+    }
+
+    /// A missing `confirm_changes` asks, and only `false` is written.
+    #[test]
+    fn an_index_asks_for_changed_folders_unless_it_says_false() {
+        let mut index = decode_index(br#"{"nodes":[]}"#).unwrap();
+        assert!(index.confirm_changes);
+        let written = String::from_utf8(encode_index(&index).unwrap()).unwrap();
+        assert!(!written.contains("confirm_changes"), "{written}");
+
+        index.confirm_changes = false;
+        let written = encode_index(&index).unwrap();
+        assert!(String::from_utf8_lossy(&written).contains(r#""confirm_changes":false"#));
+        assert!(!decode_index(&written).unwrap().confirm_changes);
     }
 
     #[test]
@@ -2345,22 +2447,14 @@ mod tests {
     #[cfg(unix)]
     mod previous_copies {
         use super::*;
-        use crate::config::vault_config::VaultWipePattern;
         use crate::store::{create_empty_store, flush_index, open_store, OpenedStore};
         use crate::test_support::FAST_KDF;
         use crate::test_support::{keep_file, KeptFile};
-        use crate::vault::wipe::WipeOptions;
 
         const PW: &[u8] = b"previous-copies-ok";
 
-        fn erase() -> PreviousCopies {
-            PreviousCopies::Erase(WipeOptions {
-                passes: 1,
-                pattern: VaultWipePattern::Zeros,
-            })
-        }
-
         /// A store whose sealed index names a folder a later save drops.
+        /// Overwrites on the thread that makes it write zeros.
         struct Copies {
             _tmp: tempfile::TempDir,
             dir: PathBuf,
@@ -2371,6 +2465,7 @@ mod tests {
 
         impl Copies {
             fn new() -> Self {
+                crate::vault::wipe::overwrite_with_zeros();
                 let tmp = tempfile::tempdir().unwrap();
                 let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
                 create_empty_store(&dir, PW, FAST_KDF).unwrap();
@@ -2448,7 +2543,7 @@ mod tests {
         fn a_save_that_erases_leaves_no_old_index_file_that_opens() {
             let mut copies = Copies::new();
             assert!(copies.opens(0) && copies.opens(1));
-            assert_eq!(copies.save(erase()).unwrap(), Sealed::Flushed);
+            assert_eq!(copies.save(PreviousCopies::Erase).unwrap(), Sealed::Flushed);
             copies.assert_erased();
         }
 
@@ -2463,7 +2558,10 @@ mod tests {
 
             let mut copies = Copies::new();
             crate::paths::fail_folder_flushes(1);
-            assert_eq!(copies.save(erase()).unwrap(), Sealed::Unflushed);
+            assert_eq!(
+                copies.save(PreviousCopies::Erase).unwrap(),
+                Sealed::Unflushed
+            );
             copies.assert_kept();
         }
 
@@ -2474,14 +2572,14 @@ mod tests {
         fn the_aside_path_erases_the_replaced_file_and_puts_it_back_on_an_error() {
             crate::paths::write_aside(true);
             let mut copies = Copies::new();
-            copies.save(erase()).unwrap();
+            copies.save(PreviousCopies::Erase).unwrap();
             copies.assert_erased();
             assert!(copies.no_aside());
 
             let copy = index_copy_path(&copies.dir);
             let before = crate::host_fs::read(&copy).unwrap();
             crate::paths::fail_aside_place_after(0);
-            assert!(copies.save(erase()).is_err());
+            assert!(copies.save(PreviousCopies::Erase).is_err());
             assert_eq!(crate::host_fs::read(&copy).unwrap(), before);
             assert!(copies.no_aside());
             crate::paths::write_aside(false);
@@ -2494,7 +2592,7 @@ mod tests {
             crate::paths::write_aside(true);
             let mut copies = Copies::new();
             crate::paths::fail_aside_place_after(1);
-            assert!(copies.save(erase()).is_err());
+            assert!(copies.save(PreviousCopies::Erase).is_err());
             crate::paths::write_aside(false);
             let copy = copies.old(0);
             assert!(copy[..copy.len().min(4096)].iter().all(|byte| *byte == 0));
@@ -2521,12 +2619,48 @@ mod tests {
             let seen = keep_file(&left);
             open_store(&copies.dir, PW).unwrap();
 
-            copies.save(erase()).unwrap();
+            copies.save(PreviousCopies::Erase).unwrap();
             assert!(!left.host_exists());
             let after = seen.read();
             assert!(after[..after.len().min(4096)].iter().all(|byte| *byte == 0));
             assert!(copies.no_aside());
             crate::paths::write_aside(false);
+        }
+
+        /// A temporary file another process left beside an index file, as a
+        /// crash in the middle of a save leaves it: a whole sealed index.
+        fn temp_left_by_another_process(copies: &Copies) -> (PathBuf, KeptFile) {
+            let primary = index_path(&copies.dir);
+            let pid = std::process::id().wrapping_add(1);
+            let left = primary.with_file_name(format!("{INDEX_FILE_NAME}.tmp.{pid}.7"));
+            crate::host_fs::write(&left, crate::host_fs::read(&primary).unwrap()).unwrap();
+            crate::paths::new_run();
+            let seen = keep_file(&left);
+            (left, seen)
+        }
+
+        /// In a mode that overwrites, the first save of an index file in a
+        /// run erases the head of each temporary file another process left
+        /// beside it, then removes it.
+        #[test]
+        fn a_temp_file_another_process_left_is_erased_then_removed() {
+            let mut copies = Copies::new();
+            let (left, seen) = temp_left_by_another_process(&copies);
+            copies.save(PreviousCopies::Erase).unwrap();
+            assert!(!left.host_exists());
+            let after = seen.read();
+            assert!(after[..after.len().min(4096)].iter().all(|byte| *byte == 0));
+        }
+
+        /// In Don't overwrite, that temporary file is removed as it is.
+        #[test]
+        fn a_temp_file_another_process_left_is_removed_as_it_is_in_dont_overwrite() {
+            let mut copies = Copies::new();
+            let (left, seen) = temp_left_by_another_process(&copies);
+            let before = seen.read();
+            copies.save(PreviousCopies::Keep).unwrap();
+            assert!(!left.host_exists());
+            assert_eq!(seen.read(), before);
         }
     }
 }

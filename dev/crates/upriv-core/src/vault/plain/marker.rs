@@ -12,10 +12,29 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::disk;
+use crate::config::tolerant::{FileKind, Version};
 
 pub(super) const MARKER_NAME: &str = ".upriv-plain";
-const MARKER_FORMAT: u32 = 1;
+const MARKER_FORMAT_VERSION: u32 = 1;
 const MARKER_MAX_BYTES: u64 = 16 * 1024;
+
+/// The number a marker with none holds.
+fn first_format_version() -> u32 {
+    1
+}
+
+/// A marker a newer Upriv wrote, which this Upriv does not read
+/// ([`is_too_new`]).
+#[derive(Debug, thiserror::Error)]
+#[error("marker written by a newer Upriv")]
+struct MarkerTooNew;
+
+/// True when `error`, from [`read`], is a marker a newer Upriv wrote.
+pub(super) fn is_too_new(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<MarkerTooNew>())
+}
 
 /// Files the app may place at the top of a folder for other apps. A marker
 /// naming anything else is not trusted for it.
@@ -24,22 +43,28 @@ pub(super) const KNOWN_HELPERS: &[&str] = &[".nomedia", ".metadata_never_index"]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Marker {
+    #[serde(default = "first_format_version")]
     pub format_version: u32,
     pub vault_id: String,
     pub token: String,
-    pub helpers: Vec<String>,
+    pub helper_files: Vec<String>,
     /// Upriv made the folder itself. A folder the user made is emptied, never
     /// removed, and keeps its permissions.
     pub made_folder: bool,
 }
 
 impl Marker {
-    pub(super) fn open(vault_id: &str, token: &str, helpers: &[String], made_folder: bool) -> Self {
+    pub(super) fn open(
+        vault_id: &str,
+        token: &str,
+        helper_files: &[String],
+        made_folder: bool,
+    ) -> Self {
         Self {
-            format_version: MARKER_FORMAT,
+            format_version: MARKER_FORMAT_VERSION,
             vault_id: vault_id.to_string(),
             token: token.to_string(),
-            helpers: helpers.to_vec(),
+            helper_files: helper_files.to_vec(),
             made_folder,
         }
     }
@@ -50,7 +75,7 @@ impl Marker {
 
     /// Helper names this marker may claim, in the order it lists them.
     pub(super) fn trusted_helpers(&self) -> Vec<&str> {
-        self.helpers
+        self.helper_files
             .iter()
             .map(String::as_str)
             .filter(|name| KNOWN_HELPERS.contains(name))
@@ -59,7 +84,9 @@ impl Marker {
 }
 
 /// The marker in `folder`. `Ok(None)` when there is none; `InvalidData` when
-/// the file is not a marker (too large, a link, or not this format).
+/// the file is not a marker (too large, a link, or not this format), and one
+/// [`is_too_new`] tells when a newer Upriv wrote it. Its `format_version`
+/// reads first: missing is 1, any other value but 1 is no marker.
 pub(super) fn read(folder: &Path) -> io::Result<Option<Marker>> {
     let path = folder.join(MARKER_NAME);
     let mut file = match disk::open_for_import(&path) {
@@ -77,14 +104,23 @@ pub(super) fn read(folder: &Path) -> io::Result<Option<Marker>> {
             "marker too large",
         ));
     }
-    let marker: Marker = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if marker.format_version != MARKER_FORMAT {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "unknown marker format",
-        ));
+    match Version::of_json(&value, MARKER_FORMAT_VERSION) {
+        Version::Readable => {}
+        Version::TooNew(format_version) => {
+            crate::config::too_new::log_met(FileKind::Marker, format_version);
+            return Err(io::Error::new(io::ErrorKind::InvalidData, MarkerTooNew));
+        }
+        Version::Unreadable => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unknown marker format",
+            ))
+        }
     }
+    let marker = serde_json::from_value(value)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     Ok(Some(marker))
 }
 
@@ -148,6 +184,26 @@ mod tests {
             read(tmp.path()).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    /// No number reads as 1, `2` is a newer Upriv's, and another value is no
+    /// marker.
+    #[test]
+    fn a_marker_follows_its_format_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let body = r#""vault_id":"notes","token":"t","helper_files":[],"made_folder":true"#;
+        let read_with = |number: &str| {
+            std::fs::write(tmp.path().join(MARKER_NAME), format!("{{{number}{body}}}")).unwrap();
+            read(tmp.path())
+        };
+        let marker = read_with("").unwrap().unwrap();
+        assert_eq!(marker.format_version, 1);
+        assert!(marker.written_by("notes", "t"));
+        let newer = read_with(r#""format_version":2,"#).unwrap_err();
+        assert!(is_too_new(&newer));
+        let other = read_with(r#""format_version":"1","#).unwrap_err();
+        assert_eq!(other.kind(), io::ErrorKind::InvalidData);
+        assert!(!is_too_new(&other));
     }
 
     #[test]

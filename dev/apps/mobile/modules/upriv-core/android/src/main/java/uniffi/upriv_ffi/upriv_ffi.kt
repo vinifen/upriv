@@ -988,7 +988,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_upriv_ffi_checksum_func_configure_runtime() != 60242.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_upriv_ffi_checksum_func_import_content_fd() != 27708.toShort()) {
+    if (lib.uniffi_upriv_ffi_checksum_func_import_content_fd() != 23056.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_invoke() != 41611.toShort()) {
@@ -1397,7 +1397,7 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         /**
          * Stream one Android content file into the open vault, under `name` made
          * portable in the folder `parent_path` or the first free name there, as the
-         * job `job` (`job_cancel` stops it).
+         * job `job` (`job_stop` stops it).
          *
          * `fd` is owned by this call (`ParcelFileDescriptor.detachFd`). Returns the
          * same JSON envelope as [`invoke`], whose result is `{ path }`, the path the

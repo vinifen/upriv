@@ -8,7 +8,7 @@ export const BACKUP_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 };
 
 /** Back up now while its zip is written: bytes of the vault's store done of the total. */
-export const BACKUP_SAVE_PROGRESS_COPY: JobProgressCopy = {
+export const BACKUP_WRITE_PROGRESS_COPY: JobProgressCopy = {
   measuring: "modal.backup.backup_now_running",
   copying: "modal.backup.progress",
   finishing: "modal.backup.finishing",

@@ -40,7 +40,7 @@ pub fn quiet_targets_changed(
     device: &ThisDevice,
 ) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if before.unlocked_folder.encrypted != after.unlocked_folder.encrypted
+    if before.unlocked_folder.when_encrypted != after.unlocked_folder.when_encrypted
         || lists.unlocked_folder.touches_here(device)
     {
         out.push("unlocked_folder");
@@ -101,6 +101,7 @@ pub fn save_vault_config_checked(
             return Err(UprivError::VaultBusy);
         }
         let before = crate::config::load_vault_config(vault_dir)?;
+        crate::vault::refuse_newer_vault_files(root, vault_dir)?;
         if before.deleting.is_some() {
             return Err(UprivError::VaultDeleting);
         }
@@ -125,10 +126,11 @@ pub fn save_vault_config_checked(
         if !quiet_targets_changed(&before, after, lists, this_device()).is_empty() {
             crate::vault::ensure_no_leftover(root, vault_id)?;
         }
-        let confirm_changed = after.unlocked_folder.confirm != before.unlocked_folder.confirm;
+        let confirm_changed =
+            after.unlocked_folder.confirm_changes != before.unlocked_folder.confirm_changes;
         if confirm_changed && (!is_vault_open_at(vault_dir) || is_vault_closing_at(vault_dir)) {
             return Err(UprivError::VaultConfigBusy {
-                target: "unlocked_folder.confirm".into(),
+                target: "unlocked_folder.confirm_changes".into(),
             });
         }
         let mut stored = after.clone();
@@ -139,10 +141,10 @@ pub fn save_vault_config_checked(
         let leaving = apply_vault_lists(root, &before, &mut stored, lists)?;
         if confirm_changed {
             crate::session::with_open_session(vault_dir, |session| {
-                let prev = session.index.trust_unlocked_folder;
-                session.index.trust_unlocked_folder = !stored.unlocked_folder.confirm;
+                let prev = session.index.confirm_changes;
+                session.index.confirm_changes = stored.unlocked_folder.confirm_changes;
                 if let Err(err) = crate::vault::fs::commit(session) {
-                    session.index.trust_unlocked_folder = prev;
+                    session.index.confirm_changes = prev;
                     return Err(err);
                 }
                 Ok(())
@@ -277,7 +279,7 @@ mode = "encrypted_dir"
     fn quiet_targets_changed_covers_every_listed_target() {
         let before = sample_config("notes", "Notes");
         let mut after = before.clone();
-        after.unlocked_folder.encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
+        after.unlocked_folder.when_encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
         after.storage.mode = crate::store::VaultStorageMode::UprivPlain;
         let mut changed =
             quiet_targets_changed(&before, &after, &VaultListChanges::default(), this_device());
@@ -435,7 +437,7 @@ mode = "encrypted_dir"
         let _guard = crate::session::ClosingGuard::enter(&dir);
         let before = sample_config("x", "X");
         let mut after = before.clone();
-        after.unlocked_folder.encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
+        after.unlocked_folder.when_encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
         let err = refuse_config_save_if_busy(&dir, &before, &after, &VaultListChanges::default())
             .unwrap_err();
         assert!(matches!(err, UprivError::VaultConfigBusy { .. }));
@@ -480,7 +482,7 @@ mode = "encrypted_dir"
             .expect("unlock gate held");
         let before = sample_config("x", "X");
         let mut after = before.clone();
-        after.unlocked_folder.encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
+        after.unlocked_folder.when_encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
         let err = refuse_config_save_if_busy(&dir, &before, &after, &VaultListChanges::default())
             .unwrap_err();
         assert!(matches!(err, UprivError::VaultConfigBusy { .. }));
@@ -587,8 +589,8 @@ mode = "encrypted_dir"
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
         let dir = root.vault_dir("notes").unwrap();
         let mut after = crate::config::load_vault_config(&dir).unwrap();
-        assert!(after.unlocked_folder.confirm);
-        after.unlocked_folder.confirm = false;
+        assert!(after.unlocked_folder.confirm_changes);
+        after.unlocked_folder.confirm_changes = false;
         let bad_row = crate::folder_list::Row {
             number: 1,
             name: String::new(),
@@ -599,15 +601,14 @@ mode = "encrypted_dir"
                 .unwrap_err();
         assert!(matches!(err, UprivError::FolderPathRefused { .. }));
 
-        let still_trusting =
-            crate::session::with_open_session(&dir, |s| Ok(s.index.trust_unlocked_folder))
-                .expect("open session");
+        let still_asking = crate::session::with_open_session(&dir, |s| Ok(s.index.confirm_changes))
+            .expect("open session");
         assert!(
-            !still_trusting,
-            "rejected list change must not seal trust_unlocked_folder"
+            still_asking,
+            "rejected list change must not seal confirm_changes"
         );
         close_vault(&root, "notes").expect("close");
         let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert!(saved.unlocked_folder.confirm);
+        assert!(saved.unlocked_folder.confirm_changes);
     }
 }

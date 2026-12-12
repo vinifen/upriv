@@ -5,7 +5,7 @@
 //! - [`initialize_vault_root`] — create default `.upriv/` layout
 //!
 //! App settings TOML (`.upriv/settings.toml`) lives in [`crate::config`]. The
-//! data folder list (`.upriv-data-folder` in the app home) lives in
+//! data folder list (`.upriv-data-folders.toml` in the app home) lives in
 //! [`crate::folder_list::data_folder`].
 
 use crate::host_fs::HostFsQuery;
@@ -25,8 +25,8 @@ pub use distribution::{
 pub use fs_env::env_default_root_anchor;
 pub use init::{
     initialize_vault_root, initialize_vault_root_with_bootstrap, inspect_vault_root_at,
-    open_or_initialize_vault_root, rename_incomplete_upriv, validate_existing_vault_root,
-    IncompleteReplacePolicy, OpenedVaultRoot, VaultRootBootstrapPrefs, VaultRootDirStatus,
+    open_or_initialize_vault_root, validate_existing_vault_root, DataFolderContent,
+    OpenedVaultRoot, VaultRootBootstrapPrefs,
 };
 pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
 pub(crate) use reserved::is_content_uri;
@@ -84,7 +84,7 @@ impl Drop for EnvGuard {
     }
 }
 
-/// Marker file that identifies a Upriv vault-root directory.
+/// The data folder's settings file, from the folder that holds `.upriv`.
 pub const VAULT_ROOT_SETTINGS_REL: &str = ".upriv/settings.toml";
 
 const UPRIV_DIR_REL: &str = ".upriv";
@@ -97,9 +97,9 @@ const RUNTIME_DIR_REL: &str = ".upriv/runtime";
 /// On-disk vault body leaf: `vaults/<id>/store/` (`header/` + `index/` + `data/`).
 pub const STORE_DIR_NAME: &str = "store";
 
-/// Blobs no file of the tree names, beside `store/`: `vaults/<id>/held/`.
+/// Blobs no file of the tree names, beside `store/`: `vaults/<id>/unclaimed/`.
 /// Backups and store zips leave it out.
-pub const HELD_DIR_NAME: &str = "held";
+pub const UNCLAIMED_DIR_NAME: &str = "unclaimed";
 
 /// The waiting folder, beside `store/`: `vaults/<id>/erasing/`, blobs the
 /// vault let go of that wait to be overwritten in full. Backups and store
@@ -331,16 +331,24 @@ pub(crate) const ASIDE_MARK: &str = ".old.";
 /// the rename: the replaced file is renamed aside first, the new one goes
 /// in, and the aside file comes back. An error before the new file is in
 /// renames it back. Neither has a folder flush.
+///
+/// The temporary files another process left beside `path` ([`temps_left`])
+/// come back as [`Replaced::Aside`] too: each holds a whole new copy of the
+/// file that never went in.
 pub(crate) fn write_bytes_atomic_keeping(
     path: &Path,
     bytes: &[u8],
 ) -> std::result::Result<Vec<Replaced>, AtomicWriteError> {
+    let mut replaced: Vec<Replaced> = temps_left(path).into_iter().map(Replaced::Aside).collect();
     if !writes_aside(path) {
         let previous = open_nofollow(path, NofollowMode::ReadWrite).ok();
-        write_bytes_atomic_staged(path, bytes, true)?;
-        return Ok(previous.map(Replaced::Handle).into_iter().collect());
+        write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
+            crate::host_fs::rename(tmp, path)
+        })?;
+        replaced.extend(previous.map(Replaced::Handle));
+        return Ok(replaced);
     }
-    let mut replaced: Vec<Replaced> = asides_left(path).into_iter().map(Replaced::Aside).collect();
+    replaced.extend(asides_left(path).into_iter().map(Replaced::Aside));
     let aside = aside_path(path);
     let mut moved = false;
     write_bytes_atomic_placing(path, bytes, true, |tmp, path| {
@@ -378,6 +386,9 @@ pub(crate) fn write_bytes_atomic_keeping(
 struct KnownAsides {
     left: HashSet<PathBuf>,
     swept: HashSet<PathBuf>,
+    /// The files whose folder this run looked in for the temporary files
+    /// another process left ([`temps_left`]).
+    temps_swept: HashSet<PathBuf>,
 }
 
 fn known_asides() -> std::sync::MutexGuard<'static, KnownAsides> {
@@ -392,9 +403,11 @@ pub(crate) fn aside_gone(aside: &Path) {
 
 /// Forget which files this run looked beside, as the next launch starts: a
 /// test puts an aside file there as a crash of an earlier run leaves it.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn new_run() {
-    known_asides().swept.clear();
+    let mut known = known_asides();
+    known.swept.clear();
+    known.temps_swept.clear();
 }
 
 /// The new file of an aside write goes in, the replaced one being aside.
@@ -475,15 +488,88 @@ fn asides_left(path: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// What a temporary file's name adds to the name of the file it is written
+/// for: `<name>.tmp.<pid>.<nonce>`.
+pub(crate) const TEMP_MARK: &str = ".tmp.";
+
+/// A new temporary file beside `path`, for one atomic write of it.
+fn temp_path(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    path.with_file_name(format!("{name}{TEMP_MARK}{}.{nonce}", std::process::id()))
+}
+
+/// The name of the file a temporary file is written for, and the process id
+/// that wrote it, when `name` is a temporary file's: `<file>.tmp.<pid>.<nonce>`,
+/// both numbers in digits.
+fn temp_name_parts(name: &str) -> Option<(&str, u32)> {
+    let at = name.rfind(TEMP_MARK)?;
+    let (pid, nonce) = name[at + TEMP_MARK.len()..].split_once('.')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    if at == 0 || !digits(pid) || !digits(nonce) {
+        return None;
+    }
+    Some((&name[..at], pid.parse().ok()?))
+}
+
+/// Whether `name` is a temporary file's name (`<file>.tmp.<pid>.<nonce>`):
+/// one write of a file that did not finish, never part of the data folder.
+pub(crate) fn is_temp_file_name(name: &str) -> bool {
+    temp_name_parts(name).is_some()
+}
+
+/// The temporary files of `path` another process left (a crash, a quit in
+/// the middle of a write), listed at the first write of `path` this run:
+/// regular files beside it named `<name>.tmp.<pid>.<nonce>` whose pid is not
+/// this process's. A folder that cannot be listed is listed again at the
+/// next write.
+fn temps_left(path: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Vec::new();
+    };
+    if known_asides().temps_swept.contains(path) {
+        return Vec::new();
+    }
+    let Ok(entries) = crate::host_fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let here = std::process::id();
+    let left = entries
+        .flatten()
+        .filter(|entry| {
+            let entry_name = entry.file_name();
+            temp_name_parts(&entry_name.to_string_lossy())
+                .is_some_and(|(file, pid)| file == name && pid != here)
+        })
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.host_is_file()))
+        .map(|entry| entry.path())
+        .collect();
+    known_asides().temps_swept.insert(path.to_path_buf());
+    left
+}
+
 fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> Result<()> {
     write_bytes_atomic_staged(path, bytes, create_parents).map_err(UprivError::from)
 }
 
+/// The atomic write of a file whose earlier copies hold nothing to erase,
+/// which first removes the temporary files another process left beside it
+/// ([`temps_left`]).
 fn write_bytes_atomic_staged(
     path: &Path,
     bytes: &[u8],
     create_parents: bool,
 ) -> std::result::Result<(), AtomicWriteError> {
+    for left in temps_left(path) {
+        let _ = crate::host_fs::remove_file(&left);
+    }
     write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
         crate::host_fs::rename(tmp, path)
     })
@@ -510,11 +596,7 @@ fn write_bytes_atomic_placing(
     }
     #[cfg(test)]
     observe_atomic_write();
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), nonce));
+    let tmp = temp_path(path);
     let placed = (|| -> Result<()> {
         let mut file = crate::host_fs::File::create(&tmp)?;
         file.write_all(bytes)?;
@@ -713,22 +795,21 @@ fn take_one(counter: &'static std::thread::LocalKey<std::cell::Cell<u32>>) -> bo
     })
 }
 
-/// True when `path` contains the Upriv vault-root marker (`.upriv/settings.toml`).
+/// True when `path` holds a data folder: its `.upriv` is a folder, or a link
+/// to one.
 pub fn is_vault_root_marker(path: impl AsRef<Path>) -> bool {
-    path.as_ref().join(SETTINGS_REL).host_is_file()
+    path.as_ref().join(".upriv").host_is_dir()
 }
 
-/// Canonical paths under a vault-root directory.
+/// Canonical paths under a data folder.
 #[derive(Debug, Clone)]
 pub struct VaultRoot {
     root: PathBuf,
 }
 
 impl VaultRoot {
-    /// Open an existing vault-root (must contain a **valid** `.upriv/settings.toml`).
-    ///
-    /// Uses the same rules as a launch: missing `.upriv` → NotFound;
-    /// `.upriv` present but broken/empty → Incomplete (not NotFound).
+    /// Open an existing data folder: its `.upriv` is a folder. Missing, or an
+    /// entry of that name that is not a folder, is `VaultRootNotFound`.
     pub fn discover(path: impl AsRef<Path>) -> Result<Self> {
         let root = crate::host_fs::canonicalize(path.as_ref()).map_err(UprivError::from)?;
         crate::paths::validate_existing_vault_root(&root)?;
@@ -921,10 +1002,45 @@ pub(crate) fn slug_id_is_valid(id: &str) -> bool {
     !is_windows_reserved_device_name(id)
 }
 
-/// Move a corrupt regular (non-symlink) metadata file aside as
-/// `<name>.corrupt.<stamp>` (with `.<n>` on collision) so evidence is preserved
-/// without overwriting any earlier quarantine. Returns the quarantined path.
-pub(crate) fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
+/// What a quarantined file's name adds to the name it had:
+/// `<name>.corrupt.<stamp>`.
+const QUARANTINE_MARK: &str = ".corrupt.";
+
+/// The names of the regular files in `dir` that [`quarantine_corrupt_file`]
+/// renamed aside: `<name>.corrupt.<stamp>`, with `<name>` equal to `file`
+/// when one is given. One listing of `dir`; no file is read.
+pub(crate) fn quarantined_in(dir: &Path, file: Option<&str>) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in crate::host_fs::read_dir(dir)? {
+        let entry = entry?;
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let Some(at) = name.find(QUARANTINE_MARK) else {
+            continue;
+        };
+        let named = match file {
+            Some(file) => &name[..at] == file,
+            None => at > 0,
+        };
+        if named && name.len() > at + QUARANTINE_MARK.len() && entry.file_type()?.host_is_file() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Rename a file of Upriv's that does not parse to `<name>.corrupt.<stamp>`
+/// (`_2`, `_3`, … while taken), so nothing is lost and no earlier one is
+/// replaced, then flush its folder. Only a regular file moves: a link or a
+/// special file stays as it is. Logs `file_quarantined` and leaves the
+/// notice the UI shows. Returns the new path.
+pub(crate) fn quarantine_corrupt_file(
+    path: &Path,
+    file: crate::config::tolerant::FileKind,
+    vault: Option<crate::config::file_notices::NoticeVault<'_>>,
+) -> Option<PathBuf> {
     let meta = crate::host_fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() || !meta.host_is_file() {
         return None;
@@ -932,17 +1048,27 @@ pub(crate) fn quarantine_corrupt_file(path: &Path) -> Option<PathBuf> {
     let parent = path.parent()?;
     let file_name = path.file_name()?.to_str()?;
     let stamp = crate::time::utc_filename_stamp();
-    for attempt in 0..1000u32 {
-        let name = if attempt == 0 {
-            format!("{file_name}.corrupt.{stamp}")
+    for attempt in 1..=1000u32 {
+        let name = if attempt == 1 {
+            format!("{file_name}{QUARANTINE_MARK}{stamp}")
         } else {
-            format!("{file_name}.corrupt.{stamp}.{attempt}")
+            format!("{file_name}{QUARANTINE_MARK}{stamp}_{attempt}")
         };
-        let target = parent.join(name);
+        let target = parent.join(&name);
         match crate::host_fs::rename_no_replace(path, &target) {
             Ok(()) => {
                 #[cfg(unix)]
                 let _ = sync_dir_durable(parent);
+                let mut line = vec![("file", file.as_str())];
+                if let Some(vault) = vault {
+                    line.push(("id", vault.id));
+                }
+                crate::logging::log_event(
+                    crate::logging::LogLevel::Warn,
+                    "file_quarantined",
+                    &line,
+                );
+                crate::config::file_notices::note_quarantined(file, vault, name);
                 return Some(target);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -994,6 +1120,62 @@ mod tests {
     }
 
     #[test]
+    fn a_temp_file_is_named_after_the_whole_name_of_its_file() {
+        let tmp = temp_path(Path::new("/data/.upriv/settings.toml"));
+        let name = tmp.file_name().unwrap().to_string_lossy().into_owned();
+        let prefix = format!("settings.toml{TEMP_MARK}{}.", std::process::id());
+        assert!(name.starts_with(&prefix), "{name}");
+        assert_eq!(
+            temp_name_parts(&name),
+            Some(("settings.toml", std::process::id()))
+        );
+        assert_eq!(
+            temp_name_parts("root.idx.enc.copy.tmp.41.7"),
+            Some(("root.idx.enc.copy", 41))
+        );
+        for not_temp in [
+            "settings.toml",
+            "settings.toml.tmp",
+            "settings.toml.tmp.41",
+            "settings.toml.tmp.41.",
+            "settings.toml.tmp.x.7",
+            "settings.toml.tmp.41.7x",
+            ".tmp.41.7",
+        ] {
+            assert!(!is_temp_file_name(not_temp), "{not_temp}");
+        }
+    }
+
+    /// The first write of a file in a run removes the temporary files of it
+    /// another process left, and keeps this process's and other files'.
+    #[test]
+    fn the_first_write_of_a_file_removes_its_temp_files_another_process_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.toml");
+        let other = std::process::id().wrapping_add(1);
+        let left = dir.path().join(format!("settings.toml.tmp.{other}.7"));
+        let own = dir
+            .path()
+            .join(format!("settings.toml.tmp.{}.7", std::process::id()));
+        let twin = dir.path().join(format!("settings.toml.copy.tmp.{other}.7"));
+        for path in [&left, &own, &twin] {
+            crate::host_fs::write(path, b"half").unwrap();
+        }
+        new_run();
+        write_bytes_atomic(&file, b"settings").unwrap();
+        assert!(!left.host_exists());
+        assert!(
+            own.host_exists(),
+            "a write of this process may be under way"
+        );
+        assert!(twin.host_exists(), "another file's are its own");
+
+        crate::host_fs::write(&left, b"half").unwrap();
+        write_bytes_atomic(&file, b"settings").unwrap();
+        assert!(left.host_exists(), "a run looks once per file");
+    }
+
+    #[test]
     fn discovers_minimal_vault_root() {
         let (_tmp, root) = vault_root_with(&[
             VaultSpec::upriv_plain("plain-folder-demo", "Plain Folder Demo", 3),
@@ -1017,19 +1199,26 @@ mod tests {
     }
 
     #[test]
-    fn marker_false_without_settings() {
+    fn a_folder_without_an_upriv_folder_is_no_data_folder() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!is_vault_root_marker(dir.path()));
         let err = VaultRoot::discover(dir.path()).unwrap_err();
         assert!(matches!(err, UprivError::VaultRootNotFound(_)));
+
+        crate::host_fs::write(dir.path().join(".upriv"), b"").unwrap();
+        assert!(!is_vault_root_marker(dir.path()));
+        assert!(matches!(
+            VaultRoot::discover(dir.path()),
+            Err(UprivError::VaultRootNotFound(_))
+        ));
     }
 
     #[test]
-    fn discover_empty_upriv_dir_is_incomplete() {
+    fn an_empty_upriv_folder_is_a_data_folder() {
         let dir = tempfile::tempdir().unwrap();
         crate::host_fs::create_dir_all(dir.path().join(".upriv")).unwrap();
-        let err = VaultRoot::discover(dir.path()).unwrap_err();
-        assert!(matches!(err, UprivError::VaultRootIncomplete { .. }));
+        assert!(is_vault_root_marker(dir.path()));
+        VaultRoot::discover(dir.path()).unwrap();
     }
 
     #[test]

@@ -13,7 +13,7 @@ import { createVaultDraftFixture } from "./fixtures";
 
 const HERE = "a".repeat(32);
 const DESK: HereDevice = { id: HERE, system: "linux" };
-const APP_UNLOCKED_OFF: AppUnlockedFolders = { encrypted_vaults: false, devices: {} };
+const APP_UNLOCKED_OFF: AppUnlockedFolders = { when_encrypted: false, devices: {} };
 
 /** The lists a new vault joins on `here`, with the app's unlocked folders as given. */
 function lists(
@@ -522,8 +522,8 @@ describe("canSubmitCreateVault", () => {
     const withFolder = (path: string) =>
       createVaultDraftFixture([], {
         unlocked_folder: {
-          encrypted: "inherit",
-          confirm: true,
+          when_encrypted: "inherit",
+          confirm_changes: true,
           devices: rowsHere<"inherit">(path),
         },
       });
@@ -544,7 +544,7 @@ describe("canSubmitCreateVault", () => {
 
   it("waits for a folder when the draft turns the vault's folder on and none is chosen here", () => {
     const on = createVaultDraftFixture([], {
-      unlocked_folder: { encrypted: "on", confirm: true, devices: {} },
+      unlocked_folder: { when_encrypted: "on", confirm_changes: true, devices: {} },
     });
     expect(validateCreateVaultStep("advanced", on, [], [], lists())).toEqual([
       "unlocked_folder_unchosen",
@@ -553,13 +553,17 @@ describe("canSubmitCreateVault", () => {
 
     // A row of its own, or a folder the app chose here, gives it one.
     const withRow = createVaultDraftFixture([], {
-      unlocked_folder: { encrypted: "on", confirm: true, devices: rowsHere<"inherit">("/mnt/ssd") },
+      unlocked_folder: {
+        when_encrypted: "on",
+        confirm_changes: true,
+        devices: rowsHere<"inherit">("/mnt/ssd"),
+      },
     });
     expect(validateCreateVaultStep("advanced", withRow, [], [], lists())).toEqual([]);
     const beside: AppUnlockedFolders = {
-      encrypted_vaults: false,
+      when_encrypted: false,
       devices: {
-        [HERE]: { system: "linux", selected: "beside", next_number: 1, rows: [] },
+        [HERE]: { system: "linux", selected: "beside_data_folder", next_number: 1, rows: [] },
       },
     };
     expect(validateCreateVaultStep("advanced", on, [], [], lists(beside))).toEqual([]);
@@ -575,7 +579,7 @@ describe("canSubmitCreateVault", () => {
   });
 
   it("leaves a vault that follows the app's switch to the app's own settings", () => {
-    const appOn: AppUnlockedFolders = { encrypted_vaults: true, devices: {} };
+    const appOn: AppUnlockedFolders = { when_encrypted: true, devices: {} };
     const draft = createVaultDraftFixture();
     expect(validateCreateVaultStep("advanced", draft, [], [], lists(appOn))).toEqual([]);
   });

@@ -17,14 +17,14 @@ describe("createMockVaultGroupService hidden cascade", () => {
     await service.create({
       id: "work",
       displayName: "Work",
-      groupedVaults: ["notes"],
+      vaults: ["notes"],
       hidden: true,
     });
     expect([...hidden]).toEqual(["notes"]);
 
     await service.update({
       id: "work",
-      groupedVaults: ["notes", "taxes"],
+      vaults: ["notes", "taxes"],
     });
     expect(hidden.has("taxes")).toBe(true);
 
@@ -49,7 +49,7 @@ describe("createMockVaultGroupService hidden cascade", () => {
     await service.create({
       id: "home",
       displayName: "Home",
-      groupedVaults: ["notes"],
+      vaults: ["notes"],
     });
     expect(hidden).toEqual([]);
   });
@@ -70,11 +70,11 @@ describe("createMockVaultGroupService hidden cascade", () => {
     await service.create({
       id: "work",
       displayName: "Work",
-      groupedVaults: ["notes", "taxes"],
+      vaults: ["notes", "taxes"],
     });
     await service.update({
       id: "work",
-      groupedVaults: ["notes"],
+      vaults: ["notes"],
       hidden: true,
     });
     expect(hidden.has("notes")).toBe(true);

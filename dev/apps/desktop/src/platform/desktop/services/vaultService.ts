@@ -17,10 +17,17 @@ import {
   rpcVaultRename,
   rpcVaultDiskUsage,
 } from "@/lib/rpc";
+import { desktopFileNoticeFeed } from "./fileNoticeFeed";
+import { desktopTooNewStore } from "./tooNewStore";
 
 /** Desktop → daemon vault list / create / import / import into / config / rename / delete / export. */
 export const desktopVaultService = createLiveVaultService({
-  listVaults: () => rpcVaultList(),
+  listVaults: async () => {
+    const { vaults, fileNotices, tooNew } = await rpcVaultList();
+    desktopFileNoticeFeed.push(fileNotices);
+    desktopTooNewStore.set(tooNew);
+    return vaults;
+  },
   createVault: (input: CreateVaultInput, job) => rpcVaultCreate(input, job),
   getSettings: (vaultId) => rpcVaultConfigGet(vaultId),
   diskUsage: (vaultId) => rpcVaultDiskUsage(vaultId),

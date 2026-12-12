@@ -3,7 +3,7 @@ import type { PlainWipe } from "../domain";
 import type { JobService } from "../services";
 import { useCoreJob } from "./useCoreJob";
 
-export interface PlainRemoveJobEvents {
+export interface PlainLeftoverRemoveJobEvents {
   /** The wipe ended. `wipe.kept` files could not be wiped: the vault stays in recovery. */
   onRemoved: (vaultId: string, wipe: PlainWipe) => void;
   onFailed: (error: unknown) => void;
@@ -18,10 +18,10 @@ export interface PlainRemoveJobEvents {
  * `job` is set the list shows that vault as `recovering` and refuses to open
  * it.
  */
-export function usePlainRemoveJob(
+export function usePlainLeftoverRemoveJob(
   remove: (vaultId: string, jobId: string) => Promise<PlainWipe>,
   jobs: JobService,
-  events: PlainRemoveJobEvents,
+  events: PlainLeftoverRemoveJobEvents,
 ) {
   const {
     job,

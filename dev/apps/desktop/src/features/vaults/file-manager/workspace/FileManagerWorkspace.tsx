@@ -48,7 +48,7 @@ function OpenFileManagerWorkspace({
 }: Omit<FileManagerWorkspaceProps, "vaultId"> & { entry: FileManagerEntry }) {
   const vaultId = entry.vaultId;
   const { t } = useTranslation();
-  const { dispatchWorkspace } = useFileManager();
+  const { dispatchWorkspace, holdLayout } = useFileManager();
   const fs = useVaultFileSystemService();
   const containerRef = useRef<HTMLDivElement>(null);
   const explorerRef = useRef<HTMLElement>(null);
@@ -72,12 +72,18 @@ function OpenFileManagerWorkspace({
     onDismissConfirmed: handleDismissConfirmed,
   });
 
+  const { showToast } = fm;
+  const handleLayoutTooNew = useCallback(() => {
+    if (holdLayout(vaultId)) showToast(t("modal.file_manager.workspace_too_new"));
+  }, [holdLayout, showToast, t, vaultId]);
+
   useWorkspacePersistence({
     vaultId,
     workspace: entry.workspace,
     fs,
     dispatch,
     suspend: fm.importBusy,
+    onTooNew: handleLayoutTooNew,
   });
 
   useLayoutEffect(() => {

@@ -209,7 +209,7 @@ pub fn probe_saf_fs() -> bool {
 
 /// Stream one Android content file into the open vault, under `name` made
 /// portable in the folder `parent_path` or the first free name there, as the
-/// job `job` (`job_cancel` stops it).
+/// job `job` (`job_stop` stops it).
 ///
 /// `fd` is owned by this call (`ParcelFileDescriptor.detachFd`). Returns the
 /// same JSON envelope as [`invoke`], whose result is `{ path }`, the path the

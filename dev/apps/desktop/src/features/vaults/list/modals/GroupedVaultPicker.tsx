@@ -93,9 +93,7 @@ export function GroupedVaultPicker({
 
   if (allItems.length === 0) {
     return (
-      <p className="text-sm text-on-surface-variant">
-        {t("vault.group.create.grouped_vaults_empty")}
-      </p>
+      <p className="text-sm text-on-surface-variant">{t("vault.group.create.vaults_empty")}</p>
     );
   }
 

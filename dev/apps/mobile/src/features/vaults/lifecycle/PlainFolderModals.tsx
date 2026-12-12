@@ -56,7 +56,7 @@ export function PlainPlaceModal({
   onClose,
   onContinue,
 }: PlainPlaceModalProps) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { typography, colors } = useTheme();
   const vaultRootService = useVaultRootService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
@@ -64,7 +64,7 @@ export function PlainPlaceModal({
   const [appPath, setAppPath] = useState("");
   const [vaultPath, setVaultPath] = useState("");
   const [pickError, setPickError] = useState<string | null>(null);
-  const dataFolder = useDataFolderPath(vaultRootService, open);
+  const dataFolder = useDataFolderPath(vaultRootService, locale, open);
   const besidePath = here && dataFolder ? besideFolder(here.system, dataFolder) : null;
 
   useEffect(() => {
@@ -79,7 +79,7 @@ export function PlainPlaceModal({
   // vault's own list is left.
   useEffect(() => {
     if (!open) return;
-    setChoice((current) => (appChoices ? (current ?? "beside") : "vault_folder"));
+    setChoice((current) => (appChoices ? (current ?? "beside_data_folder") : "vault_folder"));
   }, [open, appChoices]);
 
   /**
@@ -110,7 +110,7 @@ export function PlainPlaceModal({
   // opens nothing. Still loading holds Continue with no border.
   const refused = (rule: RowProblem | null | undefined) => rule !== null && rule !== undefined;
   const canContinue =
-    (appChoices && choice === "beside") ||
+    (appChoices && choice === "beside_data_folder") ||
     (appChoices && choice === "app_folder" && appRule === null) ||
     (choice === "vault_folder" && vaultRule === null);
   const ruleLine = (rule: RowProblem | null | undefined) =>
@@ -172,13 +172,13 @@ export function PlainPlaceModal({
             <Text style={typography.bodyMuted}>{t("plain.place.app_locked")}</Text>
           ) : null}
           <PolicyRadioOption
-            value="beside"
-            checked={choice === "beside"}
+            value="beside_data_folder"
+            checked={choice === "beside_data_folder"}
             title={t("plain.place.beside")}
             badge="default"
             description={t("plain.place.beside_desc")}
             disabled={submitting || !appChoices}
-            onSelect={() => setChoice("beside")}
+            onSelect={() => setChoice("beside_data_folder")}
             footer={
               <PathField
                 value={besidePath ? shownPath(besidePath) : ""}

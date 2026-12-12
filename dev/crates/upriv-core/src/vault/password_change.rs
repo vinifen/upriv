@@ -14,8 +14,8 @@
 //!    is room ([`backup_before_password_change`]), positions list included.
 //!    No room or a failure skips it; the change goes on. Then the open's
 //!    checks apply and the list goes ([`ClosedStore::changing`]).
-//! 5. Blobs no file names are set aside, as at an open, and what waits in
-//!    the waiting folder is erased ([`ClosedStore::erase_waiting`]).
+//! 5. Blobs no file names are moved to `unclaimed/`, as at an open, and what
+//!    waits in the waiting folder is erased ([`ClosedStore::erase_waiting`]).
 //! 6. A header holding more than [`KEYS_AT_START`] keys gets keys freed: the
 //!    files of the key with the least content are rewritten onto the write
 //!    key under the current password, and that key leaves the header.
@@ -31,8 +31,8 @@
 //!    a chunk that does not read is carried byte for byte with no key. The
 //!    blobs are flushed, then the index is sealed under `change`'s pair,
 //!    naming the new blobs and releasing the old ones and the next batch's,
-//!    and what the take-out of the old ones left waiting is erased. Held
-//!    blobs with a file are rewritten too, in `held/`.
+//!    and what the take-out of the old ones left waiting is erased.
+//!    Unclaimed blobs with a file are rewritten too, in `unclaimed/`.
 //! 10. Finish, a step a stop cannot enter: the header with `change`'s unlock
 //!     settings and the keys still in use, which after a full convert is the
 //!     new key alone; the chunks no key opens any more get none. Four writes
@@ -64,9 +64,10 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::{
-    append_record, convert_files, convert_held_blob, flush_made_blob, held_dir, newly_missing,
-    sealed_index_bytes, HeaderKdf, HeldBlob, KeyId, Keyring, PendingChange, PendingSide, Records,
-    ReleasedBlob, VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME, MAX_KEYS,
+    append_record, convert_files, convert_unclaimed_blob, flush_made_blob, newly_missing,
+    sealed_index_bytes, unclaimed_dir, HeaderKdf, KeyId, Keyring, PendingChange, PendingSide,
+    Records, ReleasedBlob, UnclaimedBlob, VaultHeader, VaultIndex, VaultNode, DATA_DIR_NAME,
+    MAX_KEYS,
 };
 use crate::time::utc_timestamp_iso_millis;
 
@@ -288,7 +289,7 @@ fn space_needed(store: &ClosedStore) -> Result<u64> {
         .chain(
             store
                 .index
-                .held
+                .unclaimed
                 .iter()
                 .filter(|entry| entry.file.is_some())
                 .map(|entry| entry.size),
@@ -489,19 +490,19 @@ pub(crate) fn record_password_changed(vault_dir: &Path, vault_id: &str) {
 enum ConvertItem {
     /// A file of the tree, by its blob's file id.
     Tree { file_id: String, bytes: u64 },
-    /// A held blob with a file, by its name in `held/`.
-    Held { name: String, bytes: u64 },
+    /// An unclaimed blob with a file, by its name in `unclaimed/`.
+    Unclaimed { name: String, bytes: u64 },
 }
 
 impl ConvertItem {
     fn bytes(&self) -> u64 {
         match self {
-            Self::Tree { bytes, .. } | Self::Held { bytes, .. } => *bytes,
+            Self::Tree { bytes, .. } | Self::Unclaimed { bytes, .. } => *bytes,
         }
     }
 }
 
-/// The files a convert rewrites, in order: the tree's, then the held blobs'.
+/// The files a convert rewrites, in order: the tree's, then the unclaimed blobs'.
 struct ConvertPlan {
     items: VecDeque<ConvertItem>,
 }
@@ -511,25 +512,29 @@ struct ConvertPlan {
 struct Batch {
     /// `(file id, new file id)` of each file of the tree.
     tree: Vec<(String, String)>,
-    /// `(held name, new file id)` of each held blob.
-    held: Vec<(String, String)>,
+    /// `(unclaimed name, new file id)` of each unclaimed blob.
+    unclaimed: Vec<(String, String)>,
 }
 
 impl Batch {
     /// What a seal releases before this batch makes it: the new blobs, a
-    /// tree file's by its id, a held one's by its name in `held/`. None has
-    /// a layout yet: one a crash leaves is taken out by its own record.
+    /// tree file's by its id, an unclaimed one's by its name in `unclaimed/`.
+    /// None has a layout yet: one a crash leaves is taken out by its own record.
     fn reserved(&self) -> Vec<ReleasedBlob> {
         self.tree
             .iter()
             .map(|(_, new_id)| new_id.clone())
-            .chain(self.held.iter().map(|(_, new_id)| held_name(new_id)))
+            .chain(
+                self.unclaimed
+                    .iter()
+                    .map(|(_, new_id)| unclaimed_name(new_id)),
+            )
             .map(|name| ReleasedBlob { name, layout: None })
             .collect()
     }
 }
 
-fn held_name(file_id: &str) -> String {
+fn unclaimed_name(file_id: &str) -> String {
     format!("{file_id}{}", crate::store::BLOB_FILE_SUFFIX)
 }
 
@@ -548,16 +553,16 @@ impl ConvertPlan {
                 bytes: size,
             })
         });
-        let held = index.held.iter().filter_map(|entry| {
+        let unclaimed = index.unclaimed.iter().filter_map(|entry| {
             let node = entry.file.as_ref()?;
             let (_, size, _) = node.as_file()?;
-            (size > 0 && needs(node)).then(|| ConvertItem::Held {
+            (size > 0 && needs(node)).then(|| ConvertItem::Unclaimed {
                 name: entry.name.clone(),
                 bytes: size,
             })
         });
         Self {
-            items: tree.chain(held).collect(),
+            items: tree.chain(unclaimed).collect(),
         }
     }
 
@@ -571,7 +576,7 @@ impl ConvertPlan {
         let mut bytes: u64 = 0;
         while let Some(item) = self.items.front() {
             let size = item.bytes();
-            let empty = batch.tree.is_empty() && batch.held.is_empty();
+            let empty = batch.tree.is_empty() && batch.unclaimed.is_empty();
             if !empty && bytes.saturating_add(size) > budget {
                 break;
             }
@@ -579,10 +584,10 @@ impl ConvertPlan {
             let new_id = Uuid::new_v4().to_string();
             match self.items.pop_front()? {
                 ConvertItem::Tree { file_id, .. } => batch.tree.push((file_id, new_id)),
-                ConvertItem::Held { name, .. } => batch.held.push((name, new_id)),
+                ConvertItem::Unclaimed { name, .. } => batch.unclaimed.push((name, new_id)),
             }
         }
-        (!batch.tree.is_empty() || !batch.held.is_empty()).then_some(batch)
+        (!batch.tree.is_empty() || !batch.unclaimed.is_empty()).then_some(batch)
     }
 }
 
@@ -651,8 +656,8 @@ fn convert(
 struct BatchMade {
     /// New blobs in `data/` and the nodes as they were before.
     tree: crate::store::ChunkBlobMutation,
-    /// Each held blob rewritten: its entry before, and its new file.
-    held: Vec<(HeldBlob, std::path::PathBuf)>,
+    /// Each unclaimed blob rewritten: its entry before, and its new file.
+    unclaimed: Vec<(UnclaimedBlob, std::path::PathBuf)>,
     /// The old blobs the batch's seal releases.
     dropped: Vec<ReleasedBlob>,
 }
@@ -663,10 +668,10 @@ impl BatchMade {
     fn undo(&self, index: &mut VaultIndex) {
         self.tree.restore_packed_nodes(index);
         self.tree.discard_created();
-        for (before, path) in &self.held {
+        for (before, path) in &self.unclaimed {
             let made = file_name(path);
             if let Some(entry) = index
-                .held
+                .unclaimed
                 .iter_mut()
                 .find(|entry| Some(&entry.name) == made.as_ref())
             {
@@ -705,16 +710,16 @@ fn convert_batch(
     let mut made = BatchMade {
         dropped: packed.mutation.superseded_entries(),
         tree: packed.mutation,
-        held: Vec::new(),
+        unclaimed: Vec::new(),
     };
-    for (name, new_id) in &batch.held {
-        match convert_held(store, keys, name, new_id, &on_chunk) {
+    for (name, new_id) in &batch.unclaimed {
+        match convert_unclaimed(store, keys, name, new_id, &on_chunk) {
             Ok(Some((before, path))) => {
                 made.dropped.push(ReleasedBlob {
                     name: name.clone(),
                     layout: None,
                 });
-                made.held.push((before, path));
+                made.unclaimed.push((before, path));
             }
             Ok(None) => {}
             Err(error) => {
@@ -726,29 +731,34 @@ fn convert_batch(
     Ok(made)
 }
 
-/// Rewrite the held blob `name` with a file onto the write key of `keys`,
-/// into `held/` under `new_id`, with its record, and flush it. Its entry in
+/// Rewrite the unclaimed blob `name` with a file onto the write key of `keys`,
+/// into `unclaimed/` under `new_id`, with its record, and flush it. Its entry in
 /// the index names the new blob; returns the entry as it was and the new
 /// blob's path. `None` when its blob does not open at all: nothing can be
 /// copied, and its chunks get no key when the change finishes.
-fn convert_held(
+fn convert_unclaimed(
     store: &mut ClosedStore,
     keys: &Keyring,
     name: &str,
     new_id: &str,
     on_chunk: &dyn Fn(u64) -> Result<()>,
-) -> Result<Option<(HeldBlob, std::path::PathBuf)>> {
-    let held = held_dir(&store.store_dir());
-    let Some(at) = store.index.held.iter().position(|entry| entry.name == name) else {
+) -> Result<Option<(UnclaimedBlob, std::path::PathBuf)>> {
+    let unclaimed = unclaimed_dir(&store.store_dir());
+    let Some(at) = store
+        .index
+        .unclaimed
+        .iter()
+        .position(|entry| entry.name == name)
+    else {
         return Ok(None);
     };
-    let before = store.index.held[at].clone();
+    let before = store.index.unclaimed[at].clone();
     let Some(node) = before.file.as_ref() else {
         return Ok(None);
     };
-    let copy = match convert_held_blob(
-        held.join(name),
-        held.join(held_name(new_id)),
+    let copy = match convert_unclaimed_blob(
+        unclaimed.join(name),
+        unclaimed.join(unclaimed_name(new_id)),
         new_id,
         keys,
         node,
@@ -775,10 +785,10 @@ fn convert_held(
     let mut file = copy.node;
     file.problem = copy.problem.or(node.problem);
     file.filler_at = filler_at;
-    store.index.held[at] = HeldBlob {
-        name: held_name(new_id),
+    store.index.unclaimed[at] = UnclaimedBlob {
+        name: unclaimed_name(new_id),
         size,
-        held_at: before.held_at,
+        found_at: before.found_at,
         file: Some(file),
     };
     Ok(Some((before, copy.path)))
@@ -865,12 +875,12 @@ mod tests {
 
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::session::cancel_job;
+    use crate::session::stop_job;
     use crate::store::{open_store, read_key_copy, read_prefix, FileProblem, CHUNK_SIZE};
     use crate::test_support::{copy_dir, dir_bytes, quiet_config, test_job_id, vault_root_with};
     use crate::test_support::{FAST_KDF, OTHER_KDF};
     use crate::vault::{
-        close_vault, create_vault, fs_held_list, fs_read_file, fs_write_file, list_backups,
+        close_vault, create_vault, fs_read_file, fs_unclaimed_list, fs_write_file, list_backups,
         open_vault,
     };
 
@@ -926,7 +936,7 @@ mod tests {
         close_vault(root, "notes").unwrap();
     }
 
-    /// The blob files of the vault's `data/` and `held/`.
+    /// The blob files of the vault's `data/` and `unclaimed/`.
     fn blobs(root: &VaultRoot) -> Vec<PathBuf> {
         let store = store_of(root);
         let mut found: Vec<PathBuf> = crate::store::list_blobs(&store)
@@ -934,7 +944,7 @@ mod tests {
             .into_iter()
             .map(|(path, _)| path)
             .collect();
-        found.extend(crate::store::held_blob_paths(&store));
+        found.extend(crate::store::unclaimed_blob_paths(&store));
         found
     }
 
@@ -966,7 +976,7 @@ mod tests {
         assert!(now.iter().all(|blob| !old_blobs.contains(blob)));
         for blob in &now {
             assert_eq!(
-                read_prefix(blob).unwrap().generation,
+                read_prefix(blob).unwrap().unwrap().generation,
                 after.header.top.generation
             );
         }
@@ -997,10 +1007,10 @@ mod tests {
         let (_tmp, root) = notes_with(&files);
         let before = dir_bytes(&store_of(&root));
         let job = test_job_id();
-        cancel_job(&job).unwrap();
+        stop_job(&job).unwrap();
         assert!(matches!(
             change_vault_password(&root, "notes", OLD, NEW, true, &job),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert_eq!(dir_bytes(&store_of(&root)), before);
         reads_whole(&root, OLD, &files);
@@ -1037,7 +1047,7 @@ mod tests {
                     if !during.host_exists() {
                         copy_dir(&store, &during);
                     }
-                    let _ = cancel_job(&job);
+                    let _ = stop_job(&job);
                 }
             })));
         }
@@ -1053,7 +1063,7 @@ mod tests {
         TEST_BATCH_BYTES.with(|bytes| bytes.set(1));
         let (changed, during) = change_stopped_at(&root, FIRST_BATCH_SEALED);
         TEST_BATCH_BYTES.with(|bytes| bytes.set(BATCH_BYTES));
-        assert!(matches!(changed, Err(UprivError::JobCancelled)));
+        assert!(matches!(changed, Err(UprivError::JobStopped)));
 
         let after = open_store(store_of(&root), OLD).unwrap();
         assert!(after.header.change.is_none());
@@ -1177,7 +1187,7 @@ mod tests {
         // The old password opens none of the vault's key copies, and each is
         // the header's.
         for blob in blobs(&root) {
-            let copy = read_key_copy(&blob).unwrap();
+            let copy = read_key_copy(&blob).unwrap().unwrap();
             assert!(copy.open(&old_kek).is_err());
             assert_eq!(copy.prefix.generation, now.header.top.generation);
         }
@@ -1193,7 +1203,7 @@ mod tests {
                 return;
             }
             let (changed, _) = change_stopped_at(root, FIRST_BATCH_SEALED);
-            assert!(matches!(changed, Err(UprivError::JobCancelled)));
+            assert!(matches!(changed, Err(UprivError::JobStopped)));
         }
         panic!("the header never held {keys} keys");
     }
@@ -1446,8 +1456,8 @@ mod tests {
         crate::host_fs::remove_dir_all(&store).unwrap();
         copy_dir(&batch_sealed, &store);
         let file_name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
-        // The seed's blob holds a file of the app, which goes when it is set
-        // aside; every other blob of the vault stays.
+        // The seed's blob holds a file of the app, which goes when it is
+        // unclaimed; every other blob of the vault stays.
         let Ok(crate::store::Unlock::Pending(pending)) =
             crate::store::unlock(&store, NEW, crate::vault::wipe::PreviousCopies::Keep)
         else {
@@ -1475,12 +1485,12 @@ mod tests {
         ));
         assert_eq!(dir_bytes(&store), written);
         open_vault(&root, "notes", NEW).unwrap();
-        let held = fs_held_list(&root, "notes").unwrap();
-        assert!(held
+        let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert!(unclaimed
             .iter()
             .any(|item| item.file.as_ref().is_some_and(|file| file.path == "/a.txt")));
         close_vault(&root, "notes").unwrap();
-        // Nothing of the vault was deleted: each blob is in `data/` or `held/`.
+        // Nothing of the vault was deleted: each blob is in `data/` or `unclaimed/`.
         let now: Vec<String> = blobs(&root).iter().map(file_name).collect();
         for name in &kept {
             let id = name.trim_end_matches(".blob");
@@ -1598,13 +1608,13 @@ mod tests {
         let stop = job.clone();
         let at_first_batch = move |call| {
             if call == FIRST_BATCH_SEALED {
-                let _ = cancel_job(&stop);
+                let _ = stop_job(&stop);
             }
         };
         let stopped =
             copies_at_every_write(&root, &tmp.path().join("stopped"), at_first_batch, || {
                 let changed = change_vault_password(&root, "notes", OLD, NEW, false, &job);
-                assert!(matches!(changed, Err(UprivError::JobCancelled)));
+                assert!(matches!(changed, Err(UprivError::JobStopped)));
             });
         TEST_BATCH_BYTES.with(|bytes| bytes.set(BATCH_BYTES));
 

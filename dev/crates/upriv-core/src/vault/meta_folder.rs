@@ -1,25 +1,31 @@
 //! `.upriv-meta/` of a `.7z` or a plain-text `.zip`: the folder its package
 //! keeps beside the vault folder, so the vault folder holds the vault's own
 //! files and nothing else (`super::package`). A backup keeps its
-//! `.upriv-backup.json` there (`super::backup_meta`).
+//! `backup.json` there (`super::backup_meta`).
 //!
-//! An export writes it only when a toggle asks for what it carries: `config.toml`
-//! (the same bytes a store zip carries) and `.upriv-workspace.json` (the file
-//! manager workspace, under the name it has in the vault), with a `README.md`
-//! that explains the folder. Importing works with any of these missing. The
-//! settings reach the new vault through the create wizard, the workspace goes
-//! back to `.upriv-workspace.json`, and the folder itself is never stored.
+//! An export writes it only when a toggle asks for what it carries: the
+//! settings, `config.toml` (the same bytes a store zip carries) with
+//! `export.json` (the unlock effort of the vault's header,
+//! `{"format_version":1,"unlock_effort":{"memory_mib":<n>,"passes":<n>}}`),
+//! and `.upriv-workspace.json` (the file manager workspace, under the name it
+//! has in the vault), with a `README.md` that explains the folder. Importing
+//! works with any of these missing. The settings and the effort reach the new
+//! vault through the create wizard, the workspace goes back to
+//! `.upriv-workspace.json`, and the folder itself is never stored.
 
 use std::io::Read;
 use std::path::Path;
 
 use zeroize::Zeroizing;
 
+use crate::config::tolerant::{FileKind, Version};
+use crate::config::too_new::log_met;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::VaultRoot;
 use crate::store::{
-    read_logical_file, VaultIndex, INTERNAL_WORKSPACE_FILE, META_DIR, VAULT_FS_MAX_INLINE_BYTES,
+    probe_kdf_cost, read_logical_file, KdfCost, VaultIndex, INTERNAL_WORKSPACE_FILE, META_DIR,
+    VAULT_FS_MAX_INLINE_BYTES,
 };
 
 use super::embedded_settings::{
@@ -30,11 +36,31 @@ use super::seven_zip_pack::LogicalSource;
 use super::welcome::{seal_welcome_if_absent, VaultWelcome};
 
 const SETTINGS_FILE: &str = "config.toml";
+const EFFORT_FILE: &str = "export.json";
 const README_FILE: &str = "README.md";
 const README_TEXT: &str = include_str!("META-FOLDER-README.md");
 
+/// The `format_version` of `export.json`.
+const EXPORT_META_FORMAT_VERSION: u32 = 1;
+
 /// Far above any real `config.toml`. Only this much of a carried one is read.
 const SETTINGS_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Far above any real `export.json`.
+const EFFORT_MAX_BYTES: u64 = 4096;
+
+/// `export.json`: the unlock effort of the vault an export came from.
+#[derive(serde::Serialize)]
+struct ExportedEffort {
+    format_version: u32,
+    unlock_effort: UnlockEffort,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct UnlockEffort {
+    memory_mib: u32,
+    passes: u32,
+}
 
 /// What an export puts in `.upriv-meta/` beside the vault folder.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,9 +82,10 @@ impl MetaFile {
     }
 }
 
-/// The files `include` asks for, settings first: a `.7z` password test reads
-/// only the first member. Empty when there is nothing to carry, so the export
-/// holds the vault's files and no folder.
+/// The files `include` asks for, the effort and the settings first: a `.7z`
+/// password test reads only as far as the settings, and the effort on its
+/// way there. Empty when there is nothing to carry, so the export holds the
+/// vault's files and no folder.
 pub(crate) fn meta_folder_files(
     vault_dir: &Path,
     source: LogicalSource<'_>,
@@ -67,9 +94,17 @@ pub(crate) fn meta_folder_files(
 ) -> Result<Vec<MetaFile>> {
     let mut files = Vec::new();
     if include.settings {
+        // A header whose effort does not read leaves the new vault the
+        // wizard's default.
+        if let Some(cost) = probe_kdf_cost(source.store_dir) {
+            files.push(MetaFile {
+                name: EFFORT_FILE,
+                bytes: Zeroizing::new(effort_file_bytes(cost)),
+            });
+        }
         files.push(MetaFile {
             name: SETTINGS_FILE,
-            bytes: Zeroizing::new(snapshot_settings_bytes(vault_dir, source.store_dir)?),
+            bytes: Zeroizing::new(snapshot_settings_bytes(vault_dir)?),
         });
     }
     if include.workspace && index.find(INTERNAL_WORKSPACE_FILE).is_some() {
@@ -98,10 +133,24 @@ pub(crate) fn meta_folder_files(
     Ok(files)
 }
 
+/// The bytes of `export.json` for the unlock effort `cost`.
+fn effort_file_bytes(cost: KdfCost) -> Vec<u8> {
+    let effort = ExportedEffort {
+        format_version: EXPORT_META_FORMAT_VERSION,
+        unlock_effort: UnlockEffort {
+            memory_mib: cost.memory_mib(),
+            passes: cost.passes(),
+        },
+    };
+    serde_json::to_vec(&effort).unwrap_or_default()
+}
+
 /// A file of `.upriv-meta/`, as an import reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MetaMember {
     Settings,
+    /// `export.json`, the unlock effort.
+    Effort,
     Workspace,
     /// The `README.md`, or a file this app does not read.
     Other,
@@ -111,6 +160,7 @@ pub(crate) enum MetaMember {
 pub(crate) fn meta_member(name: &str) -> MetaMember {
     match name {
         SETTINGS_FILE => MetaMember::Settings,
+        EFFORT_FILE => MetaMember::Effort,
         INTERNAL_WORKSPACE_FILE => MetaMember::Workspace,
         _ => MetaMember::Other,
     }
@@ -129,21 +179,88 @@ fn read_capped(reader: &mut dyn Read, cap: u64) -> std::io::Result<Option<Zeroiz
 }
 
 /// The settings a carried `config.toml` holds. One that cannot be read counts
-/// as missing: the wizard then shows its own defaults.
-pub(crate) fn read_carried_settings(
-    reader: &mut dyn Read,
-) -> std::io::Result<Option<EmbeddedVaultSettings>> {
+/// as missing, and one a newer Upriv wrote is not used: the wizard then shows
+/// its own defaults.
+pub(crate) fn read_carried_settings(reader: &mut dyn Read) -> std::io::Result<CarriedSettings> {
     let Some(bytes) = read_capped(reader, SETTINGS_MAX_BYTES)? else {
         log_event(LogLevel::Warn, "import_settings_unreadable", &[]);
-        return Ok(None);
+        return Ok(CarriedSettings::None);
     };
     match parse_embedded_settings(&bytes) {
-        Ok(settings) => Ok(Some(settings)),
+        Ok(settings) => Ok(CarriedSettings::Read(Box::new(settings))),
+        Err(UprivError::FileTooNew { format_version, .. }) => {
+            log_met(FileKind::CarriedConfig, format_version);
+            Ok(CarriedSettings::TooNew)
+        }
         Err(_) => {
             log_event(LogLevel::Warn, "import_settings_unreadable", &[]);
-            Ok(None)
+            Ok(CarriedSettings::None)
         }
     }
+}
+
+/// A carried `config.toml`, as an import reads it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum CarriedSettings {
+    /// None is carried, or the one carried does not read.
+    #[default]
+    None,
+    /// A newer Upriv wrote it, so it is not used: the vault takes the
+    /// wizard's settings.
+    TooNew,
+    Read(Box<EmbeddedVaultSettings>),
+}
+
+impl CarriedSettings {
+    /// The settings, when they read.
+    pub fn read(&self) -> Option<&EmbeddedVaultSettings> {
+        match self {
+            Self::Read(settings) => Some(settings.as_ref()),
+            Self::None | Self::TooNew => None,
+        }
+    }
+
+    /// True when a newer Upriv wrote them.
+    pub fn too_new(&self) -> bool {
+        matches!(self, Self::TooNew)
+    }
+
+    /// The settings with the effort read beside them. No settings carry no
+    /// effort.
+    pub(crate) fn with_effort(self, kdf: Option<KdfCost>) -> Self {
+        match self {
+            Self::Read(mut settings) => {
+                settings.kdf = kdf;
+                Self::Read(settings)
+            }
+            other => other,
+        }
+    }
+}
+
+/// The unlock effort a carried `export.json` names. Its
+/// `format_version` reads first: missing is 1, and any other value but 1
+/// names none, as a file that does not read, or one naming an effort Upriv
+/// does not open with: the wizard then shows its default.
+pub(crate) fn read_carried_effort(reader: &mut dyn Read) -> std::io::Result<Option<KdfCost>> {
+    let Some(bytes) = read_capped(reader, EFFORT_MAX_BYTES)? else {
+        return Ok(None);
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(None);
+    };
+    match Version::of_json(&value, EXPORT_META_FORMAT_VERSION) {
+        Version::Readable => {}
+        Version::TooNew(format_version) => {
+            log_met(FileKind::ExportMeta, format_version);
+            return Ok(None);
+        }
+        Version::Unreadable => return Ok(None),
+    }
+    Ok(value
+        .get("unlock_effort")
+        .and_then(|effort| serde_json::from_value::<UnlockEffort>(effort.clone()).ok())
+        .and_then(|effort| KdfCost::new(effort.memory_mib, effort.passes)))
 }
 
 /// A carried layout, if it fits a file the session can write. `None` starts the
@@ -198,6 +315,7 @@ mod tests {
     fn only_the_two_files_at_its_top_are_read() {
         assert_eq!(meta_member("config.toml"), MetaMember::Settings);
         assert_eq!(meta_member(".upriv-workspace.json"), MetaMember::Workspace);
+        assert_eq!(meta_member("export.json"), MetaMember::Effort);
         assert_eq!(meta_member("workspace.json"), MetaMember::Other);
         assert_eq!(meta_member("README.md"), MetaMember::Other);
         assert_eq!(meta_member("extra/config.toml"), MetaMember::Other);
@@ -218,10 +336,84 @@ mod tests {
     #[test]
     fn carried_settings_that_cannot_be_read_count_as_missing() {
         let mut broken: &[u8] = b"not = [valid";
-        assert!(read_carried_settings(&mut broken).unwrap().is_none());
+        assert_eq!(
+            read_carried_settings(&mut broken).unwrap(),
+            CarriedSettings::None
+        );
         let mut settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
-        let parsed = read_carried_settings(&mut settings).unwrap().unwrap();
-        assert_eq!(parsed.config.vault.display_name, "Notes");
+        let parsed = read_carried_settings(&mut settings).unwrap();
+        assert_eq!(parsed.read().unwrap().config.vault.display_name, "Notes");
+    }
+
+    /// No number reads as 1, `2` is a newer Upriv's and is not used, and
+    /// another value does not read.
+    #[test]
+    fn carried_settings_follow_their_format_version() {
+        let body = "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
+        let read = |text: String| read_carried_settings(&mut text.as_bytes()).unwrap();
+        assert!(read(body.to_string()).read().is_some());
+        assert!(read(format!("format_version = 1\n{body}")).read().is_some());
+        assert_eq!(
+            read(format!("format_version = 2\n{body}")),
+            CarriedSettings::TooNew
+        );
+        assert_eq!(
+            read(format!("format_version = \"x\"\n{body}")),
+            CarriedSettings::None
+        );
+    }
+
+    #[test]
+    fn the_effort_file_names_the_effort_it_was_written_with() {
+        let cost = KdfCost::new(2402, 27).unwrap();
+        let bytes = effort_file_bytes(cost);
+        assert_eq!(
+            bytes,
+            br#"{"format_version":1,"unlock_effort":{"memory_mib":2402,"passes":27}}"#
+        );
+        assert_eq!(
+            read_carried_effort(&mut bytes.as_slice()).unwrap(),
+            Some(cost)
+        );
+        let unnumbered = br#"{"unlock_effort":{"memory_mib":256,"passes":8}}"#;
+        assert_eq!(
+            read_carried_effort(&mut unnumbered.as_slice()).unwrap(),
+            KdfCost::new(256, 8),
+            "no number reads as 1"
+        );
+        let extra =
+            br#"{"format_version":1,"unlock_effort":{"memory_mib":256,"passes":8},"note":1}"#;
+        assert_eq!(
+            read_carried_effort(&mut extra.as_slice()).unwrap(),
+            KdfCost::new(256, 8),
+            "a key this app does not know is ignored"
+        );
+    }
+
+    /// An effort that does not read, from a newer Upriv, or that Upriv does
+    /// not open with names none: the wizard shows its default.
+    #[test]
+    fn an_effort_file_that_does_not_read_names_none() {
+        for text in [
+            &b""[..],
+            b"not json",
+            br#"{"format_version":2,"unlock_effort":{"memory_mib":256,"passes":8}}"#,
+            br#"{"format_version":"1","unlock_effort":{"memory_mib":256,"passes":8}}"#,
+            br#"{"format_version":1,"unlock_effort":{"memory_mib":31,"passes":8}}"#,
+            br#"{"format_version":1,"unlock_effort":{"memory_mib":256,"passes":65}}"#,
+            br#"{"format_version":1,"unlock_effort":{"memory_mib":256}}"#,
+            br#"{"format_version":1,"unlock_effort":{"memory_mib":1.5,"passes":8}}"#,
+        ] {
+            let mut reader = text;
+            assert_eq!(
+                read_carried_effort(&mut reader).unwrap(),
+                None,
+                "{}",
+                String::from_utf8_lossy(text)
+            );
+        }
+        let big = vec![b' '; EFFORT_MAX_BYTES as usize + 1];
+        assert_eq!(read_carried_effort(&mut big.as_slice()).unwrap(), None);
     }
 
     #[test]

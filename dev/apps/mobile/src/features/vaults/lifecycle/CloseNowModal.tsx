@@ -29,7 +29,7 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
   return (
     <Modal
       open={vault !== null}
-      title={t("modal.close_now.title")}
+      title={t("modal.lock_now.title")}
       titleIcon="lock"
       contextTitle={vault?.displayName}
       panelClassName="max-w-md"
@@ -38,7 +38,7 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
         <ModalFooterActions layout="dialog">
           <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onCancel} />
           <Button
-            label={t("modal.close_now.confirm")}
+            label={t("modal.lock_now.confirm")}
             variant="danger"
             size="sm"
             onPress={() => onConfirm(dontAskAgain)}
@@ -49,7 +49,7 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
       {vault ? (
         <View style={{ gap: 12 }}>
           <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
-            {t("modal.close_now.intro")}
+            {t("modal.lock_now.intro")}
           </Text>
           <View style={{ gap: 6 }}>
             {closeNowNoticeKeys(vault).map((key) => (
@@ -63,7 +63,7 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
           </View>
           {unsaved ? (
             <Text style={[typography.body, { color: colors.onSurface, fontWeight: "500" }]}>
-              {t("modal.close_now.unsaved")}
+              {t("modal.lock_now.unsaved")}
             </Text>
           ) : null}
           {asks ? (
@@ -73,15 +73,15 @@ export function CloseNowModal({ vault, unsaved, asks, onCancel, onConfirm }: Clo
                 style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: dontAskAgain }}
-                accessibilityLabel={t("modal.close_now.dont_ask")}
+                accessibilityLabel={t("modal.lock_now.dont_ask")}
               >
                 <Checkbox checked={dontAskAgain} interactive={false} />
                 <Text style={[typography.body, { color: colors.onSurfaceVariant, flex: 1 }]}>
-                  {t("modal.close_now.dont_ask")}
+                  {t("modal.lock_now.dont_ask")}
                 </Text>
               </Pressable>
               {dontAskAgain ? (
-                <Text style={typography.caption}>{t("modal.close_now.dont_ask_hint")}</Text>
+                <Text style={typography.caption}>{t("modal.lock_now.dont_ask_hint")}</Text>
               ) : null}
             </View>
           ) : null}

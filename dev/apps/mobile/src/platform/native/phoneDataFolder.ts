@@ -94,9 +94,9 @@ export function unmountDataFolder(): void {
 export async function mountSelectedDataFolder(view?: DataFolderListView): Promise<void> {
   let list: DataFolderListView;
   try {
-    list = view ?? (await rpcDataFolderList(false));
+    list = view ?? (await rpcDataFolderList());
   } catch {
-    // An unreadable list: resolve reports it.
+    // A list file the disk cannot read: resolve reports it.
     unmountDataFolder();
     return;
   }
@@ -117,14 +117,14 @@ export async function mountSelectedDataFolder(view?: DataFolderListView): Promis
 /**
  * Mount Default's Documents grant. With none held yet, the system screen
  * opens on Documents, and the person confirms it once: `Upriv` is made
- * inside. A cancel stops the apply (`job_cancelled`); another folder is
+ * inside. A cancel stops the apply (`job_stopped`); another folder is
  * refused, since Default is Documents/Upriv.
  */
 export async function mountDefaultDataFolder(): Promise<void> {
   let grant = safDocumentsGrant();
   if (!grant) {
     const picked = await pickVaultRootFolder(safDocumentsInitialUri());
-    if (!picked) throw new RpcError(JOB_ERROR_CODES.CANCELLED, "Documents was not confirmed");
+    if (!picked) throw new RpcError(JOB_ERROR_CODES.STOPPED, "Documents was not confirmed");
     if (!isAndroidDocumentsDefaultGrant(picked)) {
       throw new RpcError("documents_grant_rejected", "Default is Documents/Upriv", {
         path: picked,

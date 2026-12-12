@@ -11,8 +11,8 @@
 //! 1. The cost the header already has is refused from the header alone,
 //!    before any unlock. A pending password change refuses it; an unfinished
 //!    one allows it. The password unlocks, and the open's checks apply. The
-//!    positions list goes, blobs no file names are set aside, and what waits
-//!    in the waiting folder is erased.
+//!    positions list goes, blobs no file names are moved to `unclaimed/`, and
+//!    what waits in the waiting folder is erased.
 //! 2. The new KEK, derived at the new cost as a step of its own
 //!    ([`JobStep::ApplyingEffort`]), which takes as long as an unlock at
 //!    that cost. The header: new salt and cost, the same keys and `since`, a
@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(after.keys.ids().collect::<Vec<_>>(), keys);
         assert_eq!(*after.keys.write_content(), content);
         for blob in blobs(&root) {
-            let prefix = read_prefix(&blob).unwrap();
+            let prefix = read_prefix(&blob).unwrap().unwrap();
             assert_eq!(prefix.generation, after.header.top.generation);
             assert_eq!(prefix.kdf.cost(), Some(OTHER_KDF));
             assert_eq!(prefix.kdf.parallelism, ARGON2_LANES);
@@ -274,7 +274,7 @@ mod tests {
         crate::store::flush_index(&store, &mut opened).unwrap();
         let header = opened.header;
         for blob in blobs(&root) {
-            let copy = read_key_copy(&blob).unwrap();
+            let copy = read_key_copy(&blob).unwrap().unwrap();
             let kek = copy.prefix.kdf.derive_kek(PW).unwrap();
             assert!(copy.open(&kek).is_ok());
             assert!(copy.prefix.generation < header.top.generation);
@@ -295,7 +295,7 @@ mod tests {
         assert!(!after.index.key_copies_due);
         for blob in blobs(&root) {
             assert_eq!(
-                read_prefix(&blob).unwrap().generation,
+                read_prefix(&blob).unwrap().unwrap().generation,
                 after.header.top.generation
             );
         }
@@ -314,7 +314,7 @@ mod tests {
         store.index.key_copies_due = true;
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        crate::session::cancel_job(&id).unwrap();
+        crate::session::stop_job(&id).unwrap();
         assert_eq!(pass_closed(&mut store, &job).unwrap(), KeyCopies::Waiting);
         // It stopped before its seal: the index on disk is as it was.
         assert!(store.index.key_copies_due);
@@ -372,7 +372,10 @@ mod tests {
             .unwrap()
             .header;
         for blob in &after {
-            assert_eq!(read_prefix(blob).unwrap().generation, header.top.generation);
+            assert_eq!(
+                read_prefix(blob).unwrap().unwrap().generation,
+                header.top.generation
+            );
         }
         open_vault(&root, "notes", PW).unwrap();
         assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"first");

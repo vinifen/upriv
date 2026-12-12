@@ -15,6 +15,7 @@ export type CreateVaultImportDraft = Pick<
   | "importKeepSettings"
   | "importCarriesWorkspace"
   | "importCarriesSettings"
+  | "importSettingsTooNew"
   | "importFileName"
   | "zipLayout"
   | "importZipRejected"
@@ -83,11 +84,17 @@ export function importKeepWorkspaceApplies(draft: ImportDecision): boolean {
   );
 }
 
-/** The switch that keeps the archive's vault settings shows, like the layout's. */
+/**
+ * The switch that keeps the archive's vault settings shows, like the layout's,
+ * and also when the settings it carries are a newer Upriv's: then it stays
+ * off and locked, with its line.
+ */
 export function importKeepSettingsApplies(draft: ImportDecision): boolean {
   if (!importExtractEnabled(draft)) return false;
   return (
-    archiveKind(draft.importFileName ?? "") === "seven_zip" || draft.importCarriesSettings === true
+    archiveKind(draft.importFileName ?? "") === "seven_zip" ||
+    draft.importCarriesSettings === true ||
+    draft.importSettingsTooNew === true
   );
 }
 
@@ -224,7 +231,12 @@ export function createVaultImportSelectionPatch(
     ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
     importKind: "file",
     ...(picked.path !== previousPath
-      ? { zipLayout: null, importZipRejected: false, importZipProbeFailed: false }
+      ? {
+          zipLayout: null,
+          importZipRejected: false,
+          importZipProbeFailed: false,
+          importZipTooNew: false,
+        }
       : {}),
   };
 }

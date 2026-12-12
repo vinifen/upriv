@@ -8,8 +8,8 @@
 //! 2. The password unlocks the store under the unlock limit, and the open's
 //!    checks apply. Argon2id cannot be cut short: a stop during it lands
 //!    right after it, with nothing written. The positions list goes, blobs
-//!    no file names are set aside, and what waits in the waiting folder is
-//!    erased.
+//!    no file names are moved to `unclaimed/`, and what waits in the waiting
+//!    folder is erased.
 //! 3. The index is sealed with the chosen value and the store's hash
 //!    recorded, then the copy is written: a step a stop cannot enter.
 //! 4. What waits is erased to its end. The positions list is written once
@@ -208,10 +208,10 @@ mod tests {
         let (_tmp, root, _folder) = notes();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        crate::session::cancel_job(&id).unwrap();
+        crate::session::stop_job(&id).unwrap();
         assert!(matches!(
             change_storage(&root, "notes", PW, PLAIN_WHOLE, &job),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert_eq!(copy(&root), VaultStorage::default());
         assert_eq!(sealed(&root), VaultStorage::default());
@@ -239,12 +239,12 @@ mod tests {
         let id = test_job_id();
         let stop = id.clone();
         crate::vault::erase::after_first_pass(move || {
-            crate::session::cancel_job(&stop).unwrap();
+            crate::session::stop_job(&stop).unwrap();
             false
         });
         assert!(matches!(
             change_vault_storage(&root, "notes", PW, PLAIN_WHOLE, &id),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert_eq!(copy(&root), VaultStorage::default());
         assert!(!list.exists());

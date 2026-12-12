@@ -13,6 +13,7 @@ import {
   vaultRowClickLabelKey,
   vaultRowWorkClock,
   vaultStatusLabelKey,
+  type PlainRecordForget,
   type VaultListItem,
   type VaultSettingsAreaId,
 } from "@upriv/shared";
@@ -66,7 +67,7 @@ interface VaultBlockCardProps {
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
   /** Forget a plain-text folder on record. */
-  onPlainRecordForget: (vault: VaultListItem, token: string) => void;
+  onPlainRecordForget: (vault: VaultListItem, forget: PlainRecordForget) => void;
 }
 
 export function VaultBlockCard({
@@ -101,13 +102,19 @@ export function VaultBlockCard({
   const status = resolveVaultListStatus(vault, pipelineListStatus);
   const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
   const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
-  const role = vaultRowButtonRole(status, work, isVaultDeleteUnfinished(vault, pipelineListStatus));
+  const controls = vaultRowControls(vault, pipelineListStatus);
+  const role = vaultRowButtonRole(
+    status,
+    work,
+    isVaultDeleteUnfinished(vault, pipelineListStatus),
+    controls.tooNew,
+  );
   const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
-  const dragHeld = vaultRowControls(vault, pipelineListStatus).dragBlocked;
+  const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
 
   const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const cardClick = vaultRowClick(status, vault.id, pipelineListStatus);
+  const cardClick = vaultRowClick(status, vault.id, pipelineListStatus, controls.tooNew);
   const activateCard = () => {
     if (isReorderActive || isDragging || cardClick === null) return;
     runVaultRowClick(cardClick, vault, {

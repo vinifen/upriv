@@ -348,7 +348,6 @@ pub(super) fn create_temp(dir: &Path) -> io::Result<(PathBuf, host_fs::File)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
         opts.custom_flags(libc::O_NOFOLLOW);
     }
     let file = opts.open(&path)?;

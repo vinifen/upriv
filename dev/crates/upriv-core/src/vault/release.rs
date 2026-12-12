@@ -1,11 +1,11 @@
 //! What an open vault does with a blob it lets go of: the blob of a file
-//! deleted or replaced, the old blob a pack replaces, a Set-aside blob deleted
+//! deleted or replaced, the old blob a pack replaces, an unclaimed blob deleted
 //! for good.
 //!
 //! The seal that drops a blob lists it as released ([`VaultIndex::released`]),
 //! with where its pieces were then. After a seal that flushed, each entry is
 //! taken out by the vault's Overwriting mode, read from `config.toml` then
-//! ([`release_setting`]):
+//! ([`overwrite_mode`]):
 //!
 //! - Don't overwrite removes the blob;
 //! - Overwrite the keys strips it, makes the strip durable, then removes it.
@@ -17,7 +17,7 @@
 //!   then moves it into the waiting folder ([`move_into_waiting`]), whose
 //!   every byte the next normal close overwrites (`vault::erase`).
 //!
-//! A blob no sealed layout describes (a held blob, a blob a password change
+//! A blob no sealed layout describes (an unclaimed blob, a blob a password change
 //! released before it made it) is stripped as far as its newest record and
 //! its grid tell ([`recorded_ranges`]), and waits in the waiting folder in
 //! both modes that overwrite.
@@ -45,66 +45,34 @@ use std::thread::JoinHandle;
 
 use uuid::Uuid;
 
-use crate::config::{load_vault_config, VaultConfig};
+use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::session::Job;
 use crate::store::{
-    blob_path, chunk_layout, held_blob_id, held_dir, layout_ranges, move_into_waiting,
-    newest_record, read_record, recorded_ranges, remove_empty_held, BlobLayout, Keyring,
+    blob_path, chunk_layout, layout_ranges, move_into_waiting, newest_record, read_record,
+    recorded_ranges, remove_empty_unclaimed, unclaimed_blob_id, unclaimed_dir, BlobLayout, Keyring,
     ReleasedBlob, StagedBlobs, VaultIndex,
 };
 
 use super::erase::{DeleteMode, Eraser, Then};
-use super::wipe::{PreviousCopies, WipeOptions};
 
-/// How an open vault lets go of a blob: its Overwriting mode, and how an
-/// overwrite writes (`[security]` of `config.toml`).
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct ReleaseSetting {
-    pub mode: DeleteMode,
-    pub wipe: WipeOptions,
-}
-
-impl ReleaseSetting {
-    /// The setting the vault config `config` holds.
-    pub(crate) fn of(config: &VaultConfig) -> Self {
-        Self {
-            mode: config.security.overwrite,
-            wipe: WipeOptions::from_vault_config(config),
-        }
-    }
-
-    /// What a save does with the header and index files it replaces: in the
-    /// modes that overwrite, the part that opens each is overwritten.
-    pub(crate) fn previous_copies(&self) -> PreviousCopies {
-        if self.mode.overwrites() {
-            PreviousCopies::Erase(self.wipe)
-        } else {
-            PreviousCopies::Keep
-        }
-    }
-}
-
-/// The vault's own [`ReleaseSetting`] as its `config.toml` says now, or the
-/// defaults when it does not read.
-pub(crate) fn release_setting(vault_dir: &Path) -> ReleaseSetting {
-    load_vault_config(vault_dir).map_or_else(
-        |_| ReleaseSetting::default(),
-        |config| ReleaseSetting::of(&config),
-    )
+/// The vault's Overwriting mode (`[security] overwrite`) as its `config.toml`
+/// says now, or the default when it does not read.
+pub(crate) fn overwrite_mode(vault_dir: &Path) -> DeleteMode {
+    load_vault_config(vault_dir).map_or(DeleteMode::default(), |config| config.security.overwrite)
 }
 
 /// Take out what `index` lists as released after a seal of it that flushed,
-/// by `setting`, as the module documentation says: a blob of `data/` by its
-/// file id, one of `held/` by its name. `keys` reads the records of a blob no
+/// by `mode`, as the module documentation says: a blob of `data/` by its
+/// file id, one of `unclaimed/` by its name. `keys` reads the records of a blob no
 /// sealed layout describes. The job's stop, and a close of this vault told to
 /// hurry, end the strips where they are.
 pub(crate) fn take_out_released(
     store_dir: &Path,
     index: &mut VaultIndex,
     keys: &Keyring,
-    setting: ReleaseSetting,
+    mode: DeleteMode,
     job: &Job,
 ) {
     let entries = index.take_released();
@@ -119,10 +87,10 @@ pub(crate) fn take_out_released(
     index.vacated.extend(
         items
             .iter()
-            .filter(|item| !item.held)
+            .filter(|item| !item.unclaimed)
             .filter_map(|item| item.path.parent().map(Path::to_path_buf)),
     );
-    let ends = take_out(store_dir, keys, setting, job, items);
+    let ends = take_out(store_dir, keys, mode, job, items);
     let vault_id = vault_id_of(store_dir);
     log_count(&vault_id, "vault_released_kept", ends.stayed.len());
     log_count(&vault_id, "vault_released_unflushed", ends.unsure.len());
@@ -132,35 +100,35 @@ pub(crate) fn take_out_released(
     index.list_released(ends.stayed.into_iter().chain(ends.unsure));
 }
 
-/// Delete the held blobs `names` for good, by `setting`: Don't overwrite
-/// removes each; the modes that overwrite strip each as far as its record
-/// tells and move it into the waiting folder. A record leaves `index` once its
-/// blob is gone, or its move is on the disk. A blob that stays keeps its
-/// record, and the first failure is the error. A name that is not held is
-/// skipped. Nothing is sealed: a record whose file is gone is dropped by the
-/// next unlock.
 fn is_symlink(path: &Path) -> bool {
     crate::host_fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-pub(crate) fn delete_held(
+/// Delete the unclaimed blobs `names` for good, by `mode`: Don't overwrite
+/// removes each; the modes that overwrite strip each as far as its record
+/// tells and move it into the waiting folder. A record leaves `index` once its
+/// blob is gone, or its move is on the disk. A blob that stays keeps its
+/// record, and the first failure is the error. A name `unclaimed/` does not
+/// hold is skipped. Nothing is sealed: a record whose file is gone is dropped
+/// by the next unlock.
+pub(crate) fn delete_unclaimed(
     store_dir: &Path,
     index: &mut VaultIndex,
     keys: &Keyring,
     names: &[String],
-    setting: ReleaseSetting,
+    mode: DeleteMode,
     job: &Job,
 ) -> Result<()> {
-    let held = held_dir(store_dir);
-    if is_symlink(&held) {
+    let unclaimed = unclaimed_dir(store_dir);
+    if is_symlink(&unclaimed) {
         return Err(UprivError::VaultStoreInvalid {
-            path: held,
-            detail: "held directory is a symlink".into(),
+            path: unclaimed,
+            detail: "unclaimed directory is a symlink".into(),
         });
     }
     let items = names
         .iter()
-        .filter(|name| index.held.iter().any(|entry| &entry.name == *name))
+        .filter(|name| index.unclaimed.iter().any(|entry| &entry.name == *name))
         .filter_map(|name| {
             let entry = ReleasedBlob {
                 name: name.clone(),
@@ -169,8 +137,10 @@ pub(crate) fn delete_held(
             Item::of(store_dir, entry)
         })
         .collect();
-    let ends = take_out(store_dir, keys, setting, job, items);
-    index.held.retain(|entry| !ends.gone.contains(&entry.name));
+    let ends = take_out(store_dir, keys, mode, job, items);
+    index
+        .unclaimed
+        .retain(|entry| !ends.gone.contains(&entry.name));
     match ends.error {
         Some(error) if !ends.stayed.is_empty() => Err(error),
         _ => Ok(()),
@@ -183,20 +153,20 @@ struct Item {
     path: PathBuf,
     /// Its file id, which names it in the waiting folder.
     id: Uuid,
-    /// It is in `held/`.
-    held: bool,
+    /// It is in `unclaimed/`.
+    unclaimed: bool,
 }
 
 impl Item {
     /// `None` for a name that is no blob of this store.
     fn of(store_dir: &Path, entry: ReleasedBlob) -> Option<Self> {
-        let (path, id, held) = match held_blob_id(&entry.name) {
+        let (path, id, unclaimed) = match unclaimed_blob_id(&entry.name) {
             Some(id) => {
-                let held = held_dir(store_dir);
-                if is_symlink(&held) {
+                let unclaimed = unclaimed_dir(store_dir);
+                if is_symlink(&unclaimed) {
                     return None;
                 }
-                (held.join(&entry.name), id, true)
+                (unclaimed.join(&entry.name), id, true)
             }
             None => {
                 let id = Uuid::parse_str(&entry.name).ok()?;
@@ -214,7 +184,7 @@ impl Item {
             entry,
             path,
             id,
-            held,
+            unclaimed,
         })
     }
 
@@ -248,7 +218,7 @@ impl Ends {
 fn take_out(
     store_dir: &Path,
     keys: &Keyring,
-    setting: ReleaseSetting,
+    mode: DeleteMode,
     job: &Job,
     items: Vec<Item>,
 ) -> Ends {
@@ -259,14 +229,14 @@ fn take_out(
     if let Some(vault_dir) = store_dir.parent() {
         job.follow_close_of(vault_dir);
     }
-    let held = items.iter().any(|item| item.held);
-    if setting.mode.overwrites() {
-        strip(store_dir, keys, setting, job, items, &mut ends);
+    let unclaimed = items.iter().any(|item| item.unclaimed);
+    if mode.overwrites() {
+        strip(store_dir, keys, mode, job, items, &mut ends);
     } else {
         remove(items, &mut ends);
     }
-    if held {
-        remove_empty_held(store_dir);
+    if unclaimed {
+        remove_empty_unclaimed(store_dir);
     }
     ends
 }
@@ -299,12 +269,12 @@ fn remove(items: Vec<Item>, ends: &mut Ends) {
 fn strip(
     store_dir: &Path,
     keys: &Keyring,
-    setting: ReleaseSetting,
+    mode: DeleteMode,
     job: &Job,
     items: Vec<Item>,
     ends: &mut Ends,
 ) {
-    let mut eraser = Eraser::new(setting.wipe, job);
+    let mut eraser = Eraser::new(job);
     let mut handed: Vec<Item> = Vec::new();
     let mut left: Vec<Item> = Vec::new();
     let mut failed = false;
@@ -313,7 +283,7 @@ fn strip(
     for item in items.by_ref() {
         // A blob no sealed layout describes waits for the overwrite of every
         // byte in both modes.
-        let then = match (setting.mode, &item.entry.layout) {
+        let then = match (mode, &item.entry.layout) {
             (DeleteMode::Keys, Some(_)) => Then::Remove,
             _ => Then::Keep,
         };
@@ -339,7 +309,7 @@ fn strip(
         };
         match stripped {
             Ok(()) => handed.push(item),
-            Err(UprivError::JobCancelled) => {
+            Err(UprivError::JobStopped) => {
                 stopped = true;
                 job.end_as_stopped();
                 left.push(item);
@@ -532,11 +502,10 @@ fn log_count(vault_id: &str, event: &str, count: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::vault_config::VaultWipePattern;
     use crate::host_fs::HostFsQuery;
     use crate::paths::{VaultRoot, ERASING_DIR_NAME, STORE_DIR_NAME};
     #[cfg(unix)]
-    use crate::session::cancel_job;
+    use crate::session::stop_job;
     use crate::session::with_open_session;
     use crate::store::{
         create_empty_store, delete_logical_path, flush_index, open_store, write_logical_file,
@@ -554,11 +523,11 @@ mod tests {
     /// these build.
     #[cfg(unix)]
     use {
-        crate::paths::HELD_DIR_NAME,
+        crate::paths::UNCLAIMED_DIR_NAME,
         crate::session::ClosingGuard,
         crate::store::INTERNAL_WORKSPACE_FILE,
         crate::test_support::{keep_file, KeptFile},
-        crate::vault::fs::{fs_delete, fs_held_delete, fs_held_list},
+        crate::vault::fs::{fs_delete, fs_unclaimed_delete, fs_unclaimed_list},
         crate::vault::open_vault,
         std::sync::atomic::Ordering,
     };
@@ -567,16 +536,6 @@ mod tests {
     /// Bytes a piece adds to its plaintext: its nonce and its tag.
     const PIECE_OVERHEAD: u64 = 24 + 16;
     const CHUNK: u64 = CHUNK_SIZE as u64;
-
-    fn zeros(mode: DeleteMode) -> ReleaseSetting {
-        ReleaseSetting {
-            mode,
-            wipe: WipeOptions {
-                passes: 1,
-                pattern: VaultWipePattern::Zeros,
-            },
-        }
-    }
 
     /// What a strip of the blob whose bytes are `before` and whose live pieces
     /// `node` gives overwrites, worked out from the layout rule: its key copy,
@@ -873,11 +832,11 @@ mod tests {
     }
 
     /// A file at `path` written into the closed vault's store with its
-    /// record, under a seal that never came: the next unlock sets its blob
-    /// aside, named by that record. Returns its held name and the file the
-    /// record names.
+    /// record, under a seal that never came: the next unlock moves its blob to
+    /// `unclaimed/`, named by that record. Returns its name there and the file
+    /// the record names.
     #[cfg(unix)]
-    fn held_file(root: &VaultRoot, path: &str) -> (String, VaultNode) {
+    fn unclaimed_file(root: &VaultRoot, path: &str) -> (String, VaultNode) {
         close_vault(root, "notes").unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         let mut opened = open_store(&store, PW).unwrap();
@@ -897,30 +856,30 @@ mod tests {
         (name, node)
     }
 
-    /// Set-aside data's Delete for good: the modes that overwrite strip the
+    /// Unclaimed data's Delete for good: the modes that overwrite strip the
     /// blob as far as its record tells, then it waits; Don't overwrite
-    /// removes it; a name that is not held is skipped.
+    /// removes it; a name `unclaimed/` does not hold is skipped.
     #[cfg(unix)]
     #[test]
-    fn a_held_blob_deleted_for_good_follows_the_mode() {
+    fn an_unclaimed_blob_deleted_for_good_follows_the_mode() {
         for mode in [DeleteMode::Keys, DeleteMode::All, DeleteMode::None] {
             let (_tmp, root) = open_vault_overwriting(mode);
-            let (name, node) = held_file(&root, "docs.txt");
-            let held = fs_held_list(&root, "notes").unwrap();
-            assert_eq!(held.len(), 1, "{mode:?}");
-            assert_eq!(held[0].name, name);
-            let path = vault_dir(&root).join(HELD_DIR_NAME).join(&name);
+            let (name, node) = unclaimed_file(&root, "docs.txt");
+            let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+            assert_eq!(unclaimed.len(), 1, "{mode:?}");
+            assert_eq!(unclaimed[0].name, name);
+            let path = vault_dir(&root).join(UNCLAIMED_DIR_NAME).join(&name);
             let seen = keep_file(&path);
             let before = seen.read();
 
             let stray = ["00000000-0000-4000-8000-000000000001.blob".to_string()];
-            fs_held_delete(&root, "notes", &stray, None).unwrap();
-            assert_eq!(fs_held_list(&root, "notes").unwrap().len(), 1);
+            fs_unclaimed_delete(&root, "notes", &stray, None).unwrap();
+            assert_eq!(fs_unclaimed_list(&root, "notes").unwrap().len(), 1);
 
-            fs_held_delete(&root, "notes", std::slice::from_ref(&name), None).unwrap();
-            assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+            fs_unclaimed_delete(&root, "notes", std::slice::from_ref(&name), None).unwrap();
+            assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
             assert!(!path.host_exists());
-            assert!(!vault_dir(&root).join(HELD_DIR_NAME).host_exists());
+            assert!(!vault_dir(&root).join(UNCLAIMED_DIR_NAME).host_exists());
             let item = erasing(&root).join(&name);
             if mode.overwrites() {
                 let strip = expected_strip(&node, &before);
@@ -937,27 +896,27 @@ mod tests {
         }
     }
 
-    /// A Stop of Set-aside data's Delete for good removes the blob it has not
+    /// A Stop of Unclaimed data's Delete for good removes the blob it has not
     /// stripped without overwriting, and its job ends as the stop ended it.
     #[cfg(unix)]
     #[test]
     fn a_stopped_delete_for_good_leaves_the_blob_whole_and_ends_as_stopped() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
-        let (name, _) = held_file(&root, "docs.txt");
-        let path = vault_dir(&root).join(HELD_DIR_NAME).join(&name);
+        let (name, _) = unclaimed_file(&root, "docs.txt");
+        let path = vault_dir(&root).join(UNCLAIMED_DIR_NAME).join(&name);
         let seen = keep_file(&path);
         let before = seen.read();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        cancel_job(&id).unwrap();
+        stop_job(&id).unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         with_open_session(&vault_dir(&root), |session| {
-            delete_held(
+            delete_unclaimed(
                 &store,
                 &mut session.index,
                 &session.keys,
                 std::slice::from_ref(&name),
-                zeros(DeleteMode::Keys),
+                DeleteMode::Keys,
                 &job,
             )
         })
@@ -966,21 +925,21 @@ mod tests {
         assert!(!path.host_exists());
         assert!(!erasing(&root).host_exists());
         assert_eq!(seen.read(), before);
-        assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
     }
 
-    /// The app's own file set aside by an unlock is listed as released, and
-    /// the seal that walk asks for takes it out by the mode, as its record
+    /// The app's own file an unlock finds unclaimed is listed as released,
+    /// and the seal that walk asks for takes it out by the mode, as its record
     /// tells: nobody reviews it.
     #[cfg(unix)]
     #[test]
-    fn the_apps_own_held_file_is_taken_out_at_the_open() {
+    fn the_apps_own_unclaimed_file_is_taken_out_at_the_open() {
         let (_tmp, root) = open_vault_overwriting(DeleteMode::Keys);
-        let (name, _) = held_file(&root, INTERNAL_WORKSPACE_FILE);
-        assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+        let (name, _) = unclaimed_file(&root, INTERNAL_WORKSPACE_FILE);
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         assert!(released_names(&root).is_empty());
-        assert!(!vault_dir(&root).join(HELD_DIR_NAME).host_exists());
+        assert!(!vault_dir(&root).join(UNCLAIMED_DIR_NAME).host_exists());
         let item = erasing(&root).join(&name);
         let bytes = crate::host_fs::read(&item).unwrap();
         assert!(bytes[..KEY_COPY_LEN as usize].iter().all(|byte| *byte == 0));
@@ -989,7 +948,8 @@ mod tests {
 
     /// A closed store with `paths` written and sealed with their records,
     /// then deleted from the tree under a seal that lists their blobs as
-    /// released, as a delete leaves them for its take-out.
+    /// released, as a delete leaves them for its take-out. Overwrites on the
+    /// thread that makes it write zeros.
     struct Released {
         _tmp: tempfile::TempDir,
         vault_dir: PathBuf,
@@ -1001,6 +961,7 @@ mod tests {
 
     impl Released {
         fn new(paths: &[&str]) -> Self {
+            crate::vault::wipe::overwrite_with_zeros();
             let tmp = tempfile::tempdir().unwrap();
             let vault_dir = tmp.path().join("notes");
             let store = vault_dir.join(STORE_DIR_NAME);
@@ -1040,12 +1001,12 @@ mod tests {
             }
         }
 
-        fn take_out(&mut self, setting: ReleaseSetting, job: &Job) {
+        fn take_out(&mut self, mode: DeleteMode, job: &Job) {
             take_out_released(
                 &self.store,
                 &mut self.opened.index,
                 &self.opened.keys,
-                setting,
+                mode,
                 job,
             );
         }
@@ -1069,8 +1030,8 @@ mod tests {
         let before: Vec<Vec<u8>> = seen.iter().map(KeptFile::read).collect();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        cancel_job(&id).unwrap();
-        released.take_out(zeros(DeleteMode::Keys), &job);
+        stop_job(&id).unwrap();
+        released.take_out(DeleteMode::Keys, &job);
         for (at, bytes) in before.iter().enumerate() {
             assert!(!released.blobs[at].host_exists());
             assert_eq!(&seen[at].read(), bytes);
@@ -1079,13 +1040,13 @@ mod tests {
         assert!(released.opened.index.released.is_empty());
 
         let mut reopened = open_store(&released.store, PW).unwrap();
-        crate::store::settle_held(
+        crate::store::settle_unclaimed(
             &released.store,
             &reopened.keys,
             &mut reopened.index,
             &Vec::new,
         );
-        assert!(reopened.index.held.is_empty());
+        assert!(reopened.index.unclaimed.is_empty());
         assert!(reopened.index.find("a.txt").is_none());
     }
 
@@ -1106,7 +1067,7 @@ mod tests {
         let stop = id.clone();
         // The seal's index write comes before its take-out.
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
-            let _ = cancel_job(&stop);
+            let _ = stop_job(&stop);
         })));
         let deleted = fs_delete(&root, "notes", &["/a.bin".into()], Some(&id));
         crate::paths::observe_atomic_writes(None);
@@ -1134,7 +1095,7 @@ mod tests {
         let before = seen.read();
         let closing = ClosingGuard::enter(&released.vault_dir);
         closing.hurry().store(true, Ordering::Relaxed);
-        released.take_out(zeros(DeleteMode::All), &Job::untracked());
+        released.take_out(DeleteMode::All, &Job::untracked());
         drop(closing);
         assert!(!released.blobs[0].host_exists());
         assert_eq!(seen.read(), before);
@@ -1152,7 +1113,7 @@ mod tests {
             entry.layout = None;
         }
         let before = crate::host_fs::read(&released.blobs[0]).unwrap();
-        released.take_out(zeros(DeleteMode::Keys), &Job::untracked());
+        released.take_out(DeleteMode::Keys, &Job::untracked());
         assert!(!released.blobs[0].host_exists());
         let strip = expected_strip(&released.nodes[0], &before);
         assert_eq!(
@@ -1171,18 +1132,16 @@ mod tests {
         let node = released.nodes[0].clone();
         let id = node.as_file().unwrap().0.to_string();
         released.opened.index.push(node);
-        released.take_out(zeros(DeleteMode::Keys), &Job::untracked());
+        released.take_out(DeleteMode::Keys, &Job::untracked());
         assert!(released.blobs[0].host_exists());
         assert!(released.opened.index.released.is_empty());
         assert!(released.opened.index.rewritten.contains(&id));
     }
 
     #[test]
-    fn an_unreadable_config_reads_as_the_default_setting() {
+    fn an_unreadable_config_reads_as_the_default_mode() {
         let tmp = tempfile::tempdir().unwrap();
-        let setting = release_setting(tmp.path());
-        assert_eq!(setting.mode, DeleteMode::Keys);
-        assert_eq!(setting.wipe.passes, WipeOptions::default().passes);
+        assert_eq!(overwrite_mode(tmp.path()), DeleteMode::Keys);
     }
 
     /// The node of the blob `file_id` in `index`.
@@ -1374,7 +1333,7 @@ mod tests {
             let start = entry.data_start() as usize;
             let bytes = &raw[start..start + entry.compressed_size() as usize];
             let Some(name) = entry.name().strip_prefix("notes/").map(str::to_string) else {
-                assert_eq!(entry.name(), ".upriv-meta/.upriv-backup.json");
+                assert_eq!(entry.name(), ".upriv-meta/backup.json");
                 continue;
             };
             if name.starts_with("store/header/") {

@@ -28,10 +28,10 @@ function serviceExporting(exportTo: BackupService["exportTo"]): BackupService {
   return backupServiceStub({ exportTo });
 }
 
-function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
+function jobs(): JobService & { stop: ReturnType<typeof vi.fn> } {
   return {
     status: async () => null,
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: async () => false,
     hurry: async () => false,
   };
@@ -88,7 +88,7 @@ describe("useBackupExportJob", () => {
     const progress = { bytesDone: 1024, bytesTotal: 4096, stoppable: true };
     const runner: JobService = {
       status: async () => progress,
-      cancel: async () => undefined,
+      stop: async () => undefined,
       skipBackup: async () => false,
       hurry: async () => false,
     };
@@ -149,10 +149,10 @@ describe("useBackupExportJob", () => {
     const id = result.current.job?.id;
     act(() => result.current.stop());
     expect(result.current.job?.stoppingSince).not.toBeNull();
-    expect(runner.cancel).toHaveBeenCalledWith(id, "user");
+    expect(runner.stop).toHaveBeenCalledWith(id, "user");
 
     await act(async () => {
-      run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped"));
+      run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped"));
     });
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledOnce();
@@ -192,7 +192,7 @@ describe("useBackupExportJob", () => {
       await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1_000);
     });
     expect(result.current.job).not.toBeNull();
-    expect(runner.cancel).not.toHaveBeenCalled();
+    expect(runner.stop).not.toHaveBeenCalled();
 
     await act(async () => {
       run.resolve(WRITTEN);
@@ -206,7 +206,7 @@ describe("useBackupExportJob", () => {
     const service = serviceExporting(() => run.promise);
     const runner: JobService = {
       status: async () => (running ? { bytesDone: 0, bytesTotal: 10, stoppable: true } : null),
-      cancel: async () => undefined,
+      stop: async () => undefined,
       skipBackup: async () => false,
       hurry: async () => false,
     };

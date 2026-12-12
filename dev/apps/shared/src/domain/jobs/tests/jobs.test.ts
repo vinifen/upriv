@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import { errorDisplayI18nKey } from "../../errors";
-import { JOB_ERROR_CODES, isJobCancelled } from "../errors";
+import { JOB_ERROR_CODES, isJobStopped } from "../errors";
 import { newJobId } from "../jobId";
 import { VAULT_EXPORT_PROGRESS_COPY } from "../../vault-list/export";
 import {
@@ -167,14 +167,14 @@ describe("jobStepCopy", () => {
 
 describe("job errors", () => {
   it("recognize a stop", () => {
-    expect(isJobCancelled(new RpcError(JOB_ERROR_CODES.CANCELLED, "x"))).toBe(true);
-    expect(isJobCancelled(new RpcError("io_error", "x"))).toBe(false);
-    expect(isJobCancelled(new Error("x"))).toBe(false);
+    expect(isJobStopped(new RpcError(JOB_ERROR_CODES.STOPPED, "x"))).toBe(true);
+    expect(isJobStopped(new RpcError("io_error", "x"))).toBe(false);
+    expect(isJobStopped(new Error("x"))).toBe(false);
   });
 
   it("map a stop to its message", () => {
-    expect(errorDisplayI18nKey(new RpcError(JOB_ERROR_CODES.CANCELLED, "x"))).toBe(
-      "error.job_cancelled",
+    expect(errorDisplayI18nKey(new RpcError(JOB_ERROR_CODES.STOPPED, "x"))).toBe(
+      "error.job_stopped",
     );
   });
 });

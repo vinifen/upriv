@@ -26,7 +26,7 @@ apps/electron/build/winfsp/*.msi
 .upriv/
 # Unlocked folder beside the data folder (Beside the data folder choice)
 /upriv-unlocked/
-.upriv-data-folder
+.upriv-data-folders.toml
 .upriv-invalidated-*
 
 # Temp

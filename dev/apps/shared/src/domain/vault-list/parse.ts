@@ -1,6 +1,8 @@
 import { RpcError } from "../core-rpc/errors";
 import { parseDeleteMode } from "../delete-mode";
+import { parseFileNotices, type FileNotice } from "../file-notices";
 import { normalizeStoredName } from "../format/storedName";
+import { parseTooNewFiles, parseVaultTooNew, type TooNewFile } from "../too-new";
 import { parseKdfCost, type KdfCost } from "../vault-settings/kdf";
 import {
   STORAGE_MODES,
@@ -80,19 +82,35 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
     outsideBackups: r.outsideBackups === true,
     overwrite: parseDeleteMode(r.overwrite),
     plainRecords: parsePlainRecords(r.plainRecords),
+    plainRecordUnreadable: r.plainRecordUnreadable === true,
     keyCount: typeof r.keyCount === "number" ? r.keyCount : undefined,
     passwordChange: parsePasswordChange(r.passwordChange),
     deleteUnfinished: r.deleteUnfinished === true,
     deleteMode: r.deleteMode == null ? undefined : parseDeleteMode(r.deleteMode),
     importUnfinished: r.importUnfinished === true,
+    tooNew: parseVaultTooNew(r.tooNew),
     activeJob: typeof r.activeJob === "string" && r.activeJob.trim() ? r.activeJob.trim() : null,
   };
 }
 
-export function parseVaultListResult(raw: unknown): VaultListItem[] {
+/**
+ * `vault_list`: the rows, what core did on its own to a file it could not
+ * read, and its whole set of files a newer Upriv wrote.
+ */
+export interface VaultListAnswer {
+  vaults: VaultListItem[];
+  fileNotices: FileNotice[];
+  tooNew: TooNewFile[];
+}
+
+export function parseVaultListResult(raw: unknown): VaultListAnswer {
   const r = asRecord(raw, "vault_list");
   if (!Array.isArray(r.vaults)) {
     throw new RpcError(INVALID_RESPONSE, "vault_list: expected vaults array", raw);
   }
-  return r.vaults.map(parseVaultListItemWire);
+  return {
+    vaults: r.vaults.map(parseVaultListItemWire),
+    fileNotices: parseFileNotices(r.fileNotices),
+    tooNew: parseTooNewFiles(r.tooNew),
+  };
 }

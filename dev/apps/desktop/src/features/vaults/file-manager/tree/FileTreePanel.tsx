@@ -524,7 +524,7 @@ function FileProblemsBar({ fm }: { fm: FileManagerApi }) {
 }
 
 /**
- * The file manager's deletes, Set-aside data's Delete for good too, once they
+ * The file manager's deletes, Unclaimed data's Delete for good too, once they
  * run past one second: Deleting files…, how long core has run them (Queued
  * while they wait for their lane), and Stop, which asks first before removing
  * what was not overwritten yet as it is.
@@ -577,10 +577,10 @@ function FileDeletesBar({ fm }: { fm: FileManagerApi }) {
   );
 }
 
-/** Data the vault set aside, and the way to the window that reviews it. */
-function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
+/** Data the vault found unclaimed, and the way to the window that reviews it. */
+function UnclaimedFilesBar({ fm }: { fm: FileManagerApi }) {
   const { t } = useTranslation();
-  const { summary, show } = fm.held;
+  const { summary, show } = fm.unclaimed;
   if (!summary) return null;
   return (
     <div
@@ -591,8 +591,10 @@ function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
         <Icon name="archive" size={11} className="shrink-0" aria-hidden />
         <span className="min-w-0 break-words">
           {summary.files.length > 0
-            ? t("modal.file_manager.held.bar_files", { count: summary.files.length })
-            : t("modal.file_manager.held.bar_pieces", { size: formatBytes(summary.pieceBytes) })}
+            ? t("modal.file_manager.unclaimed.bar_files", { count: summary.files.length })
+            : t("modal.file_manager.unclaimed.bar_pieces", {
+                size: formatBytes(summary.pieceBytes),
+              })}
         </span>
       </div>
       <button
@@ -600,7 +602,7 @@ function HeldFilesBar({ fm }: { fm: FileManagerApi }) {
         onClick={() => show(true)}
         className="ml-auto shrink-0 rounded px-1 font-medium text-on-surface outline-none hover:bg-surface-container-highest focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
       >
-        {t("modal.file_manager.held.review")}
+        {t("modal.file_manager.unclaimed.review")}
       </button>
     </div>
   );
@@ -1213,7 +1215,7 @@ export function FileTreePanel({ fm, paneRef, splitPercent, layout }: FileTreePan
       ) : null}
       <FileDeletesBar fm={fm} />
       <FileProblemsBar fm={fm} />
-      <HeldFilesBar fm={fm} />
+      <UnclaimedFilesBar fm={fm} />
       <nav
         ref={rowsScrollRef}
         className={[

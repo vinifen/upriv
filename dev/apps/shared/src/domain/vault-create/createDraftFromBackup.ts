@@ -5,10 +5,10 @@ import type { CreateVaultDraft } from "./types";
 
 /** Group that currently lists `vaultId`, if any. Membership is not inside the backup zip. */
 export function groupIdContainingVault(
-  groups: readonly { id: string; groupedVaults: readonly string[] }[],
+  groups: readonly { id: string; vaults: readonly string[] }[],
   vaultId: string,
 ): string | null {
-  return groups.find((group) => group.groupedVaults.includes(vaultId))?.id ?? null;
+  return groups.find((group) => group.vaults.includes(vaultId))?.id ?? null;
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   vaultBlocksColumnCount,
   vaultBlocksGroupColumnSpan,
   vaultBlocksGroupInnerColumns,
+  type PlainRecordForget,
   type VaultListItem,
   type VaultListRootRow,
   type VaultListViewMode,
@@ -116,7 +117,7 @@ interface VaultListProps {
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
   /** Forget a plain-text folder on record. */
-  onPlainRecordForget: (vault: VaultListItem, token: string) => void;
+  onPlainRecordForget: (vault: VaultListItem, forget: PlainRecordForget) => void;
 }
 
 export function VaultList({
@@ -220,7 +221,7 @@ export function VaultList({
     for (const row of rows) {
       if (row.kind === "vault" && row.vault.id === vaultId) return row.vault.displayName;
       if (row.kind === "group") {
-        const member = row.groupedVaults.find((vault) => vault.id === vaultId);
+        const member = row.vaults.find((vault) => vault.id === vaultId);
         if (member) return member.displayName;
       }
     }
@@ -321,11 +322,11 @@ export function VaultList({
             }
 
             const groupKey = rootRowDragKey(row);
-            const childrenVisible = !row.group.collapsed && row.groupedVaults.length > 0;
+            const childrenVisible = !row.group.collapsed && row.vaults.length > 0;
             const showUngroupInGroup = draggingGroupedVaultSourceGroupId === row.group.id;
             const groupOpen = !row.group.collapsed || showUngroupInGroup;
             // Pack/span by membership, not collapsed visibility — avoids column jump on toggle.
-            const memberCount = row.groupedVaults.length;
+            const memberCount = row.vaults.length;
             const span = vaultBlocksGroupColumnSpan(memberCount, blockColumns);
             const innerColumns = vaultBlocksGroupInnerColumns(memberCount, blockColumns);
 
@@ -347,7 +348,7 @@ export function VaultList({
                 <VaultGroupRow
                   group={row.group}
                   dropKey={groupKey}
-                  groupedVaultCount={row.groupedVaults.length}
+                  groupedVaultCount={row.vaults.length}
                   viewMode={viewMode}
                   dragDisabled={!vaultListShowDrag || !canReorder}
                   isDragging={draggingId === groupKey}
@@ -359,7 +360,7 @@ export function VaultList({
                 />
                 <Collapse open={childrenVisible}>
                   <div className={blocksGroupInnerClass(innerColumns)}>
-                    {row.groupedVaults.map((vault) => {
+                    {row.vaults.map((vault) => {
                       const groupedVaultKey = groupedVaultDragKey(row.group.id, vault.id);
                       const groupedVaultReorder =
                         vaultListShowDrag && canReorderGroupedVaults(groupedVaultSortOf(row.group));
@@ -433,7 +434,7 @@ export function VaultList({
         }
 
         const groupKey = rootRowDragKey(row);
-        const childrenVisible = !row.group.collapsed && row.groupedVaults.length > 0;
+        const childrenVisible = !row.group.collapsed && row.vaults.length > 0;
         const showUngroupInGroup = draggingGroupedVaultSourceGroupId === row.group.id;
         const groupOpen = !row.group.collapsed || showUngroupInGroup;
         const groupDragOver = isDropOver(groupKey);
@@ -452,7 +453,7 @@ export function VaultList({
             <VaultGroupRow
               group={row.group}
               dropKey={groupKey}
-              groupedVaultCount={row.groupedVaults.length}
+              groupedVaultCount={row.vaults.length}
               viewMode={viewMode}
               dragDisabled={!vaultListShowDrag || !canReorder}
               isDragging={draggingId === groupKey}
@@ -464,7 +465,7 @@ export function VaultList({
             />
             <Collapse open={childrenVisible}>
               <div className="min-w-0 space-y-3 px-3 pb-3 pt-1">
-                {row.groupedVaults.map((vault) => {
+                {row.vaults.map((vault) => {
                   const groupedVaultKey = groupedVaultDragKey(row.group.id, vault.id);
                   const groupedVaultReorder =
                     vaultListShowDrag && canReorderGroupedVaults(groupedVaultSortOf(row.group));

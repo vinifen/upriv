@@ -257,7 +257,7 @@ export function VaultSettingsModal({
   /** This device's unlocked folder group and the encrypted switch — `vault_quiet`. */
   const unlockedLocked = !editAllowed("unlocked_folder");
   /** Sealed unlocked-folder confirmation toggle — `vault_open` (needs session key). */
-  const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm");
+  const unlockedConfirmLocked = !editAllowed("unlocked_folder.confirm_changes");
   /** The password change, Unlock effort, and storage — `vault_closed`. */
   const changeBlocked = !editAllowed("action.change_password");
   /** Finish also runs on the recovery row an unfinished change makes. */
@@ -266,8 +266,7 @@ export function VaultSettingsModal({
   const baseline = useMemo(() => (config ? normalizeVaultSettingsConfig(config) : null), [config]);
 
   const baselineGroupId = useMemo(
-    () =>
-      vaultId ? (groups.find((group) => group.groupedVaults.includes(vaultId))?.id ?? "") : "",
+    () => (vaultId ? (groups.find((group) => group.vaults.includes(vaultId))?.id ?? "") : ""),
     [groups, vaultId],
   );
 
@@ -393,9 +392,7 @@ export function VaultSettingsModal({
     }
     openedForVaultRef.current = vaultId;
     draftTouchedRef.current = false;
-    setSelectedGroupId(
-      groupsRef.current.find((group) => group.groupedVaults.includes(vaultId))?.id ?? "",
-    );
+    setSelectedGroupId(groupsRef.current.find((group) => group.vaults.includes(vaultId))?.id ?? "");
     setNewGroupName("");
   }, [open, vaultId]);
 
@@ -705,10 +702,10 @@ export function VaultSettingsModal({
         if (section === "vault" && "display_name" in patch && displayNameLocked) {
           return current;
         }
-        if (section === "unlocked_folder" && "encrypted" in patch && unlockedLocked) {
+        if (section === "unlocked_folder" && "when_encrypted" in patch && unlockedLocked) {
           return current;
         }
-        if (section === "unlocked_folder" && "confirm" in patch && unlockedConfirmLocked) {
+        if (section === "unlocked_folder" && "confirm_changes" in patch && unlockedConfirmLocked) {
           return current;
         }
 
@@ -1031,7 +1028,7 @@ export function VaultSettingsModal({
                         unlockedConfirmLockedHint: unlockedConfirmLocked
                           ? t(
                               requireVaultConfigEditLockedI18nKey(
-                                "unlocked_folder.confirm",
+                                "unlocked_folder.confirm_changes",
                                 editHold,
                               ),
                             )

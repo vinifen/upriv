@@ -74,7 +74,7 @@ pub fn acquire_vault_lock(path: PathBuf) -> Result<VaultLock> {
         if !try_exclusive_lock(&file)? {
             busy += 1;
             if busy == BUSY_TRIES {
-                return Err(UprivError::VaultLocked(path));
+                return Err(UprivError::VaultOpenElsewhere(path));
             }
             drop(file);
             std::thread::sleep(BUSY_PAUSE);
@@ -87,7 +87,7 @@ pub fn acquire_vault_lock(path: PathBuf) -> Result<VaultLock> {
             Ok(_) | Err(_) => {
                 replaced += 1;
                 if replaced == REPLACED_TRIES {
-                    return Err(UprivError::VaultLocked(path));
+                    return Err(UprivError::VaultOpenElsewhere(path));
                 }
                 continue;
             }
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(asked.get(), 3, "asked between polls until it gave up");
         assert!(matches!(
             acquire_vault_lock(path),
-            Err(UprivError::VaultLocked(_))
+            Err(UprivError::VaultOpenElsewhere(_))
         ));
     }
 
@@ -444,7 +444,7 @@ mod tests {
             let _lock = acquire_vault_lock(path.clone()).unwrap();
             assert!(path.host_is_file());
             let err = acquire_vault_lock(path.clone()).unwrap_err();
-            assert!(matches!(err, UprivError::VaultLocked(_)));
+            assert!(matches!(err, UprivError::VaultOpenElsewhere(_)));
         }
         assert!(!path.host_exists());
         acquire_vault_lock(path).unwrap();

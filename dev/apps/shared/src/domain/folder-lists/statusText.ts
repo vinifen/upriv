@@ -89,8 +89,8 @@ export function dataFolderStatusLine(
       };
     case "empty":
       return { tone: "ok", text: t("folder_list.data_folder.empty") };
-    case "incomplete":
-      return { tone: "problem", text: t("folder_list.data_folder.incomplete") };
+    case "unrecognized":
+      return { tone: "problem", text: t("folder_list.data_folder.unrecognized") };
     case "unreadable":
       return { tone: "problem", text: t("folder_list.data_folder.unreadable") };
     default:

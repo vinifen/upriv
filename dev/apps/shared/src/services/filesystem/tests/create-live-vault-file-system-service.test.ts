@@ -47,9 +47,9 @@ function rpcStub(overrides: Partial<LiveVaultFileSystemRpc> = {}): LiveVaultFile
     plainSend: async () => ({ files: 0 }),
     plainUnsend: async () => ({ removed: 0, kept: 0 }),
     plainSync: async () => undefined,
-    held: async () => ({ items: [] }),
-    heldRestore: async () => ({ paths: [], revision: 1 }),
-    heldDelete: async () => ({ revision: 1, stopped: false }),
+    unclaimedList: async () => ({ items: [] }),
+    unclaimedPutBack: async () => ({ paths: [], revision: 1 }),
+    unclaimedDelete: async () => ({ revision: 1, stopped: false }),
     clipboardWrite: async () => undefined,
     ...overrides,
   };
@@ -169,7 +169,7 @@ describe("createLiveVaultFileSystemService", () => {
     );
     await expect(
       outcome(async () => {
-        throw new RpcError("job_cancelled", "stopped");
+        throw new RpcError("job_stopped", "stopped");
       }).ended,
     ).resolves.toBe("cancelled");
     // Already gone: another delete won.
@@ -208,7 +208,7 @@ describe("createLiveVaultFileSystemService", () => {
   });
 
   it("reads the hidden workspace snapshot that stores open tabs", async () => {
-    const raw = '{"format_version":1,"openTabs":["/a.md"]}\n';
+    const raw = '{"format_version":1,"open_tabs":["/a.md"]}\n';
     const readRange = vi.fn(async () => ({
       contentB64: bytesToB64(new TextEncoder().encode(raw)),
     }));
@@ -411,42 +411,44 @@ describe("createLiveVaultFileSystemService", () => {
     });
   });
 
-  it("lists set-aside data and puts files back or deletes them by name", async () => {
-    const held = vi.fn(async () => ({
+  it("lists unclaimed data and puts files back or deletes them by name", async () => {
+    const unclaimedList = vi.fn(async () => ({
       items: [
         {
           name: "a.blob",
           size: 300,
-          heldAt: 5,
+          foundAt: 5,
           file: { path: "/docs/b.txt", size: 6, modifiedAt: 4, currentModifiedAt: null },
         },
-        { name: "b.blob", size: 64, heldAt: 5, file: null },
+        { name: "b.blob", size: 64, foundAt: 5, file: null },
         { name: 7 },
       ],
     }));
-    const heldRestore = vi.fn(async () => ({ paths: ["/docs/b.txt"], revision: 3 }));
-    const heldDelete = vi.fn(async () => ({ revision: 4, stopped: false }));
-    const fs = createLiveVaultFileSystemService(rpcStub({ held, heldRestore, heldDelete }));
+    const unclaimedPutBack = vi.fn(async () => ({ paths: ["/docs/b.txt"], revision: 3 }));
+    const unclaimedDelete = vi.fn(async () => ({ revision: 4, stopped: false }));
+    const fs = createLiveVaultFileSystemService(
+      rpcStub({ unclaimedList, unclaimedPutBack, unclaimedDelete }),
+    );
 
-    await expect(fs.getHeld("v")).resolves.toEqual([
+    await expect(fs.getUnclaimed("v")).resolves.toEqual([
       {
         name: "a.blob",
         size: 300,
-        heldAt: 5,
+        foundAt: 5,
         file: { path: "/docs/b.txt", size: 6, modifiedAt: 4, currentModifiedAt: null },
       },
-      { name: "b.blob", size: 64, heldAt: 5, file: null },
+      { name: "b.blob", size: 64, foundAt: 5, file: null },
     ]);
-    await expect(fs.restoreHeld("v", ["a.blob"])).resolves.toEqual({
+    await expect(fs.putBackUnclaimed("v", ["a.blob"])).resolves.toEqual({
       paths: ["/docs/b.txt"],
       revision: 3,
     });
-    expect(heldRestore).toHaveBeenCalledWith("v", ["a.blob"]);
-    await expect(fs.deleteHeld("v", ["b.blob"], "job-1")).resolves.toEqual({
+    expect(unclaimedPutBack).toHaveBeenCalledWith("v", ["a.blob"]);
+    await expect(fs.deleteUnclaimed("v", ["b.blob"], "job-1")).resolves.toEqual({
       revision: 4,
       stopped: false,
     });
-    expect(heldDelete).toHaveBeenCalledWith("v", ["b.blob"], "job-1");
+    expect(unclaimedDelete).toHaveBeenCalledWith("v", ["b.blob"], "job-1");
   });
 
   it("asks core whether a preview fits in free RAM, weighed by how it shows", async () => {

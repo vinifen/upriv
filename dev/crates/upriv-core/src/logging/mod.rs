@@ -17,10 +17,10 @@ pub use config::LogConfig;
 pub use format::format_log_line;
 pub use level::LogLevel;
 pub use session::{
-    clear_logging_session, delete_session_log_files, ensure_logging_session, flush_logging_session,
-    install_logging_at, list_session_log_files, log_app_start, log_event, log_vault_root_entered,
-    log_vault_root_leaving_on, log_vault_root_ready, read_session_log_file, reset_vault_root_ready,
-    session_logger, vault_root_was_ready,
+    clear_logging_session, data_folder_was_ready, delete_session_log_files, ensure_logging_session,
+    flush_logging_session, install_logging_at, list_session_log_files, log_app_started,
+    log_data_folder_entered, log_data_folder_leaving_on, log_data_folder_ready, log_event,
+    read_session_log_file, reset_data_folder_ready, session_logger,
 };
 pub use store::{delete_log_files, list_log_files, read_log_file, LogFileInfo};
 pub use writer::Logger;

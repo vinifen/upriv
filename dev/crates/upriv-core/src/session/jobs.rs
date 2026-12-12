@@ -5,7 +5,7 @@
 //! delete of a vault or of its backups.
 //!
 //! The UI names each job with an id it sends with the request, then asks
-//! `job_status` and `job_cancel` by that id. A stop can arrive while the
+//! `job_status` and `job_stop` by that id. A stop can arrive while the
 //! request still waits for its lane; it is kept, and the job ends as soon as
 //! it starts. A job in its last step ([`Job::final_step`]) refuses a stop, so
 //! that step always finishes. Every job logs when it starts and how it ended,
@@ -43,7 +43,7 @@ pub(crate) enum JobKind {
     /// One file streamed into an open vault.
     FileImport,
     /// A delete from an open vault's file manager, of files and folders or
-    /// of Set-aside data for good. The delete itself is sealed first; a stop
+    /// of Unclaimed data for good. The delete itself is sealed first; a stop
     /// ends its overwrite, and what that had not reached waits in the waiting
     /// folder for the next normal close.
     FileDelete,
@@ -66,13 +66,13 @@ pub(crate) enum JobKind {
     /// The delete of a closed vault's backups, by its Overwriting setting.
     BackupDelete,
     VaultExport,
-    BackupSave,
+    BackupWrite,
     BackupExport,
     DataFolderExport,
     /// A data folder copied into the folder a phone granted.
     DataFolderCopy,
     /// The wipe of a leftover plain-text folder.
-    PlainRemove,
+    PlainLeftoverRemove,
     /// An open encrypted vault's unlocked folder, mounted after the open.
     UnlockedFolderAttach,
     /// The search for a data folder that answers, after the selected one did
@@ -98,11 +98,11 @@ impl JobKind {
             Self::VaultDelete => "vault_delete",
             Self::BackupDelete => "backup_delete",
             Self::VaultExport => "vault_export",
-            Self::BackupSave => "backup_save",
+            Self::BackupWrite => "backup_write",
             Self::BackupExport => "backup_export",
             Self::DataFolderExport => "data_folder_export",
             Self::DataFolderCopy => "data_folder_copy",
-            Self::PlainRemove => "plain_remove",
+            Self::PlainLeftoverRemove => "plain_leftover_remove",
             Self::UnlockedFolderAttach => "unlocked_folder_attach",
             Self::DataFolderSearch => "data_folder_search",
         }
@@ -289,7 +289,7 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    /// Run `work` as the job `id`. Refused with [`UprivError::JobCancelled`]
+    /// Run `work` as the job `id`. Refused with [`UprivError::JobStopped`]
     /// when the job was stopped before it started, or Upriv is quitting. Any
     /// failure after a stop reads as the stop. `vault_id` goes to the log when
     /// it is a vault folder id.
@@ -350,11 +350,11 @@ impl Job {
         }
         let mut jobs = lock(registry);
         if jobs.quitting {
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
         if let Some(at) = jobs.stopped_early.iter().position(|early| early == id) {
             jobs.stopped_early.remove(at);
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
         if jobs.running.contains_key(id) {
             return Err(UprivError::JobIdInvalid);
@@ -530,14 +530,14 @@ impl Job {
     /// A checkpoint between steps: fails once a stop was asked for.
     pub(crate) fn ensure_running(&self) -> Result<()> {
         if self.is_stopped() {
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
         Ok(())
     }
 
     /// Enter the last step, which must finish once it begins: from here a
     /// stop is refused ([`UprivError::JobNotStoppable`]). Fails with
-    /// [`UprivError::JobCancelled`] when a stop already arrived, so the step
+    /// [`UprivError::JobStopped`] when a stop already arrived, so the step
     /// never begins half stopped.
     pub(crate) fn final_step(&self) -> Result<()> {
         let Some((registry, _)) = &self.listed else {
@@ -561,7 +561,7 @@ impl Job {
     /// [`JobWriter`] refused surfaces as whatever error its caller wraps it in.
     pub(crate) fn settle<T>(&self, result: Result<T>) -> Result<T> {
         match result {
-            Err(_) if self.is_stopped() => Err(UprivError::JobCancelled),
+            Err(_) if self.is_stopped() => Err(UprivError::JobStopped),
             other => other,
         }
     }
@@ -594,9 +594,20 @@ fn job_log_fields(kind: JobKind, vault_id: Option<&str>) -> Vec<(&'static str, &
     fields
 }
 
+/// The level of a job's start, and of its end when `outcome` is `done`. One
+/// file streamed into an open vault is DEBUG: an import of thousands of files
+/// would otherwise push every other line out of the log.
+fn routine_level(kind: JobKind) -> LogLevel {
+    if kind == JobKind::FileImport {
+        LogLevel::Debug
+    } else {
+        LogLevel::Info
+    }
+}
+
 fn log_started(kind: JobKind, vault_id: Option<&str>) {
     log_event(
-        LogLevel::Info,
+        routine_level(kind),
         "job_started",
         &job_log_fields(kind, vault_id),
     );
@@ -690,7 +701,7 @@ fn ended_outcome<T>(
     match result {
         Ok(_) if ends_as_stopped => Ok("stopped"),
         Ok(_) => Ok("done"),
-        Err(UprivError::JobCancelled) => Ok("stopped"),
+        Err(UprivError::JobStopped) => Ok("stopped"),
         Err(error) => Err(error),
     }
 }
@@ -710,7 +721,11 @@ fn log_ended<T>(
     let error = match ended_outcome(result, ends_as_stopped) {
         Ok(outcome) => {
             fields.push(("outcome", outcome));
-            log_event(LogLevel::Info, "job_ended", &fields);
+            let level = match outcome {
+                "done" => routine_level(kind),
+                _ => LogLevel::Info,
+            };
+            log_event(level, "job_ended", &fields);
             return;
         }
         Err(error) => error,
@@ -844,11 +859,11 @@ fn status_of(state: &JobState) -> JobStatus {
 /// Ask the job `id` to stop. A job in its last step refuses with
 /// [`UprivError::JobNotStoppable`]; a malformed id with
 /// [`UprivError::JobIdInvalid`].
-pub fn cancel_job(id: &str) -> Result<JobStop> {
-    cancel_in(&JOBS, id)
+pub fn stop_job(id: &str) -> Result<JobStop> {
+    stop_in(&JOBS, id)
 }
 
-fn cancel_in(registry: Registry, id: &str) -> Result<JobStop> {
+fn stop_in(registry: Registry, id: &str) -> Result<JobStop> {
     if !is_valid_job_id(id) {
         return Err(UprivError::JobIdInvalid);
     }
@@ -998,18 +1013,15 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         job.ensure_running().unwrap();
-        assert_eq!(cancel_job(&id).unwrap(), JobStop::Stopping);
-        assert!(matches!(
-            job.ensure_running(),
-            Err(UprivError::JobCancelled)
-        ));
+        assert_eq!(stop_job(&id).unwrap(), JobStop::Stopping);
+        assert!(matches!(job.ensure_running(), Err(UprivError::JobStopped)));
     }
 
     #[test]
     fn a_stop_before_the_start_ends_the_job_once() {
         let id = test_job_id();
-        assert_eq!(cancel_job(&id).unwrap(), JobStop::Kept);
-        assert!(matches!(Job::start(&id), Err(UprivError::JobCancelled)));
+        assert_eq!(stop_job(&id).unwrap(), JobStop::Kept);
+        assert!(matches!(Job::start(&id), Err(UprivError::JobStopped)));
         // The stop was claimed; the id can run again.
         let job = Job::start(&id).unwrap();
         job.ensure_running().unwrap();
@@ -1033,16 +1045,16 @@ mod tests {
             &"x".repeat(JOB_ID_MAX_BYTES + 1),
         ] {
             assert!(matches!(Job::start(id), Err(UprivError::JobIdInvalid)));
-            assert!(matches!(cancel_job(id), Err(UprivError::JobIdInvalid)));
+            assert!(matches!(stop_job(id), Err(UprivError::JobIdInvalid)));
         }
     }
 
     #[test]
     fn early_stops_are_bounded() {
         let first = test_job_id();
-        cancel_job(&first).unwrap();
+        stop_job(&first).unwrap();
         for _ in 0..EARLY_STOPS_KEPT {
-            cancel_job(&test_job_id()).unwrap();
+            stop_job(&test_job_id()).unwrap();
         }
         // The oldest stop was dropped, so its job runs.
         let job = Job::start(&first).unwrap();
@@ -1055,7 +1067,7 @@ mod tests {
         let job = Job::start(&id).unwrap();
         job.final_step().unwrap();
         assert!(!job_status(&id).unwrap().stoppable);
-        assert!(matches!(cancel_job(&id), Err(UprivError::JobNotStoppable)));
+        assert!(matches!(stop_job(&id), Err(UprivError::JobNotStoppable)));
         job.ensure_running().unwrap();
     }
 
@@ -1063,15 +1075,15 @@ mod tests {
     fn a_stop_that_came_first_keeps_the_last_step_from_starting() {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        cancel_job(&id).unwrap();
-        assert!(matches!(job.final_step(), Err(UprivError::JobCancelled)));
+        stop_job(&id).unwrap();
+        assert!(matches!(job.final_step(), Err(UprivError::JobStopped)));
         assert!(job_status(&id).unwrap().stoppable);
     }
 
     #[test]
     fn run_returns_the_work_and_frees_the_id() {
         let registry = registry();
-        let out = Job::run_in(registry, "done", JobKind::BackupSave, None, |job| {
+        let out = Job::run_in(registry, "done", JobKind::BackupWrite, None, |job| {
             job.ensure_running()?;
             Ok(7)
         });
@@ -1083,10 +1095,10 @@ mod tests {
     fn run_reads_a_failure_after_a_stop_as_the_stop() {
         let registry = registry();
         let out: Result<()> = Job::run_in(registry, "stopped", JobKind::VaultExport, None, |_| {
-            cancel_in(registry, "stopped").unwrap();
+            stop_in(registry, "stopped").unwrap();
             Err(UprivError::VaultBusy)
         });
-        assert!(matches!(out, Err(UprivError::JobCancelled)));
+        assert!(matches!(out, Err(UprivError::JobStopped)));
     }
 
     #[test]
@@ -1101,13 +1113,13 @@ mod tests {
     #[test]
     fn run_honors_a_stop_that_arrived_while_it_waited() {
         let registry = registry();
-        assert_eq!(cancel_in(registry, "queued").unwrap(), JobStop::Kept);
+        assert_eq!(stop_in(registry, "queued").unwrap(), JobStop::Kept);
         let mut ran = false;
         let out = Job::run_in(registry, "queued", JobKind::VaultOpen, None, |_| {
             ran = true;
             Ok(())
         });
-        assert!(matches!(out, Err(UprivError::JobCancelled)));
+        assert!(matches!(out, Err(UprivError::JobStopped)));
         assert!(!ran);
     }
 
@@ -1123,13 +1135,13 @@ mod tests {
             Job::start_in(registry, "../waiting"),
             Err(UprivError::JobIdInvalid)
         ));
-        cancel_in(registry, "other").unwrap();
+        stop_in(registry, "other").unwrap();
         assert!(!Job::refused_before_start_in(registry, "waiting"));
-        cancel_in(registry, "waiting").unwrap();
+        stop_in(registry, "waiting").unwrap();
         assert!(Job::refused_before_start_in(registry, "waiting"));
         assert!(matches!(
             Job::start_in(registry, "waiting"),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
 
         let quitting = self::registry();
@@ -1143,11 +1155,11 @@ mod tests {
         let job = Job::start(&id).unwrap();
         let mut out = job.writer(Vec::new());
         out.write_all(b"before").unwrap();
-        cancel_job(&id).unwrap();
+        stop_job(&id).unwrap();
         assert!(out.write_all(b"after").is_err());
         assert_eq!(out.into_inner(), b"before");
         let failed: Result<()> = Err(UprivError::VaultBusy);
-        assert!(matches!(job.settle(failed), Err(UprivError::JobCancelled)));
+        assert!(matches!(job.settle(failed), Err(UprivError::JobStopped)));
         assert!(job.settle(Ok(())).is_ok());
     }
 
@@ -1170,7 +1182,7 @@ mod tests {
                 step: None,
             })
         );
-        cancel_job(&id).unwrap();
+        stop_job(&id).unwrap();
         let mut more = Vec::new();
         assert!(job
             .progress_reader(&b"more"[..])
@@ -1183,13 +1195,25 @@ mod tests {
         let done: Result<()> = Ok(());
         assert!(matches!(ended_outcome(&done, false), Ok("done")));
         assert!(matches!(ended_outcome(&done, true), Ok("stopped")));
-        let stopped: Result<()> = Err(UprivError::JobCancelled);
+        let stopped: Result<()> = Err(UprivError::JobStopped);
         assert!(matches!(ended_outcome(&stopped, false), Ok("stopped")));
         let failed: Result<()> = Err(crate::test_support::short_of_ram());
         assert!(matches!(
             ended_outcome(&failed, false),
             Err(UprivError::InsufficientRam { .. })
         ));
+    }
+
+    #[test]
+    fn one_imported_file_starts_and_ends_at_debug_and_every_other_job_at_info() {
+        assert_eq!(routine_level(JobKind::FileImport), LogLevel::Debug);
+        for kind in [
+            JobKind::VaultOpen,
+            JobKind::VaultImport,
+            JobKind::FileDelete,
+        ] {
+            assert_eq!(routine_level(kind), LogLevel::Info, "{kind:?}");
+        }
     }
 
     #[test]
@@ -1252,17 +1276,17 @@ mod tests {
         assert_eq!(stop_all_in(registry), 1);
         assert!(matches!(
             running.ensure_running(),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         sealing.ensure_running().unwrap();
         assert!(matches!(
             Job::start_in(registry, "queued"),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert!(status_in(registry, "running").is_some());
         drop(running);
         assert!(status_in(registry, "running").is_none());
-        assert_eq!(cancel_in(registry, "running").unwrap(), JobStop::Kept);
+        assert_eq!(stop_in(registry, "running").unwrap(), JobStop::Kept);
     }
 
     #[test]

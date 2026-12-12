@@ -3,8 +3,10 @@ import {
   createEmptyCreateVaultDraft,
   createVaultWizardInitialState,
   createVaultWizardReducer,
+  importKeepSettingsApplies,
   resolveCreateVaultCloseIntent,
   selectCreateVaultWizardView,
+  validateCreateVaultStep,
   type CreateVaultDraft,
   type CreateVaultWizardAction,
   type CreateVaultWizardContext,
@@ -395,6 +397,27 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     });
     expect(state.draft.importCarriesWorkspace).toBe(true);
     expect(resolveCreateVaultCloseIntent(state)).toBe("close");
+  });
+
+  it("turns the settings switch off for good when a newer Upriv wrote them", () => {
+    const zip = picked({ importFileName: "Notes.zip", zipLayout: "files" });
+    const state = reduce(openedAt("source", zip), { type: "settingsTooNew" });
+    expect(state.draft.importSettingsTooNew).toBe(true);
+    expect(state.draft.importKeepSettings).toBe(false);
+    expect(importKeepSettingsApplies(state.draft)).toBe(true);
+    expect(resolveCreateVaultCloseIntent(state)).toBe("close");
+  });
+
+  it("marks a zip whose store a newer Upriv wrote", () => {
+    const state = reduce(openedAt("source", picked({ importFileName: "Notes.zip" })), {
+      type: "zipClassified",
+      zipLayout: null,
+      rejected: false,
+      probeFailed: true,
+      tooNew: true,
+    });
+    expect(state.draft.importZipTooNew).toBe(true);
+    expect(validateCreateVaultStep("source", state.draft, [])).toContain("import_file_too_new");
   });
 });
 

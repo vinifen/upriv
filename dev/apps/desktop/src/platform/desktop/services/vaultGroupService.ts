@@ -4,8 +4,7 @@ import {
   rpcVaultGroupDelete,
   rpcVaultGroupList,
   rpcVaultGroupReorder,
-  rpcVaultGroupReorderGroupedVaults,
-  rpcVaultGroupRepair,
+  rpcVaultGroupReorderVaults,
   rpcVaultGroupSetCollapsed,
   rpcVaultGroupUpdate,
 } from "@/lib/rpc";
@@ -18,6 +17,5 @@ export const desktopVaultGroupService: VaultGroupService = {
   delete: (id) => rpcVaultGroupDelete(id),
   setCollapsed: (id, collapsed) => rpcVaultGroupSetCollapsed(id, collapsed),
   reorder: (orders) => rpcVaultGroupReorder(orders),
-  reorderGroupedVaults: (id, groupedVaults) => rpcVaultGroupReorderGroupedVaults(id, groupedVaults),
-  repair: () => rpcVaultGroupRepair(),
+  reorderVaults: (id, vaults) => rpcVaultGroupReorderVaults(id, vaults),
 };

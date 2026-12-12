@@ -111,12 +111,12 @@ export function useVaultBackups(
     return keys.length > 0 && keys.every((key) => known.has(key));
   }, []);
 
-  /** Promote standard backups to saves one by one, then read the list once. */
-  const promoteToSave = useCallback(
+  /** Pin standard backups into Saves one by one, then read the list once. */
+  const save = useCallback(
     async (keys: readonly string[]) => {
       if (!listed(keys)) return;
       await change(async (id) => {
-        for (const key of keys) await backupService.promoteToSave(id, key);
+        for (const key of keys) await backupService.save(id, key);
       });
     },
     [backupService, change, listed],
@@ -144,7 +144,7 @@ export function useVaultBackups(
     isLoading,
     isBusy,
     error,
-    promoteToSave,
+    save,
     renameBackup,
     forgetFolder,
     resetBackups: reload,

@@ -558,12 +558,15 @@ export function createAsyncVaultFileSystemService(): VaultFileSystemService {
     sendToFolder: async () => 0,
     removeFromFolder: async () => ({ removed: 0, kept: 0 }),
     syncPlainFolder: async () => undefined,
-    // A mock vault never sets data aside.
-    getHeld: async () => [],
-    restoreHeld: async (_vaultId: string, names: string[]) => {
-      throw new RpcError(VAULT_ERROR_CODES.HELD_NOT_FOUND, `not held: ${names.join(", ")}`);
+    // A mock vault never finds unclaimed data.
+    getUnclaimed: async () => [],
+    putBackUnclaimed: async (_vaultId: string, names: string[]) => {
+      throw new RpcError(
+        VAULT_ERROR_CODES.UNCLAIMED_NOT_FOUND,
+        `not unclaimed: ${names.join(", ")}`,
+      );
     },
-    deleteHeld: async () => ({ revision: 0, stopped: false }),
+    deleteUnclaimed: async () => ({ revision: 0, stopped: false }),
     // The in-memory file manager has no core behind it: a copy goes the plain way.
     copyText: async () => {
       throw new RpcError(

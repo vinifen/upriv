@@ -26,13 +26,19 @@ export function rebaseQuietLockedVaultSettings(
   if (!vaultConfigEditAllowed("unlocked_folder", row, pipeline)) {
     next = {
       ...next,
-      unlocked_folder: { ...next.unlocked_folder, encrypted: baseline.unlocked_folder.encrypted },
+      unlocked_folder: {
+        ...next.unlocked_folder,
+        when_encrypted: baseline.unlocked_folder.when_encrypted,
+      },
     };
   }
-  if (!vaultConfigEditAllowed("unlocked_folder.confirm", row, pipeline)) {
+  if (!vaultConfigEditAllowed("unlocked_folder.confirm_changes", row, pipeline)) {
     next = {
       ...next,
-      unlocked_folder: { ...next.unlocked_folder, confirm: baseline.unlocked_folder.confirm },
+      unlocked_folder: {
+        ...next.unlocked_folder,
+        confirm_changes: baseline.unlocked_folder.confirm_changes,
+      },
     };
   }
   return next;

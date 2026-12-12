@@ -171,7 +171,7 @@ interface ExportVaultModalProps {
   onClose: () => void;
   /** Export into `destDir`, the chosen format's folder. */
   onConfirm: (request: VaultExportRequest, destDir: string) => void;
-  /** Ask the running export to stop (`job_cancel`); core removes its unfinished file. */
+  /** Ask the running export to stop (`job_stop`); core removes its unfinished file. */
   onStop: () => void;
   /** The password changed, so its refusal no longer applies. */
   onPasswordEdited?: () => void;
@@ -231,7 +231,7 @@ export function ExportVaultModal({
   );
   const passwordSettings = useOptionalPasswordSettings();
   const archivePasswordGen = useGeneratePassword({
-    length: passwordSettings.seven_zip_length,
+    length: passwordSettings.generated_seven_zip_length,
     vaultText,
     avoidPassword: passwords.seven_zip,
     onGenerated: (password) => {

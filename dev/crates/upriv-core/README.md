@@ -42,11 +42,11 @@ let outcome = resolve_vault_root(ResolveVaultRootOptions::default())?;
 Order (see `paths/resolve.rs`):
 
 1. **Explicit** path / `UPRIV_VAULT_ROOT` — wins over the list for the whole process and must be valid; nothing is written for it.
-2. **This device's choice** in the data folder list (`.upriv-data-folder` in the app home, `folder_list/data_folder.rs`; a device with no group uses Default):
+2. **This device's choice** in the data folder list (`.upriv-data-folders.toml` in the app home, `folder_list/data_folder.rs`; a device with no group uses Default):
    - **Default** holding a `.upriv` → `Found` (`source` `default`). None there → `SelectedFailed` while this device has rows to try, else `NeedsSetup` (the first run).
    - **A row** that answers as a data folder → `Found` (`source` `row`). One that does not → `SelectedFailed`.
    - On `SelectedFailed` the UI runs `search_data_folder` while the person may pick. A data folder lost while Upriv runs stays selected, so the resolve after it lands here too. Core keeps the data folder in use (`data_folder_entered`); the RPC resolve that finds it lost ends every vault still open there (`leave_lost_data_folder`), and the search waits for a close or an open still running there before it switches.
-3. A list file that cannot be read fails `DataFolderListInvalid`; an incomplete `.upriv` in the selected folder fails `VaultRootIncomplete` (Repair).
+3. A `.upriv` folder is a data folder whatever it holds (`settings.toml` missing or unparsable is written with its defaults by `resolve_vault_root` and an apply, the second renamed aside first; `chosen_data_folder`, which every request and log line uses, writes nothing). An entry named `.upriv` that is not a folder is no data folder and is never touched: its row reads `unrecognized`, and an apply there fails `VaultRootUnrecognized`. A list file that does not parse is renamed aside, and a new list starts with this device on Default.
 
 **Default** (`paths/distribution.rs`, env `UPRIV_DISTRIBUTION`) is the app home:
 
@@ -66,9 +66,9 @@ Order (see `paths/resolve.rs`):
 | `portable` / `dev` with `UPRIV_DEFAULT_ROOT_ANCHOR` | Exact Default path only |
 | Env unset (daemon only) | `discover_vault_root_upward` (walk parents upward) |
 
-### `.upriv-data-folder` (app home)
+### `.upriv-data-folders.toml` (app home)
 
-The data folder list: one TOML table per device (`[devices.<id>]`: `system`, `selected`, `next_number`, `rows`), and `[os_names]`, the OS name of each device with a group. It exists only while it holds a group, and holds no secrets. `data_folder_list` reads it, `data_folder_apply` saves a change to it under its lock and opens the folder it selects, and Start a new list (`newList`) replaces a file that cannot be read.
+The data folder list: one TOML table per device (`[devices.<id>]`: `system`, `selected`, `next_number`, `rows`), and `[os_names]`, the OS name of each device with a group. It exists only while it holds a group, and holds no secrets. `data_folder_list` reads it, and `data_folder_apply` saves a change to it under its lock and opens the folder it selects. It reads through the tolerant reader (`config/tolerant.rs`) like every settings file.
 
 ## Logging
 
@@ -81,19 +81,19 @@ use upriv_core::app_version;
 // Product call sites (daemon / core):
 log_event(
     LogLevel::Info,
-    "app_start",
+    "app_started",
     &[("version", app_version())],
 );
 
 // Or direct writer (tests / bootstrap):
 let config = LogConfig::new("/path/to/.upriv/logs");
 let log = Logger::open(config)?;
-log.info("app_start", &[("version", app_version())]);
+log.info("app_started", &[("version", app_version())]);
 
 let _ = ensure_logging_session(); // daemon: open session from settings + vault-root
 ```
 
 RPC: `log_list` (metadata), `log_get` (one file + content), `log_delete` (active `current-*` allowed).
 
-- Soft empty list only **true bootstrap** (no root yet this process). After `vault_root_ready`, missing/corrupt `.upriv` → typed `VaultRootNotFound` / `Incomplete` (not `Ok([])`).
-- Session clears on NeedsSetup / invalid root; `ensure_logs_dir` never recreates a missing `.upriv` (leaf `logs` only after validate). See `logging/session.rs` + `writer.rs`.
+- Soft empty list only **true bootstrap** (no root yet this process). After `data_folder_ready`, a missing `.upriv`, or one that is not a folder → typed `VaultRootNotFound` (not `Ok([])`).
+- Session clears on NeedsSetup / a missing root; `ensure_logs_dir` never recreates a missing `.upriv` (leaf `logs` only after validate). See `logging/session.rs` + `writer.rs`.

@@ -13,7 +13,13 @@ export type CreateVaultErrorField =
   | "storage";
 
 const FIELD_CODES: Record<CreateVaultErrorField, readonly CreateVaultValidationCode[]> = {
-  source: ["source_missing", "import_file_missing", "import_zip_pending", "import_zip_rejected"],
+  source: [
+    "source_missing",
+    "import_file_missing",
+    "import_zip_pending",
+    "import_zip_rejected",
+    "import_file_too_new",
+  ],
   displayName: ["empty", "invalid_chars", "trailing", "reserved", "too_long", "duplicate"],
   archivePassword: [
     "archive_password_empty",

@@ -1,7 +1,7 @@
 import type { I18nKey } from "../../i18n/catalog";
 
-/** The file a held blob holds, as an index of this vault named it. */
-export interface HeldFile {
+/** The file an unclaimed blob holds, as an index of this vault named it. */
+export interface UnclaimedFile {
   /** Where it was, as a file manager path. */
   path: string;
   size: number;
@@ -13,40 +13,40 @@ export interface HeldFile {
 
 /**
  * Data the vault found with no file of its tree naming it, kept in its
- * `held/` folder until the person puts it back or deletes it
- * (`vault_fs_held`).
+ * `unclaimed/` folder until the person puts it back or deletes it
+ * (`vault_fs_unclaimed_list`).
  */
-export interface HeldItem {
+export interface UnclaimedItem {
   /** What put back and delete take. */
   name: string;
   /** Bytes it takes on disk. */
   size: number;
-  /** When it was set aside, Unix epoch milliseconds. */
-  heldAt: number;
+  /** When the unlock found it unclaimed, Unix epoch milliseconds. */
+  foundAt: number;
   /** The file it holds; null for a piece no index names, which cannot be read. */
-  file: HeldFile | null;
+  file: UnclaimedFile | null;
 }
 
-/** A held item that holds a file the person can put back. */
-export type HeldFileItem = HeldItem & { file: HeldFile };
+/** An unclaimed item that holds a file the person can put back. */
+export type UnclaimedFileItem = UnclaimedItem & { file: UnclaimedFile };
 
-/** What the vault set aside: files to put back, and pieces that cannot be read. */
-export interface HeldSummary {
-  files: HeldFileItem[];
-  pieces: HeldItem[];
+/** What the vault found unclaimed: files to put back, and pieces that cannot be read. */
+export interface UnclaimedSummary {
+  files: UnclaimedFileItem[];
+  pieces: UnclaimedItem[];
   /** Bytes of every piece. */
   pieceBytes: number;
 }
 
-/** How a held file compares with the file at its path now, by when each last changed. */
-export type HeldFileStanding = "absent" | "newer" | "older" | "same_time";
+/** How an unclaimed file compares with the file at its path now, by when each last changed. */
+export type UnclaimedFileStanding = "absent" | "newer" | "older" | "same_time";
 
-export const HELD_FILE_STANDING_I18N_KEYS = {
-  absent: "modal.file_manager.held.standing_absent",
-  newer: "modal.file_manager.held.standing_newer",
-  older: "modal.file_manager.held.standing_older",
-  same_time: "modal.file_manager.held.standing_same_time",
-} as const satisfies Record<HeldFileStanding, I18nKey>;
+export const UNCLAIMED_FILE_STANDING_I18N_KEYS = {
+  absent: "modal.file_manager.unclaimed.standing_absent",
+  newer: "modal.file_manager.unclaimed.standing_newer",
+  older: "modal.file_manager.unclaimed.standing_older",
+  same_time: "modal.file_manager.unclaimed.standing_same_time",
+} as const satisfies Record<UnclaimedFileStanding, I18nKey>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -56,7 +56,7 @@ function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-function parseHeldFile(raw: unknown): HeldFile | null {
+function parseUnclaimedFile(raw: unknown): UnclaimedFile | null {
   if (!isRecord(raw) || typeof raw.path !== "string" || !raw.path) return null;
   if (!isCount(raw.size) || !isCount(raw.modifiedAt)) return null;
   return {
@@ -67,29 +67,29 @@ function parseHeldFile(raw: unknown): HeldFile | null {
   };
 }
 
-/** The `items` of a `vault_fs_held` answer. Entries it cannot read are left out. */
-export function parseHeldItems(raw: unknown): HeldItem[] {
+/** The `items` of a `vault_fs_unclaimed_list` answer. Entries it cannot read are left out. */
+export function parseUnclaimedItems(raw: unknown): UnclaimedItem[] {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return [];
-  const items: HeldItem[] = [];
+  const items: UnclaimedItem[] = [];
   for (const item of raw.items) {
     if (!isRecord(item) || typeof item.name !== "string" || !item.name) continue;
-    if (!isCount(item.size) || !isCount(item.heldAt)) continue;
+    if (!isCount(item.size) || !isCount(item.foundAt)) continue;
     items.push({
       name: item.name,
       size: item.size,
-      heldAt: item.heldAt,
-      file: parseHeldFile(item.file),
+      foundAt: item.foundAt,
+      file: parseUnclaimedFile(item.file),
     });
   }
   return items;
 }
 
-function holdsFile(item: HeldItem): item is HeldFileItem {
+function holdsFile(item: UnclaimedItem): item is UnclaimedFileItem {
   return item.file !== null;
 }
 
-/** The held items split for the file manager; null when nothing is held. */
-export function heldSummary(items: readonly HeldItem[]): HeldSummary | null {
+/** The unclaimed items split for the file manager; null when nothing is unclaimed. */
+export function unclaimedSummary(items: readonly UnclaimedItem[]): UnclaimedSummary | null {
   if (items.length === 0) return null;
   const files = items.filter(holdsFile);
   const pieces = items.filter((item) => !holdsFile(item));
@@ -97,7 +97,7 @@ export function heldSummary(items: readonly HeldItem[]): HeldSummary | null {
   return { files, pieces, pieceBytes };
 }
 
-export function heldFileStanding(file: HeldFile): HeldFileStanding {
+export function unclaimedFileStanding(file: UnclaimedFile): UnclaimedFileStanding {
   if (file.currentModifiedAt === null) return "absent";
   if (file.modifiedAt === file.currentModifiedAt) return "same_time";
   return file.modifiedAt > file.currentModifiedAt ? "newer" : "older";

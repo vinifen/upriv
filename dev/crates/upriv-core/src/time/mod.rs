@@ -49,6 +49,41 @@ pub fn filename_stamp_to_iso(stamp: &str) -> Option<String> {
     ))
 }
 
+/// `YYYYMMDDHHmmss` → `YYYY-MM-DDTHH:MM:SS.000Z`, the form of every time
+/// inside a file Upriv writes. `None` when `stamp` is not 14 digits.
+pub fn filename_stamp_to_iso_millis(stamp: &str) -> Option<String> {
+    filename_stamp_to_iso(stamp).map(|iso| format!("{}.000Z", &iso[..iso.len() - 1]))
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ`, the form of every time inside a file Upriv
+/// writes → the filename stamp of its second. `None` for any other text, or a
+/// time that is no real UTC instant from 1970 on.
+pub fn iso_millis_to_filename_stamp(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let shape = bytes.len() == 24
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            10 => *byte == b'T',
+            13 | 16 => *byte == b':',
+            19 => *byte == b'.',
+            23 => *byte == b'Z',
+            _ => byte.is_ascii_digit(),
+        });
+    if !shape {
+        return None;
+    }
+    let stamp: String = [
+        &text[0..4],
+        &text[5..7],
+        &text[8..10],
+        &text[11..13],
+        &text[14..16],
+        &text[17..19],
+    ]
+    .concat();
+    filename_stamp_to_time(&stamp).map(|_| stamp)
+}
+
 /// Filename stamp `YYYYMMDDHHmmss` (UTC) → the instant it names. `None` when
 /// `stamp` is not 14 digits of a real UTC date and time from 1970 on.
 pub fn filename_stamp_to_time(stamp: &str) -> Option<SystemTime> {
@@ -185,5 +220,34 @@ mod tests {
         );
         assert_eq!(filename_stamp_to_iso("2026052912000"), None);
         assert_eq!(filename_stamp_to_iso("2026052912000a"), None);
+    }
+
+    #[test]
+    fn a_time_inside_a_file_and_its_filename_stamp_name_the_same_second() {
+        assert_eq!(
+            filename_stamp_to_iso_millis("20260529120000").as_deref(),
+            Some("2026-05-29T12:00:00.000Z")
+        );
+        assert_eq!(
+            iso_millis_to_filename_stamp("2026-05-29T12:00:00.010Z").as_deref(),
+            Some("20260529120000")
+        );
+        assert_eq!(
+            iso_millis_to_filename_stamp(&utc_timestamp_iso_millis()).map(|stamp| stamp.len()),
+            Some(14)
+        );
+        for wrong in [
+            "",
+            "2026-05-29T12:00:00Z",
+            "2026-05-29T12:00:00.010+00:00",
+            "2026-05-29 12:00:00.010Z",
+            "2026-13-29T12:00:00.010Z",
+            "2026-02-30T12:00:00.010Z",
+            "1969-12-31T23:59:59.999Z",
+            "2026-05-29T12:00:00.01xZ",
+            "20260529120000",
+        ] {
+            assert_eq!(iso_millis_to_filename_stamp(wrong), None, "{wrong}");
+        }
     }
 }

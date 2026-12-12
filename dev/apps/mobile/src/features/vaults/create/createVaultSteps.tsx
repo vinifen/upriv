@@ -89,6 +89,8 @@ interface StepProps extends Partial<CreateVaultStepFocusProps> {
   errors: readonly CreateVaultValidationCode[];
   onChange: (patch: Partial<CreateVaultDraft>) => void;
   groups?: readonly VaultGroup[];
+  /** The groups did not load: the group fields stay off. */
+  groupsUnavailable?: boolean;
   includeHidden?: boolean;
   /** The folder lists of a new vault: the app's lists and this device; nothing saved yet. */
   lists?: VaultListsContext;
@@ -317,8 +319,13 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
       {importKeepSettingsApplies(draft) ? (
         <SwitchRow
           label={t("vault.create.keep_settings")}
-          hint={t("vault.create.keep_settings_hint")}
+          hint={t(
+            draft.importSettingsTooNew
+              ? "vault.create.keep_settings_too_new"
+              : "vault.create.keep_settings_hint",
+          )}
           value={draft.importKeepSettings}
+          disabled={draft.importSettingsTooNew}
           onValueChange={(importKeepSettings) => onChange({ importKeepSettings })}
         />
       ) : null}
@@ -378,6 +385,8 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               zipLayout: null,
               importZipRejected: false,
               importZipProbeFailed: false,
+              importZipTooNew: false,
+              importSettingsTooNew: false,
               ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
             })
           }
@@ -401,6 +410,8 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               zipLayout: null,
               importZipRejected: false,
               importZipProbeFailed: false,
+              importZipTooNew: false,
+              importSettingsTooNew: false,
               password: "",
               passwordConfirm: "",
               ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
@@ -506,7 +517,7 @@ function CreateVaultPasswordStep({
     [draft.displayName],
   );
   const passwordGen = useGeneratePassword({
-    length: passwordSettings.vault_length,
+    length: passwordSettings.generated_vault_length,
     vaultText,
     avoidPassword: draft.archivePassword,
     onGenerated: (password) => {
@@ -673,6 +684,7 @@ function CreateVaultGeneralStep({
   errors,
   onChange,
   groups = NO_VAULT_GROUPS,
+  groupsUnavailable = false,
   includeHidden = false,
   lists,
 }: StepProps) {
@@ -755,7 +767,7 @@ function CreateVaultGeneralStep({
             label={t("vault.group.assignment.section")}
             value={groupSelectValue}
             options={groupOptions}
-            disabled={creatingGroup}
+            disabled={groupsUnavailable || creatingGroup}
             onChange={(nextId) => {
               if (!nextId) {
                 onChange({ groupMode: "none", groupId: "", groupName: "" });
@@ -773,6 +785,7 @@ function CreateVaultGeneralStep({
           <FieldLabel>{t("modal.settings.field.group.new_name")}</FieldLabel>
           <ThemedInput
             value={draft.groupName}
+            disabled={groupsUnavailable}
             maxLength={VAULT_DISPLAY_NAME_MAX_LENGTH}
             autoCorrect={false}
             spellCheck={false}

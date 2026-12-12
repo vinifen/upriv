@@ -24,6 +24,7 @@ import {
   BACKUP_CLOSE_TOAST_MS,
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
+  persistenceSkippedToastKey,
   type BackupFailureReason,
   type CloseVaultOutcome,
   touchVaultLastAccessed,
@@ -77,7 +78,7 @@ import {
   useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
-  usePlainRemoveJob,
+  usePlainLeftoverRemoveJob,
   useVaultPipelineRun,
 } from "@upriv/shared/react";
 import { useFileManager } from "@/features/vaults/file-manager";
@@ -88,7 +89,7 @@ import {
   rpcVaultUnlockedDestination,
   rpcVaultPlainHeld,
   rpcVaultPlainLeftover,
-  rpcVaultPlainRemove,
+  rpcVaultPlainLeftoverRemove,
   rpcVaultPlainSync,
 } from "@/lib/rpc";
 import { useVaultAutoClose } from "./useVaultAutoClose";
@@ -175,7 +176,7 @@ export function useVaultLifecycle({
   const closeStartedWhileOpenRef = useRef(new Map<string, boolean>());
   const submittingRef = useRef(false);
   const [recoveryVaultId, setRecoveryVaultId] = useState<string | null>(null);
-  const plainRemove = usePlainRemoveJob(rpcVaultPlainRemove, jobs, {
+  const plainLeftoverRemove = usePlainLeftoverRemoveJob(rpcVaultPlainLeftoverRemove, jobs, {
     onRemoved: (vaultId, wipe) => {
       if (wipe.kept > 0) {
         showToast(t("toast.recovery_incomplete"));
@@ -191,7 +192,7 @@ export function useVaultLifecycle({
     onStopRefused: (_vaultId, error) =>
       showToast(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
   });
-  const { start: startPlainRemove } = plainRemove;
+  const { start: startPlainLeftoverRemove } = plainLeftoverRemove;
   const [credentialBusy, setCredentialBusy] = useState(false);
   /** Why the unlock window's last try failed; a lack of RAM names its sizes. */
   const [credentialError, setCredentialError] = useState<ErrorMessage | null>(null);
@@ -272,9 +273,15 @@ export function useVaultLifecycle({
   const plainCloseRef = useRef<Map<string, PlainCloseSummary | null>>(new Map());
   const backupFailureRef = useRef<Map<string, BackupFailureReason>>(new Map());
   const backupSwitchesRef = useRef<Map<string, FolderSwitch[]>>(new Map());
-  /** Why each close backed up files that did not change, where the zip went, and what it kept. */
+  /**
+   * Why each close backed up files that did not change, where the zip went,
+   * what it kept, and whether it left the records as they were.
+   */
   const backupReasonRef = useRef<
-    Map<string, Pick<CloseVaultOutcome, "backupReason" | "backupFolder" | "backupKept">>
+    Map<
+      string,
+      Pick<CloseVaultOutcome, "backupReason" | "backupFolder" | "backupKept" | "persistenceSkipped">
+    >
   >(new Map());
 
   /** A vault's name for a toast, by id. */
@@ -577,7 +584,7 @@ export function useVaultLifecycle({
             setLifecycleRequest(null);
           }
           pipelineBackgroundRef.current = false;
-          showToast(t("error.job_cancelled"));
+          showToast(t("error.job_stopped"));
         },
       });
     },
@@ -678,7 +685,7 @@ export function useVaultLifecycle({
         onStopped: () => {
           hooks.onRemoved();
           dismissToast();
-          showToast(t("error.job_cancelled"));
+          showToast(t("error.job_stopped"));
         },
       });
     },
@@ -816,6 +823,14 @@ export function useVaultLifecycle({
               } else {
                 revealClosed(vaultId, source === "auto_close");
               }
+              // A close that left the records as they were wrote no backup: told even in a Close all.
+              if (backupReason?.persistenceSkipped) {
+                showToast(
+                  t(persistenceSkippedToastKey(backupReason.persistenceSkipped), { name }),
+                  BACKUP_CLOSE_TOAST_MS,
+                );
+                return;
+              }
               if (backupFailure) {
                 showToast(
                   t(backupCloseFailureToastKey(backupFailure), { name }),
@@ -826,7 +841,7 @@ export function useVaultLifecycle({
               // Data lost on the disk is told even in a Close all.
               if (backupReason && backupReason.backupKept > 0) {
                 showToast(
-                  t("toast.backup_on_close.kept_lost_data", { name }),
+                  t("toast.backup_on_lock.kept_lost_data", { name }),
                   BACKUP_CLOSE_TOAST_MS,
                 );
                 return;
@@ -998,7 +1013,7 @@ export function useVaultLifecycle({
         }
         if (!importCloseNoticeRef.current.has(vault.id)) {
           importCloseNoticeRef.current.add(vault.id);
-          showIdleNotice(t("toast.auto_close_after_import", { name: vault.displayName }));
+          showIdleNotice(t("toast.auto_lock_after_import", { name: vault.displayName }));
         }
         return "wait";
       }
@@ -1047,7 +1062,7 @@ export function useVaultLifecycle({
       const message = idleWarningText(
         warnings,
         (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
-        (name, secondsLeft) => t("warning.auto_close_soon", { name, seconds: String(secondsLeft) }),
+        (name, secondsLeft) => t("warning.auto_lock_soon", { name, seconds: String(secondsLeft) }),
       );
       if (!message) return true;
       leaveFullscreen();
@@ -1158,7 +1173,7 @@ export function useVaultLifecycle({
       const entry = getEntry(vaultId);
       const intent = entry ? fileManagerDismissIntent(entry) : "dismiss";
       if (intent === "import_in_progress") {
-        showToast(t("toast.close_now_import_running"));
+        showToast(t("toast.lock_now_import_running"));
         return;
       }
       const unsaved = intent === "unsaved";
@@ -1194,7 +1209,7 @@ export function useVaultLifecycle({
         return;
       }
       if (getEntry(vault.id)?.importInFlight) {
-        showToast(t("toast.close_now_import_running"));
+        showToast(t("toast.lock_now_import_running"));
         return;
       }
       closeVaultNow(vault.id);
@@ -1250,7 +1265,7 @@ export function useVaultLifecycle({
         setClosePrompt({ blocker: "import", vaultIds: importing, all: importing.length > 1 });
       }
       if (started > 1) {
-        showToast(t("toast.close_all_queued", { count: String(started) }));
+        showToast(t("toast.lock_all_queued", { count: String(started) }));
         return;
       }
       if (started === 1 && alreadyRunning) {
@@ -1414,7 +1429,7 @@ export function useVaultLifecycle({
     [closingHold.holdIds, pipeline.closingVaultIds],
   );
 
-  const plainRemoveJob = plainRemove.job;
+  const plainLeftoverRemoveJob = plainLeftoverRemove.job;
   const rowWork = useMemo(() => {
     const work: Record<string, VaultRowWork> = {};
     // Waiting here, not sent yet: Stop drops it from the queue. A close has no Stop.
@@ -1437,15 +1452,15 @@ export function useVaultLifecycle({
       const timed = runKind !== "open" || (mode !== undefined && storageModeIsPlaintext(mode));
       work[run.vaultId] = vaultRowJobWork({ ...run, timed });
     }
-    if (plainRemoveJob) {
-      work[plainRemoveJob.vaultId] = vaultRowJobWork({
-        startedAt: plainRemoveJob.startedAt,
-        stoppable: plainRemoveJob.progress?.stoppable ?? true,
-        stoppingSince: plainRemoveJob.stoppingSince,
+    if (plainLeftoverRemoveJob) {
+      work[plainLeftoverRemoveJob.vaultId] = vaultRowJobWork({
+        startedAt: plainLeftoverRemoveJob.startedAt,
+        stoppable: plainLeftoverRemoveJob.progress?.stoppable ?? true,
+        stoppingSince: plainLeftoverRemoveJob.stoppingSince,
       });
     }
     return work;
-  }, [pipeline.queued, pipeline.run?.kind, pipeline.runWork, plainRemoveJob, vaults]);
+  }, [pipeline.queued, pipeline.run?.kind, pipeline.runWork, plainLeftoverRemoveJob, vaults]);
 
   /** Stop an open or a create (waiting or running), or the removal of a leftover folder. */
   const stopVaultWork = useCallback(
@@ -1454,9 +1469,9 @@ export function useVaultLifecycle({
         pipeline.stop(vaultId);
         return;
       }
-      if (plainRemove.job?.vaultId === vaultId) plainRemove.stop();
+      if (plainLeftoverRemove.job?.vaultId === vaultId) plainLeftoverRemove.stop();
     },
-    [pipeline, plainRemove],
+    [pipeline, plainLeftoverRemove],
   );
 
   const cancelLifecycle = useCallback(() => {
@@ -1503,10 +1518,10 @@ export function useVaultLifecycle({
       }
 
       // The wipe runs on the row; the window has nothing left to wait for.
-      if (startPlainRemove(vaultId)) setRecoveryVaultId(null);
+      if (startPlainLeftoverRemove(vaultId)) setRecoveryVaultId(null);
       else showToast(t("toast.pipeline_busy"));
     },
-    [pipeline, recoveryVaultId, setLifecycleRequest, showToast, startPlainRemove, t],
+    [pipeline, recoveryVaultId, setLifecycleRequest, showToast, startPlainLeftoverRemove, t],
   );
 
   /**
@@ -1614,7 +1629,7 @@ export function useVaultLifecycle({
     handleRecoveryAction,
     cancelRecovery: () => setRecoveryVaultId(null),
     /** The wipe of a leftover folder in flight; its row shows `recovering`. */
-    plainRemoveJob: plainRemove.job,
+    plainLeftoverRemoveJob: plainLeftoverRemove.job,
     /** The clock and the Stop of the open, create, close, and wipe this hook runs, by vault. */
     rowWork,
     stopVaultWork,

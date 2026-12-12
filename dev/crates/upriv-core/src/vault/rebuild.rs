@@ -12,7 +12,7 @@
 //! - A pending password change settles first, as at an open
 //!   ([`settle_pending`]).
 //! - A header and an index that open together leave nothing to rebuild
-//!   ([`UprivError::VaultIndexReadable`]): a rebuild would lose what only
+//!   ([`UprivError::VaultRebuildNotNeeded`]): a rebuild would lose what only
 //!   that index holds.
 //! - Before the tree step, a header older than one blob's key copy is not
 //!   used: when the password opens that key copy, the header is read back
@@ -26,8 +26,8 @@
 //!   newest backup that names it, and the tree is sealed. No blob is moved,
 //!   rewritten, or deleted, and no header or index file the rebuild replaces
 //!   is overwritten: they are what failed. A blob nothing names, or whose
-//!   path a newer file took, stays in `data/`, and the next open sets it
-//!   aside in `held/`.
+//!   path a newer file took, stays in `data/`, and the next open moves it to
+//!   `unclaimed/`.
 //! - The rebuild takes out and erases nothing. In a mode that overwrites,
 //!   every file of the tree it seals joins the rewritten list, and the
 //!   positions list it writes after the seal marks each one `old`; in Don't
@@ -62,7 +62,7 @@ use super::closed_store::{
 use super::header_commit::{commit_header, next_generation, record_commit, CommitRecord};
 use super::password_change::{settle_pending, SettledPending};
 use super::persistence::{record_store_rewritten, recorded_files_bytes};
-use super::release::release_setting;
+use super::release::overwrite_mode;
 use super::wipe::PreviousCopies;
 
 /// What a rebuild put back.
@@ -76,9 +76,9 @@ pub struct VaultRebuild {
     pub tree_rebuilt: bool,
     /// Files placed in the tree.
     pub files: u64,
-    /// Blobs left for the next open to set aside for review: one nothing
-    /// names, or whose path a newer file took.
-    pub set_aside: u64,
+    /// Blobs left for the next open to move to `unclaimed/` for review: one
+    /// nothing names, or whose path a newer file took.
+    pub unclaimed: u64,
     /// The copy of `store/` written before the tree step, by its file name.
     pub copy: Option<String>,
     /// Why no copy was written before the tree step.
@@ -161,9 +161,9 @@ fn start(
 ) -> Result<Start> {
     let store_dir = vault_dir.join(crate::paths::STORE_DIR_NAME);
     match unlocked {
-        Ok(Unlock::Steady(_)) => Err(UprivError::VaultIndexReadable),
+        Ok(Unlock::Steady(_)) => Err(UprivError::VaultRebuildNotNeeded),
         Ok(Unlock::Pending(pending)) => match settle_pending(vault_dir, vault_id, pending)? {
-            SettledPending::Settled(_) => Err(UprivError::VaultIndexReadable),
+            SettledPending::Settled(_) => Err(UprivError::VaultRebuildNotNeeded),
             SettledPending::IndexLost(pending) => {
                 let crate::store::OpenedHeader { header, keys, kek } = *pending;
                 let generation = next_generation(&store_dir, &header)?;
@@ -266,7 +266,7 @@ fn finish_header_only(mut store: ClosedStore) -> Result<VaultRebuild> {
             .iter()
             .filter(|node| node.as_file().is_some())
             .count() as u64,
-        set_aside: 0,
+        unclaimed: 0,
         copy: None,
         copy_skipped: None,
         storage_reset: false,
@@ -363,7 +363,7 @@ fn tree_step(
         header_restored: tree.from == HeaderFrom::KeyCopies,
         tree_rebuilt: true,
         files: rebuilt.placed as u64,
-        set_aside: (rebuilt.left + rebuilt.unnamed) as u64,
+        unclaimed: (rebuilt.left + rebuilt.unnamed) as u64,
         copy,
         copy_skipped,
         storage_reset,
@@ -373,10 +373,10 @@ fn tree_step(
 /// In a mode that overwrites, every file of the tree `index` the rebuild
 /// seals joins the rewritten list: the session before the loss may have
 /// left pieces in its blobs that no record names, so the next normal close
-/// overwrites each one's dead spans. True in such a mode. The vault's setting
-/// is read now.
+/// overwrites each one's dead spans. True in such a mode. The vault's
+/// Overwriting mode is read now.
 fn note_rewritten(vault_dir: &Path, index: &mut VaultIndex) -> bool {
-    let overwrites = release_setting(vault_dir).mode.overwrites();
+    let overwrites = overwrite_mode(vault_dir).overwrites();
     if overwrites {
         index.note_all_rewritten();
     }
@@ -408,12 +408,12 @@ fn reset_storage_copy(vault_dir: &Path, vault_id: &str) -> bool {
         return false;
     };
     let storage_reset = !config.storage.is_default();
-    let confirm_reset = !config.unlocked_folder.confirm;
+    let confirm_reset = !config.unlocked_folder.confirm_changes;
     if !storage_reset && !confirm_reset {
         return false;
     }
     config.storage = VaultStorage::default();
-    config.unlocked_folder.confirm = true;
+    config.unlocked_folder.confirm_changes = true;
     if crate::config::save_vault_config(vault_dir, &config).is_err() {
         log_event(
             LogLevel::Warn,
@@ -457,7 +457,7 @@ mod tests {
 
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::session::cancel_job;
+    use crate::session::stop_job;
     use crate::store::{
         open_store, VaultHeader, ARGON2_LANES, CHUNK_SIZE, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
         INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
@@ -465,8 +465,8 @@ mod tests {
     use crate::test_support::{backup_rows, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF};
     use crate::vault::fs::fs_full_tree;
     use crate::vault::{
-        change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete,
-        fs_held_list, fs_held_restore, fs_mkdir, fs_read_file, fs_write_file, list_backups,
+        change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete, fs_mkdir,
+        fs_read_file, fs_unclaimed_list, fs_unclaimed_put_back, fs_write_file, list_backups,
         open_vault,
     };
 
@@ -575,7 +575,7 @@ mode = "encrypted_dir"
         let rebuilt = rebuild_now(&root, PW).unwrap();
         assert!(rebuilt.tree_rebuilt);
         assert!(!rebuilt.header_restored);
-        assert_eq!(rebuilt.set_aside, 0);
+        assert_eq!(rebuilt.unclaimed, 0);
         assert!(rebuilt.files >= 3);
         assert!(rebuilt.copy.is_some());
         assert_eq!(
@@ -597,7 +597,7 @@ mode = "encrypted_dir"
         let tree = fs_full_tree(&root, "notes").unwrap();
         let top = tree.children.unwrap_or_default();
         assert!(top.iter().any(|child| child.name == "docs"));
-        assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -767,7 +767,7 @@ mode = "encrypted_dir"
         let before = saves(&root);
         assert!(matches!(
             rebuild_now(&root, PW),
-            Err(UprivError::VaultIndexReadable)
+            Err(UprivError::VaultRebuildNotNeeded)
         ));
         assert_eq!(saves(&root), before);
     }
@@ -783,17 +783,17 @@ mode = "encrypted_dir"
             Err(UprivError::WrongPassword)
         ));
         let id = test_job_id();
-        cancel_job(&id).unwrap();
+        stop_job(&id).unwrap();
         assert!(matches!(
             rebuild_vault(&root, "notes", PW, &id),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert_eq!(saves(&root), before);
         assert_eq!(crate::host_fs::read(&primary).unwrap(), b"torn primary");
     }
 
     #[test]
-    fn the_newer_record_takes_a_path_and_the_older_blob_is_set_aside() {
+    fn the_newer_record_takes_a_path_and_the_older_blob_is_unclaimed() {
         let (_tmp, root) = notes();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"older").unwrap();
@@ -811,24 +811,24 @@ mode = "encrypted_dir"
         lose_index(&root);
 
         let rebuilt = rebuild_now(&root, PW).unwrap();
-        assert_eq!(rebuilt.set_aside, 1);
+        assert_eq!(rebuilt.unclaimed, 1);
         open_vault(&root, "notes", PW).unwrap();
         assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"newer");
-        // The next open set the older one aside, named by its own record.
-        let held = fs_held_list(&root, "notes").unwrap();
-        assert_eq!(held.len(), 1);
-        assert_eq!(held[0].file.as_ref().unwrap().path, "/a.txt");
-        let (restored, _) =
-            fs_held_restore(&root, "notes", std::slice::from_ref(&held[0].name)).unwrap();
+        // The next open moved the older one to `unclaimed/`, named by its own record.
+        let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert_eq!(unclaimed.len(), 1);
+        assert_eq!(unclaimed[0].file.as_ref().unwrap().path, "/a.txt");
+        let names = std::slice::from_ref(&unclaimed[0].name);
+        let (put_back, _) = fs_unclaimed_put_back(&root, "notes", names).unwrap();
         assert_eq!(
-            fs_read_file(&root, "notes", &restored[0]).unwrap(),
+            fs_read_file(&root, "notes", &put_back[0]).unwrap(),
             b"older"
         );
         close_vault(&root, "notes").unwrap();
     }
 
     #[test]
-    fn a_file_where_a_newer_file_stands_on_its_folder_is_set_aside() {
+    fn a_file_where_a_newer_file_stands_on_its_folder_is_unclaimed() {
         let (_tmp, root) = notes();
         open_vault(&root, "notes", PW).unwrap();
         fs_mkdir(&root, "notes", "/x").unwrap();
@@ -844,7 +844,7 @@ mode = "encrypted_dir"
         crate::host_fs::write(&under, &under_bytes).unwrap();
         lose_index(&root);
 
-        assert_eq!(rebuild_now(&root, PW).unwrap().set_aside, 1);
+        assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 1);
         reads(&root, PW, "/x", b"a file now");
     }
 
@@ -872,7 +872,7 @@ mode = "encrypted_dir"
         strip_records(&root, "docs/a.txt");
         lose_index(&root);
 
-        assert_eq!(rebuild_now(&root, PW).unwrap().set_aside, 0);
+        assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 0);
         reads(&root, PW, "/docs/a.txt", b"named by a backup");
     }
 
@@ -919,15 +919,15 @@ mode = "encrypted_dir"
         lose_index(&root);
 
         let rebuilt = rebuild_now(&root, PW).unwrap();
-        assert_eq!(rebuilt.set_aside, 1);
+        assert_eq!(rebuilt.unclaimed, 1);
         open_vault(&root, "notes", PW).unwrap();
         assert_eq!(
             fs_read_file(&root, "notes", "/a.txt").unwrap(),
             b"its record is behind a cut"
         );
-        let held = fs_held_list(&root, "notes").unwrap();
-        assert_eq!(held.len(), 1);
-        assert!(held[0].file.is_none());
+        let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert_eq!(unclaimed.len(), 1);
+        assert!(unclaimed[0].file.is_none());
         close_vault(&root, "notes").unwrap();
     }
 
@@ -1000,7 +1000,7 @@ mode = "encrypted_dir"
         strip_records(&root, "docs/a.txt");
         lose_index(&root);
 
-        assert_eq!(rebuild_now(&root, PW).unwrap().set_aside, 0);
+        assert_eq!(rebuild_now(&root, PW).unwrap().unclaimed, 0);
         reads(&root, PW, "/docs/a.txt", b"named on the drive");
     }
 

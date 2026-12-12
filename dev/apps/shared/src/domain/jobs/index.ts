@@ -16,4 +16,4 @@ export {
   type JobProgressStage,
   type JobStep,
 } from "./progress";
-export { JOB_ERROR_CODES, isJobCancelled, isJobErrorCode, jobErrorI18nKey } from "./errors";
+export { JOB_ERROR_CODES, isJobErrorCode, isJobStopped, jobErrorI18nKey } from "./errors";

@@ -38,7 +38,7 @@ export function InfoFieldList({ fields }: InfoFieldListProps) {
                 />
               ) : (
                 <>
-                  <span className="min-w-0 flex-1 break-all font-mono text-sm text-on-surface">
+                  <span className="min-w-0 flex-1 whitespace-pre-line break-all font-mono text-sm text-on-surface">
                     {field.href ? (
                       <a href={field.href} target="_blank" rel="noreferrer" className="underline">
                         {field.value}

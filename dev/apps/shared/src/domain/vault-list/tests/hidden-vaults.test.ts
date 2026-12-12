@@ -27,16 +27,14 @@ import { vaultListItemFixture } from "./fixtures";
 
 const t: InfoTranslate = (key) => key;
 
-function group(
-  partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "groupedVaults">,
-): VaultGroup {
+function group(partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "vaults">): VaultGroup {
   return {
     displayName: partial.id,
     order: 0,
     collapsed: false,
     hidden: false,
-    groupedVaultSort: "order",
-    groupedVaultSortDirection: "asc",
+    vaultSort: "order",
+    vaultSortDirection: "asc",
     ...partial,
   };
 }
@@ -66,11 +64,11 @@ describe("hidden vaults", () => {
   it("omits hidden grouped vaults and does not let search match their name", () => {
     const rows = applyVaultListHierarchySort(
       [visible, hidden],
-      [group({ id: "work", groupedVaults: ["notes", "secret"] })],
+      [group({ id: "work", vaults: ["notes", "secret"] })],
       DEFAULT_VAULT_LIST_SORT,
     );
     const work = rows.find((row) => row.kind === "group" && row.group.id === "work");
-    expect(work?.kind === "group" ? work.groupedVaults.map((v) => v.id) : []).toEqual(["notes"]);
+    expect(work?.kind === "group" ? work.vaults.map((v) => v.id) : []).toEqual(["notes"]);
     expect(work?.kind === "group" ? work.hiddenVaultCount : -1).toBe(1);
     expect(filterVaultListRowsBySearch(rows, "secret")).toEqual([]);
   });
@@ -78,22 +76,19 @@ describe("hidden vaults", () => {
   it("puts hidden vaults back when show-hidden is on", () => {
     const rows = applyVaultListHierarchySort(
       [visible, hidden],
-      [group({ id: "work", groupedVaults: ["notes", "secret"] })],
+      [group({ id: "work", vaults: ["notes", "secret"] })],
       DEFAULT_VAULT_LIST_SORT,
       { showHiddenVaults: true },
     );
     const work = rows.find((row) => row.kind === "group" && row.group.id === "work");
-    expect(work?.kind === "group" ? work.groupedVaults.map((v) => v.id) : []).toEqual([
-      "notes",
-      "secret",
-    ]);
+    expect(work?.kind === "group" ? work.vaults.map((v) => v.id) : []).toEqual(["notes", "secret"]);
     expect(work?.kind === "group" ? work.hiddenVaultCount : -1).toBe(0);
   });
 
   it("omits a hidden group unless show-hidden is on", () => {
     const rows = applyVaultListHierarchySort(
       [visible],
-      [group({ id: "secrets", groupedVaults: ["notes"], hidden: true })],
+      [group({ id: "secrets", vaults: ["notes"], hidden: true })],
       DEFAULT_VAULT_LIST_SORT,
     );
     expect(rows.some((row) => row.kind === "group")).toBe(false);
@@ -104,7 +99,7 @@ describe("hidden vaults", () => {
   it("shows a hidden group when show-hidden is on", () => {
     const rows = applyVaultListHierarchySort(
       [visible],
-      [group({ id: "secrets", groupedVaults: ["notes"], hidden: true })],
+      [group({ id: "secrets", vaults: ["notes"], hidden: true })],
       DEFAULT_VAULT_LIST_SORT,
       { showHiddenVaults: true },
     );
@@ -126,7 +121,15 @@ describe("hidden vaults", () => {
         app: { version: "0.1.0-beta", distribution: "dev", versionOffline: true },
         device: { id: null, system: "linux", os: null },
         osNames: {},
-        root: { status: "found", rootPath: "/data", source: "default" },
+        root: {
+          status: "found",
+          rootPath: "/data",
+          source: "default",
+          fileNotices: [],
+          tooNew: [],
+        },
+        quarantinedFiles: [],
+        tooNew: [],
         dataFolders: { groups: {}, osNames: {}, defaultFolder: "/data", explicit: null },
         dataFolderBytes: "measuring",
         inventory: { vaultsTotal: 1, vaultsOpen: 0, groupsTotal: 0 },

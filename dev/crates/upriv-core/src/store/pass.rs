@@ -2,12 +2,12 @@
 //!
 //! [`VaultIndex::key_copies_due`] means some blob's key copy is behind the
 //! header. A pass walks the blobs of `data/` the tree names and the blobs of
-//! `held/`, and for each whose key copy is behind it writes the header's over
+//! `unclaimed/`, and for each whose key copy is behind it writes the header's over
 //! it; the caller flushes each and, at the end, seals `key_copies_due` off.
-//! It covers the held blobs with no file too, so no blob keeps an earlier key
-//! or cost. It never touches a key copy above the header's, or one of another
-//! vault. It reads only the first 72 bytes of a blob before it writes, and
-//! skips a key copy that is already good.
+//! It covers the unclaimed blobs with no file too, so no blob keeps an earlier key
+//! or cost. It never touches a key copy above the header's, one a newer
+//! Upriv wrote, or one of another vault. It reads only the first 76 bytes of
+//! a blob before it writes, and skips a key copy that is already good.
 //!
 //! Writing a key copy needs no password, but the copy of a blob whose flush
 //! failed and the seal at the end need the keys, so a pass runs only where
@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use super::chunk::blob_path;
-use super::held::{held_blob_id, held_dir};
 use super::index::VaultIndex;
 use super::key_copy::{read_prefix, write_key_copy};
 use super::keys::Keyring;
+use super::unclaimed::{unclaimed_blob_id, unclaimed_dir};
 use crate::error::Result;
 
 /// One blob a pass visits.
@@ -30,11 +30,11 @@ use crate::error::Result;
 pub(crate) struct PassTarget {
     pub path: PathBuf,
     pub file_id: Uuid,
-    /// The vault's own blob: a file names it, or it is held with its file.
+    /// The vault's own blob: a file names it, or it is unclaimed with its file.
     /// One whose key copy does not read is written only then.
     pub ours: bool,
-    /// A blob of `held/`.
-    pub held: bool,
+    /// A blob of `unclaimed/`.
+    pub unclaimed: bool,
 }
 
 /// What [`pass_one`] did with a blob.
@@ -51,7 +51,7 @@ pub(crate) enum PassStep {
 }
 
 /// The blobs a pass visits: each blob of a file of `index` with data, then
-/// each held blob, by name. Blobs the index released are left out: the first
+/// each unclaimed blob, by name. Blobs the index released are left out: the first
 /// seal that flushes deletes them.
 pub(crate) fn pass_targets(store_dir: &Path, index: &VaultIndex) -> Vec<PassTarget> {
     let mut targets = Vec::new();
@@ -67,20 +67,20 @@ pub(crate) fn pass_targets(store_dir: &Path, index: &VaultIndex) -> Vec<PassTarg
                 path,
                 file_id: id,
                 ours: true,
-                held: false,
+                unclaimed: false,
             });
         }
     }
-    let held = held_dir(store_dir);
-    for entry in &index.held {
-        let Some(id) = held_blob_id(&entry.name) else {
+    let unclaimed = unclaimed_dir(store_dir);
+    for entry in &index.unclaimed {
+        let Some(id) = unclaimed_blob_id(&entry.name) else {
             continue;
         };
         targets.push(PassTarget {
-            path: held.join(&entry.name),
+            path: unclaimed.join(&entry.name),
             file_id: id,
             ours: entry.file.is_some(),
-            held: true,
+            unclaimed: true,
         });
     }
     targets
@@ -91,12 +91,14 @@ pub(crate) fn pass_targets(store_dir: &Path, index: &VaultIndex) -> Vec<PassTarg
 pub(crate) fn pass_one(target: &PassTarget, keys: &Keyring) -> Result<PassStep> {
     let generation = keys.block().generation;
     match read_prefix(&target.path) {
-        Some(prefix) if prefix.identity != keys.identity() => return Ok(PassStep::Skipped),
-        Some(prefix) if prefix.generation == generation => return Ok(PassStep::Good),
-        Some(prefix) if prefix.generation > generation => return Ok(PassStep::Skipped),
-        Some(_) => {}
-        None if !target.ours => return Ok(PassStep::Skipped),
-        None => {}
+        // A newer Upriv's key copy reads as one of a newer generation.
+        Err(_) => return Ok(PassStep::Skipped),
+        Ok(Some(prefix)) if prefix.identity != keys.identity() => return Ok(PassStep::Skipped),
+        Ok(Some(prefix)) if prefix.generation == generation => return Ok(PassStep::Good),
+        Ok(Some(prefix)) if prefix.generation > generation => return Ok(PassStep::Skipped),
+        Ok(Some(_)) => {}
+        Ok(None) if !target.ours => return Ok(PassStep::Skipped),
+        Ok(None) => {}
     }
     let mut file =
         match crate::paths::open_nofollow(&target.path, crate::paths::NofollowMode::ReadWrite) {
@@ -136,17 +138,21 @@ mod tests {
 
         // A key copy behind the header: the generation below it.
         let mut behind = before.clone();
-        behind[64..68].copy_from_slice(&0u32.to_le_bytes());
+        behind[68..72].copy_from_slice(&0u32.to_le_bytes());
         crate::host_fs::write(&target.path, &behind).unwrap();
         assert_eq!(pass_one(target, &opened.keys).unwrap(), PassStep::Wrote);
         assert_eq!(crate::host_fs::read(&target.path).unwrap(), before);
 
-        // Above the header: left as it is.
+        // Above the header, or a newer Upriv's: left as it is.
         let mut above = before.clone();
-        above[64..68].copy_from_slice(&9u32.to_le_bytes());
-        crate::host_fs::write(&target.path, &above).unwrap();
-        assert_eq!(pass_one(target, &opened.keys).unwrap(), PassStep::Skipped);
-        assert_eq!(crate::host_fs::read(&target.path).unwrap(), above);
+        above[68..72].copy_from_slice(&9u32.to_le_bytes());
+        let mut newer = before.clone();
+        newer[4..8].copy_from_slice(&2u32.to_le_bytes());
+        for left in [above, newer] {
+            crate::host_fs::write(&target.path, &left).unwrap();
+            assert_eq!(pass_one(target, &opened.keys).unwrap(), PassStep::Skipped);
+            assert_eq!(crate::host_fs::read(&target.path).unwrap(), left);
+        }
 
         // Torn: the vault's own blob gets the header's again; one not known
         // to be the vault's is left.

@@ -5,93 +5,152 @@ mod types;
 
 use std::path::{Path, PathBuf};
 
+use crate::config::tolerant::{
+    parse_carried_toml, read_json_object, read_toml_file, refuse_newer_toml, settings_file_text,
+    FileKind, FileRead, FileShape, Fixes,
+};
 use crate::error::{Result, UprivError};
+use crate::folder_list::model::prepare_groups;
 
 pub(crate) use types::clamp_clipboard_clear_minutes;
 pub use types::{
-    AutoCloseWhenBusy, VaultArchiveMode, VaultAutoCloseSection, VaultBackupMode,
+    AutoCloseWhenBusy, SevenZipCompression, VaultAutoCloseSection, VaultBackupRetention,
     VaultBackupSection, VaultClipboardSection, VaultConfig, VaultDeletingSection,
     VaultFileManagerSection, VaultIdentitySection, VaultImportingSection, VaultSecuritySection,
-    VaultSevenZipSection, VaultWipePattern, CLIPBOARD_CLEAR_MINUTES_MAX,
-    CLIPBOARD_CLEAR_MINUTES_MIN, DEFAULT_CLIPBOARD_CLEAR_MINUTES,
+    VaultSevenZipSection, CLIPBOARD_CLEAR_MINUTES_MAX, CLIPBOARD_CLEAR_MINUTES_MIN,
+    DEFAULT_CLIPBOARD_CLEAR_MINUTES,
 };
 
 const CONFIG_FILE_NAME: &str = "config.toml";
 
-/// Comment prepended when writing `vaults/<id>/config.toml`.
-pub const VAULT_CONFIG_TOML_GROUPS_NOTE: &str =
-    "# Group membership is not here. If this vault is in a group, see .upriv/vault_groups.toml.\n";
+/// The first line of every `config.toml`.
+const CONFIG_TITLE: &str = "# Upriv settings of this vault.";
+
+/// The layout of `config.toml` this Upriv writes, and the highest it reads.
+pub(crate) const CONFIG_FORMAT_VERSION: u32 = 1;
+
+const UNLOCKED_DEVICES: &str = "unlocked_folder.devices";
+const BACKUP_DEVICES: &str = "backup.devices";
+
+/// The marks a vault's `config.toml` carries for work that has not ended.
+const MARKS: [&str; 2] = ["deleting", "importing"];
+
+impl FileShape for VaultConfig {
+    const FILE: FileKind = FileKind::Config;
+    const FORMAT_VERSION: u32 = CONFIG_FORMAT_VERSION;
+    const DATA_MAPS: &'static [&'static str] = &[UNLOCKED_DEVICES, BACKUP_DEVICES];
+
+    /// A `[deleting]` or `[importing]` key holds its mark whatever its value
+    /// says, so a value that is no table reads as the mark with its
+    /// defaults: a delete or an import cut in half is never forgotten.
+    fn prepare(tree: &mut toml::Table, fixes: &mut Fixes) {
+        prepare_groups(tree, UNLOCKED_DEVICES, fixes);
+        prepare_groups(tree, BACKUP_DEVICES, fixes);
+        for mark in MARKS {
+            if let Some(value) = tree.get_mut(mark).filter(|value| !value.is_table()) {
+                *value = toml::Value::Table(toml::Table::new());
+                fixes.fixed(mark);
+            }
+        }
+    }
+
+    fn sanitize(&mut self, fixes: &mut Fixes) {
+        self.unlocked_folder
+            .devices
+            .sanitize(UNLOCKED_DEVICES, fixes);
+        self.backup.devices.sanitize(BACKUP_DEVICES, fixes);
+        let idle = types::clamp_idle_minutes(self.auto_close.idle_minutes);
+        if idle != self.auto_close.idle_minutes {
+            self.auto_close.idle_minutes = idle;
+            fixes.fixed("auto_close.idle_minutes");
+        }
+        let clear = types::clamp_clipboard_clear_minutes(self.clipboard.clear_minutes);
+        if clear != self.clipboard.clear_minutes {
+            self.clipboard.clear_minutes = clear;
+            fixes.fixed("clipboard.clear_minutes");
+        }
+    }
+}
 
 /// Absolute path to `vaults/<id>/config.toml`.
 pub fn vault_config_path(vault_dir: impl AsRef<Path>) -> PathBuf {
     vault_dir.as_ref().join(CONFIG_FILE_NAME)
 }
 
-/// Load `vaults/<id>/config.toml`: `[vault].id` must match the folder and a
-/// display name must be set. Other sections use their defaults when absent.
-/// A folder list is checked as a list (row numbers, a selection that names a
-/// row); its paths are checked when they are saved and when they are used.
+/// Load `vaults/<id>/config.toml` with the reader of Upriv's settings files
+/// ([`crate::config::tolerant`]): a key it does not know is ignored and a
+/// value that does not read takes its default. A missing or empty
+/// `[vault].id` reads as the folder's name, and a missing `display_name` as
+/// the name the vault's last close recorded, or else its id.
+///
+/// A missing file, one that does not parse, and an id that names another
+/// folder are [`UprivError::VaultConfigInvalid`]: the vault list brings such
+/// a folder back. A file a newer Upriv wrote is [`UprivError::FileTooNew`].
 pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
     let vault_dir = vault_dir.as_ref();
     let path = vault_config_path(vault_dir);
-    let missing = |path: &Path| UprivError::VaultConfigInvalid {
-        path: path.to_path_buf(),
-        detail: "missing config.toml".into(),
+    let invalid = |detail: &str| UprivError::VaultConfigInvalid {
+        path: path.clone(),
+        detail: detail.into(),
     };
     if !path.host_is_file() {
-        return Err(missing(&path));
+        return Err(invalid("missing config.toml"));
     }
-    // A file removed between the check and the read (outside Upriv, or under
-    // a phone's bridge that answered from what it had found before) is as
-    // missing as one the check did not find.
-    let raw = match crate::host_fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(missing(&path)),
-        Err(error) => return Err(error.into()),
-    };
-    let mut parsed = parse_vault_config_toml(&raw, &path)?;
-
-    if parsed.vault.id.trim().is_empty() {
-        return Err(UprivError::VaultConfigInvalid {
-            path,
-            detail: "[vault].id is empty".into(),
-        });
-    }
-    parsed.vault.display_name = crate::paths::normalize_stored_name(&parsed.vault.display_name);
-    if parsed.vault.display_name.is_empty() {
-        return Err(UprivError::VaultConfigInvalid {
-            path,
-            detail: "[vault].display_name is empty".into(),
-        });
-    }
-
     let dir_name = vault_dir
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    if !vault_id_matches_dir(&parsed.vault.id, &dir_name) {
-        return Err(UprivError::VaultConfigInvalid {
-            path,
-            detail: format!(
-                "[vault].id ({}) must match directory name ({dir_name})",
-                parsed.vault.id
-            ),
-        });
+    let mut config = match read_toml_file::<VaultConfig>(&path, Some(&dir_name))? {
+        FileRead::Read(config) => config,
+        FileRead::Missing => return Err(invalid("missing config.toml")),
+        FileRead::Unparsed(_) => return Err(invalid("config.toml does not parse")),
+    };
+    if config.vault.id.trim().is_empty() {
+        config.vault.id = dir_name.clone();
+    } else if !vault_id_matches_dir(&config.vault.id, &dir_name) {
+        return Err(invalid(&format!(
+            "[vault].id ({}) must match directory name ({dir_name})",
+            config.vault.id
+        )));
     }
+    config.vault.display_name = crate::paths::normalize_stored_name(&config.vault.display_name);
+    if config.vault.display_name.is_empty() {
+        config.vault.display_name =
+            recorded_display_name(vault_dir).unwrap_or_else(|| config.vault.id.clone());
+    }
+    Ok(config)
+}
 
-    Ok(parsed)
+/// The name the vault's last close recorded in `persistence.json`, read as
+/// JSON for that one key. The file is never quarantined here, and one a newer
+/// Upriv wrote gives no name.
+pub(crate) fn recorded_display_name(vault_dir: &Path) -> Option<String> {
+    let path = crate::vault::persistence_path(vault_dir);
+    let FileRead::Read(record) = read_json_object(
+        &path,
+        FileKind::Persistence,
+        crate::vault::PERSISTENCE_FORMAT_VERSION,
+    )
+    .ok()?
+    else {
+        return None;
+    };
+    let name = record.get("display_name")?.as_str()?;
+    normalize_and_validate_display_name(name).ok()
 }
 
 /// What a vault folder's `config.toml` holds, read with no check of
 /// `[vault].id` against the folder's name.
 #[derive(Debug)]
 pub(crate) enum ConfigFile {
-    /// It parses.
+    /// It reads.
     Parsed(Box<VaultConfig>),
-    /// There is none.
+    /// There is none, or it holds no key.
     Absent,
-    /// It was read whole and does not parse.
-    Invalid,
+    /// It was read whole and does not parse. Holds its text.
+    Invalid(String),
+    /// A newer Upriv wrote it: nothing may replace it.
+    TooNew,
     /// It is a link or no regular file, or reading it failed (`EIO`,
     /// `EACCES`, …): what it holds is unknown, so nothing may replace it.
     Unknown,
@@ -108,18 +167,31 @@ pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Absent,
         Err(_) => return ConfigFile::Unknown,
     }
-    let raw = match crate::host_fs::read(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Absent,
-        Err(_) => return ConfigFile::Unknown,
-    };
-    match std::str::from_utf8(&raw)
-        .ok()
-        .and_then(|text| parse_vault_config_toml(text, &path).ok())
-    {
-        Some(config) => ConfigFile::Parsed(Box::new(config)),
-        None => ConfigFile::Invalid,
+    let vault = vault_dir.file_name().map(|name| name.to_string_lossy());
+    match read_toml_file::<VaultConfig>(&path, vault.as_deref()) {
+        Ok(FileRead::Read(config)) => ConfigFile::Parsed(Box::new(config)),
+        Ok(FileRead::Missing) => ConfigFile::Absent,
+        Ok(FileRead::Unparsed(text)) => ConfigFile::Invalid(text),
+        Err(UprivError::FileTooNew { .. }) => ConfigFile::TooNew,
+        Err(_) => ConfigFile::Unknown,
     }
+}
+
+/// The marks the text of a `config.toml` that does not parse still shows: a
+/// line that, trimmed, starts with `[deleting]` or `[importing]`. The
+/// defaults written in its place carry them, with their own defaults, so a
+/// delete or an import cut in half is never forgotten.
+pub(crate) fn marks_in_text(
+    text: &str,
+) -> (Option<VaultDeletingSection>, Option<VaultImportingSection>) {
+    let has = |mark: &str| {
+        text.lines()
+            .any(|line| line.trim().starts_with(&format!("[{mark}]")))
+    };
+    (
+        has(MARKS[0]).then(VaultDeletingSection::default),
+        has(MARKS[1]).then(VaultImportingSection::default),
+    )
 }
 
 /// The `config.toml` written for a vault folder whose own is missing or does
@@ -127,7 +199,7 @@ pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
 /// at its default.
 pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
     let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
-        encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,
+        when_encrypted: crate::folder_list::unlocked::EncryptedSwitch::Off,
         ..Default::default()
     };
     VaultConfig {
@@ -150,38 +222,15 @@ pub(crate) fn default_recovered_config(id: String, display_name: String) -> Vaul
     }
 }
 
-/// Parse `config.toml` text. A key this config does not define is invalid.
-pub(crate) fn parse_vault_config_toml(raw: &str, path: &Path) -> Result<VaultConfig> {
-    let mut parsed: VaultConfig =
-        toml::from_str(raw).map_err(|error| invalid_config(path, &error))?;
-    parsed.auto_close.idle_minutes = types::clamp_idle_minutes(parsed.auto_close.idle_minutes);
-    parsed.clipboard.clear_minutes =
-        types::clamp_clipboard_clear_minutes(parsed.clipboard.clear_minutes);
-    let lists = parsed
-        .unlocked_folder
-        .devices
-        .check()
-        .map_err(|detail| format!("[unlocked_folder] {detail}"))
-        .and_then(|()| {
-            parsed
-                .backup
-                .devices
-                .check()
-                .map_err(|detail| format!("[backup] {detail}"))
-        });
-    if let Err(detail) = lists {
-        return Err(UprivError::VaultConfigInvalid {
+/// Read the text of a `config.toml` a file carries (a backup's, an export's)
+/// as a vault's own is read. Its id and name are left as they are.
+pub(crate) fn parse_carried_config(text: &str, path: &Path) -> Result<VaultConfig> {
+    match parse_carried_toml::<VaultConfig>(text)? {
+        FileRead::Read(config) => Ok(config),
+        FileRead::Missing | FileRead::Unparsed(_) => Err(UprivError::VaultConfigInvalid {
             path: path.to_path_buf(),
-            detail,
-        });
-    }
-    Ok(parsed)
-}
-
-fn invalid_config(path: &Path, error: &toml::de::Error) -> UprivError {
-    UprivError::VaultConfigInvalid {
-        path: path.to_path_buf(),
-        detail: format!("invalid config.toml: {error}"),
+            detail: "carried config.toml does not parse".into(),
+        }),
     }
 }
 
@@ -226,9 +275,12 @@ pub(crate) fn normalize_and_validate_display_name(raw: &str) -> Result<String> {
     Ok(name)
 }
 
-/// Persist a full `config.toml`. Does not create the vault directory (parent must exist).
+/// Persist a full `config.toml`. Does not create the vault directory (parent
+/// must exist). A file a newer Upriv wrote stays, and the save answers
+/// [`UprivError::FileTooNew`].
 pub fn save_vault_config(vault_dir: impl AsRef<Path>, config: &VaultConfig) -> Result<()> {
     let path = vault_config_path(vault_dir);
+    refuse_newer_toml(&path, FileKind::Config, CONFIG_FORMAT_VERSION)?;
     let body = serialize_vault_config_toml(config)?;
     crate::paths::write_bytes_atomic_existing_parent(&path, body.as_bytes())
 }
@@ -256,7 +308,11 @@ pub fn serialize_vault_config_toml(config: &VaultConfig) -> Result<String> {
         path: PathBuf::from("config.toml"),
         detail: format!("serialize config.toml: {error}"),
     })?;
-    Ok(format!("{VAULT_CONFIG_TOML_GROUPS_NOTE}\n{body}"))
+    Ok(settings_file_text(
+        CONFIG_TITLE,
+        CONFIG_FORMAT_VERSION,
+        &body,
+    ))
 }
 
 /// Folder name must equal `[vault].id` **exactly** (no casefold).
@@ -395,34 +451,12 @@ display_name = "X"
         assert_eq!(cfg.storage.plain_files, VaultPlainFiles::Whole);
     }
 
-    #[test]
-    fn unknown_vault_fields_are_rejected() {
-        toml::from_str::<VaultIdentitySection>(
-            r#"
-id = "notes"
-display_name = "Notes"
-not_a_field = true
-"#,
-        )
-        .expect_err("unknown vault field");
-    }
-
-    #[test]
-    fn unknown_security_fields_are_rejected() {
-        toml::from_str::<VaultSecuritySection>("not_a_field = true")
-            .expect_err("unknown security field");
-    }
-
-    #[test]
-    fn unknown_auto_close_fields_are_rejected() {
-        toml::from_str::<VaultAutoCloseSection>("not_a_field = true")
-            .expect_err("unknown auto-close field");
-    }
-
-    #[test]
-    fn unknown_clipboard_fields_are_rejected() {
-        toml::from_str::<VaultClipboardSection>("not_a_field = true")
-            .expect_err("unknown clipboard field");
+    /// `raw` read as `config.toml` is read.
+    fn parse(raw: &str) -> VaultConfig {
+        match parse_carried_toml::<VaultConfig>(raw).unwrap() {
+            FileRead::Read(config) => config,
+            other => panic!("{raw}: {other:?}"),
+        }
     }
 
     #[test]
@@ -433,19 +467,13 @@ not_a_field = true
     }
 
     #[test]
-    fn unknown_file_manager_fields_are_rejected() {
-        toml::from_str::<VaultFileManagerSection>("not_a_field = true")
-            .expect_err("unknown file manager field");
-    }
-
-    #[test]
     fn a_missing_file_manager_section_asks_before_deleting() {
         let section: VaultFileManagerSection = toml::from_str("").unwrap();
         assert!(section.confirm_delete);
     }
 
     #[test]
-    fn load_rejects_an_unknown_key_and_leaves_the_file() {
+    fn a_load_ignores_keys_and_sections_it_does_not_know_and_leaves_the_file() {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = tmp.path().join("notes");
         crate::host_fs::create_dir_all(&vault_dir).unwrap();
@@ -453,16 +481,35 @@ not_a_field = true
 [vault]
 id = "notes"
 display_name = "Notes"
+not_a_field = true
 
 [backup]
-enabled = true
+enabled = false
+not_a_field = true
+
+[security]
+not_a_field = 1
+
+[auto_close]
+not_a_field = 1
+
+[clipboard]
+not_a_field = 1
+
+[file_manager]
+not_a_field = 1
+
+[not_a_section]
 not_a_field = true
 "#;
         crate::host_fs::write(vault_dir.join("config.toml"), original).unwrap();
-        let err = load_vault_config(&vault_dir).unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigInvalid { .. }));
+        let cfg = load_vault_config(&vault_dir).unwrap();
+        assert_eq!(cfg.vault.display_name, "Notes");
+        assert!(!cfg.backup.enabled);
         let after = crate::host_fs::read_to_string(vault_dir.join("config.toml")).unwrap();
         assert_eq!(after, original);
+        let saved = serialize_vault_config_toml(&cfg).unwrap();
+        assert!(!saved.contains("not_a"), "{saved}");
     }
 
     #[test]
@@ -483,7 +530,7 @@ display_name = \"Notes\"
     }
 
     #[test]
-    fn load_leaves_an_invalid_value_untouched() {
+    fn a_value_that_does_not_read_takes_its_default_and_the_file_stays() {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = tmp.path().join("notes");
         crate::host_fs::create_dir_all(&vault_dir).unwrap();
@@ -493,14 +540,75 @@ id = "notes"
 display_name = "Notes"
 
 [auto_close]
+enabled = true
 idle_minutes = "soon"
 "#;
         let path = vault_dir.join("config.toml");
         crate::host_fs::write(&path, original).unwrap();
-        let err = load_vault_config(&vault_dir).unwrap_err();
-        assert!(matches!(err, UprivError::VaultConfigInvalid { .. }));
+        let cfg = load_vault_config(&vault_dir).unwrap();
+        assert!(cfg.auto_close.enabled);
+        assert_eq!(
+            cfg.auto_close.idle_minutes,
+            VaultAutoCloseSection::default().idle_minutes
+        );
         let saved = crate::host_fs::read_to_string(&path).unwrap();
         assert_eq!(saved, original);
+    }
+
+    #[test]
+    fn a_config_a_newer_upriv_wrote_is_too_new_and_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("notes");
+        crate::host_fs::create_dir_all(&vault_dir).unwrap();
+        let original = "format_version = 2\n[vault]\nid = \"notes\"\n";
+        let path = vault_dir.join("config.toml");
+        crate::host_fs::write(&path, original).unwrap();
+        assert!(matches!(
+            load_vault_config(&vault_dir),
+            Err(UprivError::FileTooNew {
+                file: FileKind::Config,
+                format_version: 2
+            })
+        ));
+        assert_eq!(crate::host_fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn an_empty_id_reads_as_the_folder_and_an_empty_name_as_the_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("notes");
+        crate::host_fs::create_dir_all(&vault_dir).unwrap();
+        crate::host_fs::write(
+            vault_dir.join("config.toml"),
+            "[auto_close]\nenabled = true\n",
+        )
+        .unwrap();
+        let cfg = load_vault_config(&vault_dir).unwrap();
+        assert_eq!(cfg.vault.id, "notes");
+        assert_eq!(cfg.vault.display_name, "notes");
+    }
+
+    #[test]
+    fn an_id_that_names_another_folder_does_not_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault_dir = tmp.path().join("notes");
+        crate::host_fs::create_dir_all(&vault_dir).unwrap();
+        crate::host_fs::write(
+            vault_dir.join("config.toml"),
+            "[vault]\nid = \"other\"\ndisplay_name = \"Other\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            load_vault_config(&vault_dir),
+            Err(UprivError::VaultConfigInvalid { .. })
+        ));
+    }
+
+    #[test]
+    fn a_mark_whose_value_is_not_a_table_still_marks_the_vault() {
+        let cfg = parse("deleting = 1\nimporting = \"yes\"\n[vault]\nid = \"notes\"\n");
+        assert!(cfg.deleting.is_some());
+        assert!(cfg.importing.is_some());
     }
 
     #[test]
@@ -538,20 +646,6 @@ idle_minutes = 40000
     }
 
     #[test]
-    fn unknown_config_sections_are_rejected() {
-        toml::from_str::<VaultConfig>(
-            r#"
-[vault]
-id = "x"
-display_name = "X"
-[not_a_section]
-not_a_field = true
-"#,
-        )
-        .expect_err("unknown config section");
-    }
-
-    #[test]
     fn missing_optional_sections_use_ts_defaults() {
         let cfg: VaultConfig = toml::from_str(
             r#"
@@ -571,9 +665,9 @@ display_name = "X"
         assert!(cfg.clipboard.enabled);
         assert_eq!(cfg.clipboard.clear_minutes, DEFAULT_CLIPBOARD_CLEAR_MINUTES);
         assert!(cfg.seven_zip.encrypt_file_names);
-        assert_eq!(cfg.seven_zip.archive_mode, VaultArchiveMode::EncryptOnly);
+        assert_eq!(cfg.seven_zip.compression, SevenZipCompression::None);
         assert_eq!(
-            cfg.unlocked_folder.encrypted,
+            cfg.unlocked_folder.when_encrypted,
             crate::folder_list::unlocked::EncryptedSwitch::Inherit
         );
         assert!(cfg.unlocked_folder.devices.is_empty());
@@ -582,7 +676,7 @@ display_name = "X"
     }
 
     #[test]
-    fn a_list_whose_selection_names_no_row_does_not_load() {
+    fn a_list_whose_selection_names_no_row_reads_as_its_default_choice() {
         let tmp = tempfile::tempdir().unwrap();
         let vault_dir = vault_dir_under_root(tmp.path());
         crate::host_fs::write(
@@ -598,12 +692,15 @@ next_number = 1
 "#,
         )
         .unwrap();
-        match load_vault_config(&vault_dir).unwrap_err() {
-            UprivError::VaultConfigInvalid { detail, .. } => {
-                assert!(detail.contains("[unlocked_folder]"), "{detail}");
-            }
-            other => panic!("expected VaultConfigInvalid, got {other:?}"),
-        }
+        let cfg = load_vault_config(&vault_dir).unwrap();
+        let group = cfg.unlocked_folder.devices.0.values().next().unwrap();
+        assert_eq!(
+            group.selected,
+            crate::folder_list::model::Selection::Fixed(
+                crate::folder_list::unlocked::VaultUnlockedChoice::Inherit
+            )
+        );
+        assert_eq!(group.next_number, 1);
     }
 
     #[test]
@@ -648,21 +745,19 @@ path = "relative/backups"
             },
             storage: VaultStorage::default(),
             unlocked_folder: crate::folder_list::unlocked::VaultUnlockedFolder {
-                encrypted: crate::folder_list::unlocked::EncryptedSwitch::On,
-                confirm: true,
+                when_encrypted: crate::folder_list::unlocked::EncryptedSwitch::On,
+                confirm_changes: true,
                 devices: Default::default(),
             },
             backup: VaultBackupSection {
                 enabled: false,
-                mode: VaultBackupMode::KeepAll,
+                retention: VaultBackupRetention::KeepAll,
                 keep_last: 5,
                 skip_unchanged: false,
                 keep_current: false,
                 ..VaultBackupSection::default()
             },
             security: VaultSecuritySection {
-                wipe_passes: 2,
-                wipe_pattern: VaultWipePattern::Zeros,
                 overwrite: crate::vault::DeleteMode::All,
                 hide_sizes: false,
                 password_changed_at: Some("2026-01-01T00:00:00Z".into()),
@@ -681,13 +776,11 @@ path = "relative/backups"
             },
             seven_zip: VaultSevenZipSection {
                 encrypt_file_names: false,
-                archive_mode: VaultArchiveMode::CompressEncrypt,
-                compression_level: 5,
-                solid: true,
+                compression: SevenZipCompression::Medium,
             },
             deleting: Some(VaultDeletingSection {
                 outside_backups: true,
-                mode: crate::vault::DeleteMode::None,
+                overwrite: crate::vault::DeleteMode::None,
             }),
             importing: Some(VaultImportingSection {
                 started_at: "2026-11-24T00:20:46.000Z".into(),
@@ -740,16 +833,14 @@ path = "relative/backups"
     #[test]
     fn an_absent_or_unknown_overwrite_reads_as_keys() {
         for security in ["", "[security]\noverwrite = \"shred\"\n"] {
-            let cfg: VaultConfig = toml::from_str(&format!(
+            let cfg = parse(&format!(
                 "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n{security}"
-            ))
-            .expect("the vault loads");
+            ));
             assert_eq!(cfg.security.overwrite, crate::vault::DeleteMode::Keys);
         }
-        let cfg: VaultConfig = toml::from_str(
+        let cfg = parse(
             "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n[security]\noverwrite = \"none\"\n",
-        )
-        .unwrap();
+        );
         assert_eq!(cfg.security.overwrite, crate::vault::DeleteMode::None);
     }
 
@@ -758,7 +849,7 @@ path = "relative/backups"
     fn hide_sizes_reads_on_when_absent() {
         for (security, hidden) in [
             ("", true),
-            ("[security]\nwipe_passes = 1\n", true),
+            ("[security]\noverwrite = \"keys\"\n", true),
             ("[security]\nhide_sizes = false\n", false),
             ("[security]\nhide_sizes = true\n", true),
         ] {

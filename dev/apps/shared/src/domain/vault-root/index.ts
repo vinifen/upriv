@@ -3,7 +3,6 @@ export type {
   DataFolderApplied,
   DataFolderListView,
   DataFolderSearchResult,
-  IncompleteReplacePolicy,
   VaultRootBootstrapPrefs,
   VaultRootRelocateNotice,
   VaultRootPrivateRoot,
@@ -22,12 +21,11 @@ export {
 } from "./paths";
 export {
   VAULT_ROOT_ERROR_CODES,
-  isVaultRootErrorCode,
   isVaultRootGoneError,
   shouldBumpVaultRootEpoch,
   vaultRootGoneRpcError,
 } from "./errors";
-export type { VaultRootErrorCode, VaultRootIntegrityCode } from "./errors";
+export type { VaultRootErrorCode } from "./errors";
 export { dataFolderChangeMessage } from "./change";
 export {
   VAULT_ROOT_ERROR_I18N_KEYS,
@@ -40,12 +38,9 @@ export {
   parseDataFolderList,
   parseDataFolderSearch,
   parseDataFolderSize,
+  parseQuarantinedFiles,
   parseVaultRootPrivateRoot,
   parseVaultRootResolve,
 } from "./parse";
-export {
-  DATA_FOLDER_GATE_IDLE,
-  confirmNotesForReplacePolicy,
-  dataFolderGate,
-} from "./dataFolderIntent";
+export { DATA_FOLDER_GATE_IDLE, dataFolderGate } from "./dataFolderIntent";
 export type { DataFolderGate, VaultRootConfirmAction } from "./dataFolderIntent";

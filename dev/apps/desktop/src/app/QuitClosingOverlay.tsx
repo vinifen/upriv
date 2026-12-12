@@ -11,10 +11,10 @@ import { useRunningWork } from "@/lib/runningWork";
 /** Each vault's line in the quit window, with the same words as its row. */
 const QUIT_STAGE_LABEL: Record<QuitCloseStage, I18nKey> = {
   waiting: "vault.status.queued",
-  flush: "vault.status.closing",
+  flush: "vault.status.locking",
   erase: "vault.status.erasing",
   backup: "vault.status.backing_up",
-  closed: "vault.status.closed",
+  closed: "vault.status.locked",
 };
 
 /**
@@ -83,7 +83,7 @@ export function QuitClosingOverlay() {
       <Modal
         open={active}
         title={t(
-          waiting ? "quit.work.title" : quittingOnly ? "quit.quitting.title" : "quit.closing.title",
+          waiting ? "quit.work.title" : quittingOnly ? "quit.quitting.title" : "quit.locking.title",
         )}
         titleIcon={waiting ? "clock" : quittingOnly ? "close" : "lock"}
         onClose={() => {}}
@@ -93,7 +93,7 @@ export function QuitClosingOverlay() {
           now || (quittingOnly && !lingering) ? undefined : (
             <div className="flex justify-end">
               <Button variant="danger" size="md" onClick={requestCloseNow}>
-                {t("quit.close_now")}
+                {t("quit.lock_now")}
               </Button>
             </div>
           )
@@ -125,7 +125,7 @@ export function QuitClosingOverlay() {
         ) : closes.length > 0 ? (
           <div className="space-y-3" aria-busy="true">
             <p className="text-sm leading-relaxed text-on-surface-variant">
-              {t(now ? "quit.closing.body_now" : "quit.closing.body")}
+              {t(now ? "quit.locking.body_now" : "quit.locking.body")}
             </p>
             <ul className="space-y-2">
               {closes.map((vault) => (

@@ -37,7 +37,6 @@ use crate::vault::fs::{
 };
 #[cfg(unix)]
 use crate::vault::wipe::overwrite_contents;
-use crate::vault::wipe::WipeOptions;
 
 /// Plaintext copied per session-lock hold while a file is written out.
 const EXPORT_PIECE: u64 = 4 * 1024 * 1024;
@@ -636,7 +635,6 @@ struct Pass<'a> {
     dir: &'a Path,
     folder: &'a Path,
     bridge: bool,
-    wipe: &'a WipeOptions,
     cancel: &'a AtomicBool,
     report: PlainSyncReport,
     retired: Vec<RetiredFileChunks>,
@@ -702,12 +700,7 @@ impl<R: Read> Read for CancelReader<'_, R> {
 }
 
 /// Run one pass according to `mode`.
-pub(super) fn run(
-    dir: &Path,
-    mode: PassMode,
-    cancel: &AtomicBool,
-    wipe: &WipeOptions,
-) -> Result<PlainSyncReport> {
+pub(super) fn run(dir: &Path, mode: PassMode, cancel: &AtomicBool) -> Result<PlainSyncReport> {
     let closing = mode.is_closing();
     let (folder, helpers, bridge, vault_id, token) = with_open_session(dir, |session| {
         let plain = session
@@ -754,7 +747,6 @@ pub(super) fn run(
         dir,
         folder: &folder,
         bridge,
-        wipe,
         cancel,
         report,
         retired: Vec::new(),
@@ -1282,7 +1274,7 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
     let complete = match written {
         Ok(complete) => complete,
         Err(error) => {
-            discard_temp(pass, &temp);
+            discard_temp(&temp);
             return match error {
                 UprivError::Io(_) => Ok(Step::Refused),
                 // One store file that cannot be read must not stop the rest.
@@ -1295,16 +1287,16 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
         }
     };
     if !complete {
-        discard_temp(pass, &temp);
+        discard_temp(&temp);
         return Ok(Step::Changed);
     }
     super::residue::exclude_file(&temp);
     let placed = match &export.replace {
         None => crate::host_fs::rename_no_replace(&temp, &target),
-        Some(expected) => replace_checked(pass, &temp, &target, expected),
+        Some(expected) => replace_checked(pass.bridge, &temp, &target, expected),
     };
     if placed.is_err() {
-        discard_temp(pass, &temp);
+        discard_temp(&temp);
         return Ok(Step::Changed);
     }
     let Ok(Some(Seen::File(disk))) = disk::stamp_at(&target) else {
@@ -1323,8 +1315,8 @@ fn export_file(pass: &mut Pass<'_>, export: &Export) -> Result<Step> {
     Ok(Step::Done)
 }
 
-fn discard_temp(pass: &Pass<'_>, temp: &Path) {
-    if crate::vault::wipe::wipe_file_then_unlink(temp, pass.wipe).is_err() {
+fn discard_temp(temp: &Path) {
+    if crate::vault::wipe::wipe_file_then_unlink(temp).is_err() {
         disk::discard(temp);
     }
 }
@@ -1361,9 +1353,9 @@ fn folder_copy_changed() -> io::Error {
 }
 
 /// Put `temp` in place of `target` when `target` is still the copy the plan
-/// saw, then overwrite that old copy.
+/// saw, then overwrite that old copy. `bridge` is a storage-access folder.
 fn replace_checked(
-    pass: &Pass<'_>,
+    bridge: bool,
     temp: &Path,
     target: &Path,
     expected: &DiskStamp,
@@ -1371,7 +1363,7 @@ fn replace_checked(
     // Unix replaces in one step, and the open handle keeps the old bytes
     // reachable for the overwrite after the name points at the new file.
     #[cfg(unix)]
-    if !pass.bridge {
+    if !bridge {
         if let Ok(mut old) =
             crate::paths::open_nofollow(target, crate::paths::NofollowMode::ReadWrite)
         {
@@ -1381,24 +1373,21 @@ fn replace_checked(
             let single = disk::single_name(&old)?;
             crate::host_fs::rename(temp, target)?;
             let never = AtomicBool::new(false);
-            if single && overwrite_contents(&mut old, expected.len, pass.wipe, &never).is_err() {
+            if single && overwrite_contents(&mut old, expected.len, &never).is_err() {
                 log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
             }
             return Ok(());
         }
     }
-    replace_via_aside(pass, temp, target, expected)
+    #[cfg(not(unix))]
+    let _ = bridge;
+    replace_via_aside(temp, target, expected)
 }
 
 /// Move the old copy to a temporary name, put the new one in its place, then
 /// wipe the old one. Windows refuses to replace a file that is open, and a
 /// storage-access folder has no handle that outlives a replaced name.
-fn replace_via_aside(
-    pass: &Pass<'_>,
-    temp: &Path,
-    target: &Path,
-    expected: &DiskStamp,
-) -> io::Result<()> {
+fn replace_via_aside(temp: &Path, target: &Path, expected: &DiskStamp) -> io::Result<()> {
     let Some(dir) = target.parent() else {
         return Err(folder_copy_changed());
     };
@@ -1418,7 +1407,7 @@ fn replace_via_aside(
         let _ = crate::host_fs::rename_no_replace(&aside, target);
         return Err(error);
     }
-    if !matches!(sweep::wipe_path(&aside, &moved, pass.wipe), Ok(true)) {
+    if !matches!(sweep::wipe_path(&aside, &moved), Ok(true)) {
         log_event(LogLevel::Warn, "vault_plain_overwrite_failed", &[]);
     }
     Ok(())
@@ -1473,7 +1462,7 @@ fn delete_in_folder(
     dirs: &[String],
 ) -> Result<()> {
     for (path, disk) in files {
-        match sweep::wipe_one(pass.folder, path, disk, pass.wipe) {
+        match sweep::wipe_one(pass.folder, path, disk) {
             Ok(true) => {
                 pass.with_plain(|session| {
                     plain_mut(session).synced.remove(path);

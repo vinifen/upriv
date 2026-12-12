@@ -176,8 +176,8 @@ impl OpenBlob {
         Self::create_at(blob_path(store_dir, file_id)?, file_id, keys)
     }
 
-    /// [`Self::create`] at `path`, which need not be in `data/`: a held blob
-    /// a password change copies stays in `held/`.
+    /// [`Self::create`] at `path`, which need not be in `data/`: an unclaimed
+    /// blob a password change copies stays in `unclaimed/`.
     fn create_at(path: PathBuf, file_id: &str, keys: &Keyring) -> Result<Self> {
         if let Some(shard) = path.parent() {
             crate::host_fs::create_dir_all(shard)?;
@@ -534,7 +534,7 @@ fn filler_slot_blocks(last: u64, (start, end): (u64, u64)) -> Vec<(u64, u64)> {
 }
 
 /// What a strip reaches in a blob `blob_len` bytes long that no sealed
-/// layout describes: a held blob, or one a password change released before
+/// layout describes: an unclaimed blob, or one a password change released before
 /// it made it. The ranges of its newest record's layout, `record`, when one
 /// reads ([`layout_ranges`], with `newest` as the blob's last footer gives
 /// it), and the block of every slot of its grid from the key copy's end,
@@ -793,7 +793,7 @@ pub struct ChunkBlobMutation {
 }
 
 /// Flush the blob at `path`, made whole with its record, and the folders that
-/// name it, before an index names it: a held blob a password change rewrote.
+/// name it, before an index names it: an unclaimed blob a password change rewrote.
 pub(crate) fn flush_made_blob(path: &Path) -> Result<()> {
     ChunkBlobMutation {
         created: vec![path.to_path_buf()],
@@ -984,7 +984,7 @@ pub(crate) struct StagedBlobs {
 /// take-out only records the shard folders it empties
 /// ([`VaultIndex::vacated`]), and the close removes them once the session is
 /// gone. A change that removes a shard folder during a session takes it out
-/// of this set first. `held/` and `erasing/` are removed and made again
+/// of this set first. `unclaimed/` and `erasing/` are removed and made again
 /// during a session, so only folders right under `data/` are ever known.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownShards(Arc<Mutex<HashSet<PathBuf>>>);
@@ -1093,7 +1093,7 @@ impl StagedBlobs {
         }
     }
 
-    /// A blob moved in whole, into `data/` or `held/`: its bytes are on disk
+    /// A blob moved in whole, into `data/` or `unclaimed/`: its bytes are on disk
     /// already, so only its folder and the one above are flushed.
     pub(crate) fn add_moved(&mut self, blob: &Path) {
         self.add_holder_of(blob);
@@ -1489,8 +1489,8 @@ impl<'a> ChunkReader<'a> {
         Self::open_at(path, keys, node, mode)
     }
 
-    /// [`Self::open`] from the blob at `path`, which a held blob's file names
-    /// in `held/`.
+    /// [`Self::open`] from the blob at `path`, which an unclaimed blob's file
+    /// names in `unclaimed/`.
     fn open_at(
         path: Result<PathBuf>,
         keys: &'a Keyring,
@@ -3316,9 +3316,9 @@ fn repack_live_blob(
     })
 }
 
-/// A held blob's file, copied by [`convert_held_blob`].
-pub(crate) struct HeldCopy {
-    /// The new blob, in `held/`.
+/// An unclaimed blob's file, copied by [`convert_unclaimed_blob`].
+pub(crate) struct UnclaimedCopy {
+    /// The new blob, in `unclaimed/`.
     pub path: PathBuf,
     /// The file it holds now: its new id, chunks, and key.
     pub node: VaultNode,
@@ -3326,19 +3326,19 @@ pub(crate) struct HeldCopy {
     pub problem: Option<FileProblem>,
 }
 
-/// Copy the file `node` of a held blob, from `from` in `held/` to `to` beside
+/// Copy the file `node` of an unclaimed blob, from `from` in `unclaimed/` to `to` beside
 /// it, onto the write key of `keys`, as a password change copies a file of
 /// the tree ([`BlobPackMode::Convert`]). The file id of `node` is the old
 /// blob's; `new_id` is the new one's. The caller flushes the copy before an
 /// index names it.
-pub(crate) fn convert_held_blob(
+pub(crate) fn convert_unclaimed_blob(
     from: PathBuf,
     to: PathBuf,
     new_id: &str,
     keys: &Keyring,
     node: &VaultNode,
     on_chunk: &dyn Fn(u64) -> Result<()>,
-) -> Result<HeldCopy> {
+) -> Result<UnclaimedCopy> {
     let packed = repack_live_blob(
         from,
         (new_id, to),
@@ -3349,7 +3349,7 @@ pub(crate) fn convert_held_blob(
     )?;
     let mut copied = node.clone();
     copied.set_storage(packed.new_file_id, packed.new_chunks);
-    Ok(HeldCopy {
+    Ok(UnclaimedCopy {
         path: packed.new_path,
         node: copied,
         problem: packed.problem,
@@ -3558,7 +3558,7 @@ mod tests {
         let store = Path::new("/vault/store");
         assert!(is_shard_folder(&store.join(DATA_DIR_NAME).join("aa")));
         assert!(!is_shard_folder(&store.join(DATA_DIR_NAME)));
-        assert!(!is_shard_folder(Path::new("/vault/held")));
+        assert!(!is_shard_folder(Path::new("/vault/unclaimed")));
         assert!(!is_shard_folder(Path::new("/vault/erasing")));
     }
 
@@ -3785,11 +3785,13 @@ mod tests {
         let (_, _, first) = file_chunk_meta(&opened, "wide.bin", 0);
         assert_eq!(first, KEY_COPY_LEN);
         let blob = blob_path(&dir, &file_id).unwrap();
-        let prefix = super::super::key_copy::read_prefix(&blob).unwrap();
+        let prefix = super::super::key_copy::read_prefix(&blob).unwrap().unwrap();
         assert_eq!(prefix.generation, opened.header.top.generation);
         assert_eq!(prefix.identity, opened.header.content_identity);
         assert_eq!(prefix.file_id.to_string(), file_id);
-        let copy = super::super::key_copy::read_key_copy(&blob).unwrap();
+        let copy = super::super::key_copy::read_key_copy(&blob)
+            .unwrap()
+            .unwrap();
         let kek = opened.header.top.kdf.derive_kek(PW).unwrap();
         let alone = copy.open(&kek).unwrap();
         assert_eq!(alone.write_content(), opened.keys.write_content());

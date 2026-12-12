@@ -47,9 +47,9 @@ function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSyste
     sendToFolder: async () => 0,
     removeFromFolder: async () => ({ removed: 0, kept: 0 }),
     syncPlainFolder: async () => undefined,
-    getHeld: async () => [],
-    restoreHeld: async () => ({ paths: [], revision: 0 }),
-    deleteHeld: async () => ({ revision: 0, stopped: false }),
+    getUnclaimed: async () => [],
+    putBackUnclaimed: async () => ({ paths: [], revision: 0 }),
+    deleteUnclaimed: async () => ({ revision: 0, stopped: false }),
     copyText: async () => undefined,
     previewFits: async () => ({ fits: true, size: 0, stamp: "" }),
     languageFromPath: () => "text",
@@ -278,7 +278,7 @@ describe("useWorkspacePersistence", () => {
     vi.useRealTimers();
     await waitFor(() => expect(setFileContent).toHaveBeenCalled());
     expect(setFileContent).toHaveBeenCalledTimes(1);
-    expect(setFileContent.mock.calls[0]?.[2]).toContain('"searchQuery": "pass"');
+    expect(setFileContent.mock.calls[0]?.[2]).toContain('"search_query": "pass"');
   });
 
   it("writes explorerCollapsed when the explorer is hidden", async () => {
@@ -308,32 +308,32 @@ describe("useWorkspacePersistence", () => {
     );
     await waitFor(() => expect(setFileContent).toHaveBeenCalled());
     const written = setFileContent.mock.calls.at(-1)?.[2] ?? "";
-    expect(written).toContain('"explorerCollapsed": true');
+    expect(written).toContain('"explorer_collapsed": true');
   });
 
   it.each<[string, Partial<VaultWorkspaceState>, string]>([
     [
       "a file's view",
       { fileStates: { "/a.md": { markdownView: "source" } } },
-      '"markdownView": "source"',
+      '"markdown_view": "source"',
     ],
     [
       "a file's outline",
       { fileStates: { "/a.md": { markdownOutlineOpen: false } } },
-      '"markdownOutlineOpen": false',
+      '"markdown_outline_open": false',
     ],
     [
       "a file's outline width",
       { fileStates: { "/a.md": { markdownOutlineWidth: 260 } } },
-      '"markdownOutlineWidth": 260',
+      '"markdown_outline_width": 260',
     ],
-    ["a file's word wrap", { fileStates: { "/a.md": { wordWrap: false } } }, '"wordWrap": false'],
-    ["the explorer split", { treeSplitPercent: 35 }, '"treeSplitPercent": 35'],
-    ["the explorer search bar", { explorerSearchOpen: true }, '"explorerSearchOpen": true'],
+    ["a file's word wrap", { fileStates: { "/a.md": { wordWrap: false } } }, '"word_wrap": false'],
+    ["the explorer split", { treeSplitPercent: 35 }, '"tree_split_percent": 35'],
+    ["the explorer search bar", { explorerSearchOpen: true }, '"explorer_search_open": true'],
     [
       "the explorer search text",
       { explorerSearchQuery: "report" },
-      '"explorerSearchQuery": "report"',
+      '"explorer_search_query": "report"',
     ],
   ])("writes %s when it changes", async (_label, change, expected) => {
     const setFileContent = vi.fn<VaultFileSystemService["setFileContent"]>(async () => 1);
@@ -368,14 +368,14 @@ describe("useWorkspacePersistence", () => {
       "stale and unknown entries",
       JSON.stringify({
         format_version: 1,
-        openTabs: ["/gone.md"],
-        activeTabPath: "/gone.md",
-        expandedPaths: ["/", "/missing"],
-        selectedPath: "/gone.md",
-        explorerCollapsed: false,
-        explorerSearchOpen: false,
-        explorerSearchQuery: "",
-        files: { "/gone.md": { markdownView: "source" }, "/a.md": { wordWrap: true } },
+        open_tabs: ["/gone.md"],
+        active_tab_path: "/gone.md",
+        expanded_paths: ["/", "/missing"],
+        selected_path: "/gone.md",
+        explorer_collapsed: false,
+        explorer_search_open: false,
+        explorer_search_query: "",
+        files: { "/gone.md": { markdown_view: "source" }, "/a.md": { word_wrap: true } },
         leftover: true,
       }),
     ],
@@ -399,6 +399,40 @@ describe("useWorkspacePersistence", () => {
     expect(setFileContent.mock.calls[0]?.[2]).toBe(
       serializeWorkspaceSnapshot(workspaceSnapshotFromState(createDefaultWorkspaceState())),
     );
+  });
+
+  it("leaves a newer Upriv's layout unread and unwritten, and says so once", async () => {
+    const setFileContent = vi.fn<VaultFileSystemService["setFileContent"]>(async () => 1);
+    const getFileContent = vi.fn(async () => ({
+      language: "text" as const,
+      content: '{"format_version":2,"open_tabs":["/a.md"]}',
+    }));
+    const fs = stubFs({ setFileContent, getFileContent });
+    const dispatch = vi.fn();
+    const onTooNew = vi.fn();
+    const empty = createDefaultWorkspaceState();
+    const { rerender, unmount } = renderHook(
+      (props: { workspace: VaultWorkspaceState }) =>
+        useWorkspacePersistence({
+          vaultId: "notes",
+          workspace: props.workspace,
+          fs,
+          dispatch,
+          onTooNew,
+        }),
+      { initialProps: { workspace: empty } },
+    );
+
+    await waitFor(() => expect(onTooNew).toHaveBeenCalledTimes(1));
+    await changePastWriteDelay(() =>
+      rerender({ workspace: { ...empty, explorerCollapsed: true } }),
+    );
+    unmount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(hydrateCalls(dispatch)).toHaveLength(0);
+    expect(setFileContent).not.toHaveBeenCalled();
   });
 
   it("leaves a clean file alone after loading it", async () => {

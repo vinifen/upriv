@@ -4,8 +4,9 @@
 //! that answers when the selected one does not: at launch, or once the one
 //! in use was lost while Upriv ran.
 //!
-//! A search hands over only to a valid data folder that already exists: it
-//! never makes one and never takes an incomplete one. An apply makes one only
+//! A search hands over only to a data folder that already exists: it never
+//! makes one, and never takes a folder whose `.upriv` is no folder. An apply
+//! makes one only
 //! where the person chose: inside a row's folder that exists, or at Default,
 //! the app's own folder. After the data folder in use was lost, a search
 //! switches only once no vault of it is open and no close or open of one
@@ -23,8 +24,9 @@ use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 use crate::folder_list::data_folder::{
-    chain, load_data_folder_list, lock_data_folder_list, save_data_folder_list, selected_place,
-    selection_of, DataFolderChoice, DataFolderList, DataFolderPlace,
+    chain, data_folder_list_in_use, load_data_folder_list, lock_data_folder_list,
+    save_data_folder_list, selected_place, selection_of, DataFolderChoice, DataFolderList,
+    DataFolderPlace,
 };
 use crate::folder_list::{
     apply_changes, fail_over, path_issue, row_folder, ChoiceName, Failover, Level, ListChanges,
@@ -36,8 +38,7 @@ use crate::folder_probe::{
 use crate::paths::{
     app_home_dir, copy_data_folder_into, data_folder_in_use, default_data_folder,
     explicit_data_folder, inspect_vault_root_at, open_or_initialize_vault_root, relocate_upriv_dir,
-    IncompleteReplacePolicy, UprivDirRelocate, VaultRoot, VaultRootBootstrapPrefs,
-    VaultRootDirStatus, VaultRootSource,
+    DataFolderContent, UprivDirRelocate, VaultRoot, VaultRootBootstrapPrefs, VaultRootSource,
 };
 use crate::session::{Job, JobKind};
 
@@ -51,6 +52,7 @@ const SEARCH_STOP_POLL: Duration = Duration::from_millis(100);
 /// Default is.
 #[derive(Debug, Clone)]
 pub struct DataFolderView {
+    /// The list this device goes by: empty for one a newer Upriv wrote.
     pub list: DataFolderList,
     /// Default's folder on a computer. `None` on a phone, where Default is
     /// Documents/Upriv.
@@ -60,14 +62,8 @@ pub struct DataFolderView {
     pub explicit: Option<PathBuf>,
 }
 
-/// `new_list` leaves the file unread and shows an empty list: the start of
-/// Start a new list, when the file cannot be read.
-pub fn data_folder_view(new_list: bool) -> Result<DataFolderView> {
-    let list = if new_list {
-        DataFolderList::default()
-    } else {
-        load_data_folder_list(&app_home_dir()?)?
-    };
+pub fn data_folder_view() -> Result<DataFolderView> {
+    let list = data_folder_list_in_use(&app_home_dir()?)?;
     let default_folder = match DeviceSystem::current() {
         DeviceSystem::Android => None,
         _ => Some(default_data_folder()?),
@@ -77,20 +73,6 @@ pub fn data_folder_view(new_list: bool) -> Result<DataFolderView> {
         default_folder,
         explicit: explicit_data_folder(),
     })
-}
-
-/// What a folder of the list holds, once it answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DataFolderContent {
-    /// A data folder Upriv opens.
-    Valid,
-    /// `.upriv` is there and broken: Repair.
-    Incomplete,
-    /// No `.upriv` yet: choosing the folder makes one.
-    Empty,
-    /// `.upriv` could not be read.
-    Unreadable,
 }
 
 /// What a valid data folder holds.
@@ -197,15 +179,9 @@ fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
     if !state.is_ok() {
         return DataFolderCheck::failed(state);
     }
-    let content = match inspect_vault_root_at(folder) {
-        VaultRootDirStatus::Valid => DataFolderContent::Valid,
-        VaultRootDirStatus::Absent => DataFolderContent::Empty,
-        VaultRootDirStatus::Incomplete => DataFolderContent::Incomplete,
-        VaultRootDirStatus::Unreadable => DataFolderContent::Unreadable,
-    };
     DataFolderCheck {
         state,
-        content: Some(content),
+        content: Some(inspect_vault_root_at(folder)),
         class: Some(super::plain::classify_folder(folder)),
     }
 }
@@ -248,12 +224,8 @@ fn details_of(folder: &Path) -> DataFolderDetails {
 pub struct DataFolderApply {
     /// The person's edits of the list. Empty uses the selection as it is.
     pub changes: ListChanges<DataFolderChoice>,
-    /// Start from an empty list: the file could not be read, and the person
-    /// chose to start a new one.
-    pub new_list: bool,
-    /// How to replace a broken `.upriv` in the folder it selects.
-    pub replace: Option<IncompleteReplacePolicy>,
-    /// What a new data folder starts with. A folder that opens keeps its own.
+    /// What a new data folder's settings start with, and a data folder's
+    /// whose `settings.toml` is missing. Settings that read are kept.
     pub bootstrap: VaultRootBootstrapPrefs,
     /// A phone: copy its private data folder into the folder it selects
     /// first, as this job.
@@ -269,8 +241,9 @@ pub struct DataFolderApplied {
     /// The data folder in use changed, or there was none: the caller moves
     /// the log to it.
     pub switched: bool,
-    /// What the folder held before a switch made or replaced it.
-    pub prior: VaultRootDirStatus,
+    /// What the folder held before a switch opened it, or made a data
+    /// folder there.
+    pub prior: DataFolderContent,
     pub created: bool,
     pub private_root: Option<UprivDirRelocate>,
 }
@@ -283,14 +256,26 @@ pub struct DataFolderApplied {
 /// ends the vaults still open in a lost data folder
 /// ([`crate::end_lost_sessions`]), then refuses with
 /// [`UprivError::VaultRootBusy`] while any other work runs.
+///
+/// A list a newer Upriv wrote is never written: with no changes the apply
+/// opens Default, as for a device with no group, and with changes it answers
+/// [`UprivError::FileTooNew`] before anything is made.
 pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied> {
     let device = this_device();
     let home = app_home_dir()?;
     let _list = lock_data_folder_list();
-    let before = if request.new_list {
-        DataFolderList::default()
-    } else {
-        load_data_folder_list(&home)?
+    let (before, newer) = match load_data_folder_list(&home) {
+        Err(UprivError::FileTooNew { .. }) if request.changes.groups.is_empty() => {
+            (DataFolderList::default(), true)
+        }
+        read => (read?, false),
+    };
+    let save = |list: &DataFolderList| {
+        if newer {
+            Ok(())
+        } else {
+            save_data_folder_list(&home, list)
+        }
     };
     let mut list = before.clone();
     let default = default_data_folder()?;
@@ -302,12 +287,12 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
     )?;
 
     if let Some(explicit) = explicit_data_folder() {
-        save_data_folder_list(&home, &list)?;
+        save(&list)?;
         return Ok(DataFolderApplied {
             root: VaultRoot::discover(&explicit)?,
             source: VaultRootSource::Explicit,
             switched: false,
-            prior: VaultRootDirStatus::Valid,
+            prior: DataFolderContent::Valid,
             created: false,
             private_root: None,
         });
@@ -317,18 +302,14 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         DataFolderPlace::Default => (default, VaultRootSource::Default),
         DataFolderPlace::Row(row) => (data_folder_in_use(row), VaultRootSource::Row),
     };
-    // A repair (a replace policy) always runs, also on the folder in use.
-    let stays = !request.new_list
-        && request.replace.is_none()
-        && crate::logging::vault_root_was_ready()
-        && selected_place(&before, device) == place;
+    let stays = crate::logging::data_folder_was_ready() && selected_place(&before, device) == place;
     if stays {
-        save_data_folder_list(&home, &list)?;
+        save(&list)?;
         return Ok(DataFolderApplied {
             root: VaultRoot::discover(&folder)?,
             source,
             switched: false,
-            prior: VaultRootDirStatus::Valid,
+            prior: DataFolderContent::Valid,
             created: false,
             private_root: None,
         });
@@ -340,14 +321,18 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
             return Err(UprivError::DataFolderUnavailable(state));
         }
     }
+    // Checked again before anything is written: an entry named `.upriv` that
+    // is not a folder is not Upriv's, and nothing is made beside it.
+    if inspect_vault_root_at(&folder) == DataFolderContent::Unrecognized {
+        return Err(UprivError::VaultRootUnrecognized(folder.join(".upriv")));
+    }
     let private_root = match &request.adopt_private {
         Some(job) => Some(adopt_private_root(&home, &folder, job)?),
         None => None,
     };
     let prior = inspect_vault_root_at(&folder);
-    let bootstrap = (prior != VaultRootDirStatus::Valid).then_some(&request.bootstrap);
-    let opened = open_or_initialize_vault_root(&folder, request.replace, bootstrap)
-        .and_then(|opened| save_data_folder_list(&home, &list).map(|()| opened));
+    let opened = open_or_initialize_vault_root(&folder, Some(&request.bootstrap))
+        .and_then(|opened| save(&list).map(|()| opened));
     match opened {
         Ok(opened) => Ok(DataFolderApplied {
             root: opened.root,
@@ -444,7 +429,7 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
         });
     }
     let home = app_home_dir()?;
-    let list = load_data_folder_list(&home)?;
+    let list = data_folder_list_in_use(&home)?;
     let selected = selected_place(&list, device);
     let links = chain(&list, device);
     let default = default_data_folder()?;
@@ -480,7 +465,7 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
                 };
             }
             if job.is_stopped() {
-                return Try::Stop(UprivError::JobCancelled);
+                return Try::Stop(UprivError::JobStopped);
             }
             match receiver.recv_timeout(SEARCH_STOP_POLL) {
                 Ok((at, answer)) => answers[at] = Some(answer),
@@ -524,7 +509,7 @@ fn wait_until_root_idle(job: &Job, ended: &mut Vec<String>) -> Result<()> {
             return Ok(());
         }
         if job.is_stopped() {
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
         std::thread::sleep(SEARCH_STOP_POLL);
     }
@@ -587,7 +572,7 @@ mod tests {
             std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", dir.path());
             std::env::remove_var("APPIMAGE");
             std::env::remove_var("UPRIV_VAULT_ROOT");
-            crate::logging::reset_vault_root_ready();
+            crate::logging::reset_data_folder_ready();
             super::super::lost_sessions::forget_data_folder_in_use();
             Self {
                 dir,
@@ -603,7 +588,7 @@ mod tests {
 
     impl Drop for Home {
         fn drop(&mut self) {
-            crate::logging::reset_vault_root_ready();
+            crate::logging::reset_data_folder_ready();
             super::super::lost_sessions::forget_data_folder_in_use();
         }
     }
@@ -640,8 +625,6 @@ mod tests {
     fn request(changes: ListChanges<DataFolderChoice>) -> DataFolderApply {
         DataFolderApply {
             changes,
-            new_list: false,
-            replace: None,
             bootstrap: VaultRootBootstrapPrefs {
                 locale: Some("pt-BR".into()),
             },
@@ -670,7 +653,7 @@ mod tests {
         let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
         assert!(applied.switched && applied.created);
         assert_eq!(applied.source, VaultRootSource::Default);
-        assert_eq!(applied.prior, VaultRootDirStatus::Absent);
+        assert_eq!(applied.prior, DataFolderContent::Empty);
         let settings = std::fs::read_to_string(home.path().join(".upriv/settings.toml")).unwrap();
         assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
         // Default holds nothing a list must keep.
@@ -723,73 +706,86 @@ mod tests {
     }
 
     #[test]
-    fn an_incomplete_folder_needs_a_replace_choice() {
+    fn an_upriv_folder_opens_and_its_missing_settings_take_the_prefs() {
         let home = Home::new();
-        let broken = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(broken.path().join(".upriv")).unwrap();
-        let ask = request(changes(vec![row(1, broken.path())], Selection::Row(1)));
-        assert!(matches!(
-            apply_data_folder(&ask),
-            Err(UprivError::VaultRootIncomplete { .. })
-        ));
-        let replace = DataFolderApply {
-            replace: Some(IncompleteReplacePolicy::Rename),
-            ..ask
-        };
-        let applied = apply_data_folder(&replace).unwrap();
-        assert!(applied.created);
-        assert_eq!(applied.prior, VaultRootDirStatus::Incomplete);
+        let bare = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(bare.path().join(".upriv")).unwrap();
+        let applied = apply_data_folder(&request(changes(
+            vec![row(1, bare.path())],
+            Selection::Row(1),
+        )))
+        .unwrap();
+        assert!(applied.switched && !applied.created);
+        assert_eq!(applied.prior, DataFolderContent::Valid);
+        let settings = std::fs::read_to_string(bare.path().join(".upriv/settings.toml")).unwrap();
+        assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
         drop(home);
     }
 
     #[test]
-    fn a_repair_runs_on_the_data_folder_in_use() {
+    fn a_folder_holding_an_upriv_file_reads_unrecognized_and_its_apply_writes_nothing() {
         let home = Home::new();
-        let folder = tempfile::tempdir().unwrap();
-        let ask = request(changes(vec![row(1, folder.path())], Selection::Row(1)));
-        let applied = apply_data_folder(&ask).unwrap();
-        crate::logging::log_vault_root_ready("row", &applied.root.root().display().to_string());
-        std::fs::remove_file(folder.path().join(".upriv").join("settings.toml")).unwrap();
-        let unchanged = request(ListChanges::default());
-        let kept = apply_data_folder(&unchanged);
-        assert!(matches!(kept, Err(UprivError::VaultRootIncomplete { .. })));
-        let repair = DataFolderApply {
-            replace: Some(IncompleteReplacePolicy::ResetSettings),
-            ..unchanged
-        };
-        let repaired = apply_data_folder(&repair).unwrap();
-        assert!(repaired.switched);
-        assert_eq!(repaired.prior, VaultRootDirStatus::Incomplete);
-        assert!(folder.path().join(".upriv").join("settings.toml").is_file());
-        drop(home);
+        let other = tempfile::tempdir().unwrap();
+        let entry = other.path().join(".upriv");
+        std::fs::write(&entry, b"not ours").unwrap();
+        assert_eq!(
+            data_folder_status(Some(&other.path().display().to_string()))
+                .unwrap()
+                .content,
+            Some(DataFolderContent::Unrecognized)
+        );
+        let error = apply_data_folder(&request(changes(
+            vec![row(1, other.path())],
+            Selection::Row(1),
+        )))
+        .unwrap_err();
+        assert!(matches!(error, UprivError::VaultRootUnrecognized(_)));
+        assert_eq!(std::fs::read(&entry).unwrap(), b"not ours");
+        assert_eq!(
+            load_data_folder_list(home.path()).unwrap(),
+            DataFolderList::default(),
+            "the list is written only once the folder opened"
+        );
     }
 
     #[test]
-    fn a_new_list_replaces_one_that_cannot_be_read() {
+    fn a_list_that_does_not_parse_is_quarantined_and_the_apply_starts_a_new_one() {
         let home = Home::new();
         std::fs::write(
             crate::folder_list::data_folder::list_path(home.path()),
             "not a list",
         )
         .unwrap();
-        assert!(matches!(
-            apply_data_folder(&request(ListChanges::default())),
-            Err(UprivError::DataFolderListInvalid { .. })
-        ));
-        let fresh = DataFolderApply {
-            new_list: true,
-            ..request(ListChanges::default())
-        };
-        assert!(data_folder_view(false).is_err());
-        assert_eq!(
-            data_folder_view(true).unwrap().list,
-            DataFolderList::default()
-        );
-        apply_data_folder(&fresh).unwrap();
+        assert_eq!(data_folder_view().unwrap().list, DataFolderList::default());
+        apply_data_folder(&request(ListChanges::default())).unwrap();
         assert_eq!(
             load_data_folder_list(home.path()).unwrap(),
             DataFolderList::default()
         );
+    }
+
+    /// A list a newer Upriv wrote is never written: with no changes the
+    /// apply makes the data folder at Default, and a change is refused
+    /// before anything is made.
+    #[test]
+    fn a_list_a_newer_upriv_wrote_opens_default_and_refuses_a_change() {
+        let home = Home::new();
+        let path = crate::folder_list::data_folder::list_path(home.path());
+        let text = "format_version = 2\n";
+        std::fs::write(&path, text).unwrap();
+        let usb = tempfile::tempdir().unwrap();
+        let error = apply_data_folder(&request(changes(
+            vec![row(1, usb.path())],
+            Selection::Row(1),
+        )))
+        .unwrap_err();
+        assert!(matches!(error, UprivError::FileTooNew { .. }));
+        assert!(!home.path().join(".upriv").exists());
+
+        let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
+        assert!(applied.created);
+        assert_eq!(applied.source, VaultRootSource::Default);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
@@ -988,10 +984,10 @@ mod tests {
             Selection::Row(1),
         );
         let job = crate::test_support::test_job_id();
-        crate::session::cancel_job(&job).unwrap();
+        crate::session::stop_job(&job).unwrap();
         assert!(matches!(
             search_data_folder(&job),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
     }
 

@@ -32,24 +32,17 @@ function asStringArray(value: unknown): string[] {
     : [];
 }
 
-/** Normalize wire / partial group payloads (defaults for grouped-vault sort). */
+/** Normalize wire / partial group payloads (defaults for the in-group vault sort). */
 export function normalizeVaultGroup(raw: {
   id: string;
   displayName?: string;
   order?: number;
   collapsed?: boolean;
-  groupedVaults?: unknown;
-  grouped_vaults?: unknown;
-  groupedVaultSort?: unknown;
-  grouped_vault_sort?: unknown;
-  groupedVaultSortDirection?: unknown;
-  grouped_vault_sort_direction?: unknown;
+  vaults?: unknown;
+  vaultSort?: unknown;
+  vaultSortDirection?: unknown;
   hidden?: unknown;
 }): VaultGroup {
-  const groupedVaultsRaw = raw.groupedVaults ?? raw.grouped_vaults;
-  const sortRaw = raw.groupedVaultSort ?? raw.grouped_vault_sort;
-  const directionRaw = raw.groupedVaultSortDirection ?? raw.grouped_vault_sort_direction;
-
   const id = raw.id.trim();
   const displayName = normalizeStoredName(raw.displayName ?? "") || id;
 
@@ -59,8 +52,8 @@ export function normalizeVaultGroup(raw: {
     order: typeof raw.order === "number" ? raw.order : 0,
     collapsed: raw.collapsed === true,
     hidden: raw.hidden === true,
-    groupedVaults: asStringArray(groupedVaultsRaw),
-    groupedVaultSort: asGroupedVaultSortMode(sortRaw),
-    groupedVaultSortDirection: asSortDirection(directionRaw),
+    vaults: asStringArray(raw.vaults),
+    vaultSort: asGroupedVaultSortMode(raw.vaultSort),
+    vaultSortDirection: asSortDirection(raw.vaultSortDirection),
   };
 }

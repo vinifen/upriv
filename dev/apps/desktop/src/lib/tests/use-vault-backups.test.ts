@@ -50,7 +50,7 @@ describe("useVaultBackups", () => {
     const hang = deferred<void>();
     const backupService = serviceWith({
       listBackups: async () => listing([entry("s1")]),
-      promoteToSave: () => hang.promise,
+      save: () => hang.promise,
     });
 
     const { result, rerender } = renderHook(
@@ -65,7 +65,7 @@ describe("useVaultBackups", () => {
 
     let pinDone: Promise<void> | undefined;
     act(() => {
-      pinDone = result.current.promoteToSave([entry("s1").key]);
+      pinDone = result.current.save([entry("s1").key]);
     });
     expect(result.current.isBusy).toBe(true);
 

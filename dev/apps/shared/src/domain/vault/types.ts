@@ -1,5 +1,6 @@
 import { DEFAULT_DELETE_MODE, deleteModeOverwrites, type DeleteMode } from "../delete-mode";
 import type { PlainRecord } from "../vault-plain/types";
+import type { VaultTooNew } from "../too-new/types";
 /**
  * What `vault_list` says of a vault beside closed: open, closing, in
  * recovery (a pending password change included), being deleted (a delete
@@ -310,6 +311,12 @@ export interface VaultRow {
    * a folder this device cannot reach, which keeps the vault from opening.
    */
   plainRecords?: PlainRecord[];
+  /**
+   * A plain-text record of this vault does not read, so no device can tell
+   * where its folder is: the vault does not unlock or delete until the
+   * person forgets it.
+   */
+  plainRecordUnreadable?: boolean;
   /** Keys the header holds: one in a steady vault. */
   keyCount?: number;
   /** A password change pending (the row is `recovery`) or not finished. */
@@ -324,6 +331,11 @@ export interface VaultRow {
    * in, or the vault is deleted.
    */
   importUnfinished?: boolean;
+  /**
+   * A file of this vault, or `state.json`, a newer Upriv wrote: the row
+   * offers only Info, and Lock while it is open.
+   */
+  tooNew?: VaultTooNew;
   /**
    * Running core job id when `session` is `creating` or `importing`, so a
    * window that did not start it (e.g. after a reload) can re-attach progress
@@ -389,6 +401,15 @@ export function isVaultDeleteUnfinished(
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
   return row.deleteUnfinished === true && !pipeline.deletingVaultIds?.includes(row.id);
+}
+
+/**
+ * A file a newer Upriv wrote (`tooNew`) leaves the row only Info. A row
+ * unlocked or locking when that file turned newer keeps its Lock until it
+ * is locked.
+ */
+export function isVaultTooNewHeld(row: VaultRow, status: VaultDisplayStatus): boolean {
+  return row.tooNew !== undefined && status !== "open" && status !== "closing";
 }
 
 /**

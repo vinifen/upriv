@@ -123,6 +123,7 @@ import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
 import { VaultListEmptyState } from "./VaultListEmptyState";
 import { VaultListSearch } from "./VaultListSearch";
+import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
 import { vaultListTitleFits } from "./lib/headerRoom";
 import { VaultRow } from "./VaultRow";
 import { useVaultListScreen } from "./hooks";
@@ -199,11 +200,6 @@ export function VaultListScreen() {
     setVaults,
     groups,
     setGroups,
-    groupsInvalid,
-    groupsInvalidDismissed,
-    setGroupsInvalidDismissed,
-    groupsSanitizeNotice,
-    setGroupsSanitizeNotice,
     refreshing,
     draggingId,
     setDraggingId,
@@ -256,11 +252,11 @@ export function VaultListScreen() {
     importIntoWindow,
     openImportInto,
     backupsVault,
-    backupSaveJob,
+    backupWriteJob,
     backupCloseBackup,
     backupChangeBackup,
     backupListRefresh,
-    handleBackupSaveNow,
+    handleBackupWriteNow,
     backupExportFolder,
     backupExportJob,
     handleBackupExport,
@@ -287,13 +283,10 @@ export function VaultListScreen() {
     groupFormError,
     setGroupFormError,
     groupBusy,
-    repairBusy,
-    setRepairBusy,
     insets,
     appHeaderHeight,
     groupsRef,
     groupBusyGenRef,
-    repairGenRef,
     sortMode,
     sortDirection,
     viewMode,
@@ -313,7 +306,6 @@ export function VaultListScreen() {
     visibleVaults,
     allVaultsHidden,
     lifecycle,
-    reload,
     refresh,
     forgetPlainRecord,
     openCreate,
@@ -343,7 +335,7 @@ export function VaultListScreen() {
     backupDeleteAllowed,
     deleteBackups,
     deleteNowRunning,
-    backupSaveStop,
+    backupWriteStop,
     handleCloseBackupStop,
     handleChangeBackupStop,
     handleConfirmExportVault,
@@ -359,7 +351,6 @@ export function VaultListScreen() {
     blockCellWidth,
     displayNameMessage,
     applyListedIfCurrent,
-    showGroupErr,
     runWithGroupBusy,
     persistRootOrders,
     persistVaultRootOrders,
@@ -372,6 +363,7 @@ export function VaultListScreen() {
     handlePersistBusyChange,
     handleCreateVault,
     vaultGroupService,
+    groupsUnavailable,
   } = useVaultListScreen();
   const armingDismiss = useRowArmingDismiss();
   const { colors, typography, theme } = useTheme();
@@ -472,7 +464,7 @@ export function VaultListScreen() {
         setGroups((current) => current.map((g) => (g.id === group.id ? nextGroup : g)));
         void runWithGroupBusy(
           async (generation) => {
-            await vaultGroupService.reorderGroupedVaults(group.id, nextGroup.groupedVaults);
+            await vaultGroupService.reorderVaults(group.id, nextGroup.vaults);
             await applyListedIfCurrent(generation);
           },
           { ui: false },
@@ -722,9 +714,9 @@ export function VaultListScreen() {
     setSettingsGroup(group);
     setGroupDraftName(group.displayName);
     setGroupDraftOrder(group.order);
-    setGroupDraftGroupedVaults([...group.groupedVaults]);
-    setGroupDraftGroupedVaultSort(group.groupedVaultSort);
-    setGroupDraftGroupedVaultSortDirection(group.groupedVaultSortDirection);
+    setGroupDraftGroupedVaults([...group.vaults]);
+    setGroupDraftGroupedVaultSort(group.vaultSort);
+    setGroupDraftGroupedVaultSortDirection(group.vaultSortDirection);
     setGroupDraftHidden(group.hidden);
     setGroupFormError(null);
   };
@@ -760,7 +752,7 @@ export function VaultListScreen() {
       viewMode === "blocks" ? vaultBlocksGroupInnerColumns(groupedVaultCount, blockColumns) : 1;
     const wrapGroupMembers = viewMode === "blocks" && fillMemberGrid && groupInnerColumns > 1;
     const showUngroupInThisGroup = draggingGroupedVaultSourceGroupId === pack.group.id;
-    const childrenVisible = !pack.group.collapsed && pack.groupedVaults.length > 0;
+    const childrenVisible = !pack.group.collapsed && pack.vaults.length > 0;
     const expanded = childrenVisible || showUngroupInThisGroup;
     const groupKey = pack.key;
     const isDragging = draggingId === groupKey;
@@ -880,7 +872,7 @@ export function VaultListScreen() {
         </View>
         <Collapse open={childrenVisible}>
           <View style={[styles.groupGroupedVaults, wrapGroupMembers ? styles.blockRowWrap : null]}>
-            {pack.groupedVaults.map((vault) => (
+            {pack.vaults.map((vault) => (
               <View
                 key={vault.id}
                 style={
@@ -1176,81 +1168,7 @@ export function VaultListScreen() {
                     </View>
                   ) : null}
                 </View>
-
-                {groupsSanitizeNotice ? (
-                  <View
-                    style={[
-                      styles.invalidBanner,
-                      {
-                        borderColor: colors.outlineVariant,
-                        backgroundColor: colors.surfaceContainer,
-                      },
-                    ]}
-                    accessibilityRole="text"
-                  >
-                    <Text style={[typography.caption, { color: colors.onSurfaceVariant, flex: 1 }]}>
-                      {t("vault.group.sanitize_notice", {
-                        orphans: String(groupsSanitizeNotice.orphans),
-                        duplicates: String(groupsSanitizeNotice.duplicates),
-                      })}
-                    </Text>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label={t("vault.group.dismiss")}
-                      onPress={() => setGroupsSanitizeNotice(null)}
-                    />
-                  </View>
-                ) : null}
-
-                {groupsInvalid && !groupsInvalidDismissed ? (
-                  <View
-                    style={[
-                      styles.invalidBanner,
-                      {
-                        borderColor: colors.outlineVariant,
-                        backgroundColor: colors.errorContainer,
-                      },
-                    ]}
-                  >
-                    <View style={{ flex: 1, gap: spacing.xs }}>
-                      <Text style={[typography.body, { color: colors.onErrorContainer }]}>
-                        {t("vault.group.invalid_banner")}
-                      </Text>
-                    </View>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label={t("vault.group.dismiss")}
-                      disabled={repairBusy}
-                      onPress={() => setGroupsInvalidDismissed(true)}
-                    />
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      label={t("vault.group.repair")}
-                      disabled={repairBusy}
-                      onPress={() => {
-                        if (repairBusy) return;
-                        const generation = ++repairGenRef.current;
-                        setRepairBusy(true);
-                        void (async () => {
-                          try {
-                            await vaultGroupService.repair();
-                            if (generation !== repairGenRef.current) return;
-                            await reload();
-                          } catch (error) {
-                            if (generation !== repairGenRef.current) return;
-                            showGroupErr(error);
-                            await reload().catch(() => undefined);
-                          } finally {
-                            if (generation === repairGenRef.current) setRepairBusy(false);
-                          }
-                        })();
-                      }}
-                    />
-                  </View>
-                ) : null}
+                <VaultListTooNewNotices groupsUnavailable={groupsUnavailable} />
               </>
             }
             ListEmptyComponent={
@@ -1298,7 +1216,7 @@ export function VaultListScreen() {
                 1 ? (
                   <MenuActionItem
                     icon="lock"
-                    label={t("app.menu.close_all_vaults")}
+                    label={t("app.menu.lock_all_vaults")}
                     onPress={() => lifecycle.closeAllOpenVaults()}
                   />
                 ) : null}
@@ -1637,9 +1555,9 @@ export function VaultListScreen() {
                     id: settingsGroup.id,
                     displayName: name,
                     order: groupDraftOrder,
-                    groupedVaults: groupDraftGroupedVaults,
-                    groupedVaultSort: groupDraftGroupedVaultSort,
-                    groupedVaultSortDirection: groupDraftGroupedVaultSortDirection,
+                    vaults: groupDraftGroupedVaults,
+                    vaultSort: groupDraftGroupedVaultSort,
+                    vaultSortDirection: groupDraftGroupedVaultSortDirection,
                     hidden: groupDraftHidden,
                   });
                   await applyListedIfCurrent(generation);
@@ -1683,7 +1601,7 @@ export function VaultListScreen() {
               style={styles.groupInput}
             />
             <FieldLabel>{t("vault.list.sort.by_label")}</FieldLabel>
-            <FieldHint>{t("vault.group.settings.grouped_vault_sort_help")}</FieldHint>
+            <FieldHint>{t("vault.group.settings.vault_sort_help")}</FieldHint>
             <RadioGroup>
               {GROUPED_VAULT_SORT_MODES.map((mode) => (
                 <PolicyRadioOption
@@ -1729,7 +1647,7 @@ export function VaultListScreen() {
           </SettingsAccordionSection>
 
           <SettingsAccordionSection title={t("vault.group.settings.section_vaults")}>
-            <Text style={typography.caption}>{t("vault.group.settings.grouped_vaults_help")}</Text>
+            <Text style={typography.caption}>{t("vault.group.settings.vaults_help")}</Text>
             <GroupedVaultPicker
               vaults={visibleVaults}
               groups={groups}
@@ -1750,10 +1668,10 @@ export function VaultListScreen() {
         vault={backupsVault}
         open={backupsVault !== null}
         canSaveNow={backupsVault !== null && vaultCanSaveBackupNow(backupsVault, pipelineStatus)}
-        saveJob={backupSaveJob}
+        saveJob={backupWriteJob}
         closeBackup={backupCloseBackup}
-        onSaveNow={handleBackupSaveNow}
-        onStopSave={backupSaveStop}
+        onSaveNow={handleBackupWriteNow}
+        onStopSave={backupWriteStop}
         onStopCloseBackup={handleCloseBackupStop}
         changeBackup={backupChangeBackup}
         onStopChangeBackup={handleChangeBackupStop}
@@ -1838,6 +1756,7 @@ export function VaultListScreen() {
         existingOrders={existingOrders}
         existingDisplayNames={existingDisplayNames}
         groups={groups}
+        groupsUnavailable={groupsUnavailable !== null}
         initialDraft={createDraft}
         initialStep={createStep}
         onCreate={handleCreateVault}
@@ -1989,16 +1908,6 @@ const styles = StyleSheet.create({
   listHost: { flex: 1, overflow: "visible" },
   /** Fill leftover space; do not center — that drops the vaults header. */
   listEmpty: { flexGrow: 1 },
-  invalidBanner: {
-    marginBottom: spacing.md,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    borderWidth: 1,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: spacing.sm,
-  },
   rowPress: {
     flex: 1,
     minWidth: 0,

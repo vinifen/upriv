@@ -3,8 +3,7 @@ import { VAULT_ROOT_ERROR_CODES, type VaultRootErrorCode } from "./errors";
 /** User-facing i18n keys for data folder errors. */
 export const VAULT_ROOT_ERROR_I18N_KEYS = {
   [VAULT_ROOT_ERROR_CODES.NOT_FOUND]: "modal.vault_root_setup.lost",
-  [VAULT_ROOT_ERROR_CODES.INCOMPLETE]: "modal.vault_root_setup.error_incomplete",
-  [VAULT_ROOT_ERROR_CODES.LIST_INVALID]: "modal.data_folder.list_invalid",
+  [VAULT_ROOT_ERROR_CODES.UNRECOGNIZED]: "modal.vault_root_setup.error_unrecognized",
   [VAULT_ROOT_ERROR_CODES.UNAVAILABLE]: "modal.data_folder.unavailable",
   [VAULT_ROOT_ERROR_CODES.BUSY]: "modal.data_folder.blocked_vault_activity",
   [VAULT_ROOT_ERROR_CODES.UNREACHABLE]: "modal.vault_root_setup.error_unreachable",

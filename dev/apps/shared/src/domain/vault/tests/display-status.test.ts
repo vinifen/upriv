@@ -307,20 +307,22 @@ describe("vaultStatusLabelKey", () => {
       "vault.status.erasing",
     );
     expect(vaultStatusLabelKey("closing", "b", { erasingVaultIds: ["a"] })).toBe(
-      "vault.status.closing",
+      "vault.status.locking",
     );
     expect(vaultStatusLabelKey("closing", "a", { backingUpVaultIds: ["a"] })).toBe(
       "vault.status.backing_up",
     );
     // Only a close erases: the same id on another status says that status.
-    expect(vaultStatusLabelKey("open", "a", { erasingVaultIds: ["a"] })).toBe("vault.status.open");
+    expect(vaultStatusLabelKey("open", "a", { erasingVaultIds: ["a"] })).toBe(
+      "vault.status.unlocked",
+    );
   });
 
   it("says auto-closed only for a closed vault that idle lock just finished", () => {
     const autoClosed = { autoClosed: true };
-    expect(vaultStatusLabelKey("closed", "notes", {}, autoClosed)).toBe("vault.status.auto_closed");
-    expect(vaultStatusLabelKey("closed", "notes")).toBe("vault.status.closed");
-    expect(vaultStatusLabelKey("open", "notes", {}, autoClosed)).toBe("vault.status.open");
+    expect(vaultStatusLabelKey("closed", "notes", {}, autoClosed)).toBe("vault.status.auto_locked");
+    expect(vaultStatusLabelKey("closed", "notes")).toBe("vault.status.locked");
+    expect(vaultStatusLabelKey("open", "notes", {}, autoClosed)).toBe("vault.status.unlocked");
   });
 
   it("offers Delete now while a running delete overwrites, for either kind of delete", () => {
@@ -384,7 +386,7 @@ describe("vaultStatusLabelKey", () => {
     expect(vaultStatusLabelKey("recovery", "notes")).toBe("vault.status.recovery");
     // An open or a running pipeline shows what it is, not the mark.
     expect(vaultStatusLabelKey("opening", "notes", {}, { importUnfinished: true })).toBe(
-      "vault.status.opening",
+      "vault.status.unlocking",
     );
   });
 

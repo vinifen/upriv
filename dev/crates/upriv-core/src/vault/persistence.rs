@@ -1,21 +1,31 @@
-//! `vaults/<id>/persistence.json` — closed-only rest metadata.
+//! `vaults/<id>/persistence.json` — what the vault's last close recorded.
+//!
+//! A record file: each entry of its lists, and each device's record, reads
+//! on its own. One that does not read is left out, so nothing acts on it,
+//! and the next write drops it; a key the file does not know is ignored. A
+//! value the file can do without that does not read is none. A file that
+//! does not parse is quarantined, and the next write starts a new record.
 
-use crate::host_fs::HostFsQuery;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::file_notices::NoticeVault;
+use crate::config::tolerant::{
+    json_version_readable, read_json_file, record_file_text, settle, FileKind, FileShape, Fixes,
+};
 use crate::device::{this_device, DeviceId, DeviceSystem};
-use crate::error::{Result, UprivError};
+use crate::error::Result;
 use crate::paths;
 use crate::time::utc_timestamp_iso_millis;
 
 use super::erase::DeleteMode;
 
 pub const PERSISTENCE_FILE_NAME: &str = "persistence.json";
-/// The only `persistence.json` format.
-const PERSISTENCE_FORMAT: u32 = 1;
+/// The layout of `persistence.json` this Upriv writes, and the highest it
+/// reads.
+pub(crate) const PERSISTENCE_FORMAT_VERSION: u32 = 1;
 
 /// The reference of the data folder's backups: the same folder on every
 /// device, so it names no device.
@@ -33,12 +43,12 @@ pub struct BackupFolderRef {
     pub device: String,
     pub system: DeviceSystem,
     /// The folder that holds the zips and `saves/`.
-    pub dir: String,
+    pub path: String,
     /// The person selected this folder's row again: the next backup makes the
     /// vault's folder there when it is missing. Without it, a vault folder
     /// missing from a folder this device wrote to means its drive is away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reuse: bool,
+    pub recreate_folder: bool,
 }
 
 /// A zip Upriv wrote, and the folder it is in.
@@ -64,9 +74,10 @@ pub struct DeletingZip {
     /// folder itself, and that one is another backup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub saved: bool,
-    /// How it goes. Absent or unknown reads as `keys`.
+    /// How it goes, in the values of `[security] overwrite`. Absent or unknown
+    /// reads as `keys`.
     #[serde(default, deserialize_with = "crate::store::known_or_default")]
-    pub mode: DeleteMode,
+    pub overwrite: DeleteMode,
 }
 
 /// What one device knows about its last backup. A data folder on a USB
@@ -81,7 +92,7 @@ pub struct BackupDeviceRecord {
     /// The file name of that zip. Naming the backup renames its file, and
     /// this follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zip: Option<String>,
+    pub name: Option<String>,
     /// The folder it is in. A close skips its zip only while this is the
     /// folder in use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,8 +108,13 @@ pub struct BackupDeviceRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VaultPersistence {
-    pub format_version: u32,
+    /// The vault id its last close recorded: where a folder renamed outside
+    /// Upriv came from.
+    #[serde(default)]
     pub vault_id: String,
+    /// The name its last close recorded, for a vault whose `config.toml`
+    /// is gone.
+    #[serde(default)]
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
@@ -128,9 +144,9 @@ pub struct VaultPersistence {
     /// records each zip before it touches it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backups_deleting: Vec<DeletingZip>,
-    /// One record per device ID.
+    /// Each device's last backup, by device ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub backup_devices: BTreeMap<DeviceId, BackupDeviceRecord>,
+    pub last_backups: BTreeMap<DeviceId, BackupDeviceRecord>,
     /// Blobs whose bytes changed on the disk though Upriv last wrote them
     /// well before an older backup, by file id, as a close's rotation found
     /// them (`vault::lost_data`): the pass after the next open reads each
@@ -140,13 +156,11 @@ pub struct VaultPersistence {
     pub changed_blobs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_close_ok_at: Option<String>,
-    pub persistence: String,
 }
 
 impl VaultPersistence {
     pub fn closed(vault_id: String, display_name: String, content_hash: Option<String>) -> Self {
         Self {
-            format_version: PERSISTENCE_FORMAT,
             vault_id,
             display_name,
             content_hash,
@@ -156,10 +170,9 @@ impl VaultPersistence {
             backup_folders: Vec::new(),
             backups_written: Vec::new(),
             backups_deleting: Vec::new(),
-            backup_devices: BTreeMap::new(),
+            last_backups: BTreeMap::new(),
             changed_blobs: Vec::new(),
             last_close_ok_at: Some(utc_timestamp_iso_millis()),
-            persistence: "closed".into(),
         }
     }
 
@@ -169,19 +182,18 @@ impl VaultPersistence {
         self.display_name = display_name;
         self.content_hash = Some(hash);
         self.last_close_ok_at = Some(utc_timestamp_iso_millis());
-        self.persistence = "closed".into();
     }
 
     /// This device's record, when it has one. An unknown device has none.
     pub(super) fn this_device_record(&self) -> Option<&BackupDeviceRecord> {
-        self.backup_devices.get(this_device().id.as_ref()?)
+        self.last_backups.get(this_device().id.as_ref()?)
     }
 
     /// This device's record, made when missing. `None` for an unknown
     /// device, which records nothing.
     pub(super) fn this_device_record_mut(&mut self) -> Option<&mut BackupDeviceRecord> {
         let id = this_device().id.clone()?;
-        Some(self.backup_devices.entry(id).or_default())
+        Some(self.last_backups.entry(id).or_default())
     }
 
     /// Add `file_ids` to the blobs whose bytes changed outside Upriv, each
@@ -209,16 +221,16 @@ impl VaultPersistence {
             .find(|folder| folder.reference == reference)
     }
 
-    /// The reference this device writes to `dir` under, made when missing.
-    pub(super) fn folder_ref_for(&mut self, dir: &str) -> String {
+    /// The reference this device writes to `path` under, made when missing.
+    pub(super) fn folder_ref_for(&mut self, path: &str) -> String {
         let device = this_device();
         let key = device.record_key();
         if let Some(found) = self
             .backup_folders
             .iter_mut()
-            .find(|folder| folder.dir == dir && folder.device == key)
+            .find(|folder| folder.path == path && folder.device == key)
         {
-            found.reuse = false;
+            found.recreate_folder = false;
             return found.reference.clone();
         }
         let next = self
@@ -233,8 +245,8 @@ impl VaultPersistence {
             reference: reference.clone(),
             device: key,
             system: device.system,
-            dir: dir.to_string(),
-            reuse: false,
+            path: path.to_string(),
+            recreate_folder: false,
         });
         reference
     }
@@ -280,7 +292,7 @@ impl VaultPersistence {
             .collect();
         self.backup_folders
             .retain(|folder| !gone.contains(&folder.reference));
-        for record in self.backup_devices.values_mut() {
+        for record in self.last_backups.values_mut() {
             if record
                 .folder
                 .as_ref()
@@ -297,54 +309,90 @@ impl VaultPersistence {
     /// folder ([`crate::folder_list::backup::is_backup_folder`]), a zip name
     /// that is not one file name of a zip ([`super::backup::is_zip_file_name`]),
     /// and a record whose folder is neither the data folder nor one left; a
-    /// device's last zip and folder go the same way. Returns how many records
-    /// went. The file is plain JSON in the data folder, which anyone who can
-    /// write that folder can edit, and these names are joined to folders that
+    /// device's last zip and folder go the same way, each counted in `fixes`.
+    /// The file is plain JSON in the data folder, which anyone who can write
+    /// that folder can edit, and these names are joined to folders that
     /// rotation and Delete vault overwrite in.
-    fn drop_unsound_records(&mut self) -> usize {
-        let before =
-            self.backup_folders.len() + self.backups_written.len() + self.backups_deleting.len();
-        self.backup_folders
-            .retain(|folder| crate::folder_list::backup::is_backup_folder(Path::new(&folder.dir)));
+    fn drop_unsound_records(&mut self, fixes: &mut Fixes) {
+        fn keep<T>(list: &mut Vec<T>, field: &str, fixes: &mut Fixes, sound: impl Fn(&T) -> bool) {
+            list.retain(|entry| {
+                let kept = sound(entry);
+                if !kept {
+                    fixes.dropped(field);
+                }
+                kept
+            });
+        }
+        keep(
+            &mut self.backup_folders,
+            "backup_folders.*",
+            fixes,
+            |folder| crate::folder_list::backup::is_backup_folder(Path::new(&folder.path)),
+        );
         let known: std::collections::HashSet<String> = self
             .backup_folders
             .iter()
             .map(|folder| folder.reference.clone())
             .chain([DATA_FOLDER_REF.to_string()])
             .collect();
-        self.backups_written.retain(|written| {
-            known.contains(&written.folder) && super::backup::is_zip_file_name(&written.name)
-        });
-        self.backups_deleting.retain(|deleting| {
-            known.contains(&deleting.folder) && super::backup::is_zip_file_name(&deleting.name)
-        });
-        for record in self.backup_devices.values_mut() {
+        keep(
+            &mut self.backups_written,
+            "backups_written.*",
+            fixes,
+            |written| {
+                known.contains(&written.folder) && super::backup::is_zip_file_name(&written.name)
+            },
+        );
+        keep(
+            &mut self.backups_deleting,
+            "backups_deleting.*",
+            fixes,
+            |deleting| {
+                known.contains(&deleting.folder) && super::backup::is_zip_file_name(&deleting.name)
+            },
+        );
+        for record in self.last_backups.values_mut() {
             if record
                 .folder
-                .as_ref()
-                .is_some_and(|folder| !known.contains(folder))
+                .take_if(|folder| !known.contains(folder.as_str()))
+                .is_some()
             {
-                record.folder = None;
+                fixes.dropped("last_backups.*.folder");
             }
             if record
-                .zip
-                .as_ref()
-                .is_some_and(|zip| !super::backup::is_zip_file_name(zip))
+                .name
+                .take_if(|name| !super::backup::is_zip_file_name(name))
+                .is_some()
             {
-                record.zip = None;
+                fixes.dropped("last_backups.*.name");
             }
         }
-        before
-            - (self.backup_folders.len() + self.backups_written.len() + self.backups_deleting.len())
     }
 
     /// The store was rewritten: no zip holds it as it is now. Each record
     /// keeps its last zip and what its files held, so the next close can
     /// tell a rewrite alone from changed files.
     fn mark_store_rewritten(&mut self) {
-        for record in self.backup_devices.values_mut() {
+        for record in self.last_backups.values_mut() {
             record.rewritten = true;
         }
+    }
+}
+
+impl FileShape for VaultPersistence {
+    const FILE: FileKind = FileKind::Persistence;
+    const FORMAT_VERSION: u32 = PERSISTENCE_FORMAT_VERSION;
+    const DATA_MAPS: &'static [&'static str] = &["last_backups"];
+    const RECORDS: &'static [&'static str] = &[
+        "backup_folders",
+        "backups_written",
+        "backups_deleting",
+        "last_backups",
+        "changed_blobs",
+    ];
+
+    fn sanitize(&mut self, fixes: &mut Fixes) {
+        self.drop_unsound_records(fixes);
     }
 }
 
@@ -360,14 +408,14 @@ pub(super) fn rekey_backup_index_hashes(
         return Ok(());
     };
     if !saved
-        .backup_devices
+        .last_backups
         .values()
         .any(|record| record.index_hash.as_deref() == Some(old_hash))
     {
         return Ok(());
     }
     update_vault_persistence(vault_dir, vault_id, |persistence| {
-        for record in persistence.backup_devices.values_mut() {
+        for record in persistence.last_backups.values_mut() {
             if record.index_hash.as_deref() == Some(old_hash) {
                 record.index_hash = Some(new_hash.to_string());
             }
@@ -379,81 +427,122 @@ pub fn persistence_path(vault_dir: impl AsRef<Path>) -> PathBuf {
     vault_dir.as_ref().join(PERSISTENCE_FILE_NAME)
 }
 
-/// Read the vault's record. A backup record that could reach a file outside
-/// the vault's backup folders is left out and logged
-/// (`backup_records_dropped`), so no reader ever sees one, and the next write
-/// of the file drops it from the disk.
+/// Read the vault's record: `None` when there is none, or when it did not
+/// parse and was quarantined, with its notice. What does not read is left
+/// out ([`VaultPersistence`]'s module), and so is a backup record that could
+/// reach a file outside the vault's backup folders, so no reader ever sees
+/// one; the read logs what it left out (`file_read_corrected`), and the next
+/// write drops it from the disk. A file a newer Upriv wrote is
+/// [`crate::error::UprivError::FileTooNew`], and stays as it is.
 pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<VaultPersistence>> {
     let vault_dir = vault_dir.as_ref();
     let path = persistence_path(vault_dir);
-    if !path.host_is_file() {
-        return Ok(None);
-    }
-    let raw = crate::host_fs::read_to_string(&path)?;
-    let mut parsed: VaultPersistence =
-        serde_json::from_str(&raw).map_err(|error| UprivError::VaultStoreInvalid {
-            path: path.clone(),
-            detail: format!("invalid persistence.json: {error}"),
-        })?;
-    if parsed.format_version != PERSISTENCE_FORMAT {
-        return Err(UprivError::VaultStoreInvalid {
-            path,
-            detail: format!(
-                "persistence.json format_version is {}, not {PERSISTENCE_FORMAT}",
-                parsed.format_version
-            ),
-        });
-    }
-    let dropped = parsed.drop_unsound_records();
-    if dropped > 0 {
-        let count = dropped.to_string();
-        let id = vault_dir.file_name().and_then(|name| name.to_str());
-        let fields: Vec<_> = id
-            .and_then(super::backup::vault_id_log_field)
-            .into_iter()
-            .chain([("count", count.as_str())])
-            .collect();
-        crate::logging::log_event(
-            crate::logging::LogLevel::Warn,
-            "backup_records_dropped",
-            &fields,
-        );
-    }
-    Ok(Some(parsed))
+    let id = folder_id(vault_dir);
+    let read = read_json_file::<VaultPersistence>(&path, id.as_deref())?;
+    let name = matches!(read, crate::config::tolerant::FileRead::Unparsed(_))
+        .then(|| crate::config::load_vault_config(vault_dir).ok())
+        .flatten()
+        .map(|config| config.vault.display_name);
+    let vault = id.as_deref().map(|id| NoticeVault {
+        id,
+        name: name.as_deref(),
+    });
+    settle(read, &path, FileKind::Persistence, vault)
 }
 
+/// The vault id `vault_dir`'s name gives, for the log and the notices.
+fn folder_id(vault_dir: &Path) -> Option<String> {
+    vault_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_string)
+}
+
+/// Write the vault's record, unless the file on the disk is one a newer
+/// Upriv wrote: that one stays, and the save answers
+/// [`crate::error::UprivError::FileTooNew`].
 pub fn save_vault_persistence(
     vault_dir: impl AsRef<Path>,
     persistence: &VaultPersistence,
 ) -> Result<()> {
     let path = persistence_path(vault_dir);
-    let body = serde_json::to_string_pretty(persistence).map_err(|error| {
-        UprivError::VaultStoreInvalid {
-            path: path.clone(),
-            detail: format!("serialize persistence.json: {error}"),
-        }
-    })?;
-    paths::write_bytes_atomic(&path, body.as_bytes())
+    json_version_readable(&path, FileKind::Persistence, PERSISTENCE_FORMAT_VERSION)?;
+    write_vault_persistence(&path, persistence)
+}
+
+/// Write the record to `path`, for a caller that read the file's number in
+/// the same step.
+fn write_vault_persistence(path: &Path, persistence: &VaultPersistence) -> Result<()> {
+    let body = record_file_text(PERSISTENCE_FORMAT_VERSION, persistence)?;
+    paths::write_bytes_atomic(path, body.as_bytes())
 }
 
 /// Read this vault's record, change it, and write it back. A vault with no
-/// record yet gets a closed one.
+/// record yet, or one whose record did not parse, gets a closed one.
 pub(super) fn update_vault_persistence(
     vault_dir: &Path,
     vault_id: &str,
     change: impl FnOnce(&mut VaultPersistence),
 ) -> Result<()> {
-    let mut persistence = match load_vault_persistence(vault_dir)? {
-        Some(saved) => saved,
-        None => {
-            let display_name = crate::config::load_vault_config(vault_dir)
-                .map(|config| config.vault.display_name)
-                .unwrap_or_else(|_| vault_id.to_string());
-            VaultPersistence::closed(vault_id.to_string(), display_name, None)
-        }
-    };
+    let mut persistence =
+        load_vault_persistence(vault_dir)?.unwrap_or_else(|| fresh_record(vault_dir, vault_id));
     change(&mut persistence);
-    save_vault_persistence(vault_dir, &persistence)
+    write_vault_persistence(&persistence_path(vault_dir), &persistence)
+}
+
+/// A closed record for a vault with none, named as its `config.toml` names
+/// it, or by its id.
+fn fresh_record(vault_dir: &Path, vault_id: &str) -> VaultPersistence {
+    let display_name = crate::config::load_vault_config(vault_dir)
+        .map(|config| config.vault.display_name)
+        .unwrap_or_else(|_| vault_id.to_string());
+    VaultPersistence::closed(vault_id.to_string(), display_name, None)
+}
+
+/// Why a close left the vault's record as it was, and wrote no backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersistenceSkipped {
+    /// A newer Upriv wrote it.
+    TooNew,
+    /// It could not be read: a drive or permission error.
+    IoError,
+}
+
+impl PersistenceSkipped {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::TooNew => "too_new",
+            Self::IoError => "io_error",
+        }
+    }
+}
+
+/// Read the vault's record for a close, which then writes it: `None` when
+/// there is none, or when it did not parse and was quarantined. A file a
+/// newer Upriv wrote, or one that cannot be read, is skipped and logged
+/// (`vault_persistence_skipped`), never written over.
+pub(super) fn read_for_close(
+    vault_dir: &Path,
+    vault_id: &str,
+) -> std::result::Result<Option<VaultPersistence>, PersistenceSkipped> {
+    load_vault_persistence(vault_dir).map_err(|error| {
+        let skipped = match error {
+            crate::error::UprivError::FileTooNew { .. } => PersistenceSkipped::TooNew,
+            _ => PersistenceSkipped::IoError,
+        };
+        crate::logging::log_event(
+            crate::logging::LogLevel::Warn,
+            "vault_persistence_skipped",
+            &[("id", vault_id), ("reason", skipped.as_str())],
+        );
+        skipped
+    })
+}
+
+/// Write the record a close read with [`read_for_close`] and changed.
+pub(super) fn write_after_close(vault_dir: &Path, persistence: &VaultPersistence) -> Result<()> {
+    write_vault_persistence(&persistence_path(vault_dir), persistence)
 }
 
 /// The header or index files of the closed vault at `vault_dir` were written
@@ -499,12 +588,11 @@ pub(super) fn record_store_rewritten(
             persistence.files_bytes = files_bytes;
         }
         persistence.mark_store_rewritten();
-        persistence.persistence = "closed".to_string();
     })
 }
 
 /// Drop the last-backup records of `devices`: their backup groups were removed.
-pub(crate) fn forget_backup_devices(
+pub(crate) fn forget_last_backups(
     vault_dir: &Path,
     vault_id: &str,
     devices: &[DeviceId],
@@ -512,15 +600,12 @@ pub(crate) fn forget_backup_devices(
     let Some(saved) = load_vault_persistence(vault_dir)? else {
         return Ok(());
     };
-    if !devices
-        .iter()
-        .any(|id| saved.backup_devices.contains_key(id))
-    {
+    if !devices.iter().any(|id| saved.last_backups.contains_key(id)) {
         return Ok(());
     }
     update_vault_persistence(vault_dir, vault_id, |persistence| {
         persistence
-            .backup_devices
+            .last_backups
             .retain(|id, _| !devices.contains(id));
     })
 }
@@ -536,19 +621,134 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_persistence_file_of_another_format_is_an_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        save_vault_persistence(dir.path(), &saved).unwrap();
-        assert_eq!(load_vault_persistence(dir.path()).unwrap(), Some(saved));
+    /// `<tmp>/notes`, a vault folder of its own.
+    fn notes_dir(tmp: &tempfile::TempDir) -> PathBuf {
+        let dir = tmp.path().join("notes");
+        crate::host_fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
-        let other = r#"{"format_version":2,"vault_id":"notes","display_name":"Notes","persistence":"closed"}"#;
-        crate::host_fs::write(persistence_path(dir.path()), other.as_bytes()).unwrap();
+    #[test]
+    fn a_record_round_trips_with_its_format_version_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = notes_dir(&tmp);
+        let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), Some("h".into()));
+        saved.backups_written = vec![written("20260101000000-notes.zip", DATA_FOLDER_REF)];
+        save_vault_persistence(&dir, &saved).unwrap();
+        let text = crate::host_fs::read_to_string(persistence_path(&dir)).unwrap();
+        assert!(text.starts_with("{\n  \"format_version\": 1,"), "{text}");
+        assert_eq!(load_vault_persistence(&dir).unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn a_file_a_newer_upriv_wrote_is_too_new_and_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = notes_dir(&tmp);
+        let newer = br#"{"format_version":2,"vault_id":"notes","display_name":"Notes"}"#;
+        crate::host_fs::write(persistence_path(&dir), newer).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(
+                load_vault_persistence(&dir),
+                Err(crate::error::UprivError::FileTooNew {
+                    file: FileKind::Persistence,
+                    format_version: 2
+                })
+            ));
+        }
+        let saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         assert!(matches!(
-            load_vault_persistence(dir.path()),
-            Err(UprivError::VaultStoreInvalid { .. })
+            save_vault_persistence(&dir, &saved),
+            Err(crate::error::UprivError::FileTooNew { .. })
         ));
+        assert!(update_vault_persistence(&dir, "notes", |_| {}).is_err());
+        assert_eq!(crate::host_fs::read(persistence_path(&dir)).unwrap(), newer);
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_is_quarantined_and_reads_as_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = notes_dir(&tmp);
+        for body in ["{not json", r#"{"format_version":"x"}"#, "[1, 2]"] {
+            crate::host_fs::write(persistence_path(&dir), body.as_bytes()).unwrap();
+            assert_eq!(load_vault_persistence(&dir).unwrap(), None, "{body}");
+            assert!(!persistence_path(&dir).exists(), "{body}");
+        }
+        let set_aside = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+            .filter(|name| name.starts_with("persistence.json.corrupt."))
+            .count();
+        assert_eq!(set_aside, 3);
+
+        // The next write starts a new record.
+        update_vault_persistence(&dir, "notes", |persistence| {
+            persistence.content_hash = Some("h".into());
+        })
+        .unwrap();
+        let fresh = load_vault_persistence(&dir).unwrap().unwrap();
+        assert_eq!(fresh.vault_id, "notes");
+        assert_eq!(fresh.content_hash.as_deref(), Some("h"));
+    }
+
+    #[test]
+    fn a_key_it_does_not_know_keeps_every_record_and_a_bad_one_is_left_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = notes_dir(&tmp);
+        let laptop = DeviceId::from_machine_id(b"laptop");
+        let body = serde_json::json!({
+            "format_version": 1,
+            "future_field": 1,
+            "vault_id": "notes",
+            "display_name": "Notes",
+            "content_hash": 7,
+            "files_bytes": "many",
+            "backups_written": [
+                { "name": "20260101000000-notes.zip", "folder": "data", "future_field": 1 },
+                { "name": "20260102000000-notes.zip" },
+                { "name": "20260103000000-notes.zip", "folder": "data" },
+            ],
+            "backups_deleting": [
+                { "name": "20260104000000-notes.zip", "folder": "data", "saved": "yes" },
+            ],
+            "last_backups": {
+                laptop.as_str(): { "name": "20260103000000-notes.zip", "rewritten": "no" },
+                "not-a-device": {},
+            },
+            "changed_blobs": ["a", 3, "b"],
+        });
+        crate::host_fs::write(persistence_path(&dir), body.to_string().as_bytes()).unwrap();
+        let before = crate::host_fs::read(persistence_path(&dir)).unwrap();
+
+        let read = load_vault_persistence(&dir).unwrap().unwrap();
+        assert_eq!(
+            crate::host_fs::read(persistence_path(&dir)).unwrap(),
+            before,
+            "a read writes nothing"
+        );
+        assert_eq!(read.content_hash, None);
+        assert_eq!(read.files_bytes, None);
+        assert_eq!(
+            read.backups_written,
+            vec![
+                written("20260101000000-notes.zip", DATA_FOLDER_REF),
+                written("20260103000000-notes.zip", DATA_FOLDER_REF),
+            ]
+        );
+        assert!(read.backups_deleting.is_empty(), "never continued");
+        assert!(read.last_backups.is_empty());
+        assert_eq!(read.changed_blobs, ["a", "b"]);
+
+        update_vault_persistence(&dir, "notes", |_| {}).unwrap();
+        let raw = crate::host_fs::read_to_string(persistence_path(&dir)).unwrap();
+        for gone in [
+            "future_field",
+            "20260102",
+            "20260104",
+            "not-a-device",
+            "many",
+        ] {
+            assert!(!raw.contains(gone), "{gone}");
+        }
     }
 
     #[test]
@@ -576,11 +776,11 @@ mod tests {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backups_written = vec![written("20260101000000-notes.zip", DATA_FOLDER_REF)];
         for machine in [b"laptop".as_slice(), b"desk"] {
-            saved.backup_devices.insert(
+            saved.last_backups.insert(
                 DeviceId::from_machine_id(machine),
                 BackupDeviceRecord {
                     index_hash: Some("hash".into()),
-                    zip: Some("20260101000000-notes.zip".into()),
+                    name: Some("20260101000000-notes.zip".into()),
                     folder: Some(DATA_FOLDER_REF.into()),
                     rewritten: false,
                 },
@@ -593,13 +793,13 @@ mod tests {
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
         assert_eq!(loaded.content_hash.as_deref(), Some("new"));
         assert_eq!(loaded.backups_written, saved.backups_written);
-        assert_eq!(loaded.backup_devices.len(), 2);
-        for record in loaded.backup_devices.values() {
+        assert_eq!(loaded.last_backups.len(), 2);
+        for record in loaded.last_backups.values() {
             assert_eq!(
                 record,
                 &BackupDeviceRecord {
                     index_hash: Some("hash".into()),
-                    zip: Some("20260101000000-notes.zip".into()),
+                    name: Some("20260101000000-notes.zip".into()),
                     folder: Some(DATA_FOLDER_REF.into()),
                     rewritten: true,
                 }
@@ -629,7 +829,7 @@ mod tests {
             name: "20260101000000-notes.zip".into(),
             folder: reference.clone(),
             saved: false,
-            mode: DeleteMode::All,
+            overwrite: DeleteMode::All,
         }];
         saved.drop_empty_folders();
         assert!(saved.folder(&reference).is_some());
@@ -650,22 +850,22 @@ mod tests {
             name: "20260101000000-notes.zip".into(),
             folder: DATA_FOLDER_REF.into(),
             saved: true,
-            mode: DeleteMode::None,
+            overwrite: DeleteMode::None,
         }];
         save_vault_persistence(dir.path(), &saved).unwrap();
         assert_eq!(load_vault_persistence(dir.path()).unwrap(), Some(saved));
 
         for record in [
             r#"{"name":"20260101000000-notes.zip","folder":"data"}"#,
-            r#"{"name":"20260101000000-notes.zip","folder":"data","mode":"shred"}"#,
+            r#"{"name":"20260101000000-notes.zip","folder":"data","overwrite":"shred"}"#,
         ] {
             let file = format!(
-                r#"{{"format_version":1,"vault_id":"notes","display_name":"Notes","backups_deleting":[{record}],"persistence":"closed"}}"#
+                r#"{{"format_version":1,"vault_id":"notes","display_name":"Notes","backups_deleting":[{record}]}}"#
             );
             crate::host_fs::write(persistence_path(dir.path()), file.as_bytes()).unwrap();
             let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
             assert_eq!(
-                loaded.backups_deleting[0].mode,
+                loaded.backups_deleting[0].overwrite,
                 DeleteMode::Keys,
                 "{record}"
             );
@@ -685,14 +885,14 @@ mod tests {
             reference: reference.into(),
             device: "desk".into(),
             system: DeviceSystem::Linux,
-            dir: path.into(),
-            reuse: false,
+            path: path.into(),
+            recreate_folder: false,
         };
         let deleting = |name: &str, folder: &str| DeletingZip {
             name: name.into(),
             folder: folder.into(),
             saved: false,
-            mode: DeleteMode::Keys,
+            overwrite: DeleteMode::Keys,
         };
         let desk = DeviceId::from_machine_id(b"desk");
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
@@ -722,20 +922,20 @@ mod tests {
             deleting(".zip", DATA_FOLDER_REF),
             deleting("notes.txt", DATA_FOLDER_REF),
         ];
-        saved.backup_devices.insert(
+        saved.last_backups.insert(
             desk.clone(),
             BackupDeviceRecord {
                 folder: Some("f2".into()),
-                zip: Some("C:x.zip".into()),
+                name: Some("C:x.zip".into()),
                 ..BackupDeviceRecord::default()
             },
         );
         let laptop = DeviceId::from_machine_id(b"laptop");
-        saved.backup_devices.insert(
+        saved.last_backups.insert(
             laptop.clone(),
             BackupDeviceRecord {
                 folder: Some("f1".into()),
-                zip: Some("Trip.zip".into()),
+                name: Some("Trip.zip".into()),
                 ..BackupDeviceRecord::default()
             },
         );
@@ -754,11 +954,11 @@ mod tests {
             loaded.backups_deleting,
             vec![deleting("Trip.zip", DATA_FOLDER_REF)]
         );
-        assert_eq!(loaded.backup_devices[&desk].folder, None);
-        assert_eq!(loaded.backup_devices[&desk].zip, None);
-        assert_eq!(loaded.backup_devices[&laptop].folder.as_deref(), Some("f1"));
+        assert_eq!(loaded.last_backups[&desk].folder, None);
+        assert_eq!(loaded.last_backups[&desk].name, None);
+        assert_eq!(loaded.last_backups[&laptop].folder.as_deref(), Some("f1"));
         assert_eq!(
-            loaded.backup_devices[&laptop].zip.as_deref(),
+            loaded.last_backups[&laptop].name.as_deref(),
             Some("Trip.zip")
         );
 
@@ -788,15 +988,12 @@ mod tests {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         for id in [&laptop, &desk] {
             saved
-                .backup_devices
+                .last_backups
                 .insert(id.clone(), BackupDeviceRecord::default());
         }
         save_vault_persistence(dir.path(), &saved).unwrap();
-        forget_backup_devices(dir.path(), "notes", std::slice::from_ref(&laptop)).unwrap();
+        forget_last_backups(dir.path(), "notes", std::slice::from_ref(&laptop)).unwrap();
         let loaded = load_vault_persistence(dir.path()).unwrap().unwrap();
-        assert_eq!(
-            loaded.backup_devices.keys().collect::<Vec<_>>(),
-            vec![&desk]
-        );
+        assert_eq!(loaded.last_backups.keys().collect::<Vec<_>>(), vec![&desk]);
     }
 }

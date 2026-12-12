@@ -1,0 +1,193 @@
+//! What Upriv did on its own to a file it could not read, for the UI to say
+//! once: a settings file or a record renamed aside, a missing settings file
+//! written again with its defaults, a record of unfinished work left as it is.
+//!
+//! The notices since launch wait in one list. The first answer that carries
+//! them (`vault_root_resolve`, `vault_list`) empties it.
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+use serde::Serialize;
+
+use super::tolerant::FileKind;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileNoticeKind {
+    /// The file did not parse and was renamed to `<name>.corrupt.<stamp>`.
+    Quarantined,
+    /// The file was missing and was written again with its defaults.
+    Missing,
+    /// A record of unfinished work in `state.json` did not read; it is left
+    /// as it is and never acted on.
+    RecordUnreadable,
+}
+
+/// One notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileNotice {
+    pub kind: FileNoticeKind,
+    pub file: FileKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vault_id: Option<String>,
+    /// The vault's name, when it reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vault_name: Option<String>,
+    /// For [`FileNoticeKind::Quarantined`]: the name the file took.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renamed_to: Option<String>,
+}
+
+/// The vault a file belongs to.
+#[derive(Debug, Clone, Copy)]
+pub struct NoticeVault<'a> {
+    pub id: &'a str,
+    pub name: Option<&'a str>,
+}
+
+#[derive(Default)]
+struct Notices {
+    waiting: Vec<FileNotice>,
+    /// Every file quarantined this run, so its write with the defaults later
+    /// in the run says nothing more.
+    quarantined: BTreeSet<(FileKind, Option<String>)>,
+    /// A record of unfinished work that does not read is said once per run.
+    record_unreadable_said: bool,
+}
+
+static NOTICES: Mutex<Notices> = Mutex::new(Notices {
+    waiting: Vec::new(),
+    quarantined: BTreeSet::new(),
+    record_unreadable_said: false,
+});
+
+fn notice(
+    kind: FileNoticeKind,
+    file: FileKind,
+    vault: Option<NoticeVault<'_>>,
+    renamed_to: Option<String>,
+) -> FileNotice {
+    FileNotice {
+        kind,
+        file,
+        vault_id: vault.map(|vault| vault.id.to_string()),
+        vault_name: vault.and_then(|vault| vault.name).map(str::to_string),
+        renamed_to,
+    }
+}
+
+pub(crate) fn note_quarantined(file: FileKind, vault: Option<NoticeVault<'_>>, renamed_to: String) {
+    let mut notices = crate::session::lock_table(&NOTICES);
+    notices
+        .quarantined
+        .insert((file, vault.map(|vault| vault.id.to_string())));
+    notices.waiting.push(notice(
+        FileNoticeKind::Quarantined,
+        file,
+        vault,
+        Some(renamed_to),
+    ));
+}
+
+/// A missing file written again with its defaults. Says nothing for a file
+/// this run quarantined: that notice already said so.
+pub(crate) fn note_missing(file: FileKind, vault: Option<NoticeVault<'_>>) {
+    let mut notices = crate::session::lock_table(&NOTICES);
+    let key = (file, vault.map(|vault| vault.id.to_string()));
+    if notices.quarantined.contains(&key) {
+        return;
+    }
+    notices
+        .waiting
+        .push(notice(FileNoticeKind::Missing, file, vault, None));
+}
+
+/// A record of unfinished work that does not read: said once per run.
+pub(crate) fn note_record_unreadable() {
+    let mut notices = crate::session::lock_table(&NOTICES);
+    if notices.record_unreadable_said {
+        return;
+    }
+    notices.record_unreadable_said = true;
+    notices.waiting.push(notice(
+        FileNoticeKind::RecordUnreadable,
+        FileKind::State,
+        None,
+        None,
+    ));
+}
+
+/// The notices waiting, oldest first. The list is then empty.
+pub fn take_file_notices() -> Vec<FileNotice> {
+    std::mem::take(&mut crate::session::lock_table(&NOTICES).waiting)
+}
+
+/// The notices waiting for `vault_id`, left in the list: only one test takes
+/// them, and tests run side by side.
+#[cfg(test)]
+pub(crate) fn waiting_for(vault_id: &str) -> Vec<FileNotice> {
+    crate::session::lock_table(&NOTICES)
+        .waiting
+        .iter()
+        .filter(|notice| notice.vault_id.as_deref() == Some(vault_id))
+        .cloned()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The notices are process-wide and other tests add theirs: this one
+    /// looks only at its own vaults, and is the only test that takes them.
+    #[test]
+    fn a_notice_is_taken_once_and_a_quarantined_file_written_again_says_nothing_more() {
+        let vault = NoticeVault {
+            id: "notice-test",
+            name: Some("Notes"),
+        };
+        note_quarantined(
+            FileKind::Config,
+            Some(vault),
+            "config.toml.corrupt.20260101T000000Z".into(),
+        );
+        note_missing(FileKind::Config, Some(vault));
+        note_missing(
+            FileKind::Config,
+            Some(NoticeVault {
+                id: "notice-test-other",
+                name: None,
+            }),
+        );
+        let own = |notices: Vec<FileNotice>| -> Vec<FileNotice> {
+            notices
+                .into_iter()
+                .filter(|n| {
+                    n.vault_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("notice-test"))
+                })
+                .collect()
+        };
+        let taken = own(take_file_notices());
+        let kinds: Vec<_> = taken.iter().map(|n| n.kind).collect();
+        assert_eq!(
+            kinds,
+            [FileNoticeKind::Quarantined, FileNoticeKind::Missing]
+        );
+        assert_eq!(taken[1].vault_id.as_deref(), Some("notice-test-other"));
+        assert_eq!(
+            serde_json::to_value(&taken[0]).unwrap(),
+            serde_json::json!({
+                "kind": "quarantined",
+                "file": "config",
+                "vaultId": "notice-test",
+                "vaultName": "Notes",
+                "renamedTo": "config.toml.corrupt.20260101T000000Z",
+            })
+        );
+        assert!(own(take_file_notices()).is_empty(), "taken once");
+    }
+}

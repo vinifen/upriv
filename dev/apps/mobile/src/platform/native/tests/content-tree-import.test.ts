@@ -290,7 +290,7 @@ describe("importContentTree", () => {
     };
   }
 
-  const stop = () => new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped");
+  const stop = () => new RpcError(JOB_ERROR_CODES.STOPPED, "stopped");
 
   it("keeps the files that got in when the person stops it, and counts the ones it kept out", async () => {
     const steps: string[] = [];

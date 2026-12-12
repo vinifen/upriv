@@ -13,16 +13,14 @@ import type { VaultGroup } from "../types";
 import type { VaultListItem } from "../../vault-list/types";
 import { vaultListItemFixture } from "../../vault-list/tests/fixtures";
 
-function group(
-  partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "groupedVaults">,
-): VaultGroup {
+function group(partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "vaults">): VaultGroup {
   return {
     displayName: partial.id,
     order: 0,
     collapsed: false,
     hidden: false,
-    groupedVaultSort: "order",
-    groupedVaultSortDirection: "asc",
+    vaultSort: "order",
+    vaultSortDirection: "asc",
     ...partial,
   };
 }
@@ -30,40 +28,40 @@ function group(
 describe("assignVaultToGroup", () => {
   it("moves an ungrouped vault onto the target and keeps exclusivity", () => {
     const groups = [
-      group({ id: "work", groupedVaults: ["notes"], order: 1 }),
-      group({ id: "personal", groupedVaults: ["diary"], order: 2 }),
+      group({ id: "work", vaults: ["notes"], order: 1 }),
+      group({ id: "personal", vaults: ["diary"], order: 2 }),
     ];
     const next = assignVaultToGroup(groups, "taxes", "work");
-    expect(next.find((g) => g.id === "work")?.groupedVaults).toEqual(["notes", "taxes"]);
-    expect(next.find((g) => g.id === "personal")?.groupedVaults).toEqual(["diary"]);
+    expect(next.find((g) => g.id === "work")?.vaults).toEqual(["notes", "taxes"]);
+    expect(next.find((g) => g.id === "personal")?.vaults).toEqual(["diary"]);
   });
 
   it("moves a vault from another group and can insert before a member", () => {
     const groups = [
-      group({ id: "work", groupedVaults: ["notes", "taxes"], order: 1 }),
-      group({ id: "personal", groupedVaults: ["diary"], order: 2 }),
+      group({ id: "work", vaults: ["notes", "taxes"], order: 1 }),
+      group({ id: "personal", vaults: ["diary"], order: 2 }),
     ];
     const next = assignVaultToGroup(groups, "diary", "work", "taxes");
-    expect(next.find((g) => g.id === "work")?.groupedVaults).toEqual(["notes", "diary", "taxes"]);
-    expect(next.find((g) => g.id === "personal")?.groupedVaults).toEqual([]);
+    expect(next.find((g) => g.id === "work")?.vaults).toEqual(["notes", "diary", "taxes"]);
+    expect(next.find((g) => g.id === "personal")?.vaults).toEqual([]);
   });
 
   it("can insert after the drop target (order+desc display)", () => {
-    const groups = [group({ id: "work", groupedVaults: ["notes", "taxes"], order: 1 })];
+    const groups = [group({ id: "work", vaults: ["notes", "taxes"], order: 1 })];
     const next = assignVaultToGroup(groups, "diary", "work", "notes", { insertAfter: true });
-    expect(next.find((g) => g.id === "work")?.groupedVaults).toEqual(["notes", "diary", "taxes"]);
+    expect(next.find((g) => g.id === "work")?.vaults).toEqual(["notes", "diary", "taxes"]);
   });
 });
 
 describe("removeVaultFromGroups", () => {
   it("ungroups a vault and leaves other groups unchanged", () => {
     const groups = [
-      group({ id: "work", groupedVaults: ["notes", "taxes"], order: 1 }),
-      group({ id: "personal", groupedVaults: ["diary"], order: 2 }),
+      group({ id: "work", vaults: ["notes", "taxes"], order: 1 }),
+      group({ id: "personal", vaults: ["diary"], order: 2 }),
     ];
     const next = removeVaultFromGroups(groups, "notes");
-    expect(next.find((g) => g.id === "work")?.groupedVaults).toEqual(["taxes"]);
-    expect(next.find((g) => g.id === "personal")?.groupedVaults).toEqual(["diary"]);
+    expect(next.find((g) => g.id === "work")?.vaults).toEqual(["taxes"]);
+    expect(next.find((g) => g.id === "personal")?.vaults).toEqual(["diary"]);
   });
 });
 
@@ -75,15 +73,11 @@ function rootVault(id: string, order: number): VaultListRootRow {
   return { kind: "vault", vault: vault({ id, order }) };
 }
 
-function rootGroup(
-  id: string,
-  order: number,
-  groupedVaults: VaultListItem[] = [],
-): VaultListRootRow {
+function rootGroup(id: string, order: number, vaults: VaultListItem[] = []): VaultListRootRow {
   return {
     kind: "group",
-    group: group({ id, order, groupedVaults: groupedVaults.map((v) => v.id) }),
-    groupedVaults,
+    group: group({ id, order, vaults: vaults.map((v) => v.id) }),
+    vaults,
     hiddenVaultCount: 0,
   };
 }
@@ -161,7 +155,7 @@ describe("reorderRootRows", () => {
 
   it("appends omitted hidden groups after the visible sequence", () => {
     const rows: VaultListRootRow[] = [rootVault("a", 1), rootVault("b", 3)];
-    const hiddenGroups = [group({ id: "secrets", groupedVaults: ["n"], order: 2, hidden: true })];
+    const hiddenGroups = [group({ id: "secrets", vaults: ["n"], order: 2, hidden: true })];
     const next = reorderRootRows(rows, "vault:a", "vault:b", "asc", [], hiddenGroups);
     expect(next.map((row) => (row.kind === "vault" ? row.vault.id : row.group.id))).toEqual([
       "b",
@@ -176,9 +170,9 @@ describe("reorderRootRows", () => {
 
 describe("reorderGroupedVaults", () => {
   it("swaps two members and leaves the others in place", () => {
-    const g = group({ id: "work", groupedVaults: ["notes", "taxes", "diary"] });
+    const g = group({ id: "work", vaults: ["notes", "taxes", "diary"] });
     const next = reorderGroupedVaults(g, "diary", "notes");
-    expect(next.groupedVaults).toEqual(["diary", "taxes", "notes"]);
+    expect(next.vaults).toEqual(["diary", "taxes", "notes"]);
   });
 });
 
@@ -244,7 +238,7 @@ describe("hiddenUngroupedRootVaults", () => {
       vault({ id: "h", order: 4, hidden: true, displayName: "Hidden" }),
       vault({ id: "g-hidden", order: 8, hidden: true, displayName: "In group" }),
     ];
-    const groups = [group({ id: "work", groupedVaults: ["g-hidden"] })];
+    const groups = [group({ id: "work", vaults: ["g-hidden"] })];
     const visible: VaultListRootRow[] = [rootVault("a", 1), rootGroup("work", 2)];
     expect(hiddenUngroupedRootVaults(vaults, groups, visible).map((item) => item.id)).toEqual([
       "h",
@@ -256,9 +250,9 @@ describe("hiddenOmittedRootGroups", () => {
   it("returns hidden groups missing from the visible rows, sorted by order", () => {
     const visible: VaultListRootRow[] = [rootVault("a", 1), rootGroup("work", 3)];
     const groups = [
-      group({ id: "work", groupedVaults: ["a"], order: 3 }),
-      group({ id: "secrets", groupedVaults: ["n"], order: 2, hidden: true }),
-      group({ id: "archive", groupedVaults: [], order: 4, hidden: true }),
+      group({ id: "work", vaults: ["a"], order: 3 }),
+      group({ id: "secrets", vaults: ["n"], order: 2, hidden: true }),
+      group({ id: "archive", vaults: [], order: 4, hidden: true }),
     ];
     expect(hiddenOmittedRootGroups(groups, visible).map((item) => item.id)).toEqual([
       "secrets",

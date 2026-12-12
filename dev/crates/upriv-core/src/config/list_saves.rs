@@ -200,7 +200,7 @@ pub(crate) fn carry_device_removals(root: &VaultRoot, changes: &AppListChanges) 
                 super::save_vault_config(&vault_dir, &config)?;
             }
             if !backups.is_empty() {
-                crate::vault::forget_backup_devices(&vault_dir, &id, &backups)?;
+                crate::vault::forget_last_backups(&vault_dir, &id, &backups)?;
             }
             Ok(())
         });

@@ -156,11 +156,13 @@ describe("edit-policy.json contract", () => {
     expect(contract.rustConfigSaveQuietTargets).not.toContain("vault.display_name");
     expect(vaultConfigEditLockedI18nKey("vault.id")).toBeUndefined();
     expect(vaultConfigEditLockedI18nKey("action.change_password")).toBe(
-      "vault.change_password.vault_open",
+      "vault.change_password.vault_unlocked",
     );
-    expect(vaultConfigEditLockedI18nKey("action.change_kdf")).toBe("vault.change_kdf.vault_open");
+    expect(vaultConfigEditLockedI18nKey("action.change_kdf")).toBe(
+      "vault.change_kdf.vault_unlocked",
+    );
     expect(vaultConfigEditLockedI18nKey("action.change_storage")).toBe(
-      "vault.change_storage.vault_open",
+      "vault.change_storage.vault_unlocked",
     );
   });
 
@@ -298,23 +300,23 @@ describe("vaultConfigEditAllowed", () => {
     expect(vaultConfigEditAllowed("unlocked_folder", open, pipeline)).toBe(false);
   });
 
-  it("allows unlocked_folder.confirm only when the vault status is open", () => {
+  it("allows unlocked_folder.confirm_changes only when the vault status is open", () => {
     const closed = vaultRowFixture({ id: "notes" });
     const open = vaultRowFixture({ id: "notes", session: "open" });
     const closing = vaultRowFixture({ id: "notes", session: "closing" });
     const recovery = vaultRowFixture({ id: "notes", session: "recovery" });
-    expect(vaultConfigEditAllowed("unlocked_folder.confirm", open)).toBe(true);
-    expect(vaultConfigEditAllowed("unlocked_folder.confirm", closed)).toBe(false);
-    expect(vaultConfigEditAllowed("unlocked_folder.confirm", closing)).toBe(false);
-    expect(vaultConfigEditAllowed("unlocked_folder.confirm", recovery)).toBe(false);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm_changes", open)).toBe(true);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm_changes", closed)).toBe(false);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm_changes", closing)).toBe(false);
+    expect(vaultConfigEditAllowed("unlocked_folder.confirm_changes", recovery)).toBe(false);
     expect(
-      vaultConfigEditAllowed("unlocked_folder.confirm", open, {
+      vaultConfigEditAllowed("unlocked_folder.confirm_changes", open, {
         queuedVaultIds: ["notes"],
         queuedOpenVaultIds: [],
       }),
     ).toBe(false);
-    expect(requireVaultConfigEditLockedI18nKey("unlocked_folder.confirm")).toBe(
-      "modal.settings.field.unlocked_folder.confirm_locked",
+    expect(requireVaultConfigEditLockedI18nKey("unlocked_folder.confirm_changes")).toBe(
+      "modal.settings.field.unlocked_folder.confirm_changes_locked",
     );
   });
 });

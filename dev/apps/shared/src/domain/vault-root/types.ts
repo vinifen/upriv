@@ -1,4 +1,6 @@
 import type { OsNames } from "../device";
+import type { FileNotice } from "../file-notices";
+import type { TooNewFile } from "../too-new";
 import type {
   ChoiceName,
   DataFolderChoice,
@@ -23,14 +25,19 @@ export type VaultRootPrivateRoot = "none" | "moved" | "left_behind";
 /** How the desktop app was distributed (packaging). */
 export type AppDistribution = "portable" | "installed" | "dev";
 
-interface RelocateFields {
+/** What every answer of `vault_root_resolve` carries. */
+interface ResolveAnswerFields {
   /** Set when a Windows install directory still holds `.upriv`, or the move failed. */
   relocateNotice?: VaultRootRelocateNotice;
   relocatePath?: string;
+  /** What core did on its own to a file it could not read, carried once. */
+  fileNotices: FileNotice[];
+  /** Core's set of files a newer Upriv wrote, whole, in every answer. */
+  tooNew: TooNewFile[];
 }
 
 export type VaultRootResolveResult =
-  | ({ status: "found"; rootPath: string; source: VaultRootResolveSource } & RelocateFields)
+  | ({ status: "found"; rootPath: string; source: VaultRootResolveSource } & ResolveAnswerFields)
   | ({
       /**
        * The first run: Default is selected, holds no data folder, and this
@@ -42,7 +49,7 @@ export type VaultRootResolveResult =
       distribution: AppDistribution;
       /** The vaults that ended with the data folder in use, when it was lost. */
       ended: string[];
-    } & RelocateFields)
+    } & ResolveAnswerFields)
   | ({
       /**
        * The selected choice did not answer as a data folder, at launch or
@@ -53,7 +60,7 @@ export type VaultRootResolveResult =
       reason: FolderState;
       /** The vaults that ended with the data folder in use, when it was lost. */
       ended: string[];
-    } & RelocateFields);
+    } & ResolveAnswerFields);
 
 /** `data_folder_list`: every device's group, and where Default is. */
 export interface DataFolderListView {
@@ -89,22 +96,16 @@ export interface DataFolderSearchResult {
 }
 
 /**
- * How to repair an incomplete `.upriv/` when the UI confirms.
- * `reset_settings` writes a fresh `settings.toml` and keeps vaults, backups,
- * and groups (the usual damage from a pulled drive). `rename` moves the old
- * folder aside; `delete` removes it.
- */
-export type IncompleteReplacePolicy = "reset_settings" | "rename" | "delete";
-
-/**
- * Bootstrap UI prefs applied **only when creating** a new `.upriv/`. Opening
- * an already-valid data folder ignores this bag — see AGENT.md § "Selecting
- * an existing `.upriv`". Today the only pre-root pref is the UI locale.
- * Nested under `bootstrap` on the wire.
+ * Bootstrap UI prefs that seed a data folder's `settings.toml` **only when
+ * it is written new**: a data folder an apply makes, or one whose
+ * `settings.toml` is missing. Settings that read are never rewritten from it
+ * — see AGENT.md § "Selecting an existing `.upriv`". Today the only pre-root
+ * pref is the UI locale. Nested under `bootstrap` on the wire, sent by every
+ * resolve and apply.
  */
 export type VaultRootBootstrapPrefs = {
   locale: string;
 };
 
 /** The data folder list in the app home. */
-export const DATA_FOLDER_LIST_FILE = ".upriv-data-folder";
+export const DATA_FOLDER_LIST_FILE = ".upriv-data-folders.toml";

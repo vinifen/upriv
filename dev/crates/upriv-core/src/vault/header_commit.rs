@@ -160,10 +160,13 @@ pub(crate) fn commit_files(
 
 /// The generation the next header write of the store at `store` takes: one
 /// above every generation either header file holds, `change`'s included, and
-/// above `header`'s.
+/// above `header`'s. A header file a newer Upriv wrote stops the write
+/// ([`UprivError::FileTooNew`]).
 pub(crate) fn next_generation(store: &Path, header: &VaultHeader) -> Result<u32> {
+    let files = read_header_files(store);
+    crate::store::refuse_newer_header(&files)?;
     let mut on_disk = 0u32;
-    for slot in read_header_files(store) {
+    for slot in files {
         match slot {
             crate::store::HeaderRead::Present(file) => {
                 if let Ok(parsed) = file.header {
@@ -320,14 +323,6 @@ mod tests {
         (store, sealed)
     }
 
-    #[cfg(unix)]
-    fn erase() -> PreviousCopies {
-        PreviousCopies::Erase(crate::vault::wipe::WipeOptions {
-            passes: 1,
-            pattern: crate::config::vault_config::VaultWipePattern::Zeros,
-        })
-    }
-
     /// At every step of the commit the store opens with the one password the
     /// header of that moment wants, and reads its files.
     #[test]
@@ -357,12 +352,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_commit_that_erases_overwrites_the_old_header_files_whole() {
+        crate::vault::wipe::overwrite_with_zeros();
         let tmp = tempfile::tempdir().unwrap();
         let (store, sealed) = store_and_commit(tmp.path());
         let kept = [VaultHeader::path(&store), VaultHeader::copy_path(&store)]
             .map(|file| crate::test_support::keep_file(&file));
-        let flushed =
-            commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, erase()).unwrap();
+        let flushed = commit_files(
+            &store,
+            &sealed,
+            HeaderCommitStep::IndexPrimary,
+            PreviousCopies::Erase,
+        )
+        .unwrap();
         assert_eq!(flushed, Sealed::Flushed);
         for item in &kept {
             let old = item.read();
@@ -377,6 +378,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_step_after_the_commit_still_erases_what_the_others_replaced() {
+        crate::vault::wipe::overwrite_with_zeros();
         let tmp = tempfile::tempdir().unwrap();
         let (store, sealed) = store_and_commit(tmp.path());
         let header = crate::test_support::keep_file(&VaultHeader::path(&store));
@@ -386,8 +388,13 @@ mod tests {
         // not, and the index primary still does.
         crate::paths::write_aside(true);
         crate::paths::fail_aside_place_after(2);
-        let flushed =
-            commit_files(&store, &sealed, HeaderCommitStep::IndexPrimary, erase()).unwrap();
+        let flushed = commit_files(
+            &store,
+            &sealed,
+            HeaderCommitStep::IndexPrimary,
+            PreviousCopies::Erase,
+        )
+        .unwrap();
         crate::paths::write_aside(false);
         assert_eq!(flushed, Sealed::Unflushed);
         let old = header.read();

@@ -9,7 +9,7 @@
 //! else. What Upriv keeps about the file, `.upriv-meta/`, sits beside it inside
 //! the outer package folder (`My notes-plain-text/.upriv-meta/`): the settings
 //! and layout a `.7z` or plain-text `.zip` carries, or a backup's
-//! `.upriv-backup.json`.
+//! `backup.json`.
 //!
 //! When importing, a package may also appear without its outer folder
 //! (`my-notes/` and optional `.upriv-meta/` at the archive root) when an

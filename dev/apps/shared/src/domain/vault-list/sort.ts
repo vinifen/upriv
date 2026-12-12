@@ -24,7 +24,7 @@ export interface GroupedVaultSort {
 /** Matches `[ui].vault_list_sort` in settings.toml */
 export const DEFAULT_VAULT_LIST_SORT: VaultListSort = { mode: "order", direction: "asc" };
 
-/** Default in-group order follows `groupedVaults[]` array order. */
+/** Default in-group order follows the group's `vaults[]` array order. */
 export const DEFAULT_GROUPED_VAULT_SORT: GroupedVaultSort = {
   mode: "order",
   direction: "asc",
@@ -77,7 +77,7 @@ export function applyVaultListSort(vaults: VaultListItem[], sort: VaultListSort)
 
 /**
  * Sort vaults inside a group.
- * `order` uses the `groupedVaults[]` array order (not vault.order).
+ * `order` uses the group's `vaults[]` array order (not vault.order).
  */
 export function applyGroupedVaultSort(
   vaultsInGroupOrder: VaultListItem[],

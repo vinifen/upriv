@@ -12,6 +12,7 @@ const HERE = "a".repeat(32);
 const ROW = "content://com.android.externalstorage.documents/tree/1234-5678%3AUpriv";
 const DOCUMENTS = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
 const PICKED = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
+const RESOLVE = { bootstrap: { locale: "en" } };
 
 const state = {
   /** What the bridge serves at the data folder root. */
@@ -102,13 +103,13 @@ beforeEach(() => {
   state.list = { groups: phoneGroups(1), osNames: {}, defaultFolder: null, explicit: null };
   rpc.rpcDeviceInfo.mockResolvedValue({ id: HERE, system: "android", os: "Android 15" });
   rpc.rpcDeviceTrees.mockResolvedValue([ROW]);
-  rpc.rpcDataFolderList.mockImplementation(async (newList: boolean) =>
-    newList ? { ...state.list, groups: {} } : state.list,
-  );
+  rpc.rpcDataFolderList.mockImplementation(async () => state.list);
   rpc.rpcVaultRootResolve.mockResolvedValue({
     status: "found",
     rootPath: "/upriv-saf-root",
     source: "row",
+    fileNotices: [],
+    tooNew: [],
   });
   rpc.rpcDataFolderApply.mockResolvedValue({
     rootPath: "/upriv-saf-root",
@@ -130,24 +131,49 @@ beforeEach(() => {
 describe("the phone's data folder", () => {
   it("mounts the row the list selects at the data folder root, and shows its tree", async () => {
     const { vaultRoot } = await services();
-    await expect(vaultRoot.resolve()).resolves.toEqual({
+    await expect(vaultRoot.resolve(RESOLVE)).resolves.toEqual({
       status: "found",
       rootPath: ROW,
       source: "row",
+      fileNotices: [],
+      tooNew: [],
     });
     expect(state.root).toBe(ROW);
     // Every row of this phone is reached at its tree's root.
     expect(bridge.mountTree).toHaveBeenCalledWith(ROW);
+    expect(rpc.rpcVaultRootResolve).toHaveBeenCalledWith(RESOLVE);
+  });
+
+  it("hands the notices to their feed and the newer files to their store", async () => {
+    const notice = {
+      kind: "quarantined",
+      file: "groups",
+      renamedTo: "vault_groups.toml.corrupt.x",
+    };
+    const newer = { file: "settings", formatVersion: 2, readsUpTo: 1 };
+    rpc.rpcVaultRootResolve.mockResolvedValue({
+      status: "found",
+      rootPath: "/upriv-saf-root",
+      source: "row",
+      fileNotices: [notice],
+      tooNew: [newer],
+    });
+    const { vaultRoot, fileNotices, tooNew } = await services();
+    const seen: unknown[] = [];
+    fileNotices.subscribe((notices) => seen.push(...notices));
+    await vaultRoot.resolve(RESOLVE);
+    expect(seen).toEqual([notice]);
+    expect(tooNew.get()).toEqual([newer]);
   });
 
   it("mounts Default's Documents grant, and nothing without one", async () => {
     state.list = { ...state.list, groups: phoneGroups("default") };
     const { vaultRoot } = await services();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     expect(state.root).toBe(DOCUMENTS);
 
     state.documentsGrant = null;
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     expect(state.root).toBeNull();
   });
 
@@ -157,9 +183,12 @@ describe("the phone's data folder", () => {
       status: "selected_failed",
       choice: { kind: "row", number: 1, name: "SD card" },
       reason: "missing",
+      ended: [],
+      fileNotices: [],
+      tooNew: [],
     });
     const { vaultRoot } = await services();
-    await expect(vaultRoot.resolve()).resolves.toMatchObject({ status: "selected_failed" });
+    await expect(vaultRoot.resolve(RESOLVE)).resolves.toMatchObject({ status: "selected_failed" });
     expect(state.root).toBeNull();
   });
 
@@ -172,7 +201,7 @@ describe("the phone's data folder", () => {
   it("applies a row by mounting its tree first, as a job that moves a private data folder", async () => {
     state.list = { ...state.list, groups: phoneGroups("default") };
     const { vaultRoot } = await services();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     const changes = { groups: { [HERE]: { selected: 1 as const } } };
 
     await expect(vaultRoot.apply({ changes, bootstrap: { locale: "en" } })).resolves.toMatchObject({
@@ -188,16 +217,16 @@ describe("the phone's data folder", () => {
 
   it("puts the previous folder back when the apply fails", async () => {
     state.list = { ...state.list, groups: phoneGroups("default") };
-    rpc.rpcDataFolderApply.mockRejectedValueOnce(new RpcError("vault_root_incomplete", "broken"));
+    rpc.rpcDataFolderApply.mockRejectedValueOnce(new RpcError("io_error", "unreadable"));
     const { vaultRoot } = await services();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
 
     await expect(
       vaultRoot.apply({
         changes: { groups: { [HERE]: { selected: 1 } } },
         bootstrap: { locale: "en" },
       }),
-    ).rejects.toMatchObject({ code: "vault_root_incomplete" });
+    ).rejects.toMatchObject({ code: "io_error" });
     expect(state.root).toBe(DOCUMENTS);
   });
 
@@ -225,7 +254,7 @@ describe("the phone's data folder", () => {
 
     bridge.pickVaultRootFolder.mockResolvedValueOnce(null);
     await expect(vaultRoot.apply(request)).rejects.toMatchObject({
-      code: JOB_ERROR_CODES.CANCELLED,
+      code: JOB_ERROR_CODES.STOPPED,
     });
 
     bridge.pickVaultRootFolder.mockResolvedValueOnce(PICKED);
@@ -245,7 +274,7 @@ describe("the phone's data folder", () => {
 
   it("serves the selected row again once a search finds it answers", async () => {
     const { vaultRoot } = await services();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     expect(state.root).toBe(ROW);
 
     // The row stopped answering while Upriv ran; the search checks Default at the root.
@@ -254,23 +283,23 @@ describe("the phone's data folder", () => {
     expect(state.root).toBe(DOCUMENTS);
 
     // The row answers again and stays selected: the resolve after the search serves it.
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     expect(state.root).toBe(ROW);
   });
 
   it("leaves the root empty for a search with no Documents grant", async () => {
     const { vaultRoot } = await services();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     state.documentsGrant = null;
     await vaultRoot.search("job-1");
     expect(state.root).toBeNull();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     expect(state.root).toBe(ROW);
   });
 
   it("does not check Default while a row is the data folder", async () => {
     const { vaultRoot } = await services();
-    await vaultRoot.resolve();
+    await vaultRoot.resolve(RESOLVE);
     await expect(vaultRoot.status(null)).resolves.toEqual({
       state: "ok",
       content: null,

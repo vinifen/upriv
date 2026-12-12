@@ -6,7 +6,9 @@ import {
   serializeWorkspaceSnapshot,
   snapshotsEqual,
   workspaceSnapshotToHydrate,
+  workspaceSnapshotTooNew,
   UPRIV_WORKSPACE_PATH,
+  workspaceFileStates,
   workspaceSnapshotFromState,
   workspaceSnapshotPaths,
   type VaultFileSystemService,
@@ -22,15 +24,22 @@ interface UseWorkspacePersistenceOptions {
   dispatch: (action: VaultWorkspaceAction) => void;
   /** Skip layout writes (import in flight — pending tabs are RAM-only). */
   suspend?: boolean;
+  /** A newer Upriv wrote the layout: the file manager says so, once. */
+  onTooNew?: () => void;
 }
 
-/** Write the layout, checked with core (`vault_fs_stat`), unless it is what was last written. */
+/**
+ * Write the layout, checked with core (`vault_fs_stat`), unless it is what
+ * was last written or a newer Upriv's layout is in the file.
+ */
 async function writeWorkspaceSnapshot(
   fs: VaultFileSystemService,
   vaultId: string,
   state: VaultWorkspaceState,
   lastWrittenRef: { current: string | null },
+  tooNewRef: { current: boolean },
 ): Promise<void> {
+  if (tooNewRef.current) return;
   const raw = await serializedLayoutSnapshot(fs, vaultId, state);
   if (lastWrittenRef.current === raw) return;
   await fs.setFileContent(vaultId, UPRIV_WORKSPACE_PATH, raw);
@@ -47,6 +56,8 @@ export const WORKSPACE_WRITE_DELAY_MS = 500;
 /**
  * Write layout after layout actions pause (skip if unchanged). Flush on unmount.
  * The file manager shell opens first; this effect hydrates tabs from the vault file.
+ * A layout a newer Upriv wrote is not read, and nothing writes over it while
+ * this vault's file manager is mounted.
  * Prefer `key={vaultId}` on the host.
  */
 export function useWorkspacePersistence({
@@ -55,9 +66,13 @@ export function useWorkspacePersistence({
   fs,
   dispatch,
   suspend = false,
+  onTooNew,
 }: UseWorkspacePersistenceOptions): void {
   const hydratedRef = useRef(false);
   const lastWrittenRef = useRef<string | null>(null);
+  const tooNewRef = useRef(false);
+  const onTooNewRef = useRef(onTooNew);
+  onTooNewRef.current = onTooNew;
   const [hydrateGen, setHydrateGen] = useState(0);
   /** Bound to this mount’s vault — unmount flush must not use a switched vault’s layout. */
   const layoutRef = useRef({ vaultId, workspace });
@@ -71,6 +86,7 @@ export function useWorkspacePersistence({
     let cancelled = false;
     hydratedRef.current = false;
     lastWrittenRef.current = null;
+    tooNewRef.current = false;
     const mountSnapshot = workspaceSnapshotFromState(layoutRef.current.workspace);
     let persistAfterDivergence = false;
     const activeFs = fsRef.current;
@@ -82,6 +98,11 @@ export function useWorkspacePersistence({
         if (cancelled) return;
         if (!file?.content) return;
 
+        if (workspaceSnapshotTooNew(file.content)) {
+          tooNewRef.current = true;
+          onTooNewRef.current?.();
+          return;
+        }
         const parsed = parseWorkspaceSnapshot(file.content);
         if (!parsed) {
           // Unreadable: the layout on screen replaces it.
@@ -100,15 +121,15 @@ export function useWorkspacePersistence({
         if (merged) {
           activeDispatch({
             type: "hydrate_persisted",
-            openTabs: merged.openTabs,
-            activeTabPath: merged.activeTabPath,
-            expandedPaths: merged.expandedPaths,
-            selectedPath: merged.selectedPath,
-            explorerCollapsed: merged.explorerCollapsed,
-            explorerSearchOpen: merged.explorerSearchOpen,
-            explorerSearchQuery: merged.explorerSearchQuery,
-            fileStates: merged.files,
-            treeSplitPercent: merged.treeSplitPercent,
+            openTabs: merged.open_tabs,
+            activeTabPath: merged.active_tab_path,
+            expandedPaths: merged.expanded_paths,
+            selectedPath: merged.selected_path,
+            explorerCollapsed: merged.explorer_collapsed,
+            explorerSearchOpen: merged.explorer_search_open,
+            explorerSearchQuery: merged.explorer_search_query,
+            fileStates: workspaceFileStates(merged.files),
+            treeSplitPercent: merged.tree_split_percent,
           });
           return;
         }
@@ -143,7 +164,13 @@ export function useWorkspacePersistence({
     return scheduleTimeout(() => {
       const latest = layoutRef.current;
       if (latest.vaultId !== id) return;
-      void writeWorkspaceSnapshot(fsRef.current, id, latest.workspace, lastWrittenRef).catch(() => {
+      void writeWorkspaceSnapshot(
+        fsRef.current,
+        id,
+        latest.workspace,
+        lastWrittenRef,
+        tooNewRef,
+      ).catch(() => {
         /* Persist is best-effort while open. */
       });
     }, WORKSPACE_WRITE_DELAY_MS);
@@ -173,7 +200,13 @@ export function useWorkspacePersistence({
       if (!hydratedRef.current) return;
       const latest = layoutRef.current;
       if (latest.vaultId !== id) return;
-      void writeWorkspaceSnapshot(fsRef.current, id, latest.workspace, lastWrittenRef).catch(() => {
+      void writeWorkspaceSnapshot(
+        fsRef.current,
+        id,
+        latest.workspace,
+        lastWrittenRef,
+        tooNewRef,
+      ).catch(() => {
         /* Vault may already be closed; layout is flushed before vault_close. */
       });
     };

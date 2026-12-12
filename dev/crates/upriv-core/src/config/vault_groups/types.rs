@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-fn default_grouped_vault_sort() -> String {
+fn default_vault_sort() -> String {
     "order".into()
 }
 
-fn default_grouped_vault_sort_direction() -> String {
+fn default_vault_sort_direction() -> String {
     "asc".into()
 }
 
@@ -27,14 +27,14 @@ pub struct VaultGroup {
     #[serde(default)]
     pub hidden: bool,
     /// Vault ids in this group — array order is the manual in-group order
-    /// (`grouped_vault_sort = "order"`).
+    /// (`vault_sort = "order"`).
     #[serde(default)]
-    pub grouped_vaults: Vec<String>,
+    pub vaults: Vec<String>,
     /// In-group vault sort mode: `order` | `name` | `state` | `last_accessed`.
-    #[serde(default = "default_grouped_vault_sort")]
-    pub grouped_vault_sort: String,
-    #[serde(default = "default_grouped_vault_sort_direction")]
-    pub grouped_vault_sort_direction: String,
+    #[serde(default = "default_vault_sort")]
+    pub vault_sort: String,
+    #[serde(default = "default_vault_sort_direction")]
+    pub vault_sort_direction: String,
 }
 
 impl VaultGroup {
@@ -52,17 +52,8 @@ impl VaultGroup {
 
 /// Root document: list of `[[group]]` tables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 pub struct VaultGroupsFile {
-    #[serde(default, rename = "group")]
+    #[serde(rename = "group")]
     pub groups: Vec<VaultGroup>,
-}
-
-/// Successful load (possibly with soft sanitation applied in memory).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadedVaultGroups {
-    pub groups: Vec<VaultGroup>,
-    /// Orphan grouped-vault ids dropped (vault folder missing).
-    pub dropped_orphans: usize,
-    /// Extra assignments dropped when a vault appeared in more than one group.
-    pub dropped_duplicate_assignments: usize,
 }

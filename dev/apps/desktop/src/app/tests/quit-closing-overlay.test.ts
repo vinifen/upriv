@@ -48,8 +48,8 @@ describe("QuitClosingOverlay", () => {
     startQuit();
     expect(screen.getByText("quit.quitting.title")).toBeTruthy();
     expect(screen.getByText("quit.quitting.body")).toBeTruthy();
-    expect(screen.queryByText("quit.closing.title")).toBeNull();
-    expect(screen.queryByRole("button", { name: "quit.close_now" })).toBeNull();
+    expect(screen.queryByText("quit.locking.title")).toBeNull();
+    expect(screen.queryByRole("button", { name: "quit.lock_now" })).toBeNull();
   });
 
   it("lists each vault the quit closes, with Close now", () => {
@@ -60,10 +60,10 @@ describe("QuitClosingOverlay", () => {
       ]),
     );
     startQuit();
-    expect(screen.getByText("quit.closing.title")).toBeTruthy();
+    expect(screen.getByText("quit.locking.title")).toBeTruthy();
     expect(screen.getByText("Notes")).toBeTruthy();
-    expect(screen.getByText("vault.status.closing")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "quit.close_now" })).toBeTruthy();
+    expect(screen.getByText("vault.status.locking")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "quit.lock_now" })).toBeTruthy();
   });
 
   it("names a vault's erase step, with how long its close has run", () => {

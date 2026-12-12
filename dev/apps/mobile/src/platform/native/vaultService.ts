@@ -39,6 +39,8 @@ import {
 } from "./contentTreeImport";
 import { releaseImportCache } from "./importCache";
 import { mountDeviceTrees } from "./deviceTrees";
+import { nativeFileNoticeFeed } from "./fileNoticeFeed";
+import { nativeTooNewStore } from "./tooNewStore";
 import { nativePickedTrees } from "./pickedTrees";
 import { checkTree } from "./safVaultRoot";
 
@@ -94,7 +96,10 @@ async function finishImport<T>(path: string, run: () => Promise<T>): Promise<T> 
 /** Native → `upriv-ffi` vault list / create / import / import into / config / rename / delete / export. */
 export const nativeVaultService = createLiveVaultService({
   async listVaults() {
-    return rpcVaultList();
+    const { vaults, fileNotices, tooNew } = await rpcVaultList();
+    nativeFileNoticeFeed.push(fileNotices);
+    nativeTooNewStore.set(tooNew);
+    return vaults;
   },
   createVault(input: CreateVaultInput, job) {
     return rpcVaultCreate(input, job);

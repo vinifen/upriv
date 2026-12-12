@@ -32,7 +32,7 @@ function withRootOrders(
     return {
       kind: "group",
       group: { ...row.group, order },
-      groupedVaults: row.groupedVaults,
+      vaults: row.vaults,
       hiddenVaultCount: row.hiddenVaultCount,
     };
   });
@@ -48,7 +48,7 @@ function withHiddenTail(
   const tailGroups = hiddenGroups.map((group): VaultListRootRow => ({
     kind: "group",
     group,
-    groupedVaults: [],
+    vaults: [],
     hiddenVaultCount: 0,
   }));
   if (tailVaults.length === 0 && tailGroups.length === 0) {
@@ -66,7 +66,7 @@ export function hiddenUngroupedRootVaults(
   groups: readonly VaultGroup[],
   visibleRows: readonly VaultListRootRow[],
 ): VaultListItem[] {
-  const groupedIds = new Set(groups.flatMap((group) => group.groupedVaults));
+  const groupedIds = new Set(groups.flatMap((group) => group.vaults));
   const visibleRootVaultIds = new Set(
     visibleRows.filter((row) => row.kind === "vault").map((row) => row.vault.id),
   );
@@ -141,10 +141,10 @@ export function reorderGroupedVaults(
   targetVaultId: string,
 ): VaultGroup {
   if (draggedVaultId === targetVaultId) return group;
-  const fromIndex = group.groupedVaults.indexOf(draggedVaultId);
-  const toIndex = group.groupedVaults.indexOf(targetVaultId);
+  const fromIndex = group.vaults.indexOf(draggedVaultId);
+  const toIndex = group.vaults.indexOf(targetVaultId);
   if (fromIndex < 0 || toIndex < 0) return group;
-  return { ...group, groupedVaults: swapItems(group.groupedVaults, fromIndex, toIndex) };
+  return { ...group, vaults: swapItems(group.vaults, fromIndex, toIndex) };
 }
 
 export type AssignVaultToGroupOptions = {
@@ -162,31 +162,31 @@ export function assignVaultToGroup(
 ): VaultGroup[] {
   const insertAfter = options?.insertAfter === true;
   return groups.map((group) => {
-    let groupedVaults = group.groupedVaults.filter((id) => id !== vaultId);
+    let vaults = group.vaults.filter((id) => id !== vaultId);
     if (group.id !== targetGroupId) {
-      if (groupedVaults.length === group.groupedVaults.length) return group;
-      return { ...group, groupedVaults };
+      if (vaults.length === group.vaults.length) return group;
+      return { ...group, vaults };
     }
     if (beforeVaultId) {
-      const idx = groupedVaults.indexOf(beforeVaultId);
+      const idx = vaults.indexOf(beforeVaultId);
       if (idx >= 0) {
         const at = insertAfter ? idx + 1 : idx;
-        groupedVaults = [...groupedVaults.slice(0, at), vaultId, ...groupedVaults.slice(at)];
+        vaults = [...vaults.slice(0, at), vaultId, ...vaults.slice(at)];
       } else {
-        groupedVaults = [...groupedVaults, vaultId];
+        vaults = [...vaults, vaultId];
       }
     } else {
-      groupedVaults = [...groupedVaults, vaultId];
+      vaults = [...vaults, vaultId];
     }
-    return { ...group, groupedVaults };
+    return { ...group, vaults };
   });
 }
 
 /** Remove `vaultId` from every group's membership (ungroup). */
 export function removeVaultFromGroups(groups: VaultGroup[], vaultId: string): VaultGroup[] {
   return groups.map((group) => {
-    if (!group.groupedVaults.includes(vaultId)) return group;
-    return { ...group, groupedVaults: group.groupedVaults.filter((id) => id !== vaultId) };
+    if (!group.vaults.includes(vaultId)) return group;
+    return { ...group, vaults: group.vaults.filter((id) => id !== vaultId) };
   });
 }
 

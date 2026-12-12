@@ -142,6 +142,19 @@ export function VaultRowActions({
     [controls.settingsGearBlocked, onOpenDelete, onOpenSettings, pipelineListStatus, t, vault],
   );
 
+  const vaultInfoItem = useMemo(
+    () => ({
+      id: "vault-info",
+      label: t("action.vault_info"),
+      icon: <Icon name="info" size={18} />,
+      disabled: controls.moreMenuBlocked,
+      onSelect: () => {
+        window.requestAnimationFrame(() => onOpenVaultInfo(vault.id));
+      },
+    }),
+    [controls.moreMenuBlocked, onOpenVaultInfo, t, vault.id],
+  );
+
   const moreItems = useMemo(
     () => [
       ...(includeLockAction && (isOpen || canUnlock)
@@ -225,7 +238,7 @@ export function VaultRowActions({
         ? [
             {
               id: "close-now",
-              label: t("action.close_now"),
+              label: t("action.lock_now"),
               icon: <Icon name="lock" size={18} />,
               onSelect: () => {
                 window.requestAnimationFrame(() => onCloseNow(vault));
@@ -245,15 +258,7 @@ export function VaultRowActions({
             },
           ]
         : []),
-      {
-        id: "vault-info",
-        label: t("action.vault_info"),
-        icon: <Icon name="info" size={18} />,
-        disabled: controls.moreMenuBlocked,
-        onSelect: () => {
-          window.requestAnimationFrame(() => onOpenVaultInfo(vault.id));
-        },
-      },
+      vaultInfoItem,
     ],
     [
       controls.moreMenuBlocked,
@@ -274,14 +279,17 @@ export function VaultRowActions({
       onOpenImportInto,
       onOpenFileManager,
       openOsMount,
-      onOpenVaultInfo,
       onUnlockVault,
       t,
       vault,
+      vaultInfoItem,
     ],
   );
 
   if (!showVaultMore && !showVaultSettings) return null;
+  // A newer Upriv's file leaves the row only Info.
+  const shownMoreItems = controls.tooNew ? [vaultInfoItem] : moreItems;
+  const showSettingsMenu = showVaultSettings && settingsItems.length > 0;
 
   return (
     <div
@@ -305,10 +313,10 @@ export function VaultRowActions({
               <Icon name="more-horizontal" size={actionIconSize} />
             </IconButton>
           }
-          items={moreItems}
+          items={shownMoreItems}
         />
       ) : null}
-      {showVaultSettings ? (
+      {showSettingsMenu ? (
         <DropdownMenu
           label={t("action.settings")}
           align="right"

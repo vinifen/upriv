@@ -48,17 +48,29 @@ export interface RowPressInput {
  * stop, and `stopping` once asked. A delete waiting in the queue puts Cancel
  * there (`cancel`), since nothing was touched for it. `busy` is work without
  * a row Stop (a close, a running delete). A delete that did not finish puts
- * Continue there (`continue_delete`).
+ * Continue there (`continue_delete`). A row a newer Upriv's file holds reads
+ * Needs a newer Upriv there, and does nothing (`too_new`).
  */
 export type VaultRowButtonRole =
-  "unlock" | "lock" | "busy" | "stop" | "cancel" | "stop_final" | "stopping" | "continue_delete";
+  | "unlock"
+  | "lock"
+  | "busy"
+  | "stop"
+  | "cancel"
+  | "stop_final"
+  | "stopping"
+  | "continue_delete"
+  | "too_new";
 
 export function vaultRowButtonRole(
   status: VaultDisplayStatus,
   work: VaultRowWork | null | undefined,
   /** `isVaultDeleteUnfinished`: the row is `deleting` and no delete of it runs. */
   deleteUnfinished = false,
+  /** `VaultRowControls.tooNew`. */
+  tooNew = false,
 ): VaultRowButtonRole {
+  if (tooNew) return "too_new";
   // A running delete has no row Stop, so a delete row's Stop is a waiting one's.
   if (work?.stop === "ready") {
     return status === "deleting" || status === "deleting_backups" ? "cancel" : "stop";
@@ -75,7 +87,8 @@ export function vaultRowButtonRole(
  * What a click on the row itself (outside its buttons) does. A row click never
  * locks, stops, or cancels — those stay on the row's own button. An open vault
  * opens its file manager, a closed or recovery vault opens Unlock, and active
- * work reopens its own window whenever one exists.
+ * work reopens its own window whenever one exists. A row a newer Upriv's file
+ * holds opens nothing.
  */
 export type VaultRowClick =
   | "file_manager"
@@ -95,7 +108,10 @@ export function vaultRowClick(
   status: VaultDisplayStatus,
   vaultId: string,
   pipeline: VaultPipelineListStatus = {},
+  /** `VaultRowControls.tooNew`. */
+  tooNew = false,
 ): VaultRowClick {
+  if (tooNew) return null;
   switch (status) {
     case "open":
       return "file_manager";

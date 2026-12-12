@@ -17,6 +17,7 @@ import { spacing } from "@/theme/tokens";
 import {
   useBackupService,
   useFolderListService,
+  useTooNew,
   useVaultRootService,
   useVaultSecurityService,
   useVaultService,
@@ -56,6 +57,7 @@ export function VaultInfoModal({
     folderListService,
     securityService,
     osNames: useOsNames(),
+    tooNew: useTooNew(),
     fallbackVaultRootBase: "",
   });
 

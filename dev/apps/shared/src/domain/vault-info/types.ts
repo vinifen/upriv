@@ -1,6 +1,7 @@
 import type { VaultBackupSection } from "../backups";
 import type { OsNames } from "../device";
 import type { UnlockedFolderInfo } from "../folder-lists";
+import type { TooNewFile } from "../too-new";
 import type { VaultKeyStatus } from "../vault/keyChanges";
 import type { VaultListItem } from "../vault-list";
 import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
@@ -13,8 +14,8 @@ export interface VaultRuntimeStats {
   sessionRamBytes: number | null;
   /** Regular-file bytes in `store/`. `null` when that measurement did not run. */
   storeBytes: number | null | "measuring";
-  /** Regular-file bytes set aside in `held/`, measured with `storeBytes`. */
-  heldBytes: number | null | "measuring";
+  /** Regular-file bytes in `unclaimed/`, measured with `storeBytes`. */
+  unclaimedBytes: number | null | "measuring";
   /** About what the vault's files hold, as core last recorded it. */
   filesBytes: number | null | "measuring";
   /** What waits in the waiting folder for its overwrite, measured with `storeBytes`. */
@@ -57,6 +58,13 @@ export interface VaultInfoSnapshot {
   keyStatus: VaultKeyStatus | null | "reading";
   /** `null` while the data folder in use is read. */
   paths: VaultInfoPaths | null;
+  /**
+   * The vault's files renamed aside because they did not parse:
+   * `"reading"` while listed, `null` when the listing failed.
+   */
+  quarantinedFiles: readonly string[] | null | "reading";
+  /** The files a newer Upriv wrote, as core's latest answer carried them. */
+  tooNew: readonly TooNewFile[];
   locale: string;
   /** The OS names the backup folders' devices are named by. */
   osNames: OsNames;

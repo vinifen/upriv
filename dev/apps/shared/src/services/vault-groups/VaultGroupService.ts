@@ -1,13 +1,16 @@
 import type {
   VaultGroup,
   VaultGroupCreateInput,
-  VaultGroupListResult,
   VaultGroupUpdateInput,
 } from "../../domain/vault-groups";
 
 /** Vault groups (`.upriv/vault_groups.toml`) — mock or CORE RPC. */
 export interface VaultGroupService {
-  list(): Promise<VaultGroupListResult>;
+  /**
+   * The groups as they read. What does not read is left out; a file that
+   * does not parse is renamed aside and reads as no groups.
+   */
+  list(): Promise<VaultGroup[]>;
 
   create(input: VaultGroupCreateInput): Promise<VaultGroup>;
 
@@ -20,8 +23,6 @@ export interface VaultGroupService {
   /** Persist root-level `order` for the listed groups (one round-trip). */
   reorder(orders: { id: string; order: number }[]): Promise<VaultGroup[]>;
 
-  reorderGroupedVaults(id: string, groupedVaults: string[]): Promise<VaultGroup>;
-
-  /** Rewrite a corrupt `vault_groups.toml` as empty valid file. */
-  repair(): Promise<void>;
+  /** Persist a new order of the group's own vaults (a permutation of them). */
+  reorderVaults(id: string, vaults: string[]): Promise<VaultGroup>;
 }

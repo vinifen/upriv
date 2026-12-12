@@ -32,9 +32,9 @@ export interface PasswordSettingsConfig {
   /** Seconds before a copied password is cleared from the clipboard (`10..=600`). */
   clipboard_clear_seconds: number;
   /** Generated password length for vaults (`12..=128`). */
-  vault_length: number;
+  generated_vault_length: number;
   /** Generated password length for `.7z` exports (`12..=128`). */
-  seven_zip_length: number;
+  generated_seven_zip_length: number;
 }
 
 export interface AppSettingsConfig {
@@ -168,13 +168,13 @@ export function appSettingsEqual(a: AppSettingsConfig, b: AppSettingsConfig): bo
     a.ui.lifecycle_confirm_stop === b.ui.lifecycle_confirm_stop &&
     a.ui.lifecycle_confirm_lock === b.ui.lifecycle_confirm_lock &&
     a.passwords.clipboard_clear_seconds === b.passwords.clipboard_clear_seconds &&
-    a.passwords.vault_length === b.passwords.vault_length &&
-    a.passwords.seven_zip_length === b.passwords.seven_zip_length &&
+    a.passwords.generated_vault_length === b.passwords.generated_vault_length &&
+    a.passwords.generated_seven_zip_length === b.passwords.generated_seven_zip_length &&
     a.logging.enabled === b.logging.enabled &&
     a.logging.level === b.logging.level &&
     a.logging.entries_per_file === b.logging.entries_per_file &&
     a.logging.keep_last_entries === b.logging.keep_last_entries &&
-    a.unlocked_folders.encrypted_vaults === b.unlocked_folders.encrypted_vaults &&
+    a.unlocked_folders.when_encrypted === b.unlocked_folders.when_encrypted &&
     isEmptyListChanges(
       listChanges(a.unlocked_folders.devices, b.unlocked_folders.devices, APP_UNLOCKED_LIST),
     ) &&

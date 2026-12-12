@@ -62,7 +62,7 @@ export interface FolderListPolicy<F extends string> {
 }
 
 export type DataFolderChoice = "default";
-export type AppUnlockedChoice = "beside";
+export type AppUnlockedChoice = "beside_data_folder";
 export type VaultUnlockedChoice = "inherit";
 export type AppBackupChoice = "data_folder";
 export type VaultBackupChoice = "inherit" | "data_folder";
@@ -75,7 +75,7 @@ export const DATA_FOLDER_LIST: FolderListPolicy<DataFolderChoice> = {
 };
 export const APP_UNLOCKED_LIST: FolderListPolicy<AppUnlockedChoice> = {
   kind: "unlocked",
-  fixed: ["beside"],
+  fixed: ["beside_data_folder"],
   fallback: NOTHING_SELECTED,
   allowsNothing: true,
 };
@@ -106,15 +106,15 @@ export type EncryptedFolderSwitch = (typeof ENCRYPTED_FOLDER_SWITCHES)[number];
 /** `[unlocked_folders]` of `settings.toml`. */
 export interface AppUnlockedFolders {
   /** Every device: encrypted vaults get an unlocked folder too. */
-  encrypted_vaults: boolean;
+  when_encrypted: boolean;
   devices: DeviceGroups<AppUnlockedChoice>;
 }
 
 /** `[unlocked_folder]` of a vault's `config.toml`. */
 export interface VaultUnlockedFolder {
-  encrypted: EncryptedFolderSwitch;
-  /** Display copy of `!VaultIndex::trust_unlocked_folder`; editable only while open. */
-  confirm: boolean;
+  when_encrypted: EncryptedFolderSwitch;
+  /** Copy of the sealed `VaultIndex::confirm_changes`; editable only while open. */
+  confirm_changes: boolean;
   devices: DeviceGroups<VaultUnlockedChoice>;
 }
 

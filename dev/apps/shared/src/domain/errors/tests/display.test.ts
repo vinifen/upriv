@@ -24,8 +24,8 @@ describe("errorDisplayI18nKey", () => {
       "error.vault_deleting",
     );
     expect(errorDisplayI18nKey(new RpcError("backup_in_use", "held"))).toBe("error.backup_in_use");
-    expect(errorDisplayI18nKey(new RpcError("vault_mount_filesystem", "exfat"))).toBe(
-      "error.vault_mount_filesystem",
+    expect(errorDisplayI18nKey(new RpcError("vault_mount_unsupported", "exfat"))).toBe(
+      "error.vault_mount_unsupported",
     );
     expect(errorDisplayI18nKey(new RpcError("plain_leftover", "plain"))).toBe(
       "error.plain_leftover",

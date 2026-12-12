@@ -448,7 +448,7 @@ fn stdio_a_lost_index_is_rebuilt_from_its_blobs() {
         serde_json::json!({ "id": "left-open", "password": "pass-word-ok", "job": "stdio-rebuild" }),
     );
     assert_eq!(rebuilt["ok"], true, "{rebuilt}");
-    assert_eq!(rebuilt["result"]["setAside"], 0, "{rebuilt}");
+    assert_eq!(rebuilt["result"]["unclaimed"], 0, "{rebuilt}");
     assert!(rebuilt["result"]["files"].as_u64().expect("files") >= 1);
     let opened = call(23, "vault_open", open);
     assert_eq!(opened["ok"], true, "{opened}");
@@ -521,6 +521,146 @@ fn stdio_app_settings_save_wrote_true_roundtrip() {
     child.wait().expect("wait on daemon");
 }
 
+/// Every line the daemon writes to stdout, as it comes.
+fn stdout_lines(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { return };
+            if send.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    receive
+}
+
+/// The next line within 60 s: a daemon stuck on one of its own locks fails
+/// the test instead of hanging it.
+fn next_answer(lines: &std::sync::mpsc::Receiver<String>) -> serde_json::Value {
+    let line = lines
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the daemon answers");
+    serde_json::from_str(&line).expect("parse answer")
+}
+
+#[test]
+fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once() {
+    let root = tempfile::tempdir().expect("tempdir");
+    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    let settings = root.path().join(".upriv/settings.toml");
+    let text = std::fs::read_to_string(&settings).expect("read settings");
+    assert!(text.contains("level = \"info\""), "text={text}");
+    let text = text
+        .replacen("[ui]", "[ui]\nnot_an_upriv_key = 1", 1)
+        .replacen("level = \"info\"", "level = 7", 1);
+    std::fs::write(&settings, text).expect("write settings");
+    let anchor = root.path().to_str().expect("utf8 path");
+
+    let mut child = spawn_daemon_with_env(&[
+        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DISTRIBUTION", "portable"),
+    ]);
+    let lines = stdout_lines(child.stdout.take().expect("stdout"));
+    let mut stdin = child.stdin.take().expect("stdin");
+    let _ready = next_answer(&lines);
+    let _event = next_answer(&lines);
+
+    writeln!(
+        stdin,
+        r#"{{"type":"request","id":1,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+    )
+    .expect("write request");
+    stdin.flush().expect("flush stdin");
+    let resolve = next_answer(&lines);
+    assert_eq!(resolve["ok"], true, "resolve={resolve}");
+    assert_eq!(resolve["result"]["status"], "found", "resolve={resolve}");
+
+    writeln!(
+        stdin,
+        r#"{{"type":"request","id":2,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"es","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_close_modal_on_submit":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
+    )
+    .expect("write request");
+    stdin.flush().expect("flush stdin");
+    let save = next_answer(&lines);
+    assert_eq!(save["ok"], true, "save={save}");
+
+    let saved = std::fs::read_to_string(&settings).expect("read settings");
+    assert!(!saved.contains("not_an_upriv_key"), "saved={saved}");
+    let logs = std::fs::read_dir(root.path().join(".upriv/logs")).expect("logs folder");
+    let logged: String = logs
+        .map(|entry| std::fs::read_to_string(entry.expect("entry").path()).expect("read log"))
+        .collect();
+    assert_eq!(
+        logged.matches("file_read_corrected").count(),
+        1,
+        "logged={logged}"
+    );
+    assert!(!logged.contains("not_an_upriv_key"), "logged={logged}");
+
+    child.kill().expect("kill daemon");
+    child.wait().expect("wait on daemon");
+}
+
+#[test]
+fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_once() {
+    let root = tempfile::tempdir().expect("tempdir");
+    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    let settings = root.path().join(".upriv/settings.toml");
+    let text = std::fs::read_to_string(&settings).expect("read settings");
+    assert!(text.contains("format_version = 1"), "text={text}");
+    let newer = text.replacen("format_version = 1", "format_version = 2", 1);
+    std::fs::write(&settings, &newer).expect("write settings");
+    let anchor = root.path().to_str().expect("utf8 path");
+
+    let mut child = spawn_daemon_with_env(&[
+        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DISTRIBUTION", "portable"),
+    ]);
+    let lines = stdout_lines(child.stdout.take().expect("stdout"));
+    let mut stdin = child.stdin.take().expect("stdin");
+    let _ready = next_answer(&lines);
+    let _event = next_answer(&lines);
+
+    writeln!(
+        stdin,
+        r#"{{"type":"request","id":1,"method":"app_settings_get","params":{{}}}}"#
+    )
+    .expect("write request");
+    stdin.flush().expect("flush stdin");
+    let loaded = next_answer(&lines);
+    assert_eq!(loaded["ok"], true, "loaded={loaded}");
+    assert_eq!(loaded["result"]["onDisk"], true, "loaded={loaded}");
+
+    writeln!(
+        stdin,
+        r#"{{"type":"request","id":2,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+    )
+    .expect("write request");
+    stdin.flush().expect("flush stdin");
+    let resolve = next_answer(&lines);
+    assert_eq!(resolve["ok"], true, "resolve={resolve}");
+    assert_eq!(resolve["result"]["status"], "found", "resolve={resolve}");
+    assert_eq!(
+        resolve["result"]["tooNew"],
+        serde_json::json!([{ "file": "settings", "formatVersion": 2, "readsUpTo": 1 }]),
+        "resolve={resolve}"
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(&settings).expect("read settings"),
+        newer
+    );
+    let logs = std::fs::read_dir(root.path().join(".upriv/logs")).expect("logs folder");
+    let logged: String = logs
+        .map(|entry| std::fs::read_to_string(entry.expect("entry").path()).expect("read log"))
+        .collect();
+    assert_eq!(logged.matches("file_too_new").count(), 1, "logged={logged}");
+
+    child.kill().expect("kill daemon");
+    child.wait().expect("wait on daemon");
+}
+
 #[test]
 fn stdio_log_list_get_delete_roundtrip() {
     let root = tempfile::tempdir().expect("tempdir");
@@ -537,7 +677,7 @@ fn stdio_log_list_get_delete_roundtrip() {
     let _ready = read_line(&mut stdout);
     let _event = read_line(&mut stdout);
 
-    // Persist settings + open logging session (emits settings_save / app_start).
+    // Persist settings + open logging session (emits settings_saved / app_started).
     writeln!(
         stdin,
         r#"{{"type":"request","id":20,"method":"app_settings_save","params":{{"settings":{{"ui":{{"locale":"en","theme":"dark","vault_list_sort":"order","vault_list_sort_direction":"asc","vault_list_view":"default","vault_list_search":"","vault_list_show_create_button":true,"vault_list_show_search_button":true,"vault_list_show_sort_button":true,"vault_list_show_view_button":true,"vault_list_show_header_more_button":true,"vault_list_show_vault_more_button":true,"vault_list_show_vault_settings_button":true,"vault_list_show_group_settings_button":true,"always_show_hidden_vaults":false,"vault_list_show_drag":true,"vault_list_allow_drag_into_group":true,"file_manager_dock_expanded":false,"lifecycle_close_modal_on_submit":false,"lifecycle_open_file_manager_on_open":false}},"logging":{{"enabled":true,"level":"info","entries_per_file":1000,"keep_last_entries":10000}},"app":{{"last_opened_vault":""}}}}}}}}"#
@@ -561,7 +701,7 @@ fn stdio_log_list_get_delete_roundtrip() {
     let files = list["result"]["files"].as_array().expect("files array");
     assert!(
         !files.is_empty(),
-        "expected at least one log file after settings_save"
+        "expected at least one log file after settings_saved"
     );
     let filename = files[0]["filename"].as_str().expect("filename").to_string();
     assert!(filename.ends_with(".log"));
@@ -580,7 +720,7 @@ fn stdio_log_list_get_delete_roundtrip() {
     assert_eq!(get["ok"], true, "get={get}");
     let content = get["result"]["file"]["content"].as_str().expect("content");
     assert!(
-        content.contains("settings_save") || content.contains("app_start"),
+        content.contains("settings_saved") || content.contains("app_started"),
         "content={content}"
     );
 
@@ -637,7 +777,7 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":31,"method":"vault_root_resolve","params":{{}}}}"#
+        r#"{{"type":"request","id":31,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -663,7 +803,7 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
 }
 
 #[test]
-fn stdio_log_list_mid_session_incomplete_root_is_incomplete() {
+fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays() {
     let root = tempfile::tempdir().expect("tempdir");
     upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
     let anchor = root.path().to_str().expect("utf8 path");
@@ -690,7 +830,7 @@ fn stdio_log_list_mid_session_incomplete_root_is_incomplete() {
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":41,"method":"vault_root_resolve","params":{{}}}}"#
+        r#"{{"type":"request","id":41,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -699,7 +839,7 @@ fn stdio_log_list_mid_session_incomplete_root_is_incomplete() {
     assert_eq!(resolve["ok"], true, "resolve={resolve}");
 
     std::fs::remove_dir_all(root.path().join(".upriv")).expect("remove .upriv");
-    std::fs::create_dir_all(root.path().join(".upriv")).expect("empty incomplete .upriv");
+    std::fs::write(root.path().join(".upriv"), b"not upriv's").expect("a file named .upriv");
 
     writeln!(
         stdin,
@@ -710,7 +850,11 @@ fn stdio_log_list_mid_session_incomplete_root_is_incomplete() {
     let list: serde_json::Value =
         serde_json::from_str(&read_line(&mut stdout)).expect("parse list");
     assert_eq!(list["ok"], false, "list={list}");
-    assert_eq!(list["error"]["code"], "vault_root_incomplete");
+    assert_eq!(list["error"]["code"], "vault_root_not_found");
+    assert_eq!(
+        std::fs::read(root.path().join(".upriv")).expect("read .upriv"),
+        b"not upriv's"
+    );
 
     child.kill().expect("kill daemon");
     child.wait().expect("wait on daemon");
@@ -787,7 +931,7 @@ fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
     send(serde_json::json!({
         "type": "request",
         "id": 5,
-        "method": "job_cancel",
+        "method": "job_stop",
         "params": { "job": "stdio-open-held", "by": "user" }
     }));
     let mut answers = std::collections::HashMap::new();
@@ -798,7 +942,7 @@ fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
     }
     assert_eq!(answers[&5]["result"]["stopping"], false, "not started yet");
     assert_eq!(answers[&3]["ok"], false);
-    assert_eq!(answers[&3]["error"]["code"], "job_cancelled");
+    assert_eq!(answers[&3]["error"]["code"], "job_stopped");
 
     previous.lock().expect("lock").take();
     child.kill().expect("kill daemon");

@@ -37,6 +37,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
         status: "ok",
         entries,
         deleting: [],
+        tooNewCount: 0,
       },
     ],
   };
@@ -47,7 +48,7 @@ export function backupServiceStub(overrides: Partial<BackupService> = {}): Backu
   return {
     listBackups: async () => dataFolderListing([]),
     deleteBackups: async () => ({ removed: 0, keptFolders: [] }),
-    promoteToSave: async () => undefined,
+    save: async () => undefined,
     renameBackup: async (_vaultId, key) => backupEntry(key),
     forgetFolder: async () => undefined,
     saveNow: async () => ({

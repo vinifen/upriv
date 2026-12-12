@@ -3,7 +3,7 @@ import type { VaultGroup, VaultListItem, VaultListRootRow } from "@upriv/shared"
 export type BlocksGroupCell = {
   key: string;
   group: VaultGroup;
-  groupedVaults: VaultListItem[];
+  vaults: VaultListItem[];
   /** Membership size — not collapsed visibility (Collapse keeps children mounted). */
   memberCount: number;
 };
@@ -28,8 +28,8 @@ export function flattenHierarchyRows(rows: VaultListRootRow[]): FlatHierarchyRow
       kind: "group_block",
       group: row.group,
       // Keep members while collapsed so UI can animate height without remount/pack flicker.
-      groupedVaults: row.groupedVaults,
-      memberCount: row.groupedVaults.length,
+      vaults: row.vaults,
+      memberCount: row.vaults.length,
     });
   }
   return out;
@@ -41,8 +41,8 @@ export function groupCellFromRow(
   return {
     key: `group:${row.group.id}`,
     group: row.group,
-    groupedVaults: row.groupedVaults,
-    memberCount: row.groupedVaults.length,
+    vaults: row.vaults,
+    memberCount: row.vaults.length,
   };
 }
 
@@ -60,7 +60,7 @@ export function packRowsForBlocks(rows: VaultListRootRow[], columns: number): Fl
         kind: "group_block",
         key: cell.key,
         group: cell.group,
-        groupedVaults: cell.groupedVaults,
+        vaults: cell.vaults,
         memberCount: cell.memberCount,
       });
     } else {

@@ -22,6 +22,13 @@ describe("dataFolderStatus volume classification", () => {
     });
   });
 
+  it("reads a .upriv that is not a folder as unrecognized, and a content it does not know as none", () => {
+    expect(parseDataFolderStatus({ state: "ok", content: "unrecognized" }).content).toBe(
+      "unrecognized",
+    );
+    expect(parseDataFolderStatus({ state: "ok", content: "broken" }).content).toBeNull();
+  });
+
   it("warns when an answering data folder is in a cloud-synced directory", () => {
     expect(
       dataFolderVolumeWarning({ state: "ok", content: "valid", details: null, class: "cloud" }),

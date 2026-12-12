@@ -27,6 +27,7 @@
 //! still makes what was overwritten durable before its name goes. A stop
 //! ends the delete where it is: the file it was overwriting keeps its name.
 
+#[cfg(test)]
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Read, Seek};
@@ -43,8 +44,7 @@ use crate::store::{erasing_items, record_chain, slot_ranges, BlobSpans, KEY_COPY
 
 use super::backup::sync_dir;
 use super::wipe::{
-    make_durable, overwrite_contents_unflushed, OverwriteWatch, WipeOptions, BATCH_BYTES,
-    BATCH_FILES,
+    make_durable, overwrite_contents_unflushed, OverwriteWatch, BATCH_BYTES, BATCH_FILES,
 };
 use super::zip_io::store_zip_ranges;
 
@@ -149,7 +149,6 @@ enum Pass {
 /// documentation. Measure everything first, then [`Eraser::begin`], then
 /// erase ([`Eraser::passes`]), then [`Eraser::settle`].
 pub(crate) struct Eraser<'a> {
-    opts: WipeOptions,
     job: &'a Job,
     /// One pass of the bytes the measured files overwrite.
     total: u64,
@@ -181,9 +180,8 @@ struct Batch {
 }
 
 impl<'a> Eraser<'a> {
-    pub(crate) fn new(opts: WipeOptions, job: &'a Job) -> Self {
+    pub(crate) fn new(job: &'a Job) -> Self {
         Self {
-            opts,
             job,
             total: 0,
             first: None,
@@ -562,8 +560,7 @@ impl<'a> Eraser<'a> {
             return self.after_durable(path.to_path_buf(), then);
         }
         self.job.set_step(mode.step());
-        let progress = Progress::new(self.job, self.opts.passes);
-        overwrite_contents_unflushed(&mut file, ranges, &self.opts, &progress)?;
+        overwrite_contents_unflushed(&mut file, ranges, &Progress(self.job))?;
         self.job.ensure_running()?;
         if self.job.hurried() {
             self.job.set_step(JobStep::Removing);
@@ -681,22 +678,17 @@ pub(crate) struct WaitingErased {
 }
 
 /// Overwrite `items`, the items of the waiting folder beside `store_dir`
-/// ([`erasing_items`]), in full with `opts`, as the job `job`, in the two
+/// ([`erasing_items`]), in full, as the job `job`, in the two
 /// passes of `all`: the key copy of every item first, made durable, then
 /// every other byte, durable before its name goes. A cut after the first
 /// pass leaves no key copy. A hurry (Close now) removes what is not
 /// overwritten yet, with no overwrite. Anything else in the folder is left
 /// alone.
-pub(crate) fn erase_waiting(
-    store_dir: &Path,
-    items: Vec<PathBuf>,
-    opts: WipeOptions,
-    job: &Job,
-) -> WaitingErased {
+pub(crate) fn erase_waiting(store_dir: &Path, items: Vec<PathBuf>, job: &Job) -> WaitingErased {
     if items.is_empty() {
         return WaitingErased::default();
     }
-    let mut eraser = Eraser::new(opts, job);
+    let mut eraser = Eraser::new(job);
     // A failure keeps its item for the next erase.
     let _ = eraser.passes(true, |eraser| {
         for item in &items {
@@ -712,12 +704,12 @@ pub(crate) fn erase_waiting(
     }
 }
 
-/// Overwrite the dead spans of each live blob of `spans` with `opts`, as the
-/// job `job`, and make them durable. Every blob keeps its name and its live
-/// bytes. A hurry stops the spans where they are. True when every span is
-/// overwritten and on the disk.
-pub(crate) fn erase_dead_spans(spans: &[BlobSpans], opts: WipeOptions, job: &Job) -> bool {
-    let mut eraser = Eraser::new(opts, job);
+/// Overwrite the dead spans of each live blob of `spans`, as the job `job`,
+/// and make them durable. Every blob keeps its name and its live bytes. A
+/// hurry stops the spans where they are. True when every span is overwritten
+/// and on the disk.
+pub(crate) fn erase_dead_spans(spans: &[BlobSpans], job: &Job) -> bool {
+    let mut eraser = Eraser::new(job);
     let mut done = true;
     for (blob, ranges) in spans {
         done &= eraser
@@ -812,38 +804,17 @@ fn flush_batch(files: &[(PathBuf, fs::File, Then)]) -> io::Result<()> {
     make_durable(&local)
 }
 
-/// The bar of one file's overwrite: each byte of one pass counts once,
-/// however many passes the wipe setting asks. It ends the overwrite on a
-/// stop or on Delete now.
-struct Progress<'a> {
-    job: &'a Job,
-    passes: u64,
-    written: Cell<u64>,
-    counted: Cell<u64>,
-}
-
-impl<'a> Progress<'a> {
-    fn new(job: &'a Job, passes: u32) -> Self {
-        Self {
-            job,
-            passes: u64::from(passes.max(1)),
-            written: Cell::new(0),
-            counted: Cell::new(0),
-        }
-    }
-}
+/// The bar of one file's overwrite: each byte written counts once. It ends
+/// the overwrite on a stop or on Delete now.
+struct Progress<'a>(&'a Job);
 
 impl OverwriteWatch for Progress<'_> {
     fn halted(&self) -> bool {
-        self.job.is_stopped() || self.job.hurried()
+        self.0.is_stopped() || self.0.hurried()
     }
 
     fn wrote(&self, bytes: u64) {
-        let written = self.written.get().saturating_add(bytes);
-        self.written.set(written);
-        let due = written / self.passes;
-        self.job.advance(due - self.counted.get());
-        self.counted.set(due);
+        self.0.advance(bytes);
     }
 }
 
@@ -889,9 +860,8 @@ fn take_failed_batch_flush() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::vault_config::VaultWipePattern;
     use crate::error::UprivError;
-    use crate::session::cancel_job;
+    use crate::session::stop_job;
     use crate::test_support::test_job_id;
 
     /// The tests that read bytes through a second name of each file, which
@@ -905,15 +875,10 @@ mod tests {
         zip::{CompressionMethod, ZipArchive, ZipWriter},
     };
 
-    fn zeros(passes: u32) -> WipeOptions {
-        WipeOptions {
-            passes,
-            pattern: VaultWipePattern::Zeros,
-        }
-    }
-
-    /// A job a test drives by hand, with its id.
+    /// A job a test drives by hand, with its id. Overwrites on this thread
+    /// write zeros from then on, so a test reads what they reached.
     fn job() -> (String, Job) {
+        crate::vault::wipe::overwrite_with_zeros();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         (id, job)
@@ -974,8 +939,10 @@ mod tests {
     #[cfg(unix)]
     fn positions_json() -> Vec<u8> {
         let hash = crate::store::index_file_hash(INDEX);
-        format!(r#"{{"format":1,"index":"{hash}","blobs":{{"{LISTED}":{{"runs":[4096]}}}}}}"#)
-            .into_bytes()
+        format!(
+            r#"{{"format_version":1,"index":"{hash}","blobs":{{"{LISTED}":{{"runs":[4096]}}}}}}"#
+        )
+        .into_bytes()
     }
 
     /// The entries a backup zip holds: settings, header, index, and
@@ -1108,9 +1075,9 @@ mod tests {
             }
         }
 
-        fn erase(&self, opts: WipeOptions, mode: DeleteMode) -> (String, Job) {
+        fn erase(&self, mode: DeleteMode) -> (String, Job) {
             let (id, job) = job();
-            let mut eraser = Eraser::new(opts, &job);
+            let mut eraser = Eraser::new(&job);
             eraser.measure_tree(&self.vault, self.reach(), mode);
             eraser.begin();
             eraser
@@ -1140,7 +1107,7 @@ mod tests {
         let fixture = Fixture::new();
         let zip_after = with_key_ranges_zeroed(&fixture.zip);
         let seen = links(&fixture.all_files(), &fixture.links);
-        let (id, _job) = fixture.erase(zeros(1), DeleteMode::Keys);
+        let (id, _job) = fixture.erase(DeleteMode::Keys);
 
         assert_eq!(seen[0].read(), blob_by_slots());
         // No footer ends it: the whole file.
@@ -1164,21 +1131,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn all_overwrites_every_byte_once_a_pass_and_none_leaves_every_byte() {
+    fn all_overwrites_every_byte_and_none_leaves_every_byte() {
         let fixture = Fixture::new();
         let seen = links(&fixture.all_files(), &fixture.links);
-        let (id, _job) = fixture.erase(zeros(3), DeleteMode::All);
+        let (id, _job) = fixture.erase(DeleteMode::All);
         for link in &seen {
             assert!(link.read().iter().all(|byte| *byte == 0));
         }
         let status = job_status(&id).unwrap();
-        assert_eq!(status.bytes_done, status.bytes_total, "one pass counts");
+        assert_eq!(status.bytes_done, status.bytes_total);
         assert_eq!(status.step, Some(JobStep::OverwritingAll));
 
         let fixture = Fixture::new();
         let before = std::fs::read(&fixture.zip).unwrap();
         let seen = links(&[&fixture.blob, &fixture.zip], &fixture.links);
-        let (id, _job) = fixture.erase(zeros(1), DeleteMode::None);
+        let (id, _job) = fixture.erase(DeleteMode::None);
         assert_eq!(seen[0].read(), blob_bytes());
         assert_eq!(seen[1].read(), before);
         let status = job_status(&id).unwrap();
@@ -1208,7 +1175,7 @@ mod tests {
             true
         });
         let (_id, job) = job();
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         let cut = eraser.passes(true, |eraser| {
             eraser.tree(&fixture.vault, fixture.reach(), DeleteMode::All)
         });
@@ -1216,7 +1183,7 @@ mod tests {
         assert!(checked.get(), "the cut came after the first pass");
         assert!(files.iter().all(|file| file.host_is_file()));
 
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser
             .passes(true, |eraser| {
                 eraser.tree(&fixture.vault, fixture.reach(), DeleteMode::All)
@@ -1242,7 +1209,7 @@ mod tests {
             assert!(hurry_job(&hurried).unwrap());
             false
         });
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser
             .passes(true, |eraser| {
                 eraser.tree(&fixture.vault, fixture.reach(), DeleteMode::All)
@@ -1270,7 +1237,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &named).unwrap();
 
         let (_id, job) = job();
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser
             .passes(true, |eraser| {
                 eraser.tree(&dir, |_| Reach::Whole, DeleteMode::All)?;
@@ -1292,7 +1259,7 @@ mod tests {
         write(&second, &[2; 5000]);
         let seen = links(&[&first, &second], &tmp.path().join("links"));
         let (id, job) = job();
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser.file(&first, Reach::Whole, DeleteMode::Keys).unwrap();
         assert!(first.host_exists(), "its name waits for its batch");
         assert!(hurry_job(&id).unwrap());
@@ -1315,7 +1282,7 @@ mod tests {
         write(&first, &[1; 5000]);
         write(&second, &[2; 5000]);
         let (_id, job) = job();
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser
             .file(&first, Reach::KeyCopy, DeleteMode::Keys)
             .unwrap();
@@ -1327,7 +1294,7 @@ mod tests {
         assert!(first.host_exists() && second.host_exists());
 
         // Continue overwrites them again, and then they go.
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser
             .tree(tmp.path(), |_| Reach::KeyCopy, DeleteMode::Keys)
             .unwrap();
@@ -1340,16 +1307,16 @@ mod tests {
         let path = tmp.path().join("blob");
         write(&path, &[4; 10]);
         let (id, job) = job();
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         let open = open_nofollow(&path, NofollowMode::ReadWrite).unwrap();
-        cancel_job(&id).unwrap();
+        stop_job(&id).unwrap();
         let stopped = eraser.overwrite(&path, open, &[(0, 10)], DeleteMode::All, Then::Remove);
-        assert!(matches!(stopped, Err(UprivError::JobCancelled)));
+        assert!(matches!(stopped, Err(UprivError::JobStopped)));
         assert_eq!(fs::read(&path).unwrap(), [4; 10]);
         // The next file is not even opened.
         assert!(matches!(
             eraser.file(&path, Reach::Whole, DeleteMode::All),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert!(path.host_exists());
     }
@@ -1390,24 +1357,14 @@ mod tests {
         let (store, seen, stray) = waiting(tmp.path());
         let (_id, job) = job();
         after_first_pass(|| true);
-        let cut = erase_waiting(
-            &store,
-            erasing_items(&store).unwrap().unwrap(),
-            zeros(1),
-            &job,
-        );
+        let cut = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
         assert_eq!(cut, WaitingErased { items: 2, left: 2 });
         let mut first = vec![0u8; KEY_COPY_LEN as usize];
         first.resize(9000, 1);
         assert_eq!(seen[0].read(), first);
         assert_eq!(seen[1].read(), [0; 100]);
 
-        let done = erase_waiting(
-            &store,
-            erasing_items(&store).unwrap().unwrap(),
-            zeros(1),
-            &job,
-        );
+        let done = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
         assert_eq!(seen[0].read(), [0; 9000]);
         assert!(stray.host_exists(), "a file of another name is no item");
@@ -1421,12 +1378,7 @@ mod tests {
         let (store, seen, _) = waiting(tmp.path());
         let (id, job) = job();
         assert!(hurry_job(&id).unwrap());
-        let done = erase_waiting(
-            &store,
-            erasing_items(&store).unwrap().unwrap(),
-            zeros(1),
-            &job,
-        );
+        let done = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
         assert_eq!(done, WaitingErased { items: 2, left: 0 });
         assert_eq!(seen[0].read(), [1; 9000]);
         assert_eq!(seen[1].read(), [2; 100]);
@@ -1445,12 +1397,7 @@ mod tests {
         write(&item, &[3; 5000]);
         let (_id, job) = job();
         fail_batch_flushes(1);
-        let failed = erase_waiting(
-            &store,
-            erasing_items(&store).unwrap().unwrap(),
-            zeros(1),
-            &job,
-        );
+        let failed = erase_waiting(&store, erasing_items(&store).unwrap().unwrap(), &job);
         assert_eq!(failed, WaitingErased { items: 1, left: 1 });
         assert!(item.host_exists());
     }
@@ -1465,7 +1412,7 @@ mod tests {
         write(&blob, &[7; 10_000]);
         let spans = vec![(blob.clone(), vec![(100, 50), (9000, 2000)])];
         let (_id, running) = job();
-        assert!(erase_dead_spans(&spans, zeros(1), &running));
+        assert!(erase_dead_spans(&spans, &running));
         let mut expected = vec![7u8; 10_000];
         expected[100..150].fill(0);
         expected[9000..].fill(0);
@@ -1474,7 +1421,7 @@ mod tests {
         write(&blob, &[7; 10_000]);
         let (id, hurried) = job();
         assert!(hurry_job(&id).unwrap());
-        assert!(!erase_dead_spans(&spans, zeros(1), &hurried));
+        assert!(!erase_dead_spans(&spans, &hurried));
         assert_eq!(std::fs::read(&blob).unwrap(), [7; 10_000]);
     }
 
@@ -1499,7 +1446,7 @@ mod tests {
         std::fs::hard_link(&victim, &link).unwrap();
 
         let (_id, job) = job();
-        let mut eraser = Eraser::new(zeros(1), &job);
+        let mut eraser = Eraser::new(&job);
         eraser.file(&link, Reach::Whole, DeleteMode::All).unwrap();
         eraser.settle().unwrap();
 
@@ -1517,7 +1464,7 @@ mod tests {
 
         let spans = vec![(link.clone(), vec![(100, 50), (9000, 500)])];
         let (_id, running) = job();
-        assert!(erase_dead_spans(&spans, zeros(1), &running));
+        assert!(erase_dead_spans(&spans, &running));
         assert!(link.exists(), "Then::Stay keeps the link name");
         assert_eq!(std::fs::read(&victim).unwrap(), vec![7u8; 10_000]);
     }

@@ -1,0 +1,54 @@
+import type { I18nKey } from "../../i18n/catalog";
+import type { I18nParams } from "../../i18n/types";
+import type { FileNotice } from "./types";
+
+/** A notice's toast: its text and what fills it. */
+interface FileNoticeToast {
+  key: I18nKey;
+  params: I18nParams;
+}
+
+/**
+ * The toast of one notice. `{name}` is the name the file was renamed to,
+ * `{vault}` the vault, by its name or, when that did not read, its ID.
+ * `null` for a notice core does not send (a missing file other than the
+ * settings), so nothing shows that core did not do.
+ */
+export function fileNoticeToast(notice: FileNotice): FileNoticeToast | null {
+  const vault = notice.vaultName ?? notice.vaultId ?? "";
+  switch (notice.kind) {
+    case "quarantined": {
+      const name = notice.renamedTo ?? "";
+      switch (notice.file) {
+        case "config":
+        case "persistence":
+          return { key: `toast.file_quarantined.${notice.file}`, params: { name, vault } };
+        default:
+          return { key: `toast.file_quarantined.${notice.file}`, params: { name } };
+      }
+    }
+    case "missing":
+      switch (notice.file) {
+        case "settings":
+          return { key: "toast.file_missing.settings", params: {} };
+        case "config":
+          return { key: "toast.file_missing.config", params: { vault } };
+        default:
+          return null;
+      }
+    case "record_unreadable":
+      return { key: "toast.state_record_unreadable", params: {} };
+  }
+}
+
+/** One toast for what an answer carried: each notice's sentence, in order. `null` for none. */
+export function fileNoticesMessage(
+  notices: readonly FileNotice[],
+  t: (key: I18nKey, params?: I18nParams) => string,
+): string | null {
+  const parts = notices.flatMap((notice) => {
+    const toast = fileNoticeToast(notice);
+    return toast ? [t(toast.key, toast.params)] : [];
+  });
+  return parts.length > 0 ? parts.join(" ") : null;
+}

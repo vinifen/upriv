@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import {
-  VAULT_ROOT_ERROR_CODES,
-  dataFolderChangeMessage,
-  isRpcError,
-  type FolderSwitch,
-} from "@upriv/shared";
-import { useVaultRootService } from "@/platform/services";
+import { dataFolderChangeMessage, type FolderSwitch } from "@upriv/shared";
+import { useServices } from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { useOperationLimit, useToast } from "@upriv/shared/react";
-import { Button, FloatingToast, Modal, ModalFooterActions } from "@/components/ui";
+import { useFileNoticeToasts, useOperationLimit, useToast } from "@upriv/shared/react";
+import { Button, FloatingToast, Modal, ModalFooterActions, Toast } from "@/components/ui";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { VaultRootSetupScreen, type SetupScreen } from "./VaultRootSetupScreen";
@@ -24,15 +19,16 @@ interface VaultRootGateProps {
 /**
  * Resolves the data folder on launch and blocks with the data folder list
  * until one is in use (RN parity for desktop `VaultRootGate`): the first
- * run, a selected choice that did not answer (with the search for one that
- * does), a broken `.upriv/` (Repair), or a list file that cannot be read. A
- * data folder lost while Upriv runs (a drive away, a grant gone) stays
- * selected, so the resolve after it lands on the same screens.
+ * run, or a selected choice that did not answer (with the search for one
+ * that does). A data folder lost while Upriv runs (a drive away, a grant
+ * gone) stays selected, so the resolve after it lands on the same screens.
  *
  * - `found` (with env override notice when `source === "explicit"`)
  * - Loading / applying limits with retry
  * - Launch cover (`AppBootCover`) until settings and the first resolve settle
  * - Epoch soft-block while re-resolve runs after a mutation
+ * - The toast of what core did to a file it could not read, from any answer
+ *   that carries it (`fileNotices`)
  *
  * Children stay mounted under `pointerEvents="none"` while blocked.
  */
@@ -41,10 +37,15 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
   const tRef = useRef(t);
   tRef.current = t;
   const { colors, typography } = useTheme();
-  const vaultRoot = useVaultRootService();
-  const { settingsReady, settingsLoadFailed, vaultRootEpoch, reloadSettings } =
+  const { vaultRoot, fileNotices } = useServices();
+  const { settings, settingsReady, settingsLoadFailed, vaultRootEpoch, reloadSettings } =
     useAppSettingsContext();
+  /** Seeds `settings.toml` when a resolve writes it new; read when the resolve starts. */
+  const localeRef = useRef(settings.ui.locale);
+  localeRef.current = settings.ui.locale;
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
+  const notices = useToast();
+  useFileNoticeToasts(fileNotices, notices.show, t);
   const [ready, setReady] = useState(false);
   /** Starts true so the launch resolve runs under `OPERATION_LIMIT_MS`. */
   const [applying, setApplying] = useState(true);
@@ -78,7 +79,7 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
     const gen = ++resolveGen.current;
     return (async () => {
       try {
-        const result = await vaultRoot.resolve();
+        const result = await vaultRoot.resolve({ bootstrap: { locale: localeRef.current } });
         if (gen !== resolveGen.current) return;
         switch (result.status) {
           case "found":
@@ -101,13 +102,7 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
         }
       } catch (error) {
         if (gen !== resolveGen.current) return;
-        if (isRpcError(error) && error.code === VAULT_ROOT_ERROR_CODES.INCOMPLETE) {
-          block({ kind: "repair" }, null);
-        } else if (isRpcError(error) && error.code === VAULT_ROOT_ERROR_CODES.LIST_INVALID) {
-          block({ kind: "list_invalid" }, null);
-        } else {
-          block(null, tRef.current(mobileErrorI18nKey(error, "error.service_unavailable")));
-        }
+        block(null, tRef.current(mobileErrorI18nKey(error, "error.service_unavailable")));
       }
     })();
   }, [block, settingsReady, vaultRoot]);
@@ -216,7 +211,6 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
         open={settingsReady && screen !== null && resolveError === null}
         screen={screen}
         ended={ended}
-        onRetry={() => void runResolveRef.current()}
         onConfigured={configured}
       />
 
@@ -295,6 +289,13 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
         </Text>
       </Modal>
       <FloatingToast toast={toast} onDismiss={dismissToast} />
+      {/* What core did to a file it could not read: above the Gate's windows
+          while one is up, over the app otherwise, so it never holds a touch. */}
+      {screen !== null || resolveError !== null ? (
+        <FloatingToast toast={notices.toast} onDismiss={notices.dismiss} />
+      ) : (
+        <Toast toast={notices.toast} onDismiss={notices.dismiss} />
+      )}
     </View>
   );
 }

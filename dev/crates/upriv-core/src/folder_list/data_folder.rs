@@ -1,4 +1,4 @@
-//! The data folder list: `.upriv-data-folder` in the app home.
+//! The data folder list: `.upriv-data-folders.toml` in the app home.
 //!
 //! It holds only the list, one group per device, so a data folder carried
 //! between machines finds each machine's own choice again. A device with no
@@ -13,14 +13,17 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use super::chain::ChoiceName;
-use super::model::{DeviceGroups, FixedChoice, Row, Selection};
+use super::model::{prepare_groups, DeviceGroups, FixedChoice, Row, Selection};
 use super::path_rules::ListKind;
+use crate::config::tolerant::{
+    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes,
+};
 use crate::device::{this_device, ThisDevice};
 use crate::error::{Result, UprivError};
 use crate::os_name::{this_os_name, OsNames};
 
 /// The file in the app home.
-pub const DATA_FOLDER_LIST_FILE: &str = ".upriv-data-folder";
+pub const DATA_FOLDER_LIST_FILE: &str = ".upriv-data-folders.toml";
 
 /// Held across a read, change, and write of the list, so two requests never
 /// write over each other's change. Upriv runs one instance per machine, so
@@ -31,7 +34,25 @@ pub(crate) fn lock_data_folder_list() -> MutexGuard<'static, ()> {
     crate::session::lock_table(&LIST_LOCK)
 }
 
-const HEADER: &str = "# Upriv data folder list. Not a vault; holds no secrets.\n\n";
+/// The first line of the list.
+const TITLE: &str = "# Upriv data folder list. Not a vault; holds no secrets.";
+
+/// The `format_version` of the data folder list.
+pub(crate) const DATA_FOLDER_LIST_FORMAT_VERSION: u32 = 1;
+
+impl FileShape for DataFolderList {
+    const FILE: FileKind = FileKind::DataFolderList;
+    const FORMAT_VERSION: u32 = DATA_FOLDER_LIST_FORMAT_VERSION;
+    const DATA_MAPS: &'static [&'static str] = &["devices", "os_names"];
+
+    fn prepare(tree: &mut toml::Table, fixes: &mut Fixes) {
+        prepare_groups(tree, "devices", fixes);
+    }
+
+    fn sanitize(&mut self, fixes: &mut Fixes) {
+        self.devices.sanitize("devices", fixes);
+    }
+}
 
 /// The list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,25 +157,22 @@ pub fn list_path(home: &Path) -> PathBuf {
     home.join(DATA_FOLDER_LIST_FILE)
 }
 
-/// Read the list. No file is the empty list; a file that cannot be read as
-/// one is [`UprivError::DataFolderListInvalid`].
+/// Read the list. No file is the empty list, and so is one that does not
+/// parse, which is quarantined first: this device then uses Default. A list
+/// a newer Upriv wrote is [`UprivError::FileTooNew`]: what writes the list
+/// reads it here.
 pub fn load_data_folder_list(home: &Path) -> Result<DataFolderList> {
-    let path = list_path(home);
-    let raw = match crate::host_fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(DataFolderList::default())
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let mut list: DataFolderList =
-        toml::from_str(&raw).map_err(|error| UprivError::DataFolderListInvalid {
-            detail: error.to_string(),
-        })?;
-    list.devices
-        .check()
-        .map_err(|detail| UprivError::DataFolderListInvalid { detail })?;
-    Ok(list)
+    Ok(read_toml_or_quarantine::<DataFolderList>(&list_path(home), None)?.unwrap_or_default())
+}
+
+/// The list this device goes by: [`load_data_folder_list`], with a list a
+/// newer Upriv wrote read as the empty list, so this device uses Default.
+/// Nothing writes that list ([`load_data_folder_list`] refuses it).
+pub fn data_folder_list_in_use(home: &Path) -> Result<DataFolderList> {
+    match load_data_folder_list(home) {
+        Err(UprivError::FileTooNew { .. }) => Ok(DataFolderList::default()),
+        read => read,
+    }
 }
 
 /// Write the list atomically, with the OS names settled; an empty list
@@ -170,18 +188,24 @@ pub fn save_data_folder_list(home: &Path, list: &DataFolderList) -> Result<()> {
             _ => Ok(()),
         };
     }
-    let body =
-        toml::to_string_pretty(&list).map_err(|error| UprivError::DataFolderListInvalid {
-            detail: error.to_string(),
-        })?;
-    crate::paths::write_bytes_atomic(&path, format!("{HEADER}{body}").as_bytes())
+    let body = toml::to_string_pretty(&list).map_err(|error| {
+        UprivError::Io(std::io::Error::other(format!(
+            "serialize the data folder list: {error}"
+        )))
+    })?;
+    let text = settings_file_text(TITLE, DATA_FOLDER_LIST_FORMAT_VERSION, &body);
+    crate::paths::write_bytes_atomic(&path, text.as_bytes())
 }
 
 /// Note this device's OS name in the list at `home`, under the list's lock,
 /// when the list holds this device's group and its line says something else.
+/// A list a newer Upriv wrote is left as it is: its read logged it.
 pub fn note_os_name_in_list(home: &Path) -> Result<()> {
     let _lock = lock_data_folder_list();
-    let list = load_data_folder_list(home)?;
+    let list = match load_data_folder_list(home) {
+        Err(UprivError::FileTooNew { .. }) => return Ok(()),
+        read => read?,
+    };
     let mut settled = list.clone();
     settled.settle_os_names(this_device(), this_os_name());
     if settled == list {
@@ -311,10 +335,12 @@ mod tests {
             ),
         )
         .unwrap();
-        assert!(matches!(
-            load_data_folder_list(home.path()),
-            Err(UprivError::DataFolderListInvalid { .. })
-        ));
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(
+            list.devices.here(&here).unwrap().selected,
+            DataFolderChoice::DEFAULT,
+            "nothing selected reads as Default"
+        );
     }
 
     #[test]
@@ -335,12 +361,67 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_not_a_list_is_invalid() {
+    fn a_file_that_is_not_a_list_is_quarantined_and_reads_as_the_empty_list() {
         let home = tempfile::tempdir().unwrap();
         std::fs::write(list_path(home.path()), "not a list").unwrap();
+        assert_eq!(
+            load_data_folder_list(home.path()).unwrap(),
+            DataFolderList::default()
+        );
+        assert!(!list_path(home.path()).exists());
+        let aside: Vec<_> = std::fs::read_dir(home.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".upriv-data-folders.toml.corrupt."))
+            .collect();
+        assert_eq!(aside.len(), 1);
+    }
+
+    /// A list a newer Upriv wrote is refused to what writes it, read as the
+    /// empty list for this device, and left as it is.
+    #[test]
+    fn a_list_a_newer_upriv_wrote_is_used_as_empty_and_stays() {
+        let home = tempfile::tempdir().unwrap();
+        let path = list_path(home.path());
+        let text = "format_version = 2\n[devices]\n";
+        std::fs::write(&path, text).unwrap();
         assert!(matches!(
             load_data_folder_list(home.path()),
-            Err(UprivError::DataFolderListInvalid { .. })
+            Err(UprivError::FileTooNew {
+                format_version: 2,
+                ..
+            })
         ));
+        assert_eq!(
+            data_folder_list_in_use(home.path()).unwrap(),
+            DataFolderList::default()
+        );
+        note_os_name_in_list(home.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn a_saved_list_starts_with_its_title_the_warning_and_its_format_version() {
+        let home = tempfile::tempdir().unwrap();
+        let here = device(b"desk");
+        let mut list = DataFolderList::default();
+        list.devices.0.insert(
+            here.id.clone().unwrap(),
+            crate::folder_list::model::DeviceGroup::for_device(&here),
+        );
+        save_data_folder_list(home.path(), &list).unwrap();
+        let text = std::fs::read_to_string(list_path(home.path())).unwrap();
+        assert!(
+            text.starts_with(&format!(
+                "{TITLE}\n{}\nformat_version = 1\n",
+                crate::config::tolerant::SETTINGS_FILE_WARNING
+            )),
+            "{text}"
+        );
+        assert_eq!(
+            load_data_folder_list(home.path()).unwrap().devices,
+            list.devices
+        );
     }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InfoTranslate } from "../../info";
 import { createDefaultAppSettings } from "../../app-settings";
+import { DATA_FOLDER_LIST_FILE } from "../../vault-root";
 import { buildSystemInfoSections } from "../build";
 import type { SystemInfoSnapshot } from "../types";
 
@@ -14,7 +15,7 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
     app: { version: "0.1.0-beta", distribution: "dev", versionOffline: true },
     device: { id: HERE, system: "linux", os: "Ubuntu 24.04.5 LTS" },
     osNames: { [HERE]: "Ubuntu 24.04.5 LTS" },
-    root: { status: "found", rootPath: "/data", source: "row" },
+    root: { status: "found", rootPath: "/data", source: "row", fileNotices: [], tooNew: [] },
     dataFolders: {
       osNames: {},
       groups: {
@@ -29,16 +30,18 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
       explicit: null,
     },
     dataFolderBytes: 3 * 1024 * 1024 * 1024,
+    quarantinedFiles: [],
+    tooNew: [],
     inventory: { vaultsTotal: 3, vaultsOpen: 1, groupsTotal: 2 },
     ui: settings.ui,
     passwords: settings.passwords,
     logging: settings.logging,
     unlockedFolders: {
-      encrypted_vaults: true,
+      when_encrypted: true,
       devices: {
         [HERE]: {
           system: "linux",
-          selected: "beside",
+          selected: "beside_data_folder",
           next_number: 1,
           rows: [],
         },
@@ -123,7 +126,15 @@ describe("buildSystemInfoSections", () => {
   it("says when the environment sets the data folder", () => {
     const byId = fields(
       buildSystemInfoSections(
-        snapshot({ root: { status: "found", rootPath: "/env", source: "explicit" } }),
+        snapshot({
+          root: {
+            status: "found",
+            rootPath: "/env",
+            source: "explicit",
+            fileNotices: [],
+            tooNew: [],
+          },
+        }),
         t,
       ),
     );
@@ -132,8 +143,8 @@ describe("buildSystemInfoSections", () => {
 
   it("names the unlocked and backup folders in use", () => {
     const byId = fields(buildSystemInfoSections(snapshot(), t));
-    expect(byId.unlocked_folder_in_use.value).toBe("folder_list.choice.beside");
-    expect(byId.encrypted_vaults_folder.value).toBe("modal.info.value.yes");
+    expect(byId.unlocked_folder_in_use.value).toBe("folder_list.choice.beside_data_folder");
+    expect(byId.unlocked_folders_when_encrypted.value).toBe("modal.info.value.yes");
     expect(byId.backup_folder_in_use.value).toBe("folder_list.choice.data_folder");
   });
 
@@ -141,7 +152,7 @@ describe("buildSystemInfoSections", () => {
     const phone = fields(
       buildSystemInfoSections(snapshot({ device: { id: HERE, system: "android", os: null } }), t),
     );
-    expect(phone.encrypted_vaults_folder).toBeUndefined();
+    expect(phone.unlocked_folders_when_encrypted).toBeUndefined();
     expect(phone.winfsp).toBeUndefined();
     const windows = fields(
       buildSystemInfoSections(snapshot({ device: { id: HERE, system: "windows", os: null } }), t),
@@ -175,6 +186,8 @@ describe("buildSystemInfoSections", () => {
             defaultRootAnchor: "/app",
             distribution: "dev",
             ended: [],
+            fileNotices: [],
+            tooNew: [],
           },
         }),
         t,
@@ -238,6 +251,48 @@ describe("buildSystemInfoSections", () => {
     expect(failed.data_folder_size.value).toBe("—");
   });
 
+  it("names the files renamed aside, loading on its own while they are listed", () => {
+    const none = fields(buildSystemInfoSections(snapshot(), t));
+    expect(none.renamed_files.value).toBe("modal.info.value.renamed_files_none");
+
+    const names = ["settings.toml.corrupt.20261211120000", `${DATA_FOLDER_LIST_FILE}.corrupt.1`];
+    const some = fields(buildSystemInfoSections(snapshot({ quarantinedFiles: names }), t));
+    expect(some.renamed_files.value).toBe(
+      t("modal.info.value.renamed_files", { count: 2, names: names.join(", ") }),
+    );
+
+    const reading = fields(buildSystemInfoSections(snapshot({ quarantinedFiles: "reading" }), t));
+    expect(reading.renamed_files.loading).toBe(true);
+    expect(reading.data_folder_size.loading).toBeUndefined();
+
+    const failed = fields(buildSystemInfoSections(snapshot({ quarantinedFiles: null }), t));
+    expect(failed.renamed_files.value).toBe("—");
+  });
+
+  it("names the data folder's files a newer Upriv wrote, one line each, and no vault's", () => {
+    expect(fields(buildSystemInfoSections(snapshot(), t)).too_new_files.value).toBe(
+      "modal.info.value.too_new_files_none",
+    );
+    const byId = fields(
+      buildSystemInfoSections(
+        snapshot({
+          tooNew: [
+            { file: "settings", formatVersion: 2, readsUpTo: 1 },
+            { file: "data_folder_list", formatVersion: 3, readsUpTo: 1 },
+            { file: "config", vaultId: "notes", formatVersion: 2, readsUpTo: 1 },
+          ],
+        }),
+        t,
+      ),
+    );
+    expect(byId.too_new_files.value).toBe(
+      [
+        t("modal.info.value.too_new_file", { file: "settings.toml", version: 2, max: 1 }),
+        t("modal.info.value.too_new_file", { file: DATA_FOLDER_LIST_FILE, version: 3, max: 1 }),
+      ].join("\n"),
+    );
+  });
+
   it("measures no data folder before Setup made one", () => {
     const byId = fields(
       buildSystemInfoSections(
@@ -247,6 +302,8 @@ describe("buildSystemInfoSections", () => {
             defaultRootAnchor: "/app",
             distribution: "dev",
             ended: [],
+            fileNotices: [],
+            tooNew: [],
           },
         }),
         t,
@@ -259,7 +316,11 @@ describe("buildSystemInfoSections", () => {
     const byId = fields(
       buildSystemInfoSections(
         snapshot({
-          passwords: { clipboard_clear_seconds: 60, vault_length: 18, seven_zip_length: 20 },
+          passwords: {
+            clipboard_clear_seconds: 60,
+            generated_vault_length: 18,
+            generated_seven_zip_length: 20,
+          },
         }),
         t,
       ),
@@ -267,10 +328,10 @@ describe("buildSystemInfoSections", () => {
     expect(byId.password_clipboard_clear_seconds.value).toBe(
       'modal.info.value.seconds {"seconds":"60"}',
     );
-    expect(byId.password_vault_length.value).toBe(
+    expect(byId.password_generated_vault_length.value).toBe(
       'modal.info.value.password_length {"length":"18","bits":"110"}',
     );
-    expect(byId.password_seven_zip_length.value).toBe(
+    expect(byId.password_generated_seven_zip_length.value).toBe(
       'modal.info.value.password_length {"length":"20","bits":"122"}',
     );
   });

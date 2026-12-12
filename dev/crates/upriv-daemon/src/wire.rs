@@ -89,7 +89,7 @@ pub fn is_keys_io_method(method: &str) -> bool {
     matches!(
         method,
         "vault_change_password"
-            | "vault_password_change_finish"
+            | "vault_change_password_finish"
             | "vault_change_kdf"
             | "vault_change_storage"
             | "vault_rebuild"
@@ -124,8 +124,8 @@ pub fn is_pack_io_method(method: &str) -> bool {
             | "vault_import_into"
             | "vault_export"
             | "vault_unfinished_sweep"
-            | "vault_plain_remove"
-            | "backup_save"
+            | "vault_plain_leftover_remove"
+            | "backup_write"
             | "backup_export"
     )
 }
@@ -134,8 +134,8 @@ pub fn is_pack_io_method(method: &str) -> bool {
 /// for a data folder that answers, where an unlock would put a vault's files,
 /// an encrypted vault's unlocked folder after its open, and listing, pinning,
 /// naming, and forgetting backups; the sizes Info measures by walking every
-/// file of a vault or of the data folder; and the room an import needs on the
-/// data folder's drive. A folder can be a sleeping or dead drive, and a walk
+/// file of a vault or of the data folder, and the files renamed aside it
+/// lists there; and the room an import needs on the data folder's drive. A folder can be a sleeping or dead drive, and a walk
 /// of many files takes long on a slow one, so they stay off stdin, where a
 /// stop and Close now arrive, on a lane of several threads, so the rows of a
 /// list check side by side. The backups themselves run on the close and pack
@@ -148,11 +148,12 @@ pub fn is_folder_method(method: &str) -> bool {
             | "vault_unlocked_destination"
             | "vault_unlocked_folder_attach"
             | "backup_list"
-            | "backup_promote"
+            | "backup_save"
             | "backup_rename"
             | "backup_folder_forget"
             | "vault_disk_usage"
             | "data_folder_size"
+            | "quarantined_file_list"
             | "import_room"
             | "clipboard_check_expired"
     )
@@ -163,7 +164,7 @@ pub fn is_folder_method(method: &str) -> bool {
 /// plays), a whole file, the tree, a path, the search, and what an open tab or
 /// the explorer asks. Each waits for its vault's session while that session
 /// seals (an import, a close), so it stays off stdin, where `job_status`,
-/// `job_cancel`, and Close now arrive. Its writes stay on stdin, in the order
+/// `job_stop`, and Close now arrive. Its writes stay on stdin, in the order
 /// they come: stdin runs a write to its end before it reads the next request,
 /// and the app sends a read that must see a write once that write answered
 /// (the phone's lanes, the same as these, keep only the second). Several
@@ -180,7 +181,7 @@ pub fn is_read_method(method: &str) -> bool {
             | "vault_fs_problems"
             | "vault_fs_preview_fits"
             | "vault_fs_revision"
-            | "vault_fs_held"
+            | "vault_fs_unclaimed_list"
             | "vault_fs_os_path"
     )
 }
@@ -195,7 +196,7 @@ pub fn is_import_io_method(method: &str) -> bool {
         "vault_fs_import_os_file"
             | "vault_import_probe"
             | "vault_fs_delete"
-            | "vault_fs_held_delete"
+            | "vault_fs_unclaimed_delete"
     )
 }
 
@@ -232,7 +233,7 @@ pub fn heavy_lane(method: &str, params: &Value) -> Option<HeavyLane> {
     }
     // A normal quit closes every vault, and closing may take long. On the
     // close lane, after any close already running, stdin stays free for
-    // `job_status`, `job_cancel`, and a Close now that hurries the quit.
+    // `job_status`, `job_stop`, and a Close now that hurries the quit.
     if method == SHUTDOWN_METHOD {
         return Some(HeavyLane::Lifecycle);
     }
@@ -320,7 +321,7 @@ mod tests {
         assert!(is_lifecycle_io_method("vault_close"));
         for method in [
             "vault_change_password",
-            "vault_password_change_finish",
+            "vault_change_password_finish",
             "vault_change_kdf",
             "vault_change_storage",
             "vault_rebuild",
@@ -371,7 +372,7 @@ mod tests {
             heavy_lane("vault_import_zip", &empty),
             Some(HeavyLane::Pack)
         );
-        assert_eq!(heavy_lane("backup_save", &empty), Some(HeavyLane::Pack));
+        assert_eq!(heavy_lane("backup_write", &empty), Some(HeavyLane::Pack));
         assert_eq!(heavy_lane("backup_export", &empty), Some(HeavyLane::Pack));
         for method in [
             "folder_status",
@@ -379,11 +380,12 @@ mod tests {
             "vault_unlocked_destination",
             "vault_unlocked_folder_attach",
             "backup_list",
-            "backup_promote",
+            "backup_save",
             "backup_rename",
             "backup_folder_forget",
             "vault_disk_usage",
             "data_folder_size",
+            "quarantined_file_list",
             "import_room",
             "clipboard_check_expired",
         ] {
@@ -404,7 +406,7 @@ mod tests {
             Some(HeavyLane::Import)
         );
         // So are the file manager's deletes, whose overwrite a stop ends.
-        for method in ["vault_fs_delete", "vault_fs_held_delete"] {
+        for method in ["vault_fs_delete", "vault_fs_unclaimed_delete"] {
             assert_eq!(
                 heavy_lane(method, &empty),
                 Some(HeavyLane::Import),
@@ -427,7 +429,7 @@ mod tests {
             "vault_fs_problems",
             "vault_fs_preview_fits",
             "vault_fs_revision",
-            "vault_fs_held",
+            "vault_fs_unclaimed_list",
             "vault_fs_os_path",
         ] {
             assert_eq!(
@@ -447,13 +449,13 @@ mod tests {
             "vault_fs_ensure_folder",
             "vault_fs_rename",
             "vault_fs_move",
-            "vault_fs_held_restore",
+            "vault_fs_unclaimed_put_back",
         ] {
             assert_eq!(heavy_lane(method, &empty), None, "{method}");
         }
         // Progress and stop answer at once, beside the job they name.
         assert_eq!(heavy_lane("job_status", &empty), None);
-        assert_eq!(heavy_lane("job_cancel", &empty), None);
+        assert_eq!(heavy_lane("job_stop", &empty), None);
         assert_eq!(heavy_lane("job_skip_backup", &empty), None);
         assert_eq!(heavy_lane("job_hurry", &empty), None);
         assert_ne!(

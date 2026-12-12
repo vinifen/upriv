@@ -29,11 +29,11 @@ dev/apps/shared/locales/
 └── README.md
 ```
 
-Electron main does not load these files. Its one dialog, the quit prompt while a vault is open, carries the text of `warning.vault_open_on_exit*` in `apps/electron/src/quitCopy.ts`, and `quitCopy.test.ts` fails when that text differs from any locale file.
+Electron main does not load these files. Its one dialog, the quit prompt while a vault is unlocked, carries the text of `warning.vault_unlocked_on_exit*` in `apps/electron/src/quitCopy.ts`, and `quitCopy.test.ts` fails when that text differs from any locale file.
 
 ### Key naming
 
-- Dot-separated, lowercase: `vault.status.open`, `action.lock`, `modal.backup.title`
+- Dot-separated, lowercase: `vault.status.unlocked`, `action.lock`, `modal.backup.title`
 - Keys are **English slugs** (not Portuguese words)
 - Values are translated per locale file
 
@@ -64,7 +64,7 @@ locale = "en"   # "en" | "pt-BR" | "es"
 ### PRD / SDD convention
 
 - Documents are written in **English**
-- Where UX copy matters, reference **i18n keys** (e.g. “shows `vault.status.closed`”) instead of embedding Portuguese UI text
+- Where UX copy matters, reference **i18n keys** (e.g. “shows `vault.status.locked`”) instead of embedding Portuguese UI text
 
 ## In the code
 

@@ -1,9 +1,4 @@
-export type {
-  VaultGroup,
-  VaultGroupCreateInput,
-  VaultGroupListResult,
-  VaultGroupUpdateInput,
-} from "./types";
+export type { VaultGroup, VaultGroupCreateInput, VaultGroupUpdateInput } from "./types";
 export { NO_VAULT_GROUPS } from "./constants";
 export type { VaultListRootRow, VaultListHierarchyOptions } from "./hierarchy";
 export {
@@ -14,7 +9,8 @@ export {
 export { displayNameToGroupId, selectedGroupIdAfterAssignment } from "./slug";
 export { slugIdIsValid } from "./slugId";
 export { normalizeVaultGroup } from "./normalize";
-export { parseVaultGroupListResult, parseVaultGroupWire } from "./parse";
+export { vaultGroupsUnavailable, type VaultGroupsUnavailable } from "./unavailable";
+export { parseVaultGroupList, parseVaultGroupWire } from "./parse";
 export {
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,

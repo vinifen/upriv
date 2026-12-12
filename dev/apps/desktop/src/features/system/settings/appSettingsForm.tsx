@@ -188,8 +188,8 @@ export function AppSettingsPasswordsSection({ config, onChange }: SectionPatchPr
   const vaultLengthId = useId();
   const sevenZipLengthId = useId();
 
-  const vaultEntropyBits = generatedPasswordEntropyBits(config.vault_length);
-  const sevenZipEntropyBits = generatedPasswordEntropyBits(config.seven_zip_length);
+  const vaultEntropyBits = generatedPasswordEntropyBits(config.generated_vault_length);
+  const sevenZipEntropyBits = generatedPasswordEntropyBits(config.generated_seven_zip_length);
 
   return (
     <SettingsFormGrid>
@@ -213,42 +213,42 @@ export function AppSettingsPasswordsSection({ config, onChange }: SectionPatchPr
       </SettingsField>
 
       <SettingsField
-        label={t("modal.app_settings.field.passwords.vault_length")}
-        hint={t("modal.app_settings.field.passwords.vault_length_help")}
+        label={t("modal.app_settings.field.passwords.generated_vault_length")}
+        hint={t("modal.app_settings.field.passwords.generated_vault_length_help")}
         htmlFor={vaultLengthId}
       >
         <IntegerInput
           id={vaultLengthId}
           min={GENERATED_PASSWORD_LENGTH_MIN}
           max={GENERATED_PASSWORD_LENGTH_MAX}
-          value={config.vault_length}
-          onChange={(vault_length) => onChange({ vault_length })}
+          value={config.generated_vault_length}
+          onChange={(generated_vault_length) => onChange({ generated_vault_length })}
           className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
         />
         <p className="font-mono text-xs text-on-surface-variant">
           {t("modal.app_settings.field.passwords.entropy_estimate", {
-            length: String(config.vault_length),
+            length: String(config.generated_vault_length),
             bits: String(vaultEntropyBits),
           })}
         </p>
       </SettingsField>
 
       <SettingsField
-        label={t("modal.app_settings.field.passwords.seven_zip_length")}
-        hint={t("modal.app_settings.field.passwords.seven_zip_length_help")}
+        label={t("modal.app_settings.field.passwords.generated_seven_zip_length")}
+        hint={t("modal.app_settings.field.passwords.generated_seven_zip_length_help")}
         htmlFor={sevenZipLengthId}
       >
         <IntegerInput
           id={sevenZipLengthId}
           min={GENERATED_PASSWORD_LENGTH_MIN}
           max={GENERATED_PASSWORD_LENGTH_MAX}
-          value={config.seven_zip_length}
-          onChange={(seven_zip_length) => onChange({ seven_zip_length })}
+          value={config.generated_seven_zip_length}
+          onChange={(generated_seven_zip_length) => onChange({ generated_seven_zip_length })}
           className={[settingsControlClass, "font-mono tabular-nums"].join(" ")}
         />
         <p className="font-mono text-xs text-on-surface-variant">
           {t("modal.app_settings.field.passwords.entropy_estimate", {
-            length: String(config.seven_zip_length),
+            length: String(config.generated_seven_zip_length),
             bits: String(sevenZipEntropyBits),
           })}
         </p>
@@ -415,10 +415,10 @@ export function AppSettingsGroupsSection({
 
       <div className="space-y-2">
         <p className="font-mono text-xs uppercase tracking-wide text-on-surface-variant">
-          {t("vault.group.create.grouped_vaults")}
+          {t("vault.group.create.vaults")}
         </p>
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("vault.group.create.grouped_vaults_help")}
+          {t("vault.group.create.vaults_help")}
         </p>
         <GroupedVaultPicker
           vaults={vaults}
@@ -663,17 +663,17 @@ export function AppSettingsUnlockedFoldersSection({
   return (
     <SettingsFormGrid>
       <SettingsField
-        label={t("modal.app_settings.field.encrypted_vaults")}
+        label={t("modal.app_settings.field.unlocked_folders.when_encrypted")}
         hint={t(
           phone
             ? "modal.settings.field.unlocked_folder.phone"
-            : "modal.app_settings.field.encrypted_vaults_help",
+            : "modal.app_settings.field.unlocked_folders.when_encrypted_help",
         )}
         disabled={phone}
       >
         <div
           role="radiogroup"
-          aria-label={t("modal.app_settings.field.encrypted_vaults")}
+          aria-label={t("modal.app_settings.field.unlocked_folders.when_encrypted")}
           className="grid gap-2"
         >
           {(["on", "off"] as const).map((value) => (
@@ -681,17 +681,19 @@ export function AppSettingsUnlockedFoldersSection({
               key={value}
               groupName={encryptedGroup}
               value={value}
-              checked={config.encrypted_vaults === (value === "on")}
+              checked={config.when_encrypted === (value === "on")}
               // On wants folders their driver cannot give yet.
               attention={value === "on" && driver.missing}
               disabled={phone || !driver.known || driver.busy}
-              title={t(`modal.settings.option.unlocked_folder.encrypted.${value}`)}
-              description={t(`modal.settings.option.unlocked_folder.encrypted.${value}_app_desc`)}
+              title={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}`)}
+              description={t(
+                `modal.settings.option.unlocked_folder.when_encrypted.${value}_app_desc`,
+              )}
               onSelect={() => {
-                const encrypted_vaults = value === "on";
+                const when_encrypted = value === "on";
                 void (async () => {
-                  if (encrypted_vaults && !(await driver.ensureInstalled())) return;
-                  onChange({ encrypted_vaults });
+                  if (when_encrypted && !(await driver.ensureInstalled())) return;
+                  onChange({ when_encrypted });
                 })();
               }}
             />
@@ -699,7 +701,7 @@ export function AppSettingsUnlockedFoldersSection({
         </div>
         <UnlockedFolderDriverNotice
           kind={driver.kind}
-          missing={config.encrypted_vaults && driver.missing}
+          missing={config.when_encrypted && driver.missing}
           busy={driver.busy}
           onInstall={driver.ensureInstalled}
         />
@@ -722,8 +724,8 @@ export function AppSettingsUnlockedFoldersSection({
           }
           fixed={[
             {
-              choice: "beside",
-              title: t("folder_list.choice.beside"),
+              choice: "beside_data_folder",
+              title: t("folder_list.choice.beside_data_folder"),
               description: t("modal.app_settings.field.unlocked_folders.beside_desc"),
               folder: beside,
             },

@@ -187,19 +187,18 @@ impl NumberedExportTarget {
     }
 
     /// Write the export into its partial with `write`, then move it to its
-    /// free name. The partial is recorded as `work` of `vault_id` before its
-    /// first byte ([`record_file`]). On any failure it is removed; a failure
-    /// after a stop reads as the stop.
+    /// free name. The partial is recorded as `work` before its first byte
+    /// ([`record_file`]). On any failure it is removed; a failure after a
+    /// stop reads as the stop.
     pub(super) fn write(
         &self,
         root: &VaultRoot,
         job: &Job,
         work: UnfinishedWork,
-        vault_id: Option<&str>,
         write: impl FnOnce(&Path) -> Result<u64>,
     ) -> Result<ExportedFile> {
         let removal = partial_work(work);
-        self.write_clearing(root, job, work, vault_id, write, |partial| {
+        self.write_clearing(root, job, work, write, |partial| {
             discard_partial(partial, removal)
         })
     }
@@ -213,11 +212,10 @@ impl NumberedExportTarget {
         root: &VaultRoot,
         job: &Job,
         work: UnfinishedWork,
-        vault_id: Option<&str>,
         write: impl FnOnce(&Path) -> Result<u64>,
         clear: impl FnOnce(&Path) -> bool,
     ) -> Result<ExportedFile> {
-        record_file(root, work, vault_id, &self.partial, job)?;
+        record_file(root, work, &self.partial, job)?;
         let installed = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let size = job.settle(write(&self.partial))?;
             // Every byte is in: the flush and the rename finish, and a stop
@@ -277,7 +275,7 @@ mod tests {
     #[test]
     fn a_folder_inside_a_upriv_is_refused() {
         let (_tmp, root) = vault_root_with(&[]);
-        let inside = root.root().join(".upriv/app");
+        let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
         assert!(matches!(
             check_export_folder(&root, &inside),
@@ -373,7 +371,7 @@ mod tests {
 
     #[test]
     fn the_flush_and_rename_are_the_last_step_and_refuse_a_stop() {
-        use crate::session::cancel_job;
+        use crate::session::stop_job;
         use crate::test_support::test_job_id;
 
         let (_tmp, root) = vault_root_with(&[]);
@@ -384,24 +382,24 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let written = target(dir.path())
-            .write(&root, &job, UnfinishedWork::VaultExport, None, |partial| {
+            .write(&root, &job, UnfinishedWork::VaultExport, |partial| {
                 crate::host_fs::write(partial, b"export")?;
                 Ok(6)
             })
             .unwrap();
         assert_eq!(written.path, dir.path().join("Notes-upriv.zip"));
-        assert!(matches!(cancel_job(&id), Err(UprivError::JobNotStoppable)));
+        assert!(matches!(stop_job(&id), Err(UprivError::JobNotStoppable)));
 
         // A stop that arrives while the bytes go in still ends the export.
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let stopped =
-            target(dir.path()).write(&root, &job, UnfinishedWork::VaultExport, None, |partial| {
+            target(dir.path()).write(&root, &job, UnfinishedWork::VaultExport, |partial| {
                 crate::host_fs::write(partial, b"half")?;
-                cancel_job(&id)?;
+                stop_job(&id)?;
                 Ok(4)
             });
-        assert!(matches!(stopped, Err(UprivError::JobCancelled)));
+        assert!(matches!(stopped, Err(UprivError::JobStopped)));
         let names: Vec<String> = crate::host_fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -424,7 +422,6 @@ mod tests {
                 &root,
                 &job,
                 UnfinishedWork::PlainExport,
-                None,
                 |partial: &Path| -> Result<u64> {
                     crate::host_fs::write(partial, b"readable")?;
                     panic!("the export went wrong")

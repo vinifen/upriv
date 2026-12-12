@@ -40,18 +40,18 @@ describe("backupExportFilename", () => {
   });
 
   it("names a bundle of several for the vault", () => {
-    expect(backupExportFilename([unnamed, named], "casis")).toBe("upriv-backups-casis.zip");
+    expect(backupExportFilename([unnamed, named], "casis")).toBe("casis-backups.zip");
   });
 
   it("adds the number core takes when the name is in the folder", () => {
     expect(backupExportFilename([unnamed], "casis", 2)).toBe("20260927151022-casis-backup_2.zip");
-    expect(backupExportFilename([unnamed, named], "casis", 3)).toBe("upriv-backups-casis_3.zip");
+    expect(backupExportFilename([unnamed, named], "casis", 3)).toBe("casis-backups_3.zip");
   });
 
   it("bases single vs bundle on keyCount when more than one key is sent", () => {
-    expect(backupExportFilename([unnamed], "casis", 1, 2)).toBe("upriv-backups-casis.zip");
-    expect(backupExportFilename([unnamed], "casis", 2, 2)).toBe("upriv-backups-casis_2.zip");
-    expect(backupExportFilename([], "casis", 1, 1)).toBe("upriv-backups-casis.zip");
+    expect(backupExportFilename([unnamed], "casis", 1, 2)).toBe("casis-backups.zip");
+    expect(backupExportFilename([unnamed], "casis", 2, 2)).toBe("casis-backups_2.zip");
+    expect(backupExportFilename([], "casis", 1, 1)).toBe("casis-backups.zip");
   });
 });
 

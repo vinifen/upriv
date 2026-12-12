@@ -1,5 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { parsePlainCloseSummary } from "..";
+import {
+  parsePlainCloseSummary,
+  parsePlainLeftover,
+  parsePlainRecords,
+  plainLeftoverHint,
+  unreachablePlainRecord,
+  unreachablePlainRecordI18nKey,
+} from "..";
+
+describe("a plain-text folder a newer Upriv marked", () => {
+  const records = parsePlainRecords([
+    { device: "a".repeat(32), system: "linux", path: "/old", token: "t1", state: "gone" },
+    { device: "a".repeat(32), system: "linux", path: "/usb", token: "t2", state: "too_new" },
+  ]);
+
+  it("keeps the vault from opening, with its own line", () => {
+    const record = unreachablePlainRecord(records);
+    expect(record?.token).toBe("t2");
+    expect(record && unreachablePlainRecordI18nKey(record)).toBe("plain.record.too_new");
+  });
+});
+
+describe("parsePlainLeftover", () => {
+  it("keeps the time the folder was made, and reads one its record does not say as empty", () => {
+    const dated = parsePlainLeftover({ path: "/u/Notes", createdAt: "2026-01-01T00:00:00Z" });
+    expect(dated?.createdAt).toBe("2026-01-01T00:00:00Z");
+    expect(parsePlainLeftover({ path: "/u/Notes" })?.createdAt).toBe("");
+    expect(parsePlainLeftover(null)).toBeNull();
+  });
+});
+
+describe("plainLeftoverHint", () => {
+  it("names the time only when the record says it", () => {
+    const leftover = parsePlainLeftover({ path: "/u/Notes", createdAt: "2026-01-01T00:00:00Z" });
+    expect(plainLeftoverHint("Notes", leftover)).toEqual({
+      key: "recovery.hint_plain",
+      params: { name: "Notes", since: "2026-01-01T00:00:00Z" },
+    });
+    expect(plainLeftoverHint("Notes", parsePlainLeftover({ path: "/u/Notes" }))).toEqual({
+      key: "recovery.hint_plain_undated",
+      params: { name: "Notes" },
+    });
+    expect(plainLeftoverHint("Notes", null).key).toBe("recovery.hint_plain_undated");
+  });
+});
 
 describe("parsePlainCloseSummary", () => {
   it("keeps the counts close reports", () => {

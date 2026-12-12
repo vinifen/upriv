@@ -6,8 +6,8 @@ import {
   createDefaultWorkspaceState,
   vaultWorkspaceReducer,
   type FileTreeNode,
-  type HeldFileItem,
-  type HeldSummary,
+  type UnclaimedFileItem,
+  type UnclaimedSummary,
   type VaultWorkspaceState,
 } from "@upriv/shared";
 import {
@@ -15,7 +15,7 @@ import {
   useExplorerSearch,
   useExplorerSearchResults,
   type FileDeleteWork,
-  type VaultHeld,
+  type VaultUnclaimed,
 } from "@upriv/shared/react";
 import { createAsyncVaultFileSystemService, seedVaultFileTree } from "@upriv/shared/testing";
 import { I18nProvider } from "@/i18n";
@@ -71,13 +71,13 @@ function problemCount(node: FileTreeNode): number {
 
 let latest = createDefaultWorkspaceState();
 
-function heldWith(summary: HeldSummary | null, show = vi.fn()): VaultHeld {
+function unclaimedWith(summary: UnclaimedSummary | null, show = vi.fn()): VaultUnclaimed {
   return {
     summary,
     open: false,
     show,
     working: NOTHING,
-    restore: async () => null,
+    putBack: async () => null,
     remove: async () => false,
   };
 }
@@ -91,12 +91,12 @@ const NO_DELETES: Deletes = { work: null, stop: () => {} };
 
 function Panel({
   tree,
-  held,
+  unclaimed,
   deletes,
   workspace: initial,
 }: {
   tree: FileTreeNode;
-  held: VaultHeld;
+  unclaimed: VaultUnclaimed;
   deletes: Deletes;
   workspace: VaultWorkspaceState;
 }) {
@@ -129,7 +129,7 @@ function Panel({
     searchResults,
     failedFolders: NOTHING,
     retryFolder: () => undefined,
-    held,
+    unclaimed,
     deleteWork: deletes.work,
     stopDeletes: deletes.stop,
     folderPresence: null,
@@ -141,7 +141,7 @@ function Panel({
 
 async function renderPanel(
   tree: FileTreeNode,
-  held: VaultHeld = heldWith(null),
+  unclaimed: VaultUnclaimed = unclaimedWith(null),
   deletes: Deletes = NO_DELETES,
 ) {
   seedVaultFileTree("notes", tree);
@@ -150,7 +150,7 @@ async function renderPanel(
       locale: "en",
       children: createElement(Panel, {
         tree,
-        held,
+        unclaimed,
         deletes,
         workspace: createDefaultWorkspaceState(),
       }),
@@ -205,13 +205,13 @@ describe("FileTreePanel files that cannot be read", () => {
   });
 });
 
-describe("FileTreePanel set-aside data", () => {
+describe("FileTreePanel unclaimed data", () => {
   afterEach(cleanup);
 
-  const file = (name: string): HeldFileItem => ({
+  const file = (name: string): UnclaimedFileItem => ({
     name,
     size: 300,
-    heldAt: 1,
+    foundAt: 1,
     file: { path: `/${name}.txt`, size: 6, modifiedAt: 1, currentModifiedAt: null },
   });
 
@@ -219,24 +219,24 @@ describe("FileTreePanel set-aside data", () => {
     const show = vi.fn();
     await renderPanel(
       HEALTHY,
-      heldWith({ files: [file("a"), file("b")], pieces: [], pieceBytes: 0 }, show),
+      unclaimedWith({ files: [file("a"), file("b")], pieces: [], pieceBytes: 0 }, show),
     );
-    expect(screen.getByRole("status").textContent).toContain("2 file(s) were set aside.");
+    expect(screen.getByRole("status").textContent).toContain("2 unclaimed file(s).");
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(show).toHaveBeenCalledWith(true);
   });
 
-  it("gives the size when only pieces are set aside", async () => {
+  it("gives the size when only pieces are unclaimed", async () => {
     await renderPanel(
       HEALTHY,
-      heldWith({
+      unclaimedWith({
         files: [],
-        pieces: [{ name: "p.blob", size: 2048, heldAt: 1, file: null }],
+        pieces: [{ name: "p.blob", size: 2048, foundAt: 1, file: null }],
         pieceBytes: 2048,
       }),
     );
     expect(screen.getByRole("status").textContent).toContain(
-      "2.0 KB of data that can't be read was set aside.",
+      "2.0 KB of unclaimed data that can't be read.",
     );
   });
 });
@@ -253,7 +253,7 @@ describe("FileTreePanel deletes", () => {
   });
 
   it("shows nothing for a delete that has run less than a second", async () => {
-    await renderPanel(HEALTHY, heldWith(null), {
+    await renderPanel(HEALTHY, unclaimedWith(null), {
       work: work({ requestedAt: Date.now(), startedAt: Date.now() }),
       stop: vi.fn(),
     });
@@ -262,7 +262,7 @@ describe("FileTreePanel deletes", () => {
 
   it("says Deleting files… with how long it has run, and asks before stopping the deletes", async () => {
     const stop = vi.fn();
-    await renderPanel(HEALTHY, heldWith(null), { work: work(), stop });
+    await renderPanel(HEALTHY, unclaimedWith(null), { work: work(), stop });
     const line = screen.getByRole("status");
     expect(line.className).toContain("flex-wrap");
     expect(line.textContent).toContain("Deleting files…");
@@ -278,7 +278,7 @@ describe("FileTreePanel deletes", () => {
   });
 
   it("says Queued while the delete waits for its lane, and Stopping… with a single clock once asked", async () => {
-    await renderPanel(HEALTHY, heldWith(null), {
+    await renderPanel(HEALTHY, unclaimedWith(null), {
       work: work({ startedAt: null }),
       stop: vi.fn(),
     });
@@ -286,7 +286,7 @@ describe("FileTreePanel deletes", () => {
     expect(screen.queryByLabelText(/^Running for/)).toBeNull();
     cleanup();
 
-    await renderPanel(HEALTHY, heldWith(null), {
+    await renderPanel(HEALTHY, unclaimedWith(null), {
       work: work({ stoppingSince: Date.now() - 2_000 }),
       stop: vi.fn(),
     });
@@ -297,7 +297,10 @@ describe("FileTreePanel deletes", () => {
   });
 
   it("disables Stop in the delete's last step", async () => {
-    await renderPanel(HEALTHY, heldWith(null), { work: work({ stoppable: false }), stop: vi.fn() });
+    await renderPanel(HEALTHY, unclaimedWith(null), {
+      work: work({ stoppable: false }),
+      stop: vi.fn(),
+    });
     const button = screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
     expect(button.title).toBe("It can't stop now: it is finishing.");

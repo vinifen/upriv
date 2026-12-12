@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
-import { parseVaultGroupListResult, parseVaultGroupWire } from "../parse";
+import { parseVaultGroupList, parseVaultGroupWire } from "../parse";
 
 describe("parseVaultGroupWire", () => {
   it("trims id and displayName", () => {
     const group = parseVaultGroupWire({
       id: "  work  ",
       displayName: "  Work  ",
-      groupedVaults: [" notes "],
+      vaults: [" notes "],
     });
     expect(group.id).toBe("work");
     expect(group.displayName).toBe("Work");
-    expect(group.groupedVaults).toEqual(["notes"]);
+    expect(group.vaults).toEqual(["notes"]);
   });
 
   it("collapses internal whitespace in displayName", () => {
@@ -41,13 +41,17 @@ describe("parseVaultGroupWire", () => {
   });
 });
 
-describe("parseVaultGroupListResult", () => {
-  it("reads droppedDuplicateAssignments", () => {
-    const listed = parseVaultGroupListResult({
-      groups: [{ id: "a", displayName: "A" }],
-      invalid: false,
-      droppedDuplicateAssignments: 2,
-    });
-    expect(listed.droppedDuplicateAssignments).toBe(2);
+describe("parseVaultGroupList", () => {
+  it("reads the groups", () => {
+    const listed = parseVaultGroupList({ groups: [{ id: "a", displayName: "A" }] });
+    expect(listed.map((group) => group.id)).toEqual(["a"]);
+  });
+
+  it("reads an answer without groups as none", () => {
+    expect(parseVaultGroupList({})).toEqual([]);
+  });
+
+  it("refuses an answer that is not an object", () => {
+    expect(() => parseVaultGroupList(null)).toThrow(RpcError);
   });
 });

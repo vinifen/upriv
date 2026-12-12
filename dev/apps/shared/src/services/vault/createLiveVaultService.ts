@@ -28,7 +28,10 @@ export interface LiveVaultRpc {
   listVaults: () => Promise<VaultListItem[]>;
   createVault: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
   getSettings: (vaultId: string) => Promise<VaultSettingsConfig | undefined>;
-  /** Regular-file bytes under `store/` and `held/`. Omitted adapters leave Info on an em dash. */
+  /**
+   * Regular-file bytes under `store/` and `unclaimed/`. Omitted adapters leave
+   * Info on an em dash.
+   */
   diskUsage?: (vaultId: string) => Promise<VaultDiskUsage>;
   /** Persist full `config.toml` via `vault_config_save` (enforces edit-policy). */
   saveSettings?: (

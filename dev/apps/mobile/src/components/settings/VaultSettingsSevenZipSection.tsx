@@ -1,8 +1,6 @@
 import { StyleSheet, View } from "react-native";
 import {
   COMPRESSION_PRESETS,
-  compressionPresetFromSevenZip,
-  sevenZipPatchFromCompressionPreset,
   type CompressionPreset,
   type VaultSettingsConfig,
 } from "@upriv/shared";
@@ -21,10 +19,10 @@ export function VaultSettingsSevenZipSection({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const preset = compressionPresetFromSevenZip(config);
+  const preset = config.compression;
 
-  const setPreset = (next: CompressionPreset) => {
-    onChange(sevenZipPatchFromCompressionPreset(next));
+  const setPreset = (compression: CompressionPreset) => {
+    onChange({ compression });
   };
 
   return (

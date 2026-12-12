@@ -10,7 +10,10 @@ import {
 describe("vaultRootContentorPath", () => {
   it("uses found rootPath (vault-root, not .upriv)", () => {
     expect(
-      vaultRootContentorPath({ status: "found", rootPath: "/data", source: "default" }, "/mock"),
+      vaultRootContentorPath(
+        { status: "found", rootPath: "/data", source: "default", fileNotices: [], tooNew: [] },
+        "/mock",
+      ),
     ).toBe("/data");
   });
 
@@ -22,6 +25,8 @@ describe("vaultRootContentorPath", () => {
           defaultRootAnchor: "/home",
           distribution: "dev",
           ended: [],
+          fileNotices: [],
+          tooNew: [],
         },
         "/mock",
       ),

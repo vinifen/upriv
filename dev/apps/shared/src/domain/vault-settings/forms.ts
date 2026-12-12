@@ -16,7 +16,7 @@ export const EMPTY_CHANGE_PASSWORD_FIELDS: ChangePasswordFieldsState = {
   confirmPassword: "",
 };
 
-/** The Unlock effort screen: the password, then Memory to open and Passes. */
+/** The Unlock effort screen: the password, then Memory to unlock and Passes. */
 export interface ChangeKdfFieldsState {
   password: string;
   memory: KdfField;

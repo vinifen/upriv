@@ -9,18 +9,16 @@ const DEFAULTS: VaultSettingsConfig = {
     hidden: false,
   },
   storage: { mode: "encrypted_dir", plain_files: "chosen" },
-  unlocked_folder: { encrypted: "inherit", confirm: true, devices: {} },
+  unlocked_folder: { when_encrypted: "inherit", confirm_changes: true, devices: {} },
   backup: {
     enabled: true,
-    mode: "keep_last",
+    retention: "keep_last",
     keep_last: 1,
     skip_unchanged: true,
     keep_current: true,
     devices: {},
   },
   security: {
-    wipe_passes: 1,
-    wipe_pattern: "random",
     overwrite: "keys",
     hide_sizes: true,
   },
@@ -36,9 +34,7 @@ const DEFAULTS: VaultSettingsConfig = {
   file_manager: { confirm_delete: true },
   seven_zip: {
     encrypt_file_names: true,
-    archive_mode: "encrypt_only",
-    compression_level: 0,
-    solid: false,
+    compression: "none",
   },
 };
 
@@ -53,8 +49,8 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
       order: 1,
       id: "my-encrypted-notes",
     },
-    backup: { enabled: true, mode: "keep_last", keep_last: 1 },
-    seven_zip: { archive_mode: "encrypt_only" },
+    backup: { enabled: true, retention: "keep_last", keep_last: 1 },
+    seven_zip: { compression: "none" },
     auto_close: { enabled: false },
   },
   "vault-example-2": {
@@ -63,9 +59,9 @@ const MOCK_BY_VAULT: Record<string, VaultSettingsOverrides> = {
       order: 2,
       id: "vault-example-2",
     },
-    backup: { enabled: true, mode: "keep_all" },
+    backup: { enabled: true, retention: "keep_all" },
     auto_close: { enabled: true, idle_minutes: 15 },
-    seven_zip: { archive_mode: "compress_encrypt", compression_level: 5 },
+    seven_zip: { compression: "medium" },
   },
   "cold-storage": {
     vault: {

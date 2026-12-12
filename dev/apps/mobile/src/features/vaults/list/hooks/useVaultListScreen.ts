@@ -34,6 +34,7 @@ import {
   sortVaultsByOrder,
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
+  vaultGroupsUnavailable,
   dataFolderCanExport,
   fileNameOfPath,
   isVaultDeleteUnfinished,
@@ -67,7 +68,9 @@ import {
   type PendingCreateGroupEffect,
   type VaultExportRequest,
   type VaultExportRun,
+  type PlainRecordForget,
   type VaultGroup,
+  type VaultGroupsUnavailable,
   type KdfCost,
   type StorageMode,
   type KeyCopies,
@@ -189,17 +192,9 @@ export function useVaultListScreen() {
     useCallback((patch) => patchSettings(patch), [patchSettings]),
   );
   const modals = useVaultListModals();
-  const {
-    listSearch,
-    vaults,
-    setVaults,
-    groups,
-    setGroups,
-    setGroupsInvalid,
-    setGroupsInvalidDismissed,
-    setGroupsSanitizeNotice,
-    setRefreshing,
-  } = state;
+  const { listSearch, vaults, setVaults, groups, setGroups, setRefreshing } = state;
+  /** Why the groups did not load; `null` once a list of them landed. */
+  const [groupsUnavailable, setGroupsUnavailable] = useState<VaultGroupsUnavailable | null>(null);
   const groupsRef = useRef(groups);
   const pendingCreatesRef = useRef<Map<string, VaultListItem>>(new Map());
   const pendingCreateGroupsRef = useRef<Map<string, PendingCreateGroupEffect>>(new Map());
@@ -223,14 +218,10 @@ export function useVaultListScreen() {
     setGroupFormError,
     groupBusy,
     setGroupBusy,
-    repairBusy,
-    setRepairBusy,
   } = modals;
   const groupBusyGenRef = useRef(0);
   const vaultOrderGenRef = useRef(0);
-  const repairGenRef = useRef(0);
   const groupLimit = useOperationLimit(groupBusy);
-  const repairLimit = useOperationLimit(repairBusy);
   const jobs = useJobService();
   const exportFolders = useVaultExportFolders();
   /** The vault the Export window shows now, read when an export settles. */
@@ -448,10 +439,13 @@ export function useVaultListScreen() {
     const fetchStartedAt = Date.now();
     const epochAtStart = vaultRootEpochRef.current;
     try {
-      const [list, groupResult] = await Promise.all([
-        vaultService.listVaults(),
-        vaultGroupService.list(),
-      ]);
+      // The groups load on their own: a failure there never stops the vault list.
+      const groupsRead = vaultGroupService.list().then(
+        (listed) => ({ listed }),
+        (error: unknown) => ({ error }),
+      );
+      const list = await vaultService.listVaults();
+      const groupsAnswer = await groupsRead;
       if (vaultRootEpochRef.current !== epochAtStart) return [];
       for (const row of list) {
         pendingCreatesRef.current.delete(row.id);
@@ -464,21 +458,22 @@ export function useVaultListScreen() {
           fetchStartedAt,
         ),
       );
-      if (settingsGroupOpenRef.current) {
+      if ("error" in groupsAnswer) {
+        // Every vault shows without its group, and the list says why: a newer
+        // Upriv's file has its own line; another error toasts.
+        setGroups(mergePendingCreatingGroups([], pendingCreateGroupsRef.current.values()));
+        const why = vaultGroupsUnavailable(groupsAnswer.error);
+        setGroupsUnavailable(why);
+        if (why === "failed") {
+          show(t(mobileErrorI18nKey(groupsAnswer.error, "toast.refresh_failed")));
+        }
+      } else if (settingsGroupOpenRef.current) {
         show(t("toast.groups_refresh_blocked_settings"));
       } else {
         setGroups(
-          mergePendingCreatingGroups(groupResult.groups, pendingCreateGroupsRef.current.values()),
+          mergePendingCreatingGroups(groupsAnswer.listed, pendingCreateGroupsRef.current.values()),
         );
-        setGroupsInvalid(groupResult.invalid);
-        if (!groupResult.invalid) setGroupsInvalidDismissed(false);
-        const orphans = groupResult.droppedOrphans ?? 0;
-        const duplicates = groupResult.droppedDuplicateAssignments ?? 0;
-        if (orphans > 0 || duplicates > 0) {
-          setGroupsSanitizeNotice({ orphans, duplicates });
-        } else {
-          setGroupsSanitizeNotice(null);
-        }
+        setGroupsUnavailable(null);
       }
       return list;
     } catch (error) {
@@ -504,9 +499,6 @@ export function useVaultListScreen() {
   }, [
     reportVaultRootIntegrityFailure,
     setGroups,
-    setGroupsInvalid,
-    setGroupsInvalidDismissed,
-    setGroupsSanitizeNotice,
     setRefreshing,
     setVaults,
     settingsGroupOpenRef,
@@ -556,11 +548,11 @@ export function useVaultListScreen() {
     return userRefreshRef.current;
   }, [refreshAll, reload, setRefreshing]);
 
-  /** Drop a plain-text folder on record; its files stay where they are. */
+  /** Drop plain-text folders on record; their files stay where they are. */
   const forgetPlainRecord = useCallback(
-    (vault: VaultListItem, token: string) => {
+    (vault: VaultListItem, forget: PlainRecordForget) => {
       void lifecycleService
-        .forgetPlainRecord(vault.id, token)
+        .forgetPlainRecord(vault.id, forget)
         .then(() => refresh())
         .catch((error: unknown) => {
           show(t(mobileErrorI18nKey(error, "toast.plain_record_forget_failed")));
@@ -582,6 +574,7 @@ export function useVaultListScreen() {
     pendingCreateGroupsRef.current.clear();
     setVaults([]);
     setGroups([]);
+    setGroupsUnavailable(null);
     if (!settingsReady) return;
     void reload();
   }, [reload, setGroups, setVaults, settingsReady, vaultRootEpoch]);
@@ -710,7 +703,7 @@ export function useVaultListScreen() {
       lifecycle.openWithPassword(vaultId, password);
     },
     onFailed: (error) => show(mobileErrorText(error, t, "toast.vault_rebuild_failed")),
-    onCancelled: () => show(t("error.job_cancelled")),
+    onCancelled: () => show(t("error.job_stopped")),
     onStopRefused: (error) => show(t(mobileErrorI18nKey(error, "error.job_not_stoppable"))),
   });
   const rebuildJob = rebuild.job;
@@ -1035,7 +1028,7 @@ export function useVaultListScreen() {
         ...(importIntoCloseBackup ? [importIntoCloseBackup.vaultId] : []),
       ],
       backupExportVaultIds: backupExport.job ? [backupExport.job.vaultId] : undefined,
-      recoveringVaultIds: [lifecycle.plainRemoveJob, rebuildJob].flatMap((job) =>
+      recoveringVaultIds: [lifecycle.plainLeftoverRemoveJob, rebuildJob].flatMap((job) =>
         job ? [job.vaultId] : [],
       ),
       passwordChangeVaultIds: passwordJob ? [passwordJob.vaultId] : undefined,
@@ -1073,7 +1066,7 @@ export function useVaultListScreen() {
     lifecycle.creatingVaultIds,
     lifecycle.erasingVaultIds,
     lifecycle.importingVaultIds,
-    lifecycle.plainRemoveJob,
+    lifecycle.plainLeftoverRemoveJob,
     lifecycle.rowWork,
     orphanedJobs.rowWork,
     backupExport.job,
@@ -1213,7 +1206,7 @@ export function useVaultListScreen() {
     show(t("toast.backup_export_busy"));
   }, [show, t]);
 
-  const backupSaveJob =
+  const backupWriteJob =
     backupJob.job !== null && backupJob.job.vaultId === backupsVaultId ? backupJob.job : null;
   const closeBackup = lifecycle.closeBackup;
   // The backup a close writes for the vault whose Backups window is open: a
@@ -1258,7 +1251,7 @@ export function useVaultListScreen() {
     }
     closeBackupSeenRef.current = closeBackupVaultId;
   }, [closeBackupVaultId]);
-  const handleBackupSaveNow = useCallback(() => {
+  const handleBackupWriteNow = useCallback(() => {
     const vault = backupsVault;
     if (!vault) return;
     if (backupJob.job) {
@@ -1301,7 +1294,7 @@ export function useVaultListScreen() {
         return;
       }
       if (!vaultCanExport(vault, pipelineStatus)) {
-        show(t("vault.export.blocked_open"));
+        show(t("vault.export.blocked_unlocked"));
         return;
       }
       setExportVault(vault);
@@ -1339,16 +1332,8 @@ export function useVaultListScreen() {
     );
   };
 
-  const applyListedGroups = (listed: {
-    groups: VaultGroup[];
-    invalid: boolean;
-    droppedOrphans?: number;
-    droppedDuplicateAssignments?: number;
-  }) => {
-    const merged = mergePendingCreatingGroups(
-      listed.groups,
-      pendingCreateGroupsRef.current.values(),
-    );
+  const applyListedGroups = (listed: VaultGroup[]) => {
+    const merged = mergePendingCreatingGroups(listed, pendingCreateGroupsRef.current.values());
     setGroups(merged);
     const hideIds = new Set(vaultIdsInHiddenGroups(merged));
     const showIds = new Set(vaultIdsUnhiddenByGroups(groupsRef.current, merged));
@@ -1364,15 +1349,6 @@ export function useVaultListScreen() {
           return vault;
         }),
       );
-    }
-    setGroupsInvalid(listed.invalid);
-    if (!listed.invalid) setGroupsInvalidDismissed(false);
-    const orphans = listed.droppedOrphans ?? 0;
-    const duplicates = listed.droppedDuplicateAssignments ?? 0;
-    if (orphans > 0 || duplicates > 0) {
-      setGroupsSanitizeNotice({ orphans, duplicates });
-    } else {
-      setGroupsSanitizeNotice(null);
     }
   };
 
@@ -1469,7 +1445,7 @@ export function useVaultListScreen() {
     generation: number,
   ) => {
     const currentGroups = groupsRef.current;
-    const currentGroup = currentGroups.find((g) => g.groupedVaults.includes(vaultId)) ?? null;
+    const currentGroup = currentGroups.find((g) => g.vaults.includes(vaultId)) ?? null;
     if ((currentGroup?.id ?? null) === groupId && !beforeGroupedVaultId) return;
     if (groupId) {
       const target = currentGroups.find((g) => g.id === groupId);
@@ -1483,21 +1459,15 @@ export function useVaultListScreen() {
       if (!updated) return;
       // Desktop parity — paint membership before the RPC so the group does not flicker.
       setGroups(nextGroups);
-      await vaultGroupService.update({
-        id: groupId,
-        groupedVaults: updated.groupedVaults,
-      });
+      await vaultGroupService.update({ id: groupId, vaults: updated.vaults });
     } else if (currentGroup) {
-      const nextGrouped = currentGroup.groupedVaults.filter((id) => id !== vaultId);
+      const nextGrouped = currentGroup.vaults.filter((id) => id !== vaultId);
       setGroups(
         currentGroups.map((group) =>
-          group.id === currentGroup.id ? { ...group, groupedVaults: nextGrouped } : group,
+          group.id === currentGroup.id ? { ...group, vaults: nextGrouped } : group,
         ),
       );
-      await vaultGroupService.update({
-        id: currentGroup.id,
-        groupedVaults: nextGrouped,
-      });
+      await vaultGroupService.update({ id: currentGroup.id, vaults: nextGrouped });
     }
     if (generation !== groupBusyGenRef.current) return;
     await applyListedIfCurrent(generation);
@@ -1508,7 +1478,7 @@ export function useVaultListScreen() {
     groupId: string | null,
     beforeGroupedVaultId?: string | null,
   ) => {
-    const currentGroup = groupsRef.current.find((g) => g.groupedVaults.includes(vaultId)) ?? null;
+    const currentGroup = groupsRef.current.find((g) => g.vaults.includes(vaultId)) ?? null;
     if ((currentGroup?.id ?? null) === groupId && !beforeGroupedVaultId) {
       return;
     }
@@ -1522,7 +1492,7 @@ export function useVaultListScreen() {
 
   const ungroupVaultFromGroup = async (vaultId: string, beforeRootVaultId?: string | null) => {
     const currentGroups = groupsRef.current;
-    const source = currentGroups.find((g) => g.groupedVaults.includes(vaultId));
+    const source = currentGroups.find((g) => g.vaults.includes(vaultId));
     if (!source) return;
 
     await runWithGroupBusy(
@@ -1531,7 +1501,7 @@ export function useVaultListScreen() {
         setGroups(nextGroups);
         await vaultGroupService.update({
           id: source.id,
-          groupedVaults: source.groupedVaults.filter((id) => id !== vaultId),
+          vaults: source.vaults.filter((id) => id !== vaultId),
         });
         if (generation !== groupBusyGenRef.current) return;
 
@@ -1597,7 +1567,7 @@ export function useVaultListScreen() {
         await vaultGroupService.create({
           id,
           displayName,
-          groupedVaults: [...groupedVaultIds],
+          vaults: [...groupedVaultIds],
           hidden,
         });
         await applyListedIfCurrent(generation);
@@ -1623,7 +1593,7 @@ export function useVaultListScreen() {
           await vaultGroupService.create({
             id,
             displayName: assignment.displayName,
-            groupedVaults: [vaultId],
+            vaults: [vaultId],
           });
           pendingCreateGroupsRef.current.delete(vaultId);
           await applyListedIfCurrent(generation);
@@ -1654,10 +1624,7 @@ export function useVaultListScreen() {
     pendingCreatesRef.current.delete(vaultId);
     setVaults((current) => current.filter((vault) => vault.id !== vaultId));
     setGroups((current) =>
-      current.map((group) => ({
-        ...group,
-        groupedVaults: group.groupedVaults.filter((id) => id !== vaultId),
-      })),
+      current.map((group) => ({ ...group, vaults: group.vaults.filter((id) => id !== vaultId) })),
     );
     if (modals.settingsVault?.id === vaultId) {
       setSettingsVault(null);
@@ -1835,13 +1802,6 @@ export function useVaultListScreen() {
     show(t("error.operation_timed_out"));
   }, [groupLimit.timedOut, groupBusy, setGroupBusy, show, t]);
 
-  useEffect(() => {
-    if (!repairLimit.timedOut || !repairBusy) return;
-    repairGenRef.current += 1;
-    setRepairBusy(false);
-    show(t("error.operation_timed_out"));
-  }, [repairLimit.timedOut, repairBusy, setRepairBusy, show, t]);
-
   /**
    * The vault a create listed was not made: what it picked is let go, and its
    * row and the group it would join go.
@@ -1984,6 +1944,7 @@ export function useVaultListScreen() {
     show,
     dismiss,
     toast,
+    groupsUnavailable,
     // A refused create or import asks first; the files an import left out wait their turn.
     importReport: refusedImport ?? refusedImportInto ?? leftOutImport,
     retryRefusedImport: () => {
@@ -2048,7 +2009,6 @@ export function useVaultListScreen() {
     appHeaderHeight,
     groupsRef,
     groupBusyGenRef,
-    repairGenRef,
     sortMode,
     sortDirection,
     viewMode,
@@ -2065,11 +2025,11 @@ export function useVaultListScreen() {
     vaultInfoVault,
     settingsVault,
     backupsVault,
-    backupSaveJob,
+    backupWriteJob,
     backupCloseBackup,
     backupChangeBackup,
     backupListRefresh,
-    handleBackupSaveNow,
+    handleBackupWriteNow,
     backupExportFolder,
     backupExportJob: backupExport.job,
     handleBackupExport,
@@ -2081,7 +2041,6 @@ export function useVaultListScreen() {
     visibleVaults,
     allVaultsHidden,
     lifecycle,
-    reload,
     refresh,
     forgetPlainRecord,
     openCreate,
@@ -2120,7 +2079,7 @@ export function useVaultListScreen() {
     deleteBackups: (keys: readonly string[], mode: DeleteMode, now: boolean) =>
       backupsVault !== null && enqueueBackupDelete(backupsVault, keys, mode, now),
     deleteNowRunning,
-    backupSaveStop: backupJob.stop,
+    backupWriteStop: backupJob.stop,
     handleCloseBackupStop,
     handleChangeBackupStop: passwordChange.skipBackup,
     handleConfirmExportVault,
@@ -2136,7 +2095,6 @@ export function useVaultListScreen() {
     blockCellWidth,
     displayNameMessage,
     applyListedIfCurrent,
-    showGroupErr,
     runWithGroupBusy,
     persistRootOrders,
     persistVaultRootOrders,

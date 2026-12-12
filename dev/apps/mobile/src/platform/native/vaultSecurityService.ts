@@ -4,14 +4,14 @@ import {
   rpcVaultBlobsUpdate,
   rpcVaultChangeKdf,
   rpcVaultChangePassword,
+  rpcVaultChangePasswordFinish,
   rpcVaultChangeStorage,
   rpcVaultKeyStatus,
-  rpcVaultPasswordChangeFinish,
   rpcVaultRebuild,
 } from "@/lib/rpc";
 
 /**
- * Native → `vault_change_password`, `vault_password_change_finish`,
+ * Native → `vault_change_password`, `vault_change_password_finish`,
  * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
  * `vault_key_status`, `vault_rebuild`, and `password_generate`.
  */
@@ -21,7 +21,7 @@ export const nativeVaultSecurityService: VaultSecurityService = {
   },
 
   finishPasswordChange(vaultId, input) {
-    return rpcVaultPasswordChangeFinish(vaultId, input.password, input.job);
+    return rpcVaultChangePasswordFinish(vaultId, input.password, input.job);
   },
 
   changeKdf(vaultId, input) {

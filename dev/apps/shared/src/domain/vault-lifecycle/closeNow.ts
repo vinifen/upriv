@@ -17,11 +17,11 @@ export function closeNowNoticeKeys(
 ): readonly I18nKey[] {
   const plaintext = storageModeIsPlaintext(vault.storageMode);
   return [
-    "modal.close_now.no_backup",
-    plaintext ? "modal.close_now.changes_lost_plain" : "modal.close_now.changes_lost",
-    ...(plaintext ? (["modal.close_now.not_wiped"] as const) : []),
+    "modal.lock_now.no_backup",
+    plaintext ? "modal.lock_now.changes_lost_plain" : "modal.lock_now.changes_lost",
+    ...(plaintext ? (["modal.lock_now.not_wiped"] as const) : []),
     ...(deleteModeOverwrites(vault.overwrite ?? DEFAULT_DELETE_MODE)
-      ? (["modal.close_now.not_erased"] as const)
+      ? (["modal.lock_now.not_erased"] as const)
       : []),
   ];
 }
@@ -33,11 +33,11 @@ export function closeNowNoticeKeys(
  */
 export function closeNowQuitNoticeKeys(): readonly I18nKey[] {
   return [
-    "modal.close_now.quit_stops_work",
-    "modal.close_now.quit_no_backup",
-    "modal.close_now.quit_changes_lost",
-    "modal.close_now.quit_not_wiped",
-    "modal.close_now.quit_not_erased",
+    "modal.lock_now.quit_stops_work",
+    "modal.lock_now.quit_no_backup",
+    "modal.lock_now.quit_changes_lost",
+    "modal.lock_now.quit_not_wiped",
+    "modal.lock_now.quit_not_erased",
   ];
 }
 

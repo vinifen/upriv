@@ -7,6 +7,7 @@ import {
   type DataFolderApplied,
   type DataFolderListView,
   type DataFolderStatus,
+  type TooNewFile,
 } from "@upriv/shared";
 import type { DataFolderExportJob } from "@upriv/shared/react";
 import type { DataFolderExportControls } from "@/features/system/data-folder-export";
@@ -35,6 +36,7 @@ function view(selected: 1 | "default"): DataFolderListView {
   };
 }
 let listed = view("default");
+let tooNew: TooNewFile[] = [];
 const VALID: DataFolderStatus = { state: "ok", content: "valid", details: null };
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
@@ -55,7 +57,11 @@ vi.mock("@/platform/services", () => {
     suggestedCustomRootPath: async () => "",
   };
   const device = { info: async () => ({ id: HERE, system: "linux" }) };
-  return { useVaultRootService: () => service, useDeviceService: () => device };
+  return {
+    useVaultRootService: () => service,
+    useDeviceService: () => device,
+    useTooNew: () => tooNew,
+  };
 });
 
 const DEFAULT_TITLE = "folder_list.choice.default";
@@ -119,6 +125,7 @@ afterEach(() => {
   pickFolder.mockReset();
   apply.mockReset();
   listed = view("default");
+  tooNew = [];
 });
 
 function nameInput(): HTMLInputElement {
@@ -433,5 +440,13 @@ describe("VaultRootDataFolderModal apply", () => {
     show(controls());
     await screen.findByText(ROW_TITLE);
     expect(footerButton("action.apply")).toHaveProperty("disabled", true);
+  });
+
+  it("locks the list and says why while a newer Upriv wrote it", async () => {
+    tooNew = [{ file: "data_folder_list", formatVersion: 2, readsUpTo: 1 }];
+    show(controls());
+    expect(await screen.findByText("modal.data_folder.list_too_new")).toBeDefined();
+    const radio = screen.getByText(DEFAULT_TITLE).closest("label")?.querySelector("input");
+    expect(radio).toHaveProperty("disabled", true);
   });
 });

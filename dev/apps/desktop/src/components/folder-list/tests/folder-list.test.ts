@@ -170,7 +170,7 @@ describe("FolderList", () => {
     expect(screen.getAllByText("modal.settings.badge.default")).toHaveLength(1);
     cleanup();
 
-    // A vault's backups: Use the app's is its default, Data folder is not.
+    // A vault's backups: As System settings is its default, Data folder is not.
     render(
       createElement(FolderList<VaultBackupChoice>, {
         label: "Vault backups",
@@ -179,14 +179,14 @@ describe("FolderList", () => {
         saved: {},
         here: HERE,
         fixed: [
-          { choice: "inherit", title: "Use the app's" },
+          { choice: "inherit", title: "As System settings" },
           { choice: "data_folder", title: "Data folder" },
         ],
         pickFolder: async () => null,
         onChange: () => {},
       }),
     );
-    expect(isDefault("Use the app's")).toBe(true);
+    expect(isDefault("As System settings")).toBe(true);
     expect(isDefault("Data folder")).toBe(false);
     cleanup();
 
@@ -198,7 +198,7 @@ describe("FolderList", () => {
         groups: {},
         saved: {},
         here: HERE,
-        fixed: [{ choice: "beside", title: "Beside" }],
+        fixed: [{ choice: "beside_data_folder", title: "Beside" }],
         pickFolder: async () => null,
         onChange: () => {},
       }),
@@ -361,7 +361,7 @@ describe("FolderList", () => {
         groups,
         saved: {},
         here: HERE,
-        fixed: [{ choice: "beside", title: "Beside" }],
+        fixed: [{ choice: "beside_data_folder", title: "Beside" }],
         selectionMissing: unchosen ? "Choose a folder" : null,
         pickFolder: async () => null,
         onChange: setGroups,

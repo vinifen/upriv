@@ -158,14 +158,17 @@ export {
   isInternalVaultPath,
   omitInternalVaultNodes,
   parseWorkspaceSnapshot,
+  workspaceSnapshotTooNew,
   persistWorkspaceSnapshot,
   serializedLayoutSnapshot,
   serializeWorkspaceSnapshot,
   sanitizeWorkspaceSnapshot,
+  workspaceFileStates,
   workspaceSnapshotFromState,
   workspaceSnapshotPaths,
   snapshotsEqual,
   workspaceSnapshotToHydrate,
+  type PerFileWorkspaceSnapshot,
   type WorkspaceSnapshot,
 } from "./workspaceSnapshot";
 export { CLIPBOARD_UNAVAILABLE, copyMarkedOrPlain } from "./vaultClipboard";

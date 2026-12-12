@@ -68,7 +68,7 @@ export function buildPendingCreateGroupEffect(
       order: nextVaultGroupOrder(existingGroups),
       collapsed: false,
       hidden: false,
-      groupedVaults: [vaultId],
+      vaults: [vaultId],
     }),
   };
 }
@@ -80,7 +80,7 @@ export function applyPendingCreateGroupEffect(
 ): VaultGroup[] {
   if (effect.kind === "create") {
     if (groups.some((group) => group.id === effect.group.id)) {
-      return assignVaultToGroup([...groups], effect.group.groupedVaults[0]!, effect.group.id);
+      return assignVaultToGroup([...groups], effect.group.vaults[0]!, effect.group.id);
     }
     return [...groups, effect.group];
   }
@@ -106,15 +106,13 @@ export function mergePendingCreatingGroups(
   listed: readonly VaultGroup[],
   pending: Iterable<PendingCreateGroupEffect>,
 ): VaultGroup[] {
-  let next = listed.map((group) =>
-    normalizeVaultGroup({ ...group, groupedVaults: [...group.groupedVaults] }),
-  );
+  let next = listed.map((group) => normalizeVaultGroup({ ...group, vaults: [...group.vaults] }));
   for (const effect of pending) {
     if (effect.kind === "create") {
-      const vaultId = effect.group.groupedVaults[0];
+      const vaultId = effect.group.vaults[0];
       const existing = next.find((group) => group.id === effect.group.id);
       if (existing) {
-        if (vaultId && !existing.groupedVaults.includes(vaultId)) {
+        if (vaultId && !existing.vaults.includes(vaultId)) {
           next = assignVaultToGroup(next, vaultId, effect.group.id);
         }
         continue;
@@ -122,7 +120,7 @@ export function mergePendingCreatingGroups(
       next = [...next, effect.group];
       continue;
     }
-    const already = next.some((group) => group.groupedVaults.includes(effect.vaultId));
+    const already = next.some((group) => group.vaults.includes(effect.vaultId));
     if (!already) {
       next = assignVaultToGroup(next, effect.vaultId, effect.groupId);
     }

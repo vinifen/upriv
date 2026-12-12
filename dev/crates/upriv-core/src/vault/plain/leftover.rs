@@ -28,15 +28,15 @@ use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 use crate::paths::VaultRoot;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{Job, JobKind};
-use crate::vault::wipe::WipeOptions;
 
 /// `vault_plain_leftover`: what recovery shows for this computer.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlainLeftover {
     pub path: String,
-    /// UTC time the folder was made (RFC 3339).
-    pub since: String,
+    /// UTC time the folder was made (RFC 3339), empty when its record does
+    /// not say.
+    pub created_at: String,
     /// The folder is there and carries this vault's marker. When false,
     /// Remove only forgets the record.
     pub found: bool,
@@ -64,6 +64,9 @@ pub enum PlainRecordState {
     /// Nothing proves where the folder is: its drive is unplugged, not
     /// answering, or another drive took its place.
     Away,
+    /// The folder answers with a marker a newer Upriv wrote: nothing is
+    /// proven, as for [`Self::Away`].
+    TooNew,
     /// Another device wrote it, and its folder is not reachable from here.
     Elsewhere,
 }
@@ -101,6 +104,7 @@ fn record_state(root: &VaultRoot, vault_id: &str, record: &PlainRecord) -> Plain
         move || match check_marker(&folder, &vault_id, &record.token) {
             MarkerCheck::Ours(_) => PlainRecordState::Leftover,
             MarkerCheck::Unknown => PlainRecordState::Away,
+            MarkerCheck::TooNew => PlainRecordState::TooNew,
             MarkerCheck::Absent if container_proves(&container, &record) => PlainRecordState::Gone,
             MarkerCheck::Absent => PlainRecordState::Away,
         },
@@ -126,11 +130,14 @@ fn settled_record(
     }
 }
 
-fn unreachable(root: &VaultRoot, record: &PlainRecord) -> UprivError {
+/// The refusal for `record`, whose folder nothing proves here; `state` says
+/// whether a newer Upriv's marker is why.
+fn unreachable(root: &VaultRoot, record: &PlainRecord, state: PlainRecordState) -> UprivError {
     UprivError::PlainFolderUnreachable {
         device: record.device.clone(),
         system: record.system,
         path: record.folder(root).display().to_string(),
+        too_new: state == PlainRecordState::TooNew,
     }
 }
 
@@ -142,7 +149,7 @@ pub fn plain_leftover(root: &VaultRoot, vault_id: &str) -> Result<Option<PlainLe
     let folder = record.folder(root);
     let mut leftover = PlainLeftover {
         path: folder.display().to_string(),
-        since: record.since.clone(),
+        created_at: record.created_at.clone(),
         found: false,
         files: 0,
         bytes: 0,
@@ -165,40 +172,41 @@ pub fn plain_leftover(root: &VaultRoot, vault_id: &str) -> Result<Option<PlainLe
 /// files not reached yet: the vault stays in recovery, and a later Remove
 /// finishes the wipe.
 pub fn remove_plain_leftover(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result<PlainWipe> {
-    Job::run(job_id, JobKind::PlainRemove, Some(vault_id), |job| {
-        let vault_dir = root.vault_dir(vault_id)?;
-        crate::session::with_vault_dir_lock(&vault_dir, || {
-            ensure_closed(root, vault_id)?;
-            let Some((record, state)) = settled_record(root, vault_id)? else {
-                runtime_state::acknowledge_dirty_close(root, vault_id)?;
-                return Ok(PlainWipe::default());
-            };
-            if state != PlainRecordState::Leftover {
-                return Err(unreachable(root, &record));
-            }
-            let wipe = wipe_recorded(
-                root,
-                vault_id,
-                &record,
-                &WipeOptions::for_vault_dir(&vault_dir),
-                job,
-            )?;
-            if wipe.kept > 0 && job.is_stopped() {
-                return Err(UprivError::JobCancelled);
-            }
-            Ok(wipe)
-        })
-    })
+    Job::run(
+        job_id,
+        JobKind::PlainLeftoverRemove,
+        Some(vault_id),
+        |job| {
+            let vault_dir = root.vault_dir(vault_id)?;
+            crate::session::with_vault_dir_lock(&vault_dir, || {
+                ensure_closed(root, vault_id)?;
+                let Some((record, state)) = settled_record(root, vault_id)? else {
+                    runtime_state::acknowledge_dirty_close(root, vault_id)?;
+                    return Ok(PlainWipe::default());
+                };
+                if state != PlainRecordState::Leftover {
+                    return Err(unreachable(root, &record, state));
+                }
+                let wipe = wipe_recorded(root, vault_id, &record, job)?;
+                if wipe.kept > 0 && job.is_stopped() {
+                    return Err(UprivError::JobStopped);
+                }
+                Ok(wipe)
+            })
+        },
+    )
 }
 
 /// Refuse while this device still has a plain-text folder of this vault on
 /// record: a leftover to remove, or one on a drive that cannot be proven
-/// here. A record proven gone is dropped, and the unlock can continue.
+/// here, and while any device's record of it does not read. A record proven
+/// gone is dropped, and the unlock can continue.
 pub(crate) fn ensure_no_leftover(root: &VaultRoot, vault_id: &str) -> Result<()> {
+    runtime_state::refuse_unreadable_plain_record(root, vault_id)?;
     match settled_record(root, vault_id)? {
         None => Ok(()),
         Some((_, PlainRecordState::Leftover)) => Err(UprivError::PlainLeftover),
-        Some((record, _)) => Err(unreachable(root, &record)),
+        Some((record, state)) => Err(unreachable(root, &record, state)),
     }
 }
 
@@ -233,21 +241,46 @@ pub(crate) fn plain_record_views(
         .collect()
 }
 
-/// `plain_record_forget`: forget one plain-text folder on record, whatever
-/// device wrote it. Its files stay where they are, as they are. Refused
+/// Which plain-text records [`plain_record_forget`] forgets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlainRecordTarget {
+    /// The record that reads with this token.
+    Token(String),
+    /// Every record of the vault that does not read. Those that read stay.
+    Unreadable,
+}
+
+/// `plain_record_forget`: forget plain-text folders on record, whatever
+/// device wrote them. Their files stay where they are, as they are. Refused
 /// while the vault is open.
-pub fn plain_record_forget(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
+pub fn plain_record_forget(
+    root: &VaultRoot,
+    vault_id: &str,
+    target: &PlainRecordTarget,
+) -> Result<()> {
     let vault_dir = root.vault_dir(vault_id)?;
     crate::session::with_vault_dir_lock(&vault_dir, || {
         ensure_closed(root, vault_id)?;
-        let known = runtime_state::plain_records(root, vault_id)?
-            .iter()
-            .any(|record| record.token == token);
-        if !known {
-            return Ok(());
+        match target {
+            PlainRecordTarget::Token(token) => {
+                let known = runtime_state::plain_records(root, vault_id)?
+                    .iter()
+                    .any(|record| &record.token == token);
+                if !known {
+                    return Ok(());
+                }
+                runtime_state::remove_plain_record(root, vault_id, token)?;
+            }
+            PlainRecordTarget::Unreadable => {
+                if !runtime_state::has_unreadable_plain_record(root, vault_id)? {
+                    return Ok(());
+                }
+                runtime_state::remove_unreadable_plain_records(root, vault_id)?;
+            }
         }
-        runtime_state::remove_plain_record(root, vault_id, token)?;
-        if runtime_state::reachable_plain_record(root, vault_id)?.is_none() {
+        if runtime_state::reachable_plain_record(root, vault_id)?.is_none()
+            && !runtime_state::has_unreadable_plain_record(root, vault_id)?
+        {
             runtime_state::acknowledge_dirty_close(root, vault_id)?;
         }
         crate::logging::log_event(
@@ -261,8 +294,10 @@ pub fn plain_record_forget(root: &VaultRoot, vault_id: &str, token: &str) -> Res
 
 /// [`UprivError::VaultPlainElsewhere`] while another device has a plain-text
 /// folder of this vault on record: deleting the vault would lose track of
-/// files only that device can reach.
+/// files only that device can reach. [`UprivError::PlainRecordUnreadable`]
+/// while a record of it does not read: no one can tell whose it is.
 pub(crate) fn refuse_if_elsewhere(root: &VaultRoot, vault_id: &str) -> Result<()> {
+    runtime_state::refuse_unreadable_plain_record(root, vault_id)?;
     let elsewhere = runtime_state::plain_records(root, vault_id)?
         .into_iter()
         .find(|record| !record.reachable_here());
@@ -278,15 +313,14 @@ pub(crate) fn refuse_if_elsewhere(root: &VaultRoot, vault_id: &str) -> Result<()
 
 /// Before a vault is deleted: wipe its leftover folder. A folder that cannot
 /// be fully wiped, or whose drive is away, stops the delete.
-pub(crate) fn clear_for_delete(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Result<()> {
+pub(crate) fn clear_for_delete(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let Some((record, state)) = settled_record(root, vault_id)? else {
         return Ok(());
     };
     if state != PlainRecordState::Leftover {
-        return Err(unreachable(root, &record));
+        return Err(unreachable(root, &record, state));
     }
-    let wipe = WipeOptions::for_vault_dir(vault_dir);
-    if wipe_recorded(root, vault_id, &record, &wipe, &Job::untracked())?.kept > 0 {
+    if wipe_recorded(root, vault_id, &record, &Job::untracked())?.kept > 0 {
         return Err(UprivError::PlainLeftover);
     }
     Ok(())
@@ -327,17 +361,17 @@ pub(crate) fn adopt_orphans(root: &VaultRoot, vaults: &[crate::vault::VaultListE
             if marker.vault_id != vault_id {
                 return None;
             }
-            let folder_id = container_id(&container).ok().flatten()?;
-            Some((marker.token, folder_id))
+            let unlocked_id = container_id(&container).ok().flatten()?;
+            Some((marker.token, unlocked_id))
         })
         .flatten();
-        let Some((token, folder_id)) = found else {
+        let Some((token, unlocked_id)) = found else {
             continue;
         };
         let Some(path) = record_path(root, &dest) else {
             continue;
         };
-        let record = PlainRecord::written_here(path, dest.in_data_folder(), token, folder_id);
+        let record = PlainRecord::written_here(path, dest.in_data_folder(), token, unlocked_id);
         if runtime_state::adopt_plain_record(root, id, record).is_ok() {
             crate::logging::log_event(
                 crate::logging::LogLevel::Warn,
@@ -447,15 +481,15 @@ fn wipe_recorded(
     root: &VaultRoot,
     vault_id: &str,
     record: &PlainRecord,
-    opts: &WipeOptions,
     job: &Job,
 ) -> Result<PlainWipe> {
     let folder = record.folder(root);
     let wipe = match check_marker(&folder, vault_id, &record.token) {
-        MarkerCheck::Ours(marker) => wipe_folder(root, &folder, &marker, opts, job)?,
+        MarkerCheck::Ours(marker) => wipe_folder(root, &folder, &marker, job)?,
         MarkerCheck::Absent => PlainWipe::default(),
         // Read again here, the marker no longer answers: the record stays.
-        MarkerCheck::Unknown => return Err(unreachable(root, record)),
+        MarkerCheck::Unknown => return Err(unreachable(root, record, PlainRecordState::Away)),
+        MarkerCheck::TooNew => return Err(unreachable(root, record, PlainRecordState::TooNew)),
     };
     if wipe.kept == 0 {
         runtime_state::remove_plain_record(root, vault_id, &record.token)?;
@@ -476,17 +510,11 @@ fn wipe_recorded(
 /// Wipe everything under a folder this vault wrote, then leave it the way
 /// [`finish_folder`] does. `job` reports the bytes, and a stop keeps what is
 /// left.
-fn wipe_folder(
-    root: &VaultRoot,
-    folder: &Path,
-    marker: &Marker,
-    opts: &WipeOptions,
-    job: &Job,
-) -> Result<PlainWipe> {
+fn wipe_folder(root: &VaultRoot, folder: &Path, marker: &Marker, job: &Job) -> Result<PlainWipe> {
     if let Ok((_, bytes)) = disk::tally(folder, &[MARKER_NAME]) {
         job.set_total(bytes);
     }
-    let swept = sweep::sweep_folder(folder, &[MARKER_NAME], opts, &mut |_, stamp| {
+    let swept = sweep::sweep_folder(folder, &[MARKER_NAME], &mut |_, stamp| {
         if job.is_stopped() {
             return Visit::Keep;
         }
@@ -500,7 +528,7 @@ fn wipe_folder(
     if wipe.kept == 0 {
         finish_folder(root, folder, marker)?;
     }
-    residue::purge_after_close(folder, opts);
+    residue::purge_after_close(folder);
     Ok(wipe)
 }
 
@@ -542,6 +570,8 @@ enum MarkerCheck {
     Absent,
     /// The folder or its marker did not read: nothing is proven.
     Unknown,
+    /// Its marker is a newer Upriv's: nothing is proven.
+    TooNew,
 }
 
 fn check_marker(folder: &Path, vault_id: &str, token: &str) -> MarkerCheck {
@@ -555,6 +585,7 @@ fn check_marker(folder: &Path, vault_id: &str, token: &str) -> MarkerCheck {
     match marker::read(folder) {
         Ok(Some(marker)) if marker.written_by(vault_id, token) => MarkerCheck::Ours(marker),
         Ok(_) => MarkerCheck::Absent,
+        Err(error) if marker::is_too_new(&error) => MarkerCheck::TooNew,
         Err(_) => MarkerCheck::Unknown,
     }
 }
@@ -562,7 +593,7 @@ fn check_marker(folder: &Path, vault_id: &str, token: &str) -> MarkerCheck {
 fn verified_marker(folder: &Path, vault_id: &str, token: &str) -> Option<Marker> {
     match check_marker(folder, vault_id, token) {
         MarkerCheck::Ours(marker) => Some(marker),
-        MarkerCheck::Absent | MarkerCheck::Unknown => None,
+        MarkerCheck::Absent | MarkerCheck::Unknown | MarkerCheck::TooNew => None,
     }
 }
 
@@ -572,7 +603,7 @@ fn container_proves(container: &Path, record: &PlainRecord) -> bool {
     container_id(container)
         .ok()
         .flatten()
-        .is_some_and(|id| id == record.folder_id)
+        .is_some_and(|id| id == record.unlocked_id)
 }
 
 fn is_real_folder(path: &Path) -> bool {
@@ -618,12 +649,12 @@ mod tests {
         marker::write(folder, &Marker::open(vault_id, token, &helpers, true)).unwrap();
     }
 
-    fn record(folder: &Path, token: &str, folder_id: &str) -> PlainRecord {
+    fn record(folder: &Path, token: &str, unlocked_id: &str) -> PlainRecord {
         PlainRecord::written_here(
             folder.display().to_string(),
             false,
             token.to_string(),
-            folder_id.to_string(),
+            unlocked_id.to_string(),
         )
     }
 
@@ -645,14 +676,7 @@ mod tests {
         let stopped = Job::stopped_by(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
             true,
         )));
-        let wipe = wipe_recorded(
-            &root,
-            "notes",
-            &saved,
-            &WipeOptions::for_vault_dir(&root.vault_dir("notes").unwrap()),
-            &stopped,
-        )
-        .unwrap();
+        let wipe = wipe_recorded(&root, "notes", &saved, &stopped).unwrap();
         assert_eq!(wipe.wiped, 0);
         assert!(wipe.kept > 0);
         assert!(folder.join("a.txt").exists());
@@ -672,8 +696,7 @@ mod tests {
 
         let job_id = test_job_id();
         let job = Job::start(&job_id).unwrap();
-        let wipe = WipeOptions::for_vault_dir(&root.vault_dir("notes").unwrap());
-        wipe_recorded(&root, "notes", &saved, &wipe, &job).unwrap();
+        wipe_recorded(&root, "notes", &saved, &job).unwrap();
         let status = crate::session::job_status(&job_id).expect("running");
         assert_eq!((status.bytes_done, status.bytes_total), (16, 16));
     }
@@ -742,8 +765,7 @@ mod tests {
             Err(UprivError::PlainFolderUnreachable { .. })
         ));
         forget_gone_records_under(&root, folder.parent().unwrap());
-        let wipe = WipeOptions::for_vault_dir(&root.vault_dir("notes").unwrap());
-        assert!(wipe_recorded(&root, "notes", &saved, &wipe, &Job::untracked()).is_err());
+        assert!(wipe_recorded(&root, "notes", &saved, &Job::untracked()).is_err());
         assert_eq!(
             runtime_state::plain_records(&root, "notes").unwrap().len(),
             1
@@ -797,6 +819,34 @@ mod tests {
             .is_some());
     }
 
+    /// A folder whose marker a newer Upriv wrote proves nothing: the vault
+    /// does not open here, the error says why, and the files stay.
+    #[test]
+    fn a_folder_a_newer_upriv_marked_keeps_the_record_and_its_files() {
+        let (tmp, root) = plain_root();
+        let (folder, id) = notes_folder(&tmp);
+        leftover(&folder, "notes", "t1");
+        let newer = r#"{"format_version":2,"vault_id":"notes","token":"t1"}"#;
+        std::fs::write(folder.join(MARKER_NAME), newer).unwrap();
+        runtime_state::adopt_plain_record(&root, "notes", record(&folder, "t1", &id)).unwrap();
+        assert!(matches!(
+            ensure_no_leftover(&root, "notes"),
+            Err(UprivError::PlainFolderUnreachable { too_new: true, .. })
+        ));
+        assert!(matches!(
+            remove_leftover(&root),
+            Err(UprivError::PlainFolderUnreachable { too_new: true, .. })
+        ));
+        let records = runtime_state::plain_records(&root, "notes").unwrap();
+        let views = plain_record_views(&root, "notes", records);
+        assert_eq!(views[0].state, PlainRecordState::TooNew);
+        assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"secret a");
+        assert_eq!(
+            std::fs::read(folder.join(MARKER_NAME)).unwrap(),
+            newer.as_bytes()
+        );
+    }
+
     #[test]
     fn another_drive_in_its_place_keeps_the_record() {
         let (tmp, root) = plain_root();
@@ -843,8 +893,53 @@ mod tests {
         )
         .unwrap();
         assert!(ensure_no_leftover(&root, "notes").is_err());
-        plain_record_forget(&root, "notes", "t1").unwrap();
+        plain_record_forget(&root, "notes", &PlainRecordTarget::Token("t1".into())).unwrap();
         ensure_no_leftover(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_record_that_does_not_read_stops_only_its_vault_until_it_is_forgotten() {
+        let (_tmp, root) = vault_root_with(&[
+            VaultSpec::upriv_plain("notes", "Notes", 1),
+            VaultSpec::upriv_plain("taxes", "Taxes", 2),
+        ]);
+        let body = serde_json::json!({
+            "format_version": 1,
+            "vaults": {
+                "notes": {
+                    "session": "closed",
+                    "plain": [{ "device": "d", "path": "/p", "token": "t1" }],
+                },
+            },
+        });
+        crate::host_fs::write(root.state_path(), body.to_string().as_bytes()).unwrap();
+
+        assert!(matches!(
+            ensure_no_leftover(&root, "notes"),
+            Err(UprivError::PlainRecordUnreadable(_))
+        ));
+        assert!(matches!(
+            refuse_if_elsewhere(&root, "notes"),
+            Err(UprivError::PlainRecordUnreadable(_))
+        ));
+        ensure_no_leftover(&root, "taxes").unwrap();
+        let rows = crate::vault::list_vaults(&root).unwrap();
+        let row = |id: &str| rows.iter().find(|row| row.id == id).unwrap();
+        assert!(row("notes").plain_record_unreadable);
+        assert!(!row("taxes").plain_record_unreadable);
+        assert!(
+            crate::host_fs::read_to_string(root.state_path())
+                .unwrap()
+                .contains("\"t1\""),
+            "the record stays as the file holds it"
+        );
+
+        plain_record_forget(&root, "notes", &PlainRecordTarget::Unreadable).unwrap();
+        ensure_no_leftover(&root, "notes").unwrap();
+        assert!(!runtime_state::load_runtime_state(&root)
+            .unwrap()
+            .vaults
+            .contains_key("notes"));
     }
 
     #[test]
@@ -856,13 +951,12 @@ mod tests {
         state.vaults.insert(
             "notes".into(),
             runtime_state::RuntimeVaultEntry {
-                session: "closed".into(),
-                mount_point: None,
-                mount_device: None,
+                session: runtime_state::RecordedSession::Closed,
                 plain: vec![PlainRecord {
                     device: "3e301fc022fc5185e12822bc2a251f64".into(),
                     ..record(&folder, "t1", &id)
                 }],
+                ..runtime_state::RuntimeVaultEntry::default()
             },
         );
         runtime_state::save_runtime_state(&root, &state).unwrap();

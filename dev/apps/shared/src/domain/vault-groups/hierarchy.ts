@@ -13,20 +13,20 @@ import type { VaultGroup } from "./types";
 
 export type VaultListRootRow =
   | { kind: "vault"; vault: VaultListItem }
-  | { kind: "group"; group: VaultGroup; groupedVaults: VaultListItem[]; hiddenVaultCount: number };
+  | { kind: "group"; group: VaultGroup; vaults: VaultListItem[]; hiddenVaultCount: number };
 
 function compareName(a: string, b: string): number {
   return compareDisplayName(a, b);
 }
 
-function groupLastAccessedMs(groupedVaults: VaultListItem[]): number {
-  if (groupedVaults.length === 0) return 0;
-  return Math.max(...groupedVaults.map(lastAccessedMs));
+function groupLastAccessedMs(vaults: VaultListItem[]): number {
+  if (vaults.length === 0) return 0;
+  return Math.max(...vaults.map(lastAccessedMs));
 }
 
-function groupStateRank(groupedVaults: VaultListItem[]): number {
-  if (groupedVaults.length === 0) return STATE_RANK.closed;
-  return Math.min(...groupedVaults.map((m) => STATE_RANK[resolveVaultDisplayStatus(m)]));
+function groupStateRank(vaults: VaultListItem[]): number {
+  if (vaults.length === 0) return STATE_RANK.closed;
+  return Math.min(...vaults.map((m) => STATE_RANK[resolveVaultDisplayStatus(m)]));
 }
 
 function rootName(row: VaultListRootRow): string {
@@ -41,13 +41,11 @@ function rootSortKey(row: VaultListRootRow, mode: VaultListSortMode): number | s
     case "groups":
       return rootName(row);
     case "last_accessed":
-      return row.kind === "vault"
-        ? lastAccessedMs(row.vault)
-        : groupLastAccessedMs(row.groupedVaults);
+      return row.kind === "vault" ? lastAccessedMs(row.vault) : groupLastAccessedMs(row.vaults);
     case "state":
       return row.kind === "vault"
         ? STATE_RANK[resolveVaultDisplayStatus(row.vault)]
-        : groupStateRank(row.groupedVaults);
+        : groupStateRank(row.vaults);
   }
 }
 
@@ -85,8 +83,8 @@ function compareRootRows(
 
 export function groupedVaultSortOf(group: VaultGroup): GroupedVaultSort {
   return {
-    mode: group.groupedVaultSort ?? DEFAULT_GROUPED_VAULT_SORT.mode,
-    direction: group.groupedVaultSortDirection ?? DEFAULT_GROUPED_VAULT_SORT.direction,
+    mode: group.vaultSort ?? DEFAULT_GROUPED_VAULT_SORT.mode,
+    direction: group.vaultSortDirection ?? DEFAULT_GROUPED_VAULT_SORT.direction,
   };
 }
 
@@ -99,7 +97,7 @@ export type VaultListHierarchyOptions = {
  * Hierarchy is never flattened — vaults stay inside their group.
  * First group in `groups` wins when a vault id appears in more than one list
  * (matches Rust `sanitize_vault_groups`).
- * Global sort applies to root rows only; in-group order uses each group's groupedVaultSort.
+ * Global sort applies to root rows only; in-group order uses each group's vaultSort.
  * Hidden vaults are omitted from rows unless `showHiddenVaults`. Hidden groups
  * omit the whole row (members stay claimed so they do not appear ungrouped).
  * `hiddenVaultCount` is internal (UI must not show a hidden tally — that would
@@ -119,7 +117,7 @@ export function applyVaultListHierarchySort(
   for (const group of groups) {
     const inGroupOrder: VaultListItem[] = [];
     let hiddenVaultCount = 0;
-    for (const id of group.groupedVaults) {
+    for (const id of group.vaults) {
       if (claimed.has(id)) continue;
       const vault = byId.get(id);
       if (!vault) continue;
@@ -136,7 +134,7 @@ export function applyVaultListHierarchySort(
     groupRows.push({
       kind: "group",
       group,
-      groupedVaults: applyGroupedVaultSort(inGroupOrder, groupedVaultSortOf(group)),
+      vaults: applyGroupedVaultSort(inGroupOrder, groupedVaultSortOf(group)),
       hiddenVaultCount,
     });
   }
@@ -182,10 +180,10 @@ export function filterVaultListRowsBySearch(
     }
     const groupMatches = vaultListNameMatches(row.group.displayName, needle);
     const matchingVaults = groupMatches
-      ? row.groupedVaults
-      : row.groupedVaults.filter((vault) => vaultListNameMatches(vault.displayName, needle));
+      ? row.vaults
+      : row.vaults.filter((vault) => vaultListNameMatches(vault.displayName, needle));
     if (!groupMatches && matchingVaults.length === 0) continue;
-    out.push({ ...row, groupedVaults: matchingVaults });
+    out.push({ ...row, vaults: matchingVaults });
   }
   return out;
 }

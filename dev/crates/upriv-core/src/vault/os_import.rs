@@ -741,7 +741,7 @@ fn note_left_out(job: &Job) {
 /// already left out are named and not tried again, and the files it kept out
 /// otherwise are counted, not named. The chosen item no longer answering
 /// (`ImportSourceGone`), or a vault error, ends the copy and is the error. A
-/// quit's stop is `JobCancelled`, so the caller leaves the vault as it is.
+/// quit's stop is `JobStopped`, so the caller leaves the vault as it is.
 pub(super) fn ingest_planned(
     root: &VaultRoot,
     vault_id: &str,
@@ -785,7 +785,7 @@ pub(super) fn ingest_planned(
         imported += streamed.imported;
         failed.extend(streamed.failed);
         if let Err(error) = streamed.end {
-            if matches!(error, UprivError::JobCancelled) {
+            if matches!(error, UprivError::JobStopped) {
                 cancelled = true;
             } else if real.is_none() {
                 real = Some(error);
@@ -796,7 +796,7 @@ pub(super) fn ingest_planned(
     // already left out; a vault or source error is what the person hears.
     // A copy that finished is not a quit's stop: the caller seals it.
     if is_quitting() && (cancelled || job.is_stopped()) {
-        return Err(UprivError::JobCancelled);
+        return Err(UprivError::JobStopped);
     }
     // The planned files neither in nor named.
     let not_reached = |in_after: usize, named: usize| {
@@ -851,7 +851,7 @@ fn try_again(
         let (index, first) = failed[at];
         if job.ensure_running().is_err() {
             if is_quitting() {
-                return Err(UprivError::JobCancelled);
+                return Err(UprivError::JobStopped);
             }
             lost.extend(failed[at..].iter().copied());
             return Ok(Retried {
@@ -872,9 +872,9 @@ fn try_again(
             }
             Err(error) => {
                 if is_quitting() {
-                    return Err(UprivError::JobCancelled);
+                    return Err(UprivError::JobStopped);
                 }
-                if job.is_stopped() || matches!(error, UprivError::JobCancelled) {
+                if job.is_stopped() || matches!(error, UprivError::JobStopped) {
                     lost.push((index, first));
                     lost.extend(failed[at + 1..].iter().copied());
                     return Ok(Retried {
@@ -1174,7 +1174,7 @@ pub fn import_logical_os_path(
             unreadable = ingested.unreadable;
             not_reached = ingested.not_reached;
             if ingested.stopped {
-                return Err(UprivError::JobCancelled);
+                return Err(UprivError::JobStopped);
             }
             if let Some(welcome) = welcome {
                 seal_welcome_if_absent(root, id, welcome)?;
@@ -1241,7 +1241,8 @@ pub fn open_import_session(root: &VaultRoot, vault_id: &str, password: &[u8]) ->
 /// made portable in the folder `parent_ui`, or under the first free name
 /// there, and the answer is the path it took. A stop leaves no file: the
 /// document enters the index only once its blob is written, and a stop
-/// deletes that blob. A crash leaves it for the next open to set aside.
+/// deletes that blob. A crash leaves it for the next open to move to
+/// `unclaimed/`.
 ///
 /// Its folder must already be in the vault: the file manager creates it
 /// first, and an import session adds every folder before the files. A folder
@@ -2317,10 +2318,10 @@ mode = "encrypted_dir"
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let id = job();
-        crate::session::cancel_job(&id).unwrap();
+        crate::session::stop_job(&id).unwrap();
         let err = ingest_import_reader(&root, "notes", "/", "big.bin", &mut &b"bytes"[..], &id)
             .unwrap_err();
-        assert!(matches!(err, UprivError::JobCancelled));
+        assert!(matches!(err, UprivError::JobStopped));
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(crate::vault::fs::fs_read_file(&root, "notes", "/big.bin").is_err());
@@ -2350,7 +2351,7 @@ mode = "encrypted_dir"
         // The create left no record: what fills the vault is the mark's.
         assert!(crate::runtime_state::load_runtime_state(&root)
             .unwrap()
-            .unfinished_imports
+            .unfinished_creates
             .is_empty());
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
@@ -2420,7 +2421,7 @@ mode = "encrypted_dir"
         let mut carried = config();
         carried.deleting = Some(crate::config::vault_config::VaultDeletingSection {
             outside_backups: true,
-            mode: crate::vault::DeleteMode::All,
+            overwrite: crate::vault::DeleteMode::All,
         });
         carried.importing = Some(crate::config::vault_config::VaultImportingSection {
             started_at: "2026-11-24T00:20:46.000Z".into(),

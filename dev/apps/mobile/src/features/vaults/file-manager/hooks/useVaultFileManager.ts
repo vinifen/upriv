@@ -75,7 +75,7 @@ import {
   useToast,
   useTreeFolderPresence,
   useVaultFileTree,
-  useVaultHeld,
+  useVaultUnclaimed,
   useExplorerSearchResults,
 } from "@upriv/shared/react";
 import { useJobService, useVaultFileSystemService, useVaultService } from "@/platform/services";
@@ -569,7 +569,7 @@ export function useVaultFileManager({
     explorerSearch.show,
   );
   explorerProblemsReloadRef.current = explorerProblems.reload;
-  const showHeldError = useCallback(
+  const showUnclaimedError = useCallback(
     (error: unknown) => showToast(t(mobileErrorI18nKey(error, "error.unexpected"))),
     [showToast, t],
   );
@@ -579,10 +579,10 @@ export function useVaultFileManager({
     () => showToast(t("modal.file_manager.toast.delete_stopped")),
     [showToast, t],
   );
-  const held = useVaultHeld(
+  const unclaimed = useVaultUnclaimed(
     fs,
     vaultId,
-    { mutated: treeMutated, synced: syncTree, failed: showHeldError, stopped: deleteStopped },
+    { mutated: treeMutated, synced: syncTree, failed: showUnclaimedError, stopped: deleteStopped },
     runDelete,
   );
 
@@ -993,7 +993,7 @@ export function useVaultFileManager({
     (by: JobStopBy = "user") => {
       importAbortRef.current.abort();
       for (const job of importJobsRef.current) {
-        void jobs.cancel(job, by).catch(() => undefined);
+        void jobs.stop(job, by).catch(() => undefined);
       }
       setPendingImports([]);
       commitLandedImportPaths(new Set());
@@ -1400,7 +1400,7 @@ export function useVaultFileManager({
     explorerSearch,
     explorerProblems,
     fileProblem,
-    held,
+    unclaimed,
     openFile,
     createFile,
     createFolder,
@@ -1423,7 +1423,7 @@ export function useVaultFileManager({
     requestDelete,
     confirmDelete,
     stopAskingBeforeDelete,
-    /** The deletes in flight (Set-aside data's Delete for good too), for the Deleting files… line. */
+    /** The deletes in flight (Unclaimed data's Delete for good too), for the Deleting files… line. */
     deleteWork,
     stopDeletes,
     toast,

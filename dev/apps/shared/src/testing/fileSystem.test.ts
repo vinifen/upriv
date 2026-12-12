@@ -87,7 +87,7 @@ describe("mock vault fileSystem", () => {
 
   it("remaps durable file-manager snapshots when the vault id changes", () => {
     const payload =
-      '{"format_version":1,"openTabs":["/README.md"],"activeTabPath":"/README.md","expandedPaths":["/"],"selectedPath":"/README.md"}\n';
+      '{"format_version":1,"open_tabs":["/README.md"],"active_tab_path":"/README.md","expanded_paths":["/"],"selected_path":"/README.md"}\n';
     setVaultFileContent(VAULT, UPRIV_WORKSPACE_PATH, payload);
     resetVaultFileSession(VAULT);
     remapVaultWorkspaceSnapshot(VAULT, "renamed-notes");

@@ -40,6 +40,9 @@ rand = "=0.8.5"
 rayon = "=1.12.0"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.150"
+# The path of the value a settings file or a record could not read, so the
+# reader leaves out only that value (`config/tolerant.rs`).
+serde_path_to_error = "=0.1.20"
 # `zeroize`: every SHA-256 state is wiped on drop, among them the two each
 # HMAC (each HKDF's too) keeps from its key.
 sha2 = { version = "=0.11.3", features = ["zeroize"] }

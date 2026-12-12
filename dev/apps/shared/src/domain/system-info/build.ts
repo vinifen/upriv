@@ -16,6 +16,8 @@ import {
 } from "../vault-root";
 import {
   loadingField,
+  renamedFilesField,
+  tooNewFilesField,
   withOpenPath,
   type InfoField,
   type InfoSection,
@@ -96,6 +98,8 @@ export function buildSystemInfoSections(
     root,
     dataFolders,
     dataFolderBytes,
+    quarantinedFiles,
+    tooNew,
     inventory,
     ui,
     passwords,
@@ -268,7 +272,17 @@ export function buildSystemInfoSections(
     {
       id: "data_folder",
       title: t("modal.info.section.data_folder"),
-      fields: [dataFolderInUse, ...rootFields, rowCounts],
+      fields: [
+        dataFolderInUse,
+        ...rootFields,
+        rowCounts,
+        renamedFilesField(quarantinedFiles, t),
+        // A vault's own files show in its Info.
+        tooNewFilesField(
+          tooNew.filter((file) => file.vaultId === undefined),
+          t,
+        ),
+      ],
     },
     {
       id: "inventory",
@@ -280,8 +294,8 @@ export function buildSystemInfoSections(
           value: String(inventory.vaultsTotal),
         },
         {
-          id: "vaults_open",
-          label: t("modal.info.field.vaults_open"),
+          id: "vaults_unlocked",
+          label: t("modal.info.field.vaults_unlocked"),
           value: String(inventory.vaultsOpen),
         },
         {
@@ -333,8 +347,8 @@ export function buildSystemInfoSections(
           value: yesNo(t, ui.vault_list_show_view_button),
         },
         {
-          id: "show_header_more_button",
-          label: t("modal.info.field.show_header_more_button"),
+          id: "vault_list_show_header_more_button",
+          label: t("modal.info.field.vault_list_show_header_more_button"),
           value: yesNo(t, ui.vault_list_show_header_more_button),
         },
         {
@@ -416,19 +430,19 @@ export function buildSystemInfoSections(
           }),
         },
         {
-          id: "password_vault_length",
-          label: t("modal.info.field.password_vault_length"),
+          id: "password_generated_vault_length",
+          label: t("modal.info.field.password_generated_vault_length"),
           value: t("modal.info.value.password_length", {
-            length: String(passwords.vault_length),
-            bits: String(generatedPasswordEntropyBits(passwords.vault_length)),
+            length: String(passwords.generated_vault_length),
+            bits: String(generatedPasswordEntropyBits(passwords.generated_vault_length)),
           }),
         },
         {
-          id: "password_seven_zip_length",
-          label: t("modal.info.field.password_seven_zip_length"),
+          id: "password_generated_seven_zip_length",
+          label: t("modal.info.field.password_generated_seven_zip_length"),
           value: t("modal.info.value.password_length", {
-            length: String(passwords.seven_zip_length),
-            bits: String(generatedPasswordEntropyBits(passwords.seven_zip_length)),
+            length: String(passwords.generated_seven_zip_length),
+            bits: String(generatedPasswordEntropyBits(passwords.generated_seven_zip_length)),
           }),
         },
       ],
@@ -479,9 +493,9 @@ export function buildSystemInfoSections(
           ? []
           : [
               {
-                id: "encrypted_vaults_folder",
-                label: t("modal.info.field.encrypted_vaults_folder"),
-                value: yesNo(t, unlockedFolders.encrypted_vaults),
+                id: "unlocked_folders_when_encrypted",
+                label: t("modal.info.field.unlocked_folders_when_encrypted"),
+                value: yesNo(t, unlockedFolders.when_encrypted),
               },
             ]),
         once(
