@@ -211,10 +211,10 @@ describe("job rpc", () => {
 
   it("stops the job it names, saying who asked", async () => {
     native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { running: true } }));
-    const { rpcJobCancel } = await import("../rpc");
-    await expect(rpcJobCancel("job-1", "user")).resolves.toBeUndefined();
+    const { rpcJobStop } = await import("../rpc");
+    await expect(rpcJobStop("job-1", "user")).resolves.toBeUndefined();
     expect(native.invoke).toHaveBeenCalledWith(
-      "job_cancel",
+      "job_stop",
       JSON.stringify({ job: "job-1", by: "user" }),
     );
   });
@@ -243,11 +243,11 @@ describe("job rpc", () => {
           },
         }),
       );
-    const { rpcBackupSave, rpcVaultExportToFolder } = await import("../rpc");
+    const { rpcBackupWrite, rpcVaultExportToFolder } = await import("../rpc");
     await expect(
       rpcVaultExportToFolder("notes", { format: "store_zip" }, "/upriv-saf-tree/picked", "job-2"),
     ).resolves.toEqual({ path: "/upriv-saf-tree/picked/Notes.zip", size: 10, unreadable: [] });
-    await rpcBackupSave("notes", "job-3");
+    await rpcBackupWrite("notes", "job-3");
     expect(JSON.parse(native.invoke.mock.calls[0][1] as string)).toMatchObject({
       id: "notes",
       destDir: "/upriv-saf-tree/picked",
@@ -255,7 +255,7 @@ describe("job rpc", () => {
     });
     expect(native.invoke).toHaveBeenNthCalledWith(
       2,
-      "backup_save",
+      "backup_write",
       JSON.stringify({ id: "notes", job: "job-3" }),
     );
   });
@@ -264,7 +264,7 @@ describe("job rpc", () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({
         ok: true,
-        result: { path: "/upriv-saf-tree/picked/upriv-backups-notes.zip", size: 10 },
+        result: { path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10 },
       }),
     );
     const { rpcBackupExport } = await import("../rpc");
@@ -275,7 +275,7 @@ describe("job rpc", () => {
         "/upriv-saf-tree/picked",
         "job-4",
       ),
-    ).resolves.toEqual({ path: "/upriv-saf-tree/picked/upriv-backups-notes.zip", size: 10 });
+    ).resolves.toEqual({ path: "/upriv-saf-tree/picked/notes-backups.zip", size: 10 });
     expect(native.invoke).toHaveBeenCalledWith(
       "backup_export",
       JSON.stringify({

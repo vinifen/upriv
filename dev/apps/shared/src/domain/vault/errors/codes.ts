@@ -39,7 +39,7 @@ export const VAULT_ERROR_CODES = {
    */
   INSUFFICIENT_RAM_IMPORT: "insufficient_ram_import",
   VAULT_STORE_INVALID: "vault_store_invalid",
-  /** Corrupt `.upriv/vault_groups.toml` (list soft-fails with `invalid: true`; mutations may Err). */
+  /** A group change core refuses as it is: the window reads the groups again. */
   GROUPS_INVALID: "vault_groups_invalid",
   GROUP_NOT_FOUND: "vault_group_not_found",
   PLAIN_DESTINATION_INVALID: "plain_destination_invalid",
@@ -66,20 +66,20 @@ export const VAULT_ERROR_CODES = {
    * stays in the vault, marked in the explorer; the rest of the vault works.
    */
   FILE_UNREADABLE: "vault_file_unreadable",
-  /** No set-aside file of that name can be put back: it was put back or deleted already. */
-  HELD_NOT_FOUND: "vault_held_not_found",
+  /** No unclaimed file of that name can be put back: it was put back or deleted already. */
+  UNCLAIMED_NOT_FOUND: "vault_unclaimed_not_found",
   /**
-   * A set-aside file is a copy of a file the vault holds under the same id
+   * An unclaimed file is a copy of a file the vault holds under the same id
    * (a sync tool's copy, an earlier write): it goes back once that file is deleted.
    */
-  HELD_IN_USE: "vault_held_in_use",
+  UNCLAIMED_IN_USE: "vault_unclaimed_in_use",
   /**
    * The password opened the header, but neither index file opens: the tree
    * is lost and the files are not. The unlock window offers the rebuild.
    */
   INDEX_UNREADABLE: "vault_index_unreadable",
   /** A rebuild was asked for a vault whose header and index open. */
-  INDEX_READABLE: "vault_index_readable",
+  REBUILD_NOT_NEEDED: "vault_rebuild_not_needed",
   /**
    * A password change needs room for its largest file, twice the index, and a
    * margin (`details.needed`, `details.available`).
@@ -91,10 +91,10 @@ export const VAULT_ERROR_CODES = {
   VAULT_IMPORT_UNFINISHED: "vault_import_unfinished",
   /** The discard of an unfinished import named a vault no import is filling: it stays as it is. */
   VAULT_NOT_IMPORTING: "vault_not_importing",
-  VAULT_LOCKED: "vault_locked",
+  VAULT_OPEN_ELSEWHERE: "vault_open_elsewhere",
   MOUNT_FAILED: "vault_mount_failed",
   /** Windows directory mount needs NTFS or ReFS. exFAT and FAT cannot hold it. */
-  MOUNT_FILESYSTEM: "vault_mount_filesystem",
+  MOUNT_UNSUPPORTED: "vault_mount_unsupported",
   /** Dropped/picked `.zip` / `.7z` path is missing, relative, or unreadable. */
   IMPORT_ARCHIVE_NOT_FOUND: "import_archive_not_found",
   /**
@@ -153,6 +153,16 @@ export const VAULT_ERROR_CODES = {
    * `details.system`, `details.path`).
    */
   PLAIN_FOLDER_UNREACHABLE: "plain_folder_unreachable",
+  /**
+   * A plain-text record of this vault in `state.json` does not read: the
+   * vault does not unlock or delete until the person forgets that record.
+   */
+  PLAIN_RECORD_UNREADABLE: "plain_record_unreadable",
+  /**
+   * A newer Upriv wrote a file this call needs (`details.file`,
+   * `details.formatVersion`). Nothing touched it.
+   */
+  FILE_TOO_NEW: "file_too_new",
   /** A plain-text open with nothing selected on this device. */
   UNLOCKED_FOLDER_UNSET: "unlocked_folder_unset",
   /** No choice of the unlocked folder chain can take this vault (`details.path`). */

@@ -1,0 +1,38 @@
+/** A file core reads that a notice can name (wire `file`). */
+export type NoticeFile =
+  /** The data folder's `.upriv/settings.toml`. */
+  | "settings"
+  /** A vault's `config.toml`. */
+  | "config"
+  /** `.upriv/vault_groups.toml`. */
+  | "groups"
+  /** The data folder list in the app home. */
+  | "data_folder_list"
+  /** `.upriv/state.json`. */
+  | "state"
+  /** A vault's `persistence.json`. */
+  | "persistence";
+
+/** What core did on its own to a file it could not read. */
+export type FileNoticeKind =
+  /** The file did not parse and was renamed aside (`renamedTo`). */
+  | "quarantined"
+  /** The file was missing and was written again with its defaults. */
+  | "missing"
+  /** A record of unfinished work in `state.json` did not read; it stays as it is. */
+  | "record_unreadable";
+
+/**
+ * One notice, carried once by `vault_root_resolve` or `vault_list`
+ * (`fileNotices`). The Gate and the vault list toast each one.
+ */
+export interface FileNotice {
+  kind: FileNoticeKind;
+  file: NoticeFile;
+  /** For a vault's file. */
+  vaultId?: string;
+  /** The vault's name, when it reads. */
+  vaultName?: string;
+  /** For `quarantined`: the name the file was renamed to. */
+  renamedTo?: string;
+}

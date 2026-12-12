@@ -210,13 +210,13 @@ describe("the range of a pass count", () => {
 
   it("names how many times 8 passes it costs", () => {
     expect(say(en, passesRange(12, "en").text)).toBe(
-      "More protection than 8: 1.5 times the protection and the time to open.",
+      "More protection than 8: 1.5 times the protection and the time to unlock.",
     );
     expect(say(en, passesRange(16, "en").text)).toBe(
-      "2 times the protection and the time to open of 8 passes.",
+      "2 times the protection and the time to unlock of 8 passes.",
     );
     expect(say(ptBR, passesRange(64, "pt-BR").text)).toBe(
-      "8 vezes a proteção e o tempo para abrir de 8 passadas; uma espera longa no celular.",
+      "8 vezes a proteção e o tempo para desbloquear de 8 passadas; uma espera longa no celular.",
     );
     expect(passesRange(1, "en").tone).toBe("less-secure");
   });

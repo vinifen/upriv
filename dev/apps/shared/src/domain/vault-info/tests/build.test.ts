@@ -38,6 +38,7 @@ function dataFolder(
     device: null,
     status: "ok",
     entries,
+    tooNewCount: 0,
     deleting,
   };
 }
@@ -64,7 +65,7 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       lastOpenedAt: "2026-05-29T09:00:00.000Z",
       sessionRamBytes: 1024,
       storeBytes: 2048,
-      heldBytes: 0,
+      unclaimedBytes: 0,
       filesBytes: 1024,
       erasing: { items: 0, bytes: 0 },
       logicalFileCount: 4,
@@ -81,6 +82,8 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
       storeOpenPath: "/data/.upriv/vaults/notes/store",
       backupsOpenPath: "/data/.upriv/vaults/notes/backups",
     },
+    quarantinedFiles: [],
+    tooNew: [],
     locale: "en",
     osNames: {},
     ...overrides,
@@ -126,7 +129,7 @@ describe("buildVaultInfoSections", () => {
       }),
       t,
     );
-    expect(field(offClipboard, "clipboard")).toBe("modal.info.value.clipboard_on_close");
+    expect(field(offClipboard, "clipboard")).toBe("modal.info.value.clipboard_on_lock");
     expect(field(sections, "backup_count")).toBe("2");
     expect(field(sections, "backup_latest")).toBe("20260529120000-notes.zip");
     const tied = buildVaultInfoSections(
@@ -174,7 +177,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "hidden_locked_by_group")).toBe("modal.info.value.no");
     expect(field(sections, "last_accessed")).toBe(formatIsoDate("2026-06-01T12:00:00.000Z", "en"));
     expect(field(sections, "last_accessed_at")).toBe("2026-06-01T12:00:00.000Z");
-    expect(field(sections, "display_status")).toBe("vault.status.open");
+    expect(field(sections, "display_status")).toBe("vault.status.unlocked");
     const storage = sections.flatMap((section) => section.fields);
     expect(storage.find((entry) => entry.id === "store_path")?.openPath).toBe(
       "/data/.upriv/vaults/notes/store",
@@ -189,7 +192,7 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "unlocked_folder_choice")).toBe("SSD");
     expect(field(sections, "unlocked_folder_path")).toBe("/mnt/ssd/upriv-unlocked/Notes");
     expect(field(sections, "unlocked_folder_mounted")).toBe("modal.info.value.yes");
-    expect(field(sections, "unlocked_folder_encrypted")).toBe(
+    expect(field(sections, "unlocked_folder_when_encrypted")).toBe(
       "modal.info.value.encrypted_switch.inherit",
     );
     const plain = buildVaultInfoSections(
@@ -204,7 +207,7 @@ describe("buildVaultInfoSections", () => {
       snapshot({ vault: vaultListItemFixture({ id: "notes", session: "closing" }) }),
       t,
     );
-    expect(field(sections, "display_status")).toBe("vault.status.closing");
+    expect(field(sections, "display_status")).toBe("vault.status.locking");
     expect(field(sections, "session")).toBe("modal.info.value.session.closing");
     expect(field(sections, "file_manager")).toBe("modal.info.value.not_eligible");
   });
@@ -229,7 +232,7 @@ describe("buildVaultInfoSections", () => {
       t,
       { openingVaultIds: ["notes"] },
     );
-    expect(field(sections, "display_status")).toBe("vault.status.opening");
+    expect(field(sections, "display_status")).toBe("vault.status.unlocking");
     expect(field(sections, "session")).toBe("modal.info.value.session.none");
   });
 
@@ -333,7 +336,7 @@ describe("buildVaultInfoSections", () => {
           lastOpenedAt: null,
           sessionRamBytes: null,
           storeBytes: null,
-          heldBytes: null,
+          unclaimedBytes: null,
           filesBytes: null,
           erasing: null,
           logicalFileCount: null,
@@ -385,14 +388,14 @@ describe("buildVaultInfoSections", () => {
     expect(field(sections, "display_name")).toBe(base.vault.displayName);
   });
 
-  it("shows set-aside data only for a vault that holds some", () => {
+  it("shows unclaimed data only for a vault that holds some", () => {
     const base = snapshot();
-    expect(field(buildVaultInfoSections(base, t), "held_size")).toBeUndefined();
+    expect(field(buildVaultInfoSections(base, t), "unclaimed_size")).toBeUndefined();
     const sections = buildVaultInfoSections(
-      { ...base, runtime: { ...base.runtime, heldBytes: 2048 } },
+      { ...base, runtime: { ...base.runtime, unclaimedBytes: 2048 } },
       t,
     );
-    expect(field(sections, "held_size")).toBe("2.0 KB");
+    expect(field(sections, "unclaimed_size")).toBe("2.0 KB");
   });
 
   it("shows what waits to be erased only while something does", () => {
@@ -411,6 +414,49 @@ describe("buildVaultInfoSections", () => {
     );
     expect(field(sections, "erasing")).toBe(
       `modal.info.value.erasing:${JSON.stringify({ count: 3, size: "2.0 KB" })}`,
+    );
+  });
+
+  it("names the vault's files renamed aside, loading on its own while they are listed", () => {
+    expect(field(buildVaultInfoSections(snapshot(), t), "renamed_files")).toBe(
+      "modal.info.value.renamed_files_none",
+    );
+    const names = ["config.toml.corrupt.20261211120000", "persistence.json.corrupt.1"];
+    expect(
+      field(buildVaultInfoSections(snapshot({ quarantinedFiles: names }), t), "renamed_files"),
+    ).toBe(t("modal.info.value.renamed_files", { count: 2, names: names.join(", ") }));
+    const reading = buildVaultInfoSections(snapshot({ quarantinedFiles: "reading" }), t)
+      .flatMap((section) => section.fields)
+      .find((entry) => entry.id === "renamed_files");
+    expect(reading?.loading).toBe(true);
+    expect(
+      field(buildVaultInfoSections(snapshot({ quarantinedFiles: null }), t), "renamed_files"),
+    ).toBe("—");
+  });
+
+  it("names the files a newer Upriv wrote that the vault needs, both header files as one line", () => {
+    expect(field(buildVaultInfoSections(snapshot(), t), "too_new_files")).toBe(
+      "modal.info.value.too_new_files_none",
+    );
+    const header = { file: "header", vaultId: "notes", formatVersion: 2, readsUpTo: 1 } as const;
+    const sections = buildVaultInfoSections(
+      snapshot({
+        tooNew: [
+          { file: "persistence", vaultId: "notes", formatVersion: 3, readsUpTo: 1 },
+          header,
+          header,
+          { file: "config", vaultId: "other", formatVersion: 2, readsUpTo: 1 },
+          { file: "state", formatVersion: 2, readsUpTo: 1 },
+        ],
+      }),
+      t,
+    );
+    expect(field(sections, "too_new_files")).toBe(
+      [
+        t("modal.info.value.too_new_file", { file: "persistence.json", version: 3, max: 1 }),
+        t("modal.info.value.too_new_file", { file: "vault.header", version: 2, max: 1 }),
+        t("modal.info.value.too_new_file", { file: "state.json", version: 2, max: 1 }),
+      ].join("\n"),
     );
   });
 
@@ -460,6 +506,7 @@ describe("buildVaultInfoSections", () => {
       status: "ok",
       entries: [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)],
       deleting: [],
+      tooNewCount: 0,
     };
     const sections = buildVaultInfoSections(
       snapshot({

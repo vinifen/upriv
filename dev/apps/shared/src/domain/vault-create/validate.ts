@@ -27,6 +27,8 @@ export type CreateVaultValidationCode =
   | "import_file_missing"
   | "import_zip_pending"
   | "import_zip_rejected"
+  /** A newer Upriv wrote the store the chosen `.zip` holds. */
+  | "import_file_too_new"
   | "password_empty"
   | "password_mismatch"
   /**
@@ -52,14 +54,14 @@ export type CreateVaultValidationCode =
 export interface CreateVaultLists {
   /** This device; `null` while unknown. */
   here: HereDevice | null;
-  /** The app's unlocked folders: what Use the app's gives the new vault on this device. */
+  /** The app's unlocked folders: what As System settings gives the new vault on this device. */
   appUnlocked: AppUnlockedFolders;
 }
 
 /** No device known yet: no folder is missing. */
 export const NO_CREATE_VAULT_LISTS: CreateVaultLists = {
   here: null,
-  appUnlocked: { encrypted_vaults: false, devices: {} },
+  appUnlocked: { when_encrypted: false, devices: {} },
 };
 
 /**
@@ -138,9 +140,11 @@ export function validateCreateVaultStep(
           draft.importShape !== "directory" &&
           draft.importFileName.trim().toLowerCase().endsWith(".zip")
         ) {
-          if (draft.importZipProbeFailed) errors.push("import_zip_rejected");
-          else if (!draft.zipLayout && !draft.importZipRejected) errors.push("import_zip_pending");
-          else if (draft.importZipRejected && draft.importExtract) {
+          if (draft.importZipProbeFailed) {
+            errors.push(draft.importZipTooNew ? "import_file_too_new" : "import_zip_rejected");
+          } else if (!draft.zipLayout && !draft.importZipRejected) {
+            errors.push("import_zip_pending");
+          } else if (draft.importZipRejected && draft.importExtract) {
             errors.push("import_zip_rejected");
           }
         }

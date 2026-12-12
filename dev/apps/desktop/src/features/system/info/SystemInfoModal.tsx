@@ -4,7 +4,7 @@ import { Button, ContentSkeleton, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { APP_VERSION, getAppVersion, getSessionAppVersion } from "@/lib";
-import { useDeviceService, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
 import { buildSystemInfoSections, type VaultGroup, type VaultListItem } from "@upriv/shared";
 import { useOsNames, useSystemInfoData, useVaultRootIntegrityClose } from "@upriv/shared/react";
 import { InfoFieldList } from "./InfoFieldList";
@@ -41,6 +41,7 @@ export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoMod
     vaultRootService,
     deviceService,
     osNames: useOsNames(),
+    tooNew: useTooNew(),
     getVersion,
     showHiddenVaults,
   });

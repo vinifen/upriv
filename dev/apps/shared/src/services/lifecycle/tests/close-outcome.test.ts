@@ -3,6 +3,7 @@ import {
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
   parseCloseVaultOutcome,
+  persistenceSkippedToastKey,
 } from "../VaultLifecycleService";
 
 describe("parseCloseVaultOutcome", () => {
@@ -17,6 +18,7 @@ describe("parseCloseVaultOutcome", () => {
         backupKept: 1,
         plain: null,
         outsideBackups: true,
+        persistenceSkipped: null,
       }),
     ).toEqual({
       backupFailed: false,
@@ -27,7 +29,20 @@ describe("parseCloseVaultOutcome", () => {
       backupKept: 1,
       plain: null,
       outsideBackups: true,
+      persistenceSkipped: null,
     });
+  });
+
+  it("reads a close that left the records as they were", () => {
+    expect(parseCloseVaultOutcome({ outsideBackups: null }).outsideBackups).toBeNull();
+    expect(parseCloseVaultOutcome({ outsideBackups: false }).outsideBackups).toBe(false);
+    expect(parseCloseVaultOutcome({ persistenceSkipped: "too_new" }).persistenceSkipped).toBe(
+      "too_new",
+    );
+    expect(parseCloseVaultOutcome({ persistenceSkipped: "io_error" }).persistenceSkipped).toBe(
+      "io_error",
+    );
+    expect(parseCloseVaultOutcome({ persistenceSkipped: "other" }).persistenceSkipped).toBeNull();
   });
 
   it("reads a failed backup with an unknown reason as other, and drops what it does not know", () => {
@@ -55,7 +70,8 @@ describe("parseCloseVaultOutcome", () => {
         backupFolder: null,
         backupKept: 0,
         plain: null,
-        outsideBackups: false,
+        outsideBackups: null,
+        persistenceSkipped: null,
       });
     }
   });
@@ -63,10 +79,12 @@ describe("parseCloseVaultOutcome", () => {
 
 describe("close backup toasts", () => {
   it("names a toast for each reason and each failure", () => {
-    expect(closeBackupReasonToastKey("rewritten")).toBe("toast.backup_on_close.rewritten");
-    expect(closeBackupReasonToastKey("missing")).toBe("toast.backup_on_close.missing");
-    expect(closeBackupReasonToastKey("first")).toBe("toast.backup_on_close.first");
-    expect(backupCloseFailureToastKey(null)).toBe("toast.backup_on_close_failed");
-    expect(backupCloseFailureToastKey("disk_full")).toBe("toast.backup_on_close_failed.disk_full");
+    expect(closeBackupReasonToastKey("rewritten")).toBe("toast.backup_on_lock.rewritten");
+    expect(closeBackupReasonToastKey("missing")).toBe("toast.backup_on_lock.missing");
+    expect(closeBackupReasonToastKey("first")).toBe("toast.backup_on_lock.first");
+    expect(backupCloseFailureToastKey(null)).toBe("toast.backup_on_lock_failed");
+    expect(backupCloseFailureToastKey("disk_full")).toBe("toast.backup_on_lock_failed.disk_full");
+    expect(persistenceSkippedToastKey("too_new")).toBe("toast.lock_skipped_records.too_new");
+    expect(persistenceSkippedToastKey("io_error")).toBe("toast.lock_skipped_records.unreadable");
   });
 });

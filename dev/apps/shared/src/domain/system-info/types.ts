@@ -1,5 +1,6 @@
 import type { AppSettingsConfig } from "../app-settings";
 import type { DeviceInfo, OsNames } from "../device";
+import type { TooNewFile } from "../too-new";
 import type { DataFolderListView, AppDistribution, VaultRootResolveResult } from "../vault-root";
 
 /**
@@ -24,6 +25,14 @@ export interface SystemInfoSnapshot {
    * while core walks it, `null` when the measure failed.
    */
   dataFolderBytes: number | null | "measuring";
+  /**
+   * The files of the data folder and of the data folder list renamed aside
+   * because they did not parse: `"reading"` while listed, `null` when the
+   * listing failed.
+   */
+  quarantinedFiles: readonly string[] | null | "reading";
+  /** The files a newer Upriv wrote, as core's latest answer carried them. */
+  tooNew: readonly TooNewFile[];
   inventory: {
     vaultsTotal: number;
     vaultsOpen: number;

@@ -84,7 +84,7 @@ impl FolderState {
             UprivError::Io(io) => Self::of_io(io),
             UprivError::PlainSpaceShort { .. } => Self::NoRoom,
             UprivError::PlainNamesUnsupported { .. } => Self::NamesUnsupported,
-            UprivError::MountFilesystemUnsupported(_) => Self::Unsupported,
+            UprivError::MountUnsupported(_) => Self::Unsupported,
             UprivError::FolderPathRefused { .. } => Self::Refused,
             other => {
                 let class = classify_write_failure(other);

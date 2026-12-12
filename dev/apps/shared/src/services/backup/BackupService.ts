@@ -2,7 +2,7 @@ import type {
   BackupDeleteOutcome,
   VaultBackupEntry,
   VaultBackupListing,
-  VaultBackupSaved,
+  VaultBackupWritten,
 } from "../../domain/backups";
 import type { VaultPathWriteResult } from "./pathWriteResult";
 
@@ -28,26 +28,27 @@ export interface BackupService {
    * `input.job` (`backup_delete`, on the delete lane). Each zip is recorded
    * and set aside before it is overwritten, so one a crash or a quit cut off
    * lists as not fully deleted until Continue or Delete now finishes it. A
-   * quit stops it where it is (`job_cancelled`).
+   * quit stops it where it is (`job_stopped`).
    */
   deleteBackups(vaultId: string, input: BackupDeleteInput): Promise<BackupDeleteOutcome>;
-  promoteToSave(vaultId: string, key: string): Promise<void>;
+  /** Pin a standard backup: it moves into Saves (`backup_save`). */
+  save(vaultId: string, key: string): Promise<void>;
   /** Name a backup, which pins it, or take its name away (`""`). Returns it as it is now. */
   renameBackup(vaultId: string, key: string, name: string): Promise<VaultBackupEntry>;
   /** Stop listing a folder that cannot be reached; its files stay where they are. */
   forgetFolder(vaultId: string, folder: string): Promise<void>;
   /**
    * Zip the closed vault straight into Saves where its backups go, as the job
-   * `job`. Refused while it is open or busy. Rejects with `job_cancelled` after
-   * `JobService.cancel`.
+   * `job`. Refused while it is open or busy. Rejects with `job_stopped` after
+   * `JobService.stop`.
    */
-  saveNow(vaultId: string, job: string): Promise<VaultBackupSaved>;
+  saveNow(vaultId: string, job: string): Promise<VaultBackupWritten>;
   /**
    * Copy the backups named by `keys` into the folder `destDir`, as the job
    * `job`: one as a packaged zip named as `backupExportFilename` says,
    * several as one zip of those. Core takes the next free number when the
-   * name is in the folder. Rejects with `job_cancelled` after
-   * `JobService.cancel`, and leaves no file.
+   * name is in the folder. Rejects with `job_stopped` after
+   * `JobService.stop`, and leaves no file.
    */
   exportTo(
     vaultId: string,

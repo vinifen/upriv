@@ -11,10 +11,10 @@ import { useRunningWork } from "@/lib/runningWork";
 /** Each vault's line in the quit window, with the same words as its row. */
 const QUIT_STAGE_LABEL: Record<QuitCloseStage, I18nKey> = {
   waiting: "vault.status.queued",
-  flush: "vault.status.closing",
+  flush: "vault.status.locking",
   erase: "vault.status.erasing",
   backup: "vault.status.backing_up",
-  closed: "vault.status.closed",
+  closed: "vault.status.locked",
 };
 
 /**
@@ -34,8 +34,8 @@ function useWorkReport(): void {
  * running, each with Stop, then closes the open vaults with their backups,
  * one line per vault with its step (`useQuitClose`, the same words as its row).
  * With no vault open and no work running it says Upriv is quitting, and offers
- * Close now only once that takes longer than a moment: core may still be
- * overwriting a plain-text export a stop left, and Close now leaves the rest of
+ * Quit now only once that takes longer than a moment: core may still be
+ * overwriting a plain-text export a stop left, and Quit now leaves the rest of
  * that file to the next launch.
  * Nothing in it has a time limit; Close now is there while anything runs. It asks first in
  * the same window as a vault's Close now, with the same "Don't ask again",
@@ -73,9 +73,11 @@ export function QuitClosingOverlay() {
     closeNow();
   };
 
-  const waiting = active && !now && items.length > 0;
+  const vaultsOpen = closes.length > 0;
+  const workRunning = items.length > 0;
+  const waiting = active && !now && workRunning;
   // No vault was open and no work runs: only a wipe in core can still hold the quit.
-  const quittingOnly = !waiting && closes.length === 0;
+  const quittingOnly = !waiting && !vaultsOpen;
   const lingering = useElapsed(active && quittingOnly ? startedAt : null)?.visible ?? false;
 
   return (
@@ -83,7 +85,7 @@ export function QuitClosingOverlay() {
       <Modal
         open={active}
         title={t(
-          waiting ? "quit.work.title" : quittingOnly ? "quit.quitting.title" : "quit.closing.title",
+          waiting ? "quit.work.title" : quittingOnly ? "quit.quitting.title" : "quit.locking.title",
         )}
         titleIcon={waiting ? "clock" : quittingOnly ? "close" : "lock"}
         onClose={() => {}}
@@ -93,7 +95,7 @@ export function QuitClosingOverlay() {
           now || (quittingOnly && !lingering) ? undefined : (
             <div className="flex justify-end">
               <Button variant="danger" size="md" onClick={requestCloseNow}>
-                {t("quit.close_now")}
+                {t(vaultsOpen ? "quit.lock_now" : "quit.quit_now")}
               </Button>
             </div>
           )
@@ -101,7 +103,9 @@ export function QuitClosingOverlay() {
       >
         {waiting ? (
           <div className="space-y-3">
-            <p className="text-sm leading-relaxed text-on-surface-variant">{t("quit.work.body")}</p>
+            <p className="text-sm leading-relaxed text-on-surface-variant">
+              {t(vaultsOpen ? "quit.work.body" : "quit.work.body_no_vault")}
+            </p>
             <ul className="space-y-2">
               {items.map((item) => (
                 <li
@@ -122,10 +126,10 @@ export function QuitClosingOverlay() {
               ))}
             </ul>
           </div>
-        ) : closes.length > 0 ? (
+        ) : vaultsOpen ? (
           <div className="space-y-3" aria-busy="true">
             <p className="text-sm leading-relaxed text-on-surface-variant">
-              {t(now ? "quit.closing.body_now" : "quit.closing.body")}
+              {t(now ? "quit.locking.body_now" : "quit.locking.body")}
             </p>
             <ul className="space-y-2">
               {closes.map((vault) => (
@@ -163,7 +167,7 @@ export function QuitClosingOverlay() {
         )}
       </Modal>
       <CloseNowModal
-        target={confirming ? { kind: "quit" } : null}
+        target={confirming ? { kind: "quit", vaultsOpen, workRunning } : null}
         asks={asks}
         onCancel={() => setConfirming(false)}
         onConfirm={confirmCloseNow}

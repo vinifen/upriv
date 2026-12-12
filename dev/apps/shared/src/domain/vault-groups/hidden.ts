@@ -6,7 +6,7 @@ export function vaultIdsInHiddenGroups(groups: readonly VaultGroup[]): string[] 
   const seen = new Set<string>();
   for (const group of groups) {
     if (!group.hidden) continue;
-    for (const id of group.groupedVaults) {
+    for (const id of group.vaults) {
       if (seen.has(id)) continue;
       seen.add(id);
       ids.push(id);
@@ -16,7 +16,7 @@ export function vaultIdsInHiddenGroups(groups: readonly VaultGroup[]): string[] 
 }
 
 export function isVaultInHiddenGroup(groups: readonly VaultGroup[], vaultId: string): boolean {
-  return groups.some((group) => group.hidden && group.groupedVaults.includes(vaultId));
+  return groups.some((group) => group.hidden && group.vaults.includes(vaultId));
 }
 
 export function isHiddenGroup(groups: readonly VaultGroup[], groupId: string): boolean {
@@ -37,7 +37,7 @@ export function vaultIdsUnhiddenByGroups(
     if (!group.hidden) continue;
     const updated = nextById.get(group.id);
     if (!updated || updated.hidden) continue;
-    for (const id of updated.groupedVaults) {
+    for (const id of updated.vaults) {
       if (seen.has(id)) continue;
       seen.add(id);
       ids.push(id);

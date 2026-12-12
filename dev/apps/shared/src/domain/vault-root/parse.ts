@@ -1,5 +1,7 @@
 import { RpcError } from "../core-rpc/errors";
 import { parseOsNames } from "../device";
+import { parseFileNotices, type FileNotice } from "../file-notices";
+import { parseTooNewFiles, type TooNewFile } from "../too-new";
 import {
   DATA_FOLDER_LIST,
   parseChoiceName,
@@ -38,10 +40,15 @@ function parseSource(value: unknown): VaultRootResolveSource | null {
   return value === "explicit" || value === "default" || value === "row" ? value : null;
 }
 
-function relocateFields(record: Record<string, unknown>): {
+/** What every answer of `vault_root_resolve` carries. */
+function answerFields(record: Record<string, unknown>): {
   relocateNotice?: VaultRootRelocateNotice;
   relocatePath?: string;
+  fileNotices: FileNotice[];
+  tooNew: TooNewFile[];
 } {
+  const fileNotices = parseFileNotices(record.fileNotices);
+  const tooNew = parseTooNewFiles(record.tooNew);
   const notice = record.relocateNotice;
   const relocatePath = record.relocatePath;
   if (
@@ -49,9 +56,9 @@ function relocateFields(record: Record<string, unknown>): {
     typeof relocatePath === "string" &&
     relocatePath.trim().length > 0
   ) {
-    return { relocateNotice: notice, relocatePath };
+    return { relocateNotice: notice, relocatePath, fileNotices, tooNew };
   }
-  return {};
+  return { fileNotices, tooNew };
 }
 
 export function parseVaultRootPrivateRoot(value: unknown): VaultRootPrivateRoot | undefined {
@@ -66,13 +73,13 @@ function isAppDistribution(value: unknown): value is AppDistribution {
 /** Parse `vault_root_resolve`. Shared by desktop and mobile RPC. */
 export function parseVaultRootResolve(raw: unknown): VaultRootResolveResult {
   const record = asRecord(raw, "vault_root_resolve");
-  const relocate = relocateFields(record);
+  const answer = answerFields(record);
   if (record.status === "found") {
     const source = parseSource(record.source);
     if (typeof record.rootPath !== "string" || !source) {
       throw new RpcError(INVALID_RESPONSE, "vault_root_resolve: invalid found", raw);
     }
-    return { status: "found", rootPath: record.rootPath, source, ...relocate };
+    return { status: "found", rootPath: record.rootPath, source, ...answer };
   }
   if (record.status === "needs_setup") {
     if (typeof record.defaultRootAnchor !== "string" || !isAppDistribution(record.distribution)) {
@@ -83,7 +90,7 @@ export function parseVaultRootResolve(raw: unknown): VaultRootResolveResult {
       defaultRootAnchor: record.defaultRootAnchor,
       distribution: record.distribution,
       ended: parseEnded(record.ended),
-      ...relocate,
+      ...answer,
     };
   }
   if (record.status === "selected_failed") {
@@ -96,7 +103,7 @@ export function parseVaultRootResolve(raw: unknown): VaultRootResolveResult {
       choice,
       reason: parseFolderState(record.reason),
       ended: parseEnded(record.ended),
-      ...relocate,
+      ...answer,
     };
   }
   throw new RpcError(INVALID_RESPONSE, "vault_root_resolve: unknown status", raw);
@@ -121,6 +128,15 @@ export function parseDataFolderSize(raw: unknown): number {
     throw new RpcError(INVALID_RESPONSE, "data_folder_size: bytes is not a size", raw);
   }
   return bytes;
+}
+
+/** Parse `quarantined_file_list`: the names of the files renamed aside. */
+export function parseQuarantinedFiles(raw: unknown): string[] {
+  const { names } = asRecord(raw, "quarantined_file_list");
+  if (!Array.isArray(names) || !names.every((name) => typeof name === "string")) {
+    throw new RpcError(INVALID_RESPONSE, "quarantined_file_list: names is not a list", raw);
+  }
+  return names;
 }
 
 /** Parse `data_folder_apply`. */

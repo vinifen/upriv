@@ -22,17 +22,19 @@
 //! | No block, no sampled blob newer than both header files | `wrong_password` | Nothing |
 //! | No block and a newer sampled blob, or no header file reads | `vault_header_unreadable` | Nothing |
 //!
-//! Only a failed unlock samples: the first 72 bytes of up to
+//! Only a failed unlock samples: the first 76 bytes of up to
 //! [`SAMPLED_BLOBS`] blobs of `data/` ([`super::key_copy`]). A sampled blob is
 //! newer when it carries this vault's content identity and a generation above
-//! the one compared. A pass that has not ended leaves key copies behind the
+//! the one compared; one a newer Upriv wrote answers
+//! [`crate::error::UprivError::FileTooNew`]. A pass that has not ended leaves key copies behind the
 //! header, never above it, so it never reads as a newer blob. Nothing is
 //! written before a header and an index open together.
 
 use std::path::{Path, PathBuf};
 
 use super::header::{
-    read_header_files, HeaderBlock, HeaderKdf, HeaderRead, HeaderSlot, VaultHeader,
+    read_header_files, refuse_newer_header, HeaderBlock, HeaderKdf, HeaderRead, HeaderSlot,
+    VaultHeader,
 };
 use super::index::{load_index_files, IndexPair, LoadedIndex, VaultIndex, DATA_DIR_NAME};
 use super::kdf::Kek;
@@ -154,6 +156,7 @@ pub(crate) fn unlock(
     previous: PreviousCopies,
 ) -> Result<Unlock> {
     let files = read_header_files(store_dir);
+    refuse_newer_header(&files)?;
     let parsed: Vec<(HeaderSlot, &[u8], &VaultHeader)> = files
         .iter()
         .filter_map(HeaderRead::present)
@@ -250,7 +253,7 @@ pub(crate) fn unlock(
             .map(|(_, _, header)| header.newest_generation())
             .max()
             .unwrap_or(0);
-        return match sample_newer(store_dir, identity, newest) {
+        return match sample_newer(store_dir, identity, newest)? {
             Some(_) => Err(UprivError::VaultHeaderUnreadable),
             None => Err(UprivError::WrongPassword),
         };
@@ -265,7 +268,7 @@ pub(crate) fn unlock(
             index: None,
         }));
     }
-    match sample_newer(store_dir, identity, candidate.block.generation) {
+    match sample_newer(store_dir, identity, candidate.block.generation)? {
         None => Ok(Unlock::IndexLost(IndexLost {
             header: candidate.header.clone(),
             keys,
@@ -277,7 +280,7 @@ pub(crate) fn unlock(
             // their key copy it is the vault's current one, and the header
             // can come back from the key copies; otherwise it is an earlier
             // password of this vault.
-            let opens = read_key_copy(&newer)
+            let opens = read_key_copy(&newer)?
                 .map(|copy| -> Result<bool> {
                     Ok(keks
                         .of(&copy.prefix.kdf)?
@@ -344,20 +347,25 @@ fn repair_header_twin(
 
 /// The newest of up to [`SAMPLED_BLOBS`] blobs of `data/` whose key copy is
 /// this vault's and above `generation`, by its path.
-fn sample_newer(store_dir: &Path, identity: uuid::Uuid, generation: u32) -> Option<PathBuf> {
-    sample(store_dir)
+fn sample_newer(
+    store_dir: &Path,
+    identity: uuid::Uuid,
+    generation: u32,
+) -> Result<Option<PathBuf>> {
+    Ok(sample(store_dir)?
         .into_iter()
         .filter(|(_, prefix)| prefix.identity == identity && prefix.generation > generation)
         .max_by_key(|(_, prefix)| prefix.generation)
-        .map(|(path, _)| path)
+        .map(|(path, _)| path))
 }
 
 /// The key copy prefixes of up to [`SAMPLED_BLOBS`] blobs of `data/`, each
-/// with its path. A blob whose first bytes are no key copy is skipped.
-pub(crate) fn sample(store_dir: &Path) -> Vec<(PathBuf, KeyCopyPrefix)> {
+/// with its path. A blob whose first bytes are no key copy is skipped; one
+/// a newer Upriv wrote answers [`UprivError::FileTooNew`] (kind `blob`).
+fn sample(store_dir: &Path) -> Result<Vec<(PathBuf, KeyCopyPrefix)>> {
     let mut found = Vec::new();
     let Ok(shards) = crate::host_fs::read_dir(store_dir.join(DATA_DIR_NAME)) else {
-        return found;
+        return Ok(found);
     };
     for shard in shards.flatten() {
         let Ok(blobs) = crate::host_fs::read_dir(shard.path()) else {
@@ -368,15 +376,15 @@ pub(crate) fn sample(store_dir: &Path) -> Vec<(PathBuf, KeyCopyPrefix)> {
             if super::chunk::blob_file_id(&path).is_none() {
                 continue;
             }
-            if let Some(prefix) = read_prefix(&path) {
+            if let Some(prefix) = read_prefix(&path)? {
                 found.push((path, prefix));
                 if found.len() == SAMPLED_BLOBS {
-                    return found;
+                    return Ok(found);
                 }
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Most groups of key copies, by salt and cost, a header restore tries the
@@ -393,16 +401,22 @@ pub(crate) struct OpenedHeader {
 }
 
 /// The key copy prefix of every blob of `data/` that carries one, with its
-/// path. With `identity`, only that vault's.
+/// path. With `identity`, only that vault's. A key copy a newer Upriv wrote
+/// answers [`UprivError::FileTooNew`] (kind `blob`), so a rebuild over it
+/// writes nothing.
 fn key_copies(
     store_dir: &Path,
     identity: Option<uuid::Uuid>,
 ) -> Result<Vec<(PathBuf, KeyCopyPrefix)>> {
-    Ok(super::record::list_blobs(store_dir)?
-        .into_iter()
-        .filter_map(|(path, _)| read_prefix(&path).map(|prefix| (path, prefix)))
-        .filter(|(_, prefix)| identity.is_none_or(|identity| prefix.identity == identity))
-        .collect())
+    let mut copies = Vec::new();
+    for (path, _) in super::record::list_blobs(store_dir)? {
+        if let Some(prefix) = read_prefix(&path)? {
+            if identity.is_none_or(|identity| prefix.identity == identity) {
+                copies.push((path, prefix));
+            }
+        }
+    }
+    Ok(copies)
 }
 
 /// The vault's content identity, as a header file that parses gives it.
@@ -434,7 +448,7 @@ pub(crate) fn newest_key_copy(
 /// True when `password` opens the key copy of the blob at `path`. A lack of
 /// RAM fails.
 pub(crate) fn key_copy_opens(path: &Path, password: &[u8]) -> Result<bool> {
-    let Some(copy) = read_key_copy(path) else {
+    let Some(copy) = read_key_copy(path)? else {
         return Ok(false);
     };
     let mut keks = Keks {
@@ -494,7 +508,7 @@ pub(crate) fn restore_header(store_dir: &Path, password: &[u8]) -> Result<Opened
         let Some(kek) = keks.of(&prefix.kdf)? else {
             continue;
         };
-        let Some(copy) = read_key_copy(path) else {
+        let Some(copy) = read_key_copy(path)? else {
             continue;
         };
         let Ok(found) = copy.open(&kek) else {
@@ -580,11 +594,42 @@ mod tests {
             write_logical_file(&dir, &opened.keys, &mut opened.index, &path, b"body").unwrap();
         }
         flush_index(&dir, &mut opened).unwrap();
-        assert_eq!(sample(&dir).len(), SAMPLED_BLOBS);
+        assert_eq!(sample(&dir).unwrap().len(), SAMPLED_BLOBS);
         assert!(matches!(
             unlock(&dir, b"wrong", PreviousCopies::Keep),
             Err(UprivError::WrongPassword)
         ));
+    }
+
+    /// A failed unlock whose sample meets a key copy a newer Upriv wrote, and
+    /// a header restore over one, need that Upriv, and write nothing.
+    #[test]
+    fn a_key_copy_at_a_higher_number_stops_the_sample_and_the_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        write_logical_file(&dir, &opened.keys, &mut opened.index, "a.txt", b"body").unwrap();
+        flush_index(&dir, &mut opened).unwrap();
+        let (blob, _) = crate::store::record::list_blobs(&dir).unwrap().remove(0);
+        let mut bytes = crate::host_fs::read(&blob).unwrap();
+        bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
+        crate::host_fs::write(&blob, &bytes).unwrap();
+
+        let too_new = |result: Result<()>| {
+            matches!(
+                result,
+                Err(UprivError::FileTooNew {
+                    file: crate::config::tolerant::FileKind::Blob,
+                    format_version: 2
+                })
+            )
+        };
+        assert!(too_new(
+            unlock(&dir, b"wrong", PreviousCopies::Keep).map(|_| ())
+        ));
+        assert!(too_new(restore_header(&dir, PW).map(|_| ())));
+        assert_eq!(crate::host_fs::read(&blob).unwrap(), bytes);
     }
 
     /// A header and an index that open together repair the other files:
@@ -612,17 +657,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_twin_written_again_replaces_the_old_file_erased() {
+        crate::vault::wipe::overwrite_with_zeros();
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
         create_empty_store(&dir, PW, FAST_KDF).unwrap();
         let header_copy = VaultHeader::copy_path(&dir);
         crate::host_fs::write(&header_copy, b"an older header").unwrap();
         let seen = crate::test_support::keep_file(&header_copy);
-        let erase = PreviousCopies::Erase(crate::vault::wipe::WipeOptions {
-            passes: 1,
-            pattern: crate::config::vault_config::VaultWipePattern::Zeros,
-        });
-        let Ok(Unlock::Steady(unlocked)) = unlock(&dir, PW, erase) else {
+        let Ok(Unlock::Steady(unlocked)) = unlock(&dir, PW, PreviousCopies::Erase) else {
             panic!("a steady store");
         };
         assert!(unlocked.repaired);

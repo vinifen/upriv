@@ -157,6 +157,7 @@ describe("FileManagerProvider", () => {
     const { result } = renderFileManager();
     const { controller } = result.current;
     act(() => controller.openFromVault(notes));
+    controller.allowLayout("notes");
     act(() => controller.dispatchWorkspace("notes", { type: "open_file", path: "/trip.mp4" }));
     let seconds = 754;
     controller.handleLayoutFlush("notes", () =>
@@ -169,12 +170,12 @@ describe("FileManagerProvider", () => {
     const written = () => JSON.parse(String(setFileContent.mock.lastCall?.[2])).files;
 
     await act(() => controller.flushWorkspaceSnapshot("notes"));
-    expect(written()).toEqual({ "/trip.mp4": { mediaPosition: 754 } });
+    expect(written()).toEqual({ "/trip.mp4": { media_position: 754 } });
 
     seconds = 800;
     act(() => controller.dismiss("notes"));
     await act(() => controller.flushWorkspaceSnapshot("notes"));
     expect(setFileContent).toHaveBeenCalledTimes(2);
-    expect(written()).toEqual({ "/trip.mp4": { mediaPosition: 800 } });
+    expect(written()).toEqual({ "/trip.mp4": { media_position: 800 } });
   });
 });

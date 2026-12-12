@@ -17,19 +17,53 @@ use crate::session::{abandon_session, busy_vault_dirs, lock_table, open_session_
 /// The data folder in use, as its sessions name it.
 struct InUse {
     vaults: PathBuf,
+    /// Stable tree root for a phone grant mounted at the shared data path.
+    tree: Option<PathBuf>,
     /// Set once a resolve found it lost: the vaults that ended with it.
     lost: Option<Vec<String>>,
 }
 
 static IN_USE: Mutex<Option<InUse>> = Mutex::new(None);
 
-/// The data folder at `root` is in use: the vaults that open from now on
-/// belong to it. A lost data folder before it is left behind.
-pub fn data_folder_entered(root: &Path) {
-    *lock_table(&IN_USE) = Some(InUse {
-        vaults: VaultRoot::new(root).vaults_dir(),
+#[cfg(test)]
+pub(crate) fn data_folder_entered(root: &Path) -> bool {
+    mark_data_folder_entered(root, false)
+}
+
+/// Record the folder in use. Returns true on first entry, a switch or a return
+/// after a loss. Two different phone grants can be mounted at the same path.
+pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
+    let vaults = VaultRoot::new(root).vaults_dir();
+    let tree = if root == Path::new(crate::host_fs::SAF_VAULT_ROOT) {
+        crate::paths::selected_folder()
+            .ok()
+            .and_then(|path| path.to_str().map(crate::host_fs::tree_root))
+    } else {
+        None
+    };
+    let mut in_use = lock_table(&IN_USE);
+    if let Some(old) = in_use.as_ref() {
+        if !switched && old.vaults == vaults && old.tree == tree && old.lost.is_none() {
+            return false;
+        }
+        crate::config::tolerant::clear_logged();
+        crate::config::file_notices::clear_suppressions();
+        crate::runtime_state::clear_logged();
+    }
+    *in_use = Some(InUse {
+        vaults,
+        tree,
         lost: None,
     });
+    true
+}
+
+/// Key for in-memory records only. Never use this path for I/O.
+pub(super) fn vault_key(dir: &Path) -> Option<PathBuf> {
+    match dir.strip_prefix(crate::host_fs::SAF_VAULT_ROOT) {
+        Ok(relative) => Some(lock_table(&IN_USE).as_ref()?.tree.as_ref()?.join(relative)),
+        Err(_) => Some(dir.to_path_buf()),
+    }
 }
 
 /// The resolve after the data folder in use found it lost: every vault still
@@ -65,6 +99,7 @@ pub fn end_lost_sessions() -> Vec<String> {
     let Some(InUse {
         vaults,
         lost: Some(ended),
+        ..
     }) = in_use.as_mut()
     else {
         return Vec::new();
@@ -94,6 +129,7 @@ pub(crate) fn lost_work_runs() -> bool {
         Some(InUse {
             vaults,
             lost: Some(_),
+            ..
         }) => vaults.clone(),
         _ => return false,
     };
@@ -164,6 +200,38 @@ mod tests {
         data_folder_entered(&lost_root);
         assert!(end_lost_sessions().is_empty());
         drop(crate::session::take_session(&other).unwrap());
+        forget_data_folder_in_use();
+    }
+
+    #[test]
+    fn a_seal_is_scoped_to_the_phone_tree_even_with_the_same_mount_and_id() {
+        let _turn = one_data_folder_at_a_time();
+        let root = VaultRoot::new(crate::host_fs::SAF_VAULT_ROOT);
+        let dir = root.vault_dir("notes").unwrap();
+        let mount = |uri: &str| {
+            *lock_table(&IN_USE) = Some(InUse {
+                vaults: root.vaults_dir(),
+                tree: Some(crate::host_fs::tree_root(uri)),
+                lost: None,
+            });
+        };
+        mount("content://test/a");
+        let first = vault_key(&dir).unwrap();
+        mount("content://test/b");
+        assert_ne!(vault_key(&dir).unwrap(), first);
+        mount("content://test/a");
+        assert_eq!(vault_key(&dir).unwrap(), first);
+        forget_data_folder_in_use();
+    }
+
+    #[test]
+    fn repeated_probes_skip_cleanup_but_a_remounted_folder_needs_it() {
+        let _turn = one_data_folder_at_a_time();
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(data_folder_entered(tmp.path()));
+        assert!(!data_folder_entered(tmp.path()));
+        assert!(mark_data_folder_entered(tmp.path(), true));
+        assert!(!data_folder_entered(tmp.path()));
         forget_data_folder_in_use();
     }
 

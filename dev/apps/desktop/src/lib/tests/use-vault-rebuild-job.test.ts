@@ -21,10 +21,10 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
+function jobs(): JobService & { stop: ReturnType<typeof vi.fn> } {
   return {
     status: async () => null,
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: async () => false,
     hurry: async () => false,
   };
@@ -48,7 +48,7 @@ const REBUILT: VaultRebuildResult = {
   headerRestored: true,
   treeRebuilt: true,
   files: 12,
-  setAside: 1,
+  unclaimed: 1,
   copy: null,
   copySkipped: "no_room",
   storageReset: false,
@@ -107,7 +107,7 @@ describe("useVaultRebuildJob", () => {
     expect(service.rebuildIndex).toHaveBeenCalledTimes(1);
   });
 
-  it("stops through job_cancel and reports a stop, not a failure", async () => {
+  it("stops through job_stop and reports a stop, not a failure", async () => {
     const run = deferred();
     const service = jobs();
     const on = events();
@@ -120,9 +120,9 @@ describe("useVaultRebuildJob", () => {
     });
     const id = result.current.job?.id;
     act(() => result.current.stop());
-    expect(service.cancel).toHaveBeenCalledWith(id, "user");
+    expect(service.stop).toHaveBeenCalledWith(id, "user");
 
-    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped")));
+    await act(async () => run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledWith({ vaultId: "notes" });
     expect(on.onFailed).not.toHaveBeenCalled();

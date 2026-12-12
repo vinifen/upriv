@@ -9,13 +9,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useAppSettingsService, useDeviceService } from "@/platform/services";
+import { useAppSettingsService, useDeviceService, useServices } from "@/platform/services";
 import { I18nProvider, useTranslation } from "@/i18n";
 import { applyDocumentTheme } from "@/theme";
 import {
   DEFAULT_PASSWORD_SETTINGS,
   NO_LISTS_SAVED,
   createDefaultAppSettings,
+  holdsTooNew,
   isEmptyAppListChanges,
   normalizeAppSettings,
   RpcError,
@@ -55,11 +56,14 @@ interface AppSettingsContextValue {
    * `onDisk: false` — Gate must offer Retry instead of looking ready.
    */
   settingsLoadFailed: boolean;
-  /** True when the last load came from on-disk settings.toml (not bootstrap defaults). */
+  /**
+   * True when a data folder is in use (its settings.toml, or the defaults
+   * standing in for one a newer Upriv wrote), not bootstrap defaults.
+   */
   settingsOnDisk: boolean;
   /**
-   * Bumped after vault-root setup/repair/recovery **or** mid-session root integrity
-   * failure on persist — `VaultRootGate` re-resolves on this.
+   * Bumped after a data folder is set up or switched, **or** when a call finds
+   * the data folder gone — `VaultRootGate` re-resolves on this.
    */
   vaultRootEpoch: number;
   /** Save `next`; resolves with what a list change left beyond `settings.toml`. */
@@ -75,8 +79,8 @@ interface AppSettingsContextValue {
    */
   adoptDataFolder: () => Promise<void>;
   /**
-   * Mid-session vault-root A/B failure outside Settings save (e.g. Logs list):
-   * bump Gate epoch, reload settings, toast. Caller closes its own modal.
+   * A data folder found gone or unreachable outside Settings save (e.g. Logs
+   * list): bump Gate epoch, reload settings, toast. Caller closes its own modal.
    */
   reportVaultRootIntegrityFailure: (error: unknown) => Promise<void>;
   /** Latest settings including in-flight patch results (sync; bypasses React render lag). */
@@ -118,6 +122,7 @@ function SettingsPersistErrorToast({ signal, error }: { signal: number; error: u
 
 export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const appSettingsService = useAppSettingsService();
+  const tooNewStore = useServices().tooNew;
   const device = useDeviceInfo(useDeviceService());
   const [settings, setSettings] = useState<AppSettingsConfig>(() => createDefaultAppSettings());
   /** The data folder's `[os_names]`: every window names devices by them. */
@@ -178,7 +183,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setSettingsOnDisk(loaded.onDisk);
       setOsNames(loaded.osNames);
       if (!loaded.onDisk) {
-        // First-run / incomplete: keep RAM so the Gate locale picker still works.
+        // First run: keep RAM so the Gate locale picker still works.
         // A missing `.upriv` (case B) resets via `forgetVaultRootSession` instead.
         setSettingsReady(true);
         return;
@@ -254,10 +259,11 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        // No `.upriv/settings.toml` yet (`onDisk: false`): keep UI prefs (locale,
-        // theme, …) in memory only until a data folder exists; making one stamps
-        // the locale, then we reload that data folder's TOML.
-        if (!settingsOnDiskRef.current) {
+        // No data folder yet (`onDisk: false`), or a settings.toml a newer
+        // Upriv wrote, which nothing writes: keep UI prefs (locale, theme, …)
+        // in memory only. Making a data folder stamps the locale, then we
+        // reload that data folder's TOML.
+        if (!settingsOnDiskRef.current || holdsTooNew(tooNewStore.get(), "settings")) {
           settingsRef.current = normalized;
           setSettings(normalized);
           return NO_LISTS_SAVED;
@@ -292,7 +298,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
         throw error;
       }
     },
-    [appSettingsService, applyVaultRootIntegrityFailure, reloadSettings],
+    [appSettingsService, applyVaultRootIntegrityFailure, reloadSettings, tooNewStore],
   );
 
   const replaceSettings = useCallback(

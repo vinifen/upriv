@@ -31,24 +31,24 @@ const UNLOCKED_ID_LEN: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppUnlockedChoice {
     /// `{data folder}/upriv-unlocked`.
-    Beside,
+    BesideDataFolder,
 }
 
 impl FixedChoice for AppUnlockedChoice {
     const LIST: ListKind = ListKind::Unlocked;
-    const ALL: &'static [Self] = &[Self::Beside];
+    const ALL: &'static [Self] = &[Self::BesideDataFolder];
     const DEFAULT: Selection<Self> = Selection::Nothing;
     const ALLOWS_NOTHING: bool = true;
 
     fn as_str(self) -> &'static str {
-        "beside"
+        "beside_data_folder"
     }
 }
 
 /// A vault list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaultUnlockedChoice {
-    /// Use the app's.
+    /// As System settings: the app's list.
     Inherit,
 }
 
@@ -63,12 +63,12 @@ impl FixedChoice for VaultUnlockedChoice {
     }
 }
 
-/// `[unlocked_folder] encrypted`: whether this encrypted vault gets an
+/// `[unlocked_folder] when_encrypted`: whether this encrypted vault gets an
 /// unlocked folder, on every device and whichever choice is in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EncryptedSwitch {
-    /// Follow `[unlocked_folders] encrypted_vaults`.
+    /// Follow `[unlocked_folders] when_encrypted`.
     #[default]
     Inherit,
     On,
@@ -81,7 +81,7 @@ pub enum EncryptedSwitch {
 pub struct AppUnlockedFolders {
     /// Encrypted vaults get an unlocked folder, on every device.
     #[serde(default)]
-    pub encrypted_vaults: bool,
+    pub when_encrypted: bool,
     #[serde(default, skip_serializing_if = "DeviceGroups::is_empty")]
     pub devices: DeviceGroups<AppUnlockedChoice>,
 }
@@ -99,14 +99,13 @@ fn is_true(value: &bool) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct VaultUnlockedFolder {
     #[serde(default)]
-    pub encrypted: EncryptedSwitch,
-    /// Display copy of whether this vault asks before using a new or changed
-    /// unlocked folder (`!VaultIndex::trust_unlocked_folder`). The sealed
-    /// index decides; only a save while the vault is open (or confirming the
-    /// prompt with "don't ask again") updates this copy. Written only when
-    /// `false` (default `true` is omitted).
+    pub when_encrypted: EncryptedSwitch,
+    /// Copy of whether this vault asks before using a new or changed unlocked
+    /// folder (`VaultIndex::confirm_changes`). The sealed index decides; only
+    /// a save while the vault is open (or confirming the prompt with "don't
+    /// ask again") updates this copy. Written only when `false`.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    pub confirm: bool,
+    pub confirm_changes: bool,
     #[serde(default, skip_serializing_if = "DeviceGroups::is_empty")]
     pub devices: DeviceGroups<VaultUnlockedChoice>,
 }
@@ -114,8 +113,8 @@ pub struct VaultUnlockedFolder {
 impl Default for VaultUnlockedFolder {
     fn default() -> Self {
         Self {
-            encrypted: EncryptedSwitch::default(),
-            confirm: true,
+            when_encrypted: EncryptedSwitch::default(),
+            confirm_changes: true,
             devices: DeviceGroups::default(),
         }
     }
@@ -123,10 +122,10 @@ impl Default for VaultUnlockedFolder {
 
 /// Whether an encrypted vault gets an unlocked folder.
 pub fn encrypted_folder_on(app: &AppUnlockedFolders, vault: &VaultUnlockedFolder) -> bool {
-    match vault.encrypted {
+    match vault.when_encrypted {
         EncryptedSwitch::On => true,
         EncryptedSwitch::Off => false,
-        EncryptedSwitch::Inherit => app.encrypted_vaults,
+        EncryptedSwitch::Inherit => app.when_encrypted,
     }
 }
 
@@ -189,7 +188,7 @@ fn app_selected(app: &AppUnlockedFolders, device: &ThisDevice) -> Option<Unlocke
             .row_here(device, number)
             .cloned()
             .map(UnlockedPlace::AppRow),
-        Selection::Fixed(AppUnlockedChoice::Beside) => Some(UnlockedPlace::Beside),
+        Selection::Fixed(AppUnlockedChoice::BesideDataFolder) => Some(UnlockedPlace::Beside),
         Selection::Nothing => None,
     }
 }
@@ -500,7 +499,7 @@ mod tests {
         let app = app_with(
             &here,
             vec![row(1, "/mnt/a")],
-            Selection::Fixed(AppUnlockedChoice::Beside),
+            Selection::Fixed(AppUnlockedChoice::BesideDataFolder),
         );
         let vault = VaultUnlockedFolder::default();
         assert_eq!(
@@ -588,12 +587,12 @@ mod tests {
         let mut app = AppUnlockedFolders::default();
         let mut vault = VaultUnlockedFolder::default();
         assert!(!encrypted_folder_on(&app, &vault));
-        app.encrypted_vaults = true;
+        app.when_encrypted = true;
         assert!(encrypted_folder_on(&app, &vault));
-        vault.encrypted = EncryptedSwitch::Off;
+        vault.when_encrypted = EncryptedSwitch::Off;
         assert!(!encrypted_folder_on(&app, &vault));
-        app.encrypted_vaults = false;
-        vault.encrypted = EncryptedSwitch::On;
+        app.when_encrypted = false;
+        vault.when_encrypted = EncryptedSwitch::On;
         assert!(encrypted_folder_on(&app, &vault));
     }
 
@@ -626,11 +625,11 @@ mod tests {
         let back: AppUnlockedFolders = toml::from_str(&text).unwrap();
         assert_eq!(back, app);
         let empty = toml::to_string(&VaultUnlockedFolder::default()).unwrap();
-        assert_eq!(empty.trim(), "encrypted = \"inherit\"");
-        assert!(
-            toml::from_str::<VaultUnlockedFolder>("encrypted = \"inherit\"\nshortcut = true")
-                .is_err()
-        );
+        assert_eq!(empty.trim(), "when_encrypted = \"inherit\"");
+        assert!(toml::from_str::<VaultUnlockedFolder>(
+            "when_encrypted = \"inherit\"\nshortcut = true"
+        )
+        .is_err());
     }
 
     #[test]

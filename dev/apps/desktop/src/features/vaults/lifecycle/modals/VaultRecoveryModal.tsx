@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
+  plainLeftoverHint,
   vaultRecoveryCase,
   type PlainLeftover,
   type PlainRecoveryAction,
@@ -45,6 +46,7 @@ export function VaultRecoveryModal({
   if (!open || !vault) return null;
 
   const recovery = vaultRecoveryCase(vault, leftover);
+  const leftoverHint = plainLeftoverHint(vault.displayName, leftover);
   const resume = () => onAction({ kind: "resume_store" });
   const text = (body: string) => (
     <p className="text-sm leading-relaxed text-on-surface-variant">{body}</p>
@@ -68,9 +70,7 @@ export function VaultRecoveryModal({
       );
       body = (
         <div className="space-y-3">
-          {text(
-            t("recovery.hint_plain", { name: vault.displayName, since: leftover?.since ?? "" }),
-          )}
+          {text(t(leftoverHint.key, leftoverHint.params))}
           {text(t("recovery.remove_desc"))}
         </div>
       );

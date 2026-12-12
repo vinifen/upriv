@@ -32,12 +32,9 @@ export const CLIPBOARD_CLEAR_MINUTES_MAX = 1440;
 export const DEFAULT_CLIPBOARD_CLEAR_MINUTES = 2;
 
 export type VaultSettingsSectionId = (typeof VAULT_SETTINGS_SECTIONS)[number];
-export type BackupMode = "keep_last" | "keep_all";
-export type ArchiveMode = "compress_encrypt" | "encrypt_only";
-/**
- * UI preset for how the export `.7z` is built.
- * Maps to `[seven_zip] archive_mode` + `compression_level`.
- */
+/** `[backup] retention`: whether a close removes older backups. */
+export type BackupRetention = "keep_last" | "keep_all";
+/** `[seven_zip] compression`: how much an export `.7z` is compressed. */
 export type CompressionPreset = "none" | "low" | "medium" | "high";
 
 export const COMPRESSION_PRESETS = [
@@ -47,47 +44,11 @@ export const COMPRESSION_PRESETS = [
   "high",
 ] as const satisfies readonly CompressionPreset[];
 
-/** Derive UI compression preset from persisted `[seven_zip]` fields. */
-export function compressionPresetFromSevenZip(sevenZip: {
-  archive_mode: ArchiveMode;
-  compression_level: number;
-}): CompressionPreset {
-  if (sevenZip.archive_mode === "encrypt_only") return "none";
-  const level = sevenZip.compression_level;
-  if (level <= 3) return "low";
-  if (level <= 6) return "medium";
-  return "high";
-}
+const COMPRESSIONS = new Set<unknown>(COMPRESSION_PRESETS);
 
-/** Drop orphan `compression_level` when not compressing; clamp invalid compress levels. */
-export function normalizeSevenZipSection(
-  sevenZip: VaultSettingsConfig["seven_zip"],
-): VaultSettingsConfig["seven_zip"] {
-  if (sevenZip.archive_mode === "encrypt_only") {
-    if (sevenZip.compression_level === 0) return sevenZip;
-    return { ...sevenZip, compression_level: 0 };
-  }
-  const raw = sevenZip.compression_level;
-  const level = Number.isFinite(raw) ? Math.round(raw) : 5;
-  const clamped = Math.max(1, Math.min(9, level));
-  if (clamped === sevenZip.compression_level) return sevenZip;
-  return { ...sevenZip, compression_level: clamped };
-}
-
-/** Map UI compression preset → `[seven_zip] archive_mode` + `compression_level`. */
-export function sevenZipPatchFromCompressionPreset(
-  preset: CompressionPreset,
-): Pick<VaultSettingsConfig["seven_zip"], "archive_mode" | "compression_level"> {
-  switch (preset) {
-    case "none":
-      return { archive_mode: "encrypt_only", compression_level: 0 };
-    case "low":
-      return { archive_mode: "compress_encrypt", compression_level: 1 };
-    case "medium":
-      return { archive_mode: "compress_encrypt", compression_level: 5 };
-    case "high":
-      return { archive_mode: "compress_encrypt", compression_level: 9 };
-  }
+/** A compression that is absent or unknown reads as `none`. */
+export function parseCompressionPreset(raw: unknown): CompressionPreset {
+  return COMPRESSIONS.has(raw) ? (raw as CompressionPreset) : "none";
 }
 
 const ENCRYPTED_SWITCHES = new Set<EncryptedFolderSwitch>(ENCRYPTED_FOLDER_SWITCHES);
@@ -112,12 +73,13 @@ export function normalizeVaultClipboardSection(raw: unknown): VaultSettingsConfi
 }
 
 /**
- * Normalize display name, the lists, clipboard, seven_zip, and the overwriting
- * settings: a mode that is absent or unknown reads as `keys`, Hide file sizes
- * is on unless off, and clipboard timed clearing defaults to on after 2 min.
+ * Normalize display name, the lists, clipboard, the `.7z` compression, and the
+ * overwriting settings: a mode that is absent or unknown reads as `keys`, Hide
+ * file sizes is on unless off, and clipboard timed clearing defaults to on
+ * after 2 min.
  */
 export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): VaultSettingsConfig {
-  const encrypted = config.unlocked_folder?.encrypted;
+  const encrypted = config.unlocked_folder?.when_encrypted;
   return {
     ...config,
     vault: {
@@ -130,8 +92,8 @@ export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): Vault
       hide_sizes: config.security?.hide_sizes !== false,
     },
     unlocked_folder: {
-      encrypted: encrypted && ENCRYPTED_SWITCHES.has(encrypted) ? encrypted : "inherit",
-      confirm: config.unlocked_folder?.confirm !== false,
+      when_encrypted: encrypted && ENCRYPTED_SWITCHES.has(encrypted) ? encrypted : "inherit",
+      confirm_changes: config.unlocked_folder?.confirm_changes !== false,
       devices: parseDeviceGroups(config.unlocked_folder?.devices, VAULT_UNLOCKED_LIST),
     },
     backup: {
@@ -139,7 +101,10 @@ export function normalizeVaultSettingsConfig(config: VaultSettingsConfig): Vault
       devices: parseDeviceGroups(config.backup?.devices, VAULT_BACKUP_LIST),
     },
     clipboard: normalizeVaultClipboardSection(config.clipboard),
-    seven_zip: normalizeSevenZipSection(config.seven_zip),
+    seven_zip: {
+      ...config.seven_zip,
+      compression: parseCompressionPreset(config.seven_zip?.compression),
+    },
   };
 }
 
@@ -155,8 +120,6 @@ export interface VaultStorage {
   mode: StorageMode;
   plain_files: PlainFiles;
 }
-
-export type WipePattern = "random" | "zeros";
 
 /**
  * `[auto_close] when_busy`: `wait` closes once nothing keeps the vault open (a
@@ -184,7 +147,7 @@ export interface VaultSettingsConfig {
   unlocked_folder: VaultUnlockedFolder;
   backup: {
     enabled: boolean;
-    mode: BackupMode;
+    retention: BackupRetention;
     keep_last: number;
     /** Close skips a zip when vault files match the last backup still on disk. */
     skip_unchanged: boolean;
@@ -198,11 +161,9 @@ export interface VaultSettingsConfig {
     devices: DeviceGroups<VaultBackupChoice>;
   };
   security: {
-    wipe_passes: number;
-    wipe_pattern: WipePattern;
     /**
      * Overwriting: how what the open vault lets go of leaves the disk (a
-     * deleted or replaced file, the old parts of an edited one, Set-aside data
+     * deleted or replaced file, the old parts of an edited one, Unclaimed data
      * deleted for good, the old backups a close replaces), read each time one
      * goes.
      */
@@ -231,9 +192,7 @@ export interface VaultSettingsConfig {
   };
   seven_zip: {
     encrypt_file_names: boolean;
-    archive_mode: ArchiveMode;
-    compression_level: number;
-    solid: boolean;
+    compression: CompressionPreset;
   };
   /**
    * `[importing]`: an import fills the vault and has not finished. Only core
@@ -245,9 +204,7 @@ export interface VaultSettingsConfig {
 /** Export-time 7z defaults (create persists these so export can hydrate). */
 export const DEFAULT_SEVEN_ZIP: VaultSettingsConfig["seven_zip"] = {
   encrypt_file_names: true,
-  archive_mode: "encrypt_only",
-  compression_level: 0,
-  solid: false,
+  compression: "none",
 };
 
 export function vaultSettingsEqual(a: VaultSettingsConfig, b: VaultSettingsConfig): boolean {

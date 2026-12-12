@@ -5,9 +5,11 @@ import { desktopClipboardService } from "./services/clipboardService";
 import { desktopCreateVaultService } from "./services/createVaultService";
 import { desktopDataFolderService } from "./services/dataFolderService";
 import { desktopDeviceService } from "./services/deviceService";
+import { desktopFileNoticeFeed } from "./services/fileNoticeFeed";
 import { desktopFolderListService } from "./services/folderListService";
 import { desktopJobService } from "./services/jobService";
 import { desktopLogService } from "./services/logService";
+import { desktopTooNewStore } from "./services/tooNewStore";
 import { desktopVaultFileSystemService } from "./services/vaultFileSystemService";
 import { desktopVaultGroupService } from "./services/vaultGroupService";
 import { desktopVaultLifecycleService } from "./services/vaultLifecycleService";
@@ -33,5 +35,7 @@ export function createDesktopServices(): AppServices {
     createVault: desktopCreateVaultService,
     vaultSecurity: desktopVaultSecurityService,
     clipboard: desktopClipboardService,
+    fileNotices: desktopFileNoticeFeed,
+    tooNew: desktopTooNewStore,
   };
 }

@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { isJobCancelled, newJobId, type JobProgress } from "../domain";
+import { isJobStopped, newJobId, type JobProgress } from "../domain";
 import type { JobService } from "../services";
 import { useJobProgress } from "./useJobProgress";
 
 /** A job in flight: what started it, plus its id, progress, and clock. */
 export type CoreJob<Meta extends object> = Meta & {
-  /** The job id its request carries (`job_status`, `job_cancel`). */
+  /** The job id its request carries (`job_status`, `job_stop`). */
   id: string;
   /** When core started it; `null` while it waits for its lane (queued). */
   startedAt: number | null;
@@ -63,7 +63,7 @@ export function useCoreJob<Meta extends object, Result>(
         .then(
           (result) => eventsRef.current.onDone(result, meta),
           (error: unknown) => {
-            if (isJobCancelled(error)) eventsRef.current.onCancelled(meta);
+            if (isJobStopped(error)) eventsRef.current.onCancelled(meta);
             else eventsRef.current.onFailed(error, meta);
           },
         )
@@ -78,7 +78,7 @@ export function useCoreJob<Meta extends object, Result>(
     const current = jobRef.current;
     if (!current || current.stoppingSince !== null) return;
     commit({ ...current, stoppingSince: Date.now() });
-    void jobs.cancel(current.id, "user").catch((error: unknown) => {
+    void jobs.stop(current.id, "user").catch((error: unknown) => {
       const now = jobRef.current;
       if (now?.id !== current.id) return;
       commit({ ...now, stoppingSince: null });

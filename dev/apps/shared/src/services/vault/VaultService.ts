@@ -94,7 +94,7 @@ export interface VaultService {
    * files) resolves with `stopped`. `unreadable` names the files the copy had
    * already failed to read. When no file got in, the vault is removed and the
    * answer has `removed`. A stop before the vault exists, and a quit's, reject
-   * with `job_cancelled`.
+   * with `job_stopped`.
    */
   createVault(input: CreateVaultInput, job: string): Promise<CreatedVault>;
 
@@ -108,7 +108,7 @@ export interface VaultService {
    * asks; `events.onBackup` reports how far that zip got. A stop keeps what
    * got in and resolves with `stopped`; `unreadable` names the files the copy
    * had already failed to read. A stop before the unlock rejects with
-   * `job_cancelled`, and so does a quit's. A failure once the vault is
+   * `job_stopped`, and so does a quit's. A failure once the vault is
    * unlocked seals what got in and closes it too, then rejects with its error.
    */
   importInto(
@@ -122,7 +122,7 @@ export interface VaultService {
   getSettings(vaultId: string): Promise<VaultSettingsConfig | undefined>;
 
   /**
-   * On-disk size of regular files in `store/` and `held/`. Metadata only.
+   * On-disk size of regular files in `store/` and `unclaimed/`. Metadata only.
    * `null` when the live adapter does not measure it.
    */
   diskUsage(vaultId: string): Promise<VaultDiskUsage | null>;
@@ -150,7 +150,7 @@ export interface VaultService {
    * folders outside the data folder goes too. `now` removes what is not
    * overwritten yet with no overwrite; `JobService.hurry` asks the same of
    * one running. A delete that did not finish goes on with the choice it
-   * began with. A quit stops it where it is (`job_cancelled`), and the row
+   * began with. A quit stops it where it is (`job_stopped`), and the row
    * stays `deleting`.
    */
   deleteVault(vaultId: string, input: VaultDeleteInput): Promise<VaultDeleteOutcome>;
@@ -164,8 +164,8 @@ export interface VaultService {
    * file gets the next free number (`{display_name}-upriv_2.zip`, see
    * `vaultExportToast`); nothing is replaced.
    * Every file goes in; the result names the ones kept with zeros where their
-   * data was missing or damaged. Rejects with `job_cancelled` after
-   * `JobService.cancel`.
+   * data was missing or damaged. Rejects with `job_stopped` after
+   * `JobService.stop`.
    */
   exportToFolder(
     vault: VaultRow,

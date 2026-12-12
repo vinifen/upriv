@@ -5,7 +5,11 @@ import {
   type FolderSwitch,
 } from "../../domain/folder-lists";
 import type { JobProgress } from "../../domain/jobs";
-import { parsePlainCloseSummary, type PlainCloseSummary } from "../../domain/vault-plain";
+import {
+  parsePlainCloseSummary,
+  type PlainCloseSummary,
+  type PlainRecordForget,
+} from "../../domain/vault-plain";
 import type {
   VaultOpened,
   VaultPipelineError,
@@ -30,6 +34,12 @@ export type BackupFailureReason = "disk_full" | "permission" | "other";
  */
 export type CloseBackupReason = "rewritten" | "moved" | "missing" | "first";
 
+/**
+ * Why a close left the vault's records as they were and wrote no backup: a
+ * newer Upriv wrote them, or they could not be read.
+ */
+export type PersistenceSkipped = "too_new" | "io_error";
+
 export interface CloseVaultOutcome {
   backupFailed: boolean;
   /** Why the close backup was not written. Null when it succeeded or was skipped. */
@@ -50,7 +60,9 @@ export interface CloseVaultOutcome {
    * Zips of the vault are recorded outside the data folder once the close is
    * done, as `vault_list` reads it: the row follows it with no reload.
    */
-  outsideBackups: boolean;
+  outsideBackups: boolean | null;
+  /** The close sealed the vault but skipped its records, the backup, and rotation. */
+  persistenceSkipped: PersistenceSkipped | null;
 }
 
 export const BACKUP_CLOSE_TOAST_MS = 12000;
@@ -78,6 +90,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
     backupKept?: unknown;
     plain?: unknown;
     outsideBackups?: unknown;
+    persistenceSkipped?: unknown;
   };
   const backupFailed = body.backupFailed === true;
   return {
@@ -93,30 +106,43 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
         ? body.backupKept
         : 0,
     plain: parsePlainCloseSummary(body.plain),
-    outsideBackups: body.outsideBackups === true,
+    outsideBackups: typeof body.outsideBackups === "boolean" ? body.outsideBackups : null,
+    persistenceSkipped:
+      body.persistenceSkipped === "too_new" || body.persistenceSkipped === "io_error"
+        ? body.persistenceSkipped
+        : null,
   };
+}
+
+/** The toast of a close that skipped the vault's records and its backup. */
+export function persistenceSkippedToastKey(
+  skipped: PersistenceSkipped,
+): "toast.lock_skipped_records.too_new" | "toast.lock_skipped_records.unreadable" {
+  return skipped === "too_new"
+    ? "toast.lock_skipped_records.too_new"
+    : "toast.lock_skipped_records.unreadable";
 }
 
 /** The toast that says why a close backed up files that did not change. */
 export function closeBackupReasonToastKey(
   reason: CloseBackupReason,
 ):
-  | "toast.backup_on_close.rewritten"
-  | "toast.backup_on_close.moved"
-  | "toast.backup_on_close.missing"
-  | "toast.backup_on_close.first" {
-  return `toast.backup_on_close.${reason}`;
+  | "toast.backup_on_lock.rewritten"
+  | "toast.backup_on_lock.moved"
+  | "toast.backup_on_lock.missing"
+  | "toast.backup_on_lock.first" {
+  return `toast.backup_on_lock.${reason}`;
 }
 
 export function backupCloseFailureToastKey(
   reason: BackupFailureReason | null,
 ):
-  | "toast.backup_on_close_failed.disk_full"
-  | "toast.backup_on_close_failed.permission"
-  | "toast.backup_on_close_failed" {
-  if (reason === "disk_full") return "toast.backup_on_close_failed.disk_full";
-  if (reason === "permission") return "toast.backup_on_close_failed.permission";
-  return "toast.backup_on_close_failed";
+  | "toast.backup_on_lock_failed.disk_full"
+  | "toast.backup_on_lock_failed.permission"
+  | "toast.backup_on_lock_failed" {
+  if (reason === "disk_full") return "toast.backup_on_lock_failed.disk_full";
+  if (reason === "permission") return "toast.backup_on_lock_failed.permission";
+  return "toast.backup_on_lock_failed";
 }
 
 /** Vault unlock password handoff and open/close pipelines (mock or core). */
@@ -128,7 +154,7 @@ export interface VaultLifecycleService {
   readonly closingStepCount: number;
 
   /**
-   * Unlock as the job `job`. A stop rejects with `job_cancelled` and leaves the
+   * Unlock as the job `job`. A stop rejects with `job_stopped` and leaves the
    * vault closed (a plaintext folder already being filled is wiped). Resolves
    * with the unlocked folder selections a plain-text open switched, and
    * whether the open reset the vault's storage value.
@@ -162,8 +188,8 @@ export interface VaultLifecycleService {
     decision?: AttachDecision,
   ): Promise<AttachAnswer>;
 
-  /** Forget a plain-text folder on record. Its files stay as they are. */
-  forgetPlainRecord(vaultId: string, token: string): Promise<void>;
+  /** Forget plain-text folders on record. Their files stay as they are. */
+  forgetPlainRecord(vaultId: string, forget: PlainRecordForget): Promise<void>;
 
   /** Pre-flight password check before starting a lifecycle pipeline (mock or RPC-backed). */
   validateLifecyclePassword(password: string): boolean;

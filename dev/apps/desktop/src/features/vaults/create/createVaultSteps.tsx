@@ -70,13 +70,15 @@ interface StepProps extends Partial<CreateVaultStepFocusProps> {
   onChange: (patch: Partial<CreateVaultDraft>) => void;
   /** Existing groups for deferred assignment on the General step. */
   groups?: readonly VaultGroup[];
+  /** The groups did not load: the group fields stay off. */
+  groupsUnavailable?: boolean;
   /** Show hidden groups in the assignment picker (same toggle as the vault list). */
   includeHidden?: boolean;
   /** This device: the steps edit its groups of the vault's folder lists. */
   here?: HereDevice | null;
-  /** The app's unlocked folders: what Use the app's means for a new vault. */
+  /** The app's unlocked folders: what As System settings means for a new vault. */
   appUnlocked?: AppUnlockedFolders;
-  /** The app's backup folders: what Use the app's means for a new vault. */
+  /** The app's backup folders: what As System settings means for a new vault. */
   appBackups?: AppBackupFolders;
   /** Display names already on the vault list, so a picked file can take `name 2`. */
   existingDisplayNames?: readonly string[];
@@ -270,8 +272,13 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
       {importKeepSettingsApplies(draft) ? (
         <SwitchRow
           checked={draft.importKeepSettings}
+          disabled={draft.importSettingsTooNew}
           label={t("vault.create.keep_settings")}
-          hint={t("vault.create.keep_settings_hint")}
+          hint={t(
+            draft.importSettingsTooNew
+              ? "vault.create.keep_settings_too_new"
+              : "vault.create.keep_settings_hint",
+          )}
           onChange={(importKeepSettings) => onChange({ importKeepSettings })}
         />
       ) : null}
@@ -320,6 +327,8 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               zipLayout: null,
               importZipRejected: false,
               importZipProbeFailed: false,
+              importZipTooNew: false,
+              importSettingsTooNew: false,
               ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
             });
           }}
@@ -345,6 +354,8 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               zipLayout: null,
               importZipRejected: false,
               importZipProbeFailed: false,
+              importZipTooNew: false,
+              importSettingsTooNew: false,
               password: "",
               passwordConfirm: "",
               ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,
@@ -453,7 +464,7 @@ function CreateVaultPasswordStep({
     [draft.displayName],
   );
   const passwordGen = useGeneratePassword({
-    length: passwordSettings.vault_length,
+    length: passwordSettings.generated_vault_length,
     vaultText,
     avoidPassword: draft.archivePassword,
     onGenerated: (password) => {
@@ -661,6 +672,7 @@ function CreateVaultGeneralStep({
   errors,
   onChange,
   groups = NO_VAULT_GROUPS,
+  groupsUnavailable = false,
   includeHidden = false,
   here = null,
   appBackups,
@@ -732,6 +744,7 @@ function CreateVaultGeneralStep({
         <VaultSettingsGroupSection
           groups={groups}
           includeHidden={includeHidden}
+          disabled={groupsUnavailable}
           selectedGroupId={draft.groupMode === "existing" ? draft.groupId : ""}
           newGroupName={draft.groupName}
           onSelectedGroupIdChange={(nextId) => {

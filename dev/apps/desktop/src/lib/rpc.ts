@@ -31,19 +31,21 @@ import type {
   VaultExportResult,
   VaultGroup,
   VaultGroupCreateInput,
-  VaultGroupListResult,
   VaultGroupUpdateInput,
+  VaultListAnswer,
   VaultListItem,
   VaultRebuildResult,
+  VaultRootBootstrapPrefs,
   VaultRootResolveResult,
   VaultRenameResult,
   VaultSettingsConfig,
   VaultBackupListing,
-  VaultBackupSaved,
+  VaultBackupWritten,
   VaultDeleteOutcome,
   BackupDeleteInput,
   BackupDeleteOutcome,
   MovedPath,
+  PlainRecordForget,
   PreviewKind,
 } from "@upriv/shared";
 import {
@@ -58,12 +60,13 @@ import {
   parseDataFolderSearch,
   parseDataFolderStatus,
   parseFolderStatus,
+  parseQuarantinedFiles,
   parseListsSaved,
   NO_APP_LIST_CHANGES,
   NO_VAULT_LIST_CHANGES,
   parseOsFolderAnswer,
   parseUnlockedFolderInfo,
-  parseBackupSaved,
+  parseBackupWritten,
   parseBackupDeleteOutcome,
   parseVaultDeleteOutcome,
   normalizeAppSettings,
@@ -72,7 +75,7 @@ import {
   parseDeviceInfo,
   parseOsNames,
   parseEmbeddedVaultSettings,
-  parseVaultGroupListResult,
+  parseVaultGroupList,
   parsePlainWipe,
   parseVaultGroupWire,
   parseVaultListItemWire,
@@ -274,37 +277,38 @@ export async function rpcAppSettingsSave(
   return { wrote: (raw as { wrote: boolean }).wrote, ...parseListsSaved(raw) };
 }
 
-export async function rpcVaultRootResolve(options?: {
+export async function rpcVaultRootResolve(options: {
+  bootstrap: VaultRootBootstrapPrefs;
   explicitPath?: string | null;
   binaryDir?: string | null;
 }): Promise<VaultRootResolveResult> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_RESOLVE, {
-    explicitPath: options?.explicitPath ?? null,
-    binaryDir: options?.binaryDir ?? null,
+    bootstrap: options.bootstrap,
+    explicitPath: options.explicitPath ?? null,
+    binaryDir: options.binaryDir ?? null,
   });
   return parseVaultRootResolve(raw);
 }
 
-export async function rpcDataFolderList(newList: boolean): Promise<DataFolderListView> {
-  return parseDataFolderList(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_LIST, { newList }),
-  );
+export async function rpcDataFolderList(): Promise<DataFolderListView> {
+  return parseDataFolderList(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_LIST, {}));
 }
 
 export async function rpcDataFolderSize(): Promise<number> {
   return parseDataFolderSize(await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SIZE, {}));
 }
 
+/** The files renamed aside: the vault `vaultId`'s, or the data folder's with none. */
+export async function rpcQuarantinedFileList(vaultId?: string): Promise<string[]> {
+  return parseQuarantinedFiles(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.QUARANTINED_FILE_LIST, vaultId ? { vaultId } : {}),
+  );
+}
+
 export async function rpcDataFolderApply(
   request: DataFolderApplyRequest,
 ): Promise<DataFolderApplied> {
-  const params = {
-    changes: request.changes,
-    newList: request.newList ?? false,
-    replaceIncomplete: request.replacePolicy != null,
-    replacePolicy: request.replacePolicy ?? null,
-    bootstrap: request.bootstrap,
-  };
+  const params = { changes: request.changes, bootstrap: request.bootstrap };
   return parseDataFolderApplied(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_APPLY, params),
   );
@@ -360,8 +364,8 @@ export async function rpcVaultUnlockedFolderInfo(id: string): Promise<UnlockedFo
   );
 }
 
-export async function rpcPlainRecordForget(id: string, token: string): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.PLAIN_RECORD_FORGET, { id, token });
+export async function rpcPlainRecordForget(id: string, forget: PlainRecordForget): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.PLAIN_RECORD_FORGET, { id, ...forget });
 }
 
 export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
@@ -426,18 +430,17 @@ export async function rpcLogEvent(event: AllowlistedUiLogEvent): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.LOG_EVENT, { event });
 }
 
-export async function rpcVaultGroupList(): Promise<VaultGroupListResult> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_GROUP_LIST);
-  return parseVaultGroupListResult(raw);
+export async function rpcVaultGroupList(): Promise<VaultGroup[]> {
+  return parseVaultGroupList(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_GROUP_LIST));
 }
 
 export async function rpcVaultGroupCreate(input: VaultGroupCreateInput): Promise<VaultGroup> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_GROUP_CREATE, {
     id: input.id,
     displayName: input.displayName,
-    groupedVaults: input.groupedVaults ?? [],
-    groupedVaultSort: input.groupedVaultSort,
-    groupedVaultSortDirection: input.groupedVaultSortDirection,
+    vaults: input.vaults ?? [],
+    vaultSort: input.vaultSort,
+    vaultSortDirection: input.vaultSortDirection,
     hidden: input.hidden,
   });
   if (typeof raw !== "object" || raw === null) {
@@ -456,9 +459,9 @@ export async function rpcVaultGroupUpdate(input: VaultGroupUpdateInput): Promise
     displayName: input.displayName,
     collapsed: input.collapsed,
     order: input.order,
-    groupedVaults: input.groupedVaults,
-    groupedVaultSort: input.groupedVaultSort,
-    groupedVaultSortDirection: input.groupedVaultSortDirection,
+    vaults: input.vaults,
+    vaultSort: input.vaultSort,
+    vaultSortDirection: input.vaultSortDirection,
     hidden: input.hidden,
   });
   if (typeof raw !== "object" || raw === null) {
@@ -493,18 +496,18 @@ export async function rpcVaultGroupSetCollapsed(
   return parseVaultGroupWire((raw as { group?: unknown }).group);
 }
 
-export async function rpcVaultGroupReorderGroupedVaults(
+export async function rpcVaultGroupReorderVaults(
   id: string,
-  groupedVaults: string[],
+  vaults: string[],
 ): Promise<VaultGroup> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_GROUP_REORDER_GROUPED_VAULTS, {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_GROUP_REORDER_VAULTS, {
     id,
-    groupedVaults,
+    vaults,
   });
   if (typeof raw !== "object" || raw === null) {
     throw new RpcError(
       BRIDGE_ERROR_CODES.INVALID_RESPONSE,
-      "vault_group_reorder_grouped_vaults: expected object",
+      "vault_group_reorder_vaults: expected object",
       raw,
     );
   }
@@ -533,11 +536,7 @@ export async function rpcVaultGroupReorder(
   return groups.map(parseVaultGroupWire);
 }
 
-export async function rpcVaultGroupRepair(): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_GROUP_REPAIR);
-}
-
-export async function rpcVaultList(): Promise<VaultListItem[]> {
+export async function rpcVaultList(): Promise<VaultListAnswer> {
   return parseVaultListResult(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_LIST));
 }
 
@@ -602,8 +601,10 @@ export async function rpcVaultPlainLeftover(id: string): Promise<PlainLeftover |
   return leftover;
 }
 
-export async function rpcVaultPlainRemove(id: string, job: string): Promise<PlainWipe> {
-  return parsePlainWipe(await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_REMOVE, { id, job }));
+export async function rpcVaultPlainLeftoverRemove(id: string, job: string): Promise<PlainWipe> {
+  return parsePlainWipe(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PLAIN_LEFTOVER_REMOVE, { id, job }),
+  );
 }
 
 export async function rpcVaultPlainSync(id: string): Promise<void> {
@@ -636,12 +637,12 @@ export async function rpcVaultChangePassword(
 }
 
 /** Rewrite the files an unfinished password change left, as the job `job`. */
-export async function rpcVaultPasswordChangeFinish(
+export async function rpcVaultChangePasswordFinish(
   id: string,
   password: string,
   job: string,
 ): Promise<PasswordChangeFinishResult> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_PASSWORD_CHANGE_FINISH, {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_CHANGE_PASSWORD_FINISH, {
     id,
     password,
     job,
@@ -727,7 +728,7 @@ export async function rpcVaultDiskUsage(id: string): Promise<VaultDiskUsage> {
   if (!usage) {
     throw new RpcError(
       BRIDGE_ERROR_CODES.INVALID_RESPONSE,
-      "vault_disk_usage: expected storeBytes and heldBytes",
+      "vault_disk_usage: expected storeBytes and unclaimedBytes",
       raw,
     );
   }
@@ -1003,6 +1004,7 @@ export async function rpcVaultImportProbe(params: {
   embedded: ReturnType<typeof parseEmbeddedVaultSettings>;
   carriesWorkspace: boolean;
   vaultName: string | null;
+  settingsTooNew: boolean;
 }> {
   const raw = await desktopInvokeRaw(
     CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE,
@@ -1016,6 +1018,7 @@ export async function rpcVaultImportProbe(params: {
     embedded: parseEmbeddedVaultSettings(record),
     carriesWorkspace: record.carriesWorkspace === true,
     vaultName: typeof record.vaultName === "string" ? record.vaultName : null,
+    settingsTooNew: record.settingsTooNew === true,
   };
 }
 
@@ -1054,39 +1057,39 @@ export async function rpcVaultFsRevision(id: string): Promise<number> {
   );
 }
 
-/** Raw `vault_fs_held` answer; `parseHeldItems` reads it. */
-export async function rpcVaultFsHeld(id: string): Promise<unknown> {
+/** Raw `vault_fs_unclaimed_list` answer; `parseUnclaimedItems` reads it. */
+export async function rpcVaultFsUnclaimedList(id: string): Promise<unknown> {
   return requireRecord(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD, { id }),
-    "vault_fs_held",
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_UNCLAIMED_LIST, { id }),
+    "vault_fs_unclaimed_list",
   );
 }
 
-export async function rpcVaultFsHeldRestore(
+export async function rpcVaultFsUnclaimedPutBack(
   id: string,
   names: string[],
 ): Promise<{ paths: string[]; revision: number }> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD_RESTORE, { id, names });
-  const paths = requireRecord(raw, "vault_fs_held_restore").paths;
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_UNCLAIMED_PUT_BACK, { id, names });
+  const paths = requireRecord(raw, "vault_fs_unclaimed_put_back").paths;
   if (!Array.isArray(paths) || !paths.every((path) => typeof path === "string")) {
     throw new RpcError(
       BRIDGE_ERROR_CODES.INVALID_RESPONSE,
-      "vault_fs_held_restore: expected paths",
+      "vault_fs_unclaimed_put_back: expected paths",
       raw,
     );
   }
-  return { paths, revision: requireRevision(raw, "vault_fs_held_restore") };
+  return { paths, revision: requireRevision(raw, "vault_fs_unclaimed_put_back") };
 }
 
-/** Delete set-aside items for good as the job `job`, whose Stop ends their overwrite. */
-export async function rpcVaultFsHeldDelete(
+/** Delete unclaimed items for good as the job `job`, whose Stop ends their overwrite. */
+export async function rpcVaultFsUnclaimedDelete(
   id: string,
   names: string[],
   job: string,
 ): Promise<FsDeleted> {
   return requireFsDeleted(
-    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_HELD_DELETE, { id, names, job }),
-    "vault_fs_held_delete",
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_FS_UNCLAIMED_DELETE, { id, names, job }),
+    "vault_fs_unclaimed_delete",
   );
 }
 
@@ -1412,8 +1415,8 @@ export async function rpcBackupDelete(
   );
 }
 
-export async function rpcBackupPromote(id: string, key: string): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PROMOTE, { id, key });
+export async function rpcBackupSave(id: string, key: string): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
 }
 
 export async function rpcBackupRename(
@@ -1430,8 +1433,8 @@ export async function rpcBackupFolderForget(id: string, folder: string): Promise
   await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_FORGET, { id, folder });
 }
 
-export async function rpcBackupSave(id: string, job: string): Promise<VaultBackupSaved> {
-  return parseBackupSaved(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, job }));
+export async function rpcBackupWrite(id: string, job: string): Promise<VaultBackupWritten> {
+  return parseBackupWritten(await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_WRITE, { id, job }));
 }
 
 /** Zip the whole `.upriv` into `<name>.zip` inside `destDir`, as the job `job`. */
@@ -1462,8 +1465,8 @@ export async function rpcJobStatus(job: string): Promise<JobProgress | null> {
   return parseJobStatus(await desktopInvokeRaw(CORE_RPC_COMMANDS.JOB_STATUS, { job }));
 }
 
-export async function rpcJobCancel(job: string, by: JobStopBy): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.JOB_CANCEL, { job, by });
+export async function rpcJobStop(job: string, by: JobStopBy): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.JOB_STOP, { job, by });
 }
 
 /** Delete now for the delete `job`: what is not overwritten yet goes as it is. `false` when it does not run. */

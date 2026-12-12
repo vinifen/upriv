@@ -46,7 +46,7 @@ export function useVaultListState(
     searchActive?: boolean;
     initialGroups?: VaultGroup[];
     /** Persist in-group vault order after drag (mock/RPC). Required so collapse reload keeps order. */
-    onGroupedVaultsReordered?: (groupId: string, groupedVaults: string[]) => void;
+    onGroupedVaultsReordered?: (groupId: string, vaults: string[]) => void;
     /** Persist group `order` after a root-row drop (one RPC). */
     onRootGroupsReordered?: (orders: { id: string; order: number }[]) => void;
     /** Persist ungrouped vault `order` after a root-row drop (`config.toml` / mock settings). */
@@ -57,7 +57,7 @@ export function useVaultListState(
     vaultListShowDrag?: boolean;
     /** Drop a vault onto a group (ungrouped or cross-group). Default true. */
     vaultListAllowDragIntoGroup?: boolean;
-    onVaultAssignedToGroup?: (targetGroupId: string, groupedVaults: string[]) => void;
+    onVaultAssignedToGroup?: (targetGroupId: string, vaults: string[]) => void;
   },
 ) {
   const onGroupedVaultsReordered = options?.onGroupedVaultsReordered;
@@ -72,12 +72,8 @@ export function useVaultListState(
   const [isReady, setIsReady] = useState(initialVaults.length > 0);
   const [vaults, setVaults] = useState(() => sortVaultsByOrder(initialVaults));
   const [groups, setGroups] = useState<VaultGroup[]>(() =>
-    (options?.initialGroups ?? []).map((g) =>
-      normalizeVaultGroup({ ...g, groupedVaults: [...g.groupedVaults] }),
-    ),
+    (options?.initialGroups ?? []).map((g) => normalizeVaultGroup({ ...g, vaults: [...g.vaults] })),
   );
-  const [groupsInvalid, setGroupsInvalid] = useState(false);
-  const [groupsInvalidDismissed, setGroupsInvalidDismissed] = useState(false);
   const [sort, setSort] = useState<VaultListSort>(options?.initialSort ?? DEFAULT_VAULT_LIST_SORT);
   const [viewMode, setViewMode] = useState<VaultListViewMode>(
     options?.initialViewMode ?? DEFAULT_VAULT_LIST_VIEW,
@@ -151,15 +147,13 @@ export function useVaultListState(
     [endDrag],
   );
 
-  const initializeGroups = useCallback((next: VaultGroup[], invalid = false) => {
-    setGroups(next.map((g) => normalizeVaultGroup({ ...g, groupedVaults: [...g.groupedVaults] })));
-    setGroupsInvalid(invalid);
-    if (!invalid) setGroupsInvalidDismissed(false);
+  const initializeGroups = useCallback((next: VaultGroup[]) => {
+    setGroups(next.map((g) => normalizeVaultGroup({ ...g, vaults: [...g.vaults] })));
   }, []);
 
   const commitAssignToGroup = useCallback(
     (vaultId: string, targetGroupId: string, beforeVaultId?: string | null) => {
-      const source = groups.find((g) => g.groupedVaults.includes(vaultId));
+      const source = groups.find((g) => g.vaults.includes(vaultId));
       if (source?.id === targetGroupId && !beforeVaultId) return;
       const targetGroup = groups.find((g) => g.id === targetGroupId);
       const nextGroups = assignVaultToGroup(groups, vaultId, targetGroupId, beforeVaultId, {
@@ -167,16 +161,16 @@ export function useVaultListState(
       });
       setGroups(nextGroups);
       const target = nextGroups.find((g) => g.id === targetGroupId);
-      if (target) onVaultAssignedToGroup?.(targetGroupId, target.groupedVaults);
+      if (target) onVaultAssignedToGroup?.(targetGroupId, target.vaults);
     },
     [groups, onVaultAssignedToGroup],
   );
 
   const commitUngroup = useCallback(
     (vaultId: string, beforeVaultId?: string | null) => {
-      const source = groups.find((g) => g.groupedVaults.includes(vaultId));
+      const source = groups.find((g) => g.vaults.includes(vaultId));
       if (!source) return;
-      const remaining = source.groupedVaults.filter((id) => id !== vaultId);
+      const remaining = source.vaults.filter((id) => id !== vaultId);
       let nextGroups = removeVaultFromGroups(groups, vaultId);
       let nextVaults = vaults;
       if (canReorder) {
@@ -230,10 +224,7 @@ export function useVaultListState(
     sessionWritesRef.current.delete(vaultId);
     setVaults((current) => current.filter((vault) => vault.id !== vaultId));
     setGroups((current) =>
-      current.map((group) => ({
-        ...group,
-        groupedVaults: group.groupedVaults.filter((id) => id !== vaultId),
-      })),
+      current.map((group) => ({ ...group, vaults: group.vaults.filter((id) => id !== vaultId) })),
     );
     setDraggingId((id) => {
       if (dragKeyRefersToVaultId(id, vaultId)) {
@@ -340,7 +331,7 @@ export function useVaultListState(
             action.targetVaultId,
           );
           setGroups((current) => current.map((g) => (g.id === group.id ? nextGroup : g)));
-          onGroupedVaultsReordered?.(group.id, nextGroup.groupedVaults);
+          onGroupedVaultsReordered?.(group.id, nextGroup.vaults);
         }
         endDrag();
         return;
@@ -443,9 +434,6 @@ export function useVaultListState(
     initializeGroups,
     vaults,
     groups,
-    groupsInvalid,
-    groupsInvalidDismissed,
-    setGroupsInvalidDismissed,
     displayRows,
     sort,
     setSort,

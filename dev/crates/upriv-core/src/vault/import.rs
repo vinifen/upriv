@@ -15,8 +15,8 @@ use crate::store::{content_hash_hex, load_header, VaultStorage, INDEX_DIR_NAME};
 
 use super::backup::{copy_ciphertext_tree, hold_backup_zip, split_backup_locator};
 use super::create::{claim_new_vault_dir, fresh_marks, NewVault};
-use super::embedded_settings::{parse_embedded_settings, EmbeddedVaultSettings};
-use super::meta_folder::read_carried_settings;
+use super::embedded_settings::parse_embedded_settings;
+use super::meta_folder::{read_carried_settings, CarriedSettings};
 use super::package::imported_vault_name;
 use super::persistence::{save_vault_persistence, VaultPersistence};
 use super::unfinished::{forget_import, record_import};
@@ -148,7 +148,7 @@ pub fn import_store_zip(
     job_id: &str,
 ) -> Result<String> {
     let vault_id = config.vault.id.clone();
-    let carried = carried_storage(std::io::Cursor::new(zip_bytes));
+    let carried = carried_storage(std::io::Cursor::new(zip_bytes))?;
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         materialize_imported_store(root, config, carried, job, |store| {
             unzip_store_bytes(zip_bytes, store, job)
@@ -167,7 +167,7 @@ fn import_store_zip_path(
         return Err(UprivError::ImportArchiveNotFound(zip_path.to_path_buf()));
     }
     let file = File::open(zip_path).map_err(|error| map_archive_open_error(zip_path, error))?;
-    let carried = carried_storage(buffered_zip_reader(file)?);
+    let carried = carried_storage(buffered_zip_reader(file)?)?;
     materialize_imported_store(root, config, carried, job, |store| {
         unzip_store_path(zip_path, store, job)
     })
@@ -191,14 +191,20 @@ fn import_store_tree(
 }
 
 /// The storage value the `config.toml` beside a store zip's `store/` holds.
-/// A zip with no settings, or settings that do not read, carries the default.
-fn carried_storage<R: Read + Seek>(reader: R) -> VaultStorage {
-    read_store_zip_config(reader)
-        .ok()
-        .and_then(|(_, config)| config)
+/// A zip with no settings, settings that do not read, or settings a newer
+/// Upriv wrote carries the default. `FileTooNew` when a header file of its
+/// store is a newer Upriv's: the import makes nothing.
+fn carried_storage<R: Read + Seek>(reader: R) -> Result<VaultStorage> {
+    let carried = match read_store_zip_config(reader) {
+        Ok(carried) => carried,
+        Err(error @ UprivError::FileTooNew { .. }) => return Err(error),
+        Err(_) => return Ok(VaultStorage::default()),
+    };
+    Ok(carried
+        .config
         .and_then(|bytes| parse_embedded_settings(&bytes).ok())
         .map(|settings| settings.config.storage)
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// Locator `vaults/<id>/backups/<key>`: the backup a new vault is made from,
@@ -224,9 +230,9 @@ pub fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
 /// What a store zip carries for the vault made from it.
 #[derive(Debug, Clone)]
 pub struct StoreZipSettings {
-    /// The `config.toml` beside `store/`; `None` when the zip has none, or
-    /// one that does not read ([`read_carried_settings`]).
-    pub settings: Option<EmbeddedVaultSettings>,
+    /// The `config.toml` beside `store/`, with the unlock effort its header
+    /// names ([`read_carried_settings`]).
+    pub settings: CarriedSettings,
     /// The name the new vault takes: the name its settings hold, as the
     /// person typed it, or else the zip's vault folder, the id of the vault
     /// it came from (`super::package::imported_vault_name`). `None` when the
@@ -235,13 +241,15 @@ pub struct StoreZipSettings {
 }
 
 fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
-    let (envelope, config) = read_store_zip_config(reader)?;
-    let settings = match config {
+    let carried = read_store_zip_config(reader)?;
+    let settings = match carried.config {
         Some(bytes) => read_carried_settings(&mut bytes.as_slice())?,
-        None => None,
+        None => CarriedSettings::None,
     };
+    let settings = settings.with_effort(carried.kdf);
+    let envelope = carried.envelope;
     let carried = settings
-        .as_ref()
+        .read()
         .map(|settings| settings.config.vault.display_name.as_str());
     let vault_name = envelope.map(|envelope| imported_vault_name(carried, envelope.package()));
     Ok(StoreZipSettings {
@@ -252,7 +260,8 @@ fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
 
 /// Public settings and the vault's name inside a store zip or a backup
 /// locator. A missing `config.toml`, or one that does not read, is no
-/// settings.
+/// settings. `FileTooNew` when a header file of its store is a newer
+/// Upriv's: no vault is made from it.
 pub fn read_import_zip_settings(root: &VaultRoot, archive_path: &str) -> Result<StoreZipSettings> {
     // A backup is held while its settings are read, as for a create from it.
     let (_reading, zip_path) = if let Some((id, key)) = parse_backup_import_path(archive_path) {
@@ -659,7 +668,7 @@ mode = "encrypted_dir"
         let zip = crate::host_fs::read(&exported.path).unwrap();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        crate::session::cancel_job(&id).unwrap();
+        crate::session::stop_job(&id).unwrap();
         let err = materialize_imported_store(
             &root,
             sample_config("copy", "Copy"),
@@ -670,11 +679,11 @@ mode = "encrypted_dir"
         .unwrap_err();
         assert!(matches!(
             job.settle::<()>(Err(err)),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert!(!root.vault_dir("copy").unwrap().host_exists());
         let state = crate::runtime_state::load_runtime_state(&root).unwrap();
-        assert!(state.unfinished_imports.is_empty());
+        assert!(state.unfinished_creates.is_empty());
     }
 
     #[test]
@@ -803,11 +812,11 @@ mode = "encrypted_dir"
         std::io::Write::write_all(&mut zip, b"header").unwrap();
         let bytes = zip.finish().unwrap().into_inner();
         assert_eq!(
-            carried_storage(std::io::Cursor::new(bytes)),
+            carried_storage(std::io::Cursor::new(bytes)).unwrap(),
             VaultStorage::default()
         );
         assert_eq!(
-            carried_storage(std::io::Cursor::new(b"not a zip".to_vec())),
+            carried_storage(std::io::Cursor::new(b"not a zip".to_vec())).unwrap(),
             VaultStorage::default()
         );
     }
@@ -860,7 +869,7 @@ mode = "encrypted_dir"
 
         let damaged = with_entries_replaced(&zip, "config.toml", b"not toml");
         let carried = read_import_zip_bytes_settings(&damaged).unwrap();
-        assert!(carried.settings.is_none());
+        assert_eq!(carried.settings, CarriedSettings::None);
         assert_eq!(carried.vault_name.as_deref(), Some("notes"));
         let id = import_store_zip(
             &root,
@@ -869,6 +878,68 @@ mode = "encrypted_dir"
             &test_job_id(),
         )
         .unwrap();
+        open_vault(&root, &id, b"pass-word-ok").unwrap();
+        close_vault(&root, &id).unwrap();
+    }
+
+    /// A store zip whose header a newer Upriv wrote is refused, by the probe
+    /// and by the import, before any vault is made. Settings a newer Upriv
+    /// wrote are not used, and the copy is made with the wizard's.
+    #[test]
+    fn a_store_zip_a_newer_upriv_wrote_makes_nothing_and_its_newer_settings_are_not_used() {
+        let (_tmp, root) = vault_root_with(&[]);
+        create_vault(
+            &root,
+            sample_config("notes", "Notes"),
+            b"pass-word-ok",
+            FAST_KDF,
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let exported =
+            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let zip = crate::host_fs::read(&exported.path).unwrap();
+
+        let header_path = root
+            .vault_store_dir("notes")
+            .unwrap()
+            .join(crate::store::HEADER_DIR_NAME)
+            .join(crate::store::HEADER_FILE_NAME);
+        let mut header: serde_json::Value =
+            serde_json::from_slice(&crate::host_fs::read(header_path).unwrap()).unwrap();
+        header["format_version"] = serde_json::json!(2);
+        let newer = with_entries_replaced(
+            &zip,
+            crate::store::HEADER_FILE_NAME,
+            &serde_json::to_vec(&header).unwrap(),
+        );
+        assert!(matches!(
+            read_import_zip_bytes_settings(&newer),
+            Err(UprivError::FileTooNew {
+                file: crate::config::tolerant::FileKind::Header,
+                format_version: 2,
+            })
+        ));
+        assert!(matches!(
+            import_store_zip(&root, sample_config("copy", "Copy"), &newer, &test_job_id()),
+            Err(UprivError::FileTooNew { .. })
+        ));
+        assert!(!root.vault_dir("copy").unwrap().host_exists());
+
+        let settings = b"format_version = 2\n[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
+        let newer_settings = with_entries_replaced(&zip, "config.toml", settings);
+        let carried = read_import_zip_bytes_settings(&newer_settings).unwrap();
+        assert_eq!(carried.settings, CarriedSettings::TooNew);
+        assert_eq!(carried.vault_name.as_deref(), Some("notes"));
+        let id = import_store_zip(
+            &root,
+            sample_config("copy", "Copy"),
+            &newer_settings,
+            &test_job_id(),
+        )
+        .unwrap();
+        let config = crate::config::load_vault_config(root.vault_dir(&id).unwrap()).unwrap();
+        assert_eq!(config.vault.display_name, "Copy");
         open_vault(&root, &id, b"pass-word-ok").unwrap();
         close_vault(&root, &id).unwrap();
     }

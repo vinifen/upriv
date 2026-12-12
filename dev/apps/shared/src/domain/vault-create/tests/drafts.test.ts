@@ -308,12 +308,18 @@ describe("createVaultImportPackage", () => {
 });
 
 describe("importZipClassificationFromProbe", () => {
-  const probed = (ok: boolean, kind: string, vaultName: string | null = null) => ({
+  const probed = (
+    ok: boolean,
+    kind: string,
+    vaultName: string | null = null,
+    settingsTooNew = false,
+  ) => ({
     ok,
     kind,
     embedded: null,
     carriesWorkspace: false,
     vaultName,
+    settingsTooNew,
   });
 
   it("treats a files zip as documents and a store zip as a copy", () => {
@@ -322,20 +328,32 @@ describe("importZipClassificationFromProbe", () => {
       zipLayout: "files",
       carriesWorkspace: false,
       vaultName: null,
+      settingsTooNew: false,
     });
     expect(importZipClassificationFromProbe(probed(true, "store_zip", "Notes"))).toEqual({
       embedded: null,
       zipLayout: "store",
       carriesWorkspace: false,
       vaultName: "Notes",
+      settingsTooNew: false,
     });
     expect(importZipClassificationFromProbe(probed(false, "store_zip", "Notes"))).toEqual({
       embedded: null,
       zipLayout: "store",
       carriesWorkspace: false,
       vaultName: null,
+      settingsTooNew: false,
     });
     expect(importZipClassificationFromProbe(probed(false, "files_zip"))).toBe(null);
+  });
+
+  it("says when the settings a zip carries are a newer Upriv's", () => {
+    expect(
+      importZipClassificationFromProbe(probed(true, "files_zip", "notes", true))?.settingsTooNew,
+    ).toBe(true);
+    expect(
+      importZipClassificationFromProbe(probed(true, "store_zip", "notes", true))?.settingsTooNew,
+    ).toBe(true);
   });
 
   it("keeps what a plain-text zip carries and the name of its vault folder", () => {
@@ -347,8 +365,15 @@ describe("importZipClassificationFromProbe", () => {
         embedded,
         carriesWorkspace: true,
         vaultName: "test",
+        settingsTooNew: false,
       }),
-    ).toEqual({ embedded, zipLayout: "files", carriesWorkspace: true, vaultName: "test" });
+    ).toEqual({
+      embedded,
+      zipLayout: "files",
+      carriesWorkspace: true,
+      vaultName: "test",
+      settingsTooNew: false,
+    });
   });
 });
 

@@ -1,9 +1,11 @@
 //! Overwrite + fsync + unlink (SDD §2.10). SSD/flash is best-effort.
 //!
+//! Every overwrite is one pass of random bytes.
+//!
 //! [`secure_wipe_path`] removes a path the app owns (a vault file, a cached
-//! preview). A file there is overwritten even when it has a second name, so a
-//! preview with a hard link loses its bytes too. A plaintext folder other apps
-//! can write uses `plain::sweep`, which does not overwrite through a link.
+//! preview). A file that has another name only loses this one: its bytes
+//! belong to that name too, so they are left as they are. A plaintext folder
+//! other apps can write uses `plain::sweep`.
 //!
 //! Work that overwrites many files makes them durable together
 //! ([`make_durable`], in batches of [`BATCH_FILES`] files or [`BATCH_BYTES`]):
@@ -18,7 +20,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rand::RngCore;
 
-use crate::config::vault_config::VaultWipePattern;
 use crate::error::{Result, UprivError};
 use crate::paths::{open_nofollow, NofollowMode};
 
@@ -38,7 +39,7 @@ pub(crate) trait OverwriteWatch {
     /// left as it is.
     fn halted(&self) -> bool;
 
-    /// `bytes` more were written, in any pass.
+    /// `bytes` more were written.
     fn wrote(&self, _bytes: u64) {}
 }
 
@@ -46,40 +47,6 @@ pub(crate) trait OverwriteWatch {
 impl OverwriteWatch for AtomicBool {
     fn halted(&self) -> bool {
         self.load(Ordering::Relaxed)
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct WipeOptions {
-    pub passes: u32,
-    pub pattern: VaultWipePattern,
-}
-
-impl WipeOptions {
-    pub fn from_vault_config(config: &crate::config::VaultConfig) -> Self {
-        Self::from_security(&config.security)
-    }
-
-    /// The vault's own settings, or the defaults when its config cannot be read.
-    pub fn for_vault_dir(vault_dir: &Path) -> Self {
-        match crate::config::load_vault_config(vault_dir) {
-            Ok(config) => Self::from_vault_config(&config),
-            Err(_) => Self::default(),
-        }
-    }
-
-    fn from_security(security: &crate::config::vault_config::VaultSecuritySection) -> Self {
-        Self {
-            passes: security.wipe_passes.max(1),
-            pattern: security.wipe_pattern,
-        }
-    }
-}
-
-/// The settings a vault's `[security]` has before anyone changes them.
-impl Default for WipeOptions {
-    fn default() -> Self {
-        Self::from_security(&Default::default())
     }
 }
 
@@ -94,10 +61,20 @@ pub(crate) enum PreviousCopies {
     Keep,
     /// The part of it that opens what it held is overwritten once the new
     /// file is surely in place ([`erase_replaced`]).
-    Erase(WipeOptions),
+    Erase,
 }
 
 impl PreviousCopies {
+    /// What a save does by the Overwriting mode `mode`: in the modes that
+    /// overwrite, the part of each replaced file that opens it is overwritten.
+    pub(crate) fn of(mode: super::erase::DeleteMode) -> Self {
+        if mode.overwrites() {
+            Self::Erase
+        } else {
+            Self::Keep
+        }
+    }
+
     /// Write `bytes` to `path` atomically, as one write of a save. In
     /// [`Self::Erase`] the file it replaces comes back for [`Self::settle`].
     pub(crate) fn write(
@@ -109,7 +86,7 @@ impl PreviousCopies {
             Self::Keep => {
                 crate::paths::write_bytes_atomic_reporting(path, bytes).map(|()| Vec::new())
             }
-            Self::Erase(_) => crate::paths::write_bytes_atomic_keeping(path, bytes),
+            Self::Erase => crate::paths::write_bytes_atomic_keeping(path, bytes),
         }
     }
 
@@ -125,11 +102,11 @@ impl PreviousCopies {
         replaced: Vec<(crate::paths::Replaced, CopyPart)>,
         unflushed: usize,
     ) {
-        let Self::Erase(opts) = self else {
+        let Self::Erase = self else {
             return;
         };
         if unflushed == 0 {
-            erase_replaced(store_dir, replaced, &opts);
+            erase_replaced(store_dir, replaced);
         } else {
             log_copy_kept(store_dir, replaced.len() + unflushed);
         }
@@ -170,17 +147,13 @@ pub(crate) enum CopyPart {
     Whole,
 }
 
-/// Overwrite the part `part` of each file a save replaced with `opts`, make
-/// them durable together, then let them go: a handle closes, an aside file
+/// Overwrite the part `part` of each file a save replaced, make them durable
+/// together, then let them go: a handle closes, an aside file
 /// loses its name. Each new file is surely on the disk before this runs. A
 /// file that cannot be erased stays as it is, and the log says
 /// `vault_copy_kept`. An aside file that stays, erased or not, is erased by
 /// the next save of its file.
-fn erase_replaced(
-    store_dir: &Path,
-    replaced: Vec<(crate::paths::Replaced, CopyPart)>,
-    opts: &WipeOptions,
-) {
+fn erase_replaced(store_dir: &Path, replaced: Vec<(crate::paths::Replaced, CopyPart)>) {
     if replaced.is_empty() {
         return;
     }
@@ -235,7 +208,7 @@ fn erase_replaced(
                 CopyPart::Head(head) => head.min(meta.len()),
                 CopyPart::Whole => meta.len(),
             };
-            overwrite_contents_unflushed(&mut file, &[(0, end)], opts, &AtomicBool::new(false))
+            overwrite_contents_unflushed(&mut file, &[(0, end)], &AtomicBool::new(false))
         });
         match erased {
             Ok(()) => written.push((file, aside)),
@@ -287,7 +260,7 @@ fn log_copy_kept(store_dir: &Path, count: usize) {
 }
 
 /// Depth-first overwrite of a file or directory. Refuses to follow symlinks.
-pub fn secure_wipe_path(path: &Path, opts: &WipeOptions) -> Result<()> {
+pub fn secure_wipe_path(path: &Path) -> Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -298,14 +271,14 @@ pub fn secure_wipe_path(path: &Path, opts: &WipeOptions) -> Result<()> {
         return Ok(());
     }
     if meta.host_is_file() {
-        wipe_file_then_unlink(path, opts)?;
+        wipe_file_then_unlink(path)?;
         return Ok(());
     }
     if meta.host_is_dir() {
         let mut children: Vec<_> = fs::read_dir(path)?.filter_map(|e| e.ok()).collect();
         children.sort_by_key(|e| std::cmp::Reverse(e.path().as_os_str().to_os_string()));
         for child in children {
-            secure_wipe_path(&child.path(), opts)?;
+            secure_wipe_path(&child.path())?;
         }
         fs::remove_dir(path)?;
         if let Some(parent) = path.parent() {
@@ -321,21 +294,17 @@ pub fn secure_wipe_path(path: &Path, opts: &WipeOptions) -> Result<()> {
 
 /// Overwrite one regular file, then remove its name. The open does not follow
 /// a link swapped in after the caller looked at the path.
-pub(crate) fn wipe_file_then_unlink(path: &Path, opts: &WipeOptions) -> io::Result<()> {
-    wipe_file_then_unlink_until(path, opts, &AtomicBool::new(false))
+pub(crate) fn wipe_file_then_unlink(path: &Path) -> io::Result<()> {
+    wipe_file_then_unlink_until(path, &AtomicBool::new(false))
 }
 
 /// [`wipe_file_then_unlink`]; once `stop` is set the rest of the file is left
 /// as it is and its name still goes.
-pub(crate) fn wipe_file_then_unlink_until(
-    path: &Path,
-    opts: &WipeOptions,
-    stop: &AtomicBool,
-) -> io::Result<()> {
+pub(crate) fn wipe_file_then_unlink_until(path: &Path, stop: &AtomicBool) -> io::Result<()> {
     let mut file = open_nofollow(path, NofollowMode::ReadWrite)?;
     if !file.has_other_links()? {
         let len = file.metadata()?.len();
-        overwrite_contents(&mut file, len, opts, stop)?;
+        overwrite_contents(&mut file, len, stop)?;
     }
     drop(file);
     match fs::remove_file(path) {
@@ -361,72 +330,65 @@ impl Overwrite for fs::File {
     }
 }
 
-/// Write `opts.pattern` over the first `len` bytes, `opts.passes` times, and
-/// flush after each pass and every [`OVERWRITE_SYNC_BYTES`]. Once `watch` is
-/// halted the rest of the file is left as it is.
+/// Write random bytes over the first `len` bytes, flushing every
+/// [`OVERWRITE_SYNC_BYTES`] and at the end. Once `watch` is halted the rest of
+/// the file is left as it is.
 pub(crate) fn overwrite_contents(
     file: &mut impl Overwrite,
     len: u64,
-    opts: &WipeOptions,
     watch: &impl OverwriteWatch,
 ) -> io::Result<()> {
-    overwrite_passes(file, &[(0, len)], opts, watch, true)
+    overwrite_ranges(file, &[(0, len)], watch, true)
 }
 
-/// Write `opts.pattern` over each `(offset, len)` of `ranges` without the
-/// flush to disk that ends the last pass, for a caller that makes many
-/// overwritten files durable at once. The file must reach the disk before
-/// its name goes. An early end ([`OverwriteWatch::halted`]) returns `Ok`.
+/// Write random bytes over each `(offset, len)` of `ranges` without the flush
+/// to disk at the end, for a caller that makes many overwritten files durable
+/// at once. The file must reach the disk before its name goes. An early end
+/// ([`OverwriteWatch::halted`]) returns `Ok`.
 pub(crate) fn overwrite_contents_unflushed(
     file: &mut impl Overwrite,
     ranges: &[(u64, u64)],
-    opts: &WipeOptions,
     watch: &impl OverwriteWatch,
 ) -> io::Result<()> {
-    overwrite_passes(file, ranges, opts, watch, false)
+    overwrite_ranges(file, ranges, watch, false)
 }
 
-/// Each pass covers every range before the next pass starts, so a file with
-/// many ranges is flushed once per pass, not once per range.
-fn overwrite_passes(
+/// Every range in one go, so a file with many ranges is flushed once at the
+/// end, not once per range.
+fn overwrite_ranges(
     file: &mut impl Overwrite,
     ranges: &[(u64, u64)],
-    opts: &WipeOptions,
     watch: &impl OverwriteWatch,
-    flush_last: bool,
+    flush_at_end: bool,
 ) -> io::Result<()> {
     if ranges.iter().all(|&(_, len)| len == 0) {
         return Ok(());
     }
     let mut buf = vec![0u8; 64 * 1024];
-    let passes = opts.passes.max(1);
-    for pass in 1..=passes {
-        let mut unsynced = 0u64;
-        for &(start, len) in ranges {
-            file.seek(SeekFrom::Start(start))?;
-            let mut remaining = len;
-            while remaining > 0 {
-                if watch.halted() {
-                    return Ok(());
-                }
-                let n = remaining.min(buf.len() as u64) as usize;
-                fill_pattern(&mut buf[..n], opts.pattern);
-                file.write_all(&buf[..n])?;
-                watch.wrote(n as u64);
-                remaining -= n as u64;
-                unsynced += n as u64;
-                if unsynced >= OVERWRITE_SYNC_BYTES {
-                    file.flush()?;
-                    file.flush_to_disk()?;
-                    unsynced = 0;
-                }
+    let mut unsynced = 0u64;
+    for &(start, len) in ranges {
+        file.seek(SeekFrom::Start(start))?;
+        let mut remaining = len;
+        while remaining > 0 {
+            if watch.halted() {
+                return Ok(());
+            }
+            let n = remaining.min(buf.len() as u64) as usize;
+            fill_overwrite(&mut buf[..n]);
+            file.write_all(&buf[..n])?;
+            watch.wrote(n as u64);
+            remaining -= n as u64;
+            unsynced += n as u64;
+            if unsynced >= OVERWRITE_SYNC_BYTES {
+                file.flush()?;
+                file.flush_to_disk()?;
+                unsynced = 0;
             }
         }
-        file.flush()?;
-        // Each pass reaches the disk before the next writes over it.
-        if pass < passes || flush_last {
-            file.flush_to_disk()?;
-        }
+    }
+    file.flush()?;
+    if flush_at_end {
+        file.flush_to_disk()?;
     }
     Ok(())
 }
@@ -527,24 +489,31 @@ pub(crate) fn check(rc: libc::c_int) -> io::Result<()> {
     }
 }
 
-fn fill_pattern(buf: &mut [u8], pattern: VaultWipePattern) {
-    match pattern {
-        VaultWipePattern::Zeros => buf.fill(0),
-        VaultWipePattern::Random => rand::thread_rng().fill_bytes(buf),
+fn fill_overwrite(buf: &mut [u8]) {
+    #[cfg(test)]
+    if ZEROS.with(std::cell::Cell::get) {
+        buf.fill(0);
+        return;
     }
+    rand::thread_rng().fill_bytes(buf);
+}
+
+#[cfg(test)]
+thread_local! {
+    static ZEROS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Make every overwrite on this thread write zeros from now on, so a test can
+/// tell what an overwrite reached.
+#[cfg(test)]
+pub(crate) fn overwrite_with_zeros() {
+    ZEROS.with(|zeros| zeros.set(true));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-
-    fn zeros() -> WipeOptions {
-        WipeOptions {
-            passes: 1,
-            pattern: VaultWipePattern::Zeros,
-        }
-    }
 
     #[test]
     fn a_stop_leaves_the_rest_of_the_file_and_still_removes_it() {
@@ -553,7 +522,7 @@ mod tests {
         crate::host_fs::write(&path, b"plaintext-secret").unwrap();
         // An open descriptor still sees the bytes after the name is gone.
         let mut reader = std::fs::File::open(&path).unwrap();
-        wipe_file_then_unlink_until(&path, &zeros(), &AtomicBool::new(true)).unwrap();
+        wipe_file_then_unlink_until(&path, &AtomicBool::new(true)).unwrap();
         assert!(!path.host_exists());
         let mut left = Vec::new();
         io::Read::read_to_end(&mut reader, &mut left).unwrap();
@@ -597,30 +566,32 @@ mod tests {
         }
     }
 
-    const THREE_PASSES: WipeOptions = WipeOptions {
-        passes: 3,
-        pattern: VaultWipePattern::Zeros,
-    };
+    #[test]
+    fn an_overwrite_writes_random_bytes() {
+        let old = vec![0x5a_u8; 4096];
+        let mut file = Counted::holding(&old);
+        overwrite_contents(&mut file, 4096, &AtomicBool::new(false)).unwrap();
+        let new = file.bytes.into_inner();
+        assert_eq!(new.len(), 4096);
+        assert_ne!(new, old);
+        assert!(new.iter().any(|&byte| byte != 0), "not a zero fill");
+    }
 
     #[test]
-    fn each_pass_reaches_the_disk_and_an_unflushed_overwrite_leaves_the_last_to_its_caller() {
+    fn an_overwrite_reaches_the_disk_and_an_unflushed_one_leaves_that_to_its_caller() {
+        overwrite_with_zeros();
         let mut flushed = Counted::holding(b"plaintext");
-        overwrite_contents(&mut flushed, 9, &THREE_PASSES, &AtomicBool::new(false)).unwrap();
-        assert_eq!(flushed.flushes.get(), 3);
+        overwrite_contents(&mut flushed, 9, &AtomicBool::new(false)).unwrap();
+        assert_eq!(flushed.flushes.get(), 1);
         let mut unflushed = Counted::holding(b"plaintext");
-        overwrite_contents_unflushed(
-            &mut unflushed,
-            &[(0, 9)],
-            &THREE_PASSES,
-            &AtomicBool::new(false),
-        )
-        .unwrap();
-        assert_eq!(unflushed.flushes.get(), 2);
+        overwrite_contents_unflushed(&mut unflushed, &[(0, 9)], &AtomicBool::new(false)).unwrap();
+        assert_eq!(unflushed.flushes.get(), 0);
         assert_eq!(unflushed.bytes.into_inner(), vec![0u8; 9]);
     }
 
     #[test]
-    fn ranges_are_overwritten_alone_with_one_flush_per_pass() {
+    fn ranges_are_overwritten_alone_and_counted() {
+        overwrite_with_zeros();
         /// Counts the bytes it hears of, and halts once told to.
         struct Watch {
             wrote: std::cell::Cell<u64>,
@@ -639,17 +610,17 @@ mod tests {
             wrote: std::cell::Cell::new(0),
             halted: false,
         };
-        overwrite_contents_unflushed(&mut file, &[(1, 2), (6, 3)], &THREE_PASSES, &watch).unwrap();
+        overwrite_contents_unflushed(&mut file, &[(1, 2), (6, 3)], &watch).unwrap();
         assert_eq!(file.bytes.get_ref().as_slice(), b"a\0\0def\0\0\0jkl");
-        assert_eq!(file.flushes.get(), 2, "one per pass but the last");
-        assert_eq!(watch.wrote.get(), 3 * 5);
+        assert_eq!(file.flushes.get(), 0, "the caller flushes");
+        assert_eq!(watch.wrote.get(), 5);
 
         let mut untouched = Counted::holding(b"abcdefghijkl");
         let halted = Watch {
             wrote: std::cell::Cell::new(0),
             halted: true,
         };
-        overwrite_contents_unflushed(&mut untouched, &[(0, 12)], &THREE_PASSES, &halted).unwrap();
+        overwrite_contents_unflushed(&mut untouched, &[(0, 12)], &halted).unwrap();
         assert_eq!(untouched.bytes.into_inner(), b"abcdefghijkl");
         assert_eq!(halted.wrote.get(), 0);
     }
@@ -659,7 +630,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("secret.bin");
         crate::host_fs::write(&path, b"plaintext-secret").unwrap();
-        secure_wipe_path(&path, &zeros()).unwrap();
+        secure_wipe_path(&path).unwrap();
         assert!(!path.host_exists());
     }
 
@@ -671,7 +642,7 @@ mod tests {
         std::fs::write(&target, b"keep").unwrap();
         let link = tmp.path().join("link.txt");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        secure_wipe_path(&link, &zeros()).unwrap();
+        secure_wipe_path(&link).unwrap();
         assert!(std::fs::symlink_metadata(&link).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
     }
@@ -684,7 +655,7 @@ mod tests {
         let link = tmp.path().join("planted.upriv-part");
         std::fs::hard_link(&victim, &link).unwrap();
 
-        wipe_file_then_unlink(&link, &zeros()).unwrap();
+        wipe_file_then_unlink(&link).unwrap();
         assert!(!link.exists());
         assert_eq!(std::fs::read(&victim).unwrap(), b"precious-user-data");
     }

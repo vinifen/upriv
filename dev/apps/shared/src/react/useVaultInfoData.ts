@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   shouldBumpVaultRootEpoch,
   vaultRootContentorPath,
@@ -6,6 +6,7 @@ import {
   vaultRootUprivOpenPath,
   vaultStoreDisplayPaths,
   type OsNames,
+  type TooNewFile,
   type UnlockedFolderInfo,
   type VaultBackupSection,
   type VaultGroup,
@@ -36,6 +37,8 @@ export interface UseVaultInfoDataOptions {
   securityService: VaultSecurityService;
   /** The OS names the backup folders' devices are named by (`useOsNames`). */
   osNames: OsNames;
+  /** The files a newer Upriv wrote, as core's latest answer carried them (`useTooNewFiles`). */
+  tooNew: readonly TooNewFile[];
   /**
    * Last-resort prefix when `vault_root_resolve` is not `found`
    * (pre-setup). Do not use this as the happy path.
@@ -53,9 +56,10 @@ interface ReadParts {
   unlockedFolder: UnlockedFolderInfo | null;
   keyStatus: VaultKeyStatus | null | "reading";
   storeBytes: VaultRuntimeStats["storeBytes"];
-  heldBytes: VaultRuntimeStats["heldBytes"];
+  unclaimedBytes: VaultRuntimeStats["unclaimedBytes"];
   filesBytes: VaultRuntimeStats["filesBytes"];
   erasing: VaultRuntimeStats["erasing"];
+  quarantinedFiles: VaultInfoSnapshot["quarantinedFiles"];
 }
 
 function nothingRead(vaultId: string): ReadParts {
@@ -67,16 +71,17 @@ function nothingRead(vaultId: string): ReadParts {
     unlockedFolder: null,
     keyStatus: "reading",
     storeBytes: "measuring",
-    heldBytes: "measuring",
+    unclaimedBytes: "measuring",
     filesBytes: "measuring",
     erasing: "measuring",
+    quarantinedFiles: "reading",
   };
 }
 
 /** Core does not report these session counters — Info shows an em dash, not a guess. */
 const UNAVAILABLE_RUNTIME_STATS: Omit<
   VaultRuntimeStats,
-  "storeBytes" | "heldBytes" | "filesBytes" | "erasing"
+  "storeBytes" | "unclaimedBytes" | "filesBytes" | "erasing"
 > = {
   openCount: null,
   lastOpenedAt: null,
@@ -101,15 +106,19 @@ export function useVaultInfoData({
   folderListService,
   securityService,
   osNames,
+  tooNew,
   fallbackVaultRootBase,
 }: UseVaultInfoDataOptions) {
   const [read, setRead] = useState<ReadParts | null>(null);
   const [loadFailure, setLoadFailure] = useState<unknown>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  /** Read when the window loads: a locale change does not read everything again. */
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
 
   const vaultId = vault?.id ?? null;
   const group =
-    vaultId == null ? undefined : groups.find((entry) => entry.groupedVaults.includes(vaultId));
+    vaultId == null ? undefined : groups.find((entry) => entry.vaults.includes(vaultId));
   const groupName = group?.displayName ?? null;
   const groupHidden = group?.hidden === true;
 
@@ -156,11 +165,15 @@ export function useVaultInfoData({
       .then((usage) =>
         land({
           storeBytes: usage?.storeBytes ?? null,
-          heldBytes: usage?.heldBytes ?? null,
+          unclaimedBytes: usage?.unclaimedBytes ?? null,
           filesBytes: usage?.filesBytes ?? null,
           erasing: usage?.erasing ?? null,
         }),
       );
+    void vaultRootService
+      .quarantinedFiles(current.id)
+      .catch(() => null)
+      .then((quarantinedFiles) => land({ quarantinedFiles }));
     void vaultService.getSettings(current.id).then(
       (settings) => land({ settings: settings ?? null }),
       (error: unknown) => {
@@ -168,7 +181,7 @@ export function useVaultInfoData({
         fail(error);
       },
     );
-    void vaultRootService.resolve().then((root) => {
+    void vaultRootService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
       if (root.status !== "found") {
         fail(vaultRootGoneRpcError());
         return;
@@ -227,17 +240,19 @@ export function useVaultInfoData({
       runtime: {
         ...UNAVAILABLE_RUNTIME_STATS,
         storeBytes: landed.storeBytes,
-        heldBytes: landed.heldBytes,
+        unclaimedBytes: landed.unclaimedBytes,
         filesBytes: landed.filesBytes,
         erasing: landed.erasing,
       },
       unlockedFolder: landed.unlockedFolder,
       keyStatus: landed.keyStatus,
       paths: landed.paths,
+      quarantinedFiles: landed.quarantinedFiles,
+      tooNew,
       locale,
       osNames,
     };
-  }, [open, vault, gone, read, groupName, groupHidden, locale, osNames]);
+  }, [open, vault, gone, read, groupName, groupHidden, locale, osNames, tooNew]);
 
   return {
     snapshot,

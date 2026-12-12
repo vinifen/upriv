@@ -75,14 +75,14 @@ export function remapVaultIdInGroups(
   let changed = false;
   const next = groups.map((group) => {
     let groupChanged = false;
-    const groupedVaults = group.groupedVaults.map((id) => {
+    const vaults = group.vaults.map((id) => {
       if (id !== fromId) return id;
       groupChanged = true;
       return toId;
     });
     if (!groupChanged) return group;
     changed = true;
-    return { ...group, groupedVaults };
+    return { ...group, vaults };
   });
   return changed ? next : (groups as VaultGroup[]);
 }

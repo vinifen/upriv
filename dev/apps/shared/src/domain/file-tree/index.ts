@@ -45,16 +45,16 @@ export {
   type TreeFileProblems,
 } from "./fileProblems";
 export {
-  HELD_FILE_STANDING_I18N_KEYS,
-  heldFileStanding,
-  heldSummary,
-  parseHeldItems,
-  type HeldFile,
-  type HeldFileItem,
-  type HeldFileStanding,
-  type HeldItem,
-  type HeldSummary,
-} from "./heldFiles";
+  UNCLAIMED_FILE_STANDING_I18N_KEYS,
+  parseUnclaimedItems,
+  unclaimedFileStanding,
+  unclaimedSummary,
+  type UnclaimedFile,
+  type UnclaimedFileItem,
+  type UnclaimedFileStanding,
+  type UnclaimedItem,
+  type UnclaimedSummary,
+} from "./unclaimedFiles";
 export { searchResultRows } from "./searchTree";
 export {
   AUDIO_EXTENSIONS,

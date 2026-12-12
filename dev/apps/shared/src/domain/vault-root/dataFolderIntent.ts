@@ -7,9 +7,8 @@
 
 import type { I18nKey } from "../../i18n/catalog";
 import type { DataFolderStatus } from "../folder-lists";
-import type { IncompleteReplacePolicy } from "./types";
 
-/** Continue (Setup, Repair) vs Apply (Data folder window). */
+/** Continue (Setup) vs Apply (Data folder window). */
 export type VaultRootConfirmAction = "continue" | "apply";
 
 export interface DataFolderGate {
@@ -17,9 +16,7 @@ export interface DataFolderGate {
   blocksPrimary: boolean;
   /** The selected choice wears attention: it misses a step the person can take. */
   attention: boolean;
-  /** The selected folder holds a broken `.upriv`: a replace choice is its step. */
-  needsReplacePolicy: boolean;
-  /** Why the selected folder cannot be used, when it cannot. */
+  /** Why the selected folder cannot be used, when it cannot. It brings Retry. */
   problem?: I18nKey;
   /** Notes listed under the confirm step while this choice applies. */
   confirmNotes?: readonly I18nKey[];
@@ -28,24 +25,10 @@ export interface DataFolderGate {
 export const DATA_FOLDER_GATE_IDLE: DataFolderGate = {
   blocksPrimary: false,
   attention: false,
-  needsReplacePolicy: false,
 };
 
-function confirmNoteKey(
-  primaryAction: VaultRootConfirmAction,
-  kind: IncompleteReplacePolicy | "create",
-): I18nKey {
-  if (primaryAction === "apply") return `modal.data_folder.apply_confirm_note.${kind}`;
-  return `modal.vault_root_gate.continue_confirm_note.${kind}`;
-}
-
-/** Confirm-step notes for an incomplete replace policy (Repair / gates). */
-export function confirmNotesForReplacePolicy(
-  policy: IncompleteReplacePolicy | null | undefined,
-  primaryAction: VaultRootConfirmAction = "continue",
-): readonly I18nKey[] | undefined {
-  if (policy == null) return undefined;
-  return [confirmNoteKey(primaryAction, policy)];
+function blocked(problem: I18nKey): DataFolderGate {
+  return { blocksPrimary: true, attention: true, problem };
 }
 
 /**
@@ -57,42 +40,27 @@ export function confirmNotesForReplacePolicy(
 export function dataFolderGate(args: {
   switching: boolean;
   status: DataFolderStatus | null;
-  replacePolicy: IncompleteReplacePolicy | null;
   primaryAction?: VaultRootConfirmAction;
 }): DataFolderGate {
-  const { switching, status, replacePolicy, primaryAction = "continue" } = args;
+  const { switching, status, primaryAction = "continue" } = args;
   if (!switching) return DATA_FOLDER_GATE_IDLE;
   // A check still running: no attention yet, and the action waits.
-  if (!status) return { blocksPrimary: true, attention: false, needsReplacePolicy: false };
-  if (status.state !== "ok") {
-    return {
-      blocksPrimary: true,
-      attention: true,
-      needsReplacePolicy: false,
-      problem: `folder_list.status.${status.state}`,
-    };
-  }
+  if (!status) return { blocksPrimary: true, attention: false };
+  if (status.state !== "ok") return blocked(`folder_list.status.${status.state}`);
   switch (status.content) {
-    case "incomplete":
-      return {
-        blocksPrimary: replacePolicy == null,
-        attention: replacePolicy == null,
-        needsReplacePolicy: true,
-        confirmNotes: confirmNotesForReplacePolicy(replacePolicy, primaryAction),
-      };
+    case "unrecognized":
+      return blocked("modal.vault_root_setup.error_unrecognized");
     case "unreadable":
-      return {
-        blocksPrimary: true,
-        attention: true,
-        needsReplacePolicy: false,
-        problem: "modal.vault_root_setup.error_io",
-      };
+      return blocked("modal.vault_root_setup.error_io");
     case "empty":
       return {
         blocksPrimary: false,
         attention: false,
-        needsReplacePolicy: false,
-        confirmNotes: [confirmNoteKey(primaryAction, "create")],
+        confirmNotes: [
+          primaryAction === "apply"
+            ? "modal.data_folder.apply_confirm_note.create"
+            : "modal.vault_root_gate.continue_confirm_note.create",
+        ],
       };
     default:
       return DATA_FOLDER_GATE_IDLE;

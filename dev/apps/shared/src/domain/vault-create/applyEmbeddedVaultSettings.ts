@@ -11,6 +11,7 @@ import {
   AUTO_CLOSE_WHEN_BUSY,
   kdfChoiceFromCost,
   normalizeVaultClipboardSection,
+  parseCompressionPreset,
   parseKdfCost,
 } from "../vault-settings";
 import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
@@ -69,8 +70,6 @@ export function applyEmbeddedVaultSettings(
 ): CreateVaultDraft {
   const source = embedded.settings;
   const security = {
-    wipe_passes: source.security.wipe_passes,
-    wipe_pattern: source.security.wipe_pattern,
     overwrite: source.security.overwrite,
     hide_sizes: source.security.hide_sizes,
   };
@@ -171,31 +170,15 @@ export function parseEmbeddedVaultSettings(
   const mode = oneOf(str(settings.storage.mode) ?? "", ["encrypted_dir", "upriv_plain"] as const);
   const plainFiles =
     oneOf(str(settings.storage.plain_files) ?? "", ["chosen", "whole"] as const) ?? "chosen";
-  const backupMode = oneOf(str(settings.backup.mode) ?? "", ["keep_last", "keep_all"] as const);
+  const retention = oneOf(str(settings.backup.retention) ?? "", ["keep_last", "keep_all"] as const);
   const whenBusy = oneOf(str(settings.auto_close.when_busy) ?? "", AUTO_CLOSE_WHEN_BUSY) ?? "wait";
-  const wipePattern = oneOf(str(settings.security.wipe_pattern) ?? "", [
-    "random",
-    "zeros",
-  ] as const);
-  const archiveMode = oneOf(str(settings.seven_zip.archive_mode) ?? "", [
-    "compress_encrypt",
-    "encrypt_only",
-  ] as const);
-  if (!displayName || !mode || !backupMode || !wipePattern || !archiveMode) {
+  if (!displayName || !mode || !retention) {
     return null;
   }
   const keepLast = num(settings.backup.keep_last);
-  const wipePasses = num(settings.security.wipe_passes);
   const idle = num(settings.auto_close.idle_minutes);
-  const compression = num(settings.seven_zip.compression_level);
   const order = num(settings.vault.order);
-  if (
-    keepLast === null ||
-    wipePasses === null ||
-    idle === null ||
-    compression === null ||
-    order === null
-  ) {
+  if (keepLast === null || idle === null || order === null) {
     return null;
   }
   const enabled = bool(settings.backup.enabled);
@@ -204,7 +187,6 @@ export function parseEmbeddedVaultSettings(
   const hidden = bool(settings.vault.hidden);
   const autoEnabled = bool(settings.auto_close.enabled);
   const encryptNames = bool(settings.seven_zip.encrypt_file_names);
-  const solid = bool(settings.seven_zip.solid);
   const confirmDelete = bool(settings.file_manager.confirm_delete);
   if (
     enabled === null ||
@@ -213,7 +195,6 @@ export function parseEmbeddedVaultSettings(
     hidden === null ||
     autoEnabled === null ||
     encryptNames === null ||
-    solid === null ||
     confirmDelete === null
   ) {
     return null;
@@ -229,15 +210,17 @@ export function parseEmbeddedVaultSettings(
       },
       storage: { mode, plain_files: plainFiles },
       unlocked_folder: {
-        encrypted:
-          oneOf<EncryptedFolderSwitch>(str(unlocked.encrypted) ?? "", ENCRYPTED_FOLDER_SWITCHES) ??
-          "inherit",
-        confirm: bool(unlocked.confirm) ?? true,
+        when_encrypted:
+          oneOf<EncryptedFolderSwitch>(
+            str(unlocked.when_encrypted) ?? "",
+            ENCRYPTED_FOLDER_SWITCHES,
+          ) ?? "inherit",
+        confirm_changes: bool(unlocked.confirm_changes) ?? true,
         devices: parseDeviceGroups(unlocked.devices, VAULT_UNLOCKED_LIST),
       },
       backup: {
         enabled,
-        mode: backupMode,
+        retention,
         keep_last: keepLast,
         skip_unchanged: skipUnchanged,
         keep_current: keepCurrent,
@@ -245,8 +228,6 @@ export function parseEmbeddedVaultSettings(
       },
       // A value Upriv does not know, or none, reads as the default, as core reads a stored one.
       security: {
-        wipe_passes: wipePasses,
-        wipe_pattern: wipePattern,
         overwrite: parseDeleteMode(settings.security.overwrite),
         hide_sizes: bool(settings.security.hide_sizes) ?? true,
       },
@@ -259,9 +240,7 @@ export function parseEmbeddedVaultSettings(
       file_manager: { confirm_delete: confirmDelete },
       seven_zip: {
         encrypt_file_names: encryptNames,
-        archive_mode: archiveMode,
-        compression_level: compression,
-        solid,
+        compression: parseCompressionPreset(settings.seven_zip.compression),
       },
     },
   };

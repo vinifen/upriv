@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DATA_FOLDER_LIST,
   dataFolderFixedFolders,
@@ -14,7 +14,6 @@ import {
   type DeviceGroups,
   type DeviceId,
   type HereDevice,
-  type IncompleteReplacePolicy,
   type ListChanges,
   type Selection,
   type VaultRootConfirmAction,
@@ -36,10 +35,6 @@ export interface UseDataFolderListOptions {
    */
   opening: boolean;
   primaryAction: VaultRootConfirmAction;
-  /** Start from an empty list: the file cannot be read (Start a new list). */
-  newList?: boolean;
-  /** The replace choice the folder selected at load starts with (Repair). */
-  initialReplacePolicy?: IncompleteReplacePolicy | null;
 }
 
 export interface DataFolderListDraft {
@@ -63,8 +58,6 @@ export interface DataFolderListDraft {
   defaultStatus: DataFolderStatus | null;
   /** Check every folder again. */
   retryStatuses: () => void;
-  replacePolicy: IncompleteReplacePolicy | null;
-  setReplacePolicy: (policy: IncompleteReplacePolicy) => void;
   /** What the selected folder still needs before the primary action. */
   gate: DataFolderGate;
   /** The primary action would open a folder other than the one in use. */
@@ -95,9 +88,9 @@ const EMPTY: DeviceGroups<DataFolderChoice> = {};
 
 /**
  * The data folder list as Setup, the Gate's screens, and the Data folder
- * window edit it: the list as loaded, the draft, each folder's status, the
- * replace choice for a broken `.upriv`, and the gate of the primary action.
- * The disk changes only in `data_folder_apply`, which takes `changes`.
+ * window edit it: the list as loaded, the draft, each folder's status, and
+ * the gate of the primary action. The disk changes only in
+ * `data_folder_apply`, which takes `changes`.
  */
 export function useDataFolderList({
   service,
@@ -105,44 +98,27 @@ export function useDataFolderList({
   active,
   opening,
   primaryAction,
-  newList = false,
-  initialReplacePolicy = null,
 }: UseDataFolderListOptions): DataFolderListDraft {
   const [view, setView] = useState<DataFolderListView | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [draft, setDraft] = useState<DeviceGroups<DataFolderChoice>>(EMPTY);
   const [loadRound, setLoadRound] = useState(0);
-  /** A replace choice holds for the folder it was made for. */
-  const [policy, setPolicy] = useState<{ key: string; policy: IncompleteReplacePolicy } | null>(
-    null,
-  );
-  const initialPolicyRef = useRef(initialReplacePolicy);
-  initialPolicyRef.current = initialReplacePolicy;
   const hereId = here?.id ?? null;
-  const hereIdRef = useRef(hereId);
-  hereIdRef.current = hereId;
 
   useEffect(() => {
     if (!active) {
       setView(null);
       setLoadError(null);
       setDraft(EMPTY);
-      setPolicy(null);
       return;
     }
     let current = true;
     setLoadError(null);
-    service.list({ newList }).then(
+    service.list().then(
       (loaded) => {
         if (!current) return;
         setView(loaded);
         setDraft(loaded.groups);
-        const initial = initialPolicyRef.current;
-        setPolicy(
-          initial
-            ? { key: selectedFolderKey(loaded.groups, hereIdRef.current), policy: initial }
-            : null,
-        );
       },
       (error: unknown) => {
         if (current) setLoadError(error);
@@ -151,7 +127,7 @@ export function useDataFolderList({
     return () => {
       current = false;
     };
-  }, [active, loadRound, newList, service]);
+  }, [active, loadRound, service]);
 
   const saved = view?.groups ?? EMPTY;
   const rows = (hereId ? draft[hereId]?.rows : undefined) ?? [];
@@ -180,16 +156,10 @@ export function useDataFolderList({
       : selectedKey.startsWith("row:")
         ? (statuses.get(selectedKey.slice("row:".length)) ?? null)
         : null;
-  const replacePolicy = policy?.key === selectedKey ? policy.policy : null;
   const changes = useMemo(() => listChanges(saved, draft, DATA_FOLDER_LIST), [draft, saved]);
   const fixedHere = here ? dataFolderFixedFolders(here.system, view?.defaultFolder ?? null) : [];
   const rowsBlocked = listDraftBlocks(saved, draft, DATA_FOLDER_LIST, hereId, fixedHere);
-  const gate = dataFolderGate({
-    switching,
-    status: selectedStatus,
-    replacePolicy,
-    primaryAction,
-  });
+  const gate = dataFolderGate({ switching, status: selectedStatus, primaryAction });
   const dirty = !isEmptyListChanges(changes);
 
   return {
@@ -205,8 +175,6 @@ export function useDataFolderList({
     rowStatus: (path) => statuses.get(path.trim()) ?? null,
     defaultStatus: statuses.get(DEFAULT_KEY) ?? null,
     retryStatuses: retry,
-    replacePolicy,
-    setReplacePolicy: (next) => setPolicy({ key: selectedKey, policy: next }),
     gate,
     switching,
     dirty,

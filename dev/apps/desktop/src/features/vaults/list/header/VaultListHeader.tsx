@@ -68,7 +68,7 @@ export function VaultListHeader({
         ? [
             {
               id: "close-all-vaults",
-              label: t("app.menu.close_all_vaults"),
+              label: t("app.menu.lock_all_vaults"),
               icon: <Icon name="lock" size={18} />,
               onSelect: onCloseAllVaults,
             },

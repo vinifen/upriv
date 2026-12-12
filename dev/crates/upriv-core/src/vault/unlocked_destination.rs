@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn an_encrypted_vault_with_its_folder_off_wants_none() {
         let (_tmp, root, _places) = notes(|config| {
-            config.unlocked_folder.encrypted = EncryptedSwitch::Off;
+            config.unlocked_folder.when_encrypted = EncryptedSwitch::Off;
         });
         assert_eq!(
             unlocked_destination(&root, "notes", VaultStorageMode::EncryptedDir).unwrap(),
@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn an_encrypted_vault_with_its_folder_on_names_the_mount_point_and_makes_nothing() {
         let (_tmp, root, places) = notes(|config| {
-            config.unlocked_folder.encrypted = EncryptedSwitch::On;
+            config.unlocked_folder.when_encrypted = EncryptedSwitch::On;
         });
         let (path, class) = folder_of(
             unlocked_destination(&root, "notes", VaultStorageMode::EncryptedDir).unwrap(),
@@ -130,8 +130,8 @@ mod tests {
     fn a_folder_wanted_and_none_chosen_is_unset() {
         let (_tmp, root, _places) = notes(|config| {
             config.unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
-                encrypted: EncryptedSwitch::On,
-                confirm: true,
+                when_encrypted: EncryptedSwitch::On,
+                confirm_changes: true,
                 devices: Default::default(),
             };
         });

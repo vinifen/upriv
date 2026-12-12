@@ -147,7 +147,7 @@ pub fn attach_unlocked_folder_with_decision(
 /// mount or plain-text folder.
 fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
     if is_vault_closing_at(vault_dir) {
-        return Err(UprivError::JobCancelled);
+        return Err(UprivError::JobStopped);
     }
     with_open_session(vault_dir, |session| {
         if let Some(mount) = session.mount.as_ref() {
@@ -191,8 +191,8 @@ fn attach(
     if decision == Some(AttachDecision::Reject) {
         let _ = with_vault_dir_lock(vault_dir, || {
             let mut latest = load_vault_config(vault_dir)?;
-            if latest.unlocked_folder.encrypted != EncryptedSwitch::Off {
-                latest.unlocked_folder.encrypted = EncryptedSwitch::Off;
+            if latest.unlocked_folder.when_encrypted != EncryptedSwitch::Off {
+                latest.unlocked_folder.when_encrypted = EncryptedSwitch::Off;
                 save_vault_config(vault_dir, &latest)?;
             }
             Ok(())
@@ -259,11 +259,11 @@ fn attach(
             let trust_always = chosen.is_some_and(AttachDecision::trust_always);
             let approved = with_open_session(vault_dir, |session| {
                 let prev_folders = session.index.unlocked_folders.clone();
-                let prev_trust = session.index.trust_unlocked_folder;
+                let prev_confirm = session.index.confirm_changes;
                 unlocked_trust::approve_place(root, &mut session.index, place, true, trust_always);
                 if let Err(err) = super::fs::commit(session) {
                     session.index.unlocked_folders = prev_folders;
-                    session.index.trust_unlocked_folder = prev_trust;
+                    session.index.confirm_changes = prev_confirm;
                     return Err(err);
                 }
                 Ok(())
@@ -274,8 +274,8 @@ fn attach(
             if trust_always {
                 let _ = with_vault_dir_lock(vault_dir, || {
                     let mut latest = load_vault_config(vault_dir)?;
-                    if latest.unlocked_folder.confirm {
-                        latest.unlocked_folder.confirm = false;
+                    if latest.unlocked_folder.confirm_changes {
+                        latest.unlocked_folder.confirm_changes = false;
                         save_vault_config(vault_dir, &latest)?;
                     }
                     Ok(())
@@ -314,7 +314,7 @@ fn attach(
             Ok(AttachAnswer::NeedsConfirmation { path, class })
         }
         Failover::Stopped(Stop::Driver) => Ok(AttachAnswer::DriverMissing),
-        Failover::Stopped(Stop::Cancelled) => Err(UprivError::JobCancelled),
+        Failover::Stopped(Stop::Cancelled) => Err(UprivError::JobStopped),
         Failover::Stopped(Stop::Failed) => Ok(AttachAnswer::Failed),
         Failover::Unavailable(reason) => {
             log_event(
@@ -371,11 +371,11 @@ fn attach_plain(
         let trust_always = decision.is_some_and(AttachDecision::trust_always);
         with_open_session(vault_dir, |session| {
             let prev_folders = session.index.unlocked_folders.clone();
-            let prev_trust = session.index.trust_unlocked_folder;
+            let prev_confirm = session.index.confirm_changes;
             unlocked_trust::approve_place(root, &mut session.index, &place, false, trust_always);
             if let Err(err) = super::fs::commit(session) {
                 session.index.unlocked_folders = prev_folders;
-                session.index.trust_unlocked_folder = prev_trust;
+                session.index.confirm_changes = prev_confirm;
                 return Err(err);
             }
             Ok(())
@@ -383,8 +383,8 @@ fn attach_plain(
         if trust_always {
             let _ = with_vault_dir_lock(vault_dir, || {
                 let mut latest = load_vault_config(vault_dir)?;
-                if latest.unlocked_folder.confirm {
-                    latest.unlocked_folder.confirm = false;
+                if latest.unlocked_folder.confirm_changes {
+                    latest.unlocked_folder.confirm_changes = false;
                     save_vault_config(vault_dir, &latest)?;
                 }
                 Ok(())
@@ -528,7 +528,7 @@ fn try_mount(
     match crate::mount::mount_encrypted_dir(root.clone(), vault_id.to_string(), mount_point) {
         Ok(mounted) => Try::Works(mounted),
         Err(UprivError::MountDriverMissing) => Try::Stop(Stop::Driver),
-        Err(UprivError::MountFilesystemUnsupported(_)) => {
+        Err(UprivError::MountUnsupported(_)) => {
             remove_container_if_empty(&place.container(root.root()));
             Try::Fails(FolderState::Unsupported)
         }
@@ -556,7 +556,7 @@ fn install(
     let mut pending = Some(mounted);
     let installed = with_open_session(vault_dir, |session| {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
         mark_session_open(root, vault_id, Some(path.clone()))?;
         session.mount = pending.take();

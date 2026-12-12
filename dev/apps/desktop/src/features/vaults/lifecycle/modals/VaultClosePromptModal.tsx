@@ -72,10 +72,10 @@ export function VaultClosePromptModal({
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="danger" size="sm" onClick={onCancelImport}>
-              {t("modal.file_manager.import_in_progress.close_and_cancel")}
+              {t("modal.file_manager.import_in_progress.lock_and_cancel")}
             </Button>
             <Button variant="primary" size="sm" onClick={onCancel}>
-              {t("modal.file_manager.import_in_progress.stay")}
+              {t("modal.file_manager.import_in_progress.keep_unlocked")}
             </Button>
           </div>
         )

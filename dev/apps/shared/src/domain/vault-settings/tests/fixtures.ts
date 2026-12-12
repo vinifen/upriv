@@ -21,18 +21,16 @@ export function vaultSettingsFixture(
       ...overrides.vault,
     },
     storage: { mode: storageMode, plain_files: "chosen" },
-    unlocked_folder: { encrypted: "inherit", confirm: true, devices: {} },
+    unlocked_folder: { when_encrypted: "inherit", confirm_changes: true, devices: {} },
     backup: {
       enabled: true,
-      mode: "keep_last",
+      retention: "keep_last",
       keep_last: 1,
       skip_unchanged: true,
       keep_current: true,
       devices: {},
     },
     security: {
-      wipe_passes: 1,
-      wipe_pattern: "random",
       overwrite: "keys",
       hide_sizes: true,
       ...overrides.security,
@@ -50,9 +48,7 @@ export function vaultSettingsFixture(
     file_manager: { confirm_delete: true },
     seven_zip: {
       encrypt_file_names: true,
-      archive_mode: "encrypt_only",
-      compression_level: 0,
-      solid: false,
+      compression: "none",
       ...overrides.sevenZip,
     },
   };

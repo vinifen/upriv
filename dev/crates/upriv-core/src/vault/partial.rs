@@ -18,7 +18,7 @@ use crate::paths::VaultRoot;
 use crate::session::lock_table;
 
 use super::unfinished::forget_file;
-use super::wipe::{wipe_file_then_unlink, WipeOptions};
+use super::wipe::wipe_file_then_unlink;
 use crate::failure::classify_write_failure;
 
 /// Plaintext partials being overwritten off the thread that left them.
@@ -31,14 +31,9 @@ static WIPING: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
 /// a crash or Close now before then leaves it to the next launch; a normal
 /// quit waits ([`wait_for_partial_wipes`]). A file in a
 /// picked storage-access folder is wiped here, while that folder is mounted.
-pub(super) fn wipe_partial_behind(
-    root: &VaultRoot,
-    path: &Path,
-    work: PartialWork,
-    opts: WipeOptions,
-) {
+pub(super) fn wipe_partial_behind(root: &VaultRoot, path: &Path, work: PartialWork) {
     if crate::host_fs::tree_uri_of(path).is_some() {
-        return wipe_and_forget(root, path, work, &opts);
+        return wipe_and_forget(root, path, work);
     }
     let Some(mark) = WipingMark::enter(path) else {
         // Already on its way out.
@@ -48,7 +43,7 @@ pub(super) fn wipe_partial_behind(
         let root = root.clone();
         let path = path.to_path_buf();
         move || {
-            wipe_and_forget(&root, &path, work, &opts);
+            wipe_and_forget(&root, &path, work);
             drop(mark);
         }
     };
@@ -59,13 +54,13 @@ pub(super) fn wipe_partial_behind(
     {
         // No thread to spare: the wipe runs here.
         if let Some(_mark) = WipingMark::enter(path) {
-            wipe_and_forget(root, path, work, &opts);
+            wipe_and_forget(root, path, work);
         }
     }
 }
 
-fn wipe_and_forget(root: &VaultRoot, path: &Path, work: PartialWork, opts: &WipeOptions) {
-    if wipe_partial(path, work, opts) {
+fn wipe_and_forget(root: &VaultRoot, path: &Path, work: PartialWork) {
+    if wipe_partial(path, work) {
         forget_file(root, path);
     }
 }
@@ -140,7 +135,7 @@ pub enum PartialWork {
     /// A vault `.zip`, `.7z`, or plain-text `.zip` export.
     VaultExport,
     /// Back up now.
-    BackupSave,
+    BackupWrite,
     /// The backup a close or a password / Unlock effort change writes.
     Backup,
     /// A copy of backup zips into a chosen folder.
@@ -153,7 +148,7 @@ impl PartialWork {
     pub fn as_str(self) -> &'static str {
         match self {
             PartialWork::VaultExport => "vault_export",
-            PartialWork::BackupSave => "backup_save",
+            PartialWork::BackupWrite => "backup_write",
             PartialWork::Backup => "backup",
             PartialWork::BackupExport => "backup_export",
             PartialWork::DataFolderExport => "data_folder_export",
@@ -185,8 +180,8 @@ pub fn discard_partial(path: &Path, work: PartialWork) -> bool {
 /// Overwrite the unfinished plaintext file at `path`, remove it, and log the
 /// outcome. A file the overwrite could not reach still loses its name. Returns
 /// false while the file is still there, so a later launch can try again.
-pub fn wipe_partial(path: &Path, work: PartialWork, opts: &WipeOptions) -> bool {
-    match wipe_file_then_unlink(path, opts) {
+pub fn wipe_partial(path: &Path, work: PartialWork) -> bool {
+    match wipe_file_then_unlink(path) {
         Ok(()) => {
             log_event(LogLevel::Info, "partial_wiped", &[("work", work.as_str())]);
             true
@@ -238,11 +233,7 @@ mod tests {
 
     #[test]
     fn a_wipe_overwrites_the_file_before_its_name_goes() {
-        use crate::config::vault_config::VaultWipePattern;
-        let opts = WipeOptions {
-            passes: 1,
-            pattern: VaultWipePattern::Zeros,
-        };
+        crate::vault::wipe::overwrite_with_zeros();
         let dir = tempfile::tempdir().unwrap();
         let partial = dir.path().join("Notes plain text.zip.upriv-part");
         crate::host_fs::write(&partial, b"readable vault file").unwrap();
@@ -250,11 +241,11 @@ mod tests {
         // bumping `nlink` (the wipe guard refuses to overwrite hard links).
         #[cfg(unix)]
         let kept = crate::test_support::keep_file(&partial);
-        assert!(wipe_partial(&partial, PartialWork::VaultExport, &opts));
+        assert!(wipe_partial(&partial, PartialWork::VaultExport));
         assert!(!partial.host_exists());
         #[cfg(unix)]
         assert_eq!(kept.read(), vec![0u8; 19]);
-        assert!(wipe_partial(&partial, PartialWork::VaultExport, &opts));
+        assert!(wipe_partial(&partial, PartialWork::VaultExport));
     }
 
     #[test]

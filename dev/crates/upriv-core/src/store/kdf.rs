@@ -221,6 +221,8 @@ pub fn derive_kek(password: &[u8], salt: &[u8], cost: KdfCost) -> Result<Kek> {
     )?;
     #[cfg(test)]
     let kek = flipped_when_asked(kek);
+    #[cfg(test)]
+    DERIVED_KEKS.with(|count| count.set(count.get() + 1));
     Ok(kek)
 }
 
@@ -228,6 +230,14 @@ pub fn derive_kek(password: &[u8], salt: &[u8], cost: KdfCost) -> Result<Kek> {
 thread_local! {
     /// Keys still to come out with a bit flipped on this thread.
     static FLIPPED_KEKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Keys this thread derived.
+    static DERIVED_KEKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// How many keys this thread derived so far.
+#[cfg(test)]
+pub(crate) fn derive_count() -> u32 {
+    DERIVED_KEKS.with(std::cell::Cell::get)
 }
 
 /// Make the next `count` keys this thread derives come out with one bit

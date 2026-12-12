@@ -6,7 +6,7 @@ import {
   RpcError,
   type BackupService,
   type JobService,
-  type VaultBackupSaved,
+  type VaultBackupWritten,
 } from "@upriv/shared";
 import { useVaultBackupJob, type VaultBackupJobEvents } from "@upriv/shared/react";
 import { backupEntry, backupServiceStub } from "./backupStubs";
@@ -21,7 +21,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const saved: VaultBackupSaved = {
+const saved: VaultBackupWritten = {
   backup: backupEntry("20260101000000", { saved: true }),
   switches: [],
   outsideBackups: false,
@@ -31,10 +31,10 @@ function serviceSaving(saveNow: BackupService["saveNow"]): BackupService {
   return backupServiceStub({ saveNow });
 }
 
-function jobs(): JobService & { cancel: ReturnType<typeof vi.fn> } {
+function jobs(): JobService & { stop: ReturnType<typeof vi.fn> } {
   return {
     status: async () => null,
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: async () => false,
     hurry: async () => false,
   };
@@ -55,7 +55,7 @@ describe("useVaultBackupJob", () => {
   });
 
   it("holds the job until the backup lands, then reports it", async () => {
-    const run = deferred<VaultBackupSaved>();
+    const run = deferred<VaultBackupWritten>();
     const saveNow = vi.fn<BackupService["saveNow"]>(() => run.promise);
     const on = events();
     const service = serviceSaving(saveNow);
@@ -76,7 +76,7 @@ describe("useVaultBackupJob", () => {
   });
 
   it("refuses a second backup while one runs", () => {
-    const saveNow = vi.fn(() => new Promise<VaultBackupSaved>(() => undefined));
+    const saveNow = vi.fn(() => new Promise<VaultBackupWritten>(() => undefined));
     const service = serviceSaving(saveNow);
     const on = events();
     const { result } = renderHook(() => useVaultBackupJob(service, jobs(), on));
@@ -92,7 +92,7 @@ describe("useVaultBackupJob", () => {
   });
 
   it("reports a failure and frees the job", async () => {
-    const run = deferred<VaultBackupSaved>();
+    const run = deferred<VaultBackupWritten>();
     const service = serviceSaving(() => run.promise);
     const on = events();
     const { result } = renderHook(() => useVaultBackupJob(service, jobs(), on));
@@ -111,7 +111,7 @@ describe("useVaultBackupJob", () => {
 
   it("has no time limit: a backup an hour long still lands", async () => {
     vi.useFakeTimers();
-    const run = deferred<VaultBackupSaved>();
+    const run = deferred<VaultBackupWritten>();
     const runner = jobs();
     const on = events();
     const { result } = renderHook(() =>
@@ -129,7 +129,7 @@ describe("useVaultBackupJob", () => {
       await vi.advanceTimersByTimeAsync(60 * 60 * 1_000);
     });
     expect(result.current.job?.vaultId).toBe("vault-a");
-    expect(runner.cancel).not.toHaveBeenCalled();
+    expect(runner.stop).not.toHaveBeenCalled();
 
     await act(async () => {
       run.resolve(saved);
@@ -138,7 +138,7 @@ describe("useVaultBackupJob", () => {
   });
 
   it("stops in core when asked, and reports the stop, not a failure", async () => {
-    const run = deferred<VaultBackupSaved>();
+    const run = deferred<VaultBackupWritten>();
     const saveNow = vi.fn<BackupService["saveNow"]>(() => run.promise);
     const runner = jobs();
     const on = events();
@@ -148,11 +148,11 @@ describe("useVaultBackupJob", () => {
       result.current.start("vault-a");
     });
     act(() => result.current.stop());
-    expect(runner.cancel).toHaveBeenCalledWith(saveNow.mock.calls[0][1], "user");
+    expect(runner.stop).toHaveBeenCalledWith(saveNow.mock.calls[0][1], "user");
     expect(result.current.job?.stoppingSince).not.toBeNull();
 
     await act(async () => {
-      run.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped"));
+      run.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped"));
     });
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onCancelled).toHaveBeenCalledWith("vault-a");
@@ -163,12 +163,12 @@ describe("useVaultBackupJob", () => {
     const refusal = new RpcError(JOB_ERROR_CODES.NOT_STOPPABLE, "finishing");
     const runner: JobService = {
       status: async () => null,
-      cancel: vi.fn(async () => Promise.reject(refusal)),
+      stop: vi.fn(async () => Promise.reject(refusal)),
       skipBackup: async () => false,
       hurry: async () => false,
     };
     const on = events();
-    const service = serviceSaving(() => new Promise<VaultBackupSaved>(() => undefined));
+    const service = serviceSaving(() => new Promise<VaultBackupWritten>(() => undefined));
     const { result } = renderHook(() => useVaultBackupJob(service, runner, on));
 
     act(() => {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HeldItem } from "../domain";
-import type { VaultHeld } from "./useVaultHeld";
+import type { UnclaimedItem } from "../domain";
+import type { VaultUnclaimed } from "./useVaultUnclaimed";
 
 /** A delete waiting for the window's confirmation. */
-export interface HeldDeleteAsk {
+export interface UnclaimedDeleteAsk {
   names: readonly string[];
   /** How many of them hold a file; the rest are pieces. */
   files: number;
@@ -13,9 +13,9 @@ export interface HeldDeleteAsk {
   onlyPath: string | null;
 }
 
-export interface HeldReview {
+export interface UnclaimedReview {
   /** Every item the window lists: the files, then the pieces. */
-  items: readonly HeldItem[];
+  items: readonly UnclaimedItem[];
   /** Names of the chosen items. */
   selected: ReadonlySet<string>;
   toggle: (name: string) => void;
@@ -25,7 +25,7 @@ export interface HeldReview {
   /** The chosen items that hold a file: what Put back takes. */
   selectedFiles: readonly string[];
   /** The delete the window asks to confirm. */
-  asking: HeldDeleteAsk | null;
+  asking: UnclaimedDeleteAsk | null;
   askDelete: (names: readonly string[]) => void;
   cancelDelete: () => void;
   /** Delete what `asking` names, for good. */
@@ -35,22 +35,22 @@ export interface HeldReview {
 }
 
 /**
- * The review window of set-aside data, the same on every platform, laid out
+ * The review window of Unclaimed data, the same on every platform, laid out
  * like the Backups window: items can be chosen one by one or all at once, and
  * Put back or Delete acts on the chosen ones or on one row. Delete does
  * nothing until the window's own confirmation, as every permanent delete of
  * the app asks. The choice and the question go away when the window closes,
  * and an item that is gone leaves both.
  */
-export function useHeldReview(
-  held: VaultHeld,
+export function useUnclaimedReview(
+  unclaimed: VaultUnclaimed,
   onPutBack: (paths: readonly string[]) => void,
-): HeldReview {
-  const { summary, open, restore, remove } = held;
+): UnclaimedReview {
+  const { summary, open, putBack: putBackFiles, remove } = unclaimed;
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [asking, setAsking] = useState<HeldDeleteAsk | null>(null);
+  const [asking, setAsking] = useState<UnclaimedDeleteAsk | null>(null);
 
-  const items = useMemo<readonly HeldItem[]>(
+  const items = useMemo<readonly UnclaimedItem[]>(
     () => (summary ? [...summary.files, ...summary.pieces] : []),
     [summary],
   );
@@ -101,13 +101,13 @@ export function useHeldReview(
       const files = names.filter((name) => byName.get(name)?.file);
       if (files.length === 0) return;
       setAsking(null);
-      void restore(files).then((paths) => {
+      void putBackFiles(files).then((paths) => {
         if (!paths) return;
         forget(files);
         if (paths.length > 0) onPutBackRef.current(paths);
       });
     },
-    [byName, forget, restore],
+    [byName, forget, putBackFiles],
   );
 
   const askDelete = useCallback(
@@ -144,7 +144,10 @@ export function useHeldReview(
   };
 }
 
-function deleteAsk(names: readonly string[], byName: ReadonlyMap<string, HeldItem>): HeldDeleteAsk {
+function deleteAsk(
+  names: readonly string[],
+  byName: ReadonlyMap<string, UnclaimedItem>,
+): UnclaimedDeleteAsk {
   const chosen = names.flatMap((name) => byName.get(name) ?? []);
   const only = chosen.length === 1 ? chosen[0] : undefined;
   return {

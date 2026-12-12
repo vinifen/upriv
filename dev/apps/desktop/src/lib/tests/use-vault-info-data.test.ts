@@ -20,10 +20,12 @@ import { backupEntry, dataFolderListing } from "./backupStubs";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((next) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((next, fail) => {
     resolve = next;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 const vault: VaultListItem = {
@@ -37,7 +39,13 @@ const vault: VaultListItem = {
 
 const backup = backupEntry("20260528120000", { sizeBytes: 10 });
 
-const FOUND: VaultRootResolveResult = { status: "found", rootPath: "/data", source: "default" };
+const FOUND: VaultRootResolveResult = {
+  status: "found",
+  rootPath: "/data",
+  source: "default",
+  fileNotices: [],
+  tooNew: [],
+};
 
 function renderInfo(shown: VaultListItem = vault) {
   const settings = deferred<VaultSettingsConfig | null>();
@@ -46,12 +54,20 @@ function renderInfo(shown: VaultListItem = vault) {
   const diskUsage = deferred<VaultDiskUsage | null>();
   const unlocked = deferred<UnlockedFolderInfo>();
   const keys = deferred<VaultKeyStatus | null>();
+  const quarantined = deferred<string[]>();
+  const listedFor: (string | undefined)[] = [];
   const vaultService = {
     getSettings: () => settings.promise,
     diskUsage: () => diskUsage.promise,
   } as unknown as VaultService;
   const backupService = { listBackups: () => backups.promise } as unknown as BackupService;
-  const vaultRootService = { resolve: () => root.promise } as unknown as VaultRootService;
+  const vaultRootService = {
+    resolve: () => root.promise,
+    quarantinedFiles: (vaultId?: string) => {
+      listedFor.push(vaultId);
+      return quarantined.promise;
+    },
+  } as unknown as VaultRootService;
   const folderListService = {
     unlockedFolderInfo: () => unlocked.promise,
   } as unknown as FolderListService;
@@ -68,10 +84,11 @@ function renderInfo(shown: VaultListItem = vault) {
       folderListService,
       securityService,
       osNames: {},
+      tooNew: [],
       fallbackVaultRootBase: "/data",
     }),
   );
-  return { ...hook, settings, root, backups, diskUsage, unlocked, keys };
+  return { ...hook, settings, root, backups, diskUsage, unlocked, keys, quarantined, listedFor };
 }
 
 describe("useVaultInfoData", () => {
@@ -83,7 +100,7 @@ describe("useVaultInfoData", () => {
     expect(result.current.snapshot?.backupSections).toBeNull();
     expect(result.current.snapshot?.unlockedFolder).toBeNull();
     expect(result.current.snapshot?.runtime.storeBytes).toBe("measuring");
-    expect(result.current.snapshot?.runtime.heldBytes).toBe("measuring");
+    expect(result.current.snapshot?.runtime.unclaimedBytes).toBe("measuring");
     expect(result.current.snapshot?.runtime.filesBytes).toBe("measuring");
   });
 
@@ -106,6 +123,8 @@ describe("useVaultInfoData", () => {
         choice: { kind: "row", number: 1, name: "USB" },
         reason: "missing",
         ended: [],
+        fileNotices: [],
+        tooNew: [],
       }),
     );
     expect(result.current.snapshot).toBeNull();
@@ -133,15 +152,31 @@ describe("useVaultInfoData", () => {
     await act(async () =>
       diskUsage.resolve({
         storeBytes: 2048,
-        heldBytes: 64,
+        unclaimedBytes: 64,
         filesBytes: 1500,
         erasing: { items: 2, bytes: 300 },
       }),
     );
     expect(result.current.snapshot?.runtime.storeBytes).toBe(2048);
-    expect(result.current.snapshot?.runtime.heldBytes).toBe(64);
+    expect(result.current.snapshot?.runtime.unclaimedBytes).toBe(64);
     expect(result.current.snapshot?.runtime.filesBytes).toBe(1500);
     expect(result.current.snapshot?.runtime.erasing).toEqual({ items: 2, bytes: 300 });
+  });
+
+  it("lists the vault's files renamed aside on its own, a failure as a dash", async () => {
+    const { result, quarantined, listedFor } = renderInfo();
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull());
+    expect(listedFor).toEqual(["notes"]);
+    expect(result.current.snapshot?.quarantinedFiles).toBe("reading");
+    await act(async () => quarantined.resolve(["config.toml.corrupt.20261211120000"]));
+    expect(result.current.snapshot?.quarantinedFiles).toEqual([
+      "config.toml.corrupt.20261211120000",
+    ]);
+
+    const failed = renderInfo();
+    await act(async () => failed.quarantined.reject(new Error("unreadable")));
+    expect(failed.result.current.snapshot?.quarantinedFiles).toBeNull();
+    expect(failed.result.current.loadError).toBe(false);
   });
 
   it("reads the key status of an open vault only", async () => {

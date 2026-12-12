@@ -66,8 +66,8 @@ export const desktopVaultLifecycleService: VaultLifecycleService = {
     return rpcVaultUnlockedFolderAttach(vaultId, job, decision);
   },
 
-  forgetPlainRecord(vaultId, token) {
-    return rpcPlainRecordForget(vaultId, token);
+  forgetPlainRecord(vaultId, forget) {
+    return rpcPlainRecordForget(vaultId, forget);
   },
 
   validateLifecyclePassword(password) {

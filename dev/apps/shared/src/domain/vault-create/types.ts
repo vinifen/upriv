@@ -72,6 +72,11 @@ export interface CreateVaultDraft {
    * a `.7z` when its password test passes.
    */
   importCarriesSettings: boolean;
+  /**
+   * The vault settings the chosen file carries are a newer Upriv's: they are
+   * not used, and Use this file's vault settings stays off.
+   */
+  importSettingsTooNew: boolean;
   importFileName: string;
   importFilePath: string;
   /**
@@ -87,6 +92,8 @@ export interface CreateVaultDraft {
    * This is not a classification refusal, so Extract stays hidden.
    */
   importZipProbeFailed: boolean;
+  /** The probe failed because a newer Upriv wrote the store in this `.zip`. */
+  importZipTooNew: boolean;
   displayName: string;
   /** The new vault's own password, with its confirmation. */
   password: string;

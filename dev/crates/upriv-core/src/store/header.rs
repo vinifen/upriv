@@ -28,10 +28,15 @@ use uuid::Uuid;
 use super::index::ChunkVersion;
 use super::kdf::{derive_kek, KdfCost, Kek, ARGON2_LANES, SALT_LEN};
 use super::keys::{wrapped_len, KeyId, Keyring, MAX_KEYS};
+use crate::config::tolerant::{FileKind, Version, FORMAT_VERSION_KEY};
 use crate::error::{Result, UprivError};
 use crate::paths;
 
-pub const FORMAT_VERSION: u32 = 1;
+/// The store's number: every store file carries it (the header files their
+/// `format_version`, the index files and the key copies the four bytes after
+/// their magic, `positions.json` its `format_version`), and every AAD binds
+/// it. A later Upriv raises the header's first.
+pub const STORE_FORMAT_VERSION: u32 = 1;
 pub const HEADER_DIR_NAME: &str = "header";
 pub const HEADER_FILE_NAME: &str = "vault.header";
 pub const HEADER_COPY_FILE_NAME: &str = "vault.header.copy";
@@ -87,7 +92,7 @@ impl VaultHeader {
     pub(crate) fn new(identity: Uuid, top: HeaderBlock) -> Self {
         Self {
             warning: HEADER_WARNING.to_string(),
-            format_version: FORMAT_VERSION,
+            format_version: STORE_FORMAT_VERSION,
             content_identity: identity,
             aead: AEAD_ID.to_string(),
             name_cipher: NAME_CIPHER_ID.to_string(),
@@ -195,19 +200,16 @@ impl HeaderKdf {
 /// Covers `wrap` and `index`, each built from one block's unlock settings:
 /// a keyring opens only under the settings it was sealed with, and an index
 /// opens only under the pair of the block it was sealed for (its write key's
-/// index key and this AAD).
+/// index key and this AAD). Each value takes the name the header gives it,
+/// and `kdf` is the block's `kdf` object as the header writes it.
 #[derive(Serialize)]
 struct HeaderAad<'a> {
-    v: u32,
-    cid: String,
-    kdf: &'a str,
-    m: u32,
-    t: u32,
-    p: u32,
-    salt: &'a str,
+    format_version: u32,
+    content_identity: String,
+    kdf: &'a HeaderKdf,
     aead: &'a str,
-    names: &'a str,
-    chunk: u32,
+    name_cipher: &'a str,
+    chunk_size: u32,
     kind: &'static str,
 }
 
@@ -216,32 +218,34 @@ struct HeaderAad<'a> {
 ///
 /// Three fields are absent by design, and each omission is load-bearing:
 ///
-/// - **No `salt`/`m`/`t`/`p`.** An Unlock effort change keeps the keys and seals
-///   them under a new salt and cost; binding those here would rewrite every
-///   chunk for nothing. Which key opens a chunk is the index's to say
-///   (`chunk_keys`), not the unlock settings'.
+/// - **No `kdf`.** An Unlock effort change keeps the keys and seals them under
+///   a new salt and cost; binding those here would rewrite every chunk for
+///   nothing. Which key opens a chunk is the index's to say (`chunk_keys`),
+///   not the unlock settings'.
 /// - **No `file_size`.** Appending to a file changes its size, which would
 ///   change the AAD of every chunk already written and force a full rewrite —
 ///   O(file) per write, and unusable for random-access writes through a mount.
 ///   The sealed index is the authenticated authority on length, so a truncated
 ///   file still fails closed via a missing chunk or a `chunk_len` mismatch.
-/// - **No `names`.** The name cipher governs the index, not content blobs.
+/// - **No `name_cipher`.** The name cipher governs the index, not content
+///   blobs.
 ///
-/// `version` replaces the rollback protection that `file_size` incidentally
-/// provided: it is derived from the chunk's fresh random nonce, so each write
-/// has its own, and it is recorded in the index, so a stale chunk cannot be
-/// replayed at the same `(file_id, chunk_index)` without the index key.
+/// `chunk_version` replaces the rollback protection that `file_size`
+/// incidentally provided: it is derived from the chunk's fresh random nonce,
+/// so each write has its own, and it is recorded in the index
+/// (`chunk_versions`), so a stale chunk cannot be replayed at the same
+/// `(file_id, chunk_index)` without the index key.
 #[derive(Serialize)]
 struct ChunkAad<'a> {
-    v: u32,
-    cid: String,
+    format_version: u32,
+    content_identity: String,
     aead: &'a str,
-    chunk: u32,
+    chunk_size: u32,
     kind: &'static str,
     file_id: &'a str,
     chunk_index: u32,
     chunk_len: u32,
-    version: ChunkVersion,
+    chunk_version: ChunkVersion,
 }
 
 fn aad_error(error: serde_json::Error) -> UprivError {
@@ -256,16 +260,12 @@ fn aad_error(error: serde_json::Error) -> UprivError {
 /// ([`parse_header_bytes`]), so every AAD builds them from the constants.
 fn header_aad_bytes(identity: Uuid, kdf: &HeaderKdf, kind: &'static str) -> Result<Vec<u8>> {
     serde_json::to_vec(&HeaderAad {
-        v: FORMAT_VERSION,
-        cid: identity.to_string(),
-        kdf: &kdf.alg,
-        m: kdf.memory_kib,
-        t: kdf.time_cost,
-        p: kdf.parallelism,
-        salt: &kdf.salt_b64,
+        format_version: STORE_FORMAT_VERSION,
+        content_identity: identity.to_string(),
+        kdf,
         aead: AEAD_ID,
-        names: NAME_CIPHER_ID,
-        chunk: CHUNK_SIZE,
+        name_cipher: NAME_CIPHER_ID,
+        chunk_size: CHUNK_SIZE,
         kind,
     })
     .map_err(aad_error)
@@ -286,18 +286,18 @@ pub fn chunk_aad(
     file_id: &str,
     chunk_index: u32,
     chunk_len: u32,
-    version: ChunkVersion,
+    chunk_version: ChunkVersion,
 ) -> Result<Vec<u8>> {
     serde_json::to_vec(&ChunkAad {
-        v: FORMAT_VERSION,
-        cid: identity.to_string(),
+        format_version: STORE_FORMAT_VERSION,
+        content_identity: identity.to_string(),
         aead: AEAD_ID,
-        chunk: CHUNK_SIZE,
+        chunk_size: CHUNK_SIZE,
         kind: "chunk",
         file_id,
         chunk_index,
         chunk_len,
-        version,
+        chunk_version,
     })
     .map_err(aad_error)
 }
@@ -305,13 +305,14 @@ pub fn chunk_aad(
 /// Recovery record AAD ([`super::record`]). Same serialization freeze: field
 /// order is the byte order.
 ///
-/// `cid` keeps a record in its vault, `file_id` in its blob, and `seq` in its
-/// place in that blob's chain of records, so a record copied anywhere else
-/// does not open. Like [`ChunkAad`] it leaves out the unlock settings.
+/// `content_identity` keeps a record in its vault, `file_id` in its blob, and
+/// `seq` in its place in that blob's chain of records, so a record copied
+/// anywhere else does not open. Like [`ChunkAad`] it leaves out the unlock
+/// settings.
 #[derive(Serialize)]
 struct RecordAad<'a> {
-    v: u32,
-    cid: String,
+    format_version: u32,
+    content_identity: String,
     aead: &'a str,
     kind: &'static str,
     file_id: &'a str,
@@ -320,8 +321,8 @@ struct RecordAad<'a> {
 
 pub fn record_aad(identity: Uuid, file_id: &str, seq: u32) -> Result<Vec<u8>> {
     serde_json::to_vec(&RecordAad {
-        v: FORMAT_VERSION,
-        cid: identity.to_string(),
+        format_version: STORE_FORMAT_VERSION,
+        content_identity: identity.to_string(),
         aead: AEAD_ID,
         kind: "record",
         file_id,
@@ -399,28 +400,70 @@ impl HeaderRead {
 /// Both header files of `store_dir`, primary first. Each slot records whether
 /// the file was read, is missing, or hit an I/O error (`EIO`, `EACCES`, …), so
 /// a read failure on one slot still allows fallback to its twin without
-/// overwriting the unreadable slot.
+/// overwriting the unreadable slot. What each file holds of the store's
+/// number is noted ([`crate::config::too_new`]).
 pub(crate) fn read_header_files(store_dir: &Path) -> [HeaderRead; 2] {
     let read = |slot: HeaderSlot| -> HeaderRead {
         let path = slot.path(store_dir);
+        let note = |found: Option<u64>| {
+            crate::config::too_new::note_found(
+                FileKind::Header,
+                &path,
+                STORE_FORMAT_VERSION,
+                found,
+            );
+        };
         match crate::host_fs::read(&path) {
-            Ok(raw) => HeaderRead::Present(Box::new(HeaderFile {
-                slot,
-                header: parse_structural(&path, &raw),
-                raw,
-            })),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => HeaderRead::Missing,
+            Ok(raw) => {
+                let header = parse_structural(&path, &raw);
+                note(match &header {
+                    Err(UprivError::FileTooNew { format_version, .. }) => Some(*format_version),
+                    _ => None,
+                });
+                HeaderRead::Present(Box::new(HeaderFile { slot, header, raw }))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                note(None);
+                HeaderRead::Missing
+            }
             Err(error) => HeaderRead::IoError(error),
         }
     };
     [read(HeaderSlot::Primary), read(HeaderSlot::Copy)]
 }
 
+/// [`UprivError::FileTooNew`] when either header file of `files` is a newer
+/// Upriv's. The vault then needs a newer Upriv even with its twin at this
+/// Upriv's number: an unlock would write the twin over the newer file.
+pub(crate) fn refuse_newer_header(files: &[HeaderRead; 2]) -> Result<()> {
+    for file in files.iter().filter_map(HeaderRead::present) {
+        if let Err(UprivError::FileTooNew {
+            file,
+            format_version,
+        }) = &file.header
+        {
+            return Err(UprivError::FileTooNew {
+                file: *file,
+                format_version: *format_version,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// [`UprivError::FileTooNew`] when either header file of `store_dir` is a
+/// newer Upriv's. Nothing else of them is used.
+pub(crate) fn refuse_newer_header_files(store_dir: &Path) -> Result<()> {
+    refuse_newer_header(&read_header_files(store_dir))
+}
+
 /// The header of `store_dir` for code with no password: the newer of the two
 /// files that parse (the primary on a tie). Nothing is unwrapped or written.
+/// [`UprivError::FileTooNew`] when either file is a newer Upriv's.
 pub fn load_header(store_dir: impl AsRef<Path>) -> Result<VaultHeader> {
     let store_dir = store_dir.as_ref();
     let files = read_header_files(store_dir);
+    refuse_newer_header(&files)?;
     let mut newest: Option<VaultHeader> = None;
     let mut first_error = None;
     let mut first_io = None;
@@ -473,20 +516,32 @@ fn invalid_header(path: &Path, detail: &str) -> UprivError {
     }
 }
 
+/// Read `raw` as a header file. Its `format_version` reads first, as every
+/// file's does: missing is 1, a whole number above
+/// [`STORE_FORMAT_VERSION`] is [`UprivError::FileTooNew`] (nothing more of
+/// the file is read), any other value is a header that does not parse.
 fn parse_structural(path: &Path, raw: &[u8]) -> Result<VaultHeader> {
     let text =
         std::str::from_utf8(raw).map_err(|_| invalid_header(path, "invalid vault.header"))?;
-    let header: VaultHeader = serde_json::from_str(text)
+    let mut value: serde_json::Value = serde_json::from_str(text)
         .map_err(|error| invalid_header(path, &format!("invalid vault.header: {error}")))?;
-    if header.format_version != FORMAT_VERSION {
-        return Err(invalid_header(
-            path,
-            &format!(
-                "unsupported format_version {} (this build writes {FORMAT_VERSION})",
-                header.format_version
-            ),
-        ));
+    match Version::of_json(&value, STORE_FORMAT_VERSION) {
+        Version::Readable => {}
+        Version::TooNew(format_version) => {
+            return Err(UprivError::FileTooNew {
+                file: FileKind::Header,
+                format_version,
+            })
+        }
+        Version::Unreadable => return Err(invalid_header(path, "invalid format_version")),
     }
+    if let Some(fields) = value.as_object_mut() {
+        fields
+            .entry(FORMAT_VERSION_KEY)
+            .or_insert(STORE_FORMAT_VERSION.into());
+    }
+    let header: VaultHeader = serde_json::from_value(value)
+        .map_err(|error| invalid_header(path, &format!("invalid vault.header: {error}")))?;
     if header.aead != AEAD_ID
         || header.name_cipher != NAME_CIPHER_ID
         || header.chunk_size != CHUNK_SIZE
@@ -598,20 +653,20 @@ mod aad_golden_tests {
         .unwrap();
         assert_eq!(
             wrap,
-            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","kdf":"argon2id","m":32768,"t":3,"p":4,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"wrap"}"#
+            br#"{"format_version":1,"content_identity":"00000000-0000-4000-8000-000000000001","kdf":{"alg":"argon2id","memory_kib":32768,"time_cost":3,"parallelism":4,"salt_b64":"AAAAAAAAAAAAAAAAAAAAAA=="},"aead":"xchacha20poly1305","name_cipher":"aes256-siv","chunk_size":262144,"kind":"wrap"}"#
         );
         assert_eq!(
             index,
-            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","kdf":"argon2id","m":32768,"t":3,"p":4,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","aead":"xchacha20poly1305","names":"aes256-siv","chunk":262144,"kind":"index"}"#
+            br#"{"format_version":1,"content_identity":"00000000-0000-4000-8000-000000000001","kdf":{"alg":"argon2id","memory_kib":32768,"time_cost":3,"parallelism":4,"salt_b64":"AAAAAAAAAAAAAAAAAAAAAA=="},"aead":"xchacha20poly1305","name_cipher":"aes256-siv","chunk_size":262144,"kind":"index"}"#
         );
         assert_eq!(
             chunk,
-            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","aead":"xchacha20poly1305","chunk":262144,"kind":"chunk","file_id":"11111111-1111-4111-8111-111111111111","chunk_index":2,"chunk_len":37756,"version":"a1b2c3d4e5f60718"}"#
+            br#"{"format_version":1,"content_identity":"00000000-0000-4000-8000-000000000001","aead":"xchacha20poly1305","chunk_size":262144,"kind":"chunk","file_id":"11111111-1111-4111-8111-111111111111","chunk_index":2,"chunk_len":37756,"chunk_version":"a1b2c3d4e5f60718"}"#
         );
         let record = record_aad(identity(), "11111111-1111-4111-8111-111111111111", 3).unwrap();
         assert_eq!(
             record,
-            br#"{"v":1,"cid":"00000000-0000-4000-8000-000000000001","aead":"xchacha20poly1305","kind":"record","file_id":"11111111-1111-4111-8111-111111111111","seq":3}"#
+            br#"{"format_version":1,"content_identity":"00000000-0000-4000-8000-000000000001","aead":"xchacha20poly1305","kind":"record","file_id":"11111111-1111-4111-8111-111111111111","seq":3}"#
         );
     }
 
@@ -630,13 +685,20 @@ mod aad_golden_tests {
         )
         .unwrap();
         let text = String::from_utf8(chunk).unwrap();
-        for forbidden in ["\"salt\"", "\"m\":", "\"t\":", "\"p\":", "\"file_size\""] {
+        for forbidden in [
+            "\"kdf\"",
+            "\"salt_b64\"",
+            "\"memory_kib\"",
+            "\"time_cost\"",
+            "\"parallelism\"",
+            "\"file_size\"",
+        ] {
             assert!(
                 !text.contains(forbidden),
                 "chunk AAD must not bind {forbidden}: {text}"
             );
         }
-        assert!(text.contains("\"version\":\"a1b2c3d4e5f60718\""));
+        assert!(text.contains("\"chunk_version\":\"a1b2c3d4e5f60718\""));
     }
 
     #[test]
@@ -754,10 +816,52 @@ mod tests {
         assert_eq!(header(block(7, &[3], 3), None).newest_generation(), 7);
     }
 
+    /// The header's `format_version` reads as every file's: missing is 1, a
+    /// whole number above is a newer Upriv's, and anything else is a header
+    /// that does not parse.
     #[test]
-    fn an_unknown_version_does_not_parse() {
-        let mut other = header(block(1, &[1], 1), None);
-        other.format_version = 99;
-        assert!(!parses(&other));
+    fn a_header_reads_its_format_version_first() {
+        let one = header(block(1, &[1], 1), None);
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&header_bytes(&one).unwrap()).unwrap();
+        let with = |number: Option<serde_json::Value>| {
+            let mut value = parsed.clone();
+            let fields = value.as_object_mut().unwrap();
+            match number {
+                Some(number) => fields.insert(FORMAT_VERSION_KEY.into(), number),
+                None => fields.remove(FORMAT_VERSION_KEY),
+            };
+            parse_header_bytes(&serde_json::to_vec(&value).unwrap())
+        };
+
+        assert_eq!(with(None).unwrap(), one);
+        assert!(matches!(
+            with(Some(2.into())),
+            Err(UprivError::FileTooNew {
+                file: FileKind::Header,
+                format_version: 2
+            })
+        ));
+        // A newer header need not have this Upriv's shape at all.
+        assert!(matches!(
+            parse_header_bytes(br#"{"format_version":7,"anything":"else"}"#),
+            Err(UprivError::FileTooNew {
+                file: FileKind::Header,
+                format_version: 7
+            })
+        ));
+        for number in [
+            serde_json::json!(0),
+            serde_json::json!(1.5),
+            serde_json::json!("1"),
+        ] {
+            assert!(
+                matches!(
+                    with(Some(number.clone())),
+                    Err(UprivError::VaultStoreInvalid { .. })
+                ),
+                "{number}"
+            );
+        }
     }
 }

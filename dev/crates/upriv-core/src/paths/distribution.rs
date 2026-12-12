@@ -1,7 +1,7 @@
 //! How the desktop app was distributed — drives where Default is.
 //!
-//! | Kind | Default and app home (`.upriv-data-folder`, the data folder list) |
-//! |------|-------------------------------------------------------------------|
+//! | Kind | Default and app home (`.upriv-data-folders.toml`, the data folder list) |
+//! |------|-------------------------------------------------------------------------|
 //! | **Portable** | Beside AppImage / portable exe |
 //! | **Installed** | User data dir |
 //! | **Dev** | `UPRIV_DEFAULT_ROOT_ANCHOR` / `dev/` |

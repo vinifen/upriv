@@ -23,7 +23,6 @@ use std::path::Path;
 use super::disk::{self, Seen};
 use super::sweep::{self, Visit};
 use crate::store::VaultIndex;
-use crate::vault::wipe::WipeOptions;
 
 /// Helper files this system uses, minus names the vault holds at its top.
 pub(super) fn helper_names(index: &VaultIndex) -> Vec<String> {
@@ -78,23 +77,22 @@ pub(super) fn watch(folder: &Path) {
 
 /// Wipe what the system kept about the folder's files, on a thread of its
 /// own: a large Trash item must not hold up close.
-pub(super) fn purge_after_close(folder: &Path, opts: &WipeOptions) {
+pub(super) fn purge_after_close(folder: &Path) {
     crate::mount::unwatch_vault_folder(folder);
     crate::mount::purge_folder_thumbnails(folder);
     if crate::host_fs::is_bridge_path(folder) {
         return;
     }
     let folder = folder.to_path_buf();
-    let opts = *opts;
     let spawned = std::thread::Builder::new()
         .name("upriv-plain-residue".into())
         .spawn(move || {
             #[cfg(target_os = "linux")]
-            linux::purge(&folder, &opts);
+            linux::purge(&folder);
             #[cfg(windows)]
-            windows::purge_recycle_bin(&folder, &opts);
+            windows::purge_recycle_bin(&folder);
             #[cfg(not(any(target_os = "linux", windows)))]
-            let _ = (&folder, &opts);
+            let _ = &folder;
         });
     if spawned.is_err() {
         crate::logging::log_event(
@@ -135,11 +133,11 @@ pub(crate) fn purge_recent_async(folder: &Path) {
 /// Wipe one copy of vault files outside the folder: a file, or a folder of
 /// them. Links are removed, never followed.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-fn wipe_copy(path: &Path, opts: &WipeOptions) -> bool {
+fn wipe_copy(path: &Path) -> bool {
     match disk::stamp_at(path) {
-        Ok(Some(Seen::File(stamp))) => sweep::wipe_path(path, &stamp, opts).unwrap_or(false),
+        Ok(Some(Seen::File(stamp))) => sweep::wipe_path(path, &stamp).unwrap_or(false),
         Ok(Some(Seen::Dir)) => {
-            let swept = sweep::sweep_folder(path, &[], opts, &mut |_, _| Visit::Wipe);
+            let swept = sweep::sweep_folder(path, &[], &mut |_, _| Visit::Wipe);
             matches!(swept, Ok(swept) if swept.kept.is_empty())
                 && crate::host_fs::remove_dir(path).is_ok()
         }
@@ -176,17 +174,16 @@ mod linux {
 
     use super::wipe_copy;
     use crate::mount::uri_is_under_folder;
-    use crate::vault::wipe::WipeOptions;
 
     /// Entries one list may hold before the purge stops reading it.
     const MAX_ENTRIES: usize = 20_000;
     /// Largest list file the purge reads.
     const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
 
-    pub(super) fn purge(folder: &Path, opts: &WipeOptions) {
+    pub(super) fn purge(folder: &Path) {
         let mut wiped = 0u32;
         for trash in trash_dirs(folder) {
-            wiped += purge_trash(&trash, folder, opts);
+            wiped += purge_trash(&trash, folder);
         }
         let dropped = purge_recent(folder);
         if wiped > 0 || dropped > 0 {
@@ -238,7 +235,7 @@ mod linux {
     }
 
     /// Wipe each Trash item that was deleted from inside `folder`.
-    fn purge_trash(trash: &Path, folder: &Path, opts: &WipeOptions) -> u32 {
+    fn purge_trash(trash: &Path, folder: &Path) -> u32 {
         let Some(top) = trash.parent().map(|parent| {
             // `$top/.Trash/$uid` and `$top/.Trash-$uid` store paths relative to `$top`.
             if parent.file_name().is_some_and(|name| name == ".Trash") {
@@ -271,7 +268,7 @@ mod linux {
             if !original.starts_with(folder) {
                 continue;
             }
-            if wipe_copy(&trash.join("files").join(&name), opts) {
+            if wipe_copy(&trash.join("files").join(&name)) {
                 let _ = std::fs::remove_file(&info);
                 removed_names.push(name);
                 wiped += 1;
@@ -526,11 +523,7 @@ mod linux {
                 )
                 .unwrap();
             }
-            let opts = WipeOptions {
-                passes: 1,
-                pattern: crate::config::vault_config::VaultWipePattern::Zeros,
-            };
-            assert_eq!(purge_trash(&trash, &folder, &opts), 1);
+            assert_eq!(purge_trash(&trash, &folder), 1);
             assert!(!trash.join("files/a.txt").exists());
             assert!(!trash.join("info/a.txt.trashinfo").exists());
             assert!(trash.join("files/b.txt").exists());
@@ -543,7 +536,6 @@ mod windows {
     use std::path::Path;
 
     use super::wipe_copy;
-    use crate::vault::wipe::WipeOptions;
 
     pub(super) const HIDDEN: u32 = 0x2;
     pub(super) const NOT_CONTENT_INDEXED: u32 = 0x2000;
@@ -565,7 +557,7 @@ mod windows {
     }
 
     /// Wipe Recycle Bin items deleted from inside `folder`.
-    pub(super) fn purge_recycle_bin(folder: &Path, opts: &WipeOptions) {
+    pub(super) fn purge_recycle_bin(folder: &Path) {
         let wide = crate::host_fs::windows_verbatim_wide(folder);
         let mut root = vec![0u16; 1024];
         if unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
@@ -601,7 +593,7 @@ mod windows {
                 if original != prefix && !original.starts_with(&format!("{prefix}\\")) {
                     continue;
                 }
-                if wipe_copy(&user.path().join(format!("$R{suffix}")), opts) {
+                if wipe_copy(&user.path().join(format!("$R{suffix}"))) {
                     let _ = std::fs::remove_file(item.path());
                     wiped += 1;
                 }

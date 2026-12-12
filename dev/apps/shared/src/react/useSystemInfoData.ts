@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   resolveVaultDisplayStatus,
   shouldBumpVaultRootEpoch,
@@ -10,6 +10,7 @@ import type {
   DeviceInfo,
   OsNames,
   SystemInfoSnapshot,
+  TooNewFile,
   VaultGroup,
   VaultListItem,
   VaultRootResolveResult,
@@ -27,6 +28,8 @@ export interface UseSystemInfoDataOptions {
   deviceService: DeviceService;
   /** The OS names devices are named by (`useOsNames`). */
   osNames: OsNames;
+  /** The files a newer Upriv wrote, as core's latest answer carried them (`useTooNewFiles`). */
+  tooNew: readonly TooNewFile[];
   getVersion: () => Promise<SystemInfoAppVersion> | SystemInfoAppVersion;
   /** Effective list show-hidden (persisted always-show or session). */
   showHiddenVaults?: boolean;
@@ -40,6 +43,8 @@ interface ReadParts {
   dataFolders: DataFolderListView | null;
   /** `"measuring"` until it lands, `null` when the measure failed. */
   dataFolderBytes: number | null | "measuring";
+  /** `"reading"` until they land, `null` when the listing failed. */
+  quarantinedFiles: readonly string[] | null | "reading";
 }
 
 const NOTHING_READ: ReadParts = {
@@ -48,6 +53,7 @@ const NOTHING_READ: ReadParts = {
   root: null,
   dataFolders: null,
   dataFolderBytes: "measuring",
+  quarantinedFiles: "reading",
 };
 
 /** The walk of the data folder each service runs now, while it runs. */
@@ -79,12 +85,16 @@ export function useSystemInfoData({
   vaultRootService,
   deviceService,
   osNames,
+  tooNew,
   getVersion,
   showHiddenVaults = false,
 }: UseSystemInfoDataOptions) {
   const [read, setRead] = useState<ReadParts>(NOTHING_READ);
   const [loadFailure, setLoadFailure] = useState<unknown>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
+  /** Read when the window loads: a locale change does not read everything again. */
+  const localeRef = useRef(settings.ui.locale);
+  localeRef.current = settings.ui.locale;
 
   const visibleVaults = vaults.filter((vault) => !vault.hidden);
   const vaultsTotal = visibleVaults.length;
@@ -120,7 +130,7 @@ export function useSystemInfoData({
       .then(getVersion)
       .then((app) => land({ app }), fail);
     deviceService.info().then((device) => land({ device }), fail);
-    vaultRootService.resolve().then((root) => {
+    vaultRootService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
       land({ root });
       if (root.status !== "found") fail(vaultRootGoneRpcError());
     }, fail);
@@ -130,6 +140,10 @@ export function useSystemInfoData({
     measureDataFolder(vaultRootService).then(
       (dataFolderBytes) => land({ dataFolderBytes }),
       () => land({ dataFolderBytes: null }),
+    );
+    vaultRootService.quarantinedFiles().then(
+      (quarantinedFiles) => land({ quarantinedFiles }),
+      () => land({ quarantinedFiles: null }),
     );
     return () => {
       cancelled = true;
@@ -144,6 +158,7 @@ export function useSystemInfoData({
         ? {
             ...read,
             osNames,
+            tooNew,
             inventory: { vaultsTotal, vaultsOpen, groupsTotal },
             ui: settings.ui,
             passwords: settings.passwords,
@@ -158,6 +173,7 @@ export function useSystemInfoData({
       gone,
       read,
       osNames,
+      tooNew,
       vaultsTotal,
       vaultsOpen,
       groupsTotal,

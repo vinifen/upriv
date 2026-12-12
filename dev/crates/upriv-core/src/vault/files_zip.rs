@@ -31,14 +31,14 @@ use crate::session::{Job, JobKind};
 use crate::store::{is_skipped_on_import, KdfCost, HEADER_DIR_NAME, HEADER_FILE_NAME, META_DIR};
 
 use super::backup_meta::backup_meta_path;
-use super::embedded_settings::EmbeddedVaultSettings;
 use super::fs::{
     fs_ensure_folder_path_staged, fs_seal_staged_imports, fs_seal_staged_wave, fs_write_staged,
 };
 use super::import_job::{fill_new_vault, ImportedVault};
 use super::import_names::ImportNames;
 use super::meta_folder::{
-    meta_member, read_carried_layout, read_carried_settings, ImportExtras, MetaMember,
+    meta_member, read_carried_effort, read_carried_layout, read_carried_settings, CarriedSettings,
+    ImportExtras, MetaMember,
 };
 use super::os_import::{ensure_archive_fits, log_renamed};
 use super::package::{imported_vault_name, is_os_junk, Package};
@@ -74,8 +74,9 @@ pub enum ZipImportClass {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportZipProbe {
     pub class: ZipImportClass,
-    /// Settings a `.zip` of files carries. One that cannot be read counts as missing.
-    pub settings: Option<EmbeddedVaultSettings>,
+    /// Settings a `.zip` of files carries. One that cannot be read counts as
+    /// missing.
+    pub settings: CarriedSettings,
     /// It carries a file-manager layout.
     pub workspace: bool,
     /// The name a vault made from a plain-text export takes: the name its
@@ -108,6 +109,10 @@ pub(crate) enum PlannedZipEntry {
     },
     /// `.upriv-meta/config.toml`.
     Settings {
+        index: usize,
+    },
+    /// `.upriv-meta/export.json`, the unlock effort.
+    Effort {
         index: usize,
     },
     /// `.upriv-meta/.upriv-workspace.json`.
@@ -163,7 +168,7 @@ fn is_upriv_store_entry(name: &str) -> bool {
 /// (`<outer>/<vault>/` + optional `<outer>/.upriv-meta/`) or a re-packed
 /// single-folder package (`<vault>/` + `.upriv-meta/`), when the zip's
 /// comment says it is one, or `.upriv-meta/` sits beside its vault folder
-/// and holds no `.upriv-backup.json`: a backup, or an export of one, carries
+/// and holds no `backup.json`: a backup, or an export of one, carries
 /// that folder too (`super::backup_meta`). Its vault folder is the vault's
 /// root. A zip of documents a person packed has no such package, even when
 /// it has the same shape.
@@ -255,34 +260,35 @@ fn probe_reader<R: Read + Seek>(reader: R, source_len: u64) -> Result<ImportZipP
     let entries = collect_entries(&mut archive, &source_failed)?;
     let exported = is_plain_text_export(&archive);
     let class = classify_zip_entries(&entries, source_len, exported)?;
-    if class == ZipImportClass::Store {
-        return Ok(ImportZipProbe {
-            class,
-            settings: None,
-            workspace: false,
-            vault_name: None,
-        });
-    }
     let mut probe = ImportZipProbe {
         class,
-        settings: None,
+        settings: CarriedSettings::None,
         workspace: false,
         vault_name: None,
     };
+    if class == ZipImportClass::Store {
+        return Ok(probe);
+    }
+    let mut effort = None;
     for entry in plan_files_zip(&entries, source_len, exported)?.entries {
         match entry {
+            // A damaged entry counts as missing, as an unparsable one does.
             PlannedZipEntry::Settings { index } => {
                 let mut file = archive.by_index(index).map_err(zip_error)?;
-                // A damaged entry counts as missing, as an unparsable one does.
-                probe.settings = read_carried_settings(&mut file).unwrap_or(None);
+                probe.settings = read_carried_settings(&mut file).unwrap_or_default();
+            }
+            PlannedZipEntry::Effort { index } => {
+                let mut file = archive.by_index(index).map_err(zip_error)?;
+                effort = read_carried_effort(&mut file).unwrap_or(None);
             }
             PlannedZipEntry::Workspace { .. } => probe.workspace = true,
             PlannedZipEntry::Directory(_) | PlannedZipEntry::File { .. } => {}
         }
     }
+    probe.settings = probe.settings.with_effort(effort);
     let carried = probe
         .settings
-        .as_ref()
+        .read()
         .map(|settings| settings.config.vault.display_name.as_str());
     probe.vault_name = plain_text_package(&entries, exported)
         .map(|package| imported_vault_name(carried, &package));
@@ -361,6 +367,9 @@ pub(crate) fn plan_files_zip(
                         match meta_member(file) {
                             MetaMember::Settings => {
                                 planned.push(PlannedZipEntry::Settings { index: entry.index })
+                            }
+                            MetaMember::Effort => {
+                                planned.push(PlannedZipEntry::Effort { index: entry.index })
                             }
                             MetaMember::Workspace => {
                                 declare(&mut declared, entry.declared_size, limit)?;
@@ -583,7 +592,9 @@ fn ingest_planned<R: Read + Seek>(
                 // The layout is a convenience: a damaged one must not stop the files.
                 layout = read_carried_layout(&mut reader).unwrap_or(None);
             }
-            PlannedZipEntry::Workspace { .. } | PlannedZipEntry::Settings { .. } => {}
+            PlannedZipEntry::Workspace { .. }
+            | PlannedZipEntry::Settings { .. }
+            | PlannedZipEntry::Effort { .. } => {}
         }
         fs_seal_staged_wave(root, vault_id)?;
     }
@@ -754,6 +765,7 @@ mod tests {
                     logical.clone()
                 }
                 PlannedZipEntry::Settings { .. } => "<settings>".to_string(),
+                PlannedZipEntry::Effort { .. } => "<effort>".to_string(),
                 PlannedZipEntry::Workspace { .. } => "<workspace>".to_string(),
             })
             .collect()
@@ -895,6 +907,26 @@ mod tests {
             logicals(&plan(&exported, 100).unwrap()),
             vec!["notes".to_string(), "notes/docs/hi.txt".to_string()]
         );
+    }
+
+    /// Settings a newer Upriv wrote are not used: the probe says so, and the
+    /// vault takes the name of its package's vault folder.
+    #[test]
+    fn a_plain_text_export_with_newer_settings_carries_them_as_too_new() {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.set_comment(PLAIN_ZIP_COMMENT);
+        let settings =
+            b"format_version = 2\n[vault]\nid = \"notes\"\ndisplay_name = \"My notes\"\n";
+        for (name, body) in [
+            ("Notes-plain-text/.upriv-meta/config.toml", &settings[..]),
+            ("Notes-plain-text/notes/hi.txt", b"hi"),
+        ] {
+            zip.start_file(name, stored_options()).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        let probe = probe_import_zip_bytes(&zip.finish().unwrap().into_inner()).unwrap();
+        assert_eq!(probe.settings, CarriedSettings::TooNew);
+        assert_eq!(probe.vault_name.as_deref(), Some("notes"));
     }
 
     #[test]

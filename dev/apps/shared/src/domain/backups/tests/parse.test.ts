@@ -4,7 +4,7 @@ import {
   parseBackupDeleteOutcome,
   parseBackupEntry,
   parseBackupListing,
-  parseBackupSaved,
+  parseBackupWritten,
 } from "../parse";
 
 const DESK = "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d";
@@ -44,6 +44,7 @@ describe("parseBackupListing", () => {
           device: null,
           status: "ok",
           entries: [],
+          tooNewCount: 2,
         },
       ],
     });
@@ -55,9 +56,11 @@ describe("parseBackupListing", () => {
       status: "ok",
       entries: [WIRE_ENTRY],
       deleting: [],
+      tooNewCount: 0,
     });
-    // The data folder names no device.
+    // The data folder names no device, and counts the zips a newer Upriv wrote.
     expect(listing.sections[1].device).toBeNull();
+    expect(listing.sections[1].tooNewCount).toBe(2);
   });
 
   it("keeps the zips whose delete did not finish apart, a mode it does not know read as keys", () => {
@@ -111,9 +114,9 @@ describe("parseBackupListing", () => {
   });
 });
 
-describe("parseBackupSaved", () => {
+describe("parseBackupWritten", () => {
   it("keeps the switches the folder needed", () => {
-    const saved = parseBackupSaved({
+    const saved = parseBackupWritten({
       backup: WIRE_ENTRY,
       switches: [
         {
@@ -134,9 +137,9 @@ describe("parseBackupSaved", () => {
   });
 
   it("says when zips of the vault are recorded outside the data folder", () => {
-    const saved = parseBackupSaved({ backup: WIRE_ENTRY, switches: [], outsideBackups: true });
+    const saved = parseBackupWritten({ backup: WIRE_ENTRY, switches: [], outsideBackups: true });
     expect(saved.outsideBackups).toBe(true);
-    expect(parseBackupSaved({ backup: WIRE_ENTRY, outsideBackups: "yes" }).outsideBackups).toBe(
+    expect(parseBackupWritten({ backup: WIRE_ENTRY, outsideBackups: "yes" }).outsideBackups).toBe(
       false,
     );
   });

@@ -6,19 +6,16 @@ import { useTranslation } from "@/i18n";
 
 interface VaultRootConfirmFooterProps {
   busy: boolean;
-  /** Gate unresolved (incomplete without policy, missing path, …) or no draft change. */
+  /** A folder check is pending, the folder cannot be used, or the draft is unchanged. */
   blocked: boolean;
   confirmOpen: boolean;
   /** Side-effect reminders shown only while confirming. */
   noteKeys?: readonly I18nKey[];
   /**
-   * Blocking gates (Setup / Repair / Recovery) use Continue;
-   * Data folder uses Apply.
+   * The Gate's Setup uses Continue; the Data folder window uses Apply.
    * @default "continue"
    */
   primaryAction?: VaultRootConfirmAction;
-  /** Style the confirm button as danger (e.g. incomplete delete). */
-  confirmDanger?: boolean;
   /** Shown above the primary when not confirming (e.g. folder inspect in progress). */
   idleStatusKey?: I18nKey;
   /** Success line (e.g. Applied) — replaces idle/confirm copy while set. */
@@ -43,7 +40,6 @@ export function VaultRootConfirmFooter({
   confirmOpen,
   noteKeys = [],
   primaryAction = "continue",
-  confirmDanger = false,
   idleStatusKey,
   successKey,
   onRequestPrimary,
@@ -102,7 +98,7 @@ export function VaultRootConfirmFooter({
       </div>
       <div className="flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start [&_button]:w-full sm:[&_button]:w-auto">
         <Button
-          variant={confirmOpen && confirmDanger ? "danger" : "primary"}
+          variant="primary"
           size="md"
           disabled={primaryDisabled}
           onClick={confirmOpen ? onConfirmPrimary : onRequestPrimary}

@@ -7,6 +7,7 @@ import type {
   DeviceGroups,
   FolderState,
   FolderStatus,
+  TooNewFile,
   VaultUnlockedChoice,
 } from "@upriv/shared";
 import { PlainPlaceModal } from "../PlainFolderModals";
@@ -21,6 +22,7 @@ const deviceService = {
 
 /** What each folder's disk check answers: every folder is there unless a test says otherwise. */
 let folderStates: Record<string, FolderState> = {};
+let tooNew: TooNewFile[] = [];
 const status = vi.fn(async (_list: string, path: string): Promise<FolderStatus> => ({
   state: folderStates[path] ?? "ok",
   details: null,
@@ -45,6 +47,7 @@ const VAULT: DeviceGroups<VaultUnlockedChoice> = {
 };
 
 vi.mock("@/platform/services", () => ({
+  useTooNew: () => tooNew,
   useVaultRootService: () => ({
     resolve: async () => ({ status: "found", rootPath: "/data", source: "default" }),
     pickFolder,
@@ -109,24 +112,40 @@ afterEach(() => {
   pickFolder.mockReset();
   status.mockClear();
   folderStates = {};
+  tooNew = [];
 });
 
 describe("PlainPlaceModal", () => {
   it("opens with Beside the data folder chosen, ready to continue", async () => {
     const onContinue = show(true);
-    expect(radio("beside").checked).toBe(true);
+    expect(radio("beside_data_folder").checked).toBe(true);
 
     const continueButton = screen.getByRole("button", { name: "action.continue" });
     await waitFor(() => expect(continueButton).toHaveProperty("disabled", false));
     expect(screen.getByDisplayValue("/data/upriv-unlocked")).toBeTruthy();
     fireEvent.click(continueButton);
-    expect(onContinue).toHaveBeenCalledWith("beside", "");
+    expect(onContinue).toHaveBeenCalledWith("beside_data_folder", "");
+  });
+
+  it("keeps only this vault's folder available with newer app settings", async () => {
+    tooNew = [{ file: "settings", formatVersion: 2, readsUpTo: 1 }];
+    const onContinue = show(true);
+    expect(screen.getByText("modal.app_settings.too_new")).toBeTruthy();
+    expect(screen.queryByText("plain.place.app_locked")).toBeNull();
+    expect(radio("beside_data_folder").disabled).toBe(true);
+    expect(radio("app_folder").disabled).toBe(true);
+    expect(radio("vault_folder").checked).toBe(true);
+    fireEvent.change(folderField("vault_folder"), { target: { value: "/mnt/docs" } });
+    const next = screen.getByRole("button", { name: "action.continue" });
+    await waitFor(() => expect(next).toHaveProperty("disabled", false));
+    fireEvent.click(next);
+    expect(onContinue).toHaveBeenCalledWith("vault_folder", "/mnt/docs");
   });
 
   it("opens on a folder for this vault only while the app's folders are locked", () => {
     show(false);
     expect(radio("vault_folder").checked).toBe(true);
-    expect(radio("beside").checked).toBe(false);
+    expect(radio("beside_data_folder").checked).toBe(false);
     expect(needsStep("vault_folder")).toBe(true);
   });
 

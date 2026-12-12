@@ -1,5 +1,5 @@
 import {
-  isJobCancelled,
+  isJobStopped,
   isRpcError,
   imageDataUrlFromBase64,
   isInternalVaultPath,
@@ -9,7 +9,7 @@ import {
   parsePathKinds,
   parseProblemFiles,
   parseTreeSearchResult,
-  parseHeldItems,
+  parseUnclaimedItems,
   parsePreviewFit,
   vaultFileLanguageFromPath,
   VAULT_ERROR_CODES,
@@ -93,10 +93,10 @@ export interface LiveVaultFileSystemRpc {
   plainSend(id: string, paths: string[]): Promise<{ files: number }>;
   plainUnsend(id: string, paths: string[]): Promise<FolderRemoval>;
   plainSync(id: string): Promise<void>;
-  /** The raw `vault_fs_held` answer. */
-  held(id: string): Promise<unknown>;
-  heldRestore(id: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
-  heldDelete(id: string, names: string[], job: string): Promise<FsDeleted>;
+  /** The raw `vault_fs_unclaimed_list` answer. */
+  unclaimedList(id: string): Promise<unknown>;
+  unclaimedPutBack(id: string, names: string[]): Promise<{ paths: string[]; revision: number }>;
+  unclaimedDelete(id: string, names: string[], job: string): Promise<FsDeleted>;
   /** `vault_fs_clipboard_write`. */
   clipboardWrite(id: string, text: string): Promise<void>;
 }
@@ -424,7 +424,7 @@ export function createLiveVaultFileSystemService(
         const deleted = await rpc.delete(vaultId, paths, job);
         return deleted.stopped ? "stopped" : "deleted";
       } catch (error) {
-        if (isJobCancelled(error)) return "cancelled";
+        if (isJobStopped(error)) return "cancelled";
         // Already gone: the import never created it, or another delete won.
         return isRpcError(error) && error.code === VAULT_ERROR_CODES.PATH_NOT_FOUND
           ? "deleted"
@@ -456,13 +456,13 @@ export function createLiveVaultFileSystemService(
       }
     },
 
-    async getHeld(vaultId) {
-      return parseHeldItems(await rpc.held(vaultId));
+    async getUnclaimed(vaultId) {
+      return parseUnclaimedItems(await rpc.unclaimedList(vaultId));
     },
 
-    restoreHeld: (vaultId, names) => rpc.heldRestore(vaultId, names),
+    putBackUnclaimed: (vaultId, names) => rpc.unclaimedPutBack(vaultId, names),
 
-    deleteHeld: (vaultId, names, job) => rpc.heldDelete(vaultId, names, job),
+    deleteUnclaimed: (vaultId, names, job) => rpc.unclaimedDelete(vaultId, names, job),
 
     copyText: (vaultId, text) => rpc.clipboardWrite(vaultId, text),
 

@@ -2,68 +2,136 @@
 //!
 //! Plaintext records are the durable part. A folder's record stays until the
 //! folder is wiped, so a crash or a failed wipe keeps the vault in recovery.
-//! An export's record stays until its unfinished file is gone, and an import's
+//! An export's record stays until its unfinished file is gone, and a create's
 //! until the new vault is complete or removed, so a later launch can clear what
 //! a crash left (`vault::sweep_unfinished`).
+//!
+//! Each record is read on its own, so one that does not read stops only what
+//! it names: a plain-text record that does not read is kept as the file holds
+//! it, and its vault does not unlock until the person forgets it; any other
+//! record that does not read is never acted on and leaves at the next write.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::config::tolerant::{
+    log_fixes, read_json_object, read_record, record_file_text, settle, FileKind, FileRead, Fixes,
+};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
 use crate::paths::{self, VaultRoot};
 
-/// The only `state.json` format.
-const STATE_FORMAT: u32 = 1;
+/// The layout of `state.json` this Upriv writes, and the highest it reads.
+pub(crate) const STATE_FORMAT_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct RuntimeState {
-    pub format_version: u32,
-    #[serde(default)]
     pub vaults: BTreeMap<String, RuntimeVaultEntry>,
     /// Files a job writes outside the vault, not known to have ended.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unfinished_files: Vec<UnfinishedFileRecord>,
     /// New vaults whose create or store copy has not finished.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unfinished_imports: Vec<UnfinishedImportRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unfinished_creates: Vec<UnfinishedCreateRecord>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A vault's session as `state.json` last recorded it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordedSession {
+    /// Open, or recorded as open and never closed: a crash. A session that
+    /// does not read counts as open.
+    #[default]
+    Open,
+    Closed,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct RuntimeVaultEntry {
-    pub session: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: RecordedSession,
     pub mount_point: Option<String>,
     /// The device that recorded `mount_point` ([`crate::device::ThisDevice::record_key`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mount_device: Option<String>,
     /// Plaintext folders this vault wrote, at most one per computer.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plain: Vec<PlainRecord>,
+    /// Plain-text records that do not read, as the file holds them. They stay
+    /// until the person forgets them, and the vault does not unlock meanwhile:
+    /// nothing tells where their folders are.
+    pub unreadable_plain: Vec<Value>,
+}
+
+impl RuntimeVaultEntry {
+    fn with_session(session: RecordedSession) -> Self {
+        Self {
+            session,
+            ..Self::default()
+        }
+    }
+
+    /// True while a plain-text record, read or not, keeps the entry.
+    fn holds_plain(&self) -> bool {
+        !self.plain.is_empty() || !self.unreadable_plain.is_empty()
+    }
+}
+
+impl Serialize for RuntimeVaultEntry {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Entry<'a> {
+            session: RecordedSession,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            mount_point: Option<&'a String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            mount_device: Option<&'a String>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            plain: Vec<Value>,
+        }
+        let mut plain = Vec::with_capacity(self.plain.len() + self.unreadable_plain.len());
+        for record in &self.plain {
+            plain.push(serde_json::to_value(record).map_err(serde::ser::Error::custom)?);
+        }
+        plain.extend(self.unreadable_plain.iter().cloned());
+        Entry {
+            session: self.session,
+            mount_point: self.mount_point.as_ref(),
+            mount_device: self.mount_device.as_ref(),
+            plain,
+        }
+        .serialize(serializer)
+    }
 }
 
 /// A plaintext folder a vault wrote on some device.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct PlainRecord {
     /// The device that wrote the folder ([`crate::device::ThisDevice::record_key`]).
     pub device: String,
     /// That device's system, so a message can name the device (its system and
-    /// the start of its ID) after its folder lists are gone.
+    /// the start of its ID) after its folder lists are gone. One that does not
+    /// read is this device's.
+    #[serde(default = "DeviceSystem::current")]
     pub system: DeviceSystem,
     /// Relative to the data folder (`/` separators) when [`Self::in_data_folder`],
     /// so a data folder on a removable drive still finds it under another mount.
     pub path: String,
     pub in_data_folder: bool,
-    /// The ID in the folder ID file of the `upriv-unlocked` the folder is in:
-    /// it proves which drive the folder is on.
-    pub folder_id: String,
+    /// The ID in the `.upriv-unlocked-id` file of the `upriv-unlocked` the
+    /// folder is in: it proves which drive the folder is on.
+    pub unlocked_id: String,
     /// Also in the folder's marker. A folder without this token is never wiped.
     pub token: String,
-    /// UTC time the folder was made (RFC 3339).
-    pub since: String,
+    /// UTC time the folder was made (RFC 3339). Empty when it does not read.
+    #[serde(default)]
+    pub created_at: String,
 }
 
 /// The job that writes an unfinished file.
@@ -80,11 +148,9 @@ pub enum UnfinishedWork {
 
 /// A file a job writes outside the vault, recorded before its first byte.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct UnfinishedFileRecord {
     pub work: UnfinishedWork,
-    /// The vault it came from; none for the data-folder zip.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vault_id: Option<String>,
     /// The device that wrote the file ([`crate::device::ThisDevice::record_key`]).
     pub device: String,
     /// The `.upriv-part` file.
@@ -99,7 +165,8 @@ pub struct UnfinishedFileRecord {
 
 /// A vault whose create or store copy has not finished.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct UnfinishedImportRecord {
+#[serde(deny_unknown_fields)]
+pub struct UnfinishedCreateRecord {
     pub vault_id: String,
     /// The device that started the create or store copy
     /// ([`crate::device::ThisDevice::record_key`]).
@@ -109,6 +176,163 @@ pub struct UnfinishedImportRecord {
     pub token: String,
 }
 
+/// A record that reads only when every value it acts on holds something.
+trait Record: DeserializeOwned {
+    fn holds_what_it_needs(&self) -> bool;
+}
+
+impl Record for PlainRecord {
+    fn holds_what_it_needs(&self) -> bool {
+        [&self.device, &self.path, &self.unlocked_id, &self.token]
+            .iter()
+            .all(|value| !value.is_empty())
+    }
+}
+
+impl Record for UnfinishedFileRecord {
+    fn holds_what_it_needs(&self) -> bool {
+        [&self.device, &self.path, &self.job]
+            .iter()
+            .all(|value| !value.is_empty())
+    }
+}
+
+impl Record for UnfinishedCreateRecord {
+    fn holds_what_it_needs(&self) -> bool {
+        [&self.vault_id, &self.device, &self.token]
+            .iter()
+            .all(|value| !value.is_empty())
+    }
+}
+
+/// `value` read as one record at `at`, its fixes counted only when it reads.
+fn read_one<T: Record>(value: Value, at: &str, fixes: &mut Fixes) -> Option<T> {
+    let mut own = Fixes::default();
+    let record = read_record::<T>(value, at, &mut own).filter(T::holds_what_it_needs)?;
+    fixes.absorb(own);
+    Some(record)
+}
+
+/// A vault entry's own values, without its plain-text records.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct EntryValues {
+    session: RecordedSession,
+    mount_point: Option<String>,
+    mount_device: Option<String>,
+}
+
+/// One `vaults.<id>` entry. One that is no object, or whose `plain` is no
+/// list, counts as one plain-text record that does not read.
+fn read_entry(value: Value, fixes: &mut Fixes) -> RuntimeVaultEntry {
+    let Value::Object(mut object) = value else {
+        return RuntimeVaultEntry {
+            unreadable_plain: vec![value],
+            ..RuntimeVaultEntry::default()
+        };
+    };
+    let plain = object.remove("plain");
+    let values: EntryValues =
+        read_record(Value::Object(object), "vaults.*", fixes).unwrap_or_default();
+    let mut entry = RuntimeVaultEntry {
+        session: values.session,
+        mount_point: values.mount_point,
+        mount_device: values.mount_device,
+        ..RuntimeVaultEntry::default()
+    };
+    match plain {
+        None => {}
+        Some(Value::Array(records)) => {
+            for value in records {
+                match read_one::<PlainRecord>(value.clone(), "vaults.*.plain.*", fixes) {
+                    Some(record) => entry.plain.push(record),
+                    None => entry.unreadable_plain.push(value),
+                }
+            }
+        }
+        Some(other) => entry.unreadable_plain.push(other),
+    }
+    entry
+}
+
+/// The records of a list that read. Those that do not are left out, logged,
+/// and said once: nothing acts on them, and the next write drops them.
+fn read_list<T: Record>(
+    value: Option<Value>,
+    at: &str,
+    kind: &'static str,
+    fixes: &mut Fixes,
+) -> Option<Vec<T>> {
+    let items = match value {
+        None => return Some(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(_) => return None,
+    };
+    let mut records = Vec::with_capacity(items.len());
+    for item in items {
+        match read_one::<T>(item, at, fixes) {
+            Some(record) => records.push(record),
+            None => note_unreadable_record(kind),
+        }
+    }
+    Some(records)
+}
+
+static LOGGED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+pub(crate) fn clear_logged() {
+    crate::session::lock_table(&LOGGED).clear();
+}
+
+/// A record of unfinished work that does not read: logged once per run for
+/// each kind, and said once in the UI.
+fn note_unreadable_record(kind: &'static str) {
+    if crate::session::lock_table(&LOGGED).insert(kind) {
+        crate::logging::log_event(
+            crate::logging::LogLevel::Warn,
+            "state_record_unreadable",
+            &[("kind", kind)],
+        );
+    }
+    crate::config::file_notices::note_record_unreadable();
+}
+
+/// The state `object` holds. `None` when it is not the shape of `state.json`:
+/// `vaults` no object, or a list of records no list.
+fn state_from(
+    mut object: serde_json::Map<String, Value>,
+    fixes: &mut Fixes,
+) -> Option<RuntimeState> {
+    let vaults = match object.remove("vaults") {
+        None => BTreeMap::new(),
+        Some(Value::Object(vaults)) => vaults
+            .into_iter()
+            .map(|(id, value)| (id, read_entry(value, fixes)))
+            .collect(),
+        Some(_) => return None,
+    };
+    let unfinished_files = read_list(
+        object.remove("unfinished_files"),
+        "unfinished_files.*",
+        "files",
+        fixes,
+    )?;
+    let unfinished_creates = read_list(
+        object.remove("unfinished_creates"),
+        "unfinished_creates.*",
+        "creates",
+        fixes,
+    )?;
+    for _ in object.keys() {
+        fixes.unknown("");
+    }
+    Some(RuntimeState {
+        vaults,
+        unfinished_files,
+        unfinished_creates,
+    })
+}
+
 impl PlainRecord {
     /// The record of a folder this device writes now, at `path` (relative to
     /// the data folder when `in_data_folder`).
@@ -116,7 +340,7 @@ impl PlainRecord {
         path: String,
         in_data_folder: bool,
         token: String,
-        folder_id: String,
+        unlocked_id: String,
     ) -> Self {
         let device = this_device();
         Self {
@@ -124,9 +348,9 @@ impl PlainRecord {
             system: device.system,
             path,
             in_data_folder,
-            folder_id,
+            unlocked_id,
             token,
-            since: crate::time::utc_timestamp_iso_millis(),
+            created_at: crate::time::utc_timestamp_iso_millis(),
         }
     }
 
@@ -152,14 +376,12 @@ impl UnfinishedFileRecord {
     /// The record of a file this device starts writing now.
     pub(crate) fn written_here(
         work: UnfinishedWork,
-        vault_id: Option<String>,
         path: String,
         tree: Option<String>,
         job: String,
     ) -> Self {
         Self {
             work,
-            vault_id,
             device: this_device().record_key(),
             path,
             tree,
@@ -168,47 +390,27 @@ impl UnfinishedFileRecord {
     }
 }
 
-impl RuntimeState {
-    fn closed() -> Self {
-        Self {
-            format_version: STATE_FORMAT,
-            vaults: BTreeMap::new(),
-            unfinished_files: Vec::new(),
-            unfinished_imports: Vec::new(),
-        }
-    }
-}
-
+/// `state.json` as this Upriv reads it. No file, or an empty one (a write
+/// torn by a pulled drive), holds no record: the records are volatile, and
+/// dirty-close detection also uses the lock files. A file that does not
+/// parse, or is not the shape of `state.json`, is quarantined and read as
+/// empty; one that cannot be moved aside fails the read, so nothing writes
+/// over its records.
 pub fn load_runtime_state(root: &VaultRoot) -> Result<RuntimeState> {
     with_state_lock(|| load_runtime_state_locked(root))
 }
 
 fn load_runtime_state_locked(root: &VaultRoot) -> Result<RuntimeState> {
     let path = root.state_path();
-    let raw = match crate::host_fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(RuntimeState::closed());
+    let read = || -> Result<_> {
+        let (read, fixes) =
+            read_json_object(&path, FileKind::State, STATE_FORMAT_VERSION, state_from)?;
+        if matches!(read, FileRead::Read(_)) {
+            log_fixes(FileKind::State, None, &fixes);
         }
-        Err(error) => return Err(error.into()),
+        Ok(read)
     };
-    // A write torn by a pulled drive leaves an empty file. The records are
-    // volatile, and dirty-close detection also uses the lock files.
-    if raw.trim().is_empty() {
-        return Ok(RuntimeState::closed());
-    }
-    match serde_json::from_str::<RuntimeState>(&raw) {
-        Ok(state) if state.format_version == STATE_FORMAT => Ok(state),
-        _ => {
-            let _ = paths::quarantine_corrupt_file(&path);
-            crate::logging::log_event(
-                crate::logging::LogLevel::Warn,
-                "runtime_state_quarantined",
-                &[],
-            );
-            Ok(RuntimeState::closed())
-        }
-    }
+    Ok(settle(read()?, &path, FileKind::State, None, read)?.unwrap_or_default())
 }
 
 pub fn save_runtime_state(root: &VaultRoot, state: &RuntimeState) -> Result<()> {
@@ -216,11 +418,7 @@ pub fn save_runtime_state(root: &VaultRoot, state: &RuntimeState) -> Result<()> 
     if let Some(parent) = path.parent() {
         crate::host_fs::create_dir_all(parent)?;
     }
-    let body =
-        serde_json::to_string_pretty(state).map_err(|error| UprivError::VaultStoreInvalid {
-            path: path.clone(),
-            detail: format!("serialize state.json: {error}"),
-        })?;
+    let body = record_file_text(STATE_FORMAT_VERSION, state)?;
     paths::write_bytes_atomic(&path, body.as_bytes())
 }
 
@@ -246,21 +444,11 @@ fn mark_session_open_locked(
     mount_point: Option<String>,
 ) -> Result<()> {
     let mut state = load_runtime_state_locked(root)?;
-    let plain = state
-        .vaults
-        .remove(vault_id)
-        .map(|entry| entry.plain)
-        .unwrap_or_default();
-    let mount_device = mount_point.as_ref().map(|_| this_device().record_key());
-    state.vaults.insert(
-        vault_id.to_string(),
-        RuntimeVaultEntry {
-            session: "open".into(),
-            mount_point,
-            mount_device,
-            plain,
-        },
-    );
+    let mut entry = state.vaults.remove(vault_id).unwrap_or_default();
+    entry.session = RecordedSession::Open;
+    entry.mount_device = mount_point.as_ref().map(|_| this_device().record_key());
+    entry.mount_point = mount_point;
+    state.vaults.insert(vault_id.to_string(), entry);
     save_runtime_state(root, &state)
 }
 
@@ -335,18 +523,15 @@ pub fn release_recorded_mount(root: &VaultRoot, vault_id: &str) {
 /// The session is over. A plaintext record outlives it, so its entry stays.
 fn mark_session_closed_locked(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let mut state = load_runtime_state_locked(root)?;
-    let keep_plain = state
-        .vaults
-        .get(vault_id)
-        .is_some_and(|entry| !entry.plain.is_empty());
-    if keep_plain {
-        if let Some(entry) = state.vaults.get_mut(vault_id) {
-            entry.session = "closed".into();
+    match state.vaults.get_mut(vault_id) {
+        Some(entry) if entry.holds_plain() => {
+            entry.session = RecordedSession::Closed;
             entry.mount_point = None;
             entry.mount_device = None;
         }
-    } else {
-        state.vaults.remove(vault_id);
+        _ => {
+            state.vaults.remove(vault_id);
+        }
     }
     save_runtime_state(root, &state)
 }
@@ -382,12 +567,7 @@ pub(crate) fn adopt_plain_record(
         let entry = state
             .vaults
             .entry(vault_id.to_string())
-            .or_insert_with(|| RuntimeVaultEntry {
-                session: "closed".into(),
-                mount_point: None,
-                mount_device: None,
-                plain: Vec::new(),
-            });
+            .or_insert_with(|| RuntimeVaultEntry::with_session(RecordedSession::Closed));
         if entry.plain.iter().any(|item| item.token == record.token) {
             return Ok(());
         }
@@ -405,11 +585,47 @@ pub(crate) fn remove_plain_record(root: &VaultRoot, vault_id: &str, token: &str)
             return Ok(());
         };
         entry.plain.retain(|item| item.token != token);
-        if entry.plain.is_empty() && entry.session != "open" {
+        if !entry.holds_plain() && entry.session != RecordedSession::Open {
             state.vaults.remove(vault_id);
         }
         save_runtime_state(root, &state)
     })
+}
+
+/// Forget every plain-text record of `vault_id` that does not read. Those
+/// that read stay. An entry with no session and no other folder goes away.
+pub(crate) fn remove_unreadable_plain_records(root: &VaultRoot, vault_id: &str) -> Result<()> {
+    with_state_lock(|| {
+        let mut state = load_runtime_state_locked(root)?;
+        let Some(entry) = state.vaults.get_mut(vault_id) else {
+            return Ok(());
+        };
+        if entry.unreadable_plain.is_empty() {
+            return Ok(());
+        }
+        entry.unreadable_plain.clear();
+        if !entry.holds_plain() && entry.session != RecordedSession::Open {
+            state.vaults.remove(vault_id);
+        }
+        save_runtime_state(root, &state)
+    })
+}
+
+/// True while `vault_id` has a plain-text record that does not read.
+pub(crate) fn has_unreadable_plain_record(root: &VaultRoot, vault_id: &str) -> Result<bool> {
+    Ok(load_runtime_state(root)?
+        .vaults
+        .get(vault_id)
+        .is_some_and(|entry| !entry.unreadable_plain.is_empty()))
+}
+
+/// [`UprivError::PlainRecordUnreadable`] while `vault_id` has a plain-text
+/// record that does not read: no device can tell where that folder is.
+pub(crate) fn refuse_unreadable_plain_record(root: &VaultRoot, vault_id: &str) -> Result<()> {
+    if has_unreadable_plain_record(root, vault_id)? {
+        return Err(UprivError::PlainRecordUnreadable(vault_id.to_string()));
+    }
+    Ok(())
 }
 
 /// The record `token` of `vault_id` becomes this device's: its folder was
@@ -486,8 +702,8 @@ pub(crate) fn unfinished_files_here(root: &VaultRoot) -> Result<Vec<UnfinishedFi
 }
 
 /// Record a new vault before a create or store copy fills its folder.
-pub(crate) fn add_unfinished_import(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
-    let record = UnfinishedImportRecord {
+pub(crate) fn add_unfinished_create(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
+    let record = UnfinishedCreateRecord {
         vault_id: vault_id.to_string(),
         device: this_device().record_key(),
         token: token.to_string(),
@@ -495,22 +711,22 @@ pub(crate) fn add_unfinished_import(root: &VaultRoot, vault_id: &str, token: &st
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         state
-            .unfinished_imports
+            .unfinished_creates
             .retain(|existing| existing.vault_id != vault_id);
-        state.unfinished_imports.push(record.clone());
+        state.unfinished_creates.push(record.clone());
         save_runtime_state(root, &state)
     })
 }
 
-/// Forget an import once its vault is complete or removed.
-pub(crate) fn remove_unfinished_import(root: &VaultRoot, vault_id: &str) -> Result<()> {
+/// Forget a create once its vault is complete or removed.
+pub(crate) fn remove_unfinished_create(root: &VaultRoot, vault_id: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
-        let before = state.unfinished_imports.len();
+        let before = state.unfinished_creates.len();
         state
-            .unfinished_imports
+            .unfinished_creates
             .retain(|record| record.vault_id != vault_id);
-        if state.unfinished_imports.len() != before {
+        if state.unfinished_creates.len() != before {
             save_runtime_state(root, &state)?;
         }
         Ok(())
@@ -518,19 +734,19 @@ pub(crate) fn remove_unfinished_import(root: &VaultRoot, vault_id: &str) -> Resu
 }
 
 /// Unfinished creates and store copies this device recorded.
-pub(crate) fn unfinished_imports_here(root: &VaultRoot) -> Result<Vec<UnfinishedImportRecord>> {
+pub(crate) fn unfinished_creates_here(root: &VaultRoot) -> Result<Vec<UnfinishedCreateRecord>> {
     let here = this_device().record_key();
-    let mut records = load_runtime_state(root)?.unfinished_imports;
+    let mut records = load_runtime_state(root)?.unfinished_creates;
     records.retain(|record| record.device == here);
     Ok(records)
 }
 
 /// The creating token recorded for `vault_id`, when a create or store copy has
 /// not finished. A `state.json` that does not read holds no record.
-pub(crate) fn unfinished_import_token(root: &VaultRoot, vault_id: &str) -> Option<String> {
+pub(crate) fn unfinished_create_token(root: &VaultRoot, vault_id: &str) -> Option<String> {
     load_runtime_state(root).ok().and_then(|state| {
         state
-            .unfinished_imports
+            .unfinished_creates
             .into_iter()
             .find(|record| record.vault_id == vault_id)
             .map(|record| record.token)
@@ -591,32 +807,33 @@ pub fn vault_held_elsewhere(root: &VaultRoot, id: &str) -> bool {
         .is_ok_and(|lock_path| crate::lockfile::lock_held_elsewhere(&lock_path))
 }
 
-/// [`UprivError::VaultLocked`] while [`vault_held_elsewhere`]: work on that
+/// [`UprivError::VaultOpenElsewhere`] while [`vault_held_elsewhere`]: work on that
 /// vault's folder waits until the previous session has closed it.
 pub(crate) fn refuse_if_held_elsewhere(root: &VaultRoot, id: &str) -> Result<()> {
     if vault_held_elsewhere(root, id) {
-        return Err(UprivError::VaultLocked(root.runtime_lock_path(id)?));
+        return Err(UprivError::VaultOpenElsewhere(root.runtime_lock_path(id)?));
     }
     Ok(())
 }
 
 /// Vault ids that need recovery and are not live in this process or behind a
-/// live lock: a session recorded as open (a crash), or a plaintext folder this
-/// device can reach that was never wiped.
-pub fn dirty_close_ids(root: &VaultRoot) -> Result<Vec<String>> {
-    let state = load_runtime_state(root)?;
+/// live lock: a session recorded as open (a crash), a plaintext folder this
+/// device can reach that was never wiped, or a plain-text record that does
+/// not read. `state` is `state.json` of `root` as its caller read it.
+pub(crate) fn dirty_close_ids(root: &VaultRoot, state: &RuntimeState) -> Vec<String> {
     let mut dirty = Vec::new();
-    for (id, entry) in state.vaults {
-        let leftover = entry.plain.iter().any(PlainRecord::reachable_here);
-        if entry.session != "open" && !leftover {
+    for (id, entry) in &state.vaults {
+        let leftover = entry.plain.iter().any(PlainRecord::reachable_here)
+            || !entry.unreadable_plain.is_empty();
+        if entry.session != RecordedSession::Open && !leftover {
             continue;
         }
-        if vault_is_live(root, &id) {
+        if vault_is_live(root, id) {
             continue;
         }
-        dirty.push(id);
+        dirty.push(id.clone());
     }
-    Ok(dirty)
+    dirty
 }
 
 /// Clear a dirty-close record once a leftover plaintext folder was wiped: the
@@ -738,13 +955,201 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn state_file_of_unknown_format_is_quarantined() {
+    fn switching_folders_clears_the_unreadable_record_log() {
+        let _turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
+        let tmp = tempfile::tempdir().unwrap();
+        crate::vault::data_folder_entered(tmp.path());
+        note_unreadable_record("test-kind");
+        assert!(crate::session::lock_table(&LOGGED).contains("test-kind"));
+        crate::vault::data_folder_entered(&tmp.path().join("other"));
+        assert!(!crate::session::lock_table(&LOGGED).contains("test-kind"));
+        crate::vault::forget_data_folder_in_use();
+    }
+
+    #[test]
+    fn a_missing_or_invalid_version_reads_as_one_and_a_higher_one_is_too_new() {
         let (_tmp, root) = vault_root_with(&[]);
-        for body in [r#"{"format_version":2,"vaults":{}}"#, r#"{"vaults":{}}"#] {
+        crate::host_fs::write(
+            root.state_path(),
+            br#"{"vaults":{"notes":{"session":"closed"}}}"#,
+        )
+        .unwrap();
+        assert!(load_runtime_state(&root)
+            .unwrap()
+            .vaults
+            .contains_key("notes"));
+
+        let newer = br#"{"format_version":2,"vaults":{}}"#;
+        crate::host_fs::write(root.state_path(), newer).unwrap();
+        assert!(matches!(
+            load_runtime_state(&root),
+            Err(UprivError::FileTooNew {
+                file: FileKind::State,
+                format_version: 2
+            })
+        ));
+        assert_eq!(crate::host_fs::read(root.state_path()).unwrap(), newer);
+
+        let text = br#"{"format_version":"x","vaults":{"notes":{"session":"closed"}}}"#;
+        crate::host_fs::write(root.state_path(), text).unwrap();
+        assert!(load_runtime_state(&root)
+            .unwrap()
+            .vaults
+            .contains_key("notes"));
+        assert_eq!(crate::host_fs::read(root.state_path()).unwrap(), text);
+    }
+
+    #[test]
+    fn a_state_file_with_the_wrong_shape_is_quarantined() {
+        let (_tmp, root) = vault_root_with(&[]);
+        for body in [r#"{"vaults":[]}"#, r#"{"unfinished_files":{}}"#, "[1]"] {
             crate::host_fs::write(root.state_path(), body.as_bytes()).unwrap();
-            assert!(load_runtime_state(&root).unwrap().vaults.is_empty());
-            assert!(!root.state_path().host_exists());
+            assert!(
+                load_runtime_state(&root).unwrap().vaults.is_empty(),
+                "{body}"
+            );
+            assert!(!root.state_path().host_exists(), "{body}");
         }
+    }
+
+    #[test]
+    fn a_state_file_round_trips_with_its_format_version_first() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let record = PlainRecord::written_here(
+            "upriv-unlocked/Notes".into(),
+            true,
+            "t1".into(),
+            "f".repeat(32),
+        );
+        let mut state = RuntimeState::default();
+        state.vaults.insert(
+            "notes".into(),
+            RuntimeVaultEntry {
+                plain: vec![record.clone()],
+                ..RuntimeVaultEntry::with_session(RecordedSession::Closed)
+            },
+        );
+        state
+            .unfinished_files
+            .push(UnfinishedFileRecord::written_here(
+                UnfinishedWork::PlainExport,
+                "/x/Notes-plain-text.zip.upriv-part".into(),
+                None,
+                "job-1".into(),
+            ));
+        save_runtime_state(&root, &state).unwrap();
+        let text = crate::host_fs::read_to_string(root.state_path()).unwrap();
+        assert!(text.starts_with("{\n  \"format_version\": 1,"), "{text}");
+        assert!(text.contains("\"created_at\""), "{text}");
+        assert!(text.contains("\"unlocked_id\""), "{text}");
+
+        let read = load_runtime_state(&root).unwrap();
+        let entry = &read.vaults["notes"];
+        assert_eq!(entry.session, RecordedSession::Closed);
+        assert_eq!(entry.plain, [record]);
+        assert!(entry.unreadable_plain.is_empty());
+        assert_eq!(read.unfinished_files, state.unfinished_files);
+    }
+
+    #[test]
+    fn each_record_reads_on_its_own_and_one_that_does_not_read_is_never_acted_on() {
+        let (_tmp, root) = vault_root_with(&[]);
+        let good = PlainRecord::written_here("/p".into(), false, "t1".into(), "f".repeat(32));
+        let body = serde_json::json!({
+            "format_version": 1,
+            "later": true,
+            "vaults": {
+                "notes": {
+                    "session": "half-open",
+                    "mount_point": 7,
+                    "future": 1,
+                    "plain": [
+                        serde_json::to_value(&good).unwrap(),
+                        { "device": "d", "path": "/q", "in_data_folder": false, "token": "t2" },
+                    ],
+                },
+                "taxes": 3,
+                "photos": { "session": "closed", "plain": "here" },
+            },
+            "unfinished_files": [
+                { "work": "plain_export", "device": "d", "path": "/x.upriv-part", "job": "j", "extra": 1 },
+                { "work": "a_new_work", "device": "d", "path": "/y.upriv-part", "job": "j" },
+                { "work": "plain_export", "device": "d", "path": "", "job": "j" },
+            ],
+            "unfinished_creates": [
+                { "vault_id": "new", "device": "d" },
+            ],
+        });
+        crate::host_fs::write(root.state_path(), body.to_string().as_bytes()).unwrap();
+        let before = crate::host_fs::read(root.state_path()).unwrap();
+
+        let state = load_runtime_state(&root).unwrap();
+        assert_eq!(
+            crate::host_fs::read(root.state_path()).unwrap(),
+            before,
+            "a read writes nothing"
+        );
+        let notes = &state.vaults["notes"];
+        assert_eq!(
+            notes.session,
+            RecordedSession::Open,
+            "a session that does not read is open"
+        );
+        assert_eq!(notes.mount_point, None);
+        assert_eq!(notes.plain, std::slice::from_ref(&good));
+        assert_eq!(
+            notes.unreadable_plain.len(),
+            1,
+            "the record without unlocked_id"
+        );
+        assert_eq!(
+            state.vaults["taxes"].unreadable_plain,
+            [serde_json::json!(3)]
+        );
+        assert_eq!(
+            state.vaults["photos"].unreadable_plain,
+            [serde_json::json!("here")]
+        );
+        assert_eq!(state.unfinished_files.len(), 1);
+        assert_eq!(state.unfinished_files[0].path, "/x.upriv-part");
+        assert!(state.unfinished_creates.is_empty());
+        assert!(has_unreadable_plain_record(&root, "notes").unwrap());
+        assert!(matches!(
+            refuse_unreadable_plain_record(&root, "taxes"),
+            Err(UprivError::PlainRecordUnreadable(_))
+        ));
+
+        // A write keeps every plain-text record, read or not, and drops the
+        // other records that did not read.
+        mark_session_closed(&root, "notes").unwrap();
+        let after = load_runtime_state(&root).unwrap();
+        assert_eq!(after.vaults["notes"].plain, [good]);
+        assert_eq!(after.vaults["notes"].unreadable_plain.len(), 1);
+        assert_eq!(
+            after.vaults["taxes"].unreadable_plain,
+            [serde_json::json!(3)]
+        );
+        assert_eq!(after.unfinished_files.len(), 1);
+        let text = crate::host_fs::read_to_string(root.state_path()).unwrap();
+        assert!(!text.contains("a_new_work"), "{text}");
+        assert!(!text.contains("later"), "{text}");
+
+        remove_unreadable_plain_records(&root, "notes").unwrap();
+        remove_unreadable_plain_records(&root, "taxes").unwrap();
+        let forgotten = load_runtime_state(&root).unwrap();
+        assert_eq!(
+            forgotten.vaults["notes"].plain.len(),
+            1,
+            "the record that reads stays"
+        );
+        assert!(forgotten.vaults["notes"].unreadable_plain.is_empty());
+        let taxes = &forgotten.vaults["taxes"];
+        assert!(!taxes.holds_plain());
+        assert_eq!(
+            taxes.session,
+            RecordedSession::Open,
+            "an entry that did not read was never closed"
+        );
     }
 
     #[test]
@@ -794,10 +1199,9 @@ mode = "encrypted_dir"
         state.vaults.insert(
             "notes".into(),
             RuntimeVaultEntry {
-                session: "open".into(),
                 mount_point: Some(mount.display().to_string()),
                 mount_device: Some("other-device-id".into()),
-                plain: Vec::new(),
+                ..RuntimeVaultEntry::with_session(RecordedSession::Open)
             },
         );
         save_runtime_state(&root, &state).unwrap();

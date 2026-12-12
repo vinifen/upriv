@@ -13,7 +13,6 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use super::disk::DiskStamp;
-use crate::vault::wipe::WipeOptions;
 
 /// Deepest folder the walk enters. Anything deeper stays and is reported.
 const MAX_DEPTH: usize = 128;
@@ -55,10 +54,9 @@ impl Sweep {
 pub(super) fn sweep_folder(
     folder: &Path,
     skip_root: &[&str],
-    opts: &WipeOptions,
     choose: &mut dyn FnMut(&str, &DiskStamp) -> Visit,
 ) -> std::io::Result<Sweep> {
-    sweep_folder_until(folder, skip_root, opts, &AtomicBool::new(false), choose)
+    sweep_folder_until(folder, skip_root, &AtomicBool::new(false), choose)
 }
 
 /// [`sweep_folder`]. Once `stop` is set, an overwrite under way leaves the
@@ -66,12 +64,10 @@ pub(super) fn sweep_folder(
 pub(super) fn sweep_folder_until(
     folder: &Path,
     skip_root: &[&str],
-    opts: &WipeOptions,
     stop: &AtomicBool,
     choose: &mut dyn FnMut(&str, &DiskStamp) -> Visit,
 ) -> std::io::Result<Sweep> {
     let mut walk = Walk {
-        opts,
         stop,
         choose,
         skip_root,
@@ -87,30 +83,20 @@ pub(super) fn sweep_folder_until(
 
 /// Overwrite and unlink one file the sync removes, when it still matches
 /// `expected`. `Ok(false)` when the file is gone or changed.
-pub(super) fn wipe_one(
-    folder: &Path,
-    rel: &str,
-    expected: &DiskStamp,
-    opts: &WipeOptions,
-) -> std::io::Result<bool> {
-    wipe_path(&super::disk::os_path(folder, rel), expected, opts)
+pub(super) fn wipe_one(folder: &Path, rel: &str, expected: &DiskStamp) -> std::io::Result<bool> {
+    wipe_path(&super::disk::os_path(folder, rel), expected)
 }
 
 /// [`wipe_one`] for a file named by its full path.
-pub(super) fn wipe_path(
-    path: &Path,
-    expected: &DiskStamp,
-    opts: &WipeOptions,
-) -> std::io::Result<bool> {
+pub(super) fn wipe_path(path: &Path, expected: &DiskStamp) -> std::io::Result<bool> {
     if crate::host_fs::is_bridge_path(path) {
-        bridge::wipe_one(path, expected, opts)
+        bridge::wipe_one(path, expected)
     } else {
-        local::wipe_one(path, expected, opts)
+        local::wipe_one(path, expected)
     }
 }
 
 struct Walk<'a> {
-    opts: &'a WipeOptions,
     stop: &'a AtomicBool,
     choose: &'a mut dyn FnMut(&str, &DiskStamp) -> Visit,
     skip_root: &'a [&'a str],
@@ -142,7 +128,7 @@ mod local {
 
     use super::{child_rel, DiskStamp, Visit, Walk, MAX_DEPTH};
     use crate::vault::wipe::{
-        check, make_durable, overwrite_contents_unflushed, WipeOptions, BATCH_BYTES, BATCH_FILES,
+        check, make_durable, overwrite_contents_unflushed, BATCH_BYTES, BATCH_FILES,
     };
 
     /// Files overwritten in one folder whose names wait for the overwrite to
@@ -390,7 +376,7 @@ mod local {
                 }
                 Kind::File => match (walk.choose)(&child, &stat.stamp) {
                     Visit::Keep => false,
-                    Visit::Wipe => match overwrite_at(dir, &name, &stat, walk.opts, walk.stop) {
+                    Visit::Wipe => match overwrite_at(dir, &name, &stat, walk.stop) {
                         Ok(Some(file)) => {
                             batch.add(name, child, file, stat.stamp.len);
                             if batch.full() && !batch.settle(dir, walk) {
@@ -458,7 +444,6 @@ mod local {
         dir: &Dir,
         name: &CStr,
         seen: &Stat,
-        opts: &WipeOptions,
         stop: &AtomicBool,
     ) -> io::Result<Option<std::fs::File>> {
         if seen.nlink > 1 || seen.stamp.len == 0 {
@@ -472,18 +457,12 @@ mod local {
         if now.nlink > 1 {
             return Ok(None);
         }
-        overwrite_contents_unflushed(&mut file, &[(0, now.stamp.len)], opts, stop)?;
+        overwrite_contents_unflushed(&mut file, &[(0, now.stamp.len)], stop)?;
         Ok(Some(file))
     }
 
-    fn wipe_file_at(
-        dir: &Dir,
-        name: &CStr,
-        seen: &Stat,
-        opts: &WipeOptions,
-        stop: &AtomicBool,
-    ) -> io::Result<()> {
-        if let Some(file) = overwrite_at(dir, name, seen, opts, stop)? {
+    fn wipe_file_at(dir: &Dir, name: &CStr, seen: &Stat, stop: &AtomicBool) -> io::Result<()> {
+        if let Some(file) = overwrite_at(dir, name, seen, stop)? {
             make_durable(&[&file])?;
         }
         dir.unlink(name, false)
@@ -505,11 +484,7 @@ mod local {
         }
     }
 
-    pub(super) fn wipe_one(
-        path: &Path,
-        expected: &DiskStamp,
-        opts: &WipeOptions,
-    ) -> io::Result<bool> {
+    pub(super) fn wipe_one(path: &Path, expected: &DiskStamp) -> io::Result<bool> {
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
             return Ok(false);
         };
@@ -527,7 +502,7 @@ mod local {
         if stat.kind != Kind::File || stat.stamp != *expected {
             return Ok(false);
         }
-        wipe_file_at(&dir, &name, &stat, opts, &AtomicBool::new(false))?;
+        wipe_file_at(&dir, &name, &stat, &AtomicBool::new(false))?;
         Ok(true)
     }
 }
@@ -546,7 +521,7 @@ mod local {
         WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT as REPARSE_POINT,
     };
     use crate::vault::plain::disk::stamp_of_info;
-    use crate::vault::wipe::{overwrite_contents as overwrite, WipeOptions};
+    use crate::vault::wipe::overwrite_contents as overwrite;
 
     const FILE_SHARE_READ: u32 = 0x1;
     const FILE_SHARE_WRITE: u32 = 0x2;
@@ -619,7 +594,7 @@ mod local {
                 match (walk.choose)(&child, &stamp_of_info(&info)) {
                     Visit::Keep => false,
                     Visit::Wipe => {
-                        let wiped = wipe_file(&child_path, &info, walk.opts, walk.stop);
+                        let wiped = wipe_file(&child_path, &info, walk.stop);
                         walk.out.count(wiped)
                     }
                     Visit::Delete => walk.out.count(delete_file(&child_path, &info)),
@@ -697,12 +672,7 @@ mod local {
 
     /// Overwrite the file `seen` describes, then remove its name. A file with
     /// another name elsewhere is only unlinked.
-    fn wipe_file(
-        path: &Path,
-        seen: &WindowsFileInfo,
-        opts: &WipeOptions,
-        stop: &AtomicBool,
-    ) -> io::Result<()> {
+    fn wipe_file(path: &Path, seen: &WindowsFileInfo, stop: &AtomicBool) -> io::Result<()> {
         clear_read_only(path, seen)?;
         if seen.len > 0 {
             let mut file = std::fs::OpenOptions::new()
@@ -717,9 +687,9 @@ mod local {
                 return Err(io::Error::other("file was replaced"));
             }
             if info.links <= 1 {
-                overwrite(&mut file, info.len, opts, stop)?;
+                overwrite(&mut file, info.len, stop)?;
                 drop(file);
-                overwrite_named_streams(path, opts, stop)?;
+                overwrite_named_streams(path, stop)?;
             }
         }
         remove_name(path)
@@ -727,11 +697,7 @@ mod local {
 
     /// Another app can keep bytes in a named stream (`notes.txt:draft`).
     /// Deleting the file frees them without an overwrite.
-    fn overwrite_named_streams(
-        path: &Path,
-        opts: &WipeOptions,
-        stop: &AtomicBool,
-    ) -> io::Result<()> {
+    fn overwrite_named_streams(path: &Path, stop: &AtomicBool) -> io::Result<()> {
         for (name, len) in named_streams(path)? {
             if len == 0 {
                 continue;
@@ -743,7 +709,7 @@ mod local {
                 .write(true)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(Path::new(&stream_path))?;
-            overwrite(&mut stream, len, opts, stop)?;
+            overwrite(&mut stream, len, stop)?;
         }
         Ok(())
     }
@@ -806,11 +772,7 @@ mod local {
         Ok(streams)
     }
 
-    pub(super) fn wipe_one(
-        path: &Path,
-        expected: &DiskStamp,
-        opts: &WipeOptions,
-    ) -> io::Result<bool> {
+    pub(super) fn wipe_one(path: &Path, expected: &DiskStamp) -> io::Result<bool> {
         let info = match inspect(path) {
             Ok(info) => info,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -819,7 +781,7 @@ mod local {
         if info.attributes & (REPARSE_POINT | DIRECTORY) != 0 || stamp_of_info(&info) != *expected {
             return Ok(false);
         }
-        wipe_file(path, &info, opts, &AtomicBool::new(false))?;
+        wipe_file(path, &info, &AtomicBool::new(false))?;
         Ok(true)
     }
 }
@@ -830,17 +792,12 @@ mod local {
     use std::path::Path;
 
     use super::{DiskStamp, Walk};
-    use crate::vault::wipe::WipeOptions;
 
     pub(super) fn sweep(_folder: &Path, _walk: &mut Walk<'_>) -> io::Result<()> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 
-    pub(super) fn wipe_one(
-        _path: &Path,
-        _expected: &DiskStamp,
-        _opts: &WipeOptions,
-    ) -> io::Result<bool> {
+    pub(super) fn wipe_one(_path: &Path, _expected: &DiskStamp) -> io::Result<bool> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
@@ -853,7 +810,7 @@ mod bridge {
     use super::{child_rel, DiskStamp, Visit, Walk, MAX_DEPTH};
     use crate::host_fs::{self, HostFsQuery};
     use crate::vault::plain::disk;
-    use crate::vault::wipe::{wipe_file_then_unlink, wipe_file_then_unlink_until, WipeOptions};
+    use crate::vault::wipe::{wipe_file_then_unlink, wipe_file_then_unlink_until};
 
     pub(super) fn sweep(folder: &Path, walk: &mut Walk<'_>) -> io::Result<()> {
         if !folder.host_is_dir() {
@@ -905,7 +862,7 @@ mod bridge {
             let removed = match (walk.choose)(&child, &stamp) {
                 Visit::Keep => false,
                 Visit::Wipe => {
-                    let wiped = wipe_file_then_unlink_until(&child_path, walk.opts, walk.stop);
+                    let wiped = wipe_file_then_unlink_until(&child_path, walk.stop);
                     walk.out.count(wiped)
                 }
                 Visit::Delete => walk.out.count(host_fs::remove_file(&child_path)),
@@ -918,14 +875,10 @@ mod bridge {
         emptied
     }
 
-    pub(super) fn wipe_one(
-        path: &Path,
-        expected: &DiskStamp,
-        opts: &WipeOptions,
-    ) -> io::Result<bool> {
+    pub(super) fn wipe_one(path: &Path, expected: &DiskStamp) -> io::Result<bool> {
         match disk::stamp_at(path)? {
             Some(disk::Seen::File(stamp)) if stamp == *expected => {
-                wipe_file_then_unlink(path, opts)?;
+                wipe_file_then_unlink(path)?;
                 Ok(true)
             }
             _ => Ok(false),
@@ -936,14 +889,6 @@ mod bridge {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::config::vault_config::VaultWipePattern;
-
-    fn opts() -> WipeOptions {
-        WipeOptions {
-            passes: 1,
-            pattern: VaultWipePattern::Zeros,
-        }
-    }
 
     fn wipe_all(_: &str, _: &DiskStamp) -> Visit {
         Visit::Wipe
@@ -958,7 +903,7 @@ mod tests {
         std::fs::write(folder.join("top.txt"), b"secret").unwrap();
         std::fs::write(folder.join(".upriv-plain"), b"marker").unwrap();
 
-        let swept = sweep_folder(&folder, &[".upriv-plain"], &opts(), &mut wipe_all).unwrap();
+        let swept = sweep_folder(&folder, &[".upriv-plain"], &mut wipe_all).unwrap();
         assert_eq!(swept.removed, 2);
         assert!(swept.kept.is_empty());
         assert!(folder.is_dir());
@@ -977,7 +922,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, folder.join("dir-link")).unwrap();
         std::os::unix::fs::symlink(outside.join("keep.txt"), folder.join("file-link")).unwrap();
 
-        let swept = sweep_folder(&folder, &[], &opts(), &mut wipe_all).unwrap();
+        let swept = sweep_folder(&folder, &[], &mut wipe_all).unwrap();
         assert!(swept.kept.is_empty());
         assert!(std::fs::symlink_metadata(folder.join("dir-link")).is_err());
         assert!(std::fs::symlink_metadata(folder.join("file-link")).is_err());
@@ -996,7 +941,7 @@ mod tests {
         std::fs::write(&outside, b"other file").unwrap();
         std::fs::hard_link(&outside, folder.join("linked.txt")).unwrap();
 
-        let swept = sweep_folder(&folder, &[], &opts(), &mut wipe_all).unwrap();
+        let swept = sweep_folder(&folder, &[], &mut wipe_all).unwrap();
         assert_eq!(swept.removed, 1);
         assert!(!folder.join("linked.txt").exists());
         assert_eq!(std::fs::read(&outside).unwrap(), b"other file");
@@ -1004,6 +949,7 @@ mod tests {
 
     #[test]
     fn sweep_overwrites_before_unlinking() {
+        crate::vault::wipe::overwrite_with_zeros();
         let tmp = tempfile::tempdir().unwrap();
         let folder = tmp.path().join("leaf");
         std::fs::create_dir_all(&folder).unwrap();
@@ -1012,7 +958,7 @@ mod tests {
         // An open descriptor still sees the inode after the name is gone.
         let mut reader = std::fs::File::open(&path).unwrap();
 
-        sweep_folder(&folder, &[], &opts(), &mut wipe_all).unwrap();
+        sweep_folder(&folder, &[], &mut wipe_all).unwrap();
         let mut left = Vec::new();
         std::io::Read::read_to_end(&mut reader, &mut left).unwrap();
         assert_eq!(left, vec![0u8; b"plaintext".len()]);
@@ -1020,6 +966,7 @@ mod tests {
 
     #[test]
     fn files_wiped_in_batches_are_each_overwritten_and_the_tree_is_left_empty() {
+        crate::vault::wipe::overwrite_with_zeros();
         let tmp = tempfile::tempdir().unwrap();
         let folder = tmp.path().join("leaf");
         // More files than one batch holds, and folders between them.
@@ -1035,7 +982,7 @@ mod tests {
             }
         }
 
-        let swept = sweep_folder(&folder, &[], &opts(), &mut wipe_all).unwrap();
+        let swept = sweep_folder(&folder, &[], &mut wipe_all).unwrap();
         assert_eq!(swept.removed, 1200);
         assert!(swept.kept.is_empty(), "{:?}", swept.kept);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
@@ -1059,7 +1006,7 @@ mod tests {
         // An open descriptor still sees the inode after the name is gone.
         let mut reader = std::fs::File::open(&path).unwrap();
 
-        let swept = sweep_folder(&folder, &[], &opts(), &mut |_, _| Visit::Delete).unwrap();
+        let swept = sweep_folder(&folder, &[], &mut |_, _| Visit::Delete).unwrap();
         assert_eq!(swept.removed, 1);
         assert!(swept.kept.is_empty());
         assert!(!folder.join("docs").exists());
@@ -1078,7 +1025,7 @@ mod tests {
         let mut reader = std::fs::File::open(&path).unwrap();
 
         let stop = AtomicBool::new(true);
-        let swept = sweep_folder_until(&folder, &[], &opts(), &stop, &mut wipe_all).unwrap();
+        let swept = sweep_folder_until(&folder, &[], &stop, &mut wipe_all).unwrap();
         assert_eq!(swept.removed, 1);
         assert!(!path.exists());
         let mut left = Vec::new();
@@ -1101,7 +1048,7 @@ mod tests {
                 Visit::Wipe
             }
         };
-        let swept = sweep_folder(&folder, &[], &opts(), &mut choose).unwrap();
+        let swept = sweep_folder(&folder, &[], &mut choose).unwrap();
         assert_eq!(swept.removed, 1);
         assert_eq!(swept.kept, vec!["docs/unsaved.txt".to_string()]);
         assert!(folder.join("docs/unsaved.txt").exists());
@@ -1118,7 +1065,7 @@ mod tests {
         std::fs::write(&path, b"secret").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
 
-        let swept = sweep_folder(&folder, &[], &opts(), &mut wipe_all).unwrap();
+        let swept = sweep_folder(&folder, &[], &mut wipe_all).unwrap();
         assert_eq!(swept.removed, 1);
         assert!(!path.exists());
     }
@@ -1132,7 +1079,7 @@ mod tests {
         let link = tmp.path().join("leaf");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
-        assert!(sweep_folder(&link, &[], &opts(), &mut wipe_all).is_err());
+        assert!(sweep_folder(&link, &[], &mut wipe_all).is_err());
         assert!(real.join("keep.txt").exists());
     }
 
@@ -1148,7 +1095,7 @@ mod tests {
             panic!("file");
         };
         std::fs::write(folder.join("a.txt"), b"changed by another app").unwrap();
-        assert!(!wipe_one(&folder, "a.txt", &stamp, &opts()).unwrap());
+        assert!(!wipe_one(&folder, "a.txt", &stamp).unwrap());
         assert!(folder.join("a.txt").exists());
 
         let Some(super::super::disk::Seen::File(stamp)) =
@@ -1156,7 +1103,7 @@ mod tests {
         else {
             panic!("file");
         };
-        assert!(wipe_one(&folder, "a.txt", &stamp, &opts()).unwrap());
+        assert!(wipe_one(&folder, "a.txt", &stamp).unwrap());
         assert!(!folder.join("a.txt").exists());
     }
 }

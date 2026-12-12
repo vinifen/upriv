@@ -13,6 +13,8 @@ interface SettingsAccordionSectionProps {
   onOpenChange?: (open: boolean) => void;
   /** End of the header, outside the expand control, so its controls never toggle the section. */
   aside?: ReactNode;
+  /** The section opens and shows its values, and none of them changes. */
+  readOnly?: boolean;
   children: ReactNode;
 }
 
@@ -23,6 +25,7 @@ export function SettingsAccordionSection({
   open: openProp,
   onOpenChange,
   aside,
+  readOnly = false,
   children,
 }: SettingsAccordionSectionProps) {
   const { colors, typography, theme } = useTheme();
@@ -62,7 +65,14 @@ export function SettingsAccordionSection({
         {aside ? <View style={styles.aside}>{aside}</View> : null}
       </View>
       <Collapse open={open}>
-        <View style={styles.body}>{children}</View>
+        <View
+          pointerEvents={readOnly ? "none" : "auto"}
+          accessibilityElementsHidden={readOnly}
+          importantForAccessibility={readOnly ? "no-hide-descendants" : "auto"}
+          style={[styles.body, readOnly ? styles.readOnly : undefined]}
+        >
+          {children}
+        </View>
       </Collapse>
     </View>
   );
@@ -103,4 +113,5 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
     gap: spacing.sm,
   },
+  readOnly: { opacity: 0.6 },
 });

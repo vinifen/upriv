@@ -41,7 +41,7 @@ export interface PasswordChangeResult {
   keyCopies: KeyCopies;
 }
 
-/** What Finish did (`vault_password_change_finish`). */
+/** What Finish did (`vault_change_password_finish`). */
 export interface PasswordChangeFinishResult {
   unreadable: number;
   keyCopies: KeyCopies;

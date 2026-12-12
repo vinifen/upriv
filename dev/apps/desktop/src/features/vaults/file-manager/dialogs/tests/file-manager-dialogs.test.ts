@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { OPERATION_LIMIT_MS, type HeldSummary, type ImportBlockedReport } from "@upriv/shared";
-import type { VaultHeld } from "@upriv/shared/react";
+import { OPERATION_LIMIT_MS, type ImportBlockedReport, type UnclaimedSummary } from "@upriv/shared";
+import type { VaultUnclaimed } from "@upriv/shared/react";
 import { I18nProvider } from "@/i18n";
 import type { FileManagerApi } from "../../hooks/useVaultFileManager";
 import { FileManagerDialogs } from "../FileManagerDialogs";
@@ -20,18 +20,18 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-function heldWith(summary: HeldSummary | null, open = false): VaultHeld {
+function unclaimedWith(summary: UnclaimedSummary | null, open = false): VaultUnclaimed {
   return {
     summary,
     open,
     show: vi.fn(),
     working: new Set(),
-    restore: vi.fn(async (names: string[]) => names.map((name) => `/${name}.txt`)),
+    putBack: vi.fn(async (names: string[]) => names.map((name) => `/${name}.txt`)),
     remove: vi.fn(async () => true),
   };
 }
 
-const NO_HELD = heldWith(null);
+const NO_UNCLAIMED = unclaimedWith(null);
 
 function importBlockedWith(report: ImportBlockedReport | null): FileManagerApi["importBlocked"] {
   return { report, onLeaveOut: vi.fn(), onClose: vi.fn() };
@@ -47,7 +47,7 @@ function renderDeletePrompt(
       deleteTargets,
       unsavedPrompt: null,
     },
-    held: NO_HELD,
+    unclaimed: NO_UNCLAIMED,
     importBlocked: NO_IMPORT_REPORT,
     dispatch: vi.fn(),
     confirmDelete: vi.fn(),
@@ -70,7 +70,7 @@ function renderUnsavedPrompt(unsavedSaving: boolean) {
       deleteTargets: [],
       unsavedPrompt: { type: "close_tab", path: "/note.md" },
     },
-    held: NO_HELD,
+    unclaimed: NO_UNCLAIMED,
     importBlocked: NO_IMPORT_REPORT,
     unsavedSaving,
     abandonUnsavedSave: vi.fn(),
@@ -166,7 +166,7 @@ describe("FileManagerDialogs import window", () => {
     const importBlocked = importBlockedWith(report);
     const fm = {
       workspace: { deleteTargets: [], unsavedPrompt: null },
-      held: NO_HELD,
+      unclaimed: NO_UNCLAIMED,
       importBlocked,
       dispatch: vi.fn(),
       toast: null,
@@ -203,26 +203,26 @@ describe("FileManagerDialogs import window", () => {
   });
 });
 
-describe("FileManagerDialogs set-aside data", () => {
-  function renderHeld() {
-    const held = heldWith(
+describe("FileManagerDialogs unclaimed data", () => {
+  function renderUnclaimed() {
+    const unclaimed = unclaimedWith(
       {
         files: [
           {
             name: "report",
             size: 300,
-            heldAt: 1,
+            foundAt: 1,
             file: { path: "/docs/report.txt", size: 6, modifiedAt: 5, currentModifiedAt: 2 },
           },
         ],
-        pieces: [{ name: "piece", size: 2048, heldAt: 1, file: null }],
+        pieces: [{ name: "piece", size: 2048, foundAt: 1, file: null }],
         pieceBytes: 2048,
       },
       true,
     );
     const fm = {
       workspace: { deleteTargets: [], unsavedPrompt: null },
-      held,
+      unclaimed,
       importBlocked: NO_IMPORT_REPORT,
       dispatch: vi.fn(),
       showToast: vi.fn(),
@@ -235,11 +235,11 @@ describe("FileManagerDialogs set-aside data", () => {
         children: createElement(FileManagerDialogs, { fm }),
       }),
     );
-    return { fm, held };
+    return { fm, unclaimed };
   }
 
   it("lists each file with how it compares, and the pieces by size", async () => {
-    renderHeld();
+    renderUnclaimed();
     expect(await screen.findByText("report.txt")).toBeTruthy();
     expect(screen.getByText("/docs")).toBeTruthy();
     expect(screen.getByText(/Newer than the file in the vault/)).toBeTruthy();
@@ -247,10 +247,10 @@ describe("FileManagerDialogs set-aside data", () => {
   });
 
   it("puts a file back and says where it is", async () => {
-    const { fm, held } = renderHeld();
+    const { fm, unclaimed } = renderUnclaimed();
     fireEvent.click(await screen.findByRole("button", { name: "Put back" }));
     await act(async () => undefined);
-    expect(held.restore).toHaveBeenCalledWith(["report"]);
+    expect(unclaimed.putBack).toHaveBeenCalledWith(["report"]);
     expect(fm.showToast).toHaveBeenCalledWith("Put back as /report.txt.");
   });
 
@@ -258,12 +258,12 @@ describe("FileManagerDialogs set-aside data", () => {
   const confirmDelete = () => screen.getAllByRole("button", { name: "Delete" }).at(-1)!;
 
   it("deletes a file or the pieces only from the question below the list", async () => {
-    const { held } = renderHeld();
+    const { unclaimed } = renderUnclaimed();
     // A double click on the row's Delete only asks.
     const [rowDelete] = await screen.findAllByRole("button", { name: "Delete" });
     fireEvent.click(rowDelete);
     fireEvent.click(rowDelete);
-    expect(held.remove).not.toHaveBeenCalled();
+    expect(unclaimed.remove).not.toHaveBeenCalled();
     expect(screen.getByText("Delete “report.txt” for good?")).toBeTruthy();
     expect(
       screen.getByText(
@@ -275,33 +275,33 @@ describe("FileManagerDialogs set-aside data", () => {
 
     fireEvent.click(rowDelete);
     fireEvent.click(confirmDelete());
-    expect(held.remove).toHaveBeenCalledWith(["report"]);
+    expect(unclaimed.remove).toHaveBeenCalledWith(["report"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Delete pieces" }));
     expect(screen.getByText("Delete 1 piece(s), 2.0 KB, for good?")).toBeTruthy();
-    expect(held.remove).toHaveBeenCalledTimes(1);
+    expect(unclaimed.remove).toHaveBeenCalledTimes(1);
     fireEvent.click(confirmDelete());
-    expect(held.remove).toHaveBeenLastCalledWith(["piece"]);
+    expect(unclaimed.remove).toHaveBeenLastCalledWith(["piece"]);
   });
 
   it("puts back or deletes every chosen item at once", async () => {
-    const { fm, held } = renderHeld();
+    const { fm, unclaimed } = renderUnclaimed();
     const selectAll = await screen.findByLabelText("Select all");
     fireEvent.click(selectAll);
     expect(screen.getByText("2 selected")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
     expect(screen.getByText("Delete 2 item(s), 2.3 KB, for good?")).toBeTruthy();
-    expect(held.remove).not.toHaveBeenCalled();
+    expect(unclaimed.remove).not.toHaveBeenCalled();
     fireEvent.click(confirmDelete());
-    expect(held.remove).toHaveBeenCalledWith(["report", "piece"]);
+    expect(unclaimed.remove).toHaveBeenCalledWith(["report", "piece"]);
     await act(async () => undefined);
 
     // A piece cannot go back: Put back takes the file only.
     fireEvent.click(screen.getByLabelText("Select all"));
     fireEvent.click(screen.getByRole("button", { name: "Put back selected" }));
     await act(async () => undefined);
-    expect(held.restore).toHaveBeenCalledWith(["report"]);
+    expect(unclaimed.putBack).toHaveBeenCalledWith(["report"]);
     expect(fm.showToast).toHaveBeenCalledWith("Put back as /report.txt.");
   });
 });

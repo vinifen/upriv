@@ -40,6 +40,18 @@ describe("vaultRowButtonRole", () => {
     // A queued job of another kind keeps its Stop.
     expect(vaultRowButtonRole("changing_password", waiting)).toBe("stop");
   });
+
+  it("reads Needs a newer Upriv on a row a newer Upriv's file holds", () => {
+    expect(vaultRowButtonRole("closed", null, false, true)).toBe("too_new");
+    expect(vaultRowButtonRole("deleting", null, true, true)).toBe("too_new");
+  });
+});
+
+describe("vaultRowClick on a row a newer Upriv's file holds", () => {
+  it("does nothing", () => {
+    expect(vaultRowClick("closed", "notes", {}, true)).toBeNull();
+    expect(vaultRowClick("recovery", "notes", {}, true)).toBeNull();
+  });
 });
 
 describe("vaultRowClick", () => {

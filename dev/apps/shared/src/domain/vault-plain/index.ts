@@ -12,7 +12,9 @@ export {
   parsePlainRecords,
   parsePlainWipe,
   plainFolderClassI18nKey,
+  plainLeftoverHint,
   unreachablePlainRecord,
+  unreachablePlainRecordI18nKey,
 } from "./parse";
 export type {
   PlainCloseSummary,
@@ -20,6 +22,7 @@ export type {
   PlainHeldStatus,
   PlainLeftover,
   PlainRecord,
+  PlainRecordForget,
   PlainRecordState,
   PlainRecoveryAction,
   PlainWipe,

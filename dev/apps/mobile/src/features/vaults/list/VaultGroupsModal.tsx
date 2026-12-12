@@ -276,8 +276,8 @@ export function VaultGroupsModal({
               <DisplayNameFieldError name={newGroupName} allowEmpty />
             </View>
             <View style={styles.fieldGroup}>
-              <FieldLabel>{t("vault.group.create.grouped_vaults")}</FieldLabel>
-              <FieldHint>{t("vault.group.create.grouped_vaults_help")}</FieldHint>
+              <FieldLabel>{t("vault.group.create.vaults")}</FieldLabel>
+              <FieldHint>{t("vault.group.create.vaults_help")}</FieldHint>
               <GroupedVaultPicker
                 vaults={vaults}
                 groups={groups}

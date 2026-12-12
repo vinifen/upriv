@@ -41,6 +41,8 @@ interface CreateVaultModalProps {
   existingOrders: readonly number[];
   existingDisplayNames?: readonly string[];
   groups?: readonly VaultGroup[];
+  /** The groups did not load: the group fields stay off. */
+  groupsUnavailable?: boolean;
   initialDraft?: CreateVaultDraft | null;
   initialStep?: CreateVaultStepId | null;
   onCreate: (result: CreateVaultResult, passwords: CreateVaultPasswords) => void;
@@ -54,6 +56,7 @@ export function CreateVaultModal({
   existingOrders,
   existingDisplayNames = [],
   groups = NO_VAULT_GROUPS,
+  groupsUnavailable = false,
   initialDraft = null,
   initialStep = null,
   onCreate,
@@ -128,7 +131,7 @@ export function CreateVaultModal({
       createVaultService.testImportPackagePassword(password, importFile, job),
     errorKey: (error) =>
       mobileErrorI18nKey(error, "vault.create.error.archive_password_test_error"),
-    stopJob: (job) => jobService.cancel(job, "user"),
+    stopJob: (job) => jobService.stop(job, "user"),
     readImportPackageSettings: (importFile) =>
       createVaultService.readImportPackageSettings(importFile),
     onVaultRootFailure: reportImportVaultRootFailure,
@@ -294,6 +297,7 @@ export function CreateVaultModal({
           errors: inlineErrors,
           onChange: patchDraft,
           groups,
+          groupsUnavailable,
           includeHidden,
           existingDisplayNames,
           lists,

@@ -32,7 +32,7 @@ function deferred<T>() {
 }
 
 function foundRoot(rootPath = "/data"): VaultRootResolveResult {
-  return { status: "found", rootPath, source: "default" };
+  return { status: "found", rootPath, source: "default", fileNotices: [], tooNew: [] };
 }
 
 const DATA_FOLDERS: DataFolderListView = {
@@ -42,10 +42,14 @@ const DATA_FOLDERS: DataFolderListView = {
   explicit: null,
 };
 
-/** A data folder service that answers `resolve`, the list, and its size; Info calls nothing else. */
+/**
+ * A data folder service that answers `resolve`, the list, its size, and the
+ * files renamed aside; Info calls nothing else.
+ */
 function rootService(
   resolve: VaultRootService["resolve"],
   size: VaultRootService["size"] = async () => 1024,
+  quarantinedFiles: VaultRootService["quarantinedFiles"] = async () => [],
 ): VaultRootService {
   const unused = async (): Promise<never> => {
     throw new Error("Info does not call this");
@@ -54,6 +58,7 @@ function rootService(
     resolve,
     list: async () => DATA_FOLDERS,
     size,
+    quarantinedFiles,
     status: unused,
     apply: unused,
     search: unused,
@@ -90,6 +95,7 @@ describe("useSystemInfoData", () => {
           vaultRootService,
           deviceService,
           osNames: {},
+          tooNew: [],
           getVersion,
         }),
       { initialProps: { vaults: [vaultItem("a")] } },
@@ -122,6 +128,7 @@ describe("useSystemInfoData", () => {
         vaultRootService,
         deviceService,
         osNames: {},
+        tooNew: [],
         getVersion,
       }),
     );
@@ -154,6 +161,7 @@ describe("useSystemInfoData", () => {
           vaultRootService: service,
           deviceService,
           osNames: {},
+          tooNew: [],
           getVersion,
         }),
       { initialProps: { open: true } },
@@ -226,6 +234,43 @@ describe("useSystemInfoData", () => {
     expect(result.current.snapshot?.root).toEqual(foundRoot());
   });
 
+  it("lists the files renamed aside on its own, and a listing that failed fails nothing else", async () => {
+    const listing = deferred<string[]>();
+    const { result } = infoOn(
+      rootService(
+        async () => foundRoot(),
+        async () => 1024,
+        () => listing.promise,
+      ),
+    );
+    await waitFor(() => {
+      expect(result.current.snapshot?.dataFolderBytes).toBe(1024);
+    });
+    expect(result.current.snapshot?.quarantinedFiles).toBe("reading");
+    await act(async () => {
+      listing.resolve(["state.json.corrupt.20261211120000"]);
+    });
+    await waitFor(() => {
+      expect(result.current.snapshot?.quarantinedFiles).toEqual([
+        "state.json.corrupt.20261211120000",
+      ]);
+    });
+
+    const failed = infoOn(
+      rootService(
+        async () => foundRoot(),
+        async () => 1024,
+        async () => {
+          throw new RpcError("io_error", "unreadable");
+        },
+      ),
+    );
+    await waitFor(() => {
+      expect(failed.result.current.snapshot?.quarantinedFiles).toBeNull();
+    });
+    expect(failed.result.current.loadError).toBe(false);
+  });
+
   it("follows the list at once, with no new read", async () => {
     let resolveCount = 0;
     const vaultRootService = rootService(async () => {
@@ -243,6 +288,7 @@ describe("useSystemInfoData", () => {
           vaultRootService,
           deviceService,
           osNames: {},
+          tooNew: [],
           getVersion,
         }),
       { initialProps: { vaults: [vaultItem("a")] } },
@@ -278,6 +324,7 @@ describe("useSystemInfoData", () => {
           vaultRootService,
           deviceService,
           osNames: {},
+          tooNew: [],
           getVersion,
           showHiddenVaults,
         }),
@@ -317,6 +364,7 @@ describe("useSystemInfoData", () => {
         vaultRootService,
         deviceService,
         osNames: {},
+        tooNew: [],
         getVersion,
       }),
     );
@@ -347,6 +395,7 @@ describe("useSystemInfoData", () => {
         vaultRootService,
         deviceService,
         osNames: {},
+        tooNew: [],
         getVersion,
       }),
     );
@@ -364,6 +413,8 @@ describe("useSystemInfoData", () => {
       choice: { kind: "row", number: 1, name: "USB" },
       reason: "missing",
       ended: [],
+      fileNotices: [],
+      tooNew: [],
     }));
 
     const { result } = renderHook(() =>
@@ -375,6 +426,7 @@ describe("useSystemInfoData", () => {
         vaultRootService,
         deviceService,
         osNames: {},
+        tooNew: [],
         getVersion,
       }),
     );
@@ -403,6 +455,7 @@ describe("useSystemInfoData", () => {
           vaultRootService,
           deviceService,
           osNames: {},
+          tooNew: [],
           getVersion,
         }),
       { initialProps: { nextSettings: settings } },

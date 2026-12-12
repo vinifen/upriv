@@ -72,7 +72,7 @@ function ClipboardExpiryWatcher() {
  * 3. ThemeProvider (reads settings.ui.theme)
  * 4. DropdownOverlayProvider (anchored menus; same window as triggers)
  * 5. VaultRootGate + persist toast (must be under ThemeProvider)
- * 6. FileManagerProvider — under gate so session state survives setup/repair overlays
+ * 6. FileManagerProvider — under gate so session state survives the Gate's screens
  */
 export function AppProviders({ children }: AppProvidersProps) {
   return (

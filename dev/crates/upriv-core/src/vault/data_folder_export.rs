@@ -17,7 +17,7 @@
 //! complete version of every file.
 //!
 //! The UI watches and stops the copy by its job id (`job_status`,
-//! `job_cancel`); a stopped copy leaves no file.
+//! `job_stop`); a stopped copy leaves no file.
 
 use std::io::{BufReader, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -253,16 +253,11 @@ fn write_data_folder_zip(
     }
     // Another export may have taken this name since it was checked.
     let taken = || UprivError::DataFolderExportNameTaken(target.dest.clone());
-    record_file(
-        root,
-        UnfinishedWork::DataFolderExport,
-        None,
-        &target.partial,
-        job,
-    )?;
+    record_file(root, UnfinishedWork::DataFolderExport, &target.partial, job)?;
     let file = match OpenOptions::new()
         .write(true)
         .create_new(true)
+        .shared()
         .open(&target.partial)
     {
         Ok(file) => file,
@@ -351,8 +346,8 @@ fn is_transient_file(name: &str) -> bool {
     name.ends_with(PART_SUFFIX)
         || name.ends_with(".partial")
         || name.ends_with(SET_ASIDE_SUFFIX)
-        || name.ends_with(".tmp")
-        || name.contains(".tmp.")
+        || crate::paths::is_temp_file_name(name)
+        || crate::paths::is_aside_file_name(name)
 }
 
 /// What one walk of `.upriv` reports. The size pass and the zip pass see the
@@ -584,7 +579,7 @@ fn zip_time(meta: &Metadata) -> Option<DateTime> {
 mod tests {
     use super::*;
     use crate::config::VaultConfig;
-    use crate::session::{cancel_job, ensure_data_folder_export_idle, job_status};
+    use crate::session::{ensure_data_folder_export_idle, job_status, stop_job};
     use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
     use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
@@ -692,15 +687,15 @@ mod tests {
         let (_tmp, root) = vault_root_with(&[]);
         let upriv = root.root().join(UPRIV_DIR_NAME);
         let backups = upriv.join("vaults/notes/backups");
-        for dir in [upriv.join("runtime"), upriv.join("app"), backups.clone()] {
+        for dir in [upriv.join("runtime"), upriv.join("other"), backups.clone()] {
             crate::host_fs::create_dir_all(dir).unwrap();
         }
         for (path, body) in [
             (upriv.join("runtime/notes.lock"), "lock"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
-            (upriv.join("settings.tmp.41.7"), "half"),
-            (upriv.join("vault_groups.toml.tmp"), "half"),
-            (upriv.join("app/kept.txt"), "kept"),
+            (upriv.join("settings.toml.tmp.41.7"), "half"),
+            (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
+            (upriv.join("other/kept.txt"), "kept"),
             (backups.join("20260101000000-notes.zip.partial"), "half"),
             (
                 backups.join("20260102000000-notes.zip.deleting"),
@@ -719,7 +714,7 @@ mod tests {
             format!("{top}/"),
             format!("{top}/.upriv/runtime/"),
             format!("{top}/.upriv/state.json"),
-            format!("{top}/.upriv/app/kept.txt"),
+            format!("{top}/.upriv/other/kept.txt"),
             format!("{top}/.upriv/vaults/notes/backups/20260101000000-notes.zip"),
         ] {
             assert!(names.contains(&kept), "{kept} missing from {names:?}");
@@ -744,7 +739,7 @@ mod tests {
         )
         .unwrap();
         // A folder of that name anywhere else is no vault's waiting folder.
-        let other = upriv.join("app").join(ERASING_DIR_NAME);
+        let other = upriv.join("other").join(ERASING_DIR_NAME);
         crate::host_fs::create_dir_all(&other).unwrap();
         crate::host_fs::write(other.join("kept.txt"), "kept").unwrap();
         let dest = tempfile::tempdir().unwrap();
@@ -753,7 +748,7 @@ mod tests {
         let names = zip_names(&export.path);
         for kept in [
             format!("{top}/.upriv/vaults/notes/config.toml"),
-            format!("{top}/.upriv/app/{ERASING_DIR_NAME}/kept.txt"),
+            format!("{top}/.upriv/other/{ERASING_DIR_NAME}/kept.txt"),
         ] {
             assert!(names.contains(&kept), "{kept} missing from {names:?}");
         }
@@ -777,7 +772,7 @@ mod tests {
             crate::host_fs::write(path, "zip").unwrap();
         }
         // A folder of that name anywhere else is not a vault's backups.
-        let other = upriv.join("app/backups");
+        let other = upriv.join("other/backups");
         crate::host_fs::create_dir_all(&other).unwrap();
         crate::host_fs::write(other.join("kept.txt"), "kept").unwrap();
 
@@ -792,7 +787,7 @@ mod tests {
         let top = format!("{NAME}/{}", data_folder_name(&root));
         let names = zip_names(&export.path);
         assert!(names.contains(&format!("{top}/.upriv/vaults/notes/backups/")));
-        assert!(names.contains(&format!("{top}/.upriv/app/backups/kept.txt")));
+        assert!(names.contains(&format!("{top}/.upriv/other/backups/kept.txt")));
         assert!(!names.iter().any(|name| name.ends_with("-notes.zip")));
     }
 
@@ -867,10 +862,10 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let held = hold_data_folder(&root).unwrap();
-        assert_eq!(cancel_job(&id).unwrap(), crate::session::JobStop::Stopping);
+        assert_eq!(stop_job(&id).unwrap(), crate::session::JobStop::Stopping);
         assert!(matches!(
             write_data_folder_zip(&root, &ZipTarget::new(&root, dest.path(), NAME), true, &job),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert_eq!(entry_count(dest.path()), 0);
         drop(held);
@@ -883,10 +878,10 @@ mod tests {
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let job = test_job_id();
-        cancel_job(&job).unwrap();
+        stop_job(&job).unwrap();
         assert!(matches!(
             export_data_folder(&root, dest.path(), NAME, true, &job),
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         ));
         assert_eq!(entry_count(dest.path()), 0);
         ensure_data_folder_export_idle(root.root()).unwrap();
@@ -897,7 +892,7 @@ mod tests {
     #[test]
     fn the_zip_cannot_go_inside_a_upriv_folder() {
         let (_tmp, root) = vault_root_with(&[]);
-        let inside = root.root().join(".upriv/app");
+        let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
         assert!(matches!(
             export_data_folder(&root, &inside, NAME, true, &test_job_id()),
@@ -918,7 +913,7 @@ mod tests {
     fn a_symlink_in_the_data_folder_stops_the_export() {
         let (_tmp, root) = vault_root_with(&[]);
         let elsewhere = tempfile::tempdir().unwrap();
-        std::os::unix::fs::symlink(elsewhere.path(), root.root().join(".upriv/app")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), root.root().join(".upriv/other")).unwrap();
         let dest = tempfile::tempdir().unwrap();
         assert!(matches!(
             export_data_folder(&root, dest.path(), NAME, true, &test_job_id()),
@@ -1020,8 +1015,9 @@ mod tests {
     #[test]
     fn unfinished_writes_are_recognized_by_name() {
         for name in [
-            "settings.tmp.41.7",
-            "vault_groups.toml.tmp",
+            "settings.toml.tmp.41.7",
+            "root.idx.enc.copy.tmp.9.1765400000000000000",
+            "vault.header.old.41.7",
             "20260101000000-notes.zip.partial",
             "upriv-2026-10-18-143012.zip.upriv-part",
         ] {
@@ -1029,6 +1025,12 @@ mod tests {
         }
         for name in [
             "settings.toml",
+            "settings.toml.tmp",
+            "settings.toml.tmp.41",
+            "settings.toml.tmp.x.7",
+            "notas.old.zip",
+            "notas.old.41.zip",
+            ".tmp.41.7",
             "vault_groups.toml.bak",
             "upriv-2026-10-18.log",
             "root.idx.enc",

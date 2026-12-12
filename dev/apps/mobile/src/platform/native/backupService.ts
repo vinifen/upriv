@@ -4,9 +4,9 @@ import {
   rpcBackupExport,
   rpcBackupFolderForget,
   rpcBackupList,
-  rpcBackupPromote,
   rpcBackupRename,
   rpcBackupSave,
+  rpcBackupWrite,
 } from "@/lib/rpc";
 import { nativePickedTrees } from "./pickedTrees";
 
@@ -14,10 +14,10 @@ import { nativePickedTrees } from "./pickedTrees";
 export const nativeBackupService: BackupService = {
   listBackups: (vaultId) => rpcBackupList(vaultId),
   deleteBackups: (vaultId, input) => rpcBackupDelete(vaultId, input),
-  promoteToSave: (vaultId, key) => rpcBackupPromote(vaultId, key),
+  save: (vaultId, key) => rpcBackupSave(vaultId, key),
   renameBackup: (vaultId, key, name) => rpcBackupRename(vaultId, key, name),
   forgetFolder: (vaultId, folder) => rpcBackupFolderForget(vaultId, folder),
-  saveNow: (vaultId, job) => rpcBackupSave(vaultId, job),
+  saveNow: (vaultId, job) => rpcBackupWrite(vaultId, job),
   // A picked folder is reached at its tree's root, so Rust writes the file straight into it.
   exportTo: (vaultId, keys, destDir, job) =>
     nativePickedTrees.withPickedFolder(destDir, job, (dir) =>

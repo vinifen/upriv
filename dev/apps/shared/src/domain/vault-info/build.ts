@@ -7,6 +7,8 @@ import { formatIsoDate } from "../format/datetime";
 import { vaultLastAccessedLabel } from "../vault-list/lastAccessed";
 import {
   loadingField,
+  renamedFilesField,
+  tooNewFilesField,
   withOpenPath,
   type InfoField,
   type InfoSection,
@@ -107,6 +109,8 @@ export function buildVaultInfoSections(
     unlockedFolder,
     keyStatus,
     paths,
+    quarantinedFiles,
+    tooNew,
     locale,
     osNames,
   } = snapshot;
@@ -230,13 +234,13 @@ export function buildVaultInfoSections(
       : loadingField("backups_path", t("modal.info.field.backups_path")),
     sizeField("store_size", t("modal.info.field.store_size"), runtime.storeBytes),
     sizeField("files_size", t("modal.info.field.files_size"), runtime.filesBytes),
-    // Only a vault that set data aside shows the row.
-    ...(typeof runtime.heldBytes === "number" && runtime.heldBytes > 0
+    // Only a vault that keeps unclaimed data shows the row.
+    ...(typeof runtime.unclaimedBytes === "number" && runtime.unclaimedBytes > 0
       ? [
           {
-            id: "held_size",
-            label: t("modal.info.field.held_size"),
-            value: formatBytes(runtime.heldBytes),
+            id: "unclaimed_size",
+            label: t("modal.info.field.unclaimed_size"),
+            value: formatBytes(runtime.unclaimedBytes),
           },
         ]
       : []),
@@ -253,6 +257,12 @@ export function buildVaultInfoSections(
           },
         ]
       : []),
+    renamedFilesField(quarantinedFiles, t),
+    // The vault's own files, and `state.json`, which every vault's work needs.
+    tooNewFilesField(
+      tooNew.filter((file) => file.vaultId === vault.id || file.file === "state"),
+      t,
+    ),
   ];
 
   const cryptoFields = [
@@ -343,17 +353,17 @@ export function buildVaultInfoSections(
           ...(settings === "reading"
             ? [
                 loadingField(
-                  "unlocked_folder_encrypted",
-                  t("modal.info.field.unlocked_folder_encrypted"),
+                  "unlocked_folder_when_encrypted",
+                  t("modal.info.field.unlocked_folder_when_encrypted"),
                 ),
               ]
             : config
               ? [
                   {
-                    id: "unlocked_folder_encrypted",
-                    label: t("modal.info.field.unlocked_folder_encrypted"),
+                    id: "unlocked_folder_when_encrypted",
+                    label: t("modal.info.field.unlocked_folder_when_encrypted"),
                     value: t(
-                      `modal.info.value.encrypted_switch.${config.unlocked_folder.encrypted}`,
+                      `modal.info.value.encrypted_switch.${config.unlocked_folder.when_encrypted}`,
                     ),
                   },
                 ]
@@ -361,13 +371,18 @@ export function buildVaultInfoSections(
         ]
       : []),
     ...(settings === "reading"
-      ? [loadingField("unlocked_folder_confirm", t("modal.info.field.unlocked_folder_confirm"))]
+      ? [
+          loadingField(
+            "unlocked_folder_confirm_changes",
+            t("modal.info.field.unlocked_folder_confirm_changes"),
+          ),
+        ]
       : config
         ? [
             {
-              id: "unlocked_folder_confirm",
-              label: t("modal.info.field.unlocked_folder_confirm"),
-              value: yesNo(t, config.unlocked_folder.confirm),
+              id: "unlocked_folder_confirm_changes",
+              label: t("modal.info.field.unlocked_folder_confirm_changes"),
+              value: yesNo(t, config.unlocked_folder.confirm_changes),
             },
           ]
         : []),
@@ -398,7 +413,7 @@ export function buildVaultInfoSections(
           t(
             read.backup.skip_unchanged
               ? "modal.settings.option.backup.changed"
-              : "modal.settings.option.backup.every_close",
+              : "modal.settings.option.backup.every_lock",
           ),
       },
       {
@@ -436,7 +451,7 @@ export function buildVaultInfoSections(
             ? t("modal.info.value.clipboard_timed", {
                 minutes: String(read.clipboard.clear_minutes),
               })
-            : t("modal.info.value.clipboard_on_close"),
+            : t("modal.info.value.clipboard_on_lock"),
       },
       {
         id: "file_manager_confirm_delete",

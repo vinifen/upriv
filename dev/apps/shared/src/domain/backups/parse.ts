@@ -9,8 +9,8 @@ import type {
   VaultBackupDeleting,
   VaultBackupEntry,
   VaultBackupListing,
-  VaultBackupSaved,
   VaultBackupSection,
+  VaultBackupWritten,
 } from "./types";
 
 const INVALID_RESPONSE = "invalid_response";
@@ -97,6 +97,10 @@ function parseSection(raw: unknown): VaultBackupSection {
     status: parseFolderState(record.status),
     entries: Array.isArray(record.entries) ? record.entries.map(parseBackupEntry) : [],
     deleting: Array.isArray(record.deleting) ? record.deleting.map(parseBackupDeleting) : [],
+    tooNewCount:
+      typeof record.tooNewCount === "number" && Number.isInteger(record.tooNewCount)
+        ? Math.max(0, record.tooNewCount)
+        : 0,
   };
 }
 
@@ -120,9 +124,9 @@ export function parseBackupDeleteOutcome(raw: unknown): BackupDeleteOutcome {
   };
 }
 
-/** `backup_save`. */
-export function parseBackupSaved(raw: unknown): VaultBackupSaved {
-  const record = asRecord(raw, "backup_save");
+/** `backup_write`. */
+export function parseBackupWritten(raw: unknown): VaultBackupWritten {
+  const record = asRecord(raw, "backup_write");
   return {
     backup: parseBackupEntry(record.backup),
     switches: parseSwitches(record.switches),

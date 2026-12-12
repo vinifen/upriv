@@ -93,12 +93,12 @@ describe("vaultSettingsToListPatch", () => {
         order: 1,
         collapsed: false,
         hidden: false,
-        groupedVaults: ["notes", "other"],
-        groupedVaultSort: "order" as const,
-        groupedVaultSortDirection: "asc" as const,
+        vaults: ["notes", "other"],
+        vaultSort: "order" as const,
+        vaultSortDirection: "asc" as const,
       },
     ];
-    expect(remapVaultIdInGroups(groups, "notes", "work-docs")[0]?.groupedVaults).toEqual([
+    expect(remapVaultIdInGroups(groups, "notes", "work-docs")[0]?.vaults).toEqual([
       "work-docs",
       "other",
     ]);

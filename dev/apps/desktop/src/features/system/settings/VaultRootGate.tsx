@@ -5,12 +5,7 @@ import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useVaultRootService } from "@/platform/services";
-import {
-  VAULT_ROOT_ERROR_CODES,
-  dataFolderChangeMessage,
-  isRpcError,
-  type FolderSwitch,
-} from "@upriv/shared";
+import { dataFolderChangeMessage, type FolderSwitch } from "@upriv/shared";
 import { VaultRootSetupModal, type SetupScreen } from "./VaultRootSetupModal";
 import { AppBootCover } from "./AppBootCover";
 
@@ -29,10 +24,9 @@ interface VaultRootGateProps {
 
 /**
  * Resolves the data folder on launch and blocks with the data folder list
- * until one is in use: the first run, a selected choice that did not answer
- * (with the search for one that does), a broken `.upriv/` (Repair), or a
- * list file that cannot be read. A data folder lost while Upriv runs stays
- * selected, so the resolve after it lands on the same screens.
+ * until one is in use: the first run, or a selected choice that did not
+ * answer (with the search for one that does). A data folder lost while Upriv
+ * runs stays selected, so the resolve after it lands on the same screens.
  *
  * `UPRIV_VAULT_ROOT` stays in Rust: resolve takes no path from here.
  *
@@ -50,8 +44,11 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
   const tRef = useRef(t);
   tRef.current = t;
   const vaultRoot = useVaultRootService();
-  const { settingsReady, settingsLoadFailed, vaultRootEpoch, reloadSettings } =
+  const { settings, settingsReady, settingsLoadFailed, vaultRootEpoch, reloadSettings } =
     useAppSettingsContext();
+  /** Seeds `settings.toml` when a resolve writes it new; read when the resolve starts. */
+  const localeRef = useRef(settings.ui.locale);
+  localeRef.current = settings.ui.locale;
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
   const [ready, setReady] = useState(false);
   /** Starts true so the launch resolve runs under `OPERATION_LIMIT_MS`. */
@@ -93,7 +90,7 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
     const gen = ++resolveGen.current;
     void (async () => {
       try {
-        const result = await vaultRoot.resolve();
+        const result = await vaultRoot.resolve({ bootstrap: { locale: localeRef.current } });
         if (gen !== resolveGen.current) return;
         if (!relocateSeen.current && result.relocateNotice && result.relocatePath) {
           relocateSeen.current = true;
@@ -120,13 +117,7 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
         }
       } catch (error) {
         if (gen !== resolveGen.current) return;
-        if (isRpcError(error) && error.code === VAULT_ROOT_ERROR_CODES.INCOMPLETE) {
-          block({ kind: "repair" }, null);
-        } else if (isRpcError(error) && error.code === VAULT_ROOT_ERROR_CODES.LIST_INVALID) {
-          block({ kind: "list_invalid" }, null);
-        } else {
-          block(null, tRef.current(desktopErrorI18nKey(error, "error.service_unavailable")));
-        }
+        block(null, tRef.current(desktopErrorI18nKey(error, "error.service_unavailable")));
       }
     })();
   }, [block, settingsReady, vaultRoot]);
@@ -232,7 +223,6 @@ export function VaultRootGate({ children }: VaultRootGateProps) {
         open={settingsReady && screen !== null && resolveError === null}
         screen={screen}
         ended={ended}
-        onRetry={runResolve}
         onConfigured={configured}
       />
       <AppBootCover

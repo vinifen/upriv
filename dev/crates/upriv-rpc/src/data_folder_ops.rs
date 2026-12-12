@@ -2,7 +2,7 @@
 //! apply that saves it and opens the folder it selects, the search for a
 //! folder that answers after the selected one did not at launch, and the zip
 //! of the whole `.upriv`. The search and the export are jobs: their progress
-//! and stop are `job_status` and `job_cancel`.
+//! and stop are `job_status` and `job_stop`.
 
 use std::path::PathBuf;
 
@@ -19,34 +19,18 @@ use upriv_core::{
 
 use super::{
     bootstrap_prefs, current_root_path_for_log, err, leave_then_reopen_logging,
-    log_vault_root_setup, map_core_err, ok, parse_replace_policy_flag, path_utf8,
-    require_vault_root, BootstrapPrefsParams, RpcResponse,
+    log_data_folder_applied, map_core_err, ok, path_utf8, require_vault_root, BootstrapPrefsParams,
+    RpcResponse,
 };
 
 fn optional_path(path: Option<PathBuf>) -> Result<Option<String>, RpcResponse> {
     path.map(|path| path_utf8(&path)).transpose()
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ListParams {
-    /// An empty list, the file left unread: Start a new list.
-    #[serde(default)]
-    new_list: bool,
-}
-
 /// Every device's group of the list, Default's folder on a computer, and
 /// the data folder the environment sets, which wins over the list.
-pub(super) fn list(params: Value) -> RpcResponse {
-    let parsed: ListParams = if params.is_null() {
-        ListParams::default()
-    } else {
-        match serde_json::from_value(params) {
-            Ok(value) => value,
-            Err(error) => return err("invalid_request", error.to_string()),
-        }
-    };
-    let view = match data_folder_view(parsed.new_list) {
+pub(super) fn list() -> RpcResponse {
+    let view = match data_folder_view() {
         Ok(view) => view,
         Err(error) => return map_core_err(error),
     };
@@ -71,15 +55,6 @@ struct ApplyParams {
     /// What the person changed in the list. Empty uses the selection as it is.
     #[serde(default)]
     changes: ListChanges<DataFolderChoice>,
-    /// Start from an empty list in place of one that cannot be read.
-    #[serde(default)]
-    new_list: bool,
-    #[serde(default)]
-    replace_incomplete: bool,
-    /// `"reset_settings"` | `"rename"` | `"delete"`, required with
-    /// `replace_incomplete`.
-    #[serde(default)]
-    replace_policy: Option<String>,
     bootstrap: Option<BootstrapPrefsParams>,
     /// A phone: copy its private data folder into the folder it selects
     /// first. Desktop omits it.
@@ -105,13 +80,6 @@ pub(super) fn apply(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let replace = match parse_replace_policy_flag(
-        parsed.replace_incomplete,
-        parsed.replace_policy.as_deref(),
-    ) {
-        Ok(policy) => policy,
-        Err(response) => return response,
-    };
     let bootstrap = match bootstrap_prefs(parsed.bootstrap.as_ref()) {
         Ok(prefs) => prefs,
         Err(response) => return response,
@@ -134,8 +102,6 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     let prev_logger = session_logger();
     let applied = match apply_data_folder(&DataFolderApply {
         changes: parsed.changes,
-        new_list: parsed.new_list,
-        replace,
         bootstrap,
         adopt_private,
     }) {
@@ -148,19 +114,17 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     };
     let source = applied.source.as_str();
     if applied.switched {
-        upriv_core::data_folder_entered(applied.root.root());
-        upriv_core::note_os_name(applied.root.root());
+        upriv_core::config::enter_data_folder(&applied.root, applied.switched);
         leave_then_reopen_logging(
             prev_logger.as_deref(),
             from_path.as_deref(),
             &root_path,
             source,
         );
-        log_vault_root_setup(
+        log_data_folder_applied(
             source,
             applied.created,
             applied.prior,
-            replace,
             &root_path,
             from_path.as_deref(),
         );
@@ -180,7 +144,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct SearchParams {
-    /// Names this search for `job_status` and `job_cancel`.
+    /// Names this search for `job_status` and `job_stop`.
     job: String,
 }
 
@@ -206,12 +170,12 @@ struct DataFolderExportParams {
     name: String,
     /// Off leaves every vault's `backups/` folder empty in the copy.
     include_backups: bool,
-    /// Names this export for `job_status` and `job_cancel`.
+    /// Names this export for `job_status` and `job_stop`.
     job: String,
 }
 
 /// Write `<name>.zip` into the chosen folder. Returns when the zip is in
-/// place, when it fails, or when `job_cancel` stops it.
+/// place, when it fails, or when `job_stop` stops it.
 pub(super) fn export(params: Value) -> RpcResponse {
     let parsed: DataFolderExportParams = match serde_json::from_value(params) {
         Ok(value) => value,

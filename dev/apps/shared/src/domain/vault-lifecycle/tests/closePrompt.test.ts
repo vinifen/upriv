@@ -27,23 +27,23 @@ describe("vaultCloseBlocker", () => {
 });
 
 describe("vault close prompt copy", () => {
-  it("says the vault closes after the answer, for one vault or all", () => {
+  it("says the vault locks after the answer, for one vault or all", () => {
     const one = { blocker: "unsaved" as const, vaultIds: ["a"], all: false };
     const all = { blocker: "unsaved" as const, vaultIds: ["a", "b"], all: true };
     expect(vaultClosePromptTitleKey(one)).toBe("modal.file_manager.unsaved.title");
-    expect(vaultClosePromptBodyKey(one)).toBe("modal.file_manager.unsaved.close_vault_body");
-    expect(vaultClosePromptBodyKey(all)).toBe("modal.file_manager.unsaved.close_all_body");
+    expect(vaultClosePromptBodyKey(one)).toBe("modal.file_manager.unsaved.lock_vault_body");
+    expect(vaultClosePromptBodyKey(all)).toBe("modal.file_manager.unsaved.lock_all_body");
   });
 
-  it("names the import that keeps a vault open", () => {
+  it("names the import that keeps a vault unlocked", () => {
     const one = { blocker: "import" as const, vaultIds: ["a"], all: false };
     const all = { blocker: "import" as const, vaultIds: ["a", "b"], all: true };
     expect(vaultClosePromptTitleKey(one)).toBe("modal.file_manager.import_in_progress.title");
     expect(vaultClosePromptBodyKey(one)).toBe(
-      "modal.file_manager.import_in_progress.close_vault_body",
+      "modal.file_manager.import_in_progress.lock_vault_body",
     );
     expect(vaultClosePromptBodyKey(all)).toBe(
-      "modal.file_manager.import_in_progress.close_all_body",
+      "modal.file_manager.import_in_progress.lock_all_body",
     );
   });
 });

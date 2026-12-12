@@ -499,20 +499,22 @@ export function VaultSettingsBackupSection({
           value="every_close"
           checked={!config.skip_unchanged}
           disabled={!config.enabled}
-          title={t("modal.settings.option.backup.every_close")}
-          description={t("modal.settings.option.backup.every_close_desc")}
+          title={t("modal.settings.option.backup.every_lock")}
+          description={t("modal.settings.option.backup.every_lock_desc")}
           onSelect={() => onChange({ skip_unchanged: false })}
         />
       </RadioGroup>
-      <FieldLabel disabled={!config.enabled}>{t("modal.settings.field.backup.mode")}</FieldLabel>
+      <FieldLabel disabled={!config.enabled}>
+        {t("modal.settings.field.backup.retention")}
+      </FieldLabel>
       <RadioGroup>
         <PolicyRadioOption
           value="keep_last"
-          checked={config.mode === "keep_last"}
+          checked={config.retention === "keep_last"}
           disabled={!config.enabled}
           title={t("modal.settings.option.backup.keep_last")}
           description={t("modal.settings.option.backup.keep_last_desc")}
-          onSelect={() => onChange({ mode: "keep_last" })}
+          onSelect={() => onChange({ retention: "keep_last" })}
           primaryInputRef={keepLastRef}
           footer={
             <View style={styles.fieldGroup}>
@@ -530,11 +532,11 @@ export function VaultSettingsBackupSection({
         />
         <PolicyRadioOption
           value="keep_all"
-          checked={config.mode === "keep_all"}
+          checked={config.retention === "keep_all"}
           disabled={!config.enabled}
           title={t("modal.settings.option.backup.keep_all")}
           description={t("modal.settings.option.backup.keep_all_desc")}
-          onSelect={() => onChange({ mode: "keep_all" })}
+          onSelect={() => onChange({ retention: "keep_all" })}
         />
       </RadioGroup>
       <VaultBackupFolderField

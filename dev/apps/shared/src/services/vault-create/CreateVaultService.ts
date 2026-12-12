@@ -10,13 +10,22 @@ export interface ImportPackageProbe {
    * it came from.
    */
   vaultName: string | null;
+  /** The settings the `.7z` carries are a newer Upriv's, so `embedded` is `null`. */
+  settingsTooNew: boolean;
 }
+
+/** A probe that read nothing from the file: a zip, whose settings come with its own read. */
+export const NO_IMPORT_PACKAGE_PROBE: Omit<ImportPackageProbe, "ok"> = {
+  embedded: null,
+  vaultName: null,
+  settingsTooNew: false,
+};
 
 /** Create-vault wizard platform hooks (import package probe). */
 export interface CreateVaultService {
   /**
    * `ok: false` is a wrong password — probing is not an error path. A `.7z`
-   * test runs as the job `job`: a stop rejects with `job_cancelled`.
+   * test runs as the job `job`: a stop rejects with `job_stopped`.
    */
   testImportPackagePassword(
     password: string,

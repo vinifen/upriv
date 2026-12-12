@@ -42,10 +42,10 @@ export function vaultClosePromptTitleKey(prompt: VaultClosePrompt): I18nKey {
 export function vaultClosePromptBodyKey(prompt: VaultClosePrompt): I18nKey {
   if (prompt.blocker === "unsaved") {
     return prompt.all
-      ? "modal.file_manager.unsaved.close_all_body"
-      : "modal.file_manager.unsaved.close_vault_body";
+      ? "modal.file_manager.unsaved.lock_all_body"
+      : "modal.file_manager.unsaved.lock_vault_body";
   }
   return prompt.all
-    ? "modal.file_manager.import_in_progress.close_all_body"
-    : "modal.file_manager.import_in_progress.close_vault_body";
+    ? "modal.file_manager.import_in_progress.lock_all_body"
+    : "modal.file_manager.import_in_progress.lock_vault_body";
 }

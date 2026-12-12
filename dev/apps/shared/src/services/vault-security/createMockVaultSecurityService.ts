@@ -12,7 +12,7 @@ import type { VaultSecurityService } from "./VaultSecurityService";
 
 /**
  * Expo Go only. Reports success without rewriting `store/`. Live desktop and
- * native factories call `vault_change_password`, `vault_password_change_finish`,
+ * native factories call `vault_change_password`, `vault_change_password_finish`,
  * `vault_change_kdf`, `vault_change_storage`, `vault_blobs_update`,
  * `vault_key_status`, `vault_rebuild`, and `password_generate`. A mock
  * vault's header and index always open, so a rebuild is refused.
@@ -131,7 +131,7 @@ export function createMockVaultSecurityService(
     async rebuildIndex(_vaultId, input) {
       await delayMs(MOCK_REBUILD_MS);
       rejectWrongPassword(input.password);
-      throw new RpcError(VAULT_ERROR_CODES.INDEX_READABLE, "mock: the index opens");
+      throw new RpcError(VAULT_ERROR_CODES.REBUILD_NOT_NEEDED, "mock: the index opens");
     },
     async generatePassword(length = GENERATED_VAULT_PASSWORD_LENGTH) {
       return mockGeneratePassword(length);

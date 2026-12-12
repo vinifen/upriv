@@ -3,15 +3,15 @@
 //!
 //! - **Key copies** ([`crate::store::pass_one`]). A header write that
 //!   changes the top block seals `key_copies_due` on: no key copy is the new
-//!   block's yet. The pass walks the blobs of the tree and of `held/`, writes
+//!   block's yet. The pass walks the blobs of the tree and of `unclaimed/`, writes
 //!   the header's key copy over each one behind it, flushes it, and seals
 //!   `key_copies_due` off once it reaches the end.
 //! - **Sizes**, after an open. Each blob of the tree whose filler disagrees
 //!   with the vault's Hide file sizes, as the open read it
 //!   ([`crate::store::VaultIndex::hide_sizes`]), gets a filler and a new
 //!   record ([`crate::store::append_record`]), or has its filler taken out
-//!   ([`crate::store::drop_filler`]); then one seal names them. A held blob
-//!   keeps its size.
+//!   ([`crate::store::drop_filler`]); then one seal names them. An unclaimed
+//!   blob keeps its size.
 //! - **Checks**, after an open. Each file holding data in a blob a close's
 //!   rotation found changed on the disk outside Upriv (`persistence.json`
 //!   `changed_blobs`, [`super::lost_data`]) is read through, a part at a
@@ -34,7 +34,7 @@
 //! A stop ends a pass where it is, and the job after the next open resumes
 //! it: a stop here is never a cancel. A blob of the tree whose flush fails is
 //! copied to a new blob by the store's rule for a failed flush, and the copy
-//! takes the vault's sizes; a held blob whose flush fails keeps the pass due.
+//! takes the vault's sizes; an unclaimed blob whose flush fails keeps the pass due.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -131,12 +131,12 @@ pub(crate) fn pass_closed(store: &mut ClosedStore, job: &Job) -> Result<KeyCopie
     if !failed.tree.is_empty() {
         match copy_failed(store, &failed.tree) {
             Ok(superseded) => dropped = superseded,
-            Err(_) => failed.held = true,
+            Err(_) => failed.unclaimed = true,
         }
     }
-    store.index.key_copies_due = failed.held;
+    store.index.key_copies_due = failed.unclaimed;
     store.seal(dropped)?;
-    if failed.held {
+    if failed.unclaimed {
         log_pass_left(&store.vault_id, "unflushed");
         return Ok(KeyCopies::Waiting);
     }
@@ -148,14 +148,14 @@ pub(crate) fn pass_closed(store: &mut ClosedStore, job: &Job) -> Result<KeyCopie
 struct Failed {
     /// File ids of the tree's blobs: their files are copied.
     tree: Vec<String>,
-    /// A held blob: the pass stays due for it.
-    held: bool,
+    /// An unclaimed blob: the pass stays due for it.
+    unclaimed: bool,
 }
 
 impl Failed {
     fn note(&mut self, target: &PassTarget) {
-        if target.held {
-            self.held = true;
+        if target.unclaimed {
+            self.unclaimed = true;
         } else {
             self.tree.push(target.file_id.to_string());
         }
@@ -190,13 +190,13 @@ fn copy_failed(store: &mut ClosedStore, file_ids: &[String]) -> Result<Vec<Relea
 /// Run the pass after an open of the vault `vault_id` as the job `job_id`:
 /// the call the UI makes after each open. The key copies come first, then
 /// the sizes; each part answers `done` at once when nothing of it is due.
-/// Refused with [`UprivError::JobCancelled`] once a close began, and with
+/// Refused with [`UprivError::JobStopped`] once a close began, and with
 /// [`UprivError::VaultBusy`] while a pass already runs.
 pub fn update_blobs(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result<BlobsUpdate> {
     let vault_dir = root.vault_dir(vault_id)?;
     Job::run(job_id, JobKind::BlobsUpdate, Some(vault_id), |job| {
         if is_vault_closing_at(&vault_dir) {
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
         let due = with_open_session(&vault_dir, |session| {
             let store = session.vault_dir.join(crate::paths::STORE_DIR_NAME);
@@ -275,10 +275,10 @@ fn run_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result
     );
     let walked = walk_key_copies(vault_dir, targets, job);
     let ended = with_open_session(vault_dir, |session| {
-        let Ok(held_failed) = walked else {
+        let Ok(unclaimed_failed) = walked else {
             return Ok(KeyCopies::Waiting);
         };
-        if job.is_stopped() || held_failed || !session.index.key_copies_due {
+        if job.is_stopped() || unclaimed_failed || !session.index.key_copies_due {
             return Ok(KeyCopies::Waiting);
         }
         session.index.key_copies_due = false;
@@ -297,14 +297,14 @@ fn run_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result
 }
 
 /// Visit `targets` one blob at a time under the session's lock, until the
-/// end, a stop, or a close. Returns whether a held blob's key copy did not
+/// end, a stop, or a close. Returns whether an unclaimed blob's key copy did not
 /// reach the disk; a blob of the tree whose flush fails is marked failed in
 /// the session, and its next seal copies it.
 fn walk_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Result<bool> {
-    let mut held_failed = false;
+    let mut unclaimed_failed = false;
     for target in targets {
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
-            return Ok(held_failed);
+            return Ok(unclaimed_failed);
         }
         let flushed = with_open_session(vault_dir, |session| {
             if let Some(file_id) = crate::store::blob_file_id(&target.path) {
@@ -316,12 +316,12 @@ fn walk_key_copies(vault_dir: &Path, targets: &[PassTarget], job: &Job) -> Resul
                 Err(_) => false,
             })
         })?;
-        if !flushed && target.held {
-            held_failed = true;
+        if !flushed && target.unclaimed {
+            unclaimed_failed = true;
         }
         job.advance(KEY_COPY_LEN);
     }
-    Ok(held_failed)
+    Ok(unclaimed_failed)
 }
 
 /// A file of the tree whose blob's filler disagrees with the vault's Hide
@@ -586,7 +586,7 @@ mod tests {
         patterned, quiet_config, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::{
-        change_vault_password, close_vault, create_vault, fs_held_list, fs_read_file,
+        change_vault_password, close_vault, create_vault, fs_read_file, fs_unclaimed_list,
         fs_write_file, open_vault,
     };
 
@@ -606,7 +606,7 @@ mod tests {
         root.vault_store_dir("notes").unwrap()
     }
 
-    /// Every blob of `data/` and `held/`.
+    /// Every blob of `data/` and `unclaimed/`.
     fn blobs(root: &VaultRoot) -> Vec<PathBuf> {
         let store = store(root);
         let mut found: Vec<PathBuf> = crate::store::list_blobs(&store)
@@ -614,7 +614,7 @@ mod tests {
             .into_iter()
             .map(|(path, _)| path)
             .collect();
-        found.extend(crate::store::held_blob_paths(&store));
+        found.extend(crate::store::unclaimed_blob_paths(&store));
         found
     }
 
@@ -716,11 +716,14 @@ mod tests {
         );
         let header = open_store(store(&root), PW).unwrap().header;
         for blob in &after {
-            assert_eq!(read_prefix(blob).unwrap().generation, header.top.generation);
+            assert_eq!(
+                read_prefix(blob).unwrap().unwrap().generation,
+                header.top.generation
+            );
         }
     }
 
-    /// A blob put back from an older copy of the vault is set aside by the
+    /// A blob put back from an older copy of the vault is unclaimed at the
     /// open, turns the pass on, and carries the header's key copy once the
     /// pass ends: it keeps neither the earlier key nor the earlier cost.
     #[test]
@@ -739,7 +742,7 @@ mod tests {
             crate::host_fs::write(blob, bytes).unwrap();
         }
         open_vault(&root, "notes", NEXT).unwrap();
-        assert!(!fs_held_list(&root, "notes").unwrap().is_empty());
+        assert!(!fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         assert_eq!(
             update_blobs(&root, "notes", &test_job_id())
                 .unwrap()
@@ -748,10 +751,10 @@ mod tests {
         );
         close_vault(&root, "notes").unwrap();
         let header: VaultHeader = open_store(store(&root), NEXT).unwrap().header;
-        let held = crate::store::held_blob_paths(&store(&root));
-        assert!(!held.is_empty());
-        for blob in held {
-            let prefix = read_prefix(&blob).unwrap();
+        let unclaimed = crate::store::unclaimed_blob_paths(&store(&root));
+        assert!(!unclaimed.is_empty());
+        for blob in unclaimed {
+            let prefix = read_prefix(&blob).unwrap().unwrap();
             assert_eq!(prefix.generation, header.top.generation);
             assert!(prefix.kdf.same_lock(&header.top.kdf));
         }
@@ -923,7 +926,7 @@ mod tests {
         assert_eq!(targets.len(), 3);
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        crate::session::cancel_job(&id).unwrap();
+        crate::session::stop_job(&id).unwrap();
         assert_eq!(
             run_sizes(&vault_dir, &targets, &job).unwrap(),
             Sizes::Waiting

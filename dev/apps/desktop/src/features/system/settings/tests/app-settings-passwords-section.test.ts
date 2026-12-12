@@ -28,12 +28,11 @@ describe("AppSettingsPasswordsSection", () => {
     expect(
       screen.getByLabelText("modal.app_settings.field.passwords.clipboard_clear_seconds"),
     ).toHaveProperty("value", "120");
-    expect(screen.getByLabelText("modal.app_settings.field.passwords.vault_length")).toHaveProperty(
-      "value",
-      "18",
-    );
     expect(
-      screen.getByLabelText("modal.app_settings.field.passwords.seven_zip_length"),
+      screen.getByLabelText("modal.app_settings.field.passwords.generated_vault_length"),
+    ).toHaveProperty("value", "18");
+    expect(
+      screen.getByLabelText("modal.app_settings.field.passwords.generated_seven_zip_length"),
     ).toHaveProperty("value", "20");
 
     expect(
@@ -54,14 +53,16 @@ describe("AppSettingsPasswordsSection", () => {
     );
     expect(onChange).toHaveBeenCalledWith({ clipboard_clear_seconds: 45 });
 
-    fireEvent.change(screen.getByLabelText("modal.app_settings.field.passwords.vault_length"), {
-      target: { value: "24" },
-    });
-    expect(onChange).toHaveBeenCalledWith({ vault_length: 24 });
+    fireEvent.change(
+      screen.getByLabelText("modal.app_settings.field.passwords.generated_vault_length"),
+      { target: { value: "24" } },
+    );
+    expect(onChange).toHaveBeenCalledWith({ generated_vault_length: 24 });
 
-    fireEvent.change(screen.getByLabelText("modal.app_settings.field.passwords.seven_zip_length"), {
-      target: { value: "32" },
-    });
-    expect(onChange).toHaveBeenCalledWith({ seven_zip_length: 32 });
+    fireEvent.change(
+      screen.getByLabelText("modal.app_settings.field.passwords.generated_seven_zip_length"),
+      { target: { value: "32" } },
+    );
+    expect(onChange).toHaveBeenCalledWith({ generated_seven_zip_length: 32 });
   });
 });

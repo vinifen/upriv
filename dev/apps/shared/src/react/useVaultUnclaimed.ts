@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { heldSummary, isJobCancelled, type HeldItem, type HeldSummary } from "../domain";
+import {
+  isJobStopped,
+  unclaimedSummary,
+  type UnclaimedItem,
+  type UnclaimedSummary,
+} from "../domain";
 import type { VaultFileSystemService } from "../services";
 import type { FileDeleteRun } from "./useFileDeleteJobs";
 
-export interface VaultHeld {
-  /** What the vault set aside; null when nothing is. */
-  summary: HeldSummary | null;
-  /** The review window is open. It closes by itself once nothing is set aside. */
+export interface VaultUnclaimed {
+  /** What the vault found unclaimed; null when nothing is. */
+  summary: UnclaimedSummary | null;
+  /** The review window is open. It closes by itself once nothing is unclaimed. */
   open: boolean;
   /** Open or close the review window. Opening it reads the list again. */
   show: (open: boolean) => void;
@@ -16,7 +21,7 @@ export interface VaultHeld {
    * Put these files back. Resolves to where they are now; null once a failure
    * was reported, or when every one is already being put back or deleted.
    */
-  restore: (names: string[]) => Promise<string[] | null>;
+  putBack: (names: string[]) => Promise<string[] | null>;
   /**
    * Delete these items for good. False once a failure was reported, when a
    * Stop came before core started it, or when every one is already being put
@@ -25,7 +30,7 @@ export interface VaultHeld {
   remove: (names: string[]) => Promise<boolean>;
 }
 
-interface HeldReport {
+interface UnclaimedReport {
   /** The tree changed to `revision`, so the tree refetches. */
   mutated: (revision: number) => void;
   /** Ask core for the tree revision after a call that failed part way. */
@@ -36,22 +41,22 @@ interface HeldReport {
 }
 
 /**
- * Data one open vault set aside because no file of its tree names it. Only
- * the unlock that opened the session sets data aside, and only a put back or
- * a delete takes it away, so the list is read when the vault opens, when the
- * review window opens, and after each of those calls; not on every tree
- * change. A put back has the RPC limit; a delete is one of the file manager's
- * delete jobs (`runDelete`), which runs until it ends or is stopped, so
- * `working` always clears. A list that fails to load keeps what it showed:
- * the rest of the file manager does not depend on it.
+ * Data one open vault found unclaimed because no file of its tree names it.
+ * Only the unlock that opened the session moves data to `unclaimed/`, and
+ * only a put back or a delete takes it away, so the list is read when the
+ * vault opens, when the review window opens, and after each of those calls;
+ * not on every tree change. A put back has the RPC limit; a delete is one of
+ * the file manager's delete jobs (`runDelete`), which runs until it ends or
+ * is stopped, so `working` always clears. A list that fails to load keeps
+ * what it showed: the rest of the file manager does not depend on it.
  */
-export function useVaultHeld(
-  fs: Pick<VaultFileSystemService, "getHeld" | "restoreHeld" | "deleteHeld">,
+export function useVaultUnclaimed(
+  fs: Pick<VaultFileSystemService, "getUnclaimed" | "putBackUnclaimed" | "deleteUnclaimed">,
   vaultId: string,
-  report: HeldReport,
+  report: UnclaimedReport,
   runDelete: FileDeleteRun,
-): VaultHeld {
-  const [loaded, setLoaded] = useState<{ vaultId: string; items: HeldItem[] } | null>(null);
+): VaultUnclaimed {
+  const [loaded, setLoaded] = useState<{ vaultId: string; items: UnclaimedItem[] } | null>(null);
   const [reads, setReads] = useState(0);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState<ReadonlySet<string>>(() => new Set());
@@ -59,7 +64,7 @@ export function useVaultHeld(
 
   useEffect(() => {
     let cancelled = false;
-    fs.getHeld(vaultId).then(
+    fs.getUnclaimed(vaultId).then(
       (items) => {
         if (!cancelled) setLoaded({ vaultId, items });
       },
@@ -71,7 +76,7 @@ export function useVaultHeld(
   }, [fs, vaultId, reads]);
 
   const summary = useMemo(
-    () => (loaded?.vaultId === vaultId ? heldSummary(loaded.items) : null),
+    () => (loaded?.vaultId === vaultId ? unclaimedSummary(loaded.items) : null),
     [loaded, vaultId],
   );
 
@@ -98,7 +103,7 @@ export function useVaultHeld(
         return done;
       } catch (error) {
         // A Stop before core started the delete left everything as it was.
-        if (!isJobCancelled(error)) failed(error);
+        if (!isJobStopped(error)) failed(error);
         await synced().catch(() => undefined);
         return null;
       } finally {
@@ -110,16 +115,16 @@ export function useVaultHeld(
     [failed, mutated, synced],
   );
 
-  const restore = useCallback(
+  const putBack = useCallback(
     async (names: string[]) =>
-      (await run(names, (fresh) => fs.restoreHeld(vaultId, fresh)))?.paths ?? null,
+      (await run(names, (fresh) => fs.putBackUnclaimed(vaultId, fresh)))?.paths ?? null,
     [fs, run, vaultId],
   );
 
   const remove = useCallback(
     async (names: string[]) => {
       const done = await run(names, (fresh) =>
-        runDelete((job) => fs.deleteHeld(vaultId, fresh, job)),
+        runDelete((job) => fs.deleteUnclaimed(vaultId, fresh, job)),
       );
       if (done?.stopped) stopped();
       return done !== null;
@@ -127,5 +132,5 @@ export function useVaultHeld(
     [fs, run, runDelete, stopped, vaultId],
   );
 
-  return { summary, open: open && summary !== null, show, working, restore, remove };
+  return { summary, open: open && summary !== null, show, working, putBack, remove };
 }

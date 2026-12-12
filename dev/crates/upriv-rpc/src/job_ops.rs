@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use upriv_core::logging::{log_event, LogLevel};
-use upriv_core::{cancel_job, hurry_job, job_status, skip_job_backup, JobStatus, JobStop};
+use upriv_core::{hurry_job, job_status, skip_job_backup, stop_job, JobStatus, JobStop};
 
 use super::{err, map_core_err, ok, RpcResponse};
 
@@ -35,7 +35,7 @@ impl StopBy {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CancelParams {
+struct StopParams {
     job: String,
     by: StopBy,
 }
@@ -77,15 +77,15 @@ pub(super) fn running_status(status: JobStatus) -> Value {
     })
 }
 
-/// Stop the job. Its request then fails with `job_cancelled` and leaves
+/// Stop the job. Its request then fails with `job_stopped` and leaves
 /// nothing behind. A job that has not started yet ends as soon as it starts
 /// (`stopping: false`). A job in its last step answers `job_not_stoppable`.
-pub(super) fn cancel(params: Value) -> RpcResponse {
-    let parsed: CancelParams = match parse(params) {
+pub(super) fn stop(params: Value) -> RpcResponse {
+    let parsed: StopParams = match parse(params) {
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
-    let stopped = cancel_job(&parsed.job);
+    let stopped = stop_job(&parsed.job);
     let outcome = match &stopped {
         Ok(JobStop::Stopping) => "stopping",
         Ok(JobStop::Kept) => "kept",
@@ -93,7 +93,7 @@ pub(super) fn cancel(params: Value) -> RpcResponse {
     };
     log_event(
         LogLevel::Info,
-        "job_cancel",
+        "job_stop_requested",
         &[("by", parsed.by.as_str()), ("outcome", outcome)],
     );
     match stopped {
@@ -114,7 +114,7 @@ pub(super) fn skip_backup(params: Value) -> RpcResponse {
         Ok(stopping) => {
             log_event(
                 LogLevel::Info,
-                "job_backup_skip",
+                "job_backup_skip_requested",
                 &[("outcome", if stopping { "stopping" } else { "none" })],
             );
             ok(json!({ "stopping": stopping }))
@@ -134,7 +134,7 @@ pub(super) fn hurry(params: Value) -> RpcResponse {
         Ok(hurried) => {
             log_event(
                 LogLevel::Info,
-                "job_hurry",
+                "job_hurry_requested",
                 &[("outcome", if hurried { "hurried" } else { "none" })],
             );
             ok(json!({ "hurried": hurried }))

@@ -116,11 +116,11 @@ fn end_unfinished_fill(
     quitting: bool,
 ) -> Result<ImportedVault> {
     match error {
-        UprivError::JobCancelled if quitting => {
+        UprivError::JobStopped if quitting => {
             log_event(LogLevel::Info, "vault_import_cut_off", &[("id", vault_id)]);
-            Err(UprivError::JobCancelled)
+            Err(UprivError::JobStopped)
         }
-        UprivError::JobCancelled if imported_files(root, vault_id) > 0 => {
+        UprivError::JobStopped if imported_files(root, vault_id) > 0 => {
             close_filled_vault(root, vault_id, ImportEnd::Stopped)?;
             Ok(ImportedVault {
                 id: vault_id.to_string(),
@@ -133,8 +133,8 @@ fn end_unfinished_fill(
         }
         // No file got in. The vault goes, and the answer is still the stop,
         // so the caller can name files the copy had already failed to read.
-        UprivError::JobCancelled => {
-            let _ = abandon_failed_import(root, vault_id, UprivError::JobCancelled);
+        UprivError::JobStopped => {
+            let _ = abandon_failed_import(root, vault_id, UprivError::JobStopped);
             Ok(ImportedVault {
                 id: vault_id.to_string(),
                 left_out: 0,
@@ -186,8 +186,8 @@ fn imported_files(root: &VaultRoot, vault_id: &str) -> usize {
 /// A seal that fails keeps the mark. A whole import leaves the session for
 /// its caller, whose failure settles the vault. A stopped or failed one is
 /// never deleted for the person: its session is let go as a crash would, so
-/// the vault is in recovery, where an unlock sets aside, named, what the seal
-/// missed.
+/// the vault is in recovery, where an unlock finds unclaimed, named, what the
+/// seal missed.
 pub(crate) fn close_filled_vault(
     root: &VaultRoot,
     vault_id: &str,
@@ -214,7 +214,7 @@ pub(crate) fn close_filled_vault(
 
 /// Let go of the session of `vault_id` without a seal, as a crash would: its
 /// keys are wiped and its lock released. The open record stays, so the vault
-/// is in recovery, where an unlock sets aside what no seal named: a vault an
+/// is in recovery, where an unlock finds unclaimed what no seal named: a vault an
 /// import made keeps its `[importing]` mark, and one an import filled reads
 /// as a dirty close.
 pub(super) fn leave_for_recovery(root: &VaultRoot, vault_id: &str) {
@@ -287,8 +287,8 @@ mod tests {
     fn the_quit_leaves_a_cut_off_import_for_the_person() {
         let (_tmp, root) = vault_root_with(&[]);
         begun(&root, &["a.txt"]);
-        let ended = end_unfinished_fill(&root, "notes", UprivError::JobCancelled, true);
-        assert!(matches!(ended, Err(UprivError::JobCancelled)));
+        let ended = end_unfinished_fill(&root, "notes", UprivError::JobStopped, true);
+        assert!(matches!(ended, Err(UprivError::JobStopped)));
         // The quit's close seals the session; the vault keeps its mark.
         close_vault(&root, "notes").unwrap();
         assert!(marked(&root));
@@ -299,7 +299,7 @@ mod tests {
     fn the_person_s_stop_keeps_the_files_that_got_in_and_the_vault_opens() {
         let (_tmp, root) = vault_root_with(&[]);
         begun(&root, &["a.txt", "b.txt"]);
-        let kept = end_unfinished_fill(&root, "notes", UprivError::JobCancelled, false).unwrap();
+        let kept = end_unfinished_fill(&root, "notes", UprivError::JobStopped, false).unwrap();
         assert_eq!(
             kept,
             ImportedVault {
@@ -326,7 +326,7 @@ mod tests {
     fn a_stop_before_any_file_got_in_deletes_the_new_vault() {
         let (_tmp, root) = vault_root_with(&[]);
         begun(&root, &[]);
-        let ended = end_unfinished_fill(&root, "notes", UprivError::JobCancelled, false).unwrap();
+        let ended = end_unfinished_fill(&root, "notes", UprivError::JobStopped, false).unwrap();
         assert!(ended.stopped);
         assert_eq!(ended.unreadable, ImportUnreadable::default());
         assert!(!root.vault_dir("notes").unwrap().host_exists());
@@ -389,7 +389,7 @@ mod tests {
             &job,
             |id| {
                 fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..])?;
-                crate::session::cancel_job(&job_id)?;
+                crate::session::stop_job(&job_id)?;
                 // What a read the stop cut short answers.
                 Err(std::io::Error::other("job stopped").into())
             },
@@ -439,7 +439,7 @@ mod tests {
             |id| {
                 fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..])?;
                 fs_seal_staged_imports(&root, id)?;
-                crate::session::cancel_job(&job_id).map(|_| ())
+                crate::session::stop_job(&job_id).map(|_| ())
             },
         )
         .unwrap();
@@ -456,7 +456,7 @@ mod tests {
         if crate::test_support::running_as_root() {
             return;
         }
-        for ending in [UprivError::JobCancelled, short_of_ram()] {
+        for ending in [UprivError::JobStopped, short_of_ram()] {
             let (_tmp, root) = vault_root_with(&[]);
             begun(&root, &["a.txt"]);
             let index_dir = root
@@ -478,10 +478,11 @@ mod tests {
 
             let opened = crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
             assert!(opened.import_kept);
-            let held = crate::vault::fs::fs_held_list(&root, "notes").unwrap();
-            assert_eq!(held.len(), 1);
-            assert_eq!(held[0].file.as_ref().unwrap().path, "/a.txt");
-            crate::vault::fs::fs_held_restore(&root, "notes", &[held[0].name.clone()]).unwrap();
+            let unclaimed = crate::vault::fs::fs_unclaimed_list(&root, "notes").unwrap();
+            assert_eq!(unclaimed.len(), 1);
+            assert_eq!(unclaimed[0].file.as_ref().unwrap().path, "/a.txt");
+            let names = [unclaimed[0].name.clone()];
+            crate::vault::fs::fs_unclaimed_put_back(&root, "notes", &names).unwrap();
             assert_eq!(fs_read_file(&root, "notes", "/a.txt").unwrap(), b"a.txt");
             close_vault(&root, "notes").unwrap();
         }

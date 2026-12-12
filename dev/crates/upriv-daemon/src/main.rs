@@ -31,7 +31,7 @@
 //!   threads, so that wait holds neither stdin nor another vault's reads. The
 //!   file manager's writes stay on stdin, in the order they come.
 //!
-//! Light RPCs stay on the stdin loop, so `job_status` and `job_cancel` answer
+//! Light RPCs stay on the stdin loop, so `job_status` and `job_stop` answer
 //! beside every job. Electron matches responses by `id`. One Argon2 at a time:
 //! single worker + core `with_unlock_lock`.
 //!

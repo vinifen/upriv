@@ -17,8 +17,8 @@ const GENERATED_PASSWORD_CLASS_SIZES = [24, 25, 8, 12] as const;
 
 export const DEFAULT_PASSWORD_SETTINGS: PasswordSettingsConfig = {
   clipboard_clear_seconds: DEFAULT_PASSWORD_CLIPBOARD_CLEAR_SECONDS,
-  vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
-  seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
+  generated_vault_length: GENERATED_VAULT_PASSWORD_LENGTH,
+  generated_seven_zip_length: GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
 };
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
@@ -36,14 +36,14 @@ export function normalizePasswordSettings(raw: unknown): PasswordSettingsConfig 
       PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
       PASSWORD_CLIPBOARD_CLEAR_SECONDS_MAX,
     ),
-    vault_length: clampInt(
-      src?.vault_length,
+    generated_vault_length: clampInt(
+      src?.generated_vault_length,
       GENERATED_VAULT_PASSWORD_LENGTH,
       GENERATED_PASSWORD_LENGTH_MIN,
       GENERATED_PASSWORD_LENGTH_MAX,
     ),
-    seven_zip_length: clampInt(
-      src?.seven_zip_length,
+    generated_seven_zip_length: clampInt(
+      src?.generated_seven_zip_length,
       GENERATED_SEVEN_ZIP_PASSWORD_LENGTH,
       GENERATED_PASSWORD_LENGTH_MIN,
       GENERATED_PASSWORD_LENGTH_MAX,

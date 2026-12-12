@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { AppServices } from "@upriv/shared";
+import type { AppServices, TooNewFile } from "@upriv/shared";
+import { useTooNewFiles } from "@upriv/shared/react";
 
 const ServicesContext = createContext<AppServices | null>(null);
 
@@ -82,4 +83,9 @@ export function useFolderListService(): AppServices["folderLists"] {
 
 export function useVaultRootService(): AppServices["vaultRoot"] {
   return useServices().vaultRoot;
+}
+
+/** Core's set of files a newer Upriv wrote, as the latest answer carried it. */
+export function useTooNew(): readonly TooNewFile[] {
+  return useTooNewFiles(useServices().tooNew);
 }

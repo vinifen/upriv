@@ -12,7 +12,7 @@ import {
 import { useOperationLimit } from "@upriv/shared/react";
 import { useTheme } from "@/theme";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
-import { HeldFilesDialog } from "./HeldFilesDialog";
+import { UnclaimedFilesDialog } from "./UnclaimedFilesDialog";
 
 interface FileManagerDialogsProps {
   fm: FileManagerApi;
@@ -161,7 +161,7 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
         </Text>
       </Modal>
 
-      <HeldFilesDialog fm={fm} open={promptsOpen} />
+      <UnclaimedFilesDialog fm={fm} open={promptsOpen} />
 
       <ImportBlockedModal
         {...fm.importBlocked}

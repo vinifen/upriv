@@ -7,6 +7,8 @@ import {
   VAULT_PIPELINE_ERROR_CODES,
   VaultPipelineError,
   createDefaultAppSettings,
+  createFileNoticeFeed,
+  createTooNewStore,
   emptyImportList,
   isMockLifecyclePasswordValid,
   isRpcError,
@@ -156,21 +158,22 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
         status: "ok",
         entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
         deleting: [],
+        tooNewCount: 0,
       },
     ],
   };
 }
 
 const MOCK_LOG_CURRENT = [
-  "0001 2026-06-02T12:00:00.000Z INFO  app_start          version=0.1.0-beta source=mobile_mock",
-  "0002 2026-06-02T12:00:01.120Z DEBUG vault_root_resolve status=ready",
-  "0003 2026-06-02T12:00:02.400Z INFO  vault_list         count=5",
-  "0004 2026-06-02T12:01:10.000Z WARN  unlock_failed      vault=work-documents",
+  "0001 2026-06-02T12:00:00.000Z INFO  app_started        version=0.1.0-beta source=mobile_mock",
+  "0002 2026-06-02T12:00:01.120Z DEBUG data_folder_resolved status=found source=default",
+  "0003 2026-06-02T12:00:02.400Z INFO  vault_opened       id=work-documents",
+  "0004 2026-06-02T12:01:10.000Z WARN  rpc_error          code=wrong_password",
 ].join("\n");
 
 const MOCK_LOG_ROTATED = [
-  "0001 2026-06-01T09:00:00.000Z INFO  app_start          version=0.1.0-beta",
-  "0002 2026-06-01T09:00:04.000Z INFO  settings_save      wrote=true",
+  "0001 2026-06-01T09:00:00.000Z INFO  app_started        version=0.1.0-beta",
+  "0002 2026-06-01T09:00:04.000Z INFO  settings_saved     wrote=true",
 ].join("\n");
 
 const MOCK_LOGS: AppLogFile[] = [
@@ -288,6 +291,9 @@ export function createMobileMockServices(): AppServices {
   }
 
   return {
+    // Mock files always read: nothing is renamed aside, and nothing is newer.
+    fileNotices: createFileNoticeFeed(),
+    tooNew: createTooNewStore(),
     device: {
       async info() {
         return MOCK_DEVICE;
@@ -426,7 +432,7 @@ export function createMobileMockServices(): AppServices {
       async status() {
         return null;
       },
-      async cancel() {},
+      async stop() {},
       async skipBackup() {
         return false;
       },
@@ -436,23 +442,39 @@ export function createMobileMockServices(): AppServices {
     },
 
     vaultRoot: {
-      async resolve(options = {}) {
+      async resolve(options) {
         const explicit = options.explicitPath?.trim();
-        if (explicit) return { status: "found", rootPath: explicit, source: "explicit" };
+        if (explicit) {
+          return {
+            status: "found",
+            rootPath: explicit,
+            source: "explicit",
+            fileNotices: [],
+            tooNew: [],
+          };
+        }
         if (!dataFolderConfigured) {
           return {
             status: "needs_setup",
             defaultRootAnchor: MOCK_DEFAULT_ANCHOR,
             distribution: "installed",
             ended: [],
+            fileNotices: [],
+            tooNew: [],
           };
         }
-        return { status: "found", rootPath: MOCK_VAULT_ROOT_URI, source: "default" };
+        return {
+          status: "found",
+          rootPath: MOCK_VAULT_ROOT_URI,
+          source: "default",
+          fileNotices: [],
+          tooNew: [],
+        };
       },
 
-      async list(options) {
+      async list() {
         return {
-          groups: options?.newList ? {} : cloneJson(dataFolders),
+          groups: cloneJson(dataFolders),
           osNames: {},
           defaultFolder: null,
           explicit: null,
@@ -464,6 +486,10 @@ export function createMobileMockServices(): AppServices {
         return 0;
       },
 
+      async quarantinedFiles() {
+        return [];
+      },
+
       async status(path) {
         return {
           state: "ok",
@@ -473,11 +499,7 @@ export function createMobileMockServices(): AppServices {
       },
 
       async apply(request) {
-        dataFolders = applyMockListChanges(
-          request.newList ? {} : dataFolders,
-          request.changes,
-          MOCK_DEVICE,
-        );
+        dataFolders = applyMockListChanges(dataFolders, request.changes, MOCK_DEVICE);
         const switched = !dataFolderConfigured;
         dataFolderConfigured = true;
         settingsOnDisk = true;
@@ -561,7 +583,7 @@ export function createMobileMockServices(): AppServices {
         MOCK_BACKUPS[vaultId] = before.filter((entry) => !gone.has(entry.key));
         return { removed: before.length - MOCK_BACKUPS[vaultId].length, keptFolders: [] };
       },
-      async promoteToSave(vaultId, key) {
+      async save(vaultId, key) {
         MOCK_BACKUPS[vaultId] = (MOCK_BACKUPS[vaultId] ?? []).map((entry) =>
           entry.key === key ? mockBackup(vaultId, entry.stamp, entry.sizeBytes, true) : entry,
         );
@@ -703,7 +725,12 @@ export function createMobileMockServices(): AppServices {
     createVault: {
       async testImportPackagePassword(password) {
         await new Promise((resolve) => setTimeout(resolve, MOCK_IMPORT_PASSWORD_TEST_MS));
-        return { ok: password.length > 0, embedded: null, vaultName: null };
+        return {
+          ok: password.length > 0,
+          embedded: null,
+          vaultName: null,
+          settingsTooNew: false,
+        };
       },
       async readImportPackageSettings() {
         return {
@@ -711,6 +738,7 @@ export function createMobileMockServices(): AppServices {
           zipLayout: "store" as const,
           carriesWorkspace: false,
           vaultName: null,
+          settingsTooNew: false,
         };
       },
       async selectImportPackageForProbe() {

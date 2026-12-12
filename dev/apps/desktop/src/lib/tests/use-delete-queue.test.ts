@@ -78,7 +78,7 @@ function services() {
 function jobs(started = true): JobService & { hurry: ReturnType<typeof vi.fn> } {
   return {
     status: async () => (started ? RUNNING : null),
-    cancel: async () => undefined,
+    stop: async () => undefined,
     skipBackup: async () => false,
     hurry: vi.fn(async () => true),
   };
@@ -303,7 +303,7 @@ describe("useDeleteQueue", () => {
     expect(on.onFailed).toHaveBeenCalledWith(failure, vault("notes"));
 
     await act(async () => {
-      backupRuns[0].reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "quit"));
+      backupRuns[0].reject(new RpcError(JOB_ERROR_CODES.STOPPED, "quit"));
     });
     await waitFor(() => expect(result.current.running).toBeNull());
     expect(on.onStopped).toHaveBeenCalledWith(backups("work", ["data/a.zip"]));

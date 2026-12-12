@@ -30,7 +30,7 @@ export const MAX_KDF_PASSES = 64;
 /** 256 MiB and 8 passes. */
 export const DEFAULT_KDF_COST: KdfCost = { memoryMib: 256, passes: 8 };
 
-/** The amounts Memory to open shows as radios, before Another amount. */
+/** The amounts Memory to unlock shows as radios, before Another amount. */
 export const KDF_MEMORY_RADIOS = [128, 256, 1024] as const;
 /** The counts Passes shows as radios, before Another number. */
 export const KDF_PASSES_RADIOS = [4, 8, 16] as const;
@@ -98,7 +98,7 @@ export interface KdfRadioMeta {
   badge?: PolicyRadioBadge;
 }
 
-/** The Memory to open radios. Their texts are the texts of their ranges. */
+/** The Memory to unlock radios. Their texts are the texts of their ranges. */
 export const KDF_MEMORY_RADIO_META: Record<KdfMemoryRadio, KdfRadioMeta> = {
   128: {
     titleKey: "modal.settings.option.kdf.128mib",

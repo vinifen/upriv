@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, JobProgressBar, Modal, Select } from "@/components/ui";
+import { JobProgressBar, Modal, Select } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import {
-  DATA_FOLDER_LIST_FILE,
   JOB_ERROR_CODES,
   SUPPORTED_LOCALES,
-  VAULT_ROOT_ERROR_CODES,
   choiceNameLabel,
   dataFolderChangeMessage,
   isRpcError,
@@ -32,11 +30,7 @@ export type SetupScreen =
    * The selected choice did not answer, at launch or once the data folder
    * in use was lost: a search looks for one that does.
    */
-  | { kind: "selected_failed"; choice: ChoiceName; reason: FolderState }
-  /** The selected folder holds a broken `.upriv/`. */
-  | { kind: "repair" }
-  /** The list file cannot be read. */
-  | { kind: "list_invalid" };
+  | { kind: "selected_failed"; choice: ChoiceName; reason: FolderState };
 
 const FIRST_RUN_BODY: Record<AppDistribution, I18nKey> = {
   portable: "modal.vault_root_setup.body_portable",
@@ -55,8 +49,6 @@ interface VaultRootSetupModalProps {
   screen: SetupScreen | null;
   /** The vaults that ended with a lost data folder, as the resolve named them. */
   ended: readonly string[];
-  /** Ask resolve again (Retry on an unreadable list). */
-  onRetry: () => void;
   /**
    * A data folder is in use: the apply, or the search's switch to one that
    * answers, with the vaults that closed with a lost data folder.
@@ -66,15 +58,13 @@ interface VaultRootSetupModalProps {
 
 /**
  * The Gate's blocking screen: the data folder list, with Continue opening
- * (or making) the folder it selects in one `data_folder_apply`. The same
- * screen repairs a broken `.upriv/` and, after the selected folder did not
- * answer, shows the search for one that does.
+ * (or making) the folder it selects in one `data_folder_apply`. After the
+ * selected folder did not answer, it shows the search for one that does.
  */
 export function VaultRootSetupModal({
   open,
   screen,
   ended: resolveEnded,
-  onRetry,
   onConfigured,
 }: VaultRootSetupModalProps) {
   const { t } = useTranslation();
@@ -83,8 +73,6 @@ export function VaultRootSetupModal({
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const { settings, patchSettings, adoptDataFolder } = useAppSettingsContext();
   const kind = screen?.kind ?? null;
-  /** Start a new list was chosen on an unreadable list. */
-  const [newList, setNewList] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -103,18 +91,16 @@ export function VaultRootSetupModal({
   const list = useDataFolderList({
     service: vaultRoot,
     here,
-    active: open && screen !== null && (kind !== "list_invalid" || newList),
+    active: open && screen !== null,
     opening: true,
     primaryAction: "continue",
-    newList,
-    initialReplacePolicy: kind === "repair" ? "reset_settings" : null,
   });
 
   const stopSearch = useCallback(() => {
     const current = searchRef.current;
     if (current?.state !== "running") return;
     setSearch({ state: "stopped" });
-    void jobs.cancel(current.job, "user").catch(() => undefined);
+    void jobs.stop(current.job, "user").catch(() => undefined);
   }, [jobs]);
 
   // Each screen starts clean; the search runs once per failed launch.
@@ -124,7 +110,6 @@ export function VaultRootSetupModal({
     setBusy(false);
     setError(null);
     setConfirmOpen(false);
-    setNewList(false);
     setSearch(null);
     setSearchEnded(null);
     if (!open || kind !== "selected_failed") return;
@@ -144,14 +129,13 @@ export function VaultRootSetupModal({
       },
       (caught: unknown) => {
         if (gen !== busyGen.current) return;
-        if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.CANCELLED) return;
+        if (isRpcError(caught) && caught.code === JOB_ERROR_CODES.STOPPED) return;
         setSearch({ state: "found_none" });
       },
     );
     return () => {
       const current = searchRef.current;
-      if (current?.state === "running")
-        void jobs.cancel(current.job, "user").catch(() => undefined);
+      if (current?.state === "running") void jobs.stop(current.job, "user").catch(() => undefined);
     };
   }, [adoptDataFolder, jobs, kind, open, vaultRoot]);
 
@@ -185,8 +169,6 @@ export function VaultRootSetupModal({
     void (async () => {
       const applied = await vaultRoot.apply({
         changes: list.changes,
-        newList,
-        replacePolicy: list.replacePolicy ?? undefined,
         bootstrap: { locale: settings.ui.locale },
       });
       if (gen !== busyGen.current) return;
@@ -196,11 +178,7 @@ export function VaultRootSetupModal({
       .catch((caught: unknown) => {
         if (gen !== busyGen.current) return;
         setConfirmOpen(false);
-        if (isRpcError(caught) && caught.code === VAULT_ROOT_ERROR_CODES.INCOMPLETE) {
-          // The folder broke since its check: check again, and its replace choice shows.
-          list.retryStatuses();
-          return;
-        }
+        // The folder may have changed since its check: check again.
         list.retryStatuses();
         setError(t(desktopErrorI18nKey(caught, "modal.vault_root_setup.error_init")));
       })
@@ -211,47 +189,32 @@ export function VaultRootSetupModal({
       });
   };
 
-  const listShown = kind !== "list_invalid" || newList;
-  const repair = kind === "repair";
-
   return (
     <Modal
       open={open && screen !== null}
-      title={t(repair ? "modal.vault_root_repair.title" : "modal.vault_root_setup.title")}
-      titleIcon={repair ? "refresh" : "folder"}
+      title={t("modal.vault_root_setup.title")}
+      titleIcon="folder"
       onClose={() => undefined}
       dismissible={false}
       panelClassName="max-w-lg"
       rootClassName="z-[200]"
       footer={
-        listShown ? (
-          <VaultRootConfirmFooter
-            busy={busy}
-            blocked={list.blocksPrimary}
-            confirmOpen={confirmOpen}
-            noteKeys={list.gate.confirmNotes}
-            confirmDanger={list.replacePolicy === "delete"}
-            onRequestPrimary={requestContinue}
-            onConfirmPrimary={commitContinue}
-            onCancelConfirm={() => setConfirmOpen(false)}
-            onBusyTimeout={() => {
-              busyGen.current += 1;
-              submitLock.current = false;
-              setBusy(false);
-              setConfirmOpen(false);
-              setError(t("loading.timed_out"));
-            }}
-          />
-        ) : (
-          <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-start [&_button]:w-full sm:[&_button]:w-auto">
-            <Button variant="primary" size="md" onClick={onRetry}>
-              {t("action.retry")}
-            </Button>
-            <Button variant="secondary" size="md" onClick={() => setNewList(true)}>
-              {t("modal.vault_root_setup.action_new_list")}
-            </Button>
-          </div>
-        )
+        <VaultRootConfirmFooter
+          busy={busy}
+          blocked={list.blocksPrimary}
+          confirmOpen={confirmOpen}
+          noteKeys={list.gate.confirmNotes}
+          onRequestPrimary={requestContinue}
+          onConfirmPrimary={commitContinue}
+          onCancelConfirm={() => setConfirmOpen(false)}
+          onBusyTimeout={() => {
+            busyGen.current += 1;
+            submitLock.current = false;
+            setBusy(false);
+            setConfirmOpen(false);
+            setError(t("loading.timed_out"));
+          }}
+        />
       }
       headerActions={
         <label className="flex items-center gap-1.5">
@@ -276,7 +239,7 @@ export function VaultRootSetupModal({
           if (confirmOpen) setConfirmOpen(false);
         }}
       >
-        {screen ? <SetupBody screen={screen} newList={newList} /> : null}
+        {screen ? <SetupBody screen={screen} /> : null}
         {kind === "selected_failed" && search?.state === "running" ? (
           <JobProgressBar
             progress={null}
@@ -289,16 +252,14 @@ export function VaultRootSetupModal({
           <p role="status">{t("modal.vault_root_setup.search_found_none")}</p>
         ) : null}
         {ended.length > 0 ? <p role="status">{dataFolderChangeMessage(null, ended, t)}</p> : null}
-        {listShown ? (
-          <DataFolderListSection
-            list={list}
-            here={here}
-            showInUse={false}
-            disabled={busy}
-            onEdit={onEdit}
-          />
-        ) : null}
-        {repair ? <p className="text-xs">{t("modal.vault_root_repair.inspect_hint")}</p> : null}
+        <DataFolderListSection
+          list={list}
+          here={here}
+          showInUse={false}
+          disabled={busy}
+          tooNewLine={t("modal.vault_root_setup.list_too_new")}
+          onEdit={onEdit}
+        />
         {error ? (
           <p
             className="rounded-md bg-error-container/10 px-3 py-2 text-sm text-on-error-container"
@@ -317,7 +278,7 @@ export function VaultRootSetupModal({
   );
 }
 
-function SetupBody({ screen, newList }: { screen: SetupScreen; newList: boolean }) {
+function SetupBody({ screen }: { screen: SetupScreen }) {
   const { t } = useTranslation();
   switch (screen.kind) {
     case "first_run":
@@ -330,15 +291,6 @@ function SetupBody({ screen, newList }: { screen: SetupScreen; newList: boolean 
             reason: t(`folder_list.status.${screen.reason}`),
           })}
         </p>
-      );
-    case "repair":
-      return <p>{t("modal.vault_root_repair.body")}</p>;
-    case "list_invalid":
-      return newList ? null : (
-        <>
-          <p role="alert">{t("modal.data_folder.list_invalid")}</p>
-          <p>{t("modal.vault_root_setup.list_invalid_hint", { file: DATA_FOLDER_LIST_FILE })}</p>
-        </>
       );
   }
 }

@@ -58,12 +58,6 @@ export function useVaultListState(
 
   const [vaults, setVaults] = useState<VaultListItem[]>([]);
   const [groups, setGroups] = useState<VaultGroup[]>([]);
-  const [groupsInvalid, setGroupsInvalid] = useState(false);
-  const [groupsInvalidDismissed, setGroupsInvalidDismissed] = useState(false);
-  const [groupsSanitizeNotice, setGroupsSanitizeNotice] = useState<{
-    orphans: number;
-    duplicates: number;
-  } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const draggingIdRef = useRef<string | null>(null);
@@ -83,12 +77,6 @@ export function useVaultListState(
     setVaults,
     groups,
     setGroups,
-    groupsInvalid,
-    setGroupsInvalid,
-    groupsInvalidDismissed,
-    setGroupsInvalidDismissed,
-    groupsSanitizeNotice,
-    setGroupsSanitizeNotice,
     refreshing,
     setRefreshing,
     draggingId,

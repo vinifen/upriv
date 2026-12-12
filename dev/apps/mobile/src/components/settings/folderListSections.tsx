@@ -79,7 +79,7 @@ function usePickFolder() {
  * app names them; `null` until the data folder in use answers.
  */
 function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
-  const dataFolder = useDataFolderPath(useVaultRootService());
+  const dataFolder = useDataFolderPath(useVaultRootService(), useTranslation().locale);
   if (!here || !dataFolder) return { beside: null, dataFolderBackups: null };
   return {
     beside: besideFolder(here.system, dataFolder),
@@ -119,17 +119,21 @@ export function AppUnlockedFoldersSection({
   return (
     <View style={styles.fields}>
       <View style={styles.fieldGroup}>
-        <FieldLabel disabled>{t("modal.app_settings.field.encrypted_vaults")}</FieldLabel>
+        <FieldLabel disabled>
+          {t("modal.app_settings.field.unlocked_folders.when_encrypted")}
+        </FieldLabel>
         <FieldHint disabled>{t("modal.settings.field.unlocked_folder.phone")}</FieldHint>
         <RadioGroup>
           {(["on", "off"] as const).map((value) => (
             <PolicyRadioOption
               key={value}
               value={value}
-              checked={config.encrypted_vaults === (value === "on")}
+              checked={config.when_encrypted === (value === "on")}
               disabled
-              title={t(`modal.settings.option.unlocked_folder.encrypted.${value}`)}
-              description={t(`modal.settings.option.unlocked_folder.encrypted.${value}_app_desc`)}
+              title={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}`)}
+              description={t(
+                `modal.settings.option.unlocked_folder.when_encrypted.${value}_app_desc`,
+              )}
               onSelect={() => undefined}
             />
           ))}
@@ -147,8 +151,8 @@ export function AppUnlockedFoldersSection({
           lockedHint={lockedHint}
           fixed={[
             {
-              choice: "beside",
-              title: t("folder_list.choice.beside"),
+              choice: "beside_data_folder",
+              title: t("folder_list.choice.beside_data_folder"),
               description: t("modal.app_settings.field.unlocked_folders.beside_desc"),
               folder: shownFolder(folders.beside),
             },
@@ -224,7 +228,7 @@ export function VaultUnlockedFolderSection({
   here: HereDevice | null;
   /** The vault's id; `null` while it is being created. */
   vaultId: string | null;
-  /** The app's unlocked folders: what Use the app's means here. */
+  /** The app's unlocked folders: what As System settings means here. */
   appUnlocked: AppUnlockedFolders;
   /** A plain-text vault writes its files there: its switch shows, unavailable. */
   plaintext: boolean;
@@ -250,7 +254,7 @@ export function VaultUnlockedFolderSection({
   return (
     <View style={styles.fields}>
       <View style={styles.fieldGroup}>
-        <FieldLabel disabled>{t("modal.settings.field.unlocked_folder.encrypted")}</FieldLabel>
+        <FieldLabel disabled>{t("modal.settings.field.unlocked_folder.when_encrypted")}</FieldLabel>
         <FieldHint disabled>
           {t(
             plaintext
@@ -263,16 +267,16 @@ export function VaultUnlockedFolderSection({
             <PolicyRadioOption
               key={value}
               value={value}
-              checked={config.encrypted === value}
+              checked={config.when_encrypted === value}
               disabled
-              title={t(`modal.settings.option.unlocked_folder.encrypted.${value}`, {
+              title={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}`, {
                 state: t(
-                  appUnlocked.encrypted_vaults
-                    ? "modal.settings.option.unlocked_folder.encrypted.on"
-                    : "modal.settings.option.unlocked_folder.encrypted.off",
+                  appUnlocked.when_encrypted
+                    ? "modal.settings.option.unlocked_folder.when_encrypted.on"
+                    : "modal.settings.option.unlocked_folder.when_encrypted.off",
                 ),
               })}
-              description={t(`modal.settings.option.unlocked_folder.encrypted.${value}_desc`)}
+              description={t(`modal.settings.option.unlocked_folder.when_encrypted.${value}_desc`)}
               onSelect={() => undefined}
             />
           ))}
@@ -311,15 +315,15 @@ export function VaultUnlockedFolderSection({
       </View>
       {vaultId !== null ? (
         <SwitchRow
-          label={t("modal.settings.field.unlocked_folder.confirm")}
+          label={t("modal.settings.field.unlocked_folder.confirm_changes")}
           hint={
             confirmLockedHint
               ? confirmLockedHint
-              : t("modal.settings.field.unlocked_folder.confirm_help")
+              : t("modal.settings.field.unlocked_folder.confirm_changes_help")
           }
-          value={config.confirm}
+          value={config.confirm_changes}
           disabled={confirmLockedHint !== null}
-          onValueChange={(confirm) => onChange({ confirm })}
+          onValueChange={(confirm_changes) => onChange({ confirm_changes })}
         />
       ) : null}
     </View>

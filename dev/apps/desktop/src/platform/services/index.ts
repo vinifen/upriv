@@ -12,6 +12,7 @@ export {
   useOptionalClipboardService,
   useOptionalVaultSecurityService,
   useServices,
+  useTooNew,
   useVaultFileSystemService,
   useVaultGroupService,
   useVaultLifecycleService,

@@ -1,4 +1,5 @@
 import type { I18nKey } from "../../i18n/catalog";
+import type { I18nParams } from "../../i18n/types";
 import { parseDeviceRef } from "../device";
 import type {
   PlainCloseSummary,
@@ -11,7 +12,13 @@ import type {
 } from "./types";
 
 const FOLDER_CLASSES = new Set<PlainFolderClass>(["local", "removable", "network", "cloud"]);
-const RECORD_STATES = new Set<PlainRecordState>(["leftover", "gone", "away", "elsewhere"]);
+const RECORD_STATES = new Set<PlainRecordState>([
+  "leftover",
+  "gone",
+  "away",
+  "elsewhere",
+  "too_new",
+]);
 
 function finite(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -57,24 +64,49 @@ export function parsePlainRecords(raw: unknown): PlainRecord[] {
 
 /**
  * The record that keeps the vault from opening on this device: a folder this
- * device cannot reach. The row names its device and its drive, with Retry
- * and Forget.
+ * device cannot reach, or one a newer Upriv marked. The row names its device
+ * and its drive, with Retry and Forget.
  */
 export function unreachablePlainRecord(records: readonly PlainRecord[]): PlainRecord | null {
-  return records.find((one) => one.state === "away" || one.state === "elsewhere") ?? null;
+  return records.find((one) => one.state !== "leftover" && one.state !== "gone") ?? null;
+}
+
+/** The row's line for a record `unreachablePlainRecord` found. */
+export function unreachablePlainRecordI18nKey(record: PlainRecord): I18nKey {
+  switch (record.state) {
+    case "elsewhere":
+      return "plain.record.elsewhere";
+    case "too_new":
+      return "plain.record.too_new";
+    default:
+      return "plain.record.away";
+  }
 }
 
 export function parsePlainLeftover(raw: unknown): PlainLeftover | null {
   if (raw === null) return null;
   const body = record(raw);
-  if (!body || typeof body.path !== "string" || typeof body.since !== "string") return null;
+  if (!body || typeof body.path !== "string") return null;
   return {
     path: body.path,
-    since: body.since,
+    createdAt: typeof body.createdAt === "string" ? body.createdAt : "",
     found: body.found === true,
     files: finite(body.files),
     bytes: finite(body.bytes),
   };
+}
+
+/**
+ * The recovery window's line on a leftover plain-text folder: it names the
+ * time the folder was made when its record says.
+ */
+export function plainLeftoverHint(
+  name: string,
+  leftover: PlainLeftover | null | undefined,
+): { key: I18nKey; params: I18nParams } {
+  const createdAt = leftover?.createdAt ?? "";
+  if (!createdAt) return { key: "recovery.hint_plain_undated", params: { name } };
+  return { key: "recovery.hint_plain", params: { name, since: createdAt } };
 }
 
 export function parsePlainWipe(raw: unknown): PlainWipe {

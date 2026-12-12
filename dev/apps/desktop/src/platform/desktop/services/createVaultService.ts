@@ -1,4 +1,8 @@
-import { importZipClassificationFromProbe, type CreateVaultService } from "@upriv/shared";
+import {
+  importZipClassificationFromProbe,
+  NO_IMPORT_PACKAGE_PROBE,
+  type CreateVaultService,
+} from "@upriv/shared";
 import { rpcPickDirectory, rpcPickFile, rpcVaultImportProbe } from "@/lib/rpc";
 
 /** Desktop create-vault import picker + archive probe. */
@@ -18,9 +22,9 @@ export const desktopCreateVaultService: CreateVaultService = {
   },
 
   async testImportPackagePassword(password, importFile, job) {
-    if (!importFile?.path) return { ok: false, embedded: null, vaultName: null };
+    if (!importFile?.path) return { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
     if (importFile.kind === "backup" || importFile.fileName.toLowerCase().endsWith(".zip")) {
-      return { ok: true, embedded: null, vaultName: null };
+      return { ...NO_IMPORT_PACKAGE_PROBE, ok: true };
     }
     const probed = await rpcVaultImportProbe({
       archivePath: importFile.path,
@@ -29,8 +33,13 @@ export const desktopCreateVaultService: CreateVaultService = {
       job,
     });
     return probed.ok
-      ? { ok: true, embedded: probed.embedded, vaultName: probed.vaultName }
-      : { ok: false, embedded: null, vaultName: null };
+      ? {
+          ok: true,
+          embedded: probed.embedded,
+          vaultName: probed.vaultName,
+          settingsTooNew: probed.settingsTooNew,
+        }
+      : { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
   },
 
   async readImportPackageSettings(importFile) {

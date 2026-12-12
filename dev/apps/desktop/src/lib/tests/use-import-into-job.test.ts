@@ -50,7 +50,7 @@ function setup() {
   const lifecycle = { hurryClose } as unknown as VaultLifecycleService;
   const jobs: JobService = {
     status: vi.fn(async () => null),
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: async () => false,
     hurry: async () => false,
   };
@@ -177,9 +177,7 @@ describe("useImportIntoJob", () => {
     act(() => {
       hook.result.current.importInto(TARGET, CHOICE, "secret");
     });
-    await act(async () =>
-      runs[1].answer.reject(new RpcError(JOB_ERROR_CODES.CANCELLED, "stopped")),
-    );
+    await act(async () => runs[1].answer.reject(new RpcError(JOB_ERROR_CODES.STOPPED, "stopped")));
     expect(events.onCancelled).toHaveBeenCalledWith(TARGET);
   });
 });

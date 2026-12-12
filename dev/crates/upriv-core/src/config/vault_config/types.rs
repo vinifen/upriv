@@ -8,36 +8,44 @@ use crate::folder_list::DeviceGroups;
 use crate::store::{VaultStorage, VaultStorageMode};
 use crate::vault::DeleteMode;
 
-/// `[backup] mode`.
+/// `[backup] retention`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum VaultBackupMode {
+pub enum VaultBackupRetention {
     #[default]
     KeepLast,
     KeepAll,
 }
 
-/// `[security] wipe_pattern`.
+/// `[seven_zip] compression`: how much a `.7z` export compresses its files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum VaultWipePattern {
+pub enum SevenZipCompression {
+    /// Stored: the files are encrypted as they are.
     #[default]
-    Random,
-    Zeros,
+    None,
+    Low,
+    Medium,
+    High,
 }
 
-/// `[seven_zip] archive_mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum VaultArchiveMode {
-    CompressEncrypt,
-    #[default]
-    EncryptOnly,
+impl SevenZipCompression {
+    /// The LZMA2 preset of this choice, or `None` for stored.
+    pub(crate) fn lzma_preset(self) -> Option<u8> {
+        match self {
+            Self::None => None,
+            Self::Low => Some(1),
+            Self::Medium => Some(5),
+            Self::High => Some(9),
+        }
+    }
 }
 
-/// `[vault]` identity section (required for a listable vault).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// `[vault]` identity section. A missing or empty `id` reads as the vault
+/// folder's name, and a missing `display_name` as the name the vault's last
+/// close recorded, or else its id ([`super::load_vault_config`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct VaultIdentitySection {
     pub id: String,
     pub display_name: String,
@@ -54,7 +62,7 @@ pub struct VaultBackupSection {
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
-    pub mode: VaultBackupMode,
+    pub retention: VaultBackupRetention,
     #[serde(default = "default_keep_last")]
     pub keep_last: u32,
     /// Close skips a new zip when vault files match the last backup still on
@@ -77,7 +85,7 @@ impl Default for VaultBackupSection {
     fn default() -> Self {
         Self {
             enabled: true,
-            mode: VaultBackupMode::KeepLast,
+            retention: VaultBackupRetention::KeepLast,
             keep_last: 1,
             skip_unchanged: true,
             keep_current: true,
@@ -86,20 +94,16 @@ impl Default for VaultBackupSection {
     }
 }
 
-/// `[security]`. How the vault's files leave the disk: the wipe of a
-/// plain-text vault's folder, and what an open vault lets go of.
+/// `[security]`. How what an open vault lets go of leaves the disk, and
+/// whether its files' sizes show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultSecuritySection {
-    #[serde(default = "default_wipe_passes")]
-    pub wipe_passes: u32,
-    #[serde(default)]
-    pub wipe_pattern: VaultWipePattern,
     /// Overwriting: how a blob the open vault lets go of leaves the disk (a
-    /// deleted or replaced file, the old blob a compaction replaces, Set-aside
+    /// deleted or replaced file, the old blob a compaction replaces, Unclaimed
     /// data deleted for good), read each time one goes. Absent or unknown
     /// reads as `keys`.
-    #[serde(default, deserialize_with = "crate::store::known_or_default")]
+    #[serde(default)]
     pub overwrite: DeleteMode,
     /// Hide file sizes: every blob, record, and index file of the vault is
     /// rounded to a Padmé length, so no file's exact size shows. Read when
@@ -114,8 +118,6 @@ pub struct VaultSecuritySection {
 impl Default for VaultSecuritySection {
     fn default() -> Self {
         Self {
-            wipe_passes: 1,
-            wipe_pattern: VaultWipePattern::Random,
             overwrite: DeleteMode::default(),
             hide_sizes: true,
             password_changed_at: None,
@@ -221,20 +223,14 @@ pub struct VaultSevenZipSection {
     #[serde(default = "default_true")]
     pub encrypt_file_names: bool,
     #[serde(default)]
-    pub archive_mode: VaultArchiveMode,
-    #[serde(default)]
-    pub compression_level: u8,
-    #[serde(default)]
-    pub solid: bool,
+    pub compression: SevenZipCompression,
 }
 
 impl Default for VaultSevenZipSection {
     fn default() -> Self {
         Self {
             encrypt_file_names: true,
-            archive_mode: VaultArchiveMode::EncryptOnly,
-            compression_level: 0,
-            solid: false,
+            compression: SevenZipCompression::None,
         }
     }
 }
@@ -247,10 +243,6 @@ fn default_keep_last() -> u32 {
     1
 }
 
-fn default_wipe_passes() -> u32 {
-    1
-}
-
 fn default_idle_minutes() -> u32 {
     15
 }
@@ -259,12 +251,13 @@ fn default_clipboard_clear_minutes() -> u32 {
     DEFAULT_CLIPBOARD_CLEAR_MINUTES
 }
 
-/// Full vault `config.toml` model — must stay aligned with TS `VaultSettingsConfig`
-/// **before** settings write becomes a real RPC, or a full-file save drops sections.
-/// `[kdf]` stays out: unlock cost lives in `vault.header`.
+/// Full vault `config.toml` model, aligned with TS `VaultSettingsConfig`: a
+/// section either side leaves out is lost at the next save. `[kdf]` stays
+/// out: the unlock cost lives in `vault.header`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VaultConfig {
+    #[serde(default)]
     pub vault: VaultIdentitySection,
     /// The copy of the sealed storage value ([`VaultStorage`]): it shows the
     /// mode before the password and decides nothing alone. Only the create,
@@ -300,20 +293,23 @@ pub struct VaultConfig {
 }
 
 /// `[deleting]`: a delete of this vault started (`vault_delete`), with the
-/// choice it goes on with until it ends.
+/// choice it goes on with until it ends. The key holds the mark whatever its
+/// value says: a value that does not read takes its default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct VaultDeletingSection {
-    /// The backups outside the data folder go too.
+    /// The backups outside the data folder go too. Absent reads as `false`,
+    /// which leaves them for the person.
     pub outside_backups: bool,
-    /// How the files go. Absent or unknown reads as `keys`.
-    #[serde(default, deserialize_with = "crate::store::known_or_default")]
-    pub mode: DeleteMode,
+    /// How the files go, in the values of `[security] overwrite`. Absent or
+    /// unknown reads as `keys`.
+    pub overwrite: DeleteMode,
 }
 
-/// `[importing]`: an import fills this vault and has not finished.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// `[importing]`: an import fills this vault and has not finished. The key
+/// holds the mark whatever its value says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct VaultImportingSection {
     /// When the import began (UTC, RFC 3339).
     pub started_at: String,

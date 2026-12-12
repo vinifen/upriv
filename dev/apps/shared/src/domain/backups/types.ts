@@ -6,7 +6,7 @@ import type { FolderState, FolderSwitch } from "../folder-lists";
 export interface VaultBackupEntry {
   /** Selects this zip: `<folder>/<file>` or `<folder>/saves/<file>`, never a path. */
   key: string;
-  /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/.upriv-backup.json`. */
+  /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/backup.json`. */
   stamp: string;
   /**
    * On-disk name: `<stamp>-<id>.zip`, or `<name>.zip` once named
@@ -77,6 +77,8 @@ export interface VaultBackupSection {
   entries: VaultBackupEntry[];
   /** The zips whose delete started there and did not finish. */
   deleting: VaultBackupDeleting[];
+  /** The zips there a newer Upriv wrote: counted, never listed. */
+  tooNewCount: number;
 }
 
 /**
@@ -112,7 +114,7 @@ export interface VaultBackupListing {
 }
 
 /** A finished Back up now, and the switches its folder needed. */
-export interface VaultBackupSaved {
+export interface VaultBackupWritten {
   backup: VaultBackupEntry;
   switches: FolderSwitch[];
   /**

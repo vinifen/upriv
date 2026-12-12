@@ -14,7 +14,9 @@ export type PlainRecordState =
   /** Nothing proves where the folder is: its drive is away, or another drive took its place. */
   | "away"
   /** Another device wrote it, and its folder is not reachable from here. */
-  | "elsewhere";
+  | "elsewhere"
+  /** Its folder answers with a marker a newer Upriv wrote: nothing is proven. */
+  | "too_new";
 
 /** A plain-text folder on record, as the vault row shows it. */
 export interface PlainRecord {
@@ -26,17 +28,23 @@ export interface PlainRecord {
   state: PlainRecordState;
 }
 
+/**
+ * What a Forget on the row removes (`plain_record_forget`): one record, by
+ * its token, or every record of the vault that does not read.
+ */
+export type PlainRecordForget = { token: string } | { unreadable: true };
+
 /** A leftover folder recovery can reach on this computer. */
 export interface PlainLeftover {
   path: string;
-  /** UTC time the folder was made (RFC 3339). */
-  since: string;
+  /** UTC time the folder was made (RFC 3339); empty when its record does not say. */
+  createdAt: string;
   found: boolean;
   files: number;
   bytes: number;
 }
 
-/** `vault_plain_remove`. `kept` files could not be wiped: the vault stays in recovery. */
+/** `vault_plain_leftover_remove`. `kept` files could not be wiped: the vault stays in recovery. */
 export interface PlainWipe {
   wiped: number;
   kept: number;

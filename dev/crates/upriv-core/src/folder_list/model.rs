@@ -20,7 +20,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::chain::ChoiceName;
 use super::path_rules::{path_issue, same_path, ListKind};
-use crate::device::{DeviceId, DeviceSystem, ThisDevice};
+use crate::config::tolerant::Fixes;
+use crate::device::{this_device, DeviceId, DeviceSystem, ThisDevice};
 use crate::error::{Result, UprivError};
 
 /// Longest row name, in characters.
@@ -120,17 +121,20 @@ impl<'de, F: FixedChoice> Deserialize<'de> for Selection<F> {
     }
 }
 
-/// A folder the person added to a device group.
+/// A folder the person added to a device group. A row read from a file
+/// without a number takes the next free one ([`DeviceGroups::sanitize`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
+    #[serde(default)]
     pub number: u32,
     #[serde(default)]
     pub name: String,
     pub path: String,
 }
 
-/// What one list keeps for one device.
+/// What one list keeps for one device. A group read from a file without its
+/// `next_number` takes one above its rows ([`DeviceGroups::sanitize`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     deny_unknown_fields,
@@ -140,6 +144,7 @@ pub struct DeviceGroup<F: FixedChoice> {
     pub system: DeviceSystem,
     #[serde(default, skip_serializing_if = "Selection::is_default")]
     pub selected: Selection<F>,
+    #[serde(default)]
     pub next_number: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Row>,
@@ -258,17 +263,76 @@ impl<F: FixedChoice> DeviceGroups<F> {
             .filter(move |(id, _)| device.id.as_ref() != Some(*id))
     }
 
-    /// Why a list read from a file cannot be used: a row number used twice
-    /// or zero, a name that is too long, or a selection that names no row.
-    /// A next number at or below a row's is raised.
-    pub fn check(&mut self) -> std::result::Result<(), String> {
-        for (id, group) in &mut self.0 {
-            let device = id.as_str();
-            check_rows(&group.rows).map_err(|detail| format!("device {device}: {detail}"))?;
-            check_selection(group).map_err(|detail| format!("device {device}: {detail}"))?;
-            group.next_number = group.next_number.max(highest_number(&group.rows) + 1);
+    /// Fix a list read from a file, whose table is `field` there: a row
+    /// number that is zero or used again takes the next free number, a name
+    /// past [`ROW_NAME_MAX_CHARS`] is cut, a selection that names no row
+    /// reads as the list's default, and the next number rises above every
+    /// row. A path the rules refuse stays: its row shows the problem.
+    pub fn sanitize(&mut self, field: &str, fixes: &mut Fixes) {
+        for group in self.0.values_mut() {
+            let mut used = std::collections::BTreeSet::new();
+            let mut next = group.next_number.max(highest_number(&group.rows) + 1);
+            for row in &mut group.rows {
+                if row.number == 0 || !used.insert(row.number) {
+                    row.number = next;
+                    used.insert(next);
+                    next += 1;
+                    fixes.fixed(&format!("{field}.*.rows.*.number"));
+                }
+                if row.name.trim().chars().count() > ROW_NAME_MAX_CHARS {
+                    row.name = row.name.trim().chars().take(ROW_NAME_MAX_CHARS).collect();
+                    fixes.fixed(&format!("{field}.*.rows.*.name"));
+                }
+            }
+            group.next_number = next;
+            if check_selection(group).is_err() {
+                group.selected = F::DEFAULT;
+                fixes.fixed(&format!("{field}.*.selected"));
+            }
         }
-        Ok(())
+    }
+}
+
+/// Before the typed read of a file whose device groups sit in the table at
+/// `field` (dotted from the top): this device's group whose `system` does not
+/// read takes this device's system; another device's group whose `system`
+/// does not read is left out, since its paths cannot be checked.
+pub(crate) fn prepare_groups(tree: &mut toml::Table, field: &str, fixes: &mut Fixes) {
+    let mut node = Some(tree);
+    for part in field.split('.') {
+        node = node
+            .and_then(|table| table.get_mut(part))
+            .and_then(toml::Value::as_table_mut);
+    }
+    let Some(groups) = node else {
+        return;
+    };
+    let here = this_device();
+    let mut left_out = Vec::new();
+    for (key, group) in groups.iter_mut() {
+        let Some(group) = group.as_table_mut() else {
+            continue;
+        };
+        let reads = group
+            .get("system")
+            .cloned()
+            .is_some_and(|system| system.try_into::<DeviceSystem>().is_ok());
+        if reads {
+            continue;
+        }
+        if here.id.as_ref().is_some_and(|id| id.as_str() == key) {
+            group.insert(
+                "system".into(),
+                toml::Value::String(here.system.as_str().into()),
+            );
+            fixes.fixed(&format!("{field}.*.system"));
+        } else {
+            left_out.push(key.clone());
+        }
+    }
+    for key in left_out {
+        groups.remove(&key);
+        fixes.dropped(&format!("{field}.*"));
     }
 }
 
@@ -482,7 +546,7 @@ pub(crate) mod tests {
         const ALLOWS_NOTHING: bool = true;
 
         fn as_str(self) -> &'static str {
-            "beside"
+            "beside_data_folder"
         }
     }
 
@@ -525,7 +589,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(groups.selected, Selection::Row(2));
-        let fixed: Selection<Spot> = serde_json::from_str("\"beside\"").unwrap();
+        let fixed: Selection<Spot> = serde_json::from_str("\"beside_data_folder\"").unwrap();
         assert_eq!(fixed, Selection::Fixed(Spot::Beside));
         let nothing: Selection<Spot> = serde_json::from_str("\"none\"").unwrap();
         assert_eq!(nothing, Selection::Nothing);
@@ -638,7 +702,9 @@ pub(crate) mod tests {
             assert!(group.rows.is_empty());
             assert_eq!(group.next_number, 2);
         }
-        groups.check().unwrap();
+        let mut fixes = Fixes::default();
+        groups.sanitize("devices", &mut fixes);
+        assert!(fixes.is_empty(), "{fixes:?}");
         assert_eq!(groups.0.len(), 2);
     }
 
@@ -813,27 +879,69 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_list_read_from_a_file_is_checked() {
+    fn a_list_read_from_a_file_is_fixed_and_keeps_every_row() {
         let here = device(b"desk");
         let mut groups = DeviceGroups::<Spot>::default();
+        let long = "n".repeat(ROW_NAME_MAX_CHARS + 5);
         groups.0.insert(
             here.id.clone().unwrap(),
             DeviceGroup {
-                rows: vec![row(4, "/mnt/a")],
+                rows: vec![
+                    row(4, "/mnt/a"),
+                    row(0, "/mnt/b"),
+                    row(4, "/mnt/c"),
+                    Row {
+                        name: long,
+                        ..row(2, "relative")
+                    },
+                ],
                 next_number: 1,
                 selected: Selection::Row(4),
                 ..DeviceGroup::for_device(&here)
             },
         );
-        groups.check().unwrap();
-        assert_eq!(groups.here(&here).unwrap().next_number, 5);
+        let mut fixes = Fixes::default();
+        groups.sanitize("devices", &mut fixes);
+        let group = groups.here(&here).unwrap();
+        let numbers: Vec<u32> = group.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, [4, 5, 6, 2]);
+        assert_eq!(group.next_number, 7);
+        assert_eq!(group.selected, Selection::Row(4));
+        assert_eq!(group.rows[3].name.chars().count(), ROW_NAME_MAX_CHARS);
+        assert_eq!(group.rows[3].path, "relative", "a refused path stays");
+        assert!(!fixes.is_empty());
 
         groups
             .0
             .get_mut(here.id.as_ref().unwrap())
             .unwrap()
             .selected = Selection::Row(9);
-        assert!(groups.check().is_err());
+        groups.sanitize("devices", &mut Fixes::default());
+        assert_eq!(
+            groups.here(&here).unwrap().selected,
+            Spot::DEFAULT,
+            "a selection that names no row reads as the default"
+        );
+    }
+
+    #[test]
+    fn a_group_whose_system_does_not_read_is_this_device_s_or_left_out() {
+        let here = this_device();
+        let other = device(b"laptop");
+        let mut tree: toml::Table = toml::from_str(&format!(
+            "[list.devices.{}]\nsystem = \"beos\"\n\n[list.devices.{}]\nnext_number = 1\n",
+            here.id.as_ref().unwrap().as_str(),
+            other.id.as_ref().unwrap().as_str(),
+        ))
+        .unwrap();
+        let mut fixes = Fixes::default();
+        prepare_groups(&mut tree, "list.devices", &mut fixes);
+        let groups = tree["list"]["devices"].as_table().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(
+            groups[here.id.as_ref().unwrap().as_str()]["system"].as_str(),
+            Some(here.system.as_str())
+        );
     }
 
     #[test]

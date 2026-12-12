@@ -21,8 +21,8 @@ describe("bridgeReplyValue", () => {
   });
 
   it("throws a failure with no details as its wire code", () => {
-    expect(() => bridgeReplyValue({ ok: false, error: "vault_locked: not open" })).toThrow(
-      expect.objectContaining({ code: "vault_locked", details: undefined }),
+    expect(() => bridgeReplyValue({ ok: false, error: "vault_open_elsewhere: not open" })).toThrow(
+      expect.objectContaining({ code: "vault_open_elsewhere", details: undefined }),
     );
   });
 });
@@ -35,10 +35,10 @@ describe("parseInvokeFailure", () => {
 
   it("parses daemon wire format from Error.message", () => {
     const err = parseInvokeFailure(
-      new Error("Error invoking remote method 'x': Error: vault_locked: not open"),
+      new Error("Error invoking remote method 'x': Error: vault_open_elsewhere: not open"),
     );
     expect(err).toBeInstanceOf(RpcError);
-    expect(err.code).toBe("vault_locked");
+    expect(err.code).toBe("vault_open_elsewhere");
     expect(err.message).toBe("not open");
   });
 

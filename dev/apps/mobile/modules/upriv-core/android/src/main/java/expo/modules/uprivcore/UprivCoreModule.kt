@@ -223,7 +223,7 @@ class UprivCoreModule : Module() {
     /**
      * Stream one `content://` document into the open vault, under `name` in
      * the folder `parentPath` or the first free name core gives there, as the
-     * job `job` (`job_cancel` stops it). Returns the UniFFI JSON envelope,
+     * job `job` (`job_stop` stops it). Returns the UniFFI JSON envelope,
      * whose result names the path the document took. Does not copy the file
      * into app cache.
      */
@@ -392,12 +392,12 @@ internal object CoreLanes {
     "vault_open", "vault_create", "vault_ingest_open" -> argon2
     "vault_close", "vault_discard_import", "vault_plain_sync",
     "vault_plain_deletions", "vault_plain_send", "vault_plain_unsend" -> lifecycle
-    "vault_change_password", "vault_password_change_finish", "vault_change_kdf",
+    "vault_change_password", "vault_change_password_finish", "vault_change_kdf",
     "vault_change_storage", "vault_rebuild" -> keys
     "vault_delete", "backup_delete" -> delete
     "vault_blobs_update" -> blobsUpdate
     "vault_fs_import_os_file", "vault_import_probe",
-    "vault_fs_delete", "vault_fs_held_delete" -> importFiles
+    "vault_fs_delete", "vault_fs_unclaimed_delete" -> importFiles
     "vault_import_zip",
     "vault_import_7z",
     "vault_import_files_zip",
@@ -405,18 +405,18 @@ internal object CoreLanes {
     "vault_import_into",
     "vault_export",
     "vault_unfinished_sweep",
-    "vault_plain_remove",
-    "backup_save",
+    "vault_plain_leftover_remove",
+    "backup_write",
     "backup_export" -> pack
     "data_folder_export" -> dataFolder
     "folder_status", "data_folder_search", "vault_unlocked_destination",
     "vault_unlocked_folder_attach", "backup_list",
-    "backup_promote", "backup_rename", "backup_folder_forget",
-    "vault_disk_usage", "data_folder_size", "import_room",
+    "backup_save", "backup_rename", "backup_folder_forget",
+    "vault_disk_usage", "data_folder_size", "quarantined_file_list", "import_room",
     "clipboard_check_expired" -> folder
     "vault_fs_read_range", "vault_fs_read", "vault_fs_list", "vault_fs_stat",
     "vault_fs_search", "vault_fs_problems", "vault_fs_preview_fits",
-    "vault_fs_revision", "vault_fs_held", "vault_fs_os_path" -> read
+    "vault_fs_revision", "vault_fs_unclaimed_list", "vault_fs_os_path" -> read
     else -> light
   }
 

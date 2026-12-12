@@ -48,7 +48,6 @@ use crate::paths::VaultRoot;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
 use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
-use crate::vault::wipe::WipeOptions;
 
 pub(crate) use dest::{plain_destination, preview_place};
 pub use leftover::{plain_leftover, remove_plain_leftover, PlainLeftover, PlainWipe};
@@ -66,7 +65,7 @@ pub(crate) use leftover::{
     adopt_orphans, clear_for_delete, ensure_no_leftover, follow_records, forget_gone_records_under,
     plain_record_views, records_left_under, refuse_if_elsewhere,
 };
-pub use leftover::{plain_record_forget, PlainRecordState, PlainRecordView};
+pub use leftover::{plain_record_forget, PlainRecordState, PlainRecordTarget, PlainRecordView};
 pub(crate) use worker::store_changed;
 
 /// Free space a folder must have beyond the vault's files: room for the
@@ -94,7 +93,7 @@ pub(crate) struct PlainSession {
     /// Paths of `synced` the file manager was last told about.
     listed: HashSet<String>,
     /// Folder deletions waiting for the user after a mass change. Not the
-    /// vault's set-aside blobs (`store::held`).
+    /// vault's unclaimed blobs (`store::unclaimed`).
     held_deletions: BTreeSet<String>,
     /// Paths other apps changed or removed this session.
     touched: HashSet<String>,
@@ -276,11 +275,10 @@ pub(crate) fn check_before_unlock(
 }
 
 /// What the store gives a fill: its size and helper names.
-struct FillPlan<'a> {
+struct FillPlan {
     whole: bool,
     bytes: u64,
     helpers: Vec<String>,
-    wipe: &'a WipeOptions,
 }
 
 /// Fill the folder of a vault that was just unlocked: the first place of its
@@ -299,7 +297,6 @@ pub(crate) fn activate(
 ) -> Result<Vec<Switch>> {
     require_known_device()?;
     let config = load_vault_config(vault_dir)?;
-    let wipe = WipeOptions::from_vault_config(&config);
     let places = dest::places(root, &config)?;
     let whole = config.storage.plain_files == VaultPlainFiles::Whole;
     let (bytes, helpers) = with_open_session(vault_dir, |session| {
@@ -315,12 +312,11 @@ pub(crate) fn activate(
         whole,
         bytes,
         helpers,
-        wipe: &wipe,
     };
     let display_name = config.vault.display_name.as_str();
     let outcome = fail_over(&places.selected, &places.chain, |place| {
         if job.is_stopped() {
-            return Try::Stop(UprivError::JobCancelled);
+            return Try::Stop(UprivError::JobStopped);
         }
         // Never fail over into a destination not yet sealed in `VaultIndex`.
         let trusted = with_open_session(vault_dir, |session| {
@@ -379,7 +375,7 @@ fn fill_place(
     vault_id: &str,
     vault_dir: &Path,
     dest: &dest::Destination,
-    plan: &FillPlan<'_>,
+    plan: &FillPlan,
     job: &Job,
 ) -> Try<(), UprivError> {
     let volume = volume::inspect(&dest.folder);
@@ -404,7 +400,7 @@ fn fill_place(
         Err(UprivError::Io(error)) => return Try::Fails(FolderState::of_io(&error)),
         Err(error) => return Try::Stop(error),
     };
-    let folder_id = match crate::folder_list::unlocked::container_id(&dest.container(root)) {
+    let unlocked_id = match crate::folder_list::unlocked::container_id(&dest.container(root)) {
         Ok(Some(id)) => id,
         Ok(None) => return Try::Fails(FolderState::Missing),
         Err(error) => return Try::Fails(FolderState::of_failure(&error)),
@@ -413,8 +409,12 @@ fn fill_place(
         return Try::Stop(UprivError::UnlockedFolderUnavailable(dest.folder.clone()));
     };
     let token = uuid::Uuid::new_v4().simple().to_string();
-    let record =
-        PlainRecord::written_here(record_path, dest.in_data_folder(), token.clone(), folder_id);
+    let record = PlainRecord::written_here(
+        record_path,
+        dest.in_data_folder(),
+        token.clone(),
+        unlocked_id,
+    );
     if let Err(error) = runtime_state::add_plain_record(root, vault_id, record) {
         return Try::Stop(error);
     }
@@ -434,14 +434,14 @@ fn fill_place(
         let _ = runtime_state::remove_plain_record(root, vault_id, &marker.token);
         return Try::Stop(error);
     }
-    let worker = worker::register(vault_id, vault_dir, *plan.wipe, job.stop_flag());
+    let worker = worker::register(vault_id, vault_dir, job.stop_flag());
     match fill(dest, leaf, &marker, &worker) {
         Ok(Filled::Done(files)) => {
             if let Err(error) = job
                 .final_step()
                 .and_then(|()| worker::start(&worker, &dest.folder))
             {
-                abandon(root, vault_id, vault_dir, plan.wipe);
+                abandon(root, vault_id, vault_dir);
                 return Try::Stop(error);
             }
             residue::watch(&dest.folder);
@@ -457,11 +457,11 @@ fn fill_place(
         Ok(Filled::Cancelled) if is_vault_closing_at(vault_dir) => Try::Works(()),
         // The person stopped the open: wipe what was written here.
         Ok(Filled::Cancelled) => {
-            abandon(root, vault_id, vault_dir, plan.wipe);
-            Try::Stop(UprivError::JobCancelled)
+            abandon(root, vault_id, vault_dir);
+            Try::Stop(UprivError::JobStopped)
         }
         Err(error) => {
-            let kept = abandon(root, vault_id, vault_dir, plan.wipe);
+            let kept = abandon(root, vault_id, vault_dir);
             match folder_failure(&error) {
                 Some(state) if kept == 0 => Try::Fails(state),
                 _ => Try::Stop(error),
@@ -498,7 +498,7 @@ fn fill(
         disk::make_leaf(folder)?;
     }
     marker::write(folder, marker)?;
-    residue::protect_folder(folder, &marker.helpers);
+    residue::protect_folder(folder, &marker.helper_files);
     let report = worker.pass(sync::PassMode::Immediate)?;
     if worker.cancel_flag().load(Ordering::Relaxed) {
         return Ok(Filled::Cancelled);
@@ -517,7 +517,7 @@ fn fill(
 /// Undo a fill that ended: wipe what it wrote and drop the folder session.
 /// Returns the files the wipe could not remove; while any are left, the
 /// record stays.
-fn abandon(root: &VaultRoot, vault_id: &str, vault_dir: &Path, wipe: &WipeOptions) -> u32 {
+fn abandon(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> u32 {
     worker::release(vault_dir);
     let plain = with_open_session(vault_dir, |session| Ok(session.plain.take()))
         .ok()
@@ -525,7 +525,7 @@ fn abandon(root: &VaultRoot, vault_id: &str, vault_dir: &Path, wipe: &WipeOption
     let Some(plain) = plain else {
         return 0;
     };
-    let cleared = clear_folder(root, vault_id, &plain, wipe, &AtomicBool::new(false));
+    let cleared = clear_folder(root, vault_id, &plain, &AtomicBool::new(false));
     log_event(
         LogLevel::Warn,
         "vault_plain_open_abandoned",
@@ -643,7 +643,6 @@ pub fn plain_unsend(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Re
     // Keep the settle window here so Remove from folder never wipes a file
     // another app modified moments ago.
     worker::run_now(&vault_dir, vault_id, sync::PassMode::Scheduled)?;
-    let wipe = WipeOptions::for_vault_dir(&vault_dir);
     let outcome = worker::exclusive(&vault_dir, vault_id, || {
         let (folder, files, mut dirs) = with_open_session(&vault_dir, |session| {
             let plain = session
@@ -666,7 +665,7 @@ pub fn plain_unsend(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Re
         let mut removed = Vec::new();
         let mut outcome = PlainUnsend::default();
         for (path, stamp) in files {
-            let gone = sweep::wipe_one(&folder, &path, &stamp, &wipe).unwrap_or(false)
+            let gone = sweep::wipe_one(&folder, &path, &stamp).unwrap_or(false)
                 || matches!(disk::stamp_at(&disk::os_path(&folder, &path)), Ok(None));
             if gone {
                 outcome.removed += 1;
@@ -727,8 +726,7 @@ pub(crate) fn before_close(vault_dir: &Path, hurry: &AtomicBool) -> Option<Plain
         if hurry.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let wipe = WipeOptions::for_vault_dir(vault_dir);
-        match sync::run(vault_dir, sync::PassMode::Closing, hurry, &wipe) {
+        match sync::run(vault_dir, sync::PassMode::Closing, hurry) {
             Ok(report) => Ok(Some(report)),
             Err(_) => {
                 log_event(LogLevel::Warn, "vault_plain_close_pass_failed", &[]);
@@ -757,8 +755,7 @@ pub(crate) fn resume_after_failed_close(vault_dir: &Path, vault_id: &str) {
     let Ok(Some(folder)) = folder else {
         return;
     };
-    let wipe = WipeOptions::for_vault_dir(vault_dir);
-    let worker = worker::register(vault_id, vault_dir, wipe, Arc::default());
+    let worker = worker::register(vault_id, vault_dir, Arc::default());
     if worker::start(&worker, &folder).is_err() {
         log_event(
             LogLevel::Warn,
@@ -787,14 +784,13 @@ fn session_marker(vault_id: &str, plain: &PlainSession) -> Option<Marker> {
 /// keeps every saved file. Nothing is recorded as synced afterwards, so if the
 /// seal fails the session goes back and the next pass fills the folder again.
 /// A folder the marker does not prove is left to [`clear_folder`].
-pub(crate) fn drop_files_before_seal(vault_id: &str, vault_dir: &Path, plain: &mut PlainSession) {
+pub(crate) fn drop_files_before_seal(vault_id: &str, plain: &mut PlainSession) {
     if session_marker(vault_id, plain).is_none() {
         return;
     }
     let mut skip = vec![MARKER_NAME];
     skip.extend(plain.helpers.iter().map(String::as_str));
-    let opts = WipeOptions::for_vault_dir(vault_dir);
-    let swept = sweep::sweep_folder(&plain.folder, &skip, &opts, &mut |_, _| Visit::Delete);
+    let swept = sweep::sweep_folder(&plain.folder, &skip, &mut |_, _| Visit::Delete);
     plain.dropped = swept.map_or(0, |swept| swept.removed);
     plain
         .pending
@@ -806,14 +802,12 @@ pub(crate) fn drop_files_before_seal(vault_id: &str, vault_dir: &Path, plain: &m
 pub(crate) fn after_close(
     root: &VaultRoot,
     vault_id: &str,
-    vault_dir: &Path,
     plain: PlainSession,
     closing: Option<PlainSyncReport>,
     backup_pinned: bool,
     hurry: &AtomicBool,
 ) -> PlainCloseSummary {
-    let wipe = WipeOptions::for_vault_dir(vault_dir);
-    let cleared = clear_folder(root, vault_id, &plain, &wipe, hurry);
+    let cleared = clear_folder(root, vault_id, &plain, hurry);
     let closing = closing.unwrap_or_default();
     let summary = PlainCloseSummary {
         saved: closing.saved,
@@ -856,7 +850,6 @@ fn clear_folder(
     root: &VaultRoot,
     vault_id: &str,
     plain: &PlainSession,
-    opts: &WipeOptions,
     hurry: &AtomicBool,
 ) -> FolderCleared {
     let folder = plain.folder.as_path();
@@ -872,8 +865,7 @@ fn clear_folder(
             Visit::Keep
         }
     };
-    let cleared = match sweep::sweep_folder_until(folder, &[MARKER_NAME], opts, hurry, &mut choose)
-    {
+    let cleared = match sweep::sweep_folder_until(folder, &[MARKER_NAME], hurry, &mut choose) {
         Ok(swept) => FolderCleared {
             removed: swept.removed,
             kept: swept.kept.len() as u32,
@@ -898,7 +890,7 @@ fn clear_folder(
             let _ = runtime_state::remove_plain_record(root, vault_id, &plain.token);
         }
     }
-    residue::purge_after_close(folder, opts);
+    residue::purge_after_close(folder);
     cleared
 }
 

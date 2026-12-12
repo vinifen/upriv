@@ -6,39 +6,39 @@
 //! - a file whose blob is gone is marked [`FileProblem::Missing`], and loses
 //!   the mark once the blob is back;
 //! - every regular file `<id>.blob` no file names, and the index did not
-//!   release, moves to the vault's `held/` folder, beside `store/`, whatever
-//!   its length, and the index records it ([`HeldBlob`]). It may hold the
+//!   release, moves to the vault's `unclaimed/` folder, beside `store/`, whatever
+//!   its length, and the index records it ([`UnclaimedBlob`]). It may hold the
 //!   newest bytes of a file whose index never reached the disk, so only the
 //!   person deletes it. A copy a sync tool made beside a blob (`<id> (1).blob`,
 //!   `<id>.sync-conflict-….blob`: a name that starts with the id and ends in
 //!   `.blob`) moves there too, whatever names the id: it may hold another
-//!   device's version of the file, and in `held/` the pass and a password
+//!   device's version of the file, and in `unclaimed/` the pass and a password
 //!   change reach its key copy. Anything in `data/` that is not a regular file
 //!   is left where it is and logged, and so is a file whose name is no blob's;
 //! - a blob the index lists as released ([`VaultIndex::released`]) stays in
-//!   `data/` or `held/`: one a seal let go of, which the first seal that
+//!   `data/` or `unclaimed/`: one a seal let go of, which the first seal that
 //!   flushes takes out (`vault::release`). When the walk marks a file missing
 //!   for the first time, the index may be older than the blobs, so the
-//!   released blobs are set aside like any other unnamed blob, taken off the
-//!   list, and none is deleted. A file already marked missing before does not
-//!   count;
-//! - a held blob the tree names again goes back to `data/`.
+//!   released blobs are moved to `unclaimed/` like any other unnamed blob,
+//!   taken off the list, and none is deleted. A file already marked missing
+//!   before does not count;
+//! - an unclaimed blob the tree names again goes back to `data/`.
 //!
-//! A blob set aside whose key copy is behind the header turns the pass on
+//! An unclaimed blob whose key copy is behind the header turns the pass on
 //! ([`VaultIndex::key_copies_due`]), so it carries the header's key copy once
 //! the pass ends: a blob that came from an older copy of the vault keeps no
 //! earlier key or cost.
 //!
-//! A newly held blob is matched with what this vault still has that names it:
+//! A newly unclaimed blob is matched with what this vault still has that names it:
 //! the recovery record the blob carries ([`super::record`]), then each backup
 //! zip, newest first. The first file naming its id whose first chunk opens
 //! from it is the file it holds. A blob that holds an internal file of the
-//! app is listed as released by its name in `held/`, so the seal the walk
+//! app is listed as released by its name in `unclaimed/`, so the seal the walk
 //! asks for takes it out. Chunk AAD binds a version only an index or a record
 //! holds, so a blob none of them names cannot be read: it stays an unnamed
 //! piece until the person deletes it.
-//! Backups and store zips copy `store/` only, so they leave `held/` out. The
-//! folder is removed once nothing is in it ([`remove_empty_held`]).
+//! Backups and store zips copy `store/` only, so they leave `unclaimed/` out. The
+//! folder is removed once nothing is in it ([`remove_empty_unclaimed`]).
 
 use crate::host_fs::HostFsQuery;
 use std::collections::{HashMap, HashSet};
@@ -50,7 +50,7 @@ use uuid::Uuid;
 use super::chunk::{blob_path, first_chunk_opens, StagedBlobs, BLOB_FILE_SUFFIX};
 use super::header::{parse_header_bytes, HEADER_COPY_FILE_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME};
 use super::index::{
-    open_sealed_index, FileProblem, HeldBlob, IndexPair, ReleasedBlob, VaultIndex, VaultNode,
+    open_sealed_index, FileProblem, IndexPair, ReleasedBlob, UnclaimedBlob, VaultIndex, VaultNode,
     DATA_DIR_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
 use super::key_copy::read_prefix;
@@ -62,57 +62,69 @@ use super::tree::{
 };
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{HELD_DIR_NAME, STORE_DIR_NAME};
+use crate::paths::{STORE_DIR_NAME, UNCLAIMED_DIR_NAME};
 
 /// Largest header a backup zip may hand the match.
 const MAX_SOURCE_HEADER_BYTES: u64 = 64 * 1024;
 /// Largest index a backup zip may hand the match.
 const MAX_SOURCE_INDEX_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The vault's `held/` folder, beside `store_dir`.
-pub(crate) fn held_dir(store_dir: &Path) -> PathBuf {
-    store_dir.parent().unwrap_or(store_dir).join(HELD_DIR_NAME)
+/// The vault's `unclaimed/` folder, beside `store_dir`.
+pub(crate) fn unclaimed_dir(store_dir: &Path) -> PathBuf {
+    store_dir
+        .parent()
+        .unwrap_or(store_dir)
+        .join(UNCLAIMED_DIR_NAME)
 }
 
-/// Match `data/` and `held/` with `index`, as the module documentation says,
+/// Match `data/` and `unclaimed/` with `index`, as the module documentation says,
 /// with `keys` to read records and key copies and `backup_zips` (this vault's,
 /// newest first) to name what no record does. Every change lands in `index`
-/// (marks, held records, the released list, `key_copies_due`). True when the
-/// held records, the released list, or the pass changed, so the caller seals
+/// (marks, unclaimed records, the released list, `key_copies_due`). True when the
+/// unclaimed records, the released list, or the pass changed, so the caller seals
 /// them at once. A folder that cannot be listed leaves what it holds as it
 /// is: an absence it did not see proves nothing.
-pub(crate) fn settle_held(
+pub(crate) fn settle_unclaimed(
     store_dir: &Path,
     keys: &Keyring,
     index: &mut VaultIndex,
     backup_zips: &dyn Fn() -> Vec<PathBuf>,
 ) -> bool {
-    let held = held_dir(store_dir);
-    let listing = list_held(&held);
-    let present = !matches!(listing, HeldListing::Absent);
-    let mut held_files = match listing {
-        HeldListing::Absent => Some(HashSet::new()),
-        HeldListing::Names(names) => Some(names),
-        HeldListing::Unlisted => None,
+    let unclaimed = unclaimed_dir(store_dir);
+    let listing = list_unclaimed(&unclaimed);
+    let present = !matches!(listing, UnclaimedListing::Absent);
+    let mut unclaimed_files = match listing {
+        UnclaimedListing::Absent => Some(HashSet::new()),
+        UnclaimedListing::Names(names) => Some(names),
+        UnclaimedListing::Unlisted => None,
     };
     let released = index.released.len();
     let pass_due = index.key_copies_due;
     let opens = |blob: &Path, node: &VaultNode| first_chunk_opens(blob, keys, node);
-    let moved = walk_data(store_dir, &held, keys, index, held_files.as_mut(), &opens);
+    let moved = walk_data(
+        store_dir,
+        &unclaimed,
+        keys,
+        index,
+        unclaimed_files.as_mut(),
+        &opens,
+    );
     let walked = index.released.len() != released || index.key_copies_due != pass_due;
-    let Some(held_files) = held_files else {
+    let Some(unclaimed_files) = unclaimed_files else {
         return walked;
     };
-    let recorded = index.held.len();
-    index.held.retain(|entry| held_files.contains(&entry.name));
-    let dropped = index.held.len() != recorded || walked;
-    // A held file the index released is a copy a password change made before
+    let recorded = index.unclaimed.len();
+    index
+        .unclaimed
+        .retain(|entry| unclaimed_files.contains(&entry.name));
+    let dropped = index.unclaimed.len() != recorded || walked;
+    // An unclaimed file the index released is a copy a password change made before
     // its seal landed, or the app's own file: like a released blob of
     // `data/`, it stays where it is for the first seal that flushes to take
     // out.
-    let mut unknown: Vec<&String> = held_files
+    let mut unknown: Vec<&String> = unclaimed_files
         .iter()
-        .filter(|name| !index.held.iter().any(|entry| &entry.name == *name))
+        .filter(|name| !index.unclaimed.iter().any(|entry| &entry.name == *name))
         .filter(|name| !index.released.iter().any(|entry| &entry.name == *name))
         .collect();
     let changed = if unknown.is_empty() {
@@ -120,13 +132,13 @@ pub(crate) fn settle_held(
     } else {
         unknown.sort();
         let unknown: Vec<String> = unknown.into_iter().cloned().collect();
-        let (added, named) = name_held(&held, keys, index, unknown, backup_zips);
+        let (added, named) = name_unclaimed(&unclaimed, keys, index, unknown, backup_zips);
         let id = vault_id_of(store_dir);
         let moved = moved.to_string();
         let named = named.to_string();
         log_event(
             LogLevel::Warn,
-            "vault_blobs_held",
+            "vault_blobs_unclaimed",
             &[
                 ("id", id.as_str()),
                 ("moved", moved.as_str()),
@@ -139,7 +151,7 @@ pub(crate) fn settle_held(
     // A folder that was not there, and that the walk moved nothing into, is
     // not looked for again.
     if present || moved > 0 {
-        remove_empty_held(store_dir);
+        remove_empty_unclaimed(store_dir);
     }
     changed
 }
@@ -156,7 +168,7 @@ pub(crate) fn is_symlink(path: &Path) -> bool {
 }
 
 /// True when a file of `index` with data names a blob `data/` does not hold
-/// and was not marked missing before: what the walk of [`settle_held`] would
+/// and was not marked missing before: what the walk of [`settle_unclaimed`] would
 /// mark missing for the first time. Reads only folder listings and moves
 /// nothing, for an unlock that must decide before it writes (a pending
 /// password change). A shard that cannot be listed counts as holding its
@@ -197,23 +209,23 @@ pub(crate) fn newly_missing(store_dir: &Path, index: &VaultIndex) -> bool {
     })
 }
 
-/// Remove the `held/` folder of the store at `store_dir` once nothing is in
+/// Remove the `unclaimed/` folder of the store at `store_dir` once nothing is in
 /// it: the last item went back or was deleted. A folder that still holds
 /// anything, a blob or a file another app left, stays: removing a folder
 /// refuses one that is not empty, on every system.
-pub(crate) fn remove_empty_held(store_dir: &Path) {
-    let held = held_dir(store_dir);
-    if is_symlink(&held) {
+pub(crate) fn remove_empty_unclaimed(store_dir: &Path) {
+    let unclaimed = unclaimed_dir(store_dir);
+    if is_symlink(&unclaimed) {
         return;
     }
-    let _ = crate::host_fs::remove_dir(held);
+    let _ = crate::host_fs::remove_dir(unclaimed);
 }
 
-/// `held/` as [`list_held`] finds it.
-enum HeldListing {
-    /// No `held/` folder.
+/// `unclaimed/` as [`list_unclaimed`] finds it.
+enum UnclaimedListing {
+    /// No `unclaimed/` folder.
     Absent,
-    /// The held blob names in it ([`held_blob_id`]). Anything else there,
+    /// The unclaimed blob names in it ([`unclaimed_blob_id`]). Anything else there,
     /// such as a file an OS file manager left, is not the vault's and is
     /// left alone.
     Names(HashSet<String>),
@@ -221,59 +233,59 @@ enum HeldListing {
     Unlisted,
 }
 
-/// List `held/`. A folder that is not there costs one look, which a phone's
+/// List `unclaimed/`. A folder that is not there costs one look, which a phone's
 /// storage-access bridge pays as a provider query.
-fn list_held(held: &Path) -> HeldListing {
-    match crate::host_fs::symlink_metadata(held) {
-        Ok(meta) if meta.file_type().is_symlink() => return HeldListing::Unlisted,
+fn list_unclaimed(unclaimed: &Path) -> UnclaimedListing {
+    match crate::host_fs::symlink_metadata(unclaimed) {
+        Ok(meta) if meta.file_type().is_symlink() => return UnclaimedListing::Unlisted,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return HeldListing::Absent;
+            return UnclaimedListing::Absent;
         }
         _ => {}
     }
-    let entries = match crate::host_fs::read_dir(held) {
+    let entries = match crate::host_fs::read_dir(unclaimed) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return HeldListing::Absent;
+            return UnclaimedListing::Absent;
         }
-        Err(_) => return HeldListing::Unlisted,
+        Err(_) => return UnclaimedListing::Unlisted,
     };
     let mut names = HashSet::new();
     for entry in entries {
         let Ok(entry) = entry else {
-            return HeldListing::Unlisted;
+            return UnclaimedListing::Unlisted;
         };
         if let Some(name) = entry.file_name().to_str() {
-            if held_blob_id(name).is_some() {
+            if unclaimed_blob_id(name).is_some() {
                 names.insert(name.to_string());
             }
         }
     }
-    HeldListing::Names(names)
+    UnclaimedListing::Names(names)
 }
 
-/// Every held blob of the store at `store_dir`, by its path in `held/`
-/// ([`list_held`]). Empty when `held/` is not there or cannot be listed.
+/// Every unclaimed blob of the store at `store_dir`, by its path in `unclaimed/`
+/// ([`list_unclaimed`]). Empty when `unclaimed/` is not there or cannot be listed.
 #[cfg(test)]
-pub(crate) fn held_blob_paths(store_dir: &Path) -> Vec<PathBuf> {
-    let held = held_dir(store_dir);
-    let HeldListing::Names(names) = list_held(&held) else {
+pub(crate) fn unclaimed_blob_paths(store_dir: &Path) -> Vec<PathBuf> {
+    let unclaimed = unclaimed_dir(store_dir);
+    let UnclaimedListing::Names(names) = list_unclaimed(&unclaimed) else {
         return Vec::new();
     };
     let mut names: Vec<String> = names.into_iter().collect();
     names.sort();
-    names.into_iter().map(|name| held.join(name)).collect()
+    names.into_iter().map(|name| unclaimed.join(name)).collect()
 }
 
-/// Bytes the held blobs of the store at `store_dir` take on disk: the files
-/// [`list_held`] names, so anything else left in `held/` is not counted.
-/// Nothing when `held/` is not there.
-pub(crate) fn held_disk_bytes(store_dir: &Path) -> Result<u64> {
-    let held = held_dir(store_dir);
-    if is_symlink(&held) {
+/// Bytes the unclaimed blobs of the store at `store_dir` take on disk: the files
+/// [`list_unclaimed`] names, so anything else left in `unclaimed/` is not counted.
+/// Nothing when `unclaimed/` is not there.
+pub(crate) fn unclaimed_disk_bytes(store_dir: &Path) -> Result<u64> {
+    let unclaimed = unclaimed_dir(store_dir);
+    if is_symlink(&unclaimed) {
         return Ok(0);
     }
-    let entries = match crate::host_fs::read_dir(held) {
+    let entries = match crate::host_fs::read_dir(unclaimed) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error.into()),
@@ -284,7 +296,7 @@ pub(crate) fn held_disk_bytes(store_dir: &Path) -> Result<u64> {
         let named = entry
             .file_name()
             .to_str()
-            .is_some_and(|name| held_blob_id(name).is_some());
+            .is_some_and(|name| unclaimed_blob_id(name).is_some());
         let file_type = entry.file_type()?;
         if !named || file_type.is_symlink() || !file_type.host_is_file() {
             continue;
@@ -305,32 +317,30 @@ pub(crate) fn held_disk_bytes(store_dir: &Path) -> Result<u64> {
     Ok(total)
 }
 
-/// The blob id a held file name carries: `<id>.blob`, or `<id>.<n>.blob` when
+/// The blob id an unclaimed file name carries: `<id>.blob`, or `<id>.<n>.blob` when
 /// that name was taken.
-pub(crate) fn held_blob_id(name: &str) -> Option<Uuid> {
+pub(crate) fn unclaimed_blob_id(name: &str) -> Option<Uuid> {
     let stem = name.strip_suffix(BLOB_FILE_SUFFIX)?;
     let id = stem.split_once('.').map_or(stem, |(id, _)| id);
     Uuid::parse_str(id).ok()
 }
 
-/// The name a blob of `id` takes in `held/`. A record whose file is gone keeps
+/// The name a blob of `id` takes in `unclaimed/`. A record whose file is gone keeps
 /// its name, so a blob that went back to `data/` before its seal landed comes
 /// back to the record that still names it.
-fn held_name_for(id: Uuid, held_files: &HashSet<String>, index: &VaultIndex) -> String {
-    if let Some(entry) = index
-        .held
-        .iter()
-        .find(|entry| held_blob_id(&entry.name) == Some(id) && !held_files.contains(&entry.name))
-    {
+fn unclaimed_name_for(id: Uuid, unclaimed_files: &HashSet<String>, index: &VaultIndex) -> String {
+    if let Some(entry) = index.unclaimed.iter().find(|entry| {
+        unclaimed_blob_id(&entry.name) == Some(id) && !unclaimed_files.contains(&entry.name)
+    }) {
         return entry.name.clone();
     }
     let first = format!("{id}{BLOB_FILE_SUFFIX}");
-    if !held_files.contains(&first) {
+    if !unclaimed_files.contains(&first) {
         return first;
     }
     (2u32..)
         .map(|n| format!("{id}.{n}{BLOB_FILE_SUFFIX}"))
-        .find(|name| !held_files.contains(name))
+        .find(|name| !unclaimed_files.contains(name))
         .unwrap_or(first)
 }
 
@@ -351,18 +361,18 @@ struct DataWalk {
     unlisted: HashSet<String>,
 }
 
-/// Walk `data/`: mark files whose blob is gone, take back held blobs the tree
-/// names, and move blobs no file names to `held/`. When a file is marked
-/// missing for the first time, the released blobs go to `held/` too and leave
-/// the list. `held_files` is `None` when `held/` could not be listed: then
+/// Walk `data/`: mark files whose blob is gone, take back unclaimed blobs the tree
+/// names, and move blobs no file names to `unclaimed/`. When a file is marked
+/// missing for the first time, the released blobs go to `unclaimed/` too and leave
+/// the list. `unclaimed_files` is `None` when `unclaimed/` could not be listed: then
 /// nothing moves either way. `opens` says whether a blob's first chunk opens
-/// as a file's ([`take_back`]). Returns how many blobs moved to `held/`.
+/// as a file's ([`take_back`]). Returns how many blobs moved to `unclaimed/`.
 fn walk_data(
     store_dir: &Path,
-    held: &Path,
+    unclaimed: &Path,
     keys: &Keyring,
     index: &mut VaultIndex,
-    mut held_files: Option<&mut HashSet<String>>,
+    mut unclaimed_files: Option<&mut HashSet<String>>,
     opens: &dyn Fn(&Path, &VaultNode) -> bool,
 ) -> usize {
     let released: HashSet<Uuid> = index
@@ -432,9 +442,18 @@ fn walk_data(
             return node.problem;
         }
         let present = walk.present.contains(&id)
-            || held_files.as_deref_mut().is_some_and(|held_files| {
-                take_back(store_dir, held, node, held_files, &mut moves, opens)
-            });
+            || unclaimed_files
+                .as_deref_mut()
+                .is_some_and(|unclaimed_files| {
+                    take_back(
+                        store_dir,
+                        unclaimed,
+                        node,
+                        unclaimed_files,
+                        &mut moves,
+                        opens,
+                    )
+                });
         match node.problem {
             Some(FileProblem::Missing) if !present => Some(FileProblem::Missing),
             _ if !present => {
@@ -447,7 +466,7 @@ fn walk_data(
     });
     if newly_missing && !released.is_empty() {
         // The index may be older than the blobs: what it released may hold a
-        // file's only copy. Set aside, never deleted.
+        // file's only copy. Unclaimed, never deleted.
         let named: HashSet<Uuid> = index
             .nodes()
             .iter()
@@ -464,19 +483,26 @@ fn walk_data(
         index.released.clear();
         log_event(
             LogLevel::Warn,
-            "vault_released_held",
+            "vault_released_unclaimed",
             &[("id", vault_id_of(store_dir).as_str())],
         );
     }
     let mut moved = 0;
-    if let Some(held_files) = held_files {
-        moved = hold_unnamed(held, keys, &walk.unnamed, held_files, index, &mut moves);
+    if let Some(unclaimed_files) = unclaimed_files {
+        moved = move_unclaimed(
+            unclaimed,
+            keys,
+            &walk.unnamed,
+            unclaimed_files,
+            index,
+            &mut moves,
+        );
     }
     // Not tried again: the next unlock walks both folders anew.
     if moves.sync_moves().is_err() {
         log_event(
             LogLevel::Warn,
-            "vault_held_unflushed",
+            "vault_unclaimed_unflushed",
             &[("id", vault_id_of(store_dir).as_str())],
         );
     }
@@ -486,8 +512,8 @@ fn walk_data(
 /// How many files of `header/` and `index/` are none of the store's: a copy
 /// a sync tool made beside a header or index file (`vault.header (1)`,
 /// `root.idx.sync-conflict-<…>.enc`), left as it is. The files of a write
-/// under way (`.tmp.`) or a replaced file waiting for its overwrite
-/// (`.old.`) are the store's.
+/// under way (`<name>.tmp.<pid>.<nonce>`) or a replaced file waiting for its
+/// overwrite (`.old.`) are the store's.
 fn odd_store_files(store_dir: &Path) -> usize {
     const OWN: [&str; 4] = [
         HEADER_FILE_NAME,
@@ -503,7 +529,7 @@ fn odd_store_files(store_dir: &Path) -> usize {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             !OWN.contains(&name.as_ref())
-                && !name.contains(".tmp.")
+                && !crate::paths::is_temp_file_name(&name)
                 && !name.contains(crate::paths::ASIDE_MARK)
         })
         .count()
@@ -568,27 +594,30 @@ fn shard_entry_id(name: &str) -> Option<(Uuid, bool)> {
     Some((id, true))
 }
 
-/// Move each blob no file names into `held/`, and stage `held/` in `moves`.
+/// Move each blob no file names into `unclaimed/`, and stage `unclaimed/` in `moves`.
 /// One that cannot move stays in `data/` for the next unlock. A moved blob
 /// whose key copy is behind `keys`' block, or does not read, turns the pass on.
-fn hold_unnamed(
-    held: &Path,
+fn move_unclaimed(
+    unclaimed: &Path,
     keys: &Keyring,
     unnamed: &[(Uuid, PathBuf)],
-    held_files: &mut HashSet<String>,
+    unclaimed_files: &mut HashSet<String>,
     index: &mut VaultIndex,
     moves: &mut StagedBlobs,
 ) -> usize {
-    if unnamed.is_empty() || is_symlink(held) || crate::host_fs::create_dir_all(held).is_err() {
+    if unnamed.is_empty()
+        || is_symlink(unclaimed)
+        || crate::host_fs::create_dir_all(unclaimed).is_err()
+    {
         return 0;
     }
     let mut moved = 0;
     for (id, path) in unnamed {
-        let name = held_name_for(*id, held_files, index);
-        let target = held.join(&name);
+        let name = unclaimed_name_for(*id, unclaimed_files, index);
+        let target = unclaimed.join(&name);
         if crate::host_fs::rename_no_replace(path, &target).is_ok() {
             moves.add_moved(&target);
-            held_files.insert(name);
+            unclaimed_files.insert(name);
             moved += 1;
             if key_copy_behind(&target, keys) {
                 index.key_copies_due = true;
@@ -599,30 +628,32 @@ fn hold_unnamed(
 }
 
 /// True when the blob at `path` carries no key copy that reads, or one of
-/// this vault behind the block `keys` came from.
+/// this vault behind the block `keys` came from. A newer Upriv's key copy is
+/// not behind.
 pub(crate) fn key_copy_behind(path: &Path, keys: &Keyring) -> bool {
     match read_prefix(path) {
-        None => true,
-        Some(prefix) => {
+        Err(_) => false,
+        Ok(None) => true,
+        Ok(Some(prefix)) => {
             prefix.identity == keys.identity() && prefix.generation < keys.block().generation
         }
     }
 }
 
-/// Put a held blob of the file `node` back into `data/` when the tree names
+/// Put an unclaimed blob of the file `node` back into `data/` when the tree names
 /// it again, and stage its shard folder in `moves`. True when it is there now.
 ///
-/// More than one held blob may carry its id (`<id>.blob`, `<id>.2.blob`, …):
+/// More than one unclaimed blob may carry its id (`<id>.blob`, `<id>.2.blob`, …):
 /// a file emptied and written again keeps its id. Then the one whose first
 /// chunk `opens` as this file's goes back, since that chunk binds a version
 /// only this write had. When none opens, the first by number goes back, so
 /// the file reads as damaged and its other chunks stay readable; the rest
-/// stay held.
+/// stay unclaimed.
 fn take_back(
     store_dir: &Path,
-    held: &Path,
+    unclaimed: &Path,
     node: &VaultNode,
-    held_files: &mut HashSet<String>,
+    unclaimed_files: &mut HashSet<String>,
     moves: &mut StagedBlobs,
     opens: &dyn Fn(&Path, &VaultNode) -> bool,
 ) -> bool {
@@ -632,24 +663,24 @@ fn take_back(
     else {
         return false;
     };
-    let mut carriers: Vec<&String> = held_files
+    let mut carriers: Vec<&String> = unclaimed_files
         .iter()
-        .filter(|name| held_blob_id(name) == Some(id))
+        .filter(|name| unclaimed_blob_id(name) == Some(id))
         .collect();
-    carriers.sort_by_key(|name| held_number(name));
+    carriers.sort_by_key(|name| unclaimed_number(name));
     let name = match carriers.as_slice() {
         [] => return false,
         [only] => (*only).clone(),
         [first, ..] => carriers
             .iter()
-            .find(|name| opens(&held.join(name.as_str()), node))
+            .find(|name| opens(&unclaimed.join(name.as_str()), node))
             .unwrap_or(first)
             .to_string(),
     };
-    if is_symlink(held) || is_symlink(&store_dir.join(DATA_DIR_NAME)) {
+    if is_symlink(unclaimed) || is_symlink(&store_dir.join(DATA_DIR_NAME)) {
         return false;
     }
-    let source = held.join(&name);
+    let source = unclaimed.join(&name);
     if is_symlink(&source) {
         return false;
     }
@@ -662,23 +693,23 @@ fn take_back(
         && crate::host_fs::rename_no_replace(source, &target).is_ok();
     if moved {
         moves.add_moved(&target);
-        held_files.remove(&name);
+        unclaimed_files.remove(&name);
     }
     moved
 }
 
-/// The number a held blob name carries: 1 for `<id>.blob`, `n` for
-/// `<id>.<n>.blob`, in the order [`held_name_for`] gives them.
-fn held_number(name: &str) -> u32 {
+/// The number an unclaimed blob name carries: 1 for `<id>.blob`, `n` for
+/// `<id>.<n>.blob`, in the order [`unclaimed_name_for`] gives them.
+fn unclaimed_number(name: &str) -> u32 {
     name.strip_suffix(BLOB_FILE_SUFFIX)
         .and_then(|stem| stem.split_once('.'))
         .and_then(|(_, number)| number.parse().ok())
         .unwrap_or(1)
 }
 
-/// A held file not recorded yet, and the file it holds once a source names it.
+/// An unclaimed file not recorded yet, and the file it holds once a source names it.
 struct Unknown {
-    /// Its name in `held/`; empty for a blob still in `data/`.
+    /// Its name in `unclaimed/`; empty for a blob still in `data/`.
     name: String,
     path: PathBuf,
     id: Option<Uuid>,
@@ -782,13 +813,13 @@ pub(super) fn name_from_backups(
     BackupNames { files, newest }
 }
 
-/// Record each of the `unknown` held files in `index`, with the file it holds
+/// Record each of the `unknown` unclaimed files in `index`, with the file it holds
 /// when a source names it: the record the blob carries, then each backup zip.
 /// One that holds an internal file of the app is listed as released instead.
 /// Returns how many were recorded or released, and how many of the recorded
 /// hold a file.
-fn name_held(
-    held: &Path,
+fn name_unclaimed(
+    unclaimed: &Path,
     keys: &Keyring,
     index: &mut VaultIndex,
     unknown: Vec<String>,
@@ -797,8 +828,8 @@ fn name_held(
     let mut open: Vec<Unknown> = unknown
         .into_iter()
         .map(|name| Unknown {
-            id: held_blob_id(&name),
-            path: held.join(&name),
+            id: unclaimed_blob_id(&name),
+            path: unclaimed.join(&name),
             name,
             file: None,
         })
@@ -815,7 +846,7 @@ fn name_held(
         }
     }
     let now = crate::time::unix_millis();
-    let recorded = index.held.len();
+    let recorded = index.unclaimed.len();
     let mut released = 0;
     let mut named = 0;
     for Unknown {
@@ -833,7 +864,7 @@ fn name_held(
             released += 1;
             continue;
         }
-        // A folder or a link in `held/` is not a held blob.
+        // A folder or a link in `unclaimed/` is not an unclaimed blob.
         let Ok(meta) = crate::host_fs::symlink_metadata(&path) else {
             continue;
         };
@@ -845,14 +876,14 @@ fn name_held(
             file
         });
         named += usize::from(file.is_some());
-        index.held.push(HeldBlob {
+        index.unclaimed.push(UnclaimedBlob {
             name,
             size: meta.len(),
-            held_at: now,
+            found_at: now,
             file,
         });
     }
-    (index.held.len() - recorded + released, named)
+    (index.unclaimed.len() - recorded + released, named)
 }
 
 /// The index of the backup zip at `zip`, when it is a copy of this vault and
@@ -906,24 +937,24 @@ fn vault_id_of(store_dir: &Path) -> String {
         .to_string()
 }
 
-/// A held blob put back into the tree, so a seal that fails can undo it.
+/// An unclaimed blob put back into the tree, so a seal that fails can undo it.
 #[derive(Debug)]
-pub(crate) struct RestoredHeld {
+pub(crate) struct PutBackUnclaimed {
     /// Its logical path in the tree.
     pub path: String,
-    held_path: PathBuf,
+    unclaimed_path: PathBuf,
     blob: PathBuf,
 }
 
-impl RestoredHeld {
-    /// Move the blob back into `held/` after the seal that would name it in
+impl PutBackUnclaimed {
+    /// Move the blob back into `unclaimed/` after the seal that would name it in
     /// `data/` failed. The record is back with the index the caller restores.
     pub(crate) fn undo(&self) {
-        let _ = crate::host_fs::rename_no_replace(&self.blob, &self.held_path);
+        let _ = crate::host_fs::rename_no_replace(&self.blob, &self.unclaimed_path);
     }
 }
 
-/// Put the held files `names` back into the tree: each blob moves into
+/// Put the unclaimed files `names` back into the tree: each blob moves into
 /// `data/`, and its file comes back at its own path, or at a free name beside
 /// it when that path is taken. A folder it was in that is gone is made again;
 /// one that is a file now leaves it at the top of the vault. The moves are
@@ -931,40 +962,40 @@ impl RestoredHeld {
 /// disk.
 ///
 /// An error undoes the moves of this call; the caller restores `index`.
-pub(crate) fn restore_held(
+pub(crate) fn put_back_unclaimed(
     store_dir: &Path,
     index: &mut VaultIndex,
     names: &[String],
-) -> Result<Vec<RestoredHeld>> {
-    let mut restored: Vec<RestoredHeld> = Vec::new();
+) -> Result<Vec<PutBackUnclaimed>> {
+    let mut put_back: Vec<PutBackUnclaimed> = Vec::new();
     let moved = names.iter().try_for_each(|name| {
-        restored.push(restore_one(store_dir, index, name)?);
+        put_back.push(put_back_one(store_dir, index, name)?);
         Ok(())
     });
-    if let Err(error) = moved.and_then(|()| flush_shards(&restored)) {
-        for one in &restored {
+    if let Err(error) = moved.and_then(|()| flush_shards(&put_back)) {
+        for one in &put_back {
             one.undo();
         }
         return Err(error);
     }
-    Ok(restored)
+    Ok(put_back)
 }
 
-/// Flush the folders that name the restored blobs.
-fn flush_shards(restored: &[RestoredHeld]) -> Result<()> {
+/// Flush the folders that name the blobs put back.
+fn flush_shards(put_back: &[PutBackUnclaimed]) -> Result<()> {
     let mut staged = StagedBlobs::default();
-    for one in restored {
+    for one in put_back {
         staged.add_moved(&one.blob);
     }
     staged.sync_moves()
 }
 
-fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<RestoredHeld> {
-    let held = held_dir(store_dir);
-    if is_symlink(&held) {
+fn put_back_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<PutBackUnclaimed> {
+    let unclaimed = unclaimed_dir(store_dir);
+    if is_symlink(&unclaimed) {
         return Err(UprivError::VaultStoreInvalid {
-            path: held,
-            detail: "held directory is a symlink".into(),
+            path: unclaimed,
+            detail: "unclaimed directory is a symlink".into(),
         });
     }
     let data = store_dir.join(DATA_DIR_NAME);
@@ -974,17 +1005,17 @@ fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<R
             detail: "data directory is a symlink".into(),
         });
     }
-    let not_held = || UprivError::VaultHeldNotFound(name.to_string());
+    let not_found = || UprivError::VaultUnclaimedNotFound(name.to_string());
     let at = index
-        .held
+        .unclaimed
         .iter()
         .position(|entry| entry.name == name)
-        .ok_or_else(not_held)?;
-    let mut node = index.held[at].file.clone().ok_or_else(not_held)?;
-    let (file_id, _, _) = node.as_file().ok_or_else(not_held)?;
+        .ok_or_else(not_found)?;
+    let mut node = index.unclaimed[at].file.clone().ok_or_else(not_found)?;
+    let (file_id, _, _) = node.as_file().ok_or_else(not_found)?;
     // A file of the tree under the same id holds its blob's name, and an id
     // names one file: the copy goes back only once that file is deleted.
-    let in_use = || UprivError::VaultHeldInUse(name.to_string());
+    let in_use = || UprivError::VaultUnclaimedInUse(name.to_string());
     if index
         .nodes()
         .iter()
@@ -993,11 +1024,11 @@ fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<R
         return Err(in_use());
     }
     let blob = blob_path(store_dir, file_id)?;
-    let held_path = held.join(name);
-    if is_symlink(&held_path) {
-        return Err(not_held());
+    let unclaimed_path = unclaimed.join(name);
+    if is_symlink(&unclaimed_path) {
+        return Err(not_found());
     }
-    let parent = restore_parent(index, &node.path)?;
+    let parent = put_back_parent(index, &node.path)?;
     let base = file_name(&node.path).to_string();
     let free = unique_file_name(index, &parent, &base);
     node.path = child_logical_path(&parent, &free)?;
@@ -1010,24 +1041,26 @@ fn restore_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<R
         }
         crate::host_fs::create_dir_all(shard)?;
     }
-    crate::host_fs::rename_no_replace(&held_path, &blob).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => not_held(),
-        std::io::ErrorKind::AlreadyExists => in_use(),
-        _ => error.into(),
+    crate::host_fs::rename_no_replace(&unclaimed_path, &blob).map_err(|error| {
+        match error.kind() {
+            std::io::ErrorKind::NotFound => not_found(),
+            std::io::ErrorKind::AlreadyExists => in_use(),
+            _ => error.into(),
+        }
     })?;
     let path = node.path.clone();
     index.push(node);
-    index.held.remove(at);
-    Ok(RestoredHeld {
+    index.unclaimed.remove(at);
+    Ok(PutBackUnclaimed {
         path,
-        held_path,
+        unclaimed_path,
         blob,
     })
 }
 
-/// The folder a held file goes back into: the one it was in, made again where
+/// The folder an unclaimed file goes back into: the one it was in, made again where
 /// it is gone, or the top of the vault when a file now stands in its way.
-fn restore_parent(index: &mut VaultIndex, path: &str) -> Result<String> {
+fn put_back_parent(index: &mut VaultIndex, path: &str) -> Result<String> {
     let Some(parent) = parent_logical(path) else {
         return Ok(String::new());
     };
@@ -1060,7 +1093,7 @@ mod tests {
     use crate::store::{create_empty_store, flush_index, open_store, OpenedStore};
     use crate::test_support::FAST_KDF;
 
-    const PW: &[u8] = b"held-blobs-ok";
+    const PW: &[u8] = b"unclaimed-blobs-ok";
 
     struct Store {
         _tmp: tempfile::TempDir,
@@ -1093,12 +1126,12 @@ mod tests {
         fn settle(&self, zips: Vec<PathBuf>) -> OpenedStore {
             let mut opened = self.open();
             let backups = move || zips.clone();
-            settle_held(&self.dir, &opened.keys, &mut opened.index, &backups);
+            settle_unclaimed(&self.dir, &opened.keys, &mut opened.index, &backups);
             opened
         }
 
-        fn held(&self) -> PathBuf {
-            held_dir(&self.dir)
+        fn unclaimed(&self) -> PathBuf {
+            unclaimed_dir(&self.dir)
         }
 
         fn blob_of(&self, opened: &OpenedStore, path: &str) -> PathBuf {
@@ -1125,7 +1158,7 @@ mod tests {
             self.blob_of(&opened, "docs/b.txt")
         }
 
-        /// Put the index files back to `sealed`, as an older index restored.
+        /// Put the index files back to `sealed`, as an older index brought back.
         fn put_index(&self, sealed: &[u8]) {
             crate::host_fs::write(index_path(&self.dir), sealed).unwrap();
             crate::host_fs::write(index_copy_path(&self.dir), sealed).unwrap();
@@ -1172,7 +1205,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sync_copy_beside_a_blob_is_held_and_goes_back_once_its_file_is_gone() {
+    fn a_sync_copy_beside_a_blob_is_unclaimed_and_goes_back_once_its_file_is_gone() {
         let store = Store::new();
         let blob = sealed_and_recorded(&store);
         let id = crate::store::blob_file_id(&blob).unwrap().to_string();
@@ -1183,28 +1216,28 @@ mod tests {
 
         let mut opened = store.settle(Vec::new());
 
-        assert!(!copy.host_exists(), "the copy is set aside");
+        assert!(!copy.host_exists(), "the copy is moved to unclaimed/");
         assert!(blob.host_exists(), "the blob the tree names stays");
         assert!(
             stray.host_exists(),
             "a file that is no blob is left as it is"
         );
         assert_eq!(store.read(&opened, "a.txt"), b"first");
-        assert_eq!(opened.index.held.len(), 1);
-        let held = opened.index.held[0].clone();
-        assert_eq!(held.file.as_ref().unwrap().path, "a.txt");
+        assert_eq!(opened.index.unclaimed.len(), 1);
+        let unclaimed = opened.index.unclaimed[0].clone();
+        assert_eq!(unclaimed.file.as_ref().unwrap().path, "a.txt");
 
-        let names = std::slice::from_ref(&held.name);
-        let err = restore_held(&store.dir, &mut opened.index, names).unwrap_err();
-        assert!(matches!(err, UprivError::VaultHeldInUse(_)), "{err:?}");
-        assert!(store.held().join(&held.name).host_exists());
-        assert_eq!(opened.index.held.len(), 1);
+        let names = std::slice::from_ref(&unclaimed.name);
+        let err = put_back_unclaimed(&store.dir, &mut opened.index, names).unwrap_err();
+        assert!(matches!(err, UprivError::VaultUnclaimedInUse(_)), "{err:?}");
+        assert!(store.unclaimed().join(&unclaimed.name).host_exists());
+        assert_eq!(opened.index.unclaimed.len(), 1);
 
         // Its file deleted, the copy goes back in its place.
         opened.index.remove("a.txt");
         crate::host_fs::remove_file(&blob).unwrap();
-        let restored = restore_held(&store.dir, &mut opened.index, names).unwrap();
-        assert_eq!(restored[0].path, "a.txt");
+        let put_back = put_back_unclaimed(&store.dir, &mut opened.index, names).unwrap();
+        assert_eq!(put_back[0].path, "a.txt");
         assert_eq!(store.read(&opened, "a.txt"), b"first");
     }
 
@@ -1214,93 +1247,96 @@ mod tests {
         let blob = store.made_and_recorded();
         store.open();
         assert!(blob.host_exists());
-        assert!(!store.held().host_exists());
+        assert!(!store.unclaimed().host_exists());
     }
 
     #[test]
-    fn a_blob_only_its_record_names_is_held_and_named() {
+    fn a_blob_only_its_record_names_is_unclaimed_and_named() {
         let store = Store::new();
         let blob = store.made_and_recorded();
 
         let mut opened = store.settle(Vec::new());
         assert!(!blob.host_exists());
-        assert_eq!(opened.index.held.len(), 1);
-        let held = opened.index.held[0].clone();
-        let held_path = store.held().join(&held.name);
-        assert_eq!(held.file.as_ref().unwrap().path, "docs/b.txt");
+        assert_eq!(opened.index.unclaimed.len(), 1);
+        let unclaimed = opened.index.unclaimed[0].clone();
+        let unclaimed_path = store.unclaimed().join(&unclaimed.name);
+        assert_eq!(unclaimed.file.as_ref().unwrap().path, "docs/b.txt");
         assert_eq!(
-            held.size,
-            crate::host_fs::metadata(&held_path).unwrap().len()
+            unclaimed.size,
+            crate::host_fs::metadata(&unclaimed_path).unwrap().len()
         );
 
         // Put back where it was: its folder, never sealed, is made again.
         assert!(opened.index.find("docs").is_none());
-        let restored = restore_held(
+        let put_back = put_back_unclaimed(
             &store.dir,
             &mut opened.index,
-            std::slice::from_ref(&held.name),
+            std::slice::from_ref(&unclaimed.name),
         )
         .unwrap();
-        assert_eq!(restored[0].path, "docs/b.txt");
-        assert!(opened.index.held.is_empty());
+        assert_eq!(put_back[0].path, "docs/b.txt");
+        assert!(opened.index.unclaimed.is_empty());
         assert!(opened.index.find("docs").unwrap().is_dir());
         assert_eq!(store.read(&opened, "docs/b.txt"), b"second");
-        assert!(!held_path.host_exists());
+        assert!(!unclaimed_path.host_exists());
     }
 
     #[test]
-    fn a_held_file_whose_path_is_taken_comes_back_beside_it() {
+    fn an_unclaimed_file_whose_path_is_taken_comes_back_beside_it() {
         let store = Store::new();
         store.made_and_recorded();
         let mut opened = store.settle(Vec::new());
-        let name = opened.index.held[0].name.clone();
+        let name = opened.index.unclaimed[0].name.clone();
         mkdir_logical(&mut opened.index, "docs").unwrap();
         store.write(&mut opened, "docs/b.txt", b"newer");
 
-        let restored = restore_held(&store.dir, &mut opened.index, &[name]).unwrap();
-        assert_eq!(restored[0].path, "docs/b_2.txt");
+        let put_back = put_back_unclaimed(&store.dir, &mut opened.index, &[name]).unwrap();
+        assert_eq!(put_back[0].path, "docs/b_2.txt");
         assert_eq!(store.read(&opened, "docs/b.txt"), b"newer");
         assert_eq!(store.read(&opened, "docs/b_2.txt"), b"second");
     }
 
     #[test]
-    fn a_held_file_whose_folder_is_a_file_now_comes_back_at_the_top() {
+    fn an_unclaimed_file_whose_folder_is_a_file_now_comes_back_at_the_top() {
         let store = Store::new();
         store.made_and_recorded();
         let mut opened = store.settle(Vec::new());
-        let name = opened.index.held[0].name.clone();
+        let name = opened.index.unclaimed[0].name.clone();
         store.write(&mut opened, "docs", b"a file");
 
-        let restored = restore_held(&store.dir, &mut opened.index, &[name]).unwrap();
-        assert_eq!(restored[0].path, "b.txt");
+        let put_back = put_back_unclaimed(&store.dir, &mut opened.index, &[name]).unwrap();
+        assert_eq!(put_back[0].path, "b.txt");
         assert_eq!(store.read(&opened, "b.txt"), b"second");
     }
 
     #[test]
-    fn an_undone_restore_puts_the_blob_back_in_held() {
+    fn an_undone_put_back_returns_the_blob_to_unclaimed() {
         let store = Store::new();
         store.made_and_recorded();
         let mut opened = store.settle(Vec::new());
-        let name = opened.index.held[0].name.clone();
-        let restored =
-            restore_held(&store.dir, &mut opened.index, std::slice::from_ref(&name)).unwrap();
-        restored[0].undo();
-        assert!(store.held().join(&name).host_exists());
+        let name = opened.index.unclaimed[0].name.clone();
+        let put_back =
+            put_back_unclaimed(&store.dir, &mut opened.index, std::slice::from_ref(&name)).unwrap();
+        put_back[0].undo();
+        assert!(store.unclaimed().join(&name).host_exists());
 
-        // A name that is not held refuses the whole call and moves nothing.
+        // A name `unclaimed/` does not hold refuses the whole call and moves nothing.
         let mut opened = store.settle(Vec::new());
-        let err = restore_held(
+        let err = put_back_unclaimed(
             &store.dir,
             &mut opened.index,
             &[name.clone(), "missing.blob".into()],
         )
         .unwrap_err();
-        assert!(matches!(err, UprivError::VaultHeldNotFound(_)), "{err:?}");
-        assert!(store.held().join(&name).host_exists());
+        assert!(
+            matches!(err, UprivError::VaultUnclaimedNotFound(_)),
+            "{err:?}"
+        );
+        assert!(store.unclaimed().join(&name).host_exists());
     }
 
     #[test]
-    fn a_backup_zip_names_a_held_blob_when_no_record_does() {
+    fn a_backup_zip_names_an_unclaimed_blob_when_no_record_does() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "a.txt", b"first");
@@ -1319,9 +1355,9 @@ mod tests {
 
         let opened = store.settle(vec![zip]);
         assert!(!blob.host_exists());
-        assert_eq!(opened.index.held.len(), 1);
+        assert_eq!(opened.index.unclaimed.len(), 1);
         assert_eq!(
-            opened.index.held[0].file.as_ref().unwrap().path,
+            opened.index.unclaimed[0].file.as_ref().unwrap().path,
             "docs/b.txt"
         );
     }
@@ -1343,8 +1379,8 @@ mod tests {
         drop(opened);
 
         let opened = store.settle(Vec::new());
-        assert_eq!(opened.index.held.len(), 1);
-        assert!(opened.index.held[0].file.is_none());
+        assert_eq!(opened.index.unclaimed.len(), 1);
+        assert!(opened.index.unclaimed[0].file.is_none());
     }
 
     fn write_zip(path: &Path, header: &[u8], index: &[u8]) {
@@ -1363,7 +1399,7 @@ mod tests {
     }
 
     #[test]
-    fn every_unnamed_blob_is_held_whatever_its_length_and_none_is_deleted() {
+    fn every_unnamed_blob_is_unclaimed_whatever_its_length_and_none_is_deleted() {
         let store = Store::new();
         let long = blob_path(&store.dir, "00000000-0000-4000-8000-000000000099").unwrap();
         let short = blob_path(&store.dir, "00000000-0000-4000-8000-000000000098").unwrap();
@@ -1376,9 +1412,9 @@ mod tests {
         let mut opened = store.settle(Vec::new());
         let mut names: Vec<(String, u64)> = opened
             .index
-            .held
+            .unclaimed
             .iter()
-            .map(|held| (held.name.clone(), held.size))
+            .map(|unclaimed| (unclaimed.name.clone(), unclaimed.size))
             .collect();
         names.sort();
         assert_eq!(
@@ -1392,17 +1428,24 @@ mod tests {
                 ),
             ]
         );
-        assert!(opened.index.held.iter().all(|held| held.file.is_none()));
+        assert!(opened
+            .index
+            .unclaimed
+            .iter()
+            .all(|unclaimed| unclaimed.file.is_none()));
         // Their key copies do not read, so the pass is due.
         assert!(opened.index.key_copies_due);
 
         // A piece cannot be put back: only the person deletes it.
-        let name = opened.index.held[0].name.clone();
+        let name = opened.index.unclaimed[0].name.clone();
         let names = std::slice::from_ref(&name);
-        let err = restore_held(&store.dir, &mut opened.index, names).unwrap_err();
-        assert!(matches!(err, UprivError::VaultHeldNotFound(_)), "{err:?}");
-        assert_eq!(opened.index.held.len(), 3);
-        assert!(store.held().join(&name).host_exists());
+        let err = put_back_unclaimed(&store.dir, &mut opened.index, names).unwrap_err();
+        assert!(
+            matches!(err, UprivError::VaultUnclaimedNotFound(_)),
+            "{err:?}"
+        );
+        assert_eq!(opened.index.unclaimed.len(), 3);
+        assert!(store.unclaimed().join(&name).host_exists());
     }
 
     #[cfg(unix)]
@@ -1416,63 +1459,68 @@ mod tests {
         crate::host_fs::create_dir_all(&folder).unwrap();
 
         let opened = store.settle(Vec::new());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert!(crate::host_fs::symlink_metadata(&link).is_ok());
         assert!(folder.host_is_dir());
     }
 
     #[test]
-    fn a_file_in_held_that_is_not_a_blob_is_left_alone() {
+    fn a_file_in_unclaimed_that_is_not_a_blob_is_left_alone() {
         let store = Store::new();
-        crate::host_fs::create_dir_all(store.held()).unwrap();
-        crate::host_fs::write(store.held().join(".DS_Store"), vec![7u8; 64]).unwrap();
+        crate::host_fs::create_dir_all(store.unclaimed()).unwrap();
+        crate::host_fs::write(store.unclaimed().join(".DS_Store"), vec![7u8; 64]).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
             let odd = std::ffi::OsStr::from_bytes(b"odd-\xff");
-            std::fs::write(store.held().join(odd), b"x").unwrap();
+            std::fs::write(store.unclaimed().join(odd), b"x").unwrap();
         }
         let piece = blob_path(&store.dir, "00000000-0000-4000-8000-000000000099").unwrap();
         crate::host_fs::create_dir_all(piece.parent().unwrap()).unwrap();
         crate::host_fs::write(&piece, vec![7u8; 64]).unwrap();
 
         let opened = store.settle(Vec::new());
-        let names: Vec<&str> = opened.index.held.iter().map(|h| h.name.as_str()).collect();
+        let names: Vec<&str> = opened
+            .index
+            .unclaimed
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
         assert_eq!(names, ["00000000-0000-4000-8000-000000000099.blob"]);
-        assert!(store.held().join(".DS_Store").host_exists());
+        assert!(store.unclaimed().join(".DS_Store").host_exists());
     }
 
     #[test]
-    fn a_held_blob_the_tree_names_again_goes_back_to_data() {
+    fn an_unclaimed_blob_the_tree_names_again_goes_back_to_data() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "a.txt", b"first");
         let blob = store.blob_of(&opened, "a.txt");
-        crate::host_fs::create_dir_all(store.held()).unwrap();
-        crate::host_fs::rename(&blob, store.held().join(blob.file_name().unwrap())).unwrap();
+        crate::host_fs::create_dir_all(store.unclaimed()).unwrap();
+        crate::host_fs::rename(&blob, store.unclaimed().join(blob.file_name().unwrap())).unwrap();
 
         let opened = store.settle(Vec::new());
         assert!(blob.host_exists());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert_eq!(opened.index.find("a.txt").unwrap().problem, None);
         assert_eq!(store.read(&opened, "a.txt"), b"first");
-        assert!(!store.held().host_exists(), "an emptied folder goes");
+        assert!(!store.unclaimed().host_exists(), "an emptied folder goes");
     }
 
-    /// The unlock removes an empty `held/`, and leaves one that holds a file
+    /// The unlock removes an empty `unclaimed/`, and leaves one that holds a file
     /// another app put there.
     #[test]
-    fn an_unlock_removes_an_empty_held_folder_and_keeps_one_with_a_stray_file() {
+    fn an_unlock_removes_an_empty_unclaimed_folder_and_keeps_one_with_a_stray_file() {
         let store = Store::new();
-        crate::host_fs::create_dir_all(store.held()).unwrap();
+        crate::host_fs::create_dir_all(store.unclaimed()).unwrap();
         store.settle(Vec::new());
-        assert!(!store.held().host_exists());
+        assert!(!store.unclaimed().host_exists());
 
-        crate::host_fs::create_dir_all(store.held()).unwrap();
-        let stray = store.held().join(".DS_Store");
+        crate::host_fs::create_dir_all(store.unclaimed()).unwrap();
+        let stray = store.unclaimed().join(".DS_Store");
         crate::host_fs::write(&stray, b"finder").unwrap();
         let opened = store.settle(Vec::new());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert!(stray.host_exists());
     }
 
@@ -1480,7 +1528,7 @@ mod tests {
     /// unlock leaves it in `data/` for the session to delete, and records
     /// nothing to review.
     #[test]
-    fn a_released_blob_stays_in_data_and_is_not_held() {
+    fn a_released_blob_stays_in_data_and_is_not_found() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "a.txt", b"first");
@@ -1497,16 +1545,16 @@ mod tests {
 
         let opened = store.settle(Vec::new());
         assert!(old.host_exists());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert_eq!(opened.index.released, [entry]);
-        assert!(!store.held().host_exists());
+        assert!(!store.unclaimed().host_exists());
     }
 
     /// When the unlock marks a file missing for the first time, the index may
-    /// be older than the blobs: what it released is set aside, named by its
+    /// be older than the blobs: what it released is unclaimed, named by its
     /// record, and taken off the list. Nothing is deleted.
     #[test]
-    fn released_blobs_are_held_when_a_file_goes_missing_for_the_first_time() {
+    fn released_blobs_are_unclaimed_when_a_file_goes_missing_for_the_first_time() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "gone.txt", b"lost");
@@ -1538,10 +1586,13 @@ mod tests {
         );
         assert!(opened.index.released.is_empty());
         assert!(!only.host_exists());
-        assert_eq!(opened.index.held.len(), 1);
-        assert_eq!(opened.index.held[0].file.as_ref().unwrap().path, "a.txt");
+        assert_eq!(opened.index.unclaimed.len(), 1);
+        assert_eq!(
+            opened.index.unclaimed[0].file.as_ref().unwrap().path,
+            "a.txt"
+        );
 
-        // Missing before, it does not count again: nothing new is set aside.
+        // Missing before, it does not count again: nothing new is unclaimed.
         let mut opened = opened;
         flush_index(&store.dir, &mut opened).unwrap();
         assert!(!newly_missing(&store.dir, &opened.index));
@@ -1557,19 +1608,19 @@ mod tests {
         let parked = store.dir.join("parked");
         crate::host_fs::rename(&blob, &parked).unwrap();
         assert!(newly_missing(&store.dir, &opened.index));
-        assert!(!store.held().host_exists());
+        assert!(!store.unclaimed().host_exists());
         crate::host_fs::rename(&parked, &blob).unwrap();
         assert!(!newly_missing(&store.dir, &opened.index));
     }
 
     #[test]
-    fn a_held_blob_whose_key_copy_is_good_does_not_turn_the_pass_on() {
+    fn an_unclaimed_blob_whose_key_copy_is_good_does_not_turn_the_pass_on() {
         let store = Store::new();
         store.made_and_recorded();
         let opened = store.settle(Vec::new());
-        assert_eq!(opened.index.held.len(), 1);
+        assert_eq!(opened.index.unclaimed.len(), 1);
         assert!(!opened.index.key_copies_due);
-        let path = store.held().join(&opened.index.held[0].name);
+        let path = store.unclaimed().join(&opened.index.unclaimed[0].name);
         assert!(!key_copy_behind(&path, &opened.keys));
         // A blob of this vault behind the header turns it on.
         let mut bytes = crate::host_fs::read(&path).unwrap();
@@ -1579,10 +1630,10 @@ mod tests {
         assert!(key_copy_behind(&path, &opened.keys));
     }
 
-    /// Two held blobs carry the file's id: the one whose first chunk opens as
+    /// Two unclaimed blobs carry the file's id: the one whose first chunk opens as
     /// the file's goes back, though its number comes later.
     #[test]
-    fn the_held_blob_that_opens_as_the_file_goes_back_when_two_carry_its_id() {
+    fn the_unclaimed_blob_that_opens_as_the_file_goes_back_when_two_carry_its_id() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "a.txt", b"first");
@@ -1602,18 +1653,21 @@ mod tests {
         let first = blob.file_name().unwrap().to_str().unwrap().to_string();
         let id = first.strip_suffix(BLOB_FILE_SUFFIX).unwrap();
         let second = format!("{id}.2{BLOB_FILE_SUFFIX}");
-        crate::host_fs::create_dir_all(store.held()).unwrap();
-        crate::host_fs::write(store.held().join(&first), &older).unwrap();
-        crate::host_fs::rename(&blob, store.held().join(&second)).unwrap();
-        assert_eq!((held_number(&first), held_number(&second)), (1, 2));
+        crate::host_fs::create_dir_all(store.unclaimed()).unwrap();
+        crate::host_fs::write(store.unclaimed().join(&first), &older).unwrap();
+        crate::host_fs::rename(&blob, store.unclaimed().join(&second)).unwrap();
+        assert_eq!(
+            (unclaimed_number(&first), unclaimed_number(&second)),
+            (1, 2)
+        );
 
         let opened = store.settle(Vec::new());
         assert_eq!(store.read(&opened, "a.txt"), b"FIRST");
         assert_eq!(opened.index.find("a.txt").unwrap().problem, None);
-        assert!(!store.held().join(&second).host_exists());
+        assert!(!store.unclaimed().join(&second).host_exists());
         assert!(
-            store.held().join(&first).host_exists(),
-            "the older copy stays held"
+            store.unclaimed().join(&first).host_exists(),
+            "the older copy stays unclaimed"
         );
     }
 
@@ -1622,39 +1676,40 @@ mod tests {
         let store = Store::new();
         let blob = store.made_and_recorded();
         let id = blob.file_stem().unwrap().to_str().unwrap().to_string();
-        // Another file already used the first name, so the blob is held as
+        // Another file already used the first name, so the blob moves to `unclaimed/` as
         // `<id>.2.blob`.
         let first = format!("{id}{BLOB_FILE_SUFFIX}");
-        crate::host_fs::create_dir_all(store.held()).unwrap();
-        crate::host_fs::write(store.held().join(&first), vec![7u8; 64]).unwrap();
+        crate::host_fs::create_dir_all(store.unclaimed()).unwrap();
+        crate::host_fs::write(store.unclaimed().join(&first), vec![7u8; 64]).unwrap();
         let mut opened = store.settle(Vec::new());
-        let held = opened
+        let unclaimed = opened
             .index
-            .held
+            .unclaimed
             .iter()
             .find(|entry| entry.file.is_some())
             .unwrap()
             .clone();
-        assert_eq!(held.name, format!("{id}.2{BLOB_FILE_SUFFIX}"));
+        assert_eq!(unclaimed.name, format!("{id}.2{BLOB_FILE_SUFFIX}"));
         // The stray file goes, as the person's delete takes it.
-        crate::host_fs::remove_file(store.held().join(&first)).unwrap();
-        opened.index.held.retain(|entry| entry.name != first);
+        crate::host_fs::remove_file(store.unclaimed().join(&first)).unwrap();
+        opened.index.unclaimed.retain(|entry| entry.name != first);
         flush_index(&store.dir, &mut opened).unwrap();
-        // A restore moved it into `data/`, and its seal never came.
-        let mut restoring = opened.index.clone();
-        restore_held(&store.dir, &mut restoring, std::slice::from_ref(&held.name)).unwrap();
+        // A put back moved it into `data/`, and its seal never came.
+        let mut putting_back = opened.index.clone();
+        let names = std::slice::from_ref(&unclaimed.name);
+        put_back_unclaimed(&store.dir, &mut putting_back, names).unwrap();
         assert!(blob.host_exists());
 
         let opened = store.settle(Vec::new());
         assert!(!blob.host_exists());
-        assert_eq!(opened.index.held, vec![held.clone()]);
-        assert!(store.held().join(&held.name).host_exists());
+        assert_eq!(opened.index.unclaimed, vec![unclaimed.clone()]);
+        assert!(store.unclaimed().join(&unclaimed.name).host_exists());
     }
 
     /// Nobody reviews the app's own file: the walk lists it as released by
-    /// its name in `held/`, and asks for the seal that takes it out.
+    /// its name in `unclaimed/`, and asks for the seal that takes it out.
     #[test]
-    fn a_held_blob_of_an_internal_file_is_listed_as_released() {
+    fn an_unclaimed_blob_of_an_internal_file_is_listed_as_released() {
         let store = Store::new();
         let mut opened = store.open();
         store.write(&mut opened, "a.txt", b"first");
@@ -1673,10 +1728,10 @@ mod tests {
         store.put_index(&previous);
 
         let mut opened = store.open();
-        let changed = settle_held(&store.dir, &opened.keys, &mut opened.index, &Vec::new);
+        let changed = settle_unclaimed(&store.dir, &opened.keys, &mut opened.index, &Vec::new);
         assert!(changed, "the walk asks for a seal");
         assert!(!layout.host_exists());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert_eq!(
             opened.index.released,
             [ReleasedBlob {
@@ -1684,13 +1739,13 @@ mod tests {
                 layout: None,
             }]
         );
-        assert!(store.held().join(&name).host_exists());
+        assert!(store.unclaimed().join(&name).host_exists());
 
         // The next unlock before that seal leaves it listed, and records
         // nothing to review.
         flush_index(&store.dir, &mut opened).unwrap();
         let opened = store.settle(Vec::new());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert_eq!(opened.index.released.len(), 1);
     }
 
@@ -1702,11 +1757,11 @@ mod tests {
         crate::host_fs::write(&piece, vec![7u8; 64]).unwrap();
         let mut opened = store.settle(Vec::new());
         flush_index(&store.dir, &mut opened).unwrap();
-        let name = opened.index.held[0].name.clone();
-        crate::host_fs::remove_file(store.held().join(name)).unwrap();
+        let name = opened.index.unclaimed[0].name.clone();
+        crate::host_fs::remove_file(store.unclaimed().join(name)).unwrap();
 
         let opened = store.settle(Vec::new());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
     }
 
     #[cfg(unix)]
@@ -1726,14 +1781,17 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), &shard_link).unwrap();
 
         let opened = store.settle(Vec::new());
-        assert!(opened.index.held.is_empty());
-        assert!(victim.exists(), "outside file must not be moved to held/");
+        assert!(opened.index.unclaimed.is_empty());
+        assert!(
+            victim.exists(),
+            "outside file must not be moved to unclaimed/"
+        );
         assert_eq!(std::fs::read(&victim).unwrap(), b"outside-victim-bytes");
     }
 
     #[cfg(unix)]
     #[test]
-    fn symlinked_held_dir_is_not_traversed_or_written() {
+    fn symlinked_unclaimed_dir_is_not_traversed_or_written() {
         let store = Store::new();
         let outside = tempfile::tempdir().unwrap();
         let outside_blob = outside.path().join(format!(
@@ -1741,19 +1799,19 @@ mod tests {
         ));
         std::fs::write(&outside_blob, b"outside-file").unwrap();
 
-        std::os::unix::fs::symlink(outside.path(), store.held()).unwrap();
+        std::os::unix::fs::symlink(outside.path(), store.unclaimed()).unwrap();
 
         let piece = blob_path(&store.dir, "00000000-0000-4000-8000-000000000088").unwrap();
         crate::host_fs::create_dir_all(piece.parent().unwrap()).unwrap();
         crate::host_fs::write(&piece, vec![5u8; 32]).unwrap();
 
         let opened = store.settle(Vec::new());
-        assert!(opened.index.held.is_empty());
+        assert!(opened.index.unclaimed.is_empty());
         assert!(
             piece.exists(),
-            "unnamed blob must not be moved through symlinked held/"
+            "unnamed blob must not be moved through symlinked unclaimed/"
         );
-        assert_eq!(held_disk_bytes(&store.dir).unwrap(), 0);
+        assert_eq!(unclaimed_disk_bytes(&store.dir).unwrap(), 0);
         assert!(outside_blob.exists());
     }
 }

@@ -48,7 +48,7 @@ export function useDataFolderCopy(onStopRefused: (error: unknown) => void) {
     const current = runningRef.current;
     if (!current || current.stoppingSince !== null) return;
     commit({ ...current, stoppingSince: Date.now() });
-    void jobs.cancel(current.id, "user").catch((error: unknown) => {
+    void jobs.stop(current.id, "user").catch((error: unknown) => {
       if (runningRef.current?.id !== current.id) return;
       commit({ ...current, stoppingSince: null });
       onStopRefusedRef.current(error);

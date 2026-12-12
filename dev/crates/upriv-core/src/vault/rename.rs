@@ -111,9 +111,7 @@ fn allocate_id(root: &VaultRoot, old_id: &str, display_name: &str) -> Result<Str
 pub(super) fn patch_last_opened(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<bool> {
     let loaded = match load_app_settings_at(root.root()) {
         Ok(loaded) => loaded,
-        Err(UprivError::VaultRootNotFound(_)) | Err(UprivError::VaultRootIncomplete { .. }) => {
-            return Ok(false);
-        }
+        Err(UprivError::VaultRootNotFound(_)) => return Ok(false),
         Err(error) => return Err(error),
     };
     if loaded.settings.app.last_opened_vault.trim() != old_id {
@@ -215,6 +213,7 @@ pub fn rename_vault(
 
     with_vault_registry_lock(|| {
         refuse_if_busy(&old_dir)?;
+        super::refuse_newer_vault_files(root, &old_dir)?;
         super::delete::refuse_deleting(&old_dir)?;
         // The core of an app that went away may still be closing it, in the
         // folder a rename would move.
@@ -293,6 +292,7 @@ pub fn rename_vault(
                     Err(rollback) => Err(combine_migrate_and_rollback(&old_dir, error, rollback)),
                 };
             }
+            super::persistence::move_skipped_hash(&old_dir, &new_dir);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
             Ok(())
         })?;
@@ -400,6 +400,22 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn a_skipped_seal_moves_only_after_a_successful_rename() {
+        use crate::vault::persistence::{remember_skipped_hash, skipped_hash};
+        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let old = root.vault_dir("notes").unwrap();
+        let new = root.vault_dir("work-docs").unwrap();
+        remember_skipped_hash(&old, "sealed".into());
+        set_rename_fail_at(Some("after_groups"));
+        assert!(rename_vault(&root, "notes", "Work Docs").is_err());
+        assert_eq!(skipped_hash(&old).as_deref(), Some("sealed"));
+        assert_eq!(skipped_hash(&new), None);
+        rename_vault(&root, "notes", "Work Docs").unwrap();
+        assert_eq!(skipped_hash(&old), None);
+        assert_eq!(skipped_hash(&new).as_deref(), Some("sealed"));
+    }
+
+    #[test]
     fn rename_migrates_folder_and_groups() {
         let (_tmp, root) = vault_root_with(&[
             VaultSpec::encrypted("notes", "Notes", 1),
@@ -428,8 +444,8 @@ mode = "encrypted_dir"
 
         let known = known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
-        let work = groups.groups.iter().find(|g| g.id == "work").unwrap();
-        assert_eq!(work.grouped_vaults, vec!["work-docs", "other"]);
+        let work = groups.iter().find(|g| g.id == "work").unwrap();
+        assert_eq!(work.vaults, vec!["work-docs", "other"]);
     }
 
     #[test]
@@ -529,8 +545,8 @@ mode = "encrypted_dir"
         assert_eq!(cfg.vault.display_name, "Notes");
         let known = known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
-        let work = groups.groups.iter().find(|g| g.id == "work").unwrap();
-        assert_eq!(work.grouped_vaults, vec!["notes", "other"]);
+        let work = groups.iter().find(|g| g.id == "work").unwrap();
+        assert_eq!(work.vaults, vec!["notes", "other"]);
     }
 
     #[test]

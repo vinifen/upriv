@@ -14,7 +14,6 @@ mod chunk;
 mod erasing;
 mod footprint;
 mod header;
-mod held;
 mod index;
 mod kdf;
 mod key_copy;
@@ -27,6 +26,7 @@ mod portable;
 mod record;
 mod storage;
 mod tree;
+mod unclaimed;
 mod unlock;
 
 use std::path::Path;
@@ -40,7 +40,7 @@ use crate::vault::wipe::PreviousCopies;
 pub(crate) use chunk::imported_node;
 pub(crate) use chunk::{
     blob_file_id, blob_path, blobs_need_pack, chunk_count, chunk_layout, convert_files,
-    convert_held_blob, dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids,
+    convert_unclaimed_blob, dead_spans, flush_made_blob, layout_ranges, mutation_blob_ids,
     pack_blob_waste, read_file_chunks_keeping, read_logical_range_keeping, record_imported_file,
     recorded_ranges, seal_import_chunk, slot_ranges, slot_runs, BlobPackMode, BlobSpans,
     ChunkBlobMutation, DeadSpans, ImportBlob, KnownShards, PendingChunkWrites, RecordsDue,
@@ -57,21 +57,18 @@ pub(crate) use erasing::{
 pub(crate) use footprint::{largest_storable, stored_bytes};
 pub use header::{
     create_header, ensure_danger_notice, header_bytes, load_header, HeaderBlock, HeaderKdf,
-    VaultHeader, CHUNK_SIZE, FORMAT_VERSION, HEADER_DIR_NAME, HEADER_FILE_NAME,
-    STORE_DANGER_FILE_NAME,
+    VaultHeader, CHUNK_SIZE, HEADER_DIR_NAME, HEADER_FILE_NAME, STORE_DANGER_FILE_NAME,
+    STORE_FORMAT_VERSION,
 };
-pub(crate) use header::{parse_header_bytes, read_header_files, save_header, HeaderRead};
-#[cfg(test)]
-pub(crate) use held::held_blob_paths;
-pub(crate) use held::{
-    held_blob_id, held_dir, held_disk_bytes, newly_missing, remove_empty_held, restore_held,
-    settle_held,
+pub(crate) use header::{
+    parse_header_bytes, read_header_files, refuse_newer_header, refuse_newer_header_files,
+    save_header, HeaderRead, HEADER_COPY_FILE_NAME,
 };
 pub(crate) use index::{index_file_hash, sha256_hex, INDEX_FILE_PART};
 pub use index::{
-    sealed_index_bytes, BlobLayout, ChunkList, ChunkVersion, ContentDigest, FileProblem, HeldBlob,
-    ReleasedBlob, Sealed, TrustedUnlockedFolders, VaultIndex, VaultNode, DATA_DIR_NAME,
-    INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
+    sealed_index_bytes, BlobLayout, ChunkList, ChunkVersion, ContentDigest, FileProblem,
+    ReleasedBlob, Sealed, TrustedUnlockedFolders, UnclaimedBlob, VaultIndex, VaultNode,
+    DATA_DIR_NAME, INDEX_COPY_FILE_NAME, INDEX_DIR_NAME, INDEX_FILE_NAME,
 };
 #[cfg(test)]
 pub(crate) use kdf::flip_derived_keks;
@@ -111,6 +108,12 @@ pub use tree::{
     unique_folder_name, INTERNAL_WORKSPACE_FILE, LOGICAL_NAME_MAX, META_DIR, PLAIN_RESERVED_PREFIX,
 };
 pub(crate) use tree::{first_free, join_name};
+#[cfg(test)]
+pub(crate) use unclaimed::unclaimed_blob_paths;
+pub(crate) use unclaimed::{
+    newly_missing, put_back_unclaimed, remove_empty_unclaimed, settle_unclaimed, unclaimed_blob_id,
+    unclaimed_dir, unclaimed_disk_bytes,
+};
 pub(crate) use unlock::{
     key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, OpenedHeader,
     PendingChange, PendingSide, Unlock,
@@ -245,7 +248,7 @@ pub(crate) fn create_seeded_store_with_trust(
 /// of [`unlock`]. A pending password change is refused with
 /// [`UprivError::PasswordChangeInterrupted`]: only an open and a rebuild settle
 /// one. `data/` stays as it is: the unlocks that go on to change the store
-/// match its blobs with the index ([`settle_held`]). A twin file it writes
+/// match its blobs with the index ([`settle_unclaimed`]). A twin file it writes
 /// again replaces the old one with its bytes left as they are.
 ///
 /// Bypasses the in-app unlock throttle on purpose (library API). `open_vault` is
@@ -263,9 +266,13 @@ pub fn open_store(store_dir: impl AsRef<Path>, password: &[u8]) -> Result<Opened
     }
 }
 
-/// The unlock effort of the newest header of `store_dir` ([`probe_header`]).
+/// The unlock effort of the newest header of `store_dir` ([`probe_header`]);
+/// none from a header a newer Upriv wrote.
 pub fn probe_kdf_cost(store_dir: impl AsRef<Path>) -> Option<KdfCost> {
-    probe_header(store_dir).and_then(|probe| probe.kdf_cost)
+    probe_header(store_dir)
+        .ok()
+        .flatten()
+        .and_then(|probe| probe.kdf_cost)
 }
 
 /// Where a vault's password change stands, as its header says in the clear.
@@ -293,18 +300,23 @@ pub struct HeaderProbe {
 }
 
 /// Read both header files of `store_dir` and describe the newest by
-/// generation ([`HeaderProbe`]). `None` when no header file parses. Nothing
-/// is written.
-pub fn probe_header(store_dir: impl AsRef<Path>) -> Option<HeaderProbe> {
+/// generation ([`HeaderProbe`]). `None` when no header file parses, and
+/// [`UprivError::FileTooNew`] when either is a newer Upriv's. Nothing is
+/// written.
+pub fn probe_header(store_dir: impl AsRef<Path>) -> Result<Option<HeaderProbe>> {
     let files = read_header_files(store_dir.as_ref());
+    refuse_newer_header(&files)?;
     let headers: Vec<&VaultHeader> = files
         .iter()
         .filter_map(HeaderRead::present)
         .filter_map(|file| file.header.as_ref().ok())
         .collect();
-    let newest = headers
+    let Some(newest) = headers
         .iter()
-        .max_by_key(|header| header.newest_generation())?;
+        .max_by_key(|header| header.newest_generation())
+    else {
+        return Ok(None);
+    };
     let top = &newest.top;
     let password_change = if headers.iter().any(|header| header.change.is_some()) {
         PasswordChangeState::Pending
@@ -313,11 +325,11 @@ pub fn probe_header(store_dir: impl AsRef<Path>) -> Option<HeaderProbe> {
     } else {
         PasswordChangeState::None
     };
-    Some(HeaderProbe {
+    Ok(Some(HeaderProbe {
         kdf_cost: newest.kdf_cost(),
         keys: top.key_ids.len(),
         password_change,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -783,18 +795,44 @@ mod tests {
         }
     }
 
+    /// A header file a newer Upriv wrote, both or only one, stops the unlock
+    /// before any key is derived: nothing is written, the twin at this
+    /// Upriv's number included.
     #[test]
-    fn unknown_version_fails_closed() {
+    fn a_header_at_a_higher_number_needs_a_newer_upriv() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
         create_empty_store(&dir, b"pw-ok-ok", FAST_KDF).unwrap();
-        patch_both_headers(&dir, |header| {
-            header["format_version"] = serde_json::json!(99);
-        });
+        let primary = header::VaultHeader::path(&dir);
+        let copy = header::VaultHeader::copy_path(&dir);
+        let original = crate::host_fs::read(&copy).unwrap();
+        let mut newer: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        newer["format_version"] = serde_json::json!(2);
+        let newer = serde_json::to_vec(&newer).unwrap();
+
+        crate::host_fs::write(&primary, &newer).unwrap();
+        crate::host_fs::write(&copy, &newer).unwrap();
+        let derived = crate::store::kdf::derive_count();
+        let refused = |result: Result<OpenedStore>| {
+            matches!(
+                result,
+                Err(UprivError::FileTooNew {
+                    file: crate::config::tolerant::FileKind::Header,
+                    format_version: 2
+                })
+            )
+        };
+        assert!(refused(open_store(&dir, b"pw-ok-ok")));
         assert!(matches!(
-            open_store(&dir, b"pw-ok-ok"),
-            Err(UprivError::VaultHeaderUnreadable)
+            probe_header(&dir),
+            Err(UprivError::FileTooNew { .. })
         ));
+
+        crate::host_fs::write(&copy, &original).unwrap();
+        assert!(refused(open_store(&dir, b"pw-ok-ok")));
+        assert_eq!(crate::store::kdf::derive_count(), derived);
+        assert_eq!(crate::host_fs::read(&primary).unwrap(), newer);
+        assert_eq!(crate::host_fs::read(&copy).unwrap(), original);
     }
 
     #[test]

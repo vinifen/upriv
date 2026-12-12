@@ -116,10 +116,17 @@ export function VaultRowActions({
         show(t(mobileErrorI18nKey(error, "modal.file_manager.toast.open_system_failed")));
       });
   }, [fs, recheckOsFolder, show, t, vault.id]);
-  const canExport = vaultService.canExportVault && vaultExportMenuShown(vault, pipelineListStatus);
-  const canImportInto =
-    vaultService.canImportInto && vaultImportIntoMenuShown(vault, pipelineListStatus);
+  // A newer Upriv's file leaves the row only Info.
   const controls = vaultRowControls(vault, pipelineListStatus);
+  const canExport =
+    vaultService.canExportVault &&
+    vaultExportMenuShown(vault, pipelineListStatus) &&
+    !controls.tooNew;
+  const canImportInto =
+    vaultService.canImportInto &&
+    vaultImportIntoMenuShown(vault, pipelineListStatus) &&
+    !controls.tooNew;
+  const settingsEntries = vaultSettingsMenuEntries(vault, pipelineListStatus);
   const closeNowOffered = vaultCloseNowOffered(listStatus, vault.id, pipelineListStatus);
   const deleteNowOffered = vaultDeleteNowOffered(vault, listStatus, pipelineListStatus);
 
@@ -155,7 +162,7 @@ export function VaultRowActions({
             />
           }
         >
-          {includeLockAction && (isOpen || canUnlock) ? (
+          {includeLockAction && (isOpen || canUnlock) && !controls.tooNew ? (
             <MenuActionItem
               icon={isOpen ? "lock" : "lock-open"}
               label={isOpen ? t("action.lock") : t("action.unlock")}
@@ -197,16 +204,18 @@ export function VaultRowActions({
               onPress={() => onOpenImportInto(vault)}
             />
           ) : null}
-          <MenuActionItem
-            icon="archive"
-            label={t("action.backups")}
-            disabled={controls.moreMenuBlocked}
-            onPress={() => onOpenBackups(vault)}
-          />
+          {controls.tooNew ? null : (
+            <MenuActionItem
+              icon="archive"
+              label={t("action.backups")}
+              disabled={controls.moreMenuBlocked}
+              onPress={() => onOpenBackups(vault)}
+            />
+          )}
           {isOpen || closeNowOffered ? (
             <MenuActionItem
               icon="lock"
-              label={t("action.close_now")}
+              label={t("action.lock_now")}
               onPress={() => onCloseNow(vault)}
             />
           ) : null}
@@ -225,7 +234,7 @@ export function VaultRowActions({
           />
         </DropdownPanel>
       ) : null}
-      {showVaultSettings ? (
+      {showVaultSettings && settingsEntries.length > 0 ? (
         <DropdownPanel
           label={t("action.settings")}
           heading={t("action.settings")}
@@ -241,7 +250,7 @@ export function VaultRowActions({
             />
           }
         >
-          {vaultSettingsMenuEntries(vault, pipelineListStatus).map((entry) => (
+          {settingsEntries.map((entry) => (
             <MenuActionItem
               key={entry}
               icon={VAULT_SETTINGS_MENU_ICON[entry]}

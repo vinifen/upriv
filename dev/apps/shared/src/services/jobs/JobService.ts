@@ -15,11 +15,11 @@ export interface JobService {
    */
   status(job: string): Promise<JobProgress | null>;
   /**
-   * Stop the job. Its request rejects with `job_cancelled` and leaves nothing
+   * Stop the job. Its request rejects with `job_stopped` and leaves nothing
    * behind. A job still waiting to start ends as soon as it starts. Rejects
    * with `job_not_stoppable` once the job is in its last step. Core logs `by`.
    */
-  cancel(job: string, by: JobStopBy): Promise<void>;
+  stop(job: string, by: JobStopBy): Promise<void>;
   /**
    * Stop only the backup the job writes before its change (a password
    * change's Back up first): the backup ends with no zip left, and the job

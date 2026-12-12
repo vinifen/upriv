@@ -19,6 +19,7 @@ import {
   rpcLogEvent,
   rpcLogGet,
   rpcLogList,
+  rpcQuarantinedFileList,
   rpcVaultRootResolve,
 } from "@/lib/rpc";
 import { nativeVaultGroupService } from "./vaultGroupService";
@@ -29,6 +30,8 @@ import { nativeBackupService } from "./backupService";
 import { nativeClipboardService } from "./clipboardService";
 import { nativeDataFolderService } from "./dataFolderService";
 import { nativeDeviceService } from "./deviceService";
+import { nativeFileNoticeFeed } from "./fileNoticeFeed";
+import { nativeTooNewStore } from "./tooNewStore";
 import { mountDeviceTrees } from "./deviceTrees";
 import { nativeFolderListService } from "./folderListService";
 import { nativeJobService } from "./jobService";
@@ -115,16 +118,19 @@ function createNativeVaultRootService(): VaultRootService {
     async resolve(options) {
       await mountSelectedDataFolder();
       const result = await rpcVaultRootResolve(options);
+      nativeFileNoticeFeed.push(result.fileNotices);
+      nativeTooNewStore.set(result.tooNew);
       if (result.status === "found") await mountDeviceTrees();
       return result.status === "found" && result.source !== "explicit"
         ? { ...result, rootPath: shownRoot(result.rootPath) }
         : result;
     },
 
-    list: (options) => rpcDataFolderList(options?.newList ?? false),
+    list: () => rpcDataFolderList(),
 
     // The data folder's tree is mounted by the resolve that found it.
     size: () => rpcDataFolderSize(),
+    quarantinedFiles: (vaultId) => rpcQuarantinedFileList(vaultId),
 
     async status(path) {
       if (path !== null) {
@@ -139,7 +145,7 @@ function createNativeVaultRootService(): VaultRootService {
     },
 
     async apply(request) {
-      const view = await rpcDataFolderList(request.newList ?? false);
+      const view = await rpcDataFolderList();
       const target = selectedDataFolder(view.groups, await phoneDeviceId(), request.changes);
       const previous = mountedDataFolder();
       if (target?.kind === "default") await mountDefaultDataFolder();
@@ -203,5 +209,7 @@ export function createNativeServices(): AppServices {
     createVault: nativeCreateVaultService,
     vaultSecurity: nativeVaultSecurityService,
     clipboard: nativeClipboardService,
+    fileNotices: nativeFileNoticeFeed,
+    tooNew: nativeTooNewStore,
   };
 }

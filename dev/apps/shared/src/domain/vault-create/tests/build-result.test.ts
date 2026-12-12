@@ -10,8 +10,6 @@ describe("buildCreateVaultResult", () => {
         displayName: "My Vault",
         storage: { mode: "upriv_plain", plain_files: "chosen" },
         security: {
-          wipe_passes: 1,
-          wipe_pattern: "random",
           overwrite: "keys",
           hide_sizes: true,
         },
@@ -143,30 +141,23 @@ describe("buildCreateVaultResult", () => {
     expect(result.groupAssignment).toEqual({ kind: "create", displayName: "Work Notes" });
   });
 
-  it("keeps wipe and seven_zip values from the draft", () => {
+  it("keeps the overwriting and seven_zip values from the draft", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         security: {
-          wipe_passes: 3,
-          wipe_pattern: "zeros",
           overwrite: "all",
           hide_sizes: false,
         },
         seven_zip: {
           encrypt_file_names: false,
-          archive_mode: "compress_encrypt",
-          compression_level: 9,
-          solid: true,
+          compression: "high",
         },
       }),
       [],
     );
-    expect(result.settings.security.wipe_passes).toBe(3);
-    expect(result.settings.security.wipe_pattern).toBe("zeros");
     expect(result.settings.security.overwrite).toBe("all");
     expect(result.settings.security.hide_sizes).toBe(false);
-    expect(result.settings.seven_zip.compression_level).toBe(9);
-    expect(result.settings.seven_zip.solid).toBe(true);
+    expect(result.settings.seven_zip.compression).toBe("high");
     expect(result.settings.seven_zip.encrypt_file_names).toBe(false);
   });
 });

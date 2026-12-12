@@ -13,6 +13,7 @@ import {
   vaultRowWorkClock,
   vaultStatusLabelKey,
   VAULT_ROW_DENSITY,
+  type PlainRecordForget,
   type VaultListItem,
   type VaultListViewMode,
   type VaultSettingsAreaId,
@@ -83,7 +84,7 @@ interface VaultRowProps {
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
   /** Forget a plain-text folder on record. */
-  onPlainRecordForget: (vault: VaultListItem, token: string) => void;
+  onPlainRecordForget: (vault: VaultListItem, forget: PlainRecordForget) => void;
 }
 
 export function VaultRow({
@@ -135,11 +136,17 @@ export function VaultRow({
   const lastAccessedText =
     variant === "block" || comfortable ? lastAccessedLabel : lastAccessedWhen;
   const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
-  const role = vaultRowButtonRole(status, work, isVaultDeleteUnfinished(vault, pipelineListStatus));
+  const controls = vaultRowControls(vault, pipelineListStatus);
+  const role = vaultRowButtonRole(
+    status,
+    work,
+    isVaultDeleteUnfinished(vault, pipelineListStatus),
+    controls.tooNew,
+  );
   const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
   const claimTouch = () => claimRowArmTouch(vault.id);
   const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus);
+  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus, controls.tooNew);
   const activateRow = () => {
     if (isDragging || rowClick === null) return;
     switch (rowClick) {
@@ -192,7 +199,7 @@ export function VaultRow({
     />
   );
   const showGrip = dragEnabled;
-  const gripDisabled = vaultRowControls(vault, pipelineListStatus).dragBlocked;
+  const gripDisabled = controls.dragBlocked;
   const iconTone = vaultStatusIconColors(status, colors);
   const letters = vaultDisplayLetters(vault.displayName);
   const avatarSize = variant === "block" ? 36 : density.icon;

@@ -6,27 +6,27 @@ describe("parseVaultDiskUsage", () => {
     expect(
       parseVaultDiskUsage({
         storeBytes: 2048,
-        heldBytes: 64,
+        unclaimedBytes: 64,
         filesBytes: 1500,
         erasingItems: 2,
         erasingBytes: 300,
       }),
     ).toEqual({
       storeBytes: 2048,
-      heldBytes: 64,
+      unclaimedBytes: 64,
       filesBytes: 1500,
       erasing: { items: 2, bytes: 300 },
     });
   });
 
   it("reads counts it lacks as zero, and refuses an answer with no sizes", () => {
-    expect(parseVaultDiskUsage({ storeBytes: 1, heldBytes: 0, filesBytes: null })).toEqual({
+    expect(parseVaultDiskUsage({ storeBytes: 1, unclaimedBytes: 0, filesBytes: null })).toEqual({
       storeBytes: 1,
-      heldBytes: 0,
+      unclaimedBytes: 0,
       filesBytes: null,
       erasing: { items: 0, bytes: 0 },
     });
-    expect(parseVaultDiskUsage({ heldBytes: 0 })).toBeNull();
+    expect(parseVaultDiskUsage({ unclaimedBytes: 0 })).toBeNull();
     expect(parseVaultDiskUsage(null)).toBeNull();
   });
 });

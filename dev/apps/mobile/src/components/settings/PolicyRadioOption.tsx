@@ -33,8 +33,9 @@ interface PolicyRadioOptionProps {
   badge?: PolicyRadioBadge | readonly PolicyRadioBadge[];
   tone?: Tone;
   /**
-   * Yellow/amber border while this option still needs follow-up config
-   * (e.g. vault-root incomplete policy). Overrides the accent border when checked.
+   * Yellow/amber border while this option still needs its step (a folder not
+   * picked yet, a name that cannot be used). Overrides the accent border when
+   * checked.
    */
   attention?: boolean;
   /**
@@ -83,8 +84,8 @@ function policyRadioBadgeColors(
 /**
  * RN parity for the desktop `PolicyRadioOption`.
  *
- * Card-styled radio: checked uses an accent border; `attention` (unresolved
- * incomplete-replace) overrides that with amber. Risk tones tint the fill and
+ * Card-styled radio: checked uses an accent border; `attention` (a step still
+ * missing) overrides that with amber. Risk tones tint the fill and
  * title only — idle outline stays `outline-variant`, same as desktop.
  */
 export function PolicyRadioOption({

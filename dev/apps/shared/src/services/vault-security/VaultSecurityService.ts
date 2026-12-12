@@ -51,8 +51,8 @@ export interface RebuildVaultInput {
  * so callers can map it through `errorDisplayI18nKey`.
  *
  * The changes and Finish need the vault closed. Each is a job: a stop before
- * its last step rejects with `job_cancelled` and leaves the vault as it was;
- * in that step `job_cancel` refuses (`job_not_stoppable`). A stop
+ * its last step rejects with `job_stopped` and leaves the vault as it was;
+ * in that step `job_stop` refuses (`job_not_stoppable`). A stop
  * during the pass that follows is not a cancel: the answer says the key copies
  * wait (`keyCopies: "waiting"`). Expo Go uses the mock, which does not touch
  * a real `store/`.
@@ -66,7 +66,7 @@ export interface VaultSecurityService {
   changePassword(vaultId: string, input: ChangeVaultPasswordInput): Promise<PasswordChangeResult>;
   /**
    * Rewrite the files an unfinished password change left on earlier keys
-   * (`vault_password_change_finish`).
+   * (`vault_change_password_finish`).
    */
   finishPasswordChange(
     vaultId: string,
@@ -96,7 +96,7 @@ export interface VaultSecurityService {
   /**
    * Rebuild a closed vault from its files (`vault_rebuild`): the header from
    * their key copies, the list of files from their records and the backups. A
-   * vault whose header and index open is refused (`vault_index_readable`).
+   * vault whose header and index open is refused (`vault_rebuild_not_needed`).
    */
   rebuildIndex(vaultId: string, input: RebuildVaultInput): Promise<VaultRebuildResult>;
   /** Generate a random password in `upriv-core` using the OS CSPRNG (`password_generate`). */

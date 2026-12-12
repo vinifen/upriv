@@ -25,6 +25,7 @@ function section(
   entries: VaultBackupEntry[],
   status: VaultBackupSection["status"] = "ok",
   deleting: VaultBackupSection["deleting"] = [],
+  tooNewCount = 0,
 ): VaultBackupSection {
   return {
     folder,
@@ -33,6 +34,7 @@ function section(
     device: null,
     status,
     entries,
+    tooNewCount,
     deleting,
   };
 }
@@ -72,6 +74,15 @@ describe("backupListSections", () => {
     expect(sections.map((one) => one.id)).toEqual(["f1"]);
     expect(sections[0].keys).toEqual([]);
     expect(sections[0].deleting).toEqual([unfinished]);
+  });
+
+  it("shows a folder whose zips are all a newer Upriv's, with their count", () => {
+    const sections = backupListSections({
+      sections: [section("data", []), section("f1", [], "ok", [], 2)],
+    });
+    expect(sections.map((one) => one.id)).toEqual(["f1"]);
+    expect(sections[0].keys).toEqual([]);
+    expect(sections[0].tooNewCount).toBe(2);
   });
 });
 

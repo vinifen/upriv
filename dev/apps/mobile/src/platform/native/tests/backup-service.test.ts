@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const WRITTEN = { path: "/upriv-saf-tree/k1/upriv-backups-notes.zip", size: 4096 };
+const WRITTEN = { path: "/upriv-saf-tree/k1/notes-backups.zip", size: 4096 };
 const PICKED = "content://com.android.externalstorage.documents/tree/primary%3ADownload";
 const MOUNTED = "/upriv-saf-tree/k1";
 
@@ -14,9 +14,9 @@ vi.mock("@/lib/rpc", () => ({
   rpcBackupExport: mocks.rpcBackupExport,
   rpcBackupFolderForget: vi.fn(),
   rpcBackupList: vi.fn(),
-  rpcBackupPromote: vi.fn(),
   rpcBackupRename: vi.fn(),
   rpcBackupSave: vi.fn(),
+  rpcBackupWrite: vi.fn(),
 }));
 
 vi.mock("../pickedTrees", () => ({

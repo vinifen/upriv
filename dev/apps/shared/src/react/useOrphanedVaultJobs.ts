@@ -141,7 +141,7 @@ export function useOrphanedVaultJobs(
           },
         };
       });
-      void jobs.cancel(jobId, "user").catch((error: unknown) => {
+      void jobs.stop(jobId, "user").catch((error: unknown) => {
         setTracked((prev) => {
           const existing = prev[jobId];
           if (!existing) return prev;

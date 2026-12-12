@@ -31,8 +31,8 @@
 //!    the import made ([`drop_landed`]). A failure, the chosen item no
 //!    longer answering among them (`ImportSourceGone`), ends it the same way
 //!    and answers the error. A seal
-//!    that fails lets the session go as a crash would, so the next unlock sets
-//!    aside, named, what no seal named. A stop from a quit leaves the close to
+//!    that fails lets the session go as a crash would, so the next unlock
+//!    finds unclaimed, named, what no seal named. A stop from a quit leaves the close to
 //!    the quit's close of every vault.
 //!
 //! Nothing is deleted: the vault keeps the files that got in, and it never
@@ -119,6 +119,7 @@ pub fn import_into_vault(
         if load_vault_config(&vault_dir).is_ok_and(|config| config.importing.is_some()) {
             return Err(UprivError::VaultImportUnfinished);
         }
+        super::refuse_newer_vault_files(root, &vault_dir)?;
         let mut planned = plan_os_path(chosen.path, ChosenName::Kept(chosen.name))?;
         if crate::store::is_plain_internal(planned.landing_name()) {
             return Err(UprivError::VaultStoreInvalid {
@@ -203,11 +204,11 @@ fn end_import(
             let _ = job.final_step();
             (unreadable, false, 0)
         }
-        Err(UprivError::JobCancelled) if quitting => {
+        Err(UprivError::JobStopped) if quitting => {
             log_event(LogLevel::Info, "vault_import_cut_off", &[("id", vault_id)]);
-            return Err(UprivError::JobCancelled);
+            return Err(UprivError::JobStopped);
         }
-        Err(UprivError::JobCancelled) => (ImportUnreadable::default(), true, 0),
+        Err(UprivError::JobStopped) => (ImportUnreadable::default(), true, 0),
         Err(error) => {
             // The failure is what the person needs to hear; a close that
             // fails too leaves the session for the quit or the next launch.
@@ -730,7 +731,7 @@ mod tests {
         let places = tmp.path().join("places");
         fs::create_dir_all(&places).unwrap();
         let mut config = quiet_config("notes", "Notes");
-        config.unlocked_folder.encrypted = EncryptedSwitch::On;
+        config.unlocked_folder.when_encrypted = EncryptedSwitch::On;
         unlocked_rows(&mut config, &[&places]);
         create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
         staged(&root, &["a.txt"]);
@@ -764,7 +765,7 @@ mod tests {
             &root,
             "notes",
             album_landed(),
-            Err(UprivError::JobCancelled),
+            Err(UprivError::JobStopped),
             false,
             &job,
         )
@@ -823,7 +824,7 @@ mod tests {
             &root,
             "notes",
             album_landed(),
-            Err(UprivError::JobCancelled),
+            Err(UprivError::JobStopped),
             false,
             &job,
         )
@@ -861,11 +862,11 @@ mod tests {
             &root,
             "notes",
             album_landed(),
-            Err(UprivError::JobCancelled),
+            Err(UprivError::JobStopped),
             true,
             &Job::untracked(),
         );
-        assert!(matches!(cut, Err(UprivError::JobCancelled)), "{cut:?}");
+        assert!(matches!(cut, Err(UprivError::JobStopped)), "{cut:?}");
         assert_eq!(session(&root), Some("importing"));
 
         assert_eq!(close_all_vaults(&root).unwrap(), ["notes"]);
@@ -876,14 +877,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_seal_that_fails_lets_the_vault_go_as_a_crash_would_and_nothing_is_lost() {
-        use crate::vault::fs::{fs_held_list, fs_held_restore};
+        use crate::vault::fs::{fs_unclaimed_list, fs_unclaimed_put_back};
         use std::os::unix::fs::PermissionsExt;
         if crate::test_support::running_as_root() {
             return;
         }
         for failure in [
             None,
-            Some(UprivError::JobCancelled),
+            Some(UprivError::JobStopped),
             Some(crate::test_support::short_of_ram()),
         ] {
             let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
@@ -908,12 +909,12 @@ mod tests {
             assert!(ended.is_err());
             assert_eq!(session(&root), Some("recovery"), "a dirty close");
 
-            // The next unlock sets aside, named, what no seal named.
+            // The next unlock finds unclaimed, named, what no seal named.
             open_vault(&root, "notes", PW).unwrap();
-            let held = fs_held_list(&root, "notes").unwrap();
-            assert_eq!(held.len(), 1);
-            assert_eq!(held[0].file.as_ref().unwrap().path, "/Album/a.txt");
-            fs_held_restore(&root, "notes", &[held[0].name.clone()]).unwrap();
+            let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+            assert_eq!(unclaimed.len(), 1);
+            assert_eq!(unclaimed[0].file.as_ref().unwrap().path, "/Album/a.txt");
+            fs_unclaimed_put_back(&root, "notes", &[unclaimed[0].name.clone()]).unwrap();
             assert_eq!(
                 fs_read_file(&root, "notes", "/Album/a.txt").unwrap(),
                 b"a.txt"

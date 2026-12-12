@@ -23,12 +23,12 @@ export const vaultStatusColorVar = {
 
 /** i18n keys for status labels — maps display status → catalog key. */
 export const vaultStatusI18nKey = {
-  open: "vault.status.open",
-  closed: "vault.status.closed",
+  open: "vault.status.unlocked",
+  closed: "vault.status.locked",
   recovery: "vault.status.recovery",
   recovering: "vault.status.recovering",
-  closing: "vault.status.closing",
-  opening: "vault.status.opening",
+  closing: "vault.status.locking",
+  opening: "vault.status.unlocking",
   creating: "vault.status.creating",
   importing: "vault.status.importing",
   queued: "vault.status.queued",
@@ -75,7 +75,7 @@ export function vaultStatusLabelKey(
   if (status === "closing" && pipeline.backingUpVaultIds?.includes(vaultId)) {
     return "vault.status.backing_up";
   }
-  if (status === "closed" && row.autoClosed === true) return "vault.status.auto_closed";
+  if (status === "closed" && row.autoClosed === true) return "vault.status.auto_locked";
   if (status === "recovery" && row.importUnfinished === true) {
     return "vault.status.import_unfinished";
   }

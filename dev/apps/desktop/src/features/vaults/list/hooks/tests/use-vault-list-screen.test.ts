@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => {
   };
   const jobs = {
     status: vi.fn(async () => null),
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: vi.fn(async () => false),
     hurry: vi.fn(async () => false),
   };
@@ -82,7 +82,7 @@ const mocks = vi.hoisted(() => {
     lifecycle,
     createHooks,
     empty: {},
-    groups: { list: async () => ({ groups: [], invalid: false }) },
+    groups: { list: vi.fn(async (): Promise<unknown[]> => []) },
     refresh: { isRefreshing: false, refresh: async () => undefined },
     fileManager: {
       openFromVault: () => {},
@@ -200,7 +200,7 @@ beforeEach(() => {
   mocks.settings.settings = createDefaultAppSettings();
   mocks.vaultService.listVaults.mockReset();
   mocks.vaultService.importInto.mockReset();
-  mocks.jobs.cancel.mockClear();
+  mocks.jobs.stop.mockClear();
   mocks.lifecycleService.hurryClose.mockClear();
   mocks.createHooks.length = 0;
   mocks.publishRunningWork.mockClear();
@@ -313,7 +313,7 @@ describe("useVaultListScreen: an import into a vault", () => {
     );
 
     act(() => hook.result.current.list.onStopWork(NOTES));
-    expect(mocks.jobs.cancel).toHaveBeenCalledWith(expect.any(String), "user");
+    expect(mocks.jobs.stop).toHaveBeenCalledWith(expect.any(String), "user");
 
     const listsBefore = mocks.vaultService.listVaults.mock.calls.length;
     await act(async () =>
@@ -417,6 +417,26 @@ describe("useVaultListScreen: an import into a vault", () => {
     act(() => hook.result.current.list.onStopWork(NOTES));
     await waitFor(() => expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes"));
     expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("useVaultListScreen: groups that do not load", () => {
+  it("lists the vaults with no groups, and says when a newer Upriv wrote them", async () => {
+    mocks.groups.list.mockRejectedValueOnce(
+      new RpcError(VAULT_ERROR_CODES.FILE_TOO_NEW, "file_too_new"),
+    );
+    const hook = await renderScreen([NOTES]);
+    await waitFor(() => expect(hook.result.current.list.groupsUnavailable).toBe("too_new"));
+    expect(hook.result.current.list.vaults.map((vault) => vault.id)).toEqual(["notes"]);
+    expect(hook.result.current.createVault.groupsUnavailable).toBe(true);
+    expect(hook.result.current.toast.toast).toBeNull();
+  });
+
+  it("toasts any other failure", async () => {
+    mocks.groups.list.mockRejectedValueOnce(new RpcError("io_error", "io_error"));
+    const hook = await renderScreen([NOTES]);
+    await waitFor(() => expect(hook.result.current.list.groupsUnavailable).toBe("failed"));
+    expect(hook.result.current.toast.toast).not.toBeNull();
   });
 });
 

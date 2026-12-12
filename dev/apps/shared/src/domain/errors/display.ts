@@ -4,8 +4,15 @@ import { dataFolderExportErrorI18nKey, isDataFolderExportErrorCode } from "../da
 import { isJobErrorCode, jobErrorI18nKey } from "../jobs";
 import { isVaultPipelineError } from "../vault-lifecycle/errors/codes";
 import { vaultPipelineErrorI18nKey } from "../vault-lifecycle/errors/messages";
-import { isVaultErrorCode, vaultErrorI18nKey } from "../vault";
+import { isVaultErrorCode, VAULT_ERROR_CODES, vaultErrorI18nKey } from "../vault";
 import { isVaultRootMessageCode, vaultRootErrorI18nKey } from "../vault-root/messages";
+
+/** The `reason` an error's details carry, when they carry one. */
+function detailsReason(details: unknown): unknown {
+  return typeof details === "object" && details !== null
+    ? (details as Record<string, unknown>).reason
+    : undefined;
+}
 
 /**
  * Maps a caught error to an i18n key for user-facing UI.
@@ -29,6 +36,13 @@ export function errorDisplayI18nKey(error: unknown): I18nKey | null {
     return "modal.file_manager.toast.open_terminal_failed";
   }
   if (isVaultPipelineError(error)) return vaultPipelineErrorI18nKey(error.code);
+  if (
+    isRpcError(error) &&
+    error.code === VAULT_ERROR_CODES.PLAIN_FOLDER_UNREACHABLE &&
+    detailsReason(error.details) === "too_new"
+  ) {
+    return "error.plain_folder_too_new";
+  }
   if (isRpcError(error) && isVaultErrorCode(error.code)) return vaultErrorI18nKey(error.code);
   if (isRpcError(error) && isDataFolderExportErrorCode(error.code)) {
     return dataFolderExportErrorI18nKey(error.code);

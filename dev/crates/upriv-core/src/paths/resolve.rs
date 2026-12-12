@@ -3,7 +3,7 @@
 //!
 //! `UPRIV_VAULT_ROOT` (or a caller's explicit path) always wins, and nothing
 //! is written for it. Otherwise the list in the app home
-//! (`.upriv-data-folder`, [`crate::folder_list::data_folder`]) says what this
+//! (`.upriv-data-folders.toml`, [`crate::folder_list::data_folder`]) says what this
 //! device uses:
 //! - Default (a device with no group too): the folder beside the app for a
 //!   portable copy, the per-user app folder for an installed one. No `.upriv`
@@ -24,20 +24,16 @@
 //! Electron sets `UPRIV_DEFAULT_ROOT_ANCHOR` after a writability probe; when unset,
 //! [`app_home_dir`] applies the same fallback.
 //!
-//! ## Incomplete `.upriv/`
-//!
-//! A selected folder whose `.upriv` is incomplete propagates
-//! [`UprivError::VaultRootIncomplete`] so the Gate offers Repair; it never
-//! hands over. When Default is found by the upward or sibling walk (not the
-//! start directory itself), an incomplete candidate is skipped and the walk
-//! goes on.
+//! A data folder is a folder holding a `.upriv` folder. An entry named
+//! `.upriv` that is not a folder is no data folder, and the resolve reads it
+//! as none.
 
 use crate::host_fs::HostFsQuery;
 use std::path::{Path, PathBuf};
 
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::data_folder::{load_data_folder_list, selected_place, DataFolderPlace};
+use crate::folder_list::data_folder::{data_folder_list_in_use, selected_place, DataFolderPlace};
 use crate::folder_list::{path_issue, ListKind, Row};
 use crate::folder_probe::FolderState;
 use crate::paths::fs_env::{
@@ -103,6 +99,9 @@ pub struct ResolveVaultRootOptions {
     /// Directory that contains the executable (tests inject a temp dir).
     /// When set, becomes the app home (list + Default) and env override is ignored.
     pub binary_dir: Option<PathBuf>,
+    /// What the defaults of a data folder whose `settings.toml` is missing
+    /// start with: the Gate's prefs.
+    pub bootstrap: Option<crate::paths::VaultRootBootstrapPrefs>,
 }
 
 /// Directory that owns the binary.
@@ -113,7 +112,7 @@ fn binary_dir() -> Result<PathBuf> {
         .ok_or_else(|| UprivError::Io(std::io::Error::other("executable has no parent directory")))
 }
 
-/// App home: owns `.upriv-data-folder` and is the `default_root` create target.
+/// App home: owns `.upriv-data-folders.toml` and is the `default_root` create target.
 ///
 /// Order:
 /// 1. `UPRIV_DEFAULT_ROOT_ANCHOR` (Electron always sets this after a writability probe)
@@ -213,32 +212,25 @@ pub fn discover_vault_root_upward(start: impl AsRef<Path>) -> Option<PathBuf> {
     None
 }
 
-/// Open a `default_root` candidate: preserve Incomplete / permission Io; absence → `Ok(None)`.
-///
-/// [`VaultRoot::discover`] only returns `Io`, [`UprivError::VaultRootNotFound`], or
-/// [`UprivError::VaultRootIncomplete`] — unexpected variants propagate as `Err`.
+/// Open a `default_root` candidate: absence → `Ok(None)`; an I/O error that
+/// is not absence (a permission, a drive that does not answer) stays one.
 fn open_default_root_candidate(path: &Path) -> Result<Option<VaultRoot>> {
     match VaultRoot::discover(path) {
         Ok(root) => Ok(Some(root)),
-        Err(error @ UprivError::VaultRootIncomplete { .. }) => Err(error),
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error @ UprivError::Io(_)) => Err(error),
         Err(UprivError::VaultRootNotFound(_)) => Ok(None),
         Err(other) => Err(other),
     }
 }
 
-/// Open `path` as vault-root, preserving incomplete vs missing vs permission I/O.
+/// Open `path` as a data folder: absence → `VaultRootNotFound`; an I/O error
+/// that is not absence stays one.
 fn open_or_classify(path: &Path) -> Result<VaultRoot> {
     match VaultRoot::discover(path) {
-        Ok(root) => Ok(root),
-        Err(error @ UprivError::VaultRootIncomplete { .. }) => Err(error),
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => Err(
             UprivError::VaultRootNotFound(path.join(crate::paths::VAULT_ROOT_SETTINGS_REL)),
         ),
-        Err(error @ UprivError::Io(_)) => Err(error),
-        Err(UprivError::VaultRootNotFound(p)) => Err(UprivError::VaultRootNotFound(p)),
-        Err(other) => Err(other),
+        other => other,
     }
 }
 
@@ -255,9 +247,19 @@ pub fn explicit_data_folder() -> Option<PathBuf> {
 }
 
 /// Resolve the data folder for app launch: explicit, then this device's
-/// choice in the list. Reads only.
+/// choice in the list. A data folder found whose `settings.toml` is missing,
+/// or does not parse, gets its defaults written, seeded from
+/// `options.bootstrap`; nothing else is written.
 pub fn resolve_vault_root(options: ResolveVaultRootOptions) -> Result<ResolveVaultRoot> {
-    let app_home = resolve_app_home(&options)?;
+    let resolved = resolve_place(&options)?;
+    if let ResolveVaultRoot::Found { root, .. } = &resolved {
+        crate::config::write_missing_settings(root.root(), options.bootstrap.as_ref())?;
+    }
+    Ok(resolved)
+}
+
+fn resolve_place(options: &ResolveVaultRootOptions) -> Result<ResolveVaultRoot> {
+    let app_home = resolve_app_home(options)?;
     let default_root_anchor = match options.binary_dir.as_deref() {
         Some(dir) => crate::paths::default_vault_root_anchor_for(Some(dir))?,
         None => default_data_folder()?,
@@ -272,10 +274,10 @@ pub fn resolve_vault_root(options: ResolveVaultRootOptions) -> Result<ResolveVau
         });
     }
 
-    let list = load_data_folder_list(&app_home)?;
+    let list = data_folder_list_in_use(&app_home)?;
     let device = this_device();
     match selected_place(&list, device) {
-        DataFolderPlace::Default => match find_default_root(&options, &default_root_anchor)? {
+        DataFolderPlace::Default => match find_default_root(options, &default_root_anchor)? {
             Some(root) => Ok(ResolveVaultRoot::Found {
                 root,
                 source: VaultRootSource::Default,
@@ -321,7 +323,6 @@ pub fn resolve_vault_root(options: ResolveVaultRootOptions) -> Result<ResolveVau
                     place: DataFolderPlace::Row(row),
                     reason: FolderState::Missing,
                 }),
-                Err(error @ UprivError::VaultRootIncomplete { .. }) => Err(error),
                 Err(UprivError::Io(error)) => Ok(ResolveVaultRoot::SelectedFailed {
                     place: DataFolderPlace::Row(row),
                     reason: FolderState::of_io(&error),
@@ -343,13 +344,16 @@ pub(crate) fn data_folder_in_use(row: &Row) -> PathBuf {
     }
 }
 
-/// The data folder this device uses now, without the explicit override:
-/// `None` when its choice holds no data folder yet.
+/// The data folder this device uses now: `None` when its choice holds no
+/// data folder yet. It writes nothing: every request and every log line looks
+/// the data folder up this way, and a log line may come from a read made
+/// under the settings lock, so only the Gate's resolve and an apply write a
+/// missing `settings.toml`.
 pub(crate) fn chosen_data_folder() -> Result<Option<VaultRoot>> {
     if let Some(explicit) = env_vault_root_explicit() {
         return open_or_classify(&explicit).map(Some);
     }
-    match resolve_vault_root(ResolveVaultRootOptions::default())? {
+    match resolve_place(&ResolveVaultRootOptions::default())? {
         ResolveVaultRoot::Found { root, .. } => Ok(Some(root)),
         ResolveVaultRoot::NeedsSetup { .. } | ResolveVaultRoot::SelectedFailed { .. } => Ok(None),
     }
@@ -367,8 +371,8 @@ pub(crate) fn default_data_folder() -> Result<PathBuf> {
 }
 
 /// The folder this device's selection names, for a message about it.
-fn selected_folder() -> Result<PathBuf> {
-    let list = load_data_folder_list(&app_home_dir()?)?;
+pub(crate) fn selected_folder() -> Result<PathBuf> {
+    let list = data_folder_list_in_use(&app_home_dir()?)?;
     match selected_place(&list, this_device()) {
         DataFolderPlace::Row(row) => Ok(PathBuf::from(row.path)),
         DataFolderPlace::Default => default_data_folder(),
@@ -418,17 +422,13 @@ fn find_default_root(
     }
 
     for start in starts {
-        // Incomplete at a primary start (anchor/cwd) propagates — Gate/Repair.
         if let Some(root) = open_default_root_candidate(&start)? {
             return Ok(Some(root));
         }
         if let Some(found) = discover_vault_root_upward(&start) {
             if !same_dir(&found, &start) {
-                // Incomplete on a walk sibling is skipped (see the module's Incomplete policy).
-                match open_default_root_candidate(&found) {
-                    Ok(Some(root)) => return Ok(Some(root)),
-                    Ok(None) | Err(UprivError::VaultRootIncomplete { .. }) => {}
-                    Err(error) => return Err(error),
+                if let Some(root) = open_default_root_candidate(&found)? {
+                    return Ok(Some(root));
                 }
             }
         }
@@ -507,8 +507,8 @@ mod tests {
 
     fn bin_options(bin: &Path) -> ResolveVaultRootOptions {
         ResolveVaultRootOptions {
-            explicit: None,
             binary_dir: Some(bin.to_path_buf()),
+            ..ResolveVaultRootOptions::default()
         }
     }
 
@@ -616,25 +616,47 @@ mod tests {
     }
 
     #[test]
-    fn an_incomplete_selected_row_goes_to_repair() {
+    fn a_selected_row_holding_an_upriv_folder_opens_whatever_it_holds() {
         let bin = tempfile::tempdir().unwrap();
-        let broken = tempfile::tempdir().unwrap();
-        crate::host_fs::create_dir_all(broken.path().join(".upriv")).unwrap();
-        list_with(bin.path(), &[broken.path()], Selection::Row(1));
+        let bare = tempfile::tempdir().unwrap();
+        crate::host_fs::create_dir_all(bare.path().join(".upriv")).unwrap();
+        list_with(bin.path(), &[bare.path()], Selection::Row(1));
         assert!(matches!(
-            resolve_vault_root(bin_options(bin.path())),
-            Err(UprivError::VaultRootIncomplete { .. })
+            resolve_vault_root(bin_options(bin.path())).unwrap(),
+            ResolveVaultRoot::Found {
+                source: VaultRootSource::Row,
+                ..
+            }
         ));
     }
 
     #[test]
-    fn an_unreadable_list_stops_resolve() {
+    fn a_selected_row_holding_an_upriv_file_failed_and_the_file_stays() {
         let bin = tempfile::tempdir().unwrap();
-        std::fs::write(bin.path().join(".upriv-data-folder"), "not a list").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let entry = other.path().join(".upriv");
+        crate::host_fs::write(&entry, b"not ours").unwrap();
+        list_with(bin.path(), &[other.path()], Selection::Row(1));
         assert!(matches!(
-            resolve_vault_root(bin_options(bin.path())),
-            Err(UprivError::DataFolderListInvalid { .. })
+            resolve_vault_root(bin_options(bin.path())).unwrap(),
+            ResolveVaultRoot::SelectedFailed {
+                reason: FolderState::Missing,
+                ..
+            }
         ));
+        assert_eq!(crate::host_fs::read(&entry).unwrap(), b"not ours");
+    }
+
+    #[test]
+    fn a_list_that_does_not_parse_is_quarantined_and_default_resolves() {
+        let bin = tempfile::tempdir().unwrap();
+        let list = bin.path().join(".upriv-data-folders.toml");
+        std::fs::write(&list, "not = [a list").unwrap();
+        assert!(matches!(
+            resolve_vault_root(bin_options(bin.path())).unwrap(),
+            ResolveVaultRoot::NeedsSetup { .. }
+        ));
+        assert!(!list.exists());
     }
 
     #[test]
@@ -643,25 +665,43 @@ mod tests {
         let missing = bin.path().join("no-root-here");
         let err = resolve_vault_root(ResolveVaultRootOptions {
             explicit: Some(missing.clone()),
-            binary_dir: Some(bin.path().to_path_buf()),
+            ..bin_options(bin.path())
         })
         .unwrap_err();
         assert!(matches!(err, UprivError::VaultRootNotFound(_)));
     }
 
     #[test]
-    fn explicit_incomplete_errors_incomplete() {
+    fn a_found_folder_whose_settings_do_not_parse_gets_them_again_with_the_prefs() {
         let bin = tempfile::tempdir().unwrap();
         let broken = tempfile::tempdir().unwrap();
         crate::host_fs::create_dir_all(broken.path().join(".upriv")).unwrap();
-        crate::host_fs::write(broken.path().join(".upriv/settings.toml"), "broken").unwrap();
+        let settings = broken.path().join(".upriv/settings.toml");
+        crate::host_fs::write(&settings, "broken").unwrap();
 
-        let err = resolve_vault_root(ResolveVaultRootOptions {
+        let resolved = resolve_vault_root(ResolveVaultRootOptions {
             explicit: Some(broken.path().to_path_buf()),
-            binary_dir: Some(bin.path().to_path_buf()),
+            bootstrap: Some(crate::paths::VaultRootBootstrapPrefs {
+                locale: Some("es".into()),
+            }),
+            ..bin_options(bin.path())
         })
-        .unwrap_err();
-        assert!(matches!(err, UprivError::VaultRootIncomplete { .. }));
+        .unwrap();
+        assert!(matches!(
+            resolved,
+            ResolveVaultRoot::Found {
+                source: VaultRootSource::Explicit,
+                ..
+            }
+        ));
+        let loaded = crate::config::load_app_settings_at(broken.path()).unwrap();
+        assert_eq!(loaded.settings.ui.locale, "es");
+        let set_aside = std::fs::read_dir(broken.path().join(".upriv"))
+            .unwrap()
+            .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+            .filter(|name| name.starts_with("settings.toml.corrupt."))
+            .count();
+        assert_eq!(set_aside, 1);
     }
 
     #[test]
@@ -675,7 +715,7 @@ mod tests {
 
         let resolved = resolve_vault_root(ResolveVaultRootOptions {
             explicit: Some(b.path().to_path_buf()),
-            binary_dir: Some(bin.path().to_path_buf()),
+            ..bin_options(bin.path())
         })
         .unwrap();
         match resolved {
@@ -698,7 +738,7 @@ mod tests {
         assert_eq!(setup_default_root_anchor().unwrap(), anchor.path());
         assert_eq!(
             crate::folder_list::data_folder::list_path(&app_home_dir().unwrap()),
-            anchor.path().join(".upriv-data-folder")
+            anchor.path().join(".upriv-data-folders.toml")
         );
     }
 

@@ -11,7 +11,7 @@ function row(id: string, session: VaultRow["session"], activeJob: string | null 
 function makeJobs(overrides: Partial<JobService> = {}): JobService {
   return {
     status: vi.fn<JobService["status"]>().mockResolvedValue(null),
-    cancel: vi.fn<JobService["cancel"]>().mockResolvedValue(undefined),
+    stop: vi.fn<JobService["stop"]>().mockResolvedValue(undefined),
     skipBackup: vi.fn<JobService["skipBackup"]>().mockResolvedValue(false),
     hurry: vi.fn<JobService["hurry"]>().mockResolvedValue(false),
     ...overrides,
@@ -62,7 +62,7 @@ describe("useOrphanedVaultJobs", () => {
     expect(jobs.status).not.toHaveBeenCalled();
   });
 
-  it("cancels an orphaned job and notifies when it finishes", async () => {
+  it("stops an orphaned job and notifies when it finishes", async () => {
     const status = vi
       .fn<JobService["status"]>()
       .mockResolvedValueOnce({ bytesDone: 10, bytesTotal: 100, stoppable: true, step: null })
@@ -81,7 +81,7 @@ describe("useOrphanedVaultJobs", () => {
     act(() => {
       expect(result.current.stop("downloads")).toBe(true);
     });
-    expect(jobs.cancel).toHaveBeenCalledWith("job-1", "user");
+    expect(jobs.stop).toHaveBeenCalledWith("job-1", "user");
     expect(result.current.rowWork.downloads?.stop).toBe("stopping");
 
     await act(async () => {
@@ -92,13 +92,13 @@ describe("useOrphanedVaultJobs", () => {
     expect(onJobEnded).toHaveBeenCalledTimes(1);
   });
 
-  it("restores stop state and calls onStopRefused when cancel rejects", async () => {
+  it("restores stop state and calls onStopRefused when the stop is refused", async () => {
     const error = new Error("job_not_stoppable");
     const jobs = makeJobs({
       status: vi
         .fn<JobService["status"]>()
         .mockResolvedValue({ bytesDone: 10, bytesTotal: 100, stoppable: true, step: null }),
-      cancel: vi.fn<JobService["cancel"]>().mockRejectedValue(error),
+      stop: vi.fn<JobService["stop"]>().mockRejectedValue(error),
     });
     const onStopRefused = vi.fn();
 

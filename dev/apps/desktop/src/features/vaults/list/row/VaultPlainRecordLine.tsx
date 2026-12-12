@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { deviceName, unreachablePlainRecord, type VaultListItem } from "@upriv/shared";
+import {
+  deviceName,
+  unreachablePlainRecord,
+  unreachablePlainRecordI18nKey,
+  type PlainRecordForget,
+  type VaultListItem,
+} from "@upriv/shared";
 import { useOsNames } from "@upriv/shared/react";
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -8,26 +14,31 @@ interface VaultPlainRecordLineProps {
   vault: VaultListItem;
   /** Check the recorded folders again (a list refresh). */
   onRetry: () => void;
-  /** Drop the record: its files stay on that drive. */
-  onForget: (vault: VaultListItem, token: string) => void;
+  /** Drop the record: its files stay where they are. */
+  onForget: (vault: VaultListItem, forget: PlainRecordForget) => void;
 }
 
 /**
- * A plain-text folder on record that this device cannot reach keeps the
- * vault from opening: the row names its device and folder, with Retry and
- * Forget, which asks first.
+ * A plain-text folder on record keeps the vault from opening while this
+ * device cannot reach it, or while Upriv cannot read where it is: the row
+ * names its device and folder, with Retry, or says the record does not read.
+ * Forget asks first.
  */
 export function VaultPlainRecordLine({ vault, onRetry, onForget }: VaultPlainRecordLineProps) {
   const { t } = useTranslation();
   const osNames = useOsNames();
   const [asking, setAsking] = useState(false);
-  const record = unreachablePlainRecord(vault.plainRecords ?? []);
-  if (!record) return null;
-  const device = deviceName(record.device.id, record.device.system, osNames, t);
-  const message =
-    record.state === "elsewhere"
-      ? t("plain.record.elsewhere", { device, path: record.path })
-      : t("plain.record.away", { device, path: record.path });
+  const record = vault.plainRecordUnreadable
+    ? null
+    : unreachablePlainRecord(vault.plainRecords ?? []);
+  if (!vault.plainRecordUnreadable && !record) return null;
+  const forget: PlainRecordForget = record ? { token: record.token } : { unreadable: true };
+  const message = !record
+    ? t("plain.record.unreadable")
+    : t(unreachablePlainRecordI18nKey(record), {
+        device: deviceName(record.device.id, record.device.system, osNames, t),
+        path: record.path,
+      });
   return (
     <div
       className="flex min-w-0 flex-wrap items-center gap-2 text-xs"
@@ -44,7 +55,7 @@ export function VaultPlainRecordLine({ vault, onRetry, onForget }: VaultPlainRec
             size="sm"
             onClick={() => {
               setAsking(false);
-              onForget(vault, record.token);
+              onForget(vault, forget);
             }}
           >
             {t("plain.record.forget")}
@@ -55,9 +66,11 @@ export function VaultPlainRecordLine({ vault, onRetry, onForget }: VaultPlainRec
         </>
       ) : (
         <>
-          <Button variant="secondary" size="sm" onClick={onRetry}>
-            {t("action.retry")}
-          </Button>
+          {record ? (
+            <Button variant="secondary" size="sm" onClick={onRetry}>
+              {t("action.retry")}
+            </Button>
+          ) : null}
           <Button variant="ghost" size="sm" onClick={() => setAsking(true)}>
             {t("plain.record.forget")}
           </Button>

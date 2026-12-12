@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use super::{sync, PlainSyncReport};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::vault::wipe::WipeOptions;
 
 /// After the app writes, wait this long for the next write before a pass.
 const STORE_QUIET: Duration = Duration::from_millis(300);
@@ -93,7 +92,6 @@ impl Schedule {
 pub(super) struct Worker {
     vault_id: String,
     dir: PathBuf,
-    wipe: WipeOptions,
     schedule: Mutex<Schedule>,
     wake: Condvar,
     /// Stops the pass that is running. Close sets it; while the folder fills
@@ -156,7 +154,7 @@ impl Worker {
             schedule.store = None;
             schedule.folder = None;
         }
-        let report = sync::run(&self.dir, mode, &self.cancel, &self.wipe);
+        let report = sync::run(&self.dir, mode, &self.cancel);
         lock(&self.schedule).periodic = Instant::now() + PERIODIC;
         report
     }
@@ -165,16 +163,10 @@ impl Worker {
 /// Make the worker for a vault whose folder is being filled. It can be
 /// cancelled from here on, by close or through `cancel`; [`start`] gives it
 /// its thread.
-pub(super) fn register(
-    vault_id: &str,
-    dir: &Path,
-    wipe: WipeOptions,
-    cancel: Arc<AtomicBool>,
-) -> Arc<Worker> {
+pub(super) fn register(vault_id: &str, dir: &Path, cancel: Arc<AtomicBool>) -> Arc<Worker> {
     let worker = Arc::new(Worker {
         vault_id: vault_id.to_string(),
         dir: dir.to_path_buf(),
-        wipe,
         schedule: Mutex::new(Schedule {
             store: None,
             folder: None,

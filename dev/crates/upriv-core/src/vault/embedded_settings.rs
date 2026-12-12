@@ -1,17 +1,17 @@
 //! Public vault settings carried inside a store `.zip`, a backup zip, or the
-//! `.upriv-meta/` of a `.7z` or a plain-text `.zip`.
-//! The bytes are `config.toml` plus one comment naming the unlock effort of
-//! the vault's header: `# upriv-export-kdf: memory_mib=<n> passes=<n>`. That
-//! comment is not a `[kdf]` section and is not written back to the new
-//! vault's `config.toml`; one missing or unreadable names no effort, and the
-//! create shows the default. `README.md` sits beside it and records when the
-//! copy was written, plus the rounded size of the files in `store/`.
+//! `.upriv-meta/` of a `.7z` or a plain-text `.zip`: the vault's `config.toml`
+//! as it is on disk. The unlock effort travels apart from it: a store zip's
+//! header names it in the clear, and a `.7z` or a plain-text `.zip` carries
+//! `export.json` beside it (`super::meta_folder`). One missing or
+//! unreadable names no effort, and the create shows the default. In a store
+//! zip, `README.md` sits beside `config.toml` and records when the copy was
+//! written, plus the rounded size of the files in `store/`.
 
 use std::path::Path;
 
 use crate::config::{vault_config_path, VaultConfig};
 use crate::error::{Result, UprivError};
-use crate::store::{probe_kdf_cost, KdfCost};
+use crate::store::KdfCost;
 
 /// Zip path of the public settings. Beside `store/`, not inside it.
 pub const ZIP_CONFIG_ENTRY: &str = "config.toml";
@@ -21,34 +21,18 @@ pub const ZIP_README_ENTRY: &str = "README.md";
 
 const README_TEMPLATE: &str = include_str!("STORE-ZIP-README.md");
 
-const KDF_MARK: &str = "upriv-export-kdf:";
-
+/// The settings a copy of a vault carries, and the unlock effort read beside
+/// them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddedVaultSettings {
     pub config: VaultConfig,
     pub kdf: Option<KdfCost>,
 }
 
-/// Settings bytes an export or a backup carries: on-disk `config.toml` plus the header's effort.
-pub(crate) fn snapshot_settings_bytes(vault_dir: &Path, store_dir: &Path) -> Result<Vec<u8>> {
-    let raw = crate::host_fs::read_to_string(vault_config_path(vault_dir))?;
-    Ok(settings_archive_bytes(&raw, probe_kdf_cost(store_dir)))
-}
-
-/// `config.toml` as stored on disk, plus the header's unlock effort as a comment.
-pub fn settings_archive_bytes(config_toml: &str, kdf: Option<KdfCost>) -> Vec<u8> {
-    let mut out = config_toml.to_string();
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    if let Some(cost) = kdf {
-        out.push_str(&format!(
-            "# {KDF_MARK} memory_mib={} passes={}\n",
-            cost.memory_mib(),
-            cost.passes()
-        ));
-    }
-    out.into_bytes()
+/// Settings bytes an export or a backup carries: `config.toml` as it is on
+/// disk.
+pub(crate) fn snapshot_settings_bytes(vault_dir: &Path) -> Result<Vec<u8>> {
+    Ok(crate::host_fs::read(vault_config_path(vault_dir))?)
 }
 
 /// `README.md` for a store zip or a backup. `created_stamp` is UTC `YYYYMMDDHHmmss`.
@@ -86,47 +70,14 @@ pub(crate) fn format_backup_bytes(bytes: u64) -> String {
     format!("{:.2} GB", bytes as f64 / GB as f64)
 }
 
+/// The settings a carried `config.toml` holds. The effort is the caller's to
+/// read, from where the copy keeps it.
 pub fn parse_embedded_settings(bytes: &[u8]) -> Result<EmbeddedVaultSettings> {
-    let text = std::str::from_utf8(bytes).map_err(|_| UprivError::VaultConfigInvalid {
-        path: std::path::PathBuf::from(ZIP_CONFIG_ENTRY),
-        detail: "embedded vault settings are not utf-8".into(),
-    })?;
-    let config = crate::config::vault_config::parse_vault_config_toml(
-        text,
+    let config = crate::config::vault_config::parse_carried_config(
+        bytes,
         std::path::Path::new(ZIP_CONFIG_ENTRY),
     )?;
-    Ok(EmbeddedVaultSettings {
-        config,
-        kdf: kdf_comment(text),
-    })
-}
-
-/// The effort the last readable mark of `text` names.
-fn kdf_comment(text: &str) -> Option<KdfCost> {
-    let mut found = None;
-    for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix('#') else {
-            continue;
-        };
-        let Some(mark) = rest.trim().strip_prefix(KDF_MARK) else {
-            continue;
-        };
-        if let Some(cost) = kdf_mark(mark) {
-            found = Some(cost);
-        }
-    }
-    found
-}
-
-/// `memory_mib=<n> passes=<n>`, naming a cost in range, and nothing else.
-fn kdf_mark(mark: &str) -> Option<KdfCost> {
-    let mut words = mark.split_whitespace();
-    let memory_mib = words.next()?.strip_prefix("memory_mib=")?.parse().ok()?;
-    let passes = words.next()?.strip_prefix("passes=")?.parse().ok()?;
-    if words.next().is_some() {
-        return None;
-    }
-    KdfCost::new(memory_mib, passes)
+    Ok(EmbeddedVaultSettings { config, kdf: None })
 }
 
 #[cfg(test)]
@@ -134,7 +85,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_keeps_settings_and_effort_without_a_kdf_section() {
+    fn the_carried_settings_read_back_with_no_effort_of_their_own() {
         let raw = r#"
 [vault]
 id = "notes"
@@ -144,68 +95,49 @@ hidden = true
 
 [backup]
 enabled = false
-mode = "keep_all"
+retention = "keep_all"
 keep_last = 3
 "#;
-        let cost = KdfCost::new(2402, 27).unwrap();
-        let bytes = settings_archive_bytes(raw, Some(cost));
-        let text = std::str::from_utf8(&bytes).unwrap();
-        assert!(!text.contains("[kdf]"));
-        assert!(text.ends_with("# upriv-export-kdf: memory_mib=2402 passes=27\n"));
-        let parsed = parse_embedded_settings(&bytes).unwrap();
+        let parsed = parse_embedded_settings(raw.as_bytes()).unwrap();
         assert_eq!(parsed.config.vault.order, 4);
         assert!(parsed.config.vault.hidden);
         assert!(!parsed.config.backup.enabled);
+        assert_eq!(
+            parsed.config.backup.retention,
+            crate::config::VaultBackupRetention::KeepAll
+        );
         assert!(parsed.config.backup.skip_unchanged);
-        assert_eq!(parsed.kdf, Some(cost));
-        let earlier = format!("# {KDF_MARK} memory_mib=32 passes=1\n{text}");
-        let last = parse_embedded_settings(earlier.as_bytes()).unwrap();
-        assert_eq!(last.kdf, Some(cost));
-    }
-
-    /// A mark that names no effort Upriv opens with is no mark: the create
-    /// then shows the default.
-    #[test]
-    fn a_missing_or_unreadable_effort_mark_names_none() {
-        let raw = "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
-        assert_eq!(parse_embedded_settings(raw.as_bytes()).unwrap().kdf, None);
-        for mark in [
-            "memory_mib=31 passes=8",
-            "memory_mib=256 passes=65",
-            "memory_mib=256",
-            "passes=8 memory_mib=256",
-            "memory_mib=256 passes=8 lanes=4",
-            "memory_mib=1.5 passes=8",
-        ] {
-            let text = format!("{raw}# {KDF_MARK} {mark}\n");
-            assert_eq!(
-                parse_embedded_settings(text.as_bytes()).unwrap().kdf,
-                None,
-                "{mark}"
-            );
-        }
+        assert_eq!(parsed.kdf, None);
     }
 
     #[test]
-    fn an_unknown_key_or_an_invalid_value_is_rejected() {
+    fn an_unknown_key_is_ignored_and_an_invalid_value_takes_its_default() {
         let raw = r#"
 [vault]
 id = "notes"
 display_name = "Notes"
 
 [security]
-wipe_passes = 2
+hide_sizes = false
 
 [auto_close]
 idle_minutes = 30
 "#;
-        let unknown = raw.replace("wipe_passes = 2", "wipe_passes = 2\nnot_a_field = true");
-        assert!(parse_embedded_settings(unknown.as_bytes()).is_err());
-        let parsed = parse_embedded_settings(raw.as_bytes()).unwrap();
-        assert_eq!(parsed.config.security.wipe_passes, 2);
+        let unknown = raw.replace(
+            "hide_sizes = false",
+            "hide_sizes = false\nnot_a_field = true",
+        );
+        let parsed = parse_embedded_settings(unknown.as_bytes()).unwrap();
+        assert!(!parsed.config.security.hide_sizes);
         assert_eq!(parsed.config.auto_close.idle_minutes, 30);
         let invalid = raw.replace("idle_minutes = 30", "idle_minutes = \"soon\"");
-        assert!(parse_embedded_settings(invalid.as_bytes()).is_err());
+        let parsed = parse_embedded_settings(invalid.as_bytes()).unwrap();
+        assert!(!parsed.config.security.hide_sizes);
+        assert_eq!(
+            parsed.config.auto_close.idle_minutes,
+            crate::config::vault_config::VaultAutoCloseSection::default().idle_minutes
+        );
+        assert!(parse_embedded_settings(b"[vault\n").is_err());
     }
 
     #[test]

@@ -53,11 +53,8 @@ impl VaultSpec {
             None => String::new(),
         };
         format!(
-            "{}[vault]\nid = \"{}\"\ndisplay_name = \"{}\"\norder = {}{storage}",
-            crate::config::VAULT_CONFIG_TOML_GROUPS_NOTE,
-            self.id,
-            self.display_name,
-            self.order
+            "[vault]\nid = \"{}\"\ndisplay_name = \"{}\"\norder = {}{storage}",
+            self.id, self.display_name, self.order
         )
     }
 }
@@ -125,13 +122,13 @@ pub fn short_of_ram() -> crate::error::UprivError {
 }
 
 /// The open vault `notes`, with no close backup, password `pass-word-ok`,
-/// whose Overwriting mode is `mode` and whose overwrites write zeros, so a
-/// test can tell what an overwrite reached.
+/// whose Overwriting mode is `mode`. Overwrites on this thread write zeros,
+/// so a test can tell what an overwrite reached.
 pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, VaultRoot) {
+    crate::vault::wipe::overwrite_with_zeros();
     let (tmp, root) = vault_root_with(&[]);
     let mut config = quiet_config("notes", "Notes");
     config.security.overwrite = mode;
-    config.security.wipe_pattern = crate::config::vault_config::VaultWipePattern::Zeros;
     crate::vault::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
     crate::vault::open_vault(&root, "notes", b"pass-word-ok").unwrap();
     (tmp, root)

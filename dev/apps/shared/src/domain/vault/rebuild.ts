@@ -13,10 +13,10 @@ export interface VaultRebuildResult {
   /** Files placed in the tree, named by their blob's record or by a backup. */
   files: number;
   /**
-   * Blobs left for the next open to set aside for review in the file
-   * manager: one nothing names, or whose path a newer file took.
+   * Blobs left for the next open to move to `unclaimed/` for review in the
+   * file manager: one nothing names, or whose path a newer file took.
    */
-  setAside: number;
+  unclaimed: number;
   /** The copy of the vault written before the list was built, by its file name. */
   copy: string | null;
   /** Why no copy was written before the list was built. */
@@ -31,7 +31,7 @@ export interface VaultRebuildResult {
 
 /**
  * The toast once a rebuild lands: what it put back (the files placed and
- * those set aside, or the header alone), then why it ran without a copy of
+ * those left unclaimed, or the header alone), then why it ran without a copy of
  * the vault from before when it did, then that plain text is off when the
  * rebuild turned it off.
  */
@@ -43,8 +43,8 @@ export function vaultRebuiltToast(
   const files = String(result.files);
   const placed = !result.treeRebuilt
     ? tr("toast.vault_header_restored", { name })
-    : result.setAside > 0
-      ? tr("toast.vault_rebuilt_set_aside", { name, files, count: String(result.setAside) })
+    : result.unclaimed > 0
+      ? tr("toast.vault_rebuilt_unclaimed", { name, files, count: String(result.unclaimed) })
       : tr("toast.vault_rebuilt", { name, files });
   const skipped = result.copySkipped;
   const lines = [placed];
@@ -64,7 +64,7 @@ export function parseVaultRebuildResult(raw: unknown): VaultRebuildResult {
     headerRestored: body.headerRestored === true,
     treeRebuilt: body.treeRebuilt === true,
     files: count(body.files),
-    setAside: count(body.setAside),
+    unclaimed: count(body.unclaimed),
     copy: typeof body.copy === "string" ? body.copy : null,
     copySkipped: parseBackupSkip(body.copySkipped),
     storageReset: body.storageReset === true,

@@ -15,7 +15,7 @@ function deferred<T>() {
 function jobs(byId: Record<string, JobProgress | null> = {}) {
   const service = {
     status: vi.fn(async (job: string) => byId[job] ?? null),
-    cancel: vi.fn(async () => undefined),
+    stop: vi.fn(async () => undefined),
     skipBackup: async () => false,
     hurry: async () => false,
   } satisfies JobService;
@@ -117,7 +117,7 @@ describe("useFileDeleteJobs", () => {
 
     // Nothing in flight: nothing to stop.
     act(() => result.current.stop());
-    expect(runner.cancel).not.toHaveBeenCalled();
+    expect(runner.stop).not.toHaveBeenCalled();
 
     const first = deferred<void>();
     const second = deferred<void>();
@@ -136,9 +136,9 @@ describe("useFileDeleteJobs", () => {
       ]);
     });
     act(() => result.current.stop());
-    expect(runner.cancel).toHaveBeenCalledTimes(2);
-    expect(runner.cancel).toHaveBeenCalledWith(ids[0], "user");
-    expect(runner.cancel).toHaveBeenCalledWith(ids[1], "user");
+    expect(runner.stop).toHaveBeenCalledTimes(2);
+    expect(runner.stop).toHaveBeenCalledWith(ids[0], "user");
+    expect(runner.stop).toHaveBeenCalledWith(ids[1], "user");
     const since = result.current.work?.stoppingSince;
     expect(since).not.toBeNull();
 

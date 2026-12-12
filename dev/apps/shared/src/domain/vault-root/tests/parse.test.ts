@@ -4,6 +4,7 @@ import {
   parseDataFolderApplied,
   parseDataFolderList,
   parseDataFolderSearch,
+  parseQuarantinedFiles,
   parseVaultRootResolve,
 } from "../parse";
 
@@ -14,8 +15,34 @@ describe("parseVaultRootResolve", () => {
         status: "found",
         rootPath: "/data",
         source,
+        fileNotices: [],
+        tooNew: [],
       });
     }
+  });
+
+  it("carries the files a newer Upriv wrote", () => {
+    expect(
+      parseVaultRootResolve({
+        status: "needs_setup",
+        defaultRootAnchor: "/app",
+        distribution: "portable",
+        tooNew: [{ file: "data_folder_list", formatVersion: 2, readsUpTo: 1 }],
+      }).tooNew,
+    ).toEqual([{ file: "data_folder_list", formatVersion: 2, readsUpTo: 1 }]);
+  });
+
+  it("carries what core did to a file it could not read", () => {
+    expect(
+      parseVaultRootResolve({
+        status: "found",
+        rootPath: "/data",
+        source: "default",
+        fileNotices: [
+          { kind: "quarantined", file: "groups", renamedTo: "vault_groups.toml.corrupt.1" },
+        ],
+      }).fileNotices,
+    ).toEqual([{ kind: "quarantined", file: "groups", renamedTo: "vault_groups.toml.corrupt.1" }]);
   });
 
   it("keeps a relocate notice", () => {
@@ -42,6 +69,8 @@ describe("parseVaultRootResolve", () => {
       defaultRootAnchor: "/app",
       distribution: "portable",
       ended: [],
+      fileNotices: [],
+      tooNew: [],
     });
   });
 
@@ -58,6 +87,8 @@ describe("parseVaultRootResolve", () => {
       choice: { kind: "row", number: 2, name: "USB" },
       reason: "missing",
       ended: ["Notes"],
+      fileNotices: [],
+      tooNew: [],
     });
     expect(
       parseVaultRootResolve({
@@ -130,5 +161,19 @@ describe("data folder list results", () => {
       switch: null,
       ended: [],
     });
+  });
+});
+
+describe("parseQuarantinedFiles", () => {
+  it("reads the names of the files renamed aside", () => {
+    expect(parseQuarantinedFiles({ names: ["state.json.corrupt.20261211120000"] })).toEqual([
+      "state.json.corrupt.20261211120000",
+    ]);
+    expect(parseQuarantinedFiles({ names: [] })).toEqual([]);
+  });
+
+  it("refuses an answer that holds no list of names", () => {
+    expect(() => parseQuarantinedFiles({})).toThrow(RpcError);
+    expect(() => parseQuarantinedFiles({ names: [1] })).toThrow(RpcError);
   });
 });

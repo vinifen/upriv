@@ -17,6 +17,7 @@ import {
   vaultRowWorkClock,
   vaultStatusLabelKey,
   type VaultListViewMode,
+  type PlainRecordForget,
   type VaultListItem,
   type VaultSettingsAreaId,
 } from "@upriv/shared";
@@ -73,7 +74,7 @@ interface VaultRowProps {
   /** Check a plain-text folder on record again. */
   onPlainRecordRetry: () => void;
   /** Forget a plain-text folder on record. */
-  onPlainRecordForget: (vault: VaultListItem, token: string) => void;
+  onPlainRecordForget: (vault: VaultListItem, forget: PlainRecordForget) => void;
 }
 
 function listWidthEstimate(): number {
@@ -113,7 +114,8 @@ export function VaultRow({
   const { settings: appSettings } = useAppSettingsContext();
   const status = resolveVaultListStatus(vault, pipelineListStatus);
   const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
-  const dragHeld = vaultRowControls(vault, pipelineListStatus).dragBlocked;
+  const controls = vaultRowControls(vault, pipelineListStatus);
+  const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
   const density =
     viewMode === "blocks" ? vaultRowDensityClass.default : vaultRowDensityClass[viewMode];
@@ -127,11 +129,16 @@ export function VaultRow({
   const lastAccessedWhen = vaultLastAccessedLabel(vault, locale);
   const lastAccessedLabel = t("vault.last_accessed", { when: lastAccessedWhen });
   const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
-  const role = vaultRowButtonRole(status, work, isVaultDeleteUnfinished(vault, pipelineListStatus));
+  const role = vaultRowButtonRole(
+    status,
+    work,
+    isVaultDeleteUnfinished(vault, pipelineListStatus),
+    controls.tooNew,
+  );
   const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
 
   const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus);
+  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus, controls.tooNew);
   const activateRow = () => {
     if (isReorderActive || isDragging || rowClick === null) return;
     runVaultRowClick(rowClick, vault, {

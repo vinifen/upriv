@@ -1,7 +1,7 @@
 export const HELP_SECTIONS = [
   { id: "overview", defaultOpen: true },
   { id: "vault_list", defaultOpen: false },
-  { id: "open_close", defaultOpen: false },
+  { id: "unlock_lock", defaultOpen: false },
   { id: "vault_settings", defaultOpen: false },
   { id: "backups", defaultOpen: false },
   { id: "system_settings", defaultOpen: false },
@@ -25,11 +25,11 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
     "modal.help.body.vault_list.2",
     "modal.help.body.vault_list.3",
   ],
-  open_close: [
-    "modal.help.body.open_close.1",
-    "modal.help.body.open_close.2",
-    "modal.help.body.open_close.3",
-    "modal.help.body.open_close.4",
+  unlock_lock: [
+    "modal.help.body.unlock_lock.1",
+    "modal.help.body.unlock_lock.2",
+    "modal.help.body.unlock_lock.3",
+    "modal.help.body.unlock_lock.4",
   ],
   vault_settings: [
     "modal.help.body.vault_settings.1",

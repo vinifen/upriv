@@ -4,10 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createEmptyCreateVaultDraft,
   formatBytes,
+  NO_IMPORT_PACKAGE_PROBE,
   ROW_ROLE_GUARD_MS,
   RpcError,
   VAULT_ERROR_CODES,
   type CreateVaultDraft,
+  type ImportPackageProbe,
 } from "@upriv/shared";
 import { useCreateVaultWizard } from "@upriv/shared/react";
 import type { I18nKey } from "@/i18n";
@@ -165,10 +167,10 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
   });
 
   it("drops a test's answer when the .7z's password changed while it ran", async () => {
-    let answer: (probe: { ok: boolean; embedded: null; vaultName: null }) => void = () => {};
+    let answer: (probe: ImportPackageProbe) => void = () => {};
     const testImportPassword = vi.fn(
       () =>
-        new Promise<{ ok: boolean; embedded: null; vaultName: null }>((resolve) => {
+        new Promise<ImportPackageProbe>((resolve) => {
           answer = resolve;
         }),
     );
@@ -189,7 +191,7 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
     act(() => result.current.handleTestImportPassword());
     expect(testImportPassword).toHaveBeenCalledWith("first", expect.anything(), expect.anything());
     act(() => result.current.patchDraft({ archivePassword: "second" }));
-    await act(async () => answer({ ok: true, embedded: null, vaultName: null }));
+    await act(async () => answer({ ok: true, ...NO_IMPORT_PACKAGE_PROBE }));
     expect(result.current.testingPassword).toBe(false);
     expect(result.current.draft.archivePasswordValidated).toBe(false);
   });
@@ -296,7 +298,7 @@ describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
 
   it("marks nothing when the person stopped the test", async () => {
     const { result, onVaultRootFailure } = await testThrowing(
-      new RpcError("job_cancelled", "stopped"),
+      new RpcError("job_stopped", "stopped"),
       appMap,
     );
     expect(onVaultRootFailure).not.toHaveBeenCalled();

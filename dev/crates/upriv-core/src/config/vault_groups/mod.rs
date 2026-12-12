@@ -1,35 +1,80 @@
 //! `.upriv/vault_groups.toml` — optional vault organization registry.
 //!
 //! Groups are UI/list metadata only. Vault folders stay flat under `vaults/<id>/`.
-//! Corrupt file → [`UprivError::VaultGroupsInvalid`] (never vault-root Gate A/B).
-//! Missing group on mutate → [`UprivError::VaultGroupNotFound`].
+//! The file is read with the reader of Upriv's settings files
+//! ([`crate::config::tolerant`]): a group whose id is no valid id, a second
+//! group of an id already seen, and a vault entry that is no valid id are left
+//! out, and a vault in two groups stays in the first. A file that cannot be
+//! salvaged is quarantined, and the vaults show without groups until the person
+//! makes them again; no file means no groups.
+//! Missing group on mutate → [`UprivError::VaultGroupNotFound`]; a save that
+//! cannot keep its input → [`UprivError::VaultGroupsInvalid`].
 //!
-//! List sanitizes in memory (orphans = vault **directory** gone; first-group-wins).
-//! Mutations that do not change membership persist the raw `grouped_vaults` list
-//! (collapse / rename / order must not drop assignments).
+//! The list also leaves out, in memory, vaults whose **directory** is gone.
+//! Mutations keep them (collapse / rename / order must not drop assignments).
 
 use crate::host_fs::HostFsQuery;
 mod types;
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
+use crate::config::tolerant::{
+    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes,
+};
 use crate::config::vault_config::set_vault_hidden;
 use crate::error::{Result, UprivError};
 use crate::paths::VaultRoot;
 
-pub use types::{LoadedVaultGroups, VaultGroup, VaultGroupsFile};
+pub use types::{VaultGroup, VaultGroupsFile};
 
 pub const VAULT_GROUPS_FILE_NAME: &str = "vault_groups.toml";
 
-const VAULT_GROUPS_TOML_HEADER: &str = "\
-# Optional vault list organization (not a vault).
-# Membership is grouped_vaults[] here — not settings.toml or vaults/<id>/config.toml.
-# [[group]].display_name is the group title in the vault list.
-# Missing file = no groups.
+/// The first line of `vault_groups.toml`.
+const GROUPS_TITLE: &str = "# Upriv vault groups of this data folder.";
 
-";
+/// The layout of `vault_groups.toml` this Upriv writes, and the highest it
+/// reads.
+const GROUPS_FORMAT_VERSION: u32 = 1;
+
+impl FileShape for VaultGroupsFile {
+    const FILE: FileKind = FileKind::Groups;
+    const FORMAT_VERSION: u32 = GROUPS_FORMAT_VERSION;
+
+    fn sanitize(&mut self, fixes: &mut Fixes) {
+        let mut seen_groups = HashSet::new();
+        let mut claimed = HashSet::new();
+        self.groups.retain_mut(|group| {
+            group.resolve_identity();
+            if !crate::paths::slug_id_is_valid(&group.id) || !seen_groups.insert(group.id.clone()) {
+                fixes.dropped("group.*");
+                return false;
+            }
+            group.vaults.retain_mut(|vault_id| {
+                *vault_id = vault_id.trim().to_string();
+                let kept =
+                    crate::paths::slug_id_is_valid(vault_id) && claimed.insert(vault_id.clone());
+                if !kept {
+                    fixes.dropped("group.*.vaults.*");
+                }
+                kept
+            });
+            let sort = normalize_vault_sort(&group.vault_sort).unwrap_or("order");
+            if sort != group.vault_sort {
+                group.vault_sort = sort.to_string();
+                fixes.fixed("group.*.vault_sort");
+            }
+            let direction =
+                normalize_vault_sort_direction(&group.vault_sort_direction).unwrap_or("asc");
+            if direction != group.vault_sort_direction {
+                group.vault_sort_direction = direction.to_string();
+                fixes.fixed("group.*.vault_sort_direction");
+            }
+            true
+        });
+    }
+}
 
 /// Serializes load-modify-save mutations (UniFFI may dispatch RPCs concurrently).
 static GROUPS_WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -43,40 +88,6 @@ fn lock_groups_write() -> MutexGuard<'static, ()> {
 /// Absolute path to `.upriv/vault_groups.toml`.
 pub fn vault_groups_path(root: &VaultRoot) -> PathBuf {
     root.root().join(".upriv").join(VAULT_GROUPS_FILE_NAME)
-}
-
-/// Parse + validate schema (no disk assignment check). `path` names the file in errors.
-fn parse_vault_groups_toml(raw: &str, path: &Path) -> Result<VaultGroupsFile> {
-    let mut parsed: VaultGroupsFile =
-        toml::from_str(raw).map_err(|error| UprivError::VaultGroupsInvalid {
-            path: path.to_path_buf(),
-            detail: format!("invalid vault_groups.toml: {error}"),
-        })?;
-    for group in &mut parsed.groups {
-        group.resolve_identity();
-    }
-    validate_schema(&parsed, path)?;
-    Ok(parsed)
-}
-
-fn validate_schema(file: &VaultGroupsFile, path: &Path) -> Result<()> {
-    let mut seen_ids = HashSet::new();
-    for group in &file.groups {
-        let id = group.id.trim();
-        if id.is_empty() {
-            return Err(UprivError::VaultGroupsInvalid {
-                path: path.to_path_buf(),
-                detail: "[[group]].id is empty".into(),
-            });
-        }
-        if !seen_ids.insert(id.to_string()) {
-            return Err(UprivError::VaultGroupsInvalid {
-                path: path.to_path_buf(),
-                detail: format!("duplicate [[group]].id: {id}"),
-            });
-        }
-    }
-    Ok(())
 }
 
 fn groups_invalid(root: &VaultRoot, detail: impl Into<String>) -> UprivError {
@@ -199,161 +210,53 @@ fn find_group_index(groups: &[VaultGroup], group_id: &str) -> Option<usize> {
     groups.iter().position(|g| g.id == id)
 }
 
-/// Soft-sanitize for **list** (in memory only): drop vaults whose **directory** is gone,
-/// dedup grouped vaults, first-group-wins for dual assignment. Invalid `config.toml`
-/// does not count as an orphan.
-pub fn sanitize_vault_groups(
-    file: VaultGroupsFile,
-    known_vault_ids: &HashSet<String>,
-) -> LoadedVaultGroups {
-    let mut dropped_orphans = 0usize;
-    let mut dropped_duplicate_assignments = 0usize;
-    let mut claimed: HashSet<String> = HashSet::new();
-    let mut groups = Vec::with_capacity(file.groups.len());
-
-    for mut group in file.groups {
-        group.resolve_identity();
-
-        let mut grouped_vaults = Vec::new();
-        let mut seen_in_group = HashSet::new();
-        for vault_id in group.grouped_vaults {
-            let id = vault_id.trim().to_string();
-            if id.is_empty() {
-                continue;
-            }
-            if !seen_in_group.insert(id.clone()) {
-                continue;
-            }
-            if !known_vault_ids.contains(&id) {
-                dropped_orphans += 1;
-                continue;
-            }
-            if claimed.contains(&id) {
-                dropped_duplicate_assignments += 1;
-                continue;
-            }
-            claimed.insert(id.clone());
-            grouped_vaults.push(id);
-        }
-        group.grouped_vaults = grouped_vaults;
-        group.grouped_vault_sort = normalize_grouped_vault_sort(&group.grouped_vault_sort)
-            .unwrap_or("order")
-            .to_string();
-        group.grouped_vault_sort_direction =
-            normalize_grouped_vault_sort_direction(&group.grouped_vault_sort_direction)
-                .unwrap_or("asc")
-                .to_string();
-        groups.push(group);
-    }
-
-    LoadedVaultGroups {
-        groups,
-        dropped_orphans,
-        dropped_duplicate_assignments,
-    }
+/// The groups the file holds, as the reader keeps them. A file that cannot
+/// be salvaged is quarantined and reads as no groups.
+fn read_groups(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
+    Ok(
+        read_toml_or_quarantine::<VaultGroupsFile>(&vault_groups_path(root), None)?
+            .unwrap_or_default()
+            .groups,
+    )
 }
 
-fn parse_file_from_disk(root: &VaultRoot) -> Result<Option<VaultGroupsFile>> {
-    let path = vault_groups_path(root);
-    if path.host_exists() && !path.host_is_file() {
-        return Err(UprivError::VaultGroupsInvalid {
-            path,
-            detail: "vault_groups.toml exists but is not a file".into(),
-        });
-    }
-    if !path.host_is_file() {
-        return Ok(None);
-    }
-    let raw = crate::host_fs::read_to_string(&path).map_err(UprivError::from)?;
-    parse_vault_groups_toml(&raw, &path).map(Some)
-}
-
-fn trim_group_headers(file: VaultGroupsFile) -> VaultGroupsFile {
-    VaultGroupsFile {
-        groups: file
-            .groups
-            .into_iter()
-            .map(|mut group| {
-                group.resolve_identity();
-                group
-            })
-            .collect(),
-    }
-}
-
-/// Load groups for a vault-root. Missing file → empty Ok.
-///
-/// Parse/schema failure → [`UprivError::VaultGroupsInvalid`].
-/// List path: sanitizes in memory (does not write).
+/// The groups of the vault list: as the file holds them, without the vaults
+/// whose **directory** is gone (in memory only). A vault whose `config.toml`
+/// does not read still counts.
 pub fn load_vault_groups(
     root: &VaultRoot,
     known_vault_ids: &HashSet<String>,
-) -> Result<LoadedVaultGroups> {
-    match parse_file_from_disk(root)? {
-        None => Ok(LoadedVaultGroups {
-            groups: Vec::new(),
-            dropped_orphans: 0,
-            dropped_duplicate_assignments: 0,
-        }),
-        Some(parsed) => Ok(sanitize_vault_groups(parsed, known_vault_ids)),
+) -> Result<Vec<VaultGroup>> {
+    let mut groups = read_groups(root)?;
+    for group in &mut groups {
+        group
+            .vaults
+            .retain(|vault_id| known_vault_ids.contains(vault_id));
     }
+    Ok(groups)
 }
 
-/// Load without dropping orphans / dual assignment — used by mutations that must
-/// not rewrite `grouped_vaults` as a side effect.
-fn load_vault_groups_raw(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
-    Ok(match parse_file_from_disk(root)? {
-        None => Vec::new(),
-        Some(parsed) => trim_group_headers(parsed).groups,
-    })
-}
-
-/// Soft-heal before mutate+save: normalize sort enums and first-wins dual
-/// membership. Keeps orphan vault ids (collapse must not drop gone dirs).
-fn soften_groups_for_mutate(groups: Vec<VaultGroup>) -> Vec<VaultGroup> {
-    let mut claimed: HashSet<String> = HashSet::new();
-    let mut out = Vec::with_capacity(groups.len());
-    for mut group in groups {
-        group.resolve_identity();
-        group.grouped_vault_sort = normalize_grouped_vault_sort(&group.grouped_vault_sort)
-            .unwrap_or("order")
-            .to_string();
-        group.grouped_vault_sort_direction =
-            normalize_grouped_vault_sort_direction(&group.grouped_vault_sort_direction)
-                .unwrap_or("asc")
-                .to_string();
-        let mut grouped_vaults = Vec::new();
-        let mut seen_in_group: HashSet<String> = HashSet::new();
-        for id in trim_vault_ids(&group.grouped_vaults) {
-            if !seen_in_group.insert(id.clone()) {
-                continue;
-            }
-            if claimed.contains(&id) {
-                continue;
-            }
-            claimed.insert(id.clone());
-            grouped_vaults.push(id);
-        }
-        group.grouped_vaults = grouped_vaults;
-        out.push(group);
-    }
-    out
-}
-
+/// The groups a mutation starts from: every vault the file names, so a
+/// change that is not about membership never drops one.
 fn load_vault_groups_for_mutate(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
-    Ok(soften_groups_for_mutate(load_vault_groups_raw(root)?))
+    read_groups(root)
 }
 
-/// Serialize groups to TOML body.
+/// The whole text of `vault_groups.toml`.
 fn serialize_vault_groups(groups: &[VaultGroup]) -> Result<String> {
     let file = VaultGroupsFile {
         groups: groups.to_vec(),
     };
-    let body = toml::to_string_pretty(&file).map_err(|error| UprivError::VaultGroupsInvalid {
-        path: PathBuf::from(VAULT_GROUPS_FILE_NAME),
-        detail: format!("serialize vault_groups.toml failed: {error}"),
+    let body = toml::to_string_pretty(&file).map_err(|error| {
+        UprivError::Io(std::io::Error::other(format!(
+            "serialize vault_groups.toml: {error}"
+        )))
     })?;
-    Ok(format!("{VAULT_GROUPS_TOML_HEADER}{body}"))
+    Ok(settings_file_text(
+        GROUPS_TITLE,
+        GROUPS_FORMAT_VERSION,
+        &body,
+    ))
 }
 
 fn prepare_groups_for_write(root: &VaultRoot, groups: &[VaultGroup]) -> Result<Vec<VaultGroup>> {
@@ -384,25 +287,23 @@ fn prepare_groups_for_write(root: &VaultRoot, groups: &[VaultGroup]) -> Result<V
                 detail: format!("duplicate [[group]].id: {id}"),
             });
         }
-        let Some(sort) = normalize_grouped_vault_sort(&group.grouped_vault_sort) else {
+        let Some(sort) = normalize_vault_sort(&group.vault_sort) else {
             return Err(UprivError::VaultGroupsInvalid {
                 path: path.clone(),
-                detail: format!("invalid grouped_vault_sort: {}", group.grouped_vault_sort),
+                detail: format!("invalid vault_sort: {}", group.vault_sort),
             });
         };
-        let Some(direction) =
-            normalize_grouped_vault_sort_direction(&group.grouped_vault_sort_direction)
-        else {
+        let Some(direction) = normalize_vault_sort_direction(&group.vault_sort_direction) else {
             return Err(UprivError::VaultGroupsInvalid {
                 path: path.clone(),
                 detail: format!(
-                    "invalid grouped_vault_sort_direction: {}",
-                    group.grouped_vault_sort_direction
+                    "invalid vault_sort_direction: {}",
+                    group.vault_sort_direction
                 ),
             });
         };
-        let grouped_vaults = trim_vault_ids(&group.grouped_vaults);
-        for vault_id in &grouped_vaults {
+        let vaults = trim_vault_ids(&group.vaults);
+        for vault_id in &vaults {
             if !claimed.insert(vault_id.clone()) {
                 return Err(UprivError::VaultGroupsInvalid {
                     path: path.clone(),
@@ -416,12 +317,21 @@ fn prepare_groups_for_write(root: &VaultRoot, groups: &[VaultGroup]) -> Result<V
             order: group.order,
             collapsed: group.collapsed,
             hidden: group.hidden,
-            grouped_vaults,
-            grouped_vault_sort: sort.to_string(),
-            grouped_vault_sort_direction: direction.to_string(),
+            vaults,
+            vault_sort: sort.to_string(),
+            vault_sort_direction: direction.to_string(),
         });
     }
     Ok(out)
+}
+
+pub(super) fn clean_groups(root: &VaultRoot) {
+    let _guard = lock_groups_write();
+    let path = vault_groups_path(root);
+    crate::config::tolerant::clean_toml(&path, None, |file: VaultGroupsFile, bytes| {
+        let groups = prepare_groups_for_write(root, &file.groups)?;
+        crate::paths::write_corrected(&path, bytes, &serialize_vault_groups(&groups)?)
+    });
 }
 
 /// Atomic write via [`crate::paths::write_bytes_atomic_existing_parent`].
@@ -433,37 +343,7 @@ fn save_vault_groups(root: &VaultRoot, groups: &[VaultGroup]) -> Result<()> {
     crate::paths::write_bytes_atomic_existing_parent(&vault_groups_path(root), body.as_bytes())
 }
 
-/// Backup broken file and write empty valid registry.
-///
-/// Atomic-replace with empty first so a failed write cannot leave the path missing.
-pub fn repair_vault_groups(root: &VaultRoot) -> Result<()> {
-    let _guard = lock_groups_write();
-    repair_vault_groups_locked(root)
-}
-
-fn repair_vault_groups_locked(root: &VaultRoot) -> Result<()> {
-    require_upriv_dir(root)?;
-    let path = vault_groups_path(root);
-    let backup_bytes = if path.host_is_file() {
-        Some(crate::host_fs::read(&path).map_err(UprivError::from)?)
-    } else {
-        None
-    };
-    save_vault_groups(root, &[])?;
-    if let Some(bytes) = backup_bytes {
-        let bak = path.with_extension("toml.bak");
-        let bak = if bak.host_exists() {
-            let stamp = crate::time::utc_filename_stamp();
-            path.with_extension(format!("toml.bak.{stamp}"))
-        } else {
-            bak
-        };
-        let _ = crate::host_fs::write(&bak, bytes);
-    }
-    Ok(())
-}
-
-/// Remap a vault id inside every group's `grouped_vaults` (deep rename).
+/// Remap a vault id inside every group's `vaults` (deep rename).
 pub fn remap_grouped_vault_id(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<()> {
     let _guard = lock_groups_write();
     require_upriv_dir(root)?;
@@ -475,7 +355,7 @@ pub fn remap_grouped_vault_id(root: &VaultRoot, old_id: &str, new_id: &str) -> R
     let mut groups = load_vault_groups_for_mutate(root)?;
     let mut changed = false;
     for group in &mut groups {
-        for id in &mut group.grouped_vaults {
+        for id in &mut group.vaults {
             if id == old_id {
                 *id = new_id.to_string();
                 changed = true;
@@ -488,7 +368,7 @@ pub fn remap_grouped_vault_id(root: &VaultRoot, old_id: &str, new_id: &str) -> R
     Ok(())
 }
 
-/// Drop `vault_id` from every group's `grouped_vaults` (delete / hide cleanup).
+/// Drop `vault_id` from every group's `vaults` (delete / hide cleanup).
 pub fn remove_vault_from_groups(root: &VaultRoot, vault_id: &str) -> Result<()> {
     let _guard = lock_groups_write();
     require_upriv_dir(root)?;
@@ -499,9 +379,9 @@ pub fn remove_vault_from_groups(root: &VaultRoot, vault_id: &str) -> Result<()> 
     let mut groups = load_vault_groups_for_mutate(root)?;
     let mut changed = false;
     for group in &mut groups {
-        let before = group.grouped_vaults.len();
-        group.grouped_vaults.retain(|id| id != vault_id);
-        if group.grouped_vaults.len() != before {
+        let before = group.vaults.len();
+        group.vaults.retain(|id| id != vault_id);
+        if group.vaults.len() != before {
             changed = true;
         }
     }
@@ -533,7 +413,7 @@ pub fn known_vault_ids(root: &VaultRoot) -> Result<HashSet<String>> {
             Ok(config) => {
                 ids.insert(config.vault.id);
             }
-            Err(UprivError::VaultConfigInvalid { .. }) => {
+            Err(UprivError::VaultConfigInvalid { .. } | UprivError::FileTooNew { .. }) => {
                 if !dir_name.is_empty() && !crate::vault::vault_folder_is_free(&dir) {
                     ids.insert(dir_name);
                 }
@@ -551,22 +431,19 @@ fn create_vault_group(
     root: &VaultRoot,
     id: &str,
     display_name: &str,
-    grouped_vaults: &[String],
+    vaults: &[String],
 ) -> Result<VaultGroup> {
-    Ok(
-        create_vault_group_with_sort(root, id, display_name, grouped_vaults, None, None, false)?
-            .group,
-    )
+    Ok(create_vault_group_with_sort(root, id, display_name, vaults, None, None, false)?.group)
 }
 
-/// Create a group with optional grouped-vault sort (same defaults as [`create_vault_group`]).
+/// Create a group with an optional in-group vault sort (same defaults as [`create_vault_group`]).
 pub fn create_vault_group_with_sort(
     root: &VaultRoot,
     id: &str,
     display_name: &str,
-    grouped_vaults: &[String],
-    grouped_vault_sort: Option<&str>,
-    grouped_vault_sort_direction: Option<&str>,
+    vaults: &[String],
+    vault_sort: Option<&str>,
+    vault_sort_direction: Option<&str>,
     hidden: bool,
 ) -> Result<VaultGroupCreate> {
     let _guard = lock_groups_write();
@@ -592,35 +469,28 @@ pub fn create_vault_group_with_sort(
     if groups.iter().any(|g| g.id == id) {
         return Err(groups_invalid(root, format!("group already exists: {id}")));
     }
-    let clean_grouped = trim_vault_ids(grouped_vaults);
+    let clean_grouped = trim_vault_ids(vaults);
     let vault_set: HashSet<&str> = clean_grouped.iter().map(|s| s.as_str()).collect();
     let mut sibling_vaults_moved = false;
     for group in &mut groups {
-        let before = group.grouped_vaults.len();
-        group
-            .grouped_vaults
-            .retain(|m| !vault_set.contains(m.as_str()));
-        if group.grouped_vaults.len() != before {
+        let before = group.vaults.len();
+        group.vaults.retain(|m| !vault_set.contains(m.as_str()));
+        if group.vaults.len() != before {
             sibling_vaults_moved = true;
         }
     }
     for m in &clean_grouped {
         require_assignable_vault(root, m)?;
     }
-    let sort = match grouped_vault_sort {
-        Some(mode) => normalize_grouped_vault_sort(mode)
-            .ok_or_else(|| groups_invalid(root, format!("invalid grouped_vault_sort: {mode}")))?
+    let sort = match vault_sort {
+        Some(mode) => normalize_vault_sort(mode)
+            .ok_or_else(|| groups_invalid(root, format!("invalid vault_sort: {mode}")))?
             .to_string(),
         None => "order".into(),
     };
-    let direction = match grouped_vault_sort_direction {
-        Some(value) => normalize_grouped_vault_sort_direction(value)
-            .ok_or_else(|| {
-                groups_invalid(
-                    root,
-                    format!("invalid grouped_vault_sort_direction: {value}"),
-                )
-            })?
+    let direction = match vault_sort_direction {
+        Some(value) => normalize_vault_sort_direction(value)
+            .ok_or_else(|| groups_invalid(root, format!("invalid vault_sort_direction: {value}")))?
             .to_string(),
         None => "asc".into(),
     };
@@ -638,9 +508,9 @@ pub fn create_vault_group_with_sort(
         order,
         collapsed: false,
         hidden,
-        grouped_vaults: clean_grouped,
-        grouped_vault_sort: sort,
-        grouped_vault_sort_direction: direction,
+        vaults: clean_grouped,
+        vault_sort: sort,
+        vault_sort_direction: direction,
     };
     groups.push(group.clone());
     if let Err(error) = save_vault_groups(root, &groups) {
@@ -666,7 +536,7 @@ pub fn delete_vault_group(root: &VaultRoot, group_id: &str) -> Result<Option<Vau
     Ok(Some(removed))
 }
 
-fn normalize_grouped_vault_sort(mode: &str) -> Option<&'static str> {
+fn normalize_vault_sort(mode: &str) -> Option<&'static str> {
     match mode.trim() {
         "order" => Some("order"),
         "name" => Some("name"),
@@ -676,7 +546,7 @@ fn normalize_grouped_vault_sort(mode: &str) -> Option<&'static str> {
     }
 }
 
-fn normalize_grouped_vault_sort_direction(direction: &str) -> Option<&'static str> {
+fn normalize_vault_sort_direction(direction: &str) -> Option<&'static str> {
     match direction.trim() {
         "asc" => Some("asc"),
         "desc" => Some("desc"),
@@ -696,9 +566,9 @@ pub struct VaultGroupCreate {
 #[derive(Debug, Clone)]
 pub struct VaultGroupUpdate {
     pub group: VaultGroup,
-    /// True when this group's `grouped_vaults` changed, or exclusivity removed a
+    /// True when this group's `vaults` changed, or exclusivity removed a
     /// vault from a sibling (assign / ungroup / picker).
-    pub grouped_vaults_changed: bool,
+    pub vaults_changed: bool,
     /// True when `hidden` flipped from false to true (log `vault_group_hidden`).
     pub hidden_became_true: bool,
 }
@@ -709,13 +579,13 @@ pub struct UpdateVaultGroupParams<'a> {
     pub display_name: Option<&'a str>,
     pub collapsed: Option<bool>,
     pub order: Option<i64>,
-    pub grouped_vaults: Option<&'a [String]>,
-    pub grouped_vault_sort: Option<&'a str>,
-    pub grouped_vault_sort_direction: Option<&'a str>,
+    pub vaults: Option<&'a [String]>,
+    pub vault_sort: Option<&'a str>,
+    pub vault_sort_direction: Option<&'a str>,
     pub hidden: Option<bool>,
 }
 
-/// Update display_name / collapsed / grouped_vaults / order / sort for one group.
+/// Update display_name / collapsed / vaults / order / sort for one group.
 pub fn update_vault_group(
     root: &VaultRoot,
     group_id: &str,
@@ -758,54 +628,49 @@ fn update_vault_group_locked(
     if let Some(o) = params.order {
         groups[idx].order = o;
     }
-    if let Some(mode) = params.grouped_vault_sort {
-        let Some(normalized) = normalize_grouped_vault_sort(mode) else {
+    if let Some(mode) = params.vault_sort {
+        let Some(normalized) = normalize_vault_sort(mode) else {
+            return Err(groups_invalid(root, format!("invalid vault_sort: {mode}")));
+        };
+        groups[idx].vault_sort = normalized.to_string();
+    }
+    if let Some(direction) = params.vault_sort_direction {
+        let Some(normalized) = normalize_vault_sort_direction(direction) else {
             return Err(groups_invalid(
                 root,
-                format!("invalid grouped_vault_sort: {mode}"),
+                format!("invalid vault_sort_direction: {direction}"),
             ));
         };
-        groups[idx].grouped_vault_sort = normalized.to_string();
+        groups[idx].vault_sort_direction = normalized.to_string();
     }
-    if let Some(direction) = params.grouped_vault_sort_direction {
-        let Some(normalized) = normalize_grouped_vault_sort_direction(direction) else {
-            return Err(groups_invalid(
-                root,
-                format!("invalid grouped_vault_sort_direction: {direction}"),
-            ));
-        };
-        groups[idx].grouped_vault_sort_direction = normalized.to_string();
-    }
-    let previous_members = groups[idx].grouped_vaults.clone();
-    let mut grouped_vaults_changed = false;
-    if let Some(grouped_vaults) = params.grouped_vaults {
-        let clean = trim_vault_ids(grouped_vaults);
+    let previous_members = groups[idx].vaults.clone();
+    let mut vaults_changed = false;
+    if let Some(vaults) = params.vaults {
+        let clean = trim_vault_ids(vaults);
         let vault_set: HashSet<&str> = clean.iter().map(|s| s.as_str()).collect();
         for (i, group) in groups.iter_mut().enumerate() {
             if i == idx {
                 continue;
             }
-            let before = group.grouped_vaults.len();
-            group
-                .grouped_vaults
-                .retain(|m| !vault_set.contains(m.as_str()));
-            if group.grouped_vaults.len() != before {
-                grouped_vaults_changed = true;
+            let before = group.vaults.len();
+            group.vaults.retain(|m| !vault_set.contains(m.as_str()));
+            if group.vaults.len() != before {
+                vaults_changed = true;
             }
         }
         for m in &clean {
             require_assignable_vault(root, m)?;
         }
-        if groups[idx].grouped_vaults != clean {
-            grouped_vaults_changed = true;
+        if groups[idx].vaults != clean {
+            vaults_changed = true;
         }
-        groups[idx].grouped_vaults = clean;
+        groups[idx].vaults = clean;
     }
     if let Some(hidden) = params.hidden {
         groups[idx].hidden = hidden;
     }
     let dest_hidden = groups[idx].hidden;
-    let current_members = groups[idx].grouped_vaults.clone();
+    let current_members = groups[idx].vaults.clone();
     let becoming_hidden = dest_hidden && !was_hidden;
     let hide_ids = if dest_hidden {
         if becoming_hidden {
@@ -849,7 +714,7 @@ fn update_vault_group_locked(
     }
     Ok(VaultGroupUpdate {
         group: updated,
-        grouped_vaults_changed,
+        vaults_changed,
         hidden_became_true,
     })
 }
@@ -879,8 +744,8 @@ fn same_id_multiset(left: &[String], right: &[String]) -> bool {
     a == b
 }
 
-/// Permute existing grouped-vault membership. Rejects a different id set.
-pub fn reorder_vault_group_grouped_vaults(
+/// Permute a group's existing vaults. Rejects a different id set.
+pub fn reorder_vault_group_vaults(
     root: &VaultRoot,
     group_id: &str,
     ordered_vault_ids: &[String],
@@ -891,15 +756,15 @@ pub fn reorder_vault_group_grouped_vaults(
     let idx = find_group_index(&groups, group_id)
         .ok_or_else(|| UprivError::VaultGroupNotFound(group_id.trim().to_string()))?;
 
-    let current = trim_vault_ids(&groups[idx].grouped_vaults);
+    let current = trim_vault_ids(&groups[idx].vaults);
     let clean = trim_vault_ids(ordered_vault_ids);
     if !same_id_multiset(&current, &clean) {
         return Err(groups_invalid(
             root,
-            "reorder grouped_vaults must be a permutation of current membership",
+            "reorder vaults must be a permutation of current membership",
         ));
     }
-    groups[idx].grouped_vaults = clean;
+    groups[idx].vaults = clean;
     let updated = groups[idx].clone();
     save_vault_groups(root, &groups)?;
     Ok(updated)
@@ -915,11 +780,6 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let root_path = tmp.path().to_path_buf();
         crate::host_fs::create_dir_all(root_path.join(".upriv/vaults")).unwrap();
-        crate::host_fs::write(
-            root_path.join(".upriv/settings.toml"),
-            "[package]\nversion = 1\n",
-        )
-        .unwrap();
         for id in ids {
             let dir = root_path.join(".upriv/vaults").join(id);
             crate::host_fs::create_dir_all(&dir).unwrap();
@@ -933,8 +793,48 @@ mod tests {
         (tmp, root)
     }
 
+    #[test]
+    fn entry_cleans_settings_groups_and_vaults_without_touching_clean_files() {
+        let (_tmp, root) = root_with_vaults(&["notes", "clean", "other"]);
+        for id in ["notes", "clean"] {
+            std::fs::create_dir(root.vault_store_dir(id).unwrap()).unwrap();
+        }
+        let other = root.vault_config_path("other").unwrap();
+        std::fs::write(&other, "foo = 1").unwrap();
+        let clean = root.vault_config_path("clean").unwrap();
+        let before = std::fs::read(&clean).unwrap();
+        let notes = root.vault_config_path("notes").unwrap();
+        let groups = vault_groups_path(&root);
+        let settings = root.root().join(".upriv/settings.toml");
+        let edited = "format_version = 1\njunk\n[ui]\ntheme = 'dark'\n[os_names]\njunk";
+        std::fs::write(&settings, edited).unwrap();
+        std::fs::write(&notes, "[vault]\nid = 'notes'\n[deleting]x\njunk").unwrap();
+        std::fs::write(&groups, "format_version = 0\ngroups = []\njunk").unwrap();
+        crate::config::clean_folder_settings(&root);
+        for path in [&notes, &settings, &groups] {
+            let text = std::fs::read_to_string(path).unwrap();
+            assert!(!text.contains("junk"));
+            assert!(text.contains("format_version = 1"));
+        }
+        assert!(std::fs::read_to_string(settings).unwrap().contains("dark"));
+        assert!(std::fs::read_to_string(notes)
+            .unwrap()
+            .contains("[deleting]"));
+        assert_eq!(std::fs::read(clean).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "foo = 1");
+    }
+
     fn disk_body(root: &VaultRoot) -> String {
         crate::host_fs::read_to_string(vault_groups_path(root)).unwrap()
+    }
+
+    /// The groups `raw` holds, read as the file is read.
+    fn parse(raw: &str) -> Vec<VaultGroup> {
+        match crate::config::tolerant::parse_toml::<VaultGroupsFile>(raw.as_bytes(), None).unwrap()
+        {
+            crate::config::tolerant::FileRead::Read(file) => file.groups,
+            other => panic!("{raw}: {other:?}"),
+        }
     }
 
     #[test]
@@ -942,7 +842,7 @@ mod tests {
         let (_tmp, root) = root_with_vaults(&["a"]);
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert!(loaded.groups.is_empty());
+        assert!(loaded.is_empty());
     }
 
     #[test]
@@ -951,14 +851,18 @@ mod tests {
         create_vault_group(&root, "work", "Work", &["notes".into(), "taxes".into()]).unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.groups.len(), 1);
-        assert_eq!(loaded.groups[0].grouped_vaults, vec!["notes", "taxes"]);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].vaults, vec!["notes", "taxes"]);
         let body = disk_body(&root);
-        assert!(body.contains("grouped_vaults"));
-        assert!(body.contains("vaults/<id>/config.toml"));
-        assert!(!body.contains("members ="));
-        assert!(body.contains("grouped_vault_sort"));
-        assert!(!body.contains("member_sort"));
+        assert!(
+            body.starts_with(&format!(
+                "{GROUPS_TITLE}\n{}\nformat_version = 1\n",
+                crate::config::tolerant::SETTINGS_FILE_WARNING
+            )),
+            "{body}"
+        );
+        assert!(body.contains("vaults = ["), "{body}");
+        assert!(body.contains("vault_sort = "), "{body}");
     }
 
     #[test]
@@ -988,8 +892,8 @@ mod tests {
         assert!(body.contains("display_name = \"trasdf\""));
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.groups[0].id, "trasdf");
-        assert_eq!(loaded.groups[0].display_name, "trasdf");
+        assert_eq!(loaded[0].id, "trasdf");
+        assert_eq!(loaded[0].display_name, "trasdf");
     }
 
     #[test]
@@ -1000,8 +904,8 @@ mod tests {
         assert!(body.contains("display_name = \"test\""));
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.groups[0].id, "test-2");
-        assert_eq!(loaded.groups[0].display_name, "test");
+        assert_eq!(loaded[0].id, "test-2");
+        assert_eq!(loaded[0].display_name, "test");
     }
 
     #[test]
@@ -1012,7 +916,7 @@ mod tests {
         assert!(body.contains("display_name = \"Work Notes\""));
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.groups[0].display_name, "Work Notes");
+        assert_eq!(loaded[0].display_name, "Work Notes");
     }
 
     #[test]
@@ -1020,10 +924,48 @@ mod tests {
         let raw = r#"
 [[group]]
 id = "trasdf"
-grouped_vaults = []
+vaults = []
 "#;
-        let parsed = parse_vault_groups_toml(raw, Path::new(VAULT_GROUPS_FILE_NAME)).unwrap();
-        assert_eq!(parsed.groups[0].display_name, "trasdf");
+        assert_eq!(parse(raw)[0].display_name, "trasdf");
+    }
+
+    #[test]
+    fn a_group_or_an_entry_that_cannot_be_used_is_left_out_and_the_rest_reads() {
+        let raw = r#"
+[[group]]
+id = "Not An Id"
+
+[[group]]
+display_name = "No id"
+
+[[group]]
+id = "work"
+order = "first"
+vaults = ["notes", "Bad Id", 7, "taxes"]
+vault_sort = "colour"
+
+[[group]]
+id = "work"
+vaults = ["other"]
+
+[[group]]
+id = "home"
+vaults = ["notes", "home-vault"]
+"#;
+        let groups = parse(raw);
+        let ids: Vec<&str> = groups.iter().map(|group| group.id.as_str()).collect();
+        assert_eq!(ids, ["work", "home"]);
+        assert_eq!(
+            groups[0].order, 0,
+            "a value that does not read is its default"
+        );
+        assert_eq!(groups[0].vaults, ["notes", "taxes"]);
+        assert_eq!(groups[0].vault_sort, "order");
+        assert_eq!(
+            groups[1].vaults,
+            ["home-vault"],
+            "a vault in two groups stays in the first"
+        );
     }
 
     #[test]
@@ -1036,14 +978,17 @@ grouped_vaults = []
 [[group]]
 id = "work"
 display_name = "Work"
-grouped_vaults = ["notes", "gone"]
+vaults = ["notes", "gone"]
 "#,
         )
         .unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.dropped_orphans, 1);
-        assert_eq!(loaded.groups[0].grouped_vaults, vec!["notes"]);
+        assert_eq!(loaded[0].vaults, vec!["notes"]);
+        assert!(
+            disk_body(&root).contains("\"gone\""),
+            "the list leaves it out in memory only"
+        );
     }
 
     #[test]
@@ -1055,22 +1000,21 @@ grouped_vaults = ["notes", "gone"]
 [[group]]
 id = "a"
 display_name = "A"
-grouped_vaults = ["notes"]
+vaults = ["notes"]
 
 [[group]]
 id = "b"
 display_name = "B"
-grouped_vaults = ["notes"]
+vaults = ["notes"]
 "#,
         )
         .unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.dropped_duplicate_assignments, 1);
-        assert_eq!(loaded.groups[0].grouped_vaults, vec!["notes"]);
-        assert!(loaded.groups[1].grouped_vaults.is_empty());
+        assert_eq!(loaded[0].vaults, vec!["notes"]);
+        assert!(loaded[1].vaults.is_empty());
 
-        // Mutate path soft-heals dual membership then persists.
+        // The next save writes what the read kept.
         update_vault_group(
             &root,
             "a",
@@ -1082,9 +1026,9 @@ grouped_vaults = ["notes"]
         .unwrap();
         let known = known_vault_ids(&root).unwrap();
         let after = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(after.dropped_duplicate_assignments, 0);
-        assert_eq!(after.groups[0].grouped_vaults, vec!["notes"]);
-        assert!(after.groups[1].grouped_vaults.is_empty());
+        assert_eq!(after[0].vaults, vec!["notes"]);
+        assert!(after[1].vaults.is_empty());
+        assert_eq!(disk_body(&root).matches("\"notes\"").count(), 1);
 
         let err = save_vault_groups(
             &root,
@@ -1095,9 +1039,9 @@ grouped_vaults = ["notes"]
                     order: 1,
                     collapsed: false,
                     hidden: false,
-                    grouped_vaults: vec!["notes".into()],
-                    grouped_vault_sort: "order".into(),
-                    grouped_vault_sort_direction: "asc".into(),
+                    vaults: vec!["notes".into()],
+                    vault_sort: "order".into(),
+                    vault_sort_direction: "asc".into(),
                 },
                 VaultGroup {
                     id: "b".into(),
@@ -1105,9 +1049,9 @@ grouped_vaults = ["notes"]
                     order: 2,
                     collapsed: false,
                     hidden: false,
-                    grouped_vaults: vec!["notes".into()],
-                    grouped_vault_sort: "order".into(),
-                    grouped_vault_sort_direction: "asc".into(),
+                    vaults: vec!["notes".into()],
+                    vault_sort: "order".into(),
+                    vault_sort_direction: "asc".into(),
                 },
             ],
         )
@@ -1172,13 +1116,14 @@ grouped_vaults = ["notes"]
     }
 
     #[test]
-    fn directory_at_groups_path_is_invalid() {
+    fn a_folder_at_the_groups_path_is_an_io_error_and_stays() {
         let (_tmp, root) = root_with_vaults(&["notes"]);
         let path = vault_groups_path(&root);
         crate::host_fs::create_dir_all(&path).unwrap();
         let known = known_vault_ids(&root).unwrap();
         let err = load_vault_groups(&root, &known).unwrap_err();
-        assert!(matches!(err, UprivError::VaultGroupsInvalid { .. }));
+        assert!(matches!(err, UprivError::Io(_)), "{err:?}");
+        assert!(path.host_is_dir());
     }
 
     #[test]
@@ -1219,10 +1164,10 @@ grouped_vaults = ["notes"]
         create_vault_group(&root, "b", "B", &[" notes ".into()]).unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        let a = loaded.groups.iter().find(|g| g.id == "a").unwrap();
-        let b = loaded.groups.iter().find(|g| g.id == "b").unwrap();
-        assert!(a.grouped_vaults.is_empty());
-        assert_eq!(b.grouped_vaults, vec!["notes"]);
+        let a = loaded.iter().find(|g| g.id == "a").unwrap();
+        let b = loaded.iter().find(|g| g.id == "b").unwrap();
+        assert!(a.vaults.is_empty());
+        assert_eq!(b.vaults, vec!["notes"]);
     }
 
     #[test]
@@ -1236,9 +1181,9 @@ grouped_vaults = ["notes"]
                 order: 1,
                 collapsed: false,
                 hidden: false,
-                grouped_vaults: vec![],
-                grouped_vault_sort: "bogus".into(),
-                grouped_vault_sort_direction: "asc".into(),
+                vaults: vec![],
+                vault_sort: "bogus".into(),
+                vault_sort_direction: "asc".into(),
             }],
         )
         .unwrap_err();
@@ -1269,7 +1214,7 @@ grouped_vaults = ["notes"]
         .unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert!(loaded.groups[0].collapsed);
+        assert!(loaded[0].collapsed);
     }
 
     #[test]
@@ -1280,68 +1225,89 @@ grouped_vaults = ["notes"]
         reorder_vault_groups(&root, &[("b".into(), 1), ("a".into(), 5)]).unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        let a = loaded.groups.iter().find(|g| g.id == "a").unwrap();
-        let b = loaded.groups.iter().find(|g| g.id == "b").unwrap();
+        let a = loaded.iter().find(|g| g.id == "a").unwrap();
+        let b = loaded.iter().find(|g| g.id == "b").unwrap();
         assert_eq!(a.order, 5);
         assert_eq!(b.order, 1);
     }
 
     #[test]
-    fn unknown_group_keys_are_rejected() {
-        let raw = r#"
-[[group]]
-id = "work"
-display_name = "Work"
-grouped_vaults = ["notes"]
-color = "red"
-"#;
-        assert!(parse_vault_groups_toml(raw, Path::new(VAULT_GROUPS_FILE_NAME)).is_err());
-    }
-
-    #[test]
-    fn grouped_vaults_key_is_required_shape() {
-        let raw = r#"
-[[group]]
-id = "work"
-display_name = "Work"
-grouped_vaults = ["notes"]
-grouped_vault_sort = "state"
-grouped_vault_sort_direction = "asc"
-"#;
-        let parsed = parse_vault_groups_toml(raw, Path::new(VAULT_GROUPS_FILE_NAME)).unwrap();
-        assert_eq!(parsed.groups[0].grouped_vaults, vec!["notes"]);
-        assert_eq!(parsed.groups[0].grouped_vault_sort, "state");
-        assert_eq!(parsed.groups[0].grouped_vault_sort_direction, "asc");
-    }
-
-    #[test]
-    fn invalid_toml_errors() {
-        let (_tmp, root) = root_with_vaults(&[]);
-        crate::host_fs::write(vault_groups_path(&root), "not = [[[toml").unwrap();
+    fn an_unknown_group_key_is_ignored_and_dropped_on_save() {
+        let (_tmp, root) = root_with_vaults(&["notes"]);
+        crate::host_fs::write(
+            vault_groups_path(&root),
+            "[[group]]\nid = \"work\"\ndisplay_name = \"Work\"\nvaults = [\"notes\"]\ncolor = \"red\"\n",
+        )
+        .unwrap();
         let known = known_vault_ids(&root).unwrap();
-        let err = load_vault_groups(&root, &known).unwrap_err();
-        assert!(matches!(err, UprivError::VaultGroupsInvalid { .. }));
+        let loaded = load_vault_groups(&root, &known).unwrap();
+        assert_eq!(loaded[0].vaults, vec!["notes"]);
+        assert!(disk_body(&root).contains("color"), "a read writes nothing");
+
+        update_vault_group(
+            &root,
+            "work",
+            UpdateVaultGroupParams {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!disk_body(&root).contains("color"));
     }
 
     #[test]
-    fn repair_backs_up_and_clears() {
+    fn a_group_reads_its_vaults_and_their_sort() {
+        let raw = r#"
+[[group]]
+id = "work"
+display_name = "Work"
+vaults = ["notes"]
+vault_sort = "state"
+vault_sort_direction = "asc"
+"#;
+        let parsed = parse(raw);
+        assert_eq!(parsed[0].vaults, vec!["notes"]);
+        assert_eq!(parsed[0].vault_sort, "state");
+        assert_eq!(parsed[0].vault_sort_direction, "asc");
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_is_quarantined_and_reads_as_no_groups() {
         let (_tmp, root) = root_with_vaults(&["a"]);
         let path = vault_groups_path(&root);
         crate::host_fs::write(&path, "broken [[[").unwrap();
-        repair_vault_groups(&root).unwrap();
-        assert!(
-            path.with_extension("toml.bak").host_is_file()
-                || path
-                    .parent()
-                    .unwrap()
-                    .read_dir()
-                    .unwrap()
-                    .any(|e| { e.unwrap().file_name().to_string_lossy().contains("bak") })
-        );
         let known = known_vault_ids(&root).unwrap();
-        let loaded = load_vault_groups(&root, &known).unwrap();
-        assert!(loaded.groups.is_empty());
-        assert!(path.host_is_file());
+        assert!(load_vault_groups(&root, &known).unwrap().is_empty());
+        assert!(!path.host_exists(), "no file is written for it");
+        let aside: Vec<String> = crate::host_fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("vault_groups.toml.corrupt."))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+    }
+
+    #[test]
+    fn groups_a_newer_upriv_wrote_are_left_as_they_are_and_a_save_refuses() {
+        let (_tmp, root) = root_with_vaults(&["notes"]);
+        let path = vault_groups_path(&root);
+        let newer = "format_version = 2\n[[group]]\nid = \"work\"\n";
+        crate::host_fs::write(&path, newer).unwrap();
+        let known = known_vault_ids(&root).unwrap();
+        assert!(matches!(
+            load_vault_groups(&root, &known),
+            Err(UprivError::FileTooNew {
+                file: crate::config::tolerant::FileKind::Groups,
+                format_version: 2
+            })
+        ));
+        assert!(matches!(
+            create_vault_group(&root, "home", "Home", &[]),
+            Err(UprivError::FileTooNew { .. })
+        ));
+        assert_eq!(disk_body(&root), newer);
     }
 
     #[test]
@@ -1371,8 +1337,8 @@ grouped_vault_sort_direction = "asc"
             false,
         )
         .unwrap();
-        assert_eq!(created.group.grouped_vault_sort, "name");
-        assert_eq!(created.group.grouped_vault_sort_direction, "desc");
+        assert_eq!(created.group.vault_sort, "name");
+        assert_eq!(created.group.vault_sort_direction, "desc");
         assert!(!created.sibling_vaults_moved);
     }
 
@@ -1391,24 +1357,23 @@ grouped_vault_sort_direction = "asc"
         )
         .unwrap();
         assert!(created.sibling_vaults_moved);
-        assert_eq!(created.group.grouped_vaults, vec!["notes"]);
+        assert_eq!(created.group.vaults, vec!["notes"]);
     }
 
     #[test]
-    fn reorder_grouped_vaults_permutes_only() {
+    fn reorder_vaults_permutes_only() {
         let (_tmp, root) = root_with_vaults(&["notes", "taxes"]);
         create_vault_group(&root, "work", "Work", &["notes".into(), "taxes".into()]).unwrap();
         let group =
-            reorder_vault_group_grouped_vaults(&root, "work", &["taxes".into(), "notes".into()])
-                .unwrap();
-        assert_eq!(group.grouped_vaults, vec!["taxes", "notes"]);
+            reorder_vault_group_vaults(&root, "work", &["taxes".into(), "notes".into()]).unwrap();
+        assert_eq!(group.vaults, vec!["taxes", "notes"]);
 
-        let err = reorder_vault_group_grouped_vaults(&root, "work", &["notes".into()]).unwrap_err();
+        let err = reorder_vault_group_vaults(&root, "work", &["notes".into()]).unwrap_err();
         assert!(matches!(err, UprivError::VaultGroupsInvalid { .. }));
     }
 
     #[test]
-    fn update_reports_grouped_vaults_moved() {
+    fn update_reports_vaults_moved() {
         let (_tmp, root) = root_with_vaults(&["notes", "taxes"]);
         create_vault_group(&root, "work", "Work", &["notes".into()]).unwrap();
         create_vault_group(&root, "home", "Home", &[]).unwrap();
@@ -1422,47 +1387,47 @@ grouped_vault_sort_direction = "asc"
             },
         )
         .unwrap();
-        assert!(!collapse.grouped_vaults_changed);
+        assert!(!collapse.vaults_changed);
 
         let assigned = update_vault_group(
             &root,
             "home",
             UpdateVaultGroupParams {
-                grouped_vaults: Some(&["notes".into()][..]),
+                vaults: Some(&["notes".into()][..]),
                 ..Default::default()
             },
         )
         .unwrap();
-        assert!(assigned.grouped_vaults_changed);
-        assert_eq!(assigned.group.grouped_vaults, vec!["notes"]);
+        assert!(assigned.vaults_changed);
+        assert_eq!(assigned.group.vaults, vec!["notes"]);
 
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        let work = loaded.groups.iter().find(|g| g.id == "work").unwrap();
-        assert!(work.grouped_vaults.is_empty());
+        let work = loaded.iter().find(|g| g.id == "work").unwrap();
+        assert!(work.vaults.is_empty());
 
         let same = update_vault_group(
             &root,
             "home",
             UpdateVaultGroupParams {
-                grouped_vaults: Some(&["notes".into()][..]),
+                vaults: Some(&["notes".into()][..]),
                 ..Default::default()
             },
         )
         .unwrap();
-        assert!(!same.grouped_vaults_changed);
+        assert!(!same.vaults_changed);
 
         let ungrouped = update_vault_group(
             &root,
             "home",
             UpdateVaultGroupParams {
-                grouped_vaults: Some(&[][..]),
+                vaults: Some(&[][..]),
                 ..Default::default()
             },
         )
         .unwrap();
-        assert!(ungrouped.grouped_vaults_changed);
-        assert!(ungrouped.group.grouped_vaults.is_empty());
+        assert!(ungrouped.vaults_changed);
+        assert!(ungrouped.group.vaults.is_empty());
     }
 
     fn vault_is_hidden(root: &VaultRoot, id: &str) -> bool {
@@ -1489,7 +1454,7 @@ grouped_vault_sort_direction = "asc"
         .unwrap();
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert!(loaded.groups[0].hidden);
+        assert!(loaded[0].hidden);
         assert!(vault_is_hidden(&root, "notes"));
         assert!(vault_is_hidden(&root, "taxes"));
 
@@ -1503,7 +1468,7 @@ grouped_vault_sort_direction = "asc"
         )
         .unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert!(!loaded.groups[0].hidden);
+        assert!(!loaded[0].hidden);
         assert!(!vault_is_hidden(&root, "notes"));
         assert!(!vault_is_hidden(&root, "taxes"));
     }
@@ -1520,7 +1485,7 @@ grouped_vault_sort_direction = "asc"
             &root,
             "work",
             UpdateVaultGroupParams {
-                grouped_vaults: Some(&["notes".into(), "taxes".into()][..]),
+                vaults: Some(&["notes".into(), "taxes".into()][..]),
                 ..Default::default()
             },
         )
@@ -1545,7 +1510,7 @@ grouped_vault_sort_direction = "asc"
             &root,
             "work",
             UpdateVaultGroupParams {
-                grouped_vaults: Some(&["notes".into()][..]),
+                vaults: Some(&["notes".into()][..]),
                 hidden: Some(true),
                 ..Default::default()
             },
@@ -1555,8 +1520,8 @@ grouped_vault_sort_direction = "asc"
         assert!(vault_is_hidden(&root, "taxes"));
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert_eq!(loaded.groups[0].grouped_vaults, vec!["notes"]);
-        assert!(loaded.groups[0].hidden);
+        assert_eq!(loaded[0].vaults, vec!["notes"]);
+        assert!(loaded[0].hidden);
     }
 
     #[test]
@@ -1581,7 +1546,7 @@ grouped_vault_sort_direction = "asc"
         assert!(!vault_is_hidden(&root, "notes"));
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        assert!(!loaded.groups[0].hidden);
+        assert!(!loaded[0].hidden);
     }
 
     #[test]
@@ -1602,7 +1567,7 @@ grouped_vault_sort_direction = "asc"
             &root,
             "visible",
             UpdateVaultGroupParams {
-                grouped_vaults: Some(&["notes".into()][..]),
+                vaults: Some(&["notes".into()][..]),
                 ..Default::default()
             },
         )
@@ -1610,10 +1575,10 @@ grouped_vault_sort_direction = "asc"
         assert!(!vault_is_hidden(&root, "notes"));
         let known = known_vault_ids(&root).unwrap();
         let loaded = load_vault_groups(&root, &known).unwrap();
-        let secret = loaded.groups.iter().find(|g| g.id == "secret").unwrap();
-        let visible = loaded.groups.iter().find(|g| g.id == "visible").unwrap();
-        assert!(secret.grouped_vaults.is_empty());
-        assert_eq!(visible.grouped_vaults, vec!["notes"]);
+        let secret = loaded.iter().find(|g| g.id == "secret").unwrap();
+        let visible = loaded.iter().find(|g| g.id == "visible").unwrap();
+        assert!(secret.vaults.is_empty());
+        assert_eq!(visible.vaults, vec!["notes"]);
     }
 
     #[test]

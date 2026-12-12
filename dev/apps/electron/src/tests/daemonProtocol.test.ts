@@ -35,8 +35,8 @@ describe("ELECTRON_IPC_METHODS", () => {
 
 describe("daemon protocol helpers", () => {
   it("formats wire errors as code: message", () => {
-    expect(formatRpcError({ code: "vault_locked", message: "not open" }, "fallback")).toBe(
-      "vault_locked: not open",
+    expect(formatRpcError({ code: "vault_open_elsewhere", message: "not open" }, "fallback")).toBe(
+      "vault_open_elsewhere: not open",
     );
     expect(formatRpcError(undefined, "daemon RPC failed")).toBe("daemon RPC failed");
   });

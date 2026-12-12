@@ -4,7 +4,7 @@ import {
   filesTooLarge,
   importLeftOutList,
   importSourceReason,
-  isJobCancelled,
+  isJobStopped,
   isRootWelcomeReadmePath,
   isSkippedOnImport,
   portableName,
@@ -297,7 +297,7 @@ export async function importContentTree(
         await io.abort(created.id);
         // A stop before any file got in removes the vault and still names
         // what the copy had already failed to read. A failure rejects.
-        if (isJobCancelled(error)) {
+        if (isJobStopped(error)) {
           return {
             vault: null,
             leftOut: 0,
@@ -445,7 +445,7 @@ async function streamFiles(
       const reason = await attempt(file);
       if (reason) failed.push({ file, reason });
     } catch (error) {
-      if (!isJobCancelled(error)) throw error;
+      if (!isJobStopped(error)) throw error;
       return {
         lost: failed.map((item) => ({ path: pickedPath(tree, item.file), reason: item.reason })),
         stopped: true,
@@ -461,7 +461,7 @@ async function streamFiles(
       const reason = await attempt(item.file);
       if (reason) lost.push({ path: pickedPath(tree, item.file), reason });
     } catch (error) {
-      if (!isJobCancelled(error)) throw error;
+      if (!isJobStopped(error)) throw error;
       lost.push({ path: pickedPath(tree, item.file), reason: item.reason });
       for (const rest of failed.slice(index + 1)) {
         lost.push({ path: pickedPath(tree, rest.file), reason: rest.reason });

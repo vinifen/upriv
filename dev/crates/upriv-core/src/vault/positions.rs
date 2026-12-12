@@ -33,16 +33,15 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::{write_bytes_atomic, POSITIONS_FILE_NAME};
 use crate::store::{
     sha256_hex, slot_runs, VaultIndex, INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
+    STORE_FORMAT_VERSION,
 };
 
-/// The format of the list.
-const FORMAT: u32 = 1;
-
-/// What `store/positions.json` holds.
+/// What `store/positions.json` holds. It is a store file, so its
+/// `format_version` is the store's, the header's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PositionsList {
-    format: u32,
+    format_version: u32,
     /// The hash of the index file the list was written beside
     /// (`store::index_file_hash`).
     index: String,
@@ -109,7 +108,7 @@ impl PositionsList {
             })
             .collect();
         Self {
-            format: FORMAT,
+            format_version: STORE_FORMAT_VERSION,
             index: index_hash,
             blobs,
         }
@@ -139,12 +138,14 @@ impl PositionsList {
 }
 
 /// The list `bytes` hold, when it counts for the index file whose hash is
-/// `index_hash`: its format, that hash, and every place it holds as
-/// [`Place::fits`] says. Anything else is no list.
+/// `index_hash`: the store's number, that hash, and every place it holds as
+/// [`Place::fits`] says. Anything else is no list, a list at another number
+/// too: a store file whose number is not its header's is damage.
 pub(crate) fn read_valid(bytes: &[u8], index_hash: &str) -> Option<PositionsList> {
     let list: PositionsList = serde_json::from_slice(bytes).ok()?;
-    let counts =
-        list.format == FORMAT && list.index == index_hash && list.blobs.values().all(Place::fits);
+    let counts = list.format_version == STORE_FORMAT_VERSION
+        && list.index == index_hash
+        && list.blobs.values().all(Place::fits);
     counts.then_some(list)
 }
 
@@ -264,4 +265,24 @@ pub(crate) fn read_in(store_dir: &Path) -> Option<PositionsList> {
     )
     .ok()?;
     read_valid(&bytes, &hash_index_file(index).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list counts only at the store's number, beside the index file it was
+    /// written for.
+    #[test]
+    fn a_list_counts_only_at_the_stores_number_beside_its_index() {
+        let hash = "sha256:aa";
+        let list = |number: u32| {
+            format!(
+                r#"{{"format_version":{number},"index":"{hash}","blobs":{{"x":{{"runs":[4096]}}}}}}"#
+            )
+        };
+        assert!(read_valid(list(1).as_bytes(), hash).is_some());
+        assert!(read_valid(list(2).as_bytes(), hash).is_none());
+        assert!(read_valid(list(1).as_bytes(), "sha256:bb").is_none());
+    }
 }

@@ -4,7 +4,7 @@ import { vaultRecoveryCase } from "../recoveryCase";
 
 const leftover = (found: boolean): PlainLeftover => ({
   path: "/data/upriv-unlocked/Notes",
-  since: "2026-01-01T00:00:00Z",
+  createdAt: "2026-01-01T00:00:00Z",
   found,
   files: found ? 2 : 0,
   bytes: found ? 10 : 0,

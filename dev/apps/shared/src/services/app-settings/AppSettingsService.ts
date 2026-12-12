@@ -5,7 +5,11 @@ import type { AppListChanges, ListsSaved } from "../../domain/folder-lists";
 /** Result of `AppSettingsService.load()` — includes disk awareness from the daemon. */
 export interface AppSettingsLoadResult {
   settings: AppSettingsConfig;
-  /** True when `.upriv/settings.toml` was read from disk (not bootstrap defaults). */
+  /**
+   * True when a data folder is in use: the settings are its `settings.toml`'s,
+   * or the defaults standing in for one a newer Upriv wrote, which nothing
+   * writes. False before a data folder (bootstrap defaults).
+   */
   onDisk: boolean;
   /** Data folder used when loading; null when there is none yet. */
   rootPath: string | null;

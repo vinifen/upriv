@@ -32,9 +32,9 @@ const GROUPED_SORT_DIRS: VaultListSortDirection[] = ["asc", "desc"];
 export interface VaultGroupSettingsSavePatch {
   displayName: string;
   order: number;
-  groupedVaults: string[];
-  groupedVaultSort: GroupedVaultSortMode;
-  groupedVaultSortDirection: VaultListSortDirection;
+  vaults: string[];
+  vaultSort: GroupedVaultSortMode;
+  vaultSortDirection: VaultListSortDirection;
   hidden: boolean;
 }
 
@@ -69,10 +69,9 @@ export function VaultGroupSettingsModal({
   const hydratedGroupId = useRef<string | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [order, setOrder] = useState(0);
-  const [groupedVaults, setGroupedVaults] = useState<string[]>([]);
-  const [groupedVaultSort, setGroupedVaultSort] = useState<GroupedVaultSortMode>("order");
-  const [groupedVaultSortDirection, setGroupedVaultSortDirection] =
-    useState<VaultListSortDirection>("asc");
+  const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [vaultSort, setVaultSort] = useState<GroupedVaultSortMode>("order");
+  const [vaultSortDirection, setVaultSortDirection] = useState<VaultListSortDirection>("asc");
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,9 +83,9 @@ export function VaultGroupSettingsModal({
       busyGen.current += 1;
       setDisplayName("");
       setOrder(0);
-      setGroupedVaults([]);
-      setGroupedVaultSort("order");
-      setGroupedVaultSortDirection("asc");
+      setMemberIds([]);
+      setVaultSort("order");
+      setVaultSortDirection("asc");
       setHidden(false);
       setBusy(false);
       setError(null);
@@ -96,9 +95,9 @@ export function VaultGroupSettingsModal({
     hydratedGroupId.current = group.id;
     setDisplayName(group.displayName);
     setOrder(group.order);
-    setGroupedVaults([...group.groupedVaults]);
-    setGroupedVaultSort(group.groupedVaultSort);
-    setGroupedVaultSortDirection(group.groupedVaultSortDirection);
+    setMemberIds([...group.vaults]);
+    setVaultSort(group.vaultSort);
+    setVaultSortDirection(group.vaultSortDirection);
     setHidden(group.hidden);
   }, [open, group]);
 
@@ -114,7 +113,7 @@ export function VaultGroupSettingsModal({
   const canSave = Boolean(group) && !validation && !busy;
 
   const toggleGroupedVault = (vaultId: string) => {
-    setGroupedVaults((current) =>
+    setMemberIds((current) =>
       current.includes(vaultId) ? current.filter((id) => id !== vaultId) : [...current, vaultId],
     );
   };
@@ -133,9 +132,9 @@ export function VaultGroupSettingsModal({
       await onSave({
         displayName: normalizeStoredName(displayName),
         order,
-        groupedVaults,
-        groupedVaultSort,
-        groupedVaultSortDirection,
+        vaults: memberIds,
+        vaultSort,
+        vaultSortDirection,
         hidden,
       });
       if (generation !== busyGen.current) return;
@@ -207,7 +206,7 @@ export function VaultGroupSettingsModal({
             </SettingsField>
             <SettingsField
               label={t("vault.list.sort.by_label")}
-              hint={t("vault.group.settings.grouped_vault_sort_help")}
+              hint={t("vault.group.settings.vault_sort_help")}
               disabled={busy}
             >
               <div
@@ -220,7 +219,7 @@ export function VaultGroupSettingsModal({
                     key={mode}
                     groupName={sortModeId}
                     value={mode}
-                    checked={groupedVaultSort === mode}
+                    checked={vaultSort === mode}
                     disabled={busy}
                     title={t(`vault.list.sort.mode.${mode}`)}
                     icon={
@@ -231,7 +230,7 @@ export function VaultGroupSettingsModal({
                       />
                     }
                     badge={mode === "order" ? "default" : undefined}
-                    onSelect={() => setGroupedVaultSort(mode)}
+                    onSelect={() => setVaultSort(mode)}
                   />
                 ))}
               </div>
@@ -247,7 +246,7 @@ export function VaultGroupSettingsModal({
                     key={direction}
                     groupName={sortDirId}
                     value={direction}
-                    checked={groupedVaultSortDirection === direction}
+                    checked={vaultSortDirection === direction}
                     disabled={busy}
                     title={t(`vault.list.sort.direction.${direction}`)}
                     icon={
@@ -258,7 +257,7 @@ export function VaultGroupSettingsModal({
                       />
                     }
                     badge={direction === "asc" ? "default" : undefined}
-                    onSelect={() => setGroupedVaultSortDirection(direction)}
+                    onSelect={() => setVaultSortDirection(direction)}
                   />
                 ))}
               </div>
@@ -276,14 +275,14 @@ export function VaultGroupSettingsModal({
         <VaultSettingsSection title={t("vault.group.settings.section_vaults")}>
           <SettingsFormGrid>
             <p className="text-sm text-on-surface-variant">
-              {t("vault.group.settings.grouped_vaults_help")}
+              {t("vault.group.settings.vaults_help")}
             </p>
             <GroupedVaultPicker
               vaults={vaults}
               groups={groups}
               excludeGroupId={group.id}
               includeHidden={includeHidden}
-              selectedIds={groupedVaults}
+              selectedIds={memberIds}
               disabled={busy}
               onToggle={toggleGroupedVault}
             />

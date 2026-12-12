@@ -10,7 +10,7 @@ import {
   useOperationLimit,
   useVaultRootIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import {
   APP_BACKUP_LIST,
@@ -20,6 +20,7 @@ import {
   appListChanges,
   appSettingsEqual,
   appUnlockedFixedFolders,
+  holdsTooNew,
   isRpcError,
   encryptedFolderUnchosen,
   listDraftBlocks,
@@ -84,6 +85,7 @@ export function AppSettingsModal({
   openRef.current = open;
   const vaultRootService = useVaultRootService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
+  const settingsTooNew = holdsTooNew(useTooNew(), "settings");
   const {
     settings,
     replaceSettings,
@@ -91,6 +93,7 @@ export function AppSettingsModal({
     setShowHiddenVaultsSession,
     settingsOnDisk,
     reportVaultRootIntegrityFailure,
+    getSettingsSnapshot,
   } = useAppSettingsContext();
 
   const [draft, setDraft] = useState<AppSettingsConfig | null>(null);
@@ -158,7 +161,9 @@ export function AppSettingsModal({
     let cancelled = false;
     void (async () => {
       try {
-        const resolved = await vaultRootService.resolve();
+        const resolved = await vaultRootService.resolve({
+          bootstrap: { locale: getSettingsSnapshot().ui.locale },
+        });
         if (cancelled) return;
         setResolveFailure(null);
         if (resolved.status === "found") {
@@ -177,7 +182,7 @@ export function AppSettingsModal({
     return () => {
       cancelled = true;
     };
-  }, [open, vaultRootService]);
+  }, [getSettingsSnapshot, open, vaultRootService]);
 
   useEffect(() => {
     if (!open) {
@@ -352,7 +357,7 @@ export function AppSettingsModal({
         if (generation !== saveBusyGen.current) return;
         setSaveConfirmOpen(false);
         if (shouldBumpVaultRootEpoch(error)) {
-          // Context already toasted + bumped Gate epoch; dismiss so Setup/Repair is usable.
+          // Context already toasted + bumped Gate epoch; dismiss so the Gate's list is usable.
           setDraft(settings);
           if (openRef.current) handleClose();
           return;
@@ -454,8 +459,16 @@ export function AppSettingsModal({
       titleIcon="settings"
       onClose={requestClose}
       panelClassName="max-w-3xl"
-      footer={footer}
+      footer={settingsTooNew ? undefined : footer}
     >
+      {settingsTooNew ? (
+        <p
+          className="mb-3 rounded-xl border border-error-container/40 bg-error-container/10 px-4 py-3 text-sm text-on-surface"
+          role="status"
+        >
+          {t("modal.app_settings.too_new")}
+        </p>
+      ) : null}
       <div
         className="space-y-1.5 sm:space-y-2"
         onPointerDown={() => {
@@ -469,16 +482,19 @@ export function AppSettingsModal({
             key={sectionId}
             title={t(`modal.app_settings.section.${sectionId}`)}
           >
-            {renderAppSettingsSection(sectionId, formConfig, patchDraft, {
-              showHiddenVaultsSession: draftShowHiddenVaultsSession,
-              onShowHiddenVaultsSessionChange: setDraftHiddenSession,
-              saved: listBase,
-              here,
-              vaultRootPath: resolvedRootPath,
-              unlockedLockedHint: hasOpenVault
-                ? t("modal.app_settings.field.unlocked_folders.locked")
-                : null,
-            })}
+            {/* A newer Upriv's settings.toml: every field shows its default and none changes. */}
+            <fieldset disabled={settingsTooNew} className="min-w-0">
+              {renderAppSettingsSection(sectionId, formConfig, patchDraft, {
+                showHiddenVaultsSession: draftShowHiddenVaultsSession,
+                onShowHiddenVaultsSessionChange: setDraftHiddenSession,
+                saved: listBase,
+                here,
+                vaultRootPath: resolvedRootPath,
+                unlockedLockedHint: hasOpenVault
+                  ? t("modal.app_settings.field.unlocked_folders.locked")
+                  : null,
+              })}
+            </fieldset>
           </VaultSettingsSection>
         ))}
       </div>

@@ -28,10 +28,10 @@ use crate::store::{
     ensure_folder, file_name, first_free, flush_index_parts, from_ui_path, is_meta_folder,
     is_plain_internal, is_reserved_logical, is_upriv_name, join_name, list_folders, mkdir_logical,
     move_logical_path, mutation_blob_ids, pack_blob_waste, portable_name, problem_count,
-    problem_files, read_logical_file, read_logical_range, read_logical_range_keeping,
-    record_imported_file, relocate_logical_path, relocate_replacing, rename_logical_path,
-    require_parent_dir, restore_held, seal_import_chunk, search_tree, stat_paths, to_ui_path,
-    truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
+    problem_files, put_back_unclaimed, read_logical_file, read_logical_range,
+    read_logical_range_keeping, record_imported_file, relocate_logical_path, relocate_replacing,
+    rename_logical_path, require_parent_dir, seal_import_chunk, search_tree, stat_paths,
+    to_ui_path, truncate_logical_file, unique_file_name, unique_folder_name, write_logical_file,
     write_logical_range, BlobPackMode, ChunkBlobMutation, ChunkList, FileProblem, FileTreeNode,
     FolderListing, FolderMarks, ImportBlob, KnownShards, PathStat, ProblemFile, RecordsDue,
     ReleasedBlob, RetiredFileChunks, Sealed, VaultIndex, CHUNK_SIZE, INTERNAL_WORKSPACE_FILE,
@@ -39,7 +39,9 @@ use crate::store::{
 };
 use crate::sys_memory::mem_available_bytes;
 
-use super::release::{release_setting, take_out_released, ReleaseSetting};
+use super::erase::DeleteMode;
+use super::release::{overwrite_mode, take_out_released};
+use super::wipe::PreviousCopies;
 
 fn store_dir(session: &OpenSession) -> std::path::PathBuf {
     session.vault_dir.join(crate::paths::STORE_DIR_NAME)
@@ -175,14 +177,15 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
         dropped.extend(layout.dropped());
     }
     let listed = session.index.list_released(dropped);
-    // The vault's setting as `config.toml` says now: what the seal does with
-    // the index files it replaces, and how its take-out lets blobs go.
-    let setting = release_setting(&session.vault_dir);
+    // The vault's Overwriting mode as `config.toml` says now: what the seal
+    // does with the index files it replaces, and how its take-out lets blobs
+    // go.
+    let mode = overwrite_mode(&session.vault_dir);
     let sealed = match flush_index_parts(
         store_dir(session),
         &session.keys,
         &mut session.index,
-        setting.previous_copies(),
+        PreviousCopies::of(mode),
     ) {
         Ok((_, sealed)) => sealed,
         Err(error) => {
@@ -202,7 +205,7 @@ fn seal_index(session: &mut OpenSession, job: &Job) -> Result<Sealed> {
     if sealed == Sealed::Flushed {
         // No index on disk names the spans a rewrite left behind any more.
         session.index.clear_unsealed_holes();
-        take_out(session, setting, job);
+        take_out(session, mode, job);
     }
     Ok(sealed)
 }
@@ -261,17 +264,17 @@ pub(crate) fn undo_copy(session: &mut OpenSession, copied: Option<ChunkBlobMutat
 }
 
 /// After a seal that flushed: take out the blobs the index lists as released,
-/// by this session or by one that ended before a seal flushed, by `setting`,
+/// by this session or by one that ended before a seal flushed, by `mode`,
 /// as `job` ([`take_out_released`]). The file manager's delete is the one
 /// job whose stop ends it; a close of the vault told to hurry ends any. A
 /// seal that does not flush keeps them listed, so a session that ends first
 /// hands them to the next one.
-pub(crate) fn take_out(session: &mut OpenSession, setting: ReleaseSetting, job: &Job) {
+pub(crate) fn take_out(session: &mut OpenSession, mode: DeleteMode, job: &Job) {
     if !session.index.has_released_to_take_out() {
         return;
     }
     let store = store_dir(session);
-    take_out_released(&store, &mut session.index, &session.keys, setting, job);
+    take_out_released(&store, &mut session.index, &session.keys, mode, job);
 }
 
 /// The released entries of the blobs `retired` holds.
@@ -339,7 +342,7 @@ pub(crate) fn stage_pending_layout(session: &mut OpenSession) -> Option<StagedLa
 /// After a seal (`Some`), the layout is in place, and its previous blob was
 /// listed as released before that seal ([`StagedLayout::dropped`]). After
 /// a failed seal (`None`) the layout is held again for the next one; its new
-/// blob is set aside by the next open if no index ever names it.
+/// blob is unclaimed at the next open if no index ever names it.
 pub(crate) fn settle_staged_layout(
     session: &mut OpenSession,
     staged: Option<StagedLayout>,
@@ -1587,8 +1590,8 @@ fn publish_prepared(
 /// recovery record, is already durable on disk. The sealed index names it at
 /// the next seal: a full wave ([`import_wave_due`]), the batch's timer
 /// ([`import_timer_due`]), any other committed change, a flush, or close. A
-/// crash before then leaves it out of the tree; the next open sets its blob
-/// aside, named by its record, for the person to put back.
+/// crash before then leaves it out of the tree; the next open moves its blob
+/// to `unclaimed/`, named by its record, for the person to put back.
 fn stage_import(session: &mut OpenSession) {
     session.dirty = true;
     session.unsealed_imports = session.unsealed_imports.saturating_add(1);
@@ -2705,23 +2708,23 @@ pub(crate) fn join_logical_under_mount(mount: &Path, logical: &str) -> Result<Pa
     Ok(out)
 }
 
-/// A blob the vault keeps in its `held/` folder because no file of the tree
-/// names it ([`crate::store::HeldBlob`]), as the file manager lists it.
+/// A blob the vault keeps in its `unclaimed/` folder because no file of the
+/// tree names it ([`crate::store::UnclaimedBlob`]), as the file manager lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldItem {
-    /// Its name in `held/`: what put back and delete take.
+pub struct UnclaimedItem {
+    /// Its name in `unclaimed/`: what put back and delete take.
     pub name: String,
     /// Bytes it takes on disk.
     pub size: u64,
-    /// When it was set aside, in Unix epoch milliseconds.
-    pub held_at: u64,
+    /// When the unlock found it unclaimed, in Unix epoch milliseconds.
+    pub found_at: u64,
     /// The file it holds; `None` for a piece no index names.
-    pub file: Option<HeldFile>,
+    pub file: Option<UnclaimedFile>,
 }
 
-/// The file a held blob holds, as an index of this vault named it.
+/// The file an unclaimed blob holds, as an index of this vault named it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeldFile {
+pub struct UnclaimedFile {
     /// Where it was, as a file manager path.
     pub path: String,
     pub size: u64,
@@ -2731,22 +2734,22 @@ pub struct HeldFile {
     pub current_modified_at: Option<u64>,
 }
 
-/// The held blobs of the open vault: files first, most recently changed
+/// The unclaimed blobs of the open vault: files first, most recently changed
 /// first, then pieces, largest first.
-pub fn fs_held_list(root: &VaultRoot, vault_id: &str) -> Result<Vec<HeldItem>> {
+pub fn fs_unclaimed_list(root: &VaultRoot, vault_id: &str) -> Result<Vec<UnclaimedItem>> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
-        let mut items: Vec<HeldItem> = session
+        let mut items: Vec<UnclaimedItem> = session
             .index
-            .held
+            .unclaimed
             .iter()
-            .map(|held| HeldItem {
-                name: held.name.clone(),
-                size: held.size,
-                held_at: held.held_at,
-                file: held.file.as_ref().and_then(|file| {
+            .map(|unclaimed| UnclaimedItem {
+                name: unclaimed.name.clone(),
+                size: unclaimed.size,
+                found_at: unclaimed.found_at,
+                file: unclaimed.file.as_ref().and_then(|file| {
                     let (_, size, _) = file.as_file()?;
-                    Some(HeldFile {
+                    Some(UnclaimedFile {
                         path: to_ui_path(&file.path),
                         size,
                         modified_at: file.modified_at,
@@ -2769,11 +2772,11 @@ pub fn fs_held_list(root: &VaultRoot, vault_id: &str) -> Result<Vec<HeldItem>> {
     })
 }
 
-/// Put the held files `names` back into the tree and seal it. Each comes back
-/// at its own path, or at a free name beside it when that path is taken.
+/// Put the unclaimed files `names` back into the tree and seal it. Each comes
+/// back at its own path, or at a free name beside it when that path is taken.
 /// Returns where each one is now, as file manager paths, and the tree
-/// revision. A failed seal leaves every one held.
-pub fn fs_held_restore(
+/// revision. A failed seal leaves every one unclaimed.
+pub fn fs_unclaimed_put_back(
     root: &VaultRoot,
     vault_id: &str,
     names: &[String],
@@ -2782,31 +2785,31 @@ pub fn fs_held_restore(
     with_open_session(&dir, |session| {
         session.dirty = true;
         let before = session.index.clone();
-        let restored = match restore_held(&store_dir(session), &mut session.index, names) {
-            Ok(restored) => restored,
+        let put_back = match put_back_unclaimed(&store_dir(session), &mut session.index, names) {
+            Ok(put_back) => put_back,
             Err(error) => {
                 session.index = before;
                 return Err(error);
             }
         };
         if let Err(error) = commit(session) {
-            for one in &restored {
+            for one in &put_back {
                 one.undo();
             }
             session.index = before;
             return Err(error);
         }
         // Only once the seal stands: an undo moves the blobs back into it.
-        crate::store::remove_empty_held(&store_dir(session));
-        let paths = restored.iter().map(|one| to_ui_path(&one.path)).collect();
+        crate::store::remove_empty_unclaimed(&store_dir(session));
+        let paths = put_back.iter().map(|one| to_ui_path(&one.path)).collect();
         Ok((paths, session.tree_revision))
     })
 }
 
-/// Delete the held blobs `names` for good, by the vault's setting as
-/// `config.toml` says now ([`super::release::delete_held`]), as the job
-/// `job_id` when the file manager names one ([`as_file_delete`]).
-pub fn fs_held_delete(
+/// Delete the unclaimed blobs `names` for good, by the vault's Overwriting
+/// mode as `config.toml` says now ([`super::release::delete_unclaimed`]), as
+/// the job `job_id` when the file manager names one ([`as_file_delete`]).
+pub fn fs_unclaimed_delete(
     root: &VaultRoot,
     vault_id: &str,
     names: &[String],
@@ -2815,17 +2818,16 @@ pub fn fs_held_delete(
     let dir = require_open(root, vault_id)?;
     as_file_delete(job_id, vault_id, |job| {
         with_open_session(&dir, |session| {
-            let held = session.index.held.len();
-            let setting = release_setting(&session.vault_dir);
-            let deleted = super::release::delete_held(
+            let unclaimed = session.index.unclaimed.len();
+            let deleted = super::release::delete_unclaimed(
                 &store_dir(session),
                 &mut session.index,
                 &session.keys,
                 names,
-                setting,
+                overwrite_mode(&session.vault_dir),
                 job,
             );
-            if session.index.held.len() != held {
+            if session.index.unclaimed.len() != unclaimed {
                 session.dirty = true;
                 session.tree_revision = session.tree_revision.saturating_add(1);
             }
@@ -3029,7 +3031,7 @@ mode = "encrypted_dir"
     fn scratch_create_seals_welcome_readme_and_layout() {
         let (_tmp, root) = vault_root_with(&[]);
         let readme = "# Welcome-note-plaintext\n";
-        let workspace = "{\"format_version\":1,\"openTabs\":[\"/README.md\"]}\n";
+        let workspace = "{\"format_version\":1,\"open_tabs\":[\"/README.md\"]}\n";
         crate::vault::create::create_vault_with_welcome(
             &root,
             sample_config("notes", "Notes"),
@@ -3326,9 +3328,12 @@ mode = "encrypted_dir"
             fs_read_file(&root, "notes", "/lost.txt").unwrap_err(),
             UprivError::VaultPathNotFound(_)
         ));
-        let held = fs_held_list(&root, "notes").unwrap();
-        assert_eq!(held.len(), 1, "its blob is set aside");
-        assert!(held[0].file.is_none(), "no record names it before a seal");
+        let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+        assert_eq!(unclaimed.len(), 1, "its blob is unclaimed");
+        assert!(
+            unclaimed[0].file.is_none(),
+            "no record names it before a seal"
+        );
         close_vault(&root, "notes").unwrap();
     }
 
@@ -3947,7 +3952,7 @@ mode = "encrypted_dir"
     #[test]
     fn a_layout_write_waits_in_ram_until_the_next_seal() {
         let (_tmp, root) = open_notes();
-        let layout = b"{\"format_version\":1,\"openTabs\":[\"/notes.txt\"]}\n";
+        let layout = b"{\"format_version\":1,\"open_tabs\":[\"/notes.txt\"]}\n";
         let revision = fs_tree_revision(&root, "notes").unwrap();
         let index = sealed_index_file(&root);
 
@@ -4880,8 +4885,8 @@ mode = "encrypted_dir"
             .children
             .unwrap_or_default();
         assert!(top.iter().all(|node| node.name != "deep"), "{top:?}");
-        let held = fs_held_list(&root, "notes").unwrap();
-        let mut named: Vec<String> = held
+        let unclaimed = fs_unclaimed_list(&root, "notes").unwrap();
+        let mut named: Vec<String> = unclaimed
             .iter()
             .map(|item| {
                 item.file
@@ -4896,8 +4901,8 @@ mode = "encrypted_dir"
         expected.sort();
         assert_eq!(named, expected);
 
-        let every: Vec<String> = held.iter().map(|item| item.name.clone()).collect();
-        fs_held_restore(&root, "notes", &every).unwrap();
+        let every: Vec<String> = unclaimed.iter().map(|item| item.name.clone()).collect();
+        fs_unclaimed_put_back(&root, "notes", &every).unwrap();
         for name in &staged {
             assert_eq!(
                 fs_read_file(&root, "notes", &format!("/{name}")).unwrap(),
@@ -5692,7 +5697,7 @@ mode = "encrypted_dir"
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(fs_read_file(&root, "notes", "/b.txt").is_err());
-        let listed = fs_held_list(&root, "notes").unwrap();
+        let listed = fs_unclaimed_list(&root, "notes").unwrap();
         assert_eq!(listed.len(), 1);
         let file = listed[0].file.clone().unwrap();
         assert_eq!(file.path, "/b.txt");
@@ -5701,55 +5706,59 @@ mode = "encrypted_dir"
 
         let revision = fs_tree_revision(&root, "notes").unwrap();
         let (paths, after) =
-            fs_held_restore(&root, "notes", std::slice::from_ref(&listed[0].name)).unwrap();
+            fs_unclaimed_put_back(&root, "notes", std::slice::from_ref(&listed[0].name)).unwrap();
         assert_eq!(paths, vec!["/b.txt".to_string()]);
         assert!(after > revision);
         assert_eq!(fs_read_file(&root, "notes", "/b.txt").unwrap(), b"second");
-        assert!(fs_held_list(&root, "notes").unwrap().is_empty());
-        let held_dir = root
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
+        let unclaimed_dir = root
             .vault_dir("notes")
             .unwrap()
-            .join(crate::paths::HELD_DIR_NAME);
+            .join(crate::paths::UNCLAIMED_DIR_NAME);
         assert!(
-            !held_dir.host_exists(),
+            !unclaimed_dir.host_exists(),
             "the last put back leaves no folder"
         );
         close_vault(&root, "notes").unwrap();
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert_eq!(fs_read_file(&root, "notes", "/b.txt").unwrap(), b"second");
-        assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
     }
 
     #[test]
-    fn a_held_file_deleted_for_good_stays_gone() {
+    fn an_unclaimed_file_deleted_for_good_stays_gone() {
         let (_tmp, root) = open_notes();
         lose_the_last_index(&root);
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        let name = fs_held_list(&root, "notes").unwrap()[0].name.clone();
-        let held = root
+        let name = fs_unclaimed_list(&root, "notes").unwrap()[0].name.clone();
+        let unclaimed = root
             .vault_dir("notes")
             .unwrap()
-            .join(crate::paths::HELD_DIR_NAME)
+            .join(crate::paths::UNCLAIMED_DIR_NAME)
             .join(&name);
-        assert!(held.host_exists());
+        assert!(unclaimed.host_exists());
 
         let revision = fs_tree_revision(&root, "notes").unwrap();
-        let deleted = fs_held_delete(&root, "notes", std::slice::from_ref(&name), None).unwrap();
+        let deleted =
+            fs_unclaimed_delete(&root, "notes", std::slice::from_ref(&name), None).unwrap();
         assert!(deleted.revision > revision);
         assert!(!deleted.stopped);
-        assert!(!held.host_exists());
+        assert!(!unclaimed.host_exists());
         assert!(
-            !held.parent().unwrap().host_exists(),
+            !unclaimed.parent().unwrap().host_exists(),
             "the last delete leaves no folder"
         );
-        let err = fs_held_restore(&root, "notes", &[name]).unwrap_err();
-        assert!(matches!(err, UprivError::VaultHeldNotFound(_)), "{err:?}");
+        let err = fs_unclaimed_put_back(&root, "notes", &[name]).unwrap_err();
+        assert!(
+            matches!(err, UprivError::VaultUnclaimedNotFound(_)),
+            "{err:?}"
+        );
         close_vault(&root, "notes").unwrap();
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
-        assert!(fs_held_list(&root, "notes").unwrap().is_empty());
+        assert!(fs_unclaimed_list(&root, "notes").unwrap().is_empty());
         close_vault(&root, "notes").unwrap();
     }
 

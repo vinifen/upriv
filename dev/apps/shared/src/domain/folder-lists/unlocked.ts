@@ -16,8 +16,8 @@ export function encryptedFolderOn(
   app: AppUnlockedFolders,
   vault: VaultUnlockedFolder | null,
 ): boolean {
-  const encrypted = vault?.encrypted ?? "inherit";
-  return encrypted === "on" || (encrypted === "inherit" && app.encrypted_vaults);
+  const encrypted = vault?.when_encrypted ?? "inherit";
+  return encrypted === "on" || (encrypted === "inherit" && app.when_encrypted);
 }
 
 /**

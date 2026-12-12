@@ -1,0 +1,6 @@
+---
+description: Reading Upriv's own files — settings, records, proofs, quarantine, format_version.
+alwaysApply: true
+---
+
+Canonical rule: @.agent/rules/file-reading.md — edit there, not here.

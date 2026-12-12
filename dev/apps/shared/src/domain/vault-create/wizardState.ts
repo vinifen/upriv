@@ -80,11 +80,15 @@ export type CreateVaultWizardAction =
       snapshot: EmbeddedSettingsSnapshot;
       existingDisplayNames: readonly string[];
     }
+  /** The file's settings are a newer Upriv's: the switch turns off and stays so. */
+  | { type: "settingsTooNew" }
   | {
       type: "zipClassified";
       zipLayout: CreateVaultDraft["zipLayout"];
       rejected: boolean;
       probeFailed?: boolean;
+      /** The probe failed because a newer Upriv wrote the zip's store. */
+      tooNew?: boolean;
       carriesWorkspace?: boolean;
     }
   | { type: "discardConfirmRequested" }
@@ -155,6 +159,7 @@ function forgetChosenFile(
     importKeepSettings: true,
     importCarriesWorkspace: false,
     importCarriesSettings: false,
+    importSettingsTooNew: false,
   };
 }
 
@@ -248,12 +253,22 @@ export function createVaultWizardReducer(
         zipLayout: action.zipLayout,
         importZipRejected: action.rejected,
         importZipProbeFailed: action.probeFailed === true,
+        importZipTooNew: action.tooNew === true,
         importCarriesWorkspace: action.carriesWorkspace === true,
       };
       return {
         ...state,
         draft: { ...state.draft, ...zipFields },
         baseline: { ...state.baseline, ...zipFields },
+      };
+    }
+
+    case "settingsTooNew": {
+      const fields = { importSettingsTooNew: true, importKeepSettings: false };
+      return {
+        ...state,
+        draft: { ...state.draft, ...fields },
+        baseline: { ...state.baseline, ...fields },
       };
     }
 

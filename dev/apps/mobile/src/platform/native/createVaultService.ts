@@ -1,5 +1,10 @@
 import { Platform } from "react-native";
-import { importZipClassificationFromProbe, RpcError, type CreateVaultService } from "@upriv/shared";
+import {
+  importZipClassificationFromProbe,
+  NO_IMPORT_PACKAGE_PROBE,
+  RpcError,
+  type CreateVaultService,
+} from "@upriv/shared";
 import {
   listGrantedImportFolder,
   nativeOsPathFromImportUri,
@@ -92,9 +97,9 @@ export const nativeCreateVaultService: CreateVaultService = {
 
   async testImportPackagePassword(password, importFile, job) {
     if (importFile?.kind === "backup" || importFile?.fileName.toLowerCase().endsWith(".zip")) {
-      return { ok: true, embedded: null, vaultName: null };
+      return { ...NO_IMPORT_PACKAGE_PROBE, ok: true };
     }
-    if (!importFile?.path) return { ok: false, embedded: null, vaultName: null };
+    if (!importFile?.path) return { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
     const probed = await rpcVaultImportProbe({
       archivePath: importFile.path,
       archivePassword: password,
@@ -102,8 +107,13 @@ export const nativeCreateVaultService: CreateVaultService = {
       job,
     });
     return probed.ok
-      ? { ok: true, embedded: probed.embedded, vaultName: probed.vaultName }
-      : { ok: false, embedded: null, vaultName: null };
+      ? {
+          ok: true,
+          embedded: probed.embedded,
+          vaultName: probed.vaultName,
+          settingsTooNew: probed.settingsTooNew,
+        }
+      : { ...NO_IMPORT_PACKAGE_PROBE, ok: false };
   },
 
   async readImportPackageSettings(importFile) {

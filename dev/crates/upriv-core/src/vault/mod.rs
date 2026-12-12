@@ -41,6 +41,7 @@ mod plain_zip;
 mod positions;
 mod rebuild;
 mod recover_dir;
+pub(crate) use recover_dir::idle_store;
 mod release;
 mod rename;
 mod seven_zip;
@@ -57,6 +58,7 @@ mod zip_io;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::config::tolerant::FileKind;
 use crate::config::vault_config::{load_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::paths::VaultRoot;
@@ -68,18 +70,16 @@ use crate::store::{
 
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
-    backup_listing, export_backups, forget_backup_folder, list_backups, promote_backup_save,
-    rename_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing,
-    BackupNameRoom, BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind,
-    BACKUP_NAME_MAX_CHARS,
+    backup_listing, export_backups, forget_backup_folder, list_backups, rename_backup, save_backup,
+    save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing, BackupNameRoom,
+    BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub(crate) use create::vault_folder_is_free;
 pub use create::{create_vault, create_vault_as_job};
 pub use data_folder::{
     apply_data_folder, data_folder_status, data_folder_view, search_data_folder, DataFolderApplied,
-    DataFolderApply, DataFolderContent, DataFolderDetails, DataFolderSearch, DataFolderStatus,
-    DataFolderView,
+    DataFolderApply, DataFolderDetails, DataFolderSearch, DataFolderStatus, DataFolderView,
 };
 pub use data_folder_export::{export_data_folder, DataFolderExport};
 pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
@@ -93,12 +93,12 @@ pub use files_zip::{
 };
 pub use folder_status::{device_trees, folder_status, FolderDetails, FolderStatus, StatusList};
 pub use fs::{
-    fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_held_delete, fs_held_list,
-    fs_held_restore, fs_import_from_os_path, fs_list, fs_mkdir, fs_move, fs_os_path,
-    fs_preview_fits, fs_problems, fs_read_file, fs_read_range, fs_rename, fs_search, fs_stat,
-    fs_tree_revision, fs_truncate, fs_write_file, fs_write_from_reader, fs_write_range, FsDeleted,
-    FsListing, FsMoved, FsProblems, FsSearch, FsStat, HeldFile, HeldItem, OsFolder, PreviewFit,
-    PreviewKind,
+    fs_create_file, fs_create_folder, fs_delete, fs_ensure_folder, fs_import_from_os_path, fs_list,
+    fs_mkdir, fs_move, fs_os_path, fs_preview_fits, fs_problems, fs_read_file, fs_read_range,
+    fs_rename, fs_search, fs_stat, fs_tree_revision, fs_truncate, fs_unclaimed_delete,
+    fs_unclaimed_list, fs_unclaimed_put_back, fs_write_file, fs_write_from_reader, fs_write_range,
+    FsDeleted, FsListing, FsMoved, FsProblems, FsSearch, FsStat, OsFolder, PreviewFit, PreviewKind,
+    UnclaimedFile, UnclaimedItem,
 };
 pub use import::{
     import_store_from_archive_path, import_store_zip, parse_backup_import_path,
@@ -111,8 +111,11 @@ pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
 };
-pub use lost_sessions::{data_folder_entered, end_lost_sessions, leave_lost_data_folder};
-pub use meta_folder::{ExportInclude, ImportExtras};
+pub(crate) use lost_sessions::mark_data_folder_entered;
+#[cfg(test)]
+pub(crate) use lost_sessions::{data_folder_entered, forget_data_folder_in_use};
+pub use lost_sessions::{end_lost_sessions, leave_lost_data_folder};
+pub use meta_folder::{CarriedSettings, ExportInclude, ImportExtras};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,
     close_vault_now, hurry_close, hurry_quit, open_vault, open_vault_as_job, wait_for_previous_app,
@@ -126,14 +129,15 @@ pub use partial::{hurry_partial_wipes, wait_for_partial_wipes};
 pub use password_change::{
     change_vault_password, finish_password_change, PasswordChangeFinishResult, PasswordChangeResult,
 };
-pub(crate) use persistence::forget_backup_devices;
-pub use persistence::{load_vault_persistence, VaultPersistence};
+pub(crate) use persistence::forget_last_backups;
+pub use persistence::{load_vault_persistence, PersistenceSkipped, VaultPersistence};
+pub(crate) use persistence::{persistence_path, PERSISTENCE_FORMAT_VERSION};
 pub(crate) use plain::{ensure_no_leftover, purge_recent_async, PlainSession};
 pub use plain::{
     plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,
-    PlainLeftover, PlainObserver, PlainRecordState, PlainRecordView, PlainStatus, PlainSyncReport,
-    PlainTotals, PlainUnsend, PlainWipe,
+    PlainLeftover, PlainObserver, PlainRecordState, PlainRecordTarget, PlainRecordView,
+    PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe,
 };
 pub use rebuild::{rebuild_vault, VaultRebuild};
 pub use rename::{rename_vault, VaultRenameResult};
@@ -209,6 +213,10 @@ pub struct VaultListItem {
     /// Plain-text folders of this vault on record: this device's leftover,
     /// one on a drive that is away, and other devices'.
     pub plain_records: Vec<PlainRecordView>,
+    /// A plain-text record of this vault does not read: no device can tell
+    /// where its folder is, so the vault does not unlock until the person
+    /// forgets it.
+    pub plain_record_unreadable: bool,
     /// Zips of this vault are recorded in folders outside the data folder.
     /// Read from the vault's own files, with no drive access.
     pub outside_backups: bool,
@@ -220,6 +228,11 @@ pub struct VaultListItem {
     /// window that did not start it (e.g. after a reload) can still watch
     /// progress and stop it.
     pub active_job: Option<String>,
+    /// A file this vault needs that a newer Upriv wrote: its `config.toml`,
+    /// its `persistence.json`, a header file, or `state.json`. The vault
+    /// then needs a newer Upriv: a locked row offers only Info, and an
+    /// unlocked one keeps its lock.
+    pub too_new: Option<FileKind>,
 }
 
 /// One vault under a vault-root (scan row before session/header enrichment).
@@ -233,6 +246,36 @@ pub(crate) struct VaultListEntry {
     /// Absolute path to `vaults/<id>/`.
     pub vault_dir: PathBuf,
     pub config: VaultConfig,
+    /// A newer Upriv wrote the vault's `config.toml`: `config` holds the
+    /// defaults, with the folder's name as its id and name.
+    pub config_too_new: bool,
+}
+
+impl VaultListEntry {
+    fn of(vault_dir: PathBuf, config: VaultConfig) -> Self {
+        Self {
+            id: config.vault.id.clone(),
+            display_name: config.vault.display_name.clone(),
+            order: config.vault.order,
+            hidden: config.vault.hidden,
+            storage_mode: config.storage_mode(),
+            vault_dir,
+            config,
+            config_too_new: false,
+        }
+    }
+
+    /// The row of a vault whose `config.toml` a newer Upriv wrote: its name,
+    /// mode, and marks stay unread, and the folder's name stands for both
+    /// its id and its name.
+    fn too_new(vault_dir: PathBuf) -> Option<Self> {
+        let id = vault_dir.file_name()?.to_str()?.to_string();
+        let config = crate::config::vault_config::default_recovered_config(id.clone(), id);
+        Some(Self {
+            config_too_new: true,
+            ..Self::of(vault_dir, config)
+        })
+    }
 }
 
 /// List vaults under `root` by scanning `.upriv/vaults/*/config.toml`.
@@ -268,15 +311,14 @@ pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>
         match load_vault_config(&vault_dir) {
             Ok(config) => {
                 if seen_ids.insert(config.vault.id.clone()) {
-                    entries.push(VaultListEntry {
-                        id: config.vault.id.clone(),
-                        display_name: config.vault.display_name.clone(),
-                        order: config.vault.order,
-                        hidden: config.vault.hidden,
-                        storage_mode: config.storage_mode(),
-                        vault_dir,
-                        config,
-                    });
+                    entries.push(VaultListEntry::of(vault_dir, config));
+                }
+            }
+            Err(UprivError::FileTooNew { .. }) => {
+                if let Some(entry) = VaultListEntry::too_new(vault_dir) {
+                    if seen_ids.insert(entry.id.clone()) {
+                        entries.push(entry);
+                    }
                 }
             }
             Err(error) => {
@@ -284,15 +326,7 @@ pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>
                     recover_dir::recover_vault_dir(root, &vault_dir)
                 {
                     if seen_ids.insert(config.vault.id.clone()) {
-                        entries.push(VaultListEntry {
-                            id: config.vault.id.clone(),
-                            display_name: config.vault.display_name.clone(),
-                            order: config.vault.order,
-                            hidden: config.vault.hidden,
-                            storage_mode: config.storage_mode(),
-                            vault_dir: recovered_dir,
-                            config,
-                        });
+                        entries.push(VaultListEntry::of(recovered_dir, config));
                     }
                     continue;
                 }
@@ -335,23 +369,14 @@ pub(crate) fn list_vault_entries(root: &VaultRoot) -> Result<Vec<VaultListEntry>
     Ok(entries)
 }
 
-fn listed_persistence(
-    vault_dir: &std::path::Path,
-    id: &str,
-) -> Option<persistence::VaultPersistence> {
+/// The vault's record as the list reads it: none when it cannot be read or a
+/// newer Upriv wrote it, and then `true`. The read logs and quarantines on
+/// its own.
+fn listed_persistence(vault_dir: &std::path::Path) -> (Option<VaultPersistence>, bool) {
     match persistence::load_vault_persistence(vault_dir) {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!(
-                "upriv-core: vault {id} has invalid persistence.json (listed anyway): {error}"
-            );
-            crate::logging::log_event(
-                crate::logging::LogLevel::Warn,
-                "vault_persistence_invalid",
-                &[("id", id)],
-            );
-            None
-        }
+        Ok(saved) => (saved, false),
+        Err(UprivError::FileTooNew { .. }) => (None, true),
+        Err(_) => (None, false),
     }
 }
 
@@ -366,7 +391,8 @@ fn listed_persistence(
 /// Chunk files are not part of the hash. An open session stays `open` — this
 /// only applies while the vault is closed, which is what the open action reads.
 fn content_hash_mismatch(vault_dir: &Path, saved: Option<&str>) -> bool {
-    let Some(saved) = saved else {
+    let skipped = persistence::skipped_hash(vault_dir);
+    let Some(saved) = skipped.as_deref().or(saved) else {
         return false;
     };
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);
@@ -379,23 +405,43 @@ fn content_hash_mismatch(vault_dir: &Path, saved: Option<&str>) -> bool {
 /// Plain-text records of each vault, as `state.json` holds them.
 type RecordsByVault = std::collections::BTreeMap<String, Vec<crate::runtime_state::PlainRecord>>;
 
-/// What `state.json` holds that the list shows: the plain-text records of
-/// each vault, and the vaults whose create or store copy has not finished.
+/// What `state.json` holds that the list shows: the vaults a crash or a
+/// leftover plain-text folder left in recovery, the plain-text records of
+/// each vault, the vaults with a plain-text record that does not read, and
+/// the vaults whose create or store copy has not finished. One read of the
+/// file gives all of it.
+#[derive(Default)]
 struct ListedState {
+    dirty: HashSet<String>,
     records: RecordsByVault,
-    imports: BTreeMap<String, String>,
+    unreadable_records: HashSet<String>,
+    creates: BTreeMap<String, String>,
+    /// A newer Upriv wrote `state.json`: every vault needs it, so none of
+    /// them is offered.
+    too_new: bool,
 }
 
 fn listed_state(root: &VaultRoot) -> ListedState {
-    let Ok(state) = crate::runtime_state::load_runtime_state(root) else {
-        return ListedState {
-            records: RecordsByVault::new(),
-            imports: BTreeMap::new(),
-        };
+    let state = match crate::runtime_state::load_runtime_state(root) {
+        Ok(state) => state,
+        Err(error) => {
+            return ListedState {
+                too_new: matches!(error, UprivError::FileTooNew { .. }),
+                ..ListedState::default()
+            };
+        }
     };
+    let unreadable_records = state
+        .vaults
+        .iter()
+        .filter(|(_, entry)| !entry.unreadable_plain.is_empty())
+        .map(|(id, _)| id.clone())
+        .collect();
     ListedState {
-        imports: state
-            .unfinished_imports
+        dirty: dirty_close_ids(root, &state).into_iter().collect(),
+        too_new: false,
+        creates: state
+            .unfinished_creates
             .into_iter()
             .map(|record| (record.vault_id, record.token))
             .collect(),
@@ -405,21 +451,34 @@ fn listed_state(root: &VaultRoot) -> ListedState {
             .filter(|(_, entry)| !entry.plain.is_empty())
             .map(|(id, entry)| (id, entry.plain))
             .collect(),
+        unreadable_records,
     }
 }
 
 fn list_item_from_entry(
     root: &VaultRoot,
     entry: &VaultListEntry,
-    dirty: &HashSet<String>,
     listed: &ListedState,
 ) -> VaultListItem {
     let records = &listed.records;
-    let saved = listed_persistence(&entry.vault_dir, &entry.id);
+    let (saved, persistence_too_new) = listed_persistence(&entry.vault_dir);
     let last_accessed_at = saved
         .as_ref()
         .and_then(|item| item.last_close_ok_at.clone());
-    let header = probe_header(entry.vault_dir.join(crate::paths::STORE_DIR_NAME));
+    let (header, header_too_new) =
+        match probe_header(entry.vault_dir.join(crate::paths::STORE_DIR_NAME)) {
+            Ok(header) => (header, false),
+            Err(UprivError::FileTooNew { .. }) => (None, true),
+            Err(_) => (None, false),
+        };
+    let too_new = [
+        (entry.config_too_new, FileKind::Config),
+        (persistence_too_new, FileKind::Persistence),
+        (header_too_new, FileKind::Header),
+        (listed.too_new, FileKind::State),
+    ]
+    .into_iter()
+    .find_map(|(newer, file)| newer.then_some(file));
     let password_change = header.map_or(PasswordChangeState::None, |probe| probe.password_change);
     // A vault not yet whole is never offered as one. One a create or a store
     // copy makes is recorded, and a cut-off one, with nothing to keep, is
@@ -430,25 +489,27 @@ fn list_item_from_entry(
     // closed to the person meanwhile), or a marked vault is held, it is
     // `importing`. Neither is ever `open`.
     let making = listed
-        .imports
+        .creates
         .get(&entry.id)
         .is_some_and(|token| unfinished::vault_creating_matches(&entry.vault_dir, token));
     let filling = entry.config.importing.is_some();
     let held = (making || filling) && unfinished::import_running(root, &entry.id, &entry.vault_dir);
     let deleting = entry.config.deleting.is_some();
+    // A vault that needs a newer Upriv is closed to this one: only a session
+    // that was open before its file turned newer shows, so it can lock.
     let session = if crate::session::is_vault_ingest_at(&entry.vault_dir) {
         Some("importing")
     } else if held {
         Some(if making { "creating" } else { "importing" })
-    } else if making {
-        Some("deleting")
-    } else if is_vault_open_at(&entry.vault_dir) {
+    } else if is_vault_open_at(&entry.vault_dir) && !making {
         Some("open")
-    } else if deleting {
+    } else if too_new.is_some() {
+        None
+    } else if making || deleting {
         Some("deleting")
     } else if filling
         || password_change != PasswordChangeState::None
-        || dirty.contains(&entry.id)
+        || listed.dirty.contains(&entry.id)
         || content_hash_mismatch(
             &entry.vault_dir,
             saved.as_ref().and_then(|item| item.content_hash.as_deref()),
@@ -471,6 +532,7 @@ fn list_item_from_entry(
     let plain_leftover = plain_records
         .iter()
         .any(|record| record.state == PlainRecordState::Leftover);
+    let plain_record_unreadable = listed.unreadable_records.contains(&entry.id);
     let outside_backups = saved
         .as_ref()
         .is_some_and(VaultPersistence::has_outside_backups);
@@ -496,14 +558,19 @@ fn list_item_from_entry(
         kdf: header.and_then(|probe| probe.kdf_cost),
         key_count: header.map_or(0, |probe| probe.keys),
         password_change,
-        delete_unfinished: deleting && !making && !is_vault_closing_at(&entry.vault_dir),
-        delete_mode: entry.config.deleting.map(|deleting| deleting.mode),
+        delete_unfinished: too_new.is_none()
+            && deleting
+            && !making
+            && !is_vault_closing_at(&entry.vault_dir),
+        delete_mode: entry.config.deleting.map(|deleting| deleting.overwrite),
         import_unfinished,
         plain_leftover,
         plain_records,
+        plain_record_unreadable,
         outside_backups,
         overwrite: entry.config.security.overwrite,
         active_job,
+        too_new,
     }
 }
 
@@ -513,25 +580,21 @@ pub fn list_vaults(root: &VaultRoot) -> Result<Vec<VaultListItem>> {
     let entries = list_vault_entries(root)?;
     plain::adopt_orphans(root, &entries);
     plain::follow_records(root, &entries);
-    let dirty: HashSet<String> = dirty_close_ids(root)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
     let listed = listed_state(root);
     Ok(entries
         .iter()
-        .map(|e| list_item_from_entry(root, e, &dirty, &listed))
+        .map(|e| list_item_from_entry(root, e, &listed))
         .collect())
 }
 
 /// What a vault takes on disk, in bytes of regular files: its `store/`, the
-/// blobs it set aside in `held/`, and what waits in its waiting folder for
+/// blobs it moved to `unclaimed/`, and what waits in its waiting folder for
 /// an overwrite (none when a folder is absent; other files left there are
 /// not the vault's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VaultDiskUsage {
     pub store_bytes: u64,
-    pub held_bytes: u64,
+    pub unclaimed_bytes: u64,
     /// About what the vault's files hold, as its last close, create, or
     /// rebuild recorded it. `None` until one did.
     pub files_bytes: Option<u64>,
@@ -559,7 +622,7 @@ pub fn vault_disk_usage(root: &VaultRoot, vault_id: &str) -> Result<VaultDiskUsa
     let erasing = crate::store::erasing_usage(&store)?;
     Ok(VaultDiskUsage {
         store_bytes: sum_regular_file_bytes(&store)?,
-        held_bytes: crate::store::held_disk_bytes(&store)?,
+        unclaimed_bytes: crate::store::unclaimed_disk_bytes(&store)?,
         files_bytes: load_vault_persistence(&vault_dir)
             .ok()
             .flatten()
@@ -573,6 +636,34 @@ pub fn vault_disk_usage(root: &VaultRoot, vault_id: &str) -> Result<VaultDiskUsa
 /// not followed, and file contents are not read. See [`sum_regular_file_bytes`].
 pub fn data_folder_size(root: &VaultRoot) -> Result<u64> {
     sum_regular_file_bytes(&root.upriv_dir())
+}
+
+/// The files of the data folder that did not parse and were renamed aside
+/// (`<name>.corrupt.<stamp>`), by name, for Info: those in its `.upriv`, and
+/// the data folder list's in the app home `home`. One listing of each
+/// folder; no file is read. An app home that is gone holds none.
+pub fn data_folder_quarantined_files(root: &VaultRoot, home: Option<&Path>) -> Result<Vec<String>> {
+    let mut names = crate::paths::quarantined_in(&root.upriv_dir(), None)?;
+    if let Some(home) = home {
+        let list = crate::folder_list::data_folder::DATA_FOLDER_LIST_FILE;
+        match crate::paths::quarantined_in(home, Some(list)) {
+            Ok(found) => names.extend(found),
+            Err(UprivError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(names)
+}
+
+/// The files of the vault `vault_id` that did not parse and were renamed
+/// aside (`<name>.corrupt.<stamp>`), by name, for Info. One listing of its
+/// folder; no file is read.
+pub fn vault_quarantined_files(root: &VaultRoot, vault_id: &str) -> Result<Vec<String>> {
+    let vault_dir = root.vault_dir(vault_id)?;
+    if !vault_dir.host_is_dir() {
+        return Err(UprivError::VaultNotFound(vault_dir));
+    }
+    crate::paths::quarantined_in(&vault_dir, None)
 }
 
 /// The bytes of every regular file under `root`, links not followed. The
@@ -627,25 +718,36 @@ pub fn vault_list_item(root: &VaultRoot, vault_id: &str) -> Result<VaultListItem
     if !vault_dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(vault_dir));
     }
-    let dirty: HashSet<String> = dirty_close_ids(root)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
     let config = load_vault_config(&vault_dir)?;
     Ok(list_item_from_entry(
         root,
-        &VaultListEntry {
-            id: config.vault.id.clone(),
-            display_name: config.vault.display_name.clone(),
-            order: config.vault.order,
-            hidden: config.vault.hidden,
-            storage_mode: config.storage_mode(),
-            vault_dir,
-            config,
-        },
-        &dirty,
+        &VaultListEntry::of(vault_dir, config),
         &listed_state(root),
     ))
+}
+
+/// [`UprivError::FileTooNew`] when a file the work on the vault at
+/// `vault_dir` needs is one a newer Upriv wrote: its `config.toml`, its
+/// `persistence.json`, either header file, or `state.json`. Every call on one
+/// vault runs it before any key is derived or anything is written.
+pub(crate) fn refuse_newer_vault_files(root: &VaultRoot, vault_dir: &Path) -> Result<()> {
+    crate::config::tolerant::refuse_newer_toml(
+        &crate::config::vault_config_path(vault_dir),
+        FileKind::Config,
+        crate::config::vault_config::CONFIG_FORMAT_VERSION,
+    )?;
+    crate::config::tolerant::json_version_readable(
+        &persistence::persistence_path(vault_dir),
+        FileKind::Persistence,
+        persistence::PERSISTENCE_FORMAT_VERSION,
+    )?;
+    crate::store::refuse_newer_header_files(&vault_dir.join(crate::paths::STORE_DIR_NAME))?;
+    crate::config::tolerant::json_version_readable(
+        &root.state_path(),
+        FileKind::State,
+        crate::runtime_state::STATE_FORMAT_VERSION,
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -678,33 +780,88 @@ mod tests {
             vault_disk_usage(&root, "notes").unwrap(),
             VaultDiskUsage {
                 store_bytes: 10 + 25 + 4,
-                held_bytes: 0,
+                unclaimed_bytes: 0,
                 files_bytes: None,
                 erasing_items: 0,
                 erasing_bytes: 0,
             }
         );
-        let held = root
+        let unclaimed = root
             .vault_dir("notes")
             .unwrap()
-            .join(crate::paths::HELD_DIR_NAME);
-        crate::host_fs::create_dir_all(&held).unwrap();
+            .join(crate::paths::UNCLAIMED_DIR_NAME);
+        crate::host_fs::create_dir_all(&unclaimed).unwrap();
         crate::host_fs::write(
-            held.join("00000000-0000-4000-8000-000000000001.blob"),
+            unclaimed.join("00000000-0000-4000-8000-000000000001.blob"),
             vec![3u8; 64],
         )
         .unwrap();
         crate::host_fs::write(
-            held.join("00000000-0000-4000-8000-000000000001.2.blob"),
+            unclaimed.join("00000000-0000-4000-8000-000000000001.2.blob"),
             vec![3u8; 16],
         )
         .unwrap();
-        // Files an OS file manager leaves there are not set-aside data.
-        crate::host_fs::write(held.join(".DS_Store"), vec![4u8; 6_000]).unwrap();
-        crate::host_fs::write(held.join("notes.blob"), vec![4u8; 500]).unwrap();
+        // Files an OS file manager leaves there are not unclaimed data.
+        crate::host_fs::write(unclaimed.join(".DS_Store"), vec![4u8; 6_000]).unwrap();
+        crate::host_fs::write(unclaimed.join("notes.blob"), vec![4u8; 500]).unwrap();
         assert_eq!(
-            vault_disk_usage(&root, "notes").unwrap().held_bytes,
+            vault_disk_usage(&root, "notes").unwrap().unclaimed_bytes,
             64 + 16
+        );
+    }
+
+    /// A `config.toml` a newer Upriv wrote lists its folder by its name with
+    /// `too_new`, and stays; one `state.json` a newer Upriv wrote holds every
+    /// vault. Each refuses the work on its vault, and no byte changes.
+    #[test]
+    fn files_a_newer_upriv_wrote_hold_their_vaults_and_stay() {
+        let (_tmp, root) = vault_root_with(&[
+            VaultSpec::encrypted("notes", "Notes", 1),
+            VaultSpec::encrypted("trip", "Trip", 2),
+        ]);
+        let notes = root.vault_dir("notes").unwrap();
+        let trip = root.vault_dir("trip").unwrap();
+        let config = crate::config::vault_config_path(&notes);
+        let newer_config = "format_version = 2\n[vault]\nid = \"renamed\"\n";
+        crate::host_fs::write(&config, newer_config).unwrap();
+
+        let rows = list_vaults(&root).unwrap();
+        let row = |id: &str| rows.iter().find(|row| row.id == id).unwrap().clone();
+        assert_eq!(row("notes").display_name, "notes");
+        assert_eq!(row("notes").too_new, Some(FileKind::Config));
+        assert_eq!(row("trip").too_new, None);
+        assert!(matches!(
+            refuse_newer_vault_files(&root, &notes),
+            Err(UprivError::FileTooNew {
+                file: FileKind::Config,
+                ..
+            })
+        ));
+        refuse_newer_vault_files(&root, &trip).unwrap();
+        assert_eq!(
+            crate::host_fs::read_to_string(&config).unwrap(),
+            newer_config
+        );
+
+        let newer_state = r#"{"format_version":2}"#;
+        crate::host_fs::write(root.state_path(), newer_state).unwrap();
+        let rows = list_vaults(&root).unwrap();
+        assert_eq!(
+            rows.iter()
+                .find(|row| row.id == "trip")
+                .and_then(|row| row.too_new),
+            Some(FileKind::State)
+        );
+        assert!(matches!(
+            refuse_newer_vault_files(&root, &trip),
+            Err(UprivError::FileTooNew {
+                file: FileKind::State,
+                ..
+            })
+        ));
+        assert_eq!(
+            crate::host_fs::read_to_string(root.state_path()).unwrap(),
+            newer_state
         );
     }
 
@@ -760,6 +917,57 @@ mod tests {
 
         crate::host_fs::remove_dir_all(&upriv).unwrap();
         assert!(data_folder_size(&root).is_err(), "a folder gone is no size");
+    }
+
+    #[test]
+    fn info_names_the_files_renamed_aside_and_nothing_else() {
+        let (tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let upriv = root.upriv_dir();
+        let home = tmp.path().join("home");
+        crate::host_fs::create_dir_all(&home).unwrap();
+        let list = crate::folder_list::data_folder::DATA_FOLDER_LIST_FILE;
+        let named = [
+            (
+                upriv.clone(),
+                "state.json.corrupt.20261211120000".to_string(),
+            ),
+            (
+                upriv.clone(),
+                "settings.toml.corrupt.20261211120000_2".to_string(),
+            ),
+            (home.clone(), format!("{list}.corrupt.20261211120000")),
+        ];
+        for (dir, name) in &named {
+            crate::host_fs::write(dir.join(name), b"x").unwrap();
+        }
+        // No name before the mark, nothing after it, a folder, and in the
+        // app home a file that is not the list's.
+        crate::host_fs::write(upriv.join(".corrupt.20261211120000"), b"x").unwrap();
+        crate::host_fs::write(upriv.join("state.json.corrupt."), b"x").unwrap();
+        crate::host_fs::create_dir_all(upriv.join("logs.corrupt.20261211120000")).unwrap();
+        crate::host_fs::write(home.join("notes.toml.corrupt.20261211120000"), b"x").unwrap();
+        let vault = root.vault_dir("notes").unwrap();
+        crate::host_fs::write(vault.join("config.toml.corrupt.20261211120000"), b"x").unwrap();
+
+        let [state, settings, list] = named.map(|(_, name)| name);
+        assert_eq!(
+            data_folder_quarantined_files(&root, Some(&home)).unwrap(),
+            [&settings, &state, &list].map(String::as_str),
+            "the data folder's by name, then the list's"
+        );
+        assert_eq!(
+            data_folder_quarantined_files(&root, Some(&tmp.path().join("gone"))).unwrap(),
+            [&settings, &state].map(String::as_str),
+            "an app home that is gone holds none"
+        );
+        assert_eq!(
+            vault_quarantined_files(&root, "notes").unwrap(),
+            ["config.toml.corrupt.20261211120000"]
+        );
+        assert!(matches!(
+            vault_quarantined_files(&root, "gone"),
+            Err(UprivError::VaultNotFound(_))
+        ));
     }
 
     #[test]
@@ -1125,7 +1333,7 @@ mode = "encrypted_dir"
 
         let recovered_cfg = load_vault_config(&vault_dir).unwrap();
         assert_eq!(
-            recovered_cfg.unlocked_folder.encrypted,
+            recovered_cfg.unlocked_folder.when_encrypted,
             crate::folder_list::unlocked::EncryptedSwitch::Off
         );
 
@@ -1268,8 +1476,8 @@ mode = "encrypted_dir"
                 reference: "row".into(),
                 device: "desk".into(),
                 system: crate::device::DeviceSystem::Linux,
-                dir: "/backups/upriv-notes-backups".into(),
-                reuse: false,
+                path: "/backups/upriv-notes-backups".into(),
+                recreate_folder: false,
             });
             saved.backups_written.push(persistence::WrittenZip {
                 name: "20261201101500-notes.zip".into(),
@@ -1327,10 +1535,8 @@ mode = "encrypted_dir"
         assert_eq!(listed[0].id, "work-notes");
         assert_eq!(listed[0].display_name, "My Notes");
         let known = crate::config::known_vault_ids(&root).unwrap();
-        let groups = crate::config::load_vault_groups(&root, &known)
-            .unwrap()
-            .groups;
-        assert_eq!(groups[0].grouped_vaults, ["work-notes"]);
+        let groups = crate::config::load_vault_groups(&root, &known).unwrap();
+        assert_eq!(groups[0].vaults, ["work-notes"]);
         let settings = crate::config::load_app_settings_at(root.root()).unwrap();
         assert_eq!(settings.settings.app.last_opened_vault, "work-notes");
         let saved = persistence::load_vault_persistence(root.vault_dir("work-notes").unwrap())

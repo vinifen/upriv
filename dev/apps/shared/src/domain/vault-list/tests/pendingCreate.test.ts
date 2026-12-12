@@ -15,16 +15,14 @@ import {
 } from "../pendingCreate";
 import { vaultListItemFixture } from "./fixtures";
 
-function group(
-  partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "groupedVaults">,
-): VaultGroup {
+function group(partial: Partial<VaultGroup> & Pick<VaultGroup, "id" | "vaults">): VaultGroup {
   return {
     displayName: partial.id,
     order: 0,
     collapsed: false,
     hidden: false,
-    groupedVaultSort: "order",
-    groupedVaultSortDirection: "asc",
+    vaultSort: "order",
+    vaultSortDirection: "asc",
     ...partial,
   };
 }
@@ -65,7 +63,7 @@ describe("mergePendingCreatingVaults", () => {
 
 describe("pending create group optimism", () => {
   it("builds a create effect with core-like order and membership", () => {
-    const existing = [group({ id: "work", order: 2, groupedVaults: ["a"] })];
+    const existing = [group({ id: "work", order: 2, vaults: ["a"] })];
     const effect = buildPendingCreateGroupEffect(
       { kind: "create", displayName: "Travel" },
       "travel",
@@ -77,13 +75,13 @@ describe("pending create group optimism", () => {
         id: "travel",
         displayName: "Travel",
         order: nextVaultGroupOrder(existing),
-        groupedVaults: ["travel"],
+        vaults: ["travel"],
       }),
     });
   });
 
   it("applies create and existing effects immediately", () => {
-    const base = [group({ id: "work", order: 1, groupedVaults: ["notes"] })];
+    const base = [group({ id: "work", order: 1, vaults: ["notes"] })];
     const created = buildPendingCreateGroupEffect(
       { kind: "create", displayName: "Travel" },
       "travel",
@@ -100,7 +98,7 @@ describe("pending create group optimism", () => {
       base,
     )!;
     expect(
-      applyPendingCreateGroupEffect(base, existing).find((g) => g.id === "work")?.groupedVaults,
+      applyPendingCreateGroupEffect(base, existing).find((g) => g.id === "work")?.vaults,
     ).toEqual(["notes", "taxes"]);
   });
 
@@ -120,7 +118,7 @@ describe("pending create group optimism", () => {
       "travel",
       [],
     )!;
-    const listed = [group({ id: "work", order: 1, groupedVaults: ["notes"] })];
+    const listed = [group({ id: "work", order: 1, vaults: ["notes"] })];
     expect(mergePendingCreatingGroups(listed, [effect]).map((g) => g.id)).toEqual([
       "work",
       "travel",

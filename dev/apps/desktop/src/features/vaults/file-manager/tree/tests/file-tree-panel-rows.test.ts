@@ -12,7 +12,7 @@ import {
   useExplorerProblems,
   useExplorerSearch,
   useExplorerSearchResults,
-  type VaultHeld,
+  type VaultUnclaimed,
 } from "@upriv/shared/react";
 import { createAsyncVaultFileSystemService } from "@upriv/shared/testing";
 import { I18nProvider } from "@/i18n";
@@ -21,12 +21,12 @@ import { FileTreePanel } from "../FileTreePanel";
 
 const NOTHING: ReadonlySet<string> = new Set();
 const FS = createAsyncVaultFileSystemService();
-const NO_HELD: VaultHeld = {
+const NO_UNCLAIMED: VaultUnclaimed = {
   summary: null,
   open: false,
   show: () => undefined,
   working: NOTHING,
-  restore: async () => null,
+  putBack: async () => null,
   remove: async () => false,
 };
 
@@ -72,7 +72,7 @@ function Panel({
     searchResults,
     failedFolders,
     retryFolder,
-    held: NO_HELD,
+    unclaimed: NO_UNCLAIMED,
     folderPresence: null,
     pendingImportPaths: NOTHING,
     processingImportPaths: NOTHING,

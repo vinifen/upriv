@@ -27,6 +27,7 @@ import {
   BACKUP_CLOSE_TOAST_MS,
   backupCloseFailureToastKey,
   closeBackupReasonToastKey,
+  persistenceSkippedToastKey,
   switchesMessage,
   type AttachAnswer,
   type AttachDecision,
@@ -71,7 +72,7 @@ import {
   useBlobsUpdateAfterOpen,
   useClosingDisplayHold,
   useDeviceInfo,
-  usePlainRemoveJob,
+  usePlainLeftoverRemoveJob,
   useVaultExportJob,
   useVaultPipelineRun,
 } from "@upriv/shared/react";
@@ -101,7 +102,7 @@ import {
   rpcVaultUnlockedDestination,
   rpcVaultPlainHeld,
   rpcVaultPlainLeftover,
-  rpcVaultPlainRemove,
+  rpcVaultPlainLeftoverRemove,
   rpcWinFspInstall,
 } from "@/lib/rpc";
 import { useAttachWhenFoldersTurnOn } from "./useAttachWhenFoldersTurnOn";
@@ -289,7 +290,7 @@ export function useVaultLifecycleActions({
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
   const exportJobVaultId = vaultExport.job?.vaultId ?? null;
-  const plainRemove = usePlainRemoveJob(rpcVaultPlainRemove, jobs, {
+  const plainLeftoverRemove = usePlainLeftoverRemoveJob(rpcVaultPlainLeftoverRemove, jobs, {
     onRemoved: (vaultId, wipe) => {
       if (wipe.kept > 0) {
         showToast(t("toast.recovery_incomplete"));
@@ -304,15 +305,18 @@ export function useVaultLifecycleActions({
     onCancelled: () => showToast(t("toast.recovery_stopped")),
     onStopRefused: (_vaultId, error) => showError(error, "error.job_not_stoppable"),
   });
-  const { start: startPlainRemove } = plainRemove;
+  const { start: startPlainLeftoverRemove } = plainLeftoverRemove;
   const lifecycleRequestRef = useRef(lifecycleRequest);
   lifecycleRequestRef.current = lifecycleRequest;
   const plainCloseRef = useRef<PlainCloseSummary | null>(null);
   const backupFailureRef = useRef<BackupFailureReason | null>(null);
-  /** Why the close backed up files that did not change, where the zip went, and what it kept. */
+  /**
+   * Why the close backed up files that did not change, where the zip went,
+   * what it kept, and whether it left the records as they were.
+   */
   const backupReasonRef = useRef<Pick<
     CloseVaultOutcome,
-    "backupReason" | "backupFolder" | "backupKept"
+    "backupReason" | "backupFolder" | "backupKept" | "persistenceSkipped"
   > | null>(null);
   const [placeVaultId, setPlaceVaultId] = useState<string | null>(null);
   const [placeSubmitting, setPlaceSubmitting] = useState(false);
@@ -410,7 +414,7 @@ export function useVaultLifecycleActions({
     setLifecycleRequest(null);
   }, [exportJobVaultId, lifecycleRequest, setLifecycleRequest]);
 
-  const plainRemoveJob = plainRemove.job;
+  const plainLeftoverRemoveJob = plainLeftoverRemove.job;
   const rowWork = useMemo(() => {
     const work: Record<string, VaultRowWork> = {};
     // Waiting here, not sent yet: Stop drops it from the queue. A close has no Stop.
@@ -441,11 +445,11 @@ export function useVaultLifecycleActions({
         stoppingSince: exportJob.stoppingSince,
       });
     }
-    if (plainRemoveJob) {
-      work[plainRemoveJob.vaultId] = vaultRowJobWork({
-        startedAt: plainRemoveJob.startedAt,
-        stoppable: plainRemoveJob.progress?.stoppable ?? true,
-        stoppingSince: plainRemoveJob.stoppingSince,
+    if (plainLeftoverRemoveJob) {
+      work[plainLeftoverRemoveJob.vaultId] = vaultRowJobWork({
+        startedAt: plainLeftoverRemoveJob.startedAt,
+        stoppable: plainLeftoverRemoveJob.progress?.stoppable ?? true,
+        stoppingSince: plainLeftoverRemoveJob.stoppingSince,
       });
     }
     return work;
@@ -453,7 +457,7 @@ export function useVaultLifecycleActions({
     pipeline.queued,
     pipeline.run?.kind,
     pipeline.runWork,
-    plainRemoveJob,
+    plainLeftoverRemoveJob,
     vaultExport.job,
     vaults,
   ]);
@@ -469,7 +473,7 @@ export function useVaultLifecycleActions({
       importingVaultIds: pipeline.importingVaultIds,
       queuedVaultIds: pipeline.queuedVaultIds,
       queuedOpenVaultIds: pipeline.queuedOpenVaultIds,
-      recoveringVaultIds: plainRemoveJob ? [plainRemoveJob.vaultId] : undefined,
+      recoveringVaultIds: plainLeftoverRemoveJob ? [plainLeftoverRemoveJob.vaultId] : undefined,
       closeNowVaultIds,
       rowWork,
     }),
@@ -485,7 +489,7 @@ export function useVaultLifecycleActions({
       pipeline.openingVaultIds,
       pipeline.queuedOpenVaultIds,
       pipeline.queuedVaultIds,
-      plainRemoveJob,
+      plainLeftoverRemoveJob,
       rowWork,
     ],
   );
@@ -505,9 +509,9 @@ export function useVaultLifecycleActions({
         vaultExport.stop();
         return;
       }
-      if (plainRemove.job?.vaultId === vaultId) plainRemove.stop();
+      if (plainLeftoverRemove.job?.vaultId === vaultId) plainLeftoverRemove.stop();
     },
-    [pipeline, plainRemove, vaultExport],
+    [pipeline, plainLeftoverRemove, vaultExport],
   );
 
   const revertCloseFailure = useCallback(
@@ -680,7 +684,7 @@ export function useVaultLifecycleActions({
           // A close stopped it, or began first: the vault is going away.
           if (
             isRpcError(error) &&
-            (error.code === JOB_ERROR_CODES.CANCELLED ||
+            (error.code === JOB_ERROR_CODES.STOPPED ||
               error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN)
           ) {
             return;
@@ -692,7 +696,7 @@ export function useVaultLifecycleActions({
     [lifecycleService, reportAttach, showToast, t, vaultName],
   );
 
-  useAttachWhenFoldersTurnOn(settings.unlocked_folders.encrypted_vaults, vaultsRef, startAttach);
+  useAttachWhenFoldersTurnOn(settings.unlocked_folders.when_encrypted, vaultsRef, startAttach);
 
   /** Approve or decline a pending unlocked-folder destination after unlock. */
   const respondUnlockedFolderConfirm = useCallback(
@@ -727,7 +731,7 @@ export function useVaultLifecycleActions({
           setFolderConfirmPrompt(null);
           if (
             isRpcError(error) &&
-            (error.code === JOB_ERROR_CODES.CANCELLED ||
+            (error.code === JOB_ERROR_CODES.STOPPED ||
               error.code === VAULT_ERROR_CODES.VAULT_NOT_OPEN)
           ) {
             return;
@@ -885,7 +889,7 @@ export function useVaultLifecycleActions({
             setLifecycleRequest(null);
           }
           pipelineBackgroundRef.current = false;
-          showToast(t("error.job_cancelled"));
+          showToast(t("error.job_stopped"));
         },
       });
     },
@@ -987,7 +991,7 @@ export function useVaultLifecycleActions({
         onStopped: () => {
           hooks.onRemoved();
           dismissToast();
-          showToast(t("error.job_cancelled"));
+          showToast(t("error.job_stopped"));
         },
       });
     },
@@ -1090,7 +1094,7 @@ export function useVaultLifecycleActions({
                 ? "auto"
                 : "user",
           );
-          onOutsideBackups(vaultId, outcome.outsideBackups);
+          if (outcome.outsideBackups !== null) onOutsideBackups(vaultId, outcome.outsideBackups);
           plainCloseRef.current = outcome.plain;
           backupFailureRef.current = outcome.backupFailed
             ? (outcome.backupFailure ?? "other")
@@ -1132,6 +1136,16 @@ export function useVaultLifecycleActions({
               } else {
                 revealClosed(vault.id, source === "auto_close");
               }
+              // Report a skipped record and backup even during Close all.
+              if (backupReason?.persistenceSkipped) {
+                showToast(
+                  t(persistenceSkippedToastKey(backupReason.persistenceSkipped), {
+                    name: vault.displayName,
+                  }),
+                  BACKUP_CLOSE_TOAST_MS,
+                );
+                return;
+              }
               if (backupFailure) {
                 showToast(
                   t(backupCloseFailureToastKey(backupFailure), { name: vault.displayName }),
@@ -1142,7 +1156,7 @@ export function useVaultLifecycleActions({
               // Data lost on the disk is told even in a Close all.
               if (backupReason && backupReason.backupKept > 0) {
                 showToast(
-                  t("toast.backup_on_close.kept_lost_data", { name: vault.displayName }),
+                  t("toast.backup_on_lock.kept_lost_data", { name: vault.displayName }),
                   BACKUP_CLOSE_TOAST_MS,
                 );
                 return;
@@ -1327,7 +1341,7 @@ export function useVaultLifecycleActions({
       const entry = getEntry(vault.id);
       const intent = entry ? fileManagerDismissIntent(entry) : "dismiss";
       if (intent === "import_in_progress") {
-        showToast(t("toast.close_now_import_running"));
+        showToast(t("toast.lock_now_import_running"));
         return;
       }
       const unsaved = intent === "unsaved";
@@ -1363,7 +1377,7 @@ export function useVaultLifecycleActions({
         return;
       }
       if (getEntry(vault.id)?.importInFlight) {
-        showToast(t("toast.close_now_import_running"));
+        showToast(t("toast.lock_now_import_running"));
         return;
       }
       closeVaultNow(vault);
@@ -1419,7 +1433,7 @@ export function useVaultLifecycleActions({
         setClosePrompt({ blocker: "import", vaultIds: importing, all: importing.length > 1 });
       }
       if (started > 1) {
-        showToast(t("toast.close_all_queued", { count: String(started) }));
+        showToast(t("toast.lock_all_queued", { count: String(started) }));
         return;
       }
       if (started === 1 && alreadyRunning) {
@@ -1596,7 +1610,7 @@ export function useVaultLifecycleActions({
           showToast(t("vault.export.blocked_opening"));
           return;
         }
-        showToast(t("vault.export.blocked_open"));
+        showToast(t("vault.export.blocked_unlocked"));
         return;
       }
       setExportVaultId(vault.id);
@@ -1646,7 +1660,7 @@ export function useVaultLifecycleActions({
         }
         if (!importCloseNoticeRef.current.has(vault.id)) {
           importCloseNoticeRef.current.add(vault.id);
-          showIdleNotice(t("toast.auto_close_after_import", { name: vault.displayName }));
+          showIdleNotice(t("toast.auto_lock_after_import", { name: vault.displayName }));
         }
         return "wait";
       }
@@ -1695,7 +1709,7 @@ export function useVaultLifecycleActions({
       const message = idleWarningText(
         warnings,
         (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
-        (name, secondsLeft) => t("warning.auto_close_soon", { name, seconds: String(secondsLeft) }),
+        (name, secondsLeft) => t("warning.auto_lock_soon", { name, seconds: String(secondsLeft) }),
       );
       if (!message) return true;
       leaveFullscreen();
@@ -1785,7 +1799,7 @@ export function useVaultLifecycleActions({
       }
 
       // The wipe runs on the row; the window has nothing left to wait for.
-      if (startPlainRemove(vaultId)) setRecoveryVaultId(null);
+      if (startPlainLeftoverRemove(vaultId)) setRecoveryVaultId(null);
       else showToast(t("toast.pipeline_busy"));
     },
     [
@@ -1794,7 +1808,7 @@ export function useVaultLifecycleActions({
       setLifecycleRequest,
       setRecoveryVaultId,
       showToast,
-      startPlainRemove,
+      startPlainLeftoverRemove,
       t,
     ],
   );
@@ -1933,7 +1947,7 @@ export function useVaultLifecycleActions({
     exportJob: vaultExport.job,
     handleStopExportVault: vaultExport.stop,
     /** The wipe of a leftover folder in flight; its row shows `recovering`. */
-    plainRemoveJob: plainRemove.job,
+    plainLeftoverRemoveJob: plainLeftoverRemove.job,
     stopVaultWork,
     handleLifecycleConfirm,
     handleRecoveryAction,

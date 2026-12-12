@@ -9,7 +9,7 @@ function result(patch: Partial<VaultRebuildResult> = {}): VaultRebuildResult {
     headerRestored: false,
     treeRebuilt: true,
     files: 3,
-    setAside: 0,
+    unclaimed: 0,
     copy: "20261117120000-notes.zip",
     copySkipped: null,
     storageReset: false,
@@ -24,7 +24,7 @@ describe("parseVaultRebuildResult", () => {
         headerRestored: true,
         treeRebuilt: false,
         files: 0,
-        setAside: 2,
+        unclaimed: 2,
         copy: null,
         copySkipped: "no_room",
         storageReset: true,
@@ -33,7 +33,7 @@ describe("parseVaultRebuildResult", () => {
       headerRestored: true,
       treeRebuilt: false,
       files: 0,
-      setAside: 2,
+      unclaimed: 2,
       copy: null,
       copySkipped: "no_room",
       storageReset: true,
@@ -44,10 +44,10 @@ describe("parseVaultRebuildResult", () => {
 });
 
 describe("vaultRebuiltToast", () => {
-  it("names the files placed, and those set aside", () => {
+  it("names the files placed, and those left unclaimed", () => {
     expect(vaultRebuiltToast(result(), "Notes", tr)).toBe("toast.vault_rebuilt(Notes,3)");
-    expect(vaultRebuiltToast(result({ setAside: 2 }), "Notes", tr)).toBe(
-      "toast.vault_rebuilt_set_aside(Notes,3,2)",
+    expect(vaultRebuiltToast(result({ unclaimed: 2 }), "Notes", tr)).toBe(
+      "toast.vault_rebuilt_unclaimed(Notes,3,2)",
     );
   });
 

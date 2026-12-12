@@ -14,7 +14,7 @@ import {
 } from "@/components/ui";
 import {
   BACKUP_EXPORT_PROGRESS_COPY,
-  BACKUP_SAVE_PROGRESS_COPY,
+  BACKUP_WRITE_PROGRESS_COPY,
   DEFAULT_DELETE_MODE,
   DELETE_MODE_I18N,
   backupDeleteConfirmPhrase,
@@ -100,7 +100,7 @@ interface VaultBackupsModalProps {
   onExport: (keys: readonly string[], destDir: string) => void;
   /** Another export is running, so this one cannot start. */
   onExportBusy: () => void;
-  /** Ask the running export to stop (`job_cancel`); core removes its unfinished file. */
+  /** Ask the running export to stop (`job_stop`); core removes its unfinished file. */
   onStopExport: () => void;
   /** Deleting backups is allowed now (`action.delete_backups`). */
   deleteAllowed: boolean;
@@ -150,7 +150,7 @@ export function VaultBackupsModal({
   const vaultId = vault?.id ?? null;
   const {
     sections: folders,
-    promoteToSave,
+    save,
     renameBackup,
     forgetFolder,
     resetBackups,
@@ -312,9 +312,9 @@ export function VaultBackupsModal({
     setDeleteNowFor(null);
   };
 
-  const handlePromoteToSave = (key: string) => {
-    void promoteToSave([key]).catch((err: unknown) => {
-      showError(err, "toast.backup_promote_failed");
+  const handleSave = (key: string) => {
+    void save([key]).catch((err: unknown) => {
+      showError(err, "toast.backup_save_failed");
     });
   };
 
@@ -386,9 +386,9 @@ export function VaultBackupsModal({
     : closeBackup
       ? {
           ...closeBackup,
-          label: t("modal.backup.close_backup"),
+          label: t("modal.backup.lock_backup"),
           onStop: onStopCloseBackup,
-          hint: t("modal.backup.close_backup_hint"),
+          hint: t("modal.backup.lock_backup_hint"),
         }
       : changeBackup
         ? {
@@ -415,11 +415,11 @@ export function VaultBackupsModal({
     deleteTargets === null && someSelected ? (
       <BackupSelectionBar
         selectedCount={selected.size}
-        promoteCount={selectedStandardKeys.length}
-        promoteDisabled={isBusy || selectedStandardKeys.some((key) => exportingKeys.has(key))}
-        onPromoteSelected={() => {
-          void promoteToSave(selectedStandardKeys).catch((err: unknown) => {
-            showError(err, "toast.backup_promote_failed");
+        saveCount={selectedStandardKeys.length}
+        saveDisabled={isBusy || selectedStandardKeys.some((key) => exportingKeys.has(key))}
+        onSaveSelected={() => {
+          void save(selectedStandardKeys).catch((err: unknown) => {
+            showError(err, "toast.backup_save_failed");
           });
         }}
         onExport={() => exportStep.begin(selectedKeys)}
@@ -532,7 +532,7 @@ export function VaultBackupsModal({
                         progress={running.progress}
                         startedAt={running.startedAt}
                         label={running.label}
-                        copy={BACKUP_SAVE_PROGRESS_COPY}
+                        copy={BACKUP_WRITE_PROGRESS_COPY}
                       />
                     ) : null
                   ) : canSaveNow ? null : (
@@ -608,7 +608,7 @@ export function VaultBackupsModal({
                   onExport={(key) => exportStep.begin([key])}
                   onDelete={(key) => beginDelete([key])}
                   onCreateVaultFromBackup={onCreateVaultFromBackup}
-                  onPromoteToSave={handlePromoteToSave}
+                  onSave={handleSave}
                   renaming={renaming}
                   busy={isBusy}
                   onRenameStart={setRenaming}
@@ -767,7 +767,7 @@ interface BackupSectionProps {
   onExport: (key: string) => void;
   onDelete: (key: string) => void;
   onCreateVaultFromBackup?: (backup: VaultBackupEntry) => void;
-  onPromoteToSave?: (key: string) => void;
+  onSave?: (key: string) => void;
   /** The backup whose name is being edited. */
   renaming: string | null;
   busy: boolean;
@@ -808,7 +808,7 @@ function BackupSection({
   onExport,
   onDelete,
   onCreateVaultFromBackup,
-  onPromoteToSave,
+  onSave,
   renaming,
   busy,
   onRenameStart,
@@ -871,6 +871,13 @@ function BackupSection({
           {t("modal.backup.folder.not_in_use")}
         </p>
       ) : null}
+      {section.tooNewCount > 0 ? (
+        <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
+          {section.tooNewCount === 1
+            ? t("modal.backup.too_new_one")
+            : t("modal.backup.too_new", { count: section.tooNewCount })}
+        </p>
+      ) : null}
       {reachable ? null : (
         <div className="mt-2 rounded-lg border border-outline-variant/30 px-3 py-2">
           <p className="text-sm text-on-error-container" role="alert">
@@ -925,9 +932,7 @@ function BackupSection({
                     onCreateVaultFromBackup={
                       onCreateVaultFromBackup ? () => onCreateVaultFromBackup(entry) : undefined
                     }
-                    onPromoteToSave={
-                      onPromoteToSave && !group.saved ? () => onPromoteToSave(key) : undefined
-                    }
+                    onSave={onSave && !group.saved ? () => onSave(key) : undefined}
                     renameOpen={renaming === key}
                     busy={busy}
                     onRenameStart={() => onRenameStart(key)}
@@ -1007,10 +1012,10 @@ function BackupDeletingRow({
 
 interface BackupSelectionBarProps {
   selectedCount: number;
-  /** Selected standard backups that "Save" would promote. */
-  promoteCount: number;
-  promoteDisabled: boolean;
-  onPromoteSelected: () => void;
+  /** Selected standard backups that "Save" would pin. */
+  saveCount: number;
+  saveDisabled: boolean;
+  onSaveSelected: () => void;
   onExport: () => void;
   deleteDisabled: boolean;
   onDeleteSelected: () => void;
@@ -1019,9 +1024,9 @@ interface BackupSelectionBarProps {
 /** What to do with the backups chosen in any section. Shown only while some are. */
 function BackupSelectionBar({
   selectedCount,
-  promoteCount,
-  promoteDisabled,
-  onPromoteSelected,
+  saveCount,
+  saveDisabled,
+  onSaveSelected,
   onExport,
   deleteDisabled,
   onDeleteSelected,
@@ -1033,15 +1038,15 @@ function BackupSelectionBar({
         {t("modal.backup.selected_count", { count: String(selectedCount) })}
       </span>
       <div className="flex shrink-0 items-center gap-1">
-        {promoteCount > 0 ? (
+        {saveCount > 0 ? (
           <Button
             variant="secondary"
             size="sm"
-            disabled={promoteDisabled}
+            disabled={saveDisabled}
             className="mr-0.5 h-8 shrink-0 px-2 text-xs sm:px-2.5"
-            onClick={onPromoteSelected}
+            onClick={onSaveSelected}
           >
-            {t("modal.backup.promote_to_save")}
+            {t("modal.backup.save")}
           </Button>
         ) : null}
         <IconButton
@@ -1088,7 +1093,7 @@ interface BackupRowProps {
   onExport: () => void;
   onDelete: () => void;
   onCreateVaultFromBackup?: () => void;
-  onPromoteToSave?: () => void;
+  onSave?: () => void;
   /** The name editor is open under the row. */
   renameOpen: boolean;
   busy: boolean;
@@ -1116,7 +1121,7 @@ function BackupRow({
   onExport,
   onDelete,
   onCreateVaultFromBackup,
-  onPromoteToSave,
+  onSave,
   renameOpen,
   busy,
   onRenameStart,
@@ -1291,15 +1296,15 @@ function BackupRow({
             }
             items={items}
           />
-          {onPromoteToSave ? (
+          {onSave ? (
             <Button
               variant="secondary"
               size="sm"
               disabled={held}
               className="h-8 shrink-0 px-2 text-xs sm:px-2.5"
-              onClick={onPromoteToSave}
+              onClick={onSave}
             >
-              {t("modal.backup.promote_to_save")}
+              {t("modal.backup.save")}
             </Button>
           ) : null}
         </div>

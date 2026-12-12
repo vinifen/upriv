@@ -173,7 +173,7 @@ Build commands: see `dev/README.md` and `dev/apps/desktop/README.md`.
 
 There is **no standalone `.exe` on Android** — the user installs one app icon; Rust is a native library inside the APK.
 
-Distribution: `.upriv/app/Android/Upriv.apk` on the vault HD bundle (PRD §3.6) or other install source.
+Distribution: an APK, installed once from a copy on the HD or any other source (PRD §3.6).
 
 ---
 

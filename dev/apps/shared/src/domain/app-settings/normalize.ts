@@ -65,7 +65,7 @@ export function createDefaultAppSettings(): AppSettingsConfig {
     app: {
       last_opened_vault: "",
     },
-    unlocked_folders: { encrypted_vaults: false, devices: {} },
+    unlocked_folders: { when_encrypted: false, devices: {} },
     backups: { devices: {} },
   };
 }
@@ -115,7 +115,7 @@ export function normalizeAppSettings(config: AppSettingsConfig): AppSettingsConf
           : "",
     },
     unlocked_folders: {
-      encrypted_vaults: config.unlocked_folders?.encrypted_vaults === true,
+      when_encrypted: config.unlocked_folders?.when_encrypted === true,
       devices: parseDeviceGroups(config.unlocked_folders?.devices, APP_UNLOCKED_LIST),
     },
     backups: { devices: parseDeviceGroups(config.backups?.devices, APP_BACKUP_LIST) },

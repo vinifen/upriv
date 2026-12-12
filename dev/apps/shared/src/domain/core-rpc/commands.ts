@@ -42,6 +42,12 @@ export const CORE_RPC_COMMANDS = {
    */
   DATA_FOLDER_SIZE: "data_folder_size",
   /**
+   * The files Upriv renamed aside because they did not parse, by name, for
+   * Info: a vault's (`vaultId`), or the data folder's and its list's. A
+   * listing of folders: core runs it on the folder lane.
+   */
+  QUARANTINED_FILE_LIST: "quarantined_file_list",
+  /**
    * Save the data folder list and open the folder it selects, making a data
    * folder there when it has none. After the data folder in use was lost,
    * it ends any vault still open there first; then it needs every vault idle.
@@ -59,8 +65,7 @@ export const CORE_RPC_COMMANDS = {
   VAULT_GROUP_DELETE: "vault_group_delete",
   VAULT_GROUP_SET_COLLAPSED: "vault_group_set_collapsed",
   VAULT_GROUP_REORDER: "vault_group_reorder",
-  VAULT_GROUP_REORDER_GROUPED_VAULTS: "vault_group_reorder_grouped_vaults",
-  VAULT_GROUP_REPAIR: "vault_group_repair",
+  VAULT_GROUP_REORDER_VAULTS: "vault_group_reorder_vaults",
   VAULT_LIST: "vault_list",
   VAULT_CREATE: "vault_create",
   VAULT_OPEN: "vault_open",
@@ -69,7 +74,7 @@ export const CORE_RPC_COMMANDS = {
   /** Leftover plaintext folder for recovery, or null. */
   VAULT_PLAIN_LEFTOVER: "vault_plain_leftover",
   /** Wipe a leftover plaintext folder (recovery Remove). */
-  VAULT_PLAIN_REMOVE: "vault_plain_remove",
+  VAULT_PLAIN_LEFTOVER_REMOVE: "vault_plain_leftover_remove",
   /** One sync pass of an open plaintext folder. Mobile calls this on foreground. */
   VAULT_PLAIN_SYNC: "vault_plain_sync",
   VAULT_PLAIN_STATUS: "vault_plain_status",
@@ -83,7 +88,7 @@ export const CORE_RPC_COMMANDS = {
   /** A job: a new key for the closed vault, every file rewritten with it. */
   VAULT_CHANGE_PASSWORD: "vault_change_password",
   /** A job: the files an unfinished password change left on earlier keys, rewritten. */
-  VAULT_PASSWORD_CHANGE_FINISH: "vault_password_change_finish",
+  VAULT_CHANGE_PASSWORD_FINISH: "vault_change_password_finish",
   /** A job: a new Argon2id unlock cost for the closed vault. The password and keys stay. */
   VAULT_CHANGE_KDF: "vault_change_kdf",
   /** A job: the closed vault's storage value sealed with its password, then copied to `config.toml`. */
@@ -103,7 +108,7 @@ export const CORE_RPC_COMMANDS = {
   VAULT_CLOSE_HURRY: "vault_close_hurry",
   VAULT_CONFIG_GET: "vault_config_get",
   /**
-   * Regular-file bytes under `store/` and `held/`. Metadata only; not the
+   * Regular-file bytes under `store/` and `unclaimed/`. Metadata only; not the
    * vault list. A walk of every file: core runs it on the folder lane.
    */
   VAULT_DISK_USAGE: "vault_disk_usage",
@@ -135,10 +140,10 @@ export const CORE_RPC_COMMANDS = {
   VAULT_FS_SEARCH: "vault_fs_search",
   VAULT_FS_PROBLEMS: "vault_fs_problems",
   VAULT_FS_STAT: "vault_fs_stat",
-  /** Blobs the open vault set aside in `held/`: files to put back, and pieces. */
-  VAULT_FS_HELD: "vault_fs_held",
-  VAULT_FS_HELD_RESTORE: "vault_fs_held_restore",
-  VAULT_FS_HELD_DELETE: "vault_fs_held_delete",
+  /** Blobs the open vault moved to `unclaimed/`: files to put back, and pieces. */
+  VAULT_FS_UNCLAIMED_LIST: "vault_fs_unclaimed_list",
+  VAULT_FS_UNCLAIMED_PUT_BACK: "vault_fs_unclaimed_put_back",
+  VAULT_FS_UNCLAIMED_DELETE: "vault_fs_unclaimed_delete",
   VAULT_FS_REVISION: "vault_fs_revision",
   VAULT_FS_PREVIEW_FITS: "vault_fs_preview_fits",
   VAULT_FS_READ: "vault_fs_read",
@@ -204,9 +209,9 @@ export const CORE_RPC_COMMANDS = {
    * mode. A delete that did not finish goes on with the mode it began with.
    */
   BACKUP_DELETE: "backup_delete",
-  BACKUP_PROMOTE: "backup_promote",
-  /** Zip the closed vault straight into `saves/` where its backups go. */
   BACKUP_SAVE: "backup_save",
+  /** Zip the closed vault straight into `saves/` where its backups go. */
+  BACKUP_WRITE: "backup_write",
   /** Copy one backup zip, or bundle several, into the chosen folder. The vault may be open. */
   BACKUP_EXPORT: "backup_export",
   /**
@@ -215,15 +220,15 @@ export const CORE_RPC_COMMANDS = {
    */
   DATA_FOLDER_EXPORT: "data_folder_export",
   /**
-   * Bytes done by the job a `vault_export`, `backup_save`, `backup_export`, or
+   * Bytes done by the job a `vault_export`, `backup_write`, `backup_export`, or
    * `data_folder_export` request names, or `running: false`. Light; polled.
    */
   JOB_STATUS: "job_status",
   /**
-   * Stop that job. Its request fails with `job_cancelled` and leaves no file.
+   * Stop that job. Its request fails with `job_stopped` and leaves no file.
    * A job still waiting for its lane ends as soon as it starts.
    */
-  JOB_CANCEL: "job_cancel",
+  JOB_STOP: "job_stop",
   /**
    * Stop the backup that job writes before its change (a password change's
    * Back up first); the job goes on without it. `stopping: false` when it

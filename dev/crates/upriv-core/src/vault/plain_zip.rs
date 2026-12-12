@@ -36,16 +36,10 @@ use super::seven_zip_pack::{
 };
 use super::zip_io::{finish_zip_file, job_zip_file, zip_err, PacedFile};
 
-/// A new file only its owner can read.
+/// A new file only its owner can read on Unix, unlike the other exports: it
+/// holds the vault's files readable.
 fn create_owner_only(dest: &Path) -> std::io::Result<File> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    opts.open(dest)
+    OpenOptions::new().write(true).create_new(true).open(dest)
 }
 
 /// Stored zip of the vault's logical files in `package` at `dest`. Each

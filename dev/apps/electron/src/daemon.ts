@@ -249,7 +249,7 @@ function daemonEnv(): NodeJS.ProcessEnv {
       env.UPRIV_DEFAULT_ROOT_ANCHOR = resolveDevDefaultRootAnchor();
     }
   } else if (!env.UPRIV_DEFAULT_ROOT_ANCHOR) {
-    // App home owns `.upriv-data-folder` (the data folder list) and is Default for every
+    // App home owns `.upriv-data-folders.toml` (the data folder list) and is Default for every
     // distribution. Distribution only affects UI copy and how Default is searched.
 
     // macOS packaged: always installed (Application Support). No portable-beside-.app.

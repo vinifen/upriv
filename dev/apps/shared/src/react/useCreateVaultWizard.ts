@@ -19,7 +19,8 @@ import {
   createVaultWizardInitialState,
   createVaultWizardReducer,
   firstInvalidCreateVaultField,
-  isJobCancelled,
+  isJobStopped,
+  isRpcError,
   MODAL_OPEN_MS,
   newJobId,
   NO_CREATE_VAULT_LISTS,
@@ -33,6 +34,7 @@ import {
   shouldBumpVaultRootEpoch,
   shouldSelectCreateVaultFocusText,
   validateCreateVaultStep,
+  VAULT_ERROR_CODES,
   vaultPublicText,
   type CreateVaultDraft,
   type CreateVaultLists,
@@ -93,7 +95,7 @@ export interface UseCreateVaultWizardOptions {
    * what the field under a `.7z`'s password says when its test cannot tell.
    */
   errorKey: (error: unknown) => I18nKey;
-  /** Ask core to stop the job `job` (`job_cancel`). */
+  /** Ask core to stop the job `job` (`job_stop`). */
   stopJob: (job: string) => Promise<void>;
   /** Classify a `.zip` and load the settings it carries. A `.7z` waits for its password. */
   readImportPackageSettings?: (importFile: {
@@ -102,8 +104,8 @@ export interface UseCreateVaultWizardOptions {
     kind?: "file" | "backup";
   }) => Promise<ImportZipClassification | null>;
   /**
-   * Missing or incomplete vault-root, found by a `.zip`'s read or a `.7z`'s
-   * password test. Neither marks its file or its password.
+   * A data folder gone, found by a `.zip`'s read or a `.7z`'s password
+   * test. Neither marks its file or its password.
    */
   onVaultRootFailure?: (error: unknown) => void;
 }
@@ -270,6 +272,7 @@ export function useCreateVaultWizard<
         if (classified.embedded) {
           dispatch({ type: "embeddedSettings", embedded: classified.embedded, snapshot: draft });
         }
+        if (classified.settingsTooNew) dispatch({ type: "settingsTooNew" });
       })
       .catch((error: unknown) => {
         if (settingsGen.current !== generation) return;
@@ -282,6 +285,7 @@ export function useCreateVaultWizard<
           zipLayout: null,
           rejected: false,
           probeFailed: true,
+          tooNew: isRpcError(error) && error.code === VAULT_ERROR_CODES.FILE_TOO_NEW,
         });
       });
   }, [
@@ -335,6 +339,7 @@ export function useCreateVaultWizard<
       let ok = false;
       let embedded: EmbeddedVaultSettings | null = null;
       let vaultName: string | null = null;
+      let settingsTooNew = false;
       /** What the test threw instead of an answer. */
       let failure: { error: unknown } | null = null;
       try {
@@ -350,6 +355,7 @@ export function useCreateVaultWizard<
         ok = probed.ok;
         embedded = probed.embedded;
         vaultName = probed.vaultName;
+        settingsTooNew = probed.settingsTooNew;
       } catch (error) {
         failure = { error };
       }
@@ -359,7 +365,7 @@ export function useCreateVaultWizard<
       // A password or a file changed while the test ran: its answer is not about them.
       const current = draftRef.current;
       if (
-        (failure && isJobCancelled(failure.error)) ||
+        (failure && isJobStopped(failure.error)) ||
         current.archivePassword !== password ||
         current.importFilePath !== path
       ) {
@@ -393,6 +399,7 @@ export function useCreateVaultWizard<
         });
       }
       if (embedded) dispatch({ type: "embeddedSettings", embedded, snapshot });
+      if (settingsTooNew) dispatch({ type: "settingsTooNew" });
     })();
   }, [state.draft, testImportPassword, errorKey, onVaultRootFailure]);
 

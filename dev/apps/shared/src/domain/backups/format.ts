@@ -104,7 +104,7 @@ export function singleBackupExportStem(backup: ExportedBackup, vaultId: string):
  * The file an export of `backups` from the vault `vaultId` writes into its
  * folder: one named backup exports as `<name>-backup.zip`, one unnamed
  * backup as `<stamp>-<id>-backup.zip`, and several go into
- * `upriv-backups-<id>.zip`. `keyCount` is the number of keys sent to core
+ * `<id>-backups.zip`. `keyCount` is the number of keys sent to core
  * (defaulting to `backups.length`), which decides between a single export and
  * a bundle. While that name is taken core adds the next free `number` after
  * an underscore (`{stem}_2.zip`, `export_backups`).
@@ -118,7 +118,7 @@ export function backupExportFilename(
   const stem =
     keyCount === 1 && backups.length === 1
       ? singleBackupExportStem(backups[0], vaultId)
-      : `upriv-backups-${vaultId.trim()}`;
+      : `${vaultId.trim()}-backups`;
   return number > 1 ? `${stem}_${number}.zip` : `${stem}.zip`;
 }
 

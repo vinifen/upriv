@@ -43,6 +43,7 @@ function folderSection(
     status: "ok",
     entries,
     deleting: [],
+    tooNewCount: 0,
     ...patch,
   };
 }
@@ -455,8 +456,8 @@ describe("VaultBackupsModal export", () => {
     expect(hints.at(-1)).toEqual({
       key: "vault.export.dialog.folder_hint",
       params: {
-        filename: "upriv-backups-notes.zip",
-        numbered: "upriv-backups-notes_2.zip",
+        filename: "notes-backups.zip",
+        numbered: "notes-backups_2.zip",
       },
     });
   });
@@ -473,8 +474,8 @@ describe("VaultBackupsModal close backup", () => {
   it("shows the bar of the backup a close writes, with Stop in place of Back up now", async () => {
     const onStopCloseBackup = vi.fn();
     await show({ closeBackup: closeBackup(null), onStopCloseBackup });
-    expect(screen.getByRole("progressbar", { name: "modal.backup.close_backup" })).toBeDefined();
-    expect(screen.getByText("modal.backup.close_backup_hint")).toBeDefined();
+    expect(screen.getByRole("progressbar", { name: "modal.backup.lock_backup" })).toBeDefined();
+    expect(screen.getByText("modal.backup.lock_backup_hint")).toBeDefined();
     expect(screen.queryByRole("button", { name: "modal.backup.backup_now" })).toBeNull();
 
     pressStop(screen.getByRole("button", { name: "action.stop" }));
@@ -615,7 +616,7 @@ describe("VaultBackupsModal delete", () => {
     const buttons = within(row(PLAIN)).getAllByRole("button");
     expect(
       buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent),
-    ).toEqual(["action.row_options", "modal.backup.promote_to_save"]);
+    ).toEqual(["action.row_options", "modal.backup.save"]);
     expect(rowAction(PLAIN, "action.open_folder").disabled).toBe(false);
   });
 
@@ -685,7 +686,7 @@ describe("VaultBackupsModal delete", () => {
     expect(within(row(PLAIN)).getByText("vault.status.queued")).not.toBeNull();
     expect(rowBox(PLAIN).disabled).toBe(true);
     expect(screen.queryAllByLabelText("modal.backup.select_section")).toHaveLength(0);
-    expect(rowButton(PLAIN, "modal.backup.promote_to_save").disabled).toBe(true);
+    expect(rowButton(PLAIN, "modal.backup.save").disabled).toBe(true);
     const menu = within(rowMenu(PLAIN));
     for (const name of [
       "action.create_vault_from_backup",

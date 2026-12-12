@@ -28,9 +28,9 @@ interface InFlight {
 
 /**
  * The deletes of one vault's file manager as jobs (`vault_fs_delete`,
- * `vault_fs_held_delete` with `job`): each request carries its own job id, so
+ * `vault_fs_unclaimed_delete` with `job`): each request carries its own job id, so
  * the Deleting files… line can show how long they run, and its Stop
- * (`job_cancel`) ends the overwrite of what they let go of. The delete itself
+ * (`job_stop`) ends the overwrite of what they let go of. The delete itself
  * is sealed first and stays done; what the overwrite had not reached waits for
  * the next normal close. A delete core has not started yet is refused whole.
  * None has a time limit.
@@ -63,7 +63,7 @@ export function useFileDeleteJobs(jobs: JobService) {
     setStoppingSince((since) => since ?? Date.now());
     for (const { id } of runningRef.current) {
       // A delete that already ended, or is in its last step, has nothing left to stop.
-      void jobs.cancel(id, "user").catch(() => undefined);
+      void jobs.stop(id, "user").catch(() => undefined);
     }
   }, [jobs]);
 
