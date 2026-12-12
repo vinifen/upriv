@@ -59,13 +59,13 @@ const STORAGE_RADIOS: ReadonlyArray<{
   badge?: PolicyRadioBadge;
   tone?: "default" | "less-secure";
 }> = [
-  { mode: "encrypted_dir", badge: "recommended" },
-  { mode: "upriv_plain", badge: "not-recommended", tone: "less-secure" },
+  { mode: "encrypted", badge: "recommended" },
+  { mode: "plain_text", badge: "not-recommended", tone: "less-secure" },
 ];
 
 const STORAGE_WARNING: Partial<Record<StorageMode, I18nKey>> = {
-  encrypted_dir: "warning.encrypted_dir_ram",
-  upriv_plain: "warning.upriv_plain",
+  encrypted: "warning.encrypted_ram",
+  plain_text: "warning.plain_text",
 };
 
 interface VaultSettingsFormProps {
@@ -169,7 +169,7 @@ function renderSection(
           here={lists.here}
           vaultId={lists.vaultId}
           appUnlocked={lists.app.unlocked_folders}
-          plaintext={draft.storage.mode === "upriv_plain"}
+          plaintext={draft.storage.mode === "plain_text"}
           lockedHint={locks.unlockedLockedHint}
           confirmLockedHint={locks.unlockedConfirmLockedHint}
           onChange={(patch) => patchDraft("unlocked_folder", patch)}
@@ -201,7 +201,7 @@ function renderSection(
       return (
         <VaultSettingsOverwritingSection
           config={draft.security}
-          plaintext={draft.storage.mode === "upriv_plain"}
+          plaintext={draft.storage.mode === "plain_text"}
           onChange={(patch) => patchDraft("security", patch)}
         />
       );
@@ -344,7 +344,7 @@ export function VaultSettingsStorageSection({
             badge={badge}
             tone={tone}
             footer={
-              mode === "upriv_plain" ? (
+              mode === "plain_text" ? (
                 <View style={styles.fields}>
                   <SwitchRow
                     label={t("modal.storage.field.plain_files")}

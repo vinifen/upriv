@@ -50,8 +50,8 @@ function keyCopiesValue(status: VaultKeyStatus, t: InfoTranslate): string {
 }
 
 const STORAGE_KEYS = {
-  encrypted_dir: "modal.storage.option.encrypted_dir",
-  upriv_plain: "modal.storage.option.upriv_plain",
+  encrypted: "modal.storage.option.encrypted",
+  plain_text: "modal.storage.option.plain_text",
 } as const;
 
 function yesNo(t: InfoTranslate, value: boolean): string {
@@ -338,7 +338,7 @@ export function buildVaultInfoSections(
           unlockedPath,
         )
       : loadingField("unlocked_folder_path", t("modal.info.field.unlocked_folder_path")),
-    ...(vault.storageMode === "encrypted_dir"
+    ...(vault.storageMode === "encrypted"
       ? [
           unlockedFolder
             ? {
@@ -391,7 +391,7 @@ export function buildVaultInfoSections(
   /** `config.toml`'s rows, each with its value once the file is read. */
   const configRows: { id: string; label: string; value: (read: VaultSettingsConfig) => string }[] =
     [
-      ...(vault.storageMode === "upriv_plain"
+      ...(vault.storageMode === "plain_text"
         ? [
             {
               id: "plain_files",

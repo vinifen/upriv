@@ -5,9 +5,9 @@ import { Button, ContentSkeleton, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { getMobileAppVersion } from "@/lib/appVersion";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 import { buildSystemInfoSections, type VaultGroup, type VaultListItem } from "@upriv/shared";
-import { useOsNames, useSystemInfoData, useVaultRootIntegrityClose } from "@upriv/shared/react";
+import { useOsNames, useSystemInfoData, useDataFolderIntegrityClose } from "@upriv/shared/react";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { InfoFieldList } from "./InfoFieldList";
@@ -22,10 +22,10 @@ interface SystemInfoModalProps {
 export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoModalProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const { settings, showHiddenVaultsSession, reportVaultRootIntegrityFailure } =
+  const { settings, showHiddenVaultsSession, reportDataFolderIntegrityFailure } =
     useAppSettingsContext();
   const showHiddenVaults = settings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const deviceService = useDeviceService();
 
   const getVersion = useCallback(() => {
@@ -42,7 +42,7 @@ export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoMod
     vaults,
     groups,
     settings,
-    vaultRootService,
+    dataFolderService,
     deviceService,
     osNames: useOsNames(),
     tooNew: useTooNew(),
@@ -50,7 +50,7 @@ export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoMod
     showHiddenVaults,
   });
 
-  useVaultRootIntegrityClose(open, loadFailure, reportVaultRootIntegrityFailure, onClose);
+  useDataFolderIntegrityClose(open, loadFailure, reportDataFolderIntegrityFailure, onClose);
 
   const sections = useMemo(() => {
     if (!snapshot) return [];

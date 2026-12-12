@@ -3,9 +3,9 @@ import type { I18nKey } from "../../i18n/catalog";
 /** Data-folder export wire codes from `upriv-rpc` (`map_core_err`). */
 export const DATA_FOLDER_EXPORT_ERROR_CODES = {
   /** A vault is open, closing, or held by other work, so the export cannot start. */
-  BUSY: "data_folder_busy",
+  BUSY: "data_folder_export_busy",
   /** An export is running. A new vault, an import, and a backup delete or pin wait for it. */
-  EXPORT_BUSY: "data_folder_export_busy",
+  EXPORTING: "data_folder_exporting",
   /** The chosen drive is short of space. `details` carries `needed` and `available`. */
   SPACE_SHORT: "data_folder_export_space_short",
   /** The zip name is not a file name every system takes (`dataFolderZipNameIssue`). */
@@ -18,8 +18,8 @@ export type DataFolderExportErrorCode =
   (typeof DATA_FOLDER_EXPORT_ERROR_CODES)[keyof typeof DATA_FOLDER_EXPORT_ERROR_CODES];
 
 const DATA_FOLDER_EXPORT_ERROR_I18N_KEYS = {
-  [DATA_FOLDER_EXPORT_ERROR_CODES.BUSY]: "error.data_folder_busy",
-  [DATA_FOLDER_EXPORT_ERROR_CODES.EXPORT_BUSY]: "error.data_folder_export_busy",
+  [DATA_FOLDER_EXPORT_ERROR_CODES.BUSY]: "error.data_folder_export_busy",
+  [DATA_FOLDER_EXPORT_ERROR_CODES.EXPORTING]: "error.data_folder_exporting",
   [DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT]: "error.data_folder_export_space_short",
   [DATA_FOLDER_EXPORT_ERROR_CODES.NAME_INVALID]: "error.data_folder_export_name_invalid",
   [DATA_FOLDER_EXPORT_ERROR_CODES.NAME_TAKEN]: "error.data_folder_export_name_taken",

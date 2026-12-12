@@ -11,7 +11,7 @@
 use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{take_session, with_open_session, Job, JobStep};
 use crate::store::{is_reserved_logical, KdfCost};
 
@@ -64,7 +64,7 @@ pub enum ImportEnd {
 /// has put every file in, a stop has nothing left to stop, and the import
 /// ends whole.
 pub(super) fn fill_new_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -110,7 +110,7 @@ pub(super) fn fill_new_vault(
 /// files got in keeps them, sealed and closed with the mark, and answers the
 /// error; a failure before any file got in deletes the vault.
 fn end_unfinished_fill(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     error: UprivError,
     quitting: bool,
@@ -163,7 +163,7 @@ fn end_unfinished_fill(
 /// The files the import put in the tree of `vault_id` so far, as the person
 /// sees them (not the paths the vault keeps for itself, such as its seed);
 /// `0` before its session opened.
-fn imported_files(root: &VaultRoot, vault_id: &str) -> usize {
+fn imported_files(root: &DataFolder, vault_id: &str) -> usize {
     let Ok(vault_dir) = root.vault_dir(vault_id) else {
         return 0;
     };
@@ -189,7 +189,7 @@ fn imported_files(root: &VaultRoot, vault_id: &str) -> usize {
 /// the vault is in recovery, where an unlock finds unclaimed, named, what the
 /// seal missed.
 pub(crate) fn close_filled_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     end: ImportEnd,
 ) -> Result<CloseVaultOutcome> {
@@ -217,7 +217,7 @@ pub(crate) fn close_filled_vault(
 /// is in recovery, where an unlock finds unclaimed what no seal named: a vault an
 /// import made keeps its `[importing]` mark, and one an import filled reads
 /// as a dirty close.
-pub(super) fn leave_for_recovery(root: &VaultRoot, vault_id: &str) {
+pub(super) fn leave_for_recovery(root: &DataFolder, vault_id: &str) {
     let released = root
         .vault_dir(vault_id)
         .and_then(|vault_dir| take_session(&vault_dir))
@@ -234,11 +234,13 @@ pub(super) fn leave_for_recovery(root: &VaultRoot, vault_id: &str) {
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::{quiet_config, short_of_ram, test_job_id, vault_root_with, FAST_KDF};
+    use crate::test_support::{
+        data_folder_with, quiet_config, short_of_ram, test_job_id, FAST_KDF,
+    };
     use crate::vault::fs::{fs_read_file, fs_write_staged};
 
     /// A new vault an import began to fill, holding `files`.
-    fn begun(root: &VaultRoot, files: &[&str]) {
+    fn begun(root: &DataFolder, files: &[&str]) {
         create_vault_with_welcome(
             root,
             quiet_config("notes", "Notes"),
@@ -254,14 +256,14 @@ mod tests {
         }
     }
 
-    fn marked(root: &VaultRoot) -> bool {
+    fn marked(root: &DataFolder) -> bool {
         crate::config::load_vault_config(root.vault_dir("notes").unwrap())
             .unwrap()
             .importing
             .is_some()
     }
 
-    fn row(root: &VaultRoot) -> crate::vault::VaultListItem {
+    fn row(root: &DataFolder) -> crate::vault::VaultListItem {
         crate::vault::list_vaults(root).unwrap().remove(0)
     }
 
@@ -269,7 +271,7 @@ mod tests {
     /// key that does not come out the same there leaves nothing, and says so.
     #[test]
     fn an_import_whose_new_vault_does_not_open_leaves_nothing() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         crate::store::flip_derived_keks(1);
         let filled = fill_new_vault(
             &root,
@@ -285,7 +287,7 @@ mod tests {
 
     #[test]
     fn the_quit_leaves_a_cut_off_import_for_the_person() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         begun(&root, &["a.txt"]);
         let ended = end_unfinished_fill(&root, "notes", UprivError::JobStopped, true);
         assert!(matches!(ended, Err(UprivError::JobStopped)));
@@ -297,7 +299,7 @@ mod tests {
 
     #[test]
     fn the_person_s_stop_keeps_the_files_that_got_in_and_the_vault_opens() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         begun(&root, &["a.txt", "b.txt"]);
         let kept = end_unfinished_fill(&root, "notes", UprivError::JobStopped, false).unwrap();
         assert_eq!(
@@ -324,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_stop_before_any_file_got_in_deletes_the_new_vault() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         begun(&root, &[]);
         let ended = end_unfinished_fill(&root, "notes", UprivError::JobStopped, false).unwrap();
         assert!(ended.stopped);
@@ -335,7 +337,7 @@ mod tests {
     #[test]
     fn a_failure_after_files_got_in_keeps_them_and_the_mark_for_the_person() {
         for quitting in [false, true] {
-            let (_tmp, root) = vault_root_with(&[]);
+            let (_tmp, root) = data_folder_with(&[]);
             begun(&root, &["a.txt"]);
             let ended = end_unfinished_fill(&root, "notes", short_of_ram(), quitting);
             assert!(matches!(ended, Err(UprivError::InsufficientRam { .. })));
@@ -359,7 +361,7 @@ mod tests {
     #[test]
     fn a_failure_before_any_file_got_in_deletes_the_new_vault() {
         for failure in [short_of_ram(), UprivError::ImportSourceGone] {
-            let (_tmp, root) = vault_root_with(&[]);
+            let (_tmp, root) = data_folder_with(&[]);
             begun(&root, &[]);
             let ended = end_unfinished_fill(&root, "notes", failure, false);
             assert!(ended.is_err());
@@ -369,7 +371,7 @@ mod tests {
 
     #[test]
     fn the_phone_s_close_of_a_failed_import_keeps_the_files_and_the_mark() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         begun(&root, &["a.txt"]);
         close_filled_vault(&root, "notes", ImportEnd::Failed).unwrap();
         assert!(marked(&root));
@@ -378,7 +380,7 @@ mod tests {
 
     #[test]
     fn a_stop_that_cuts_a_file_short_still_keeps_what_got_in() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let job_id = test_job_id();
         let job = Job::start(&job_id).unwrap();
         let kept = fill_new_vault(
@@ -405,7 +407,7 @@ mod tests {
 
     #[test]
     fn the_job_is_in_its_importing_step_once_the_vault_is_made() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let job_id = test_job_id();
         let job = Job::start(&job_id).unwrap();
         assert_eq!(crate::session::job_status(&job_id).unwrap().step, None);
@@ -427,7 +429,7 @@ mod tests {
 
     #[test]
     fn a_stop_after_the_last_file_ends_the_import_whole() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let job_id = test_job_id();
         let job = Job::start(&job_id).unwrap();
         let whole = fill_new_vault(
@@ -457,7 +459,7 @@ mod tests {
             return;
         }
         for ending in [UprivError::JobStopped, short_of_ram()] {
-            let (_tmp, root) = vault_root_with(&[]);
+            let (_tmp, root) = data_folder_with(&[]);
             begun(&root, &["a.txt"]);
             let index_dir = root
                 .vault_store_dir("notes")

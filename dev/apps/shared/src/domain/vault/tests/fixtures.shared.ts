@@ -9,7 +9,7 @@ export function vaultRowFixture(overrides: Partial<VaultRow> = {}): VaultRow {
     id: "demo",
     displayName: "Demo",
     session: null,
-    storageMode: "encrypted_dir",
+    storageMode: "encrypted",
     ...overrides,
   };
 }

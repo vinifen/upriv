@@ -36,7 +36,7 @@ src/
 │   ├── vault-info/      # Vault Info snapshot builders
 │   ├── vault-lifecycle/ # Pipeline kinds + client pipeline errors
 │   ├── vault-list/      # Sort/view, export rules
-│   ├── vault-root/      # Resolve/setup types + vault-root errors
+│   ├── data-folder/      # Resolve/setup types + data folder errors
 │   ├── vault-settings/  # Per-vault VaultSettingsConfig (UI ↔ config.toml)
 │   └── workspace/       # Mount path resolve + workspace errors
 ├── i18n/                # interpolate, loadLocale, key types

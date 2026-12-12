@@ -20,7 +20,7 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
       order: 4,
       hidden: true,
     },
-    storage: { mode: "encrypted_dir", plain_files: "whole" },
+    storage: { mode: "encrypted", plain_files: "whole" },
     unlocked_folder: { when_encrypted: "on", confirm_changes: true, devices: {} },
     backup: {
       enabled: false,

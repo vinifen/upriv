@@ -14,7 +14,7 @@ const SPLASH_IMAGE_SIZE = 150;
 const BOOT_COVER_EASING = Easing.bezier(0.4, 0, 1, 1);
 
 interface AppBootCoverProps {
-  /** Settings and the first vault-root resolve settled — fade out and unmount. */
+  /** Settings and the first data folder resolve settled — fade out and unmount. */
   done: boolean;
   /** Budgeted status / retry under the logo; `null` while the launch is still quick. */
   status: ReactNode;

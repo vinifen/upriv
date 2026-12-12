@@ -6,7 +6,7 @@ import { dataFolderCanExport, dataFolderExportPending } from "../canExport";
 import { DATA_FOLDER_EXPORT_ERROR_CODES } from "../errors";
 
 function row(id: string, session: VaultRow["session"] = null): VaultRow {
-  return { id, displayName: id, session, storageMode: "encrypted_dir" };
+  return { id, displayName: id, session, storageMode: "encrypted" };
 }
 
 describe("dataFolderCanExport", () => {
@@ -71,8 +71,8 @@ describe("rows during a data-folder export", () => {
 describe("data-folder export errors", () => {
   it("map to their own messages", () => {
     expect(
-      errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.EXPORT_BUSY, "busy")),
-    ).toBe("error.data_folder_export_busy");
+      errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.EXPORTING, "busy")),
+    ).toBe("error.data_folder_exporting");
     expect(
       errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT, "space")),
     ).toBe("error.data_folder_export_space_short");

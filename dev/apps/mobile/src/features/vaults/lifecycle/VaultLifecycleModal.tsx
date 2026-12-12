@@ -78,7 +78,7 @@ export function VaultLifecycleModal({
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const passwordRef = useRef<TextInput>(null);
-  const mode = vault?.storageMode ?? "encrypted_dir";
+  const mode = vault?.storageMode ?? "encrypted";
   const lookedUp = useUnlockedDestination(
     rpcVaultUnlockedDestination,
     vault?.id ?? null,

@@ -27,7 +27,7 @@ internal fun revealInFileManager(context: Context, osPath: String) {
   if (trimmed.startsWith("content://", ignoreCase = true)) {
     // The data folder's grant can be Documents; the data folder is its `Upriv` child.
     val dataFolder =
-      if (SafVaultRoot.sameTreeUri(trimmed, SafFs.boundTree())) {
+      if (SafDataFolder.sameTreeUri(trimmed, SafFs.boundTree())) {
         safDocumentForLogicalPath(context, SAF_LOGICAL_ROOT)
       } else {
         null
@@ -92,7 +92,7 @@ private fun safDocumentForLogicalPath(context: Context, path: String): Uri? {
   }
   val relative =
     if (normalized == SAF_LOGICAL_ROOT) "" else normalized.removePrefix("$SAF_LOGICAL_ROOT/")
-  val underGrant = if (SafVaultRoot.isSharedDocumentsTree(tree)) {
+  val underGrant = if (SafDataFolder.isSharedDocumentsTree(tree)) {
     if (relative.isEmpty()) "Upriv" else "Upriv/$relative"
   } else {
     relative

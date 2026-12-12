@@ -35,8 +35,8 @@ import type {
   VaultListAnswer,
   VaultListItem,
   VaultRebuildResult,
-  VaultRootBootstrapPrefs,
-  VaultRootResolveResult,
+  DataFolderBootstrapPrefs,
+  DataFolderResolveResult,
   VaultRenameResult,
   VaultSettingsConfig,
   VaultBackupListing,
@@ -86,7 +86,7 @@ import {
   parseVaultListResult,
   parseVaultRebuildResult,
   parseVaultRenameResult,
-  parseVaultRootResolve,
+  parseDataFolderResolve,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parsePathWriteResult,
@@ -277,17 +277,17 @@ export async function rpcAppSettingsSave(
   return { wrote: (raw as { wrote: boolean }).wrote, ...parseListsSaved(raw) };
 }
 
-export async function rpcVaultRootResolve(options: {
-  bootstrap: VaultRootBootstrapPrefs;
+export async function rpcDataFolderResolve(options: {
+  bootstrap: DataFolderBootstrapPrefs;
   explicitPath?: string | null;
   binaryDir?: string | null;
-}): Promise<VaultRootResolveResult> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_RESOLVE, {
+}): Promise<DataFolderResolveResult> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RESOLVE, {
     bootstrap: options.bootstrap,
     explicitPath: options.explicitPath ?? null,
     binaryDir: options.binaryDir ?? null,
   });
-  return parseVaultRootResolve(raw);
+  return parseDataFolderResolve(raw);
 }
 
 export async function rpcDataFolderList(): Promise<DataFolderListView> {
@@ -368,8 +368,8 @@ export async function rpcPlainRecordForget(id: string, forget: PlainRecordForget
   await desktopInvokeRaw(CORE_RPC_COMMANDS.PLAIN_RECORD_FORGET, { id, ...forget });
 }
 
-export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
-  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_SUGGESTED_CUSTOM_PATH);
+export async function rpcDataFolderSuggestedPath(): Promise<string> {
+  const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SUGGESTED_PATH);
   if (
     typeof raw !== "object" ||
     raw === null ||
@@ -377,7 +377,7 @@ export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
   ) {
     throw new RpcError(
       BRIDGE_ERROR_CODES.INVALID_RESPONSE,
-      "vault_root_suggested_custom_path: expected { path }",
+      "data_folder_suggested_path: expected { path }",
       raw,
     );
   }

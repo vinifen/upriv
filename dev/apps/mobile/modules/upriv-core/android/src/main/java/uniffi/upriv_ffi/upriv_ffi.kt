@@ -985,7 +985,7 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_upriv_ffi_checksum_func_app_version() != 34247.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_upriv_ffi_checksum_func_configure_runtime() != 60242.toShort()) {
+    if (lib.uniffi_upriv_ffi_checksum_func_configure_runtime() != 45735.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_import_content_fd() != 23056.toShort()) {
@@ -1383,7 +1383,7 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         /**
          * * Pin app home + distribution before CORE RPCs (Android/iOS have no HOME/XDG).
          *  *
-         *  * Mirrors Electron setting `UPRIV_DEFAULT_ROOT_ANCHOR` / `UPRIV_DISTRIBUTION`.
+         *  * Mirrors Electron setting `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` / `UPRIV_DISTRIBUTION`.
          *  * Idempotent — later calls with the same values are fine.
          */ fun `configureRuntime`(`appHome`: kotlin.String, `distribution`: kotlin.String)
         = 

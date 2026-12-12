@@ -259,11 +259,11 @@ fn run() -> io::Result<()> {
 
     match upriv_core::app_home_dir() {
         Ok(home) => {
-            let default_root = upriv_core::setup_default_root_anchor()
+            let default_root = upriv_core::setup_default_data_folder_anchor()
                 .map(|p| p.display().to_string())
                 .unwrap_or_else(|_| home.display().to_string());
             eprintln!(
-                "[upriv-daemon] startup app_home={} default_root_anchor={}",
+                "[upriv-daemon] startup app_home={} default_data_folder_anchor={}",
                 home.display(),
                 default_root
             );

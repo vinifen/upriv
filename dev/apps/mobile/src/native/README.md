@@ -16,7 +16,7 @@ RN (Expo module UprivCore)
 
 Android has no `HOME` / `XDG_DATA_HOME`. The Expo module calls UniFFI
 `configureRuntime(<filesDir>/upriv, "installed")`, which pins
-`UPRIV_DEFAULT_ROOT_ANCHOR` + `UPRIV_DISTRIBUTION` inside Rust before any CORE
+`UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` + `UPRIV_DISTRIBUTION` inside Rust before any CORE
 RPC (same env Electron sets for the daemon on desktop).
 
 `filesDir/upriv` is app-specific storage. Android removes it when the app is

@@ -25,7 +25,7 @@ export function useAppLogs(open: boolean) {
       if (gen !== loadGen.current) return;
       setLoadFailed(true);
       setLoadError(error);
-      // Keep previous `files` for transient failures; vault-root handlers clear/close.
+      // Keep previous `files` for transient failures; data folder handlers clear/close.
     } finally {
       if (gen === loadGen.current) setLoading(false);
     }

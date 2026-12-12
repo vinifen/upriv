@@ -6,7 +6,7 @@ import {
 } from "@upriv/shared";
 import { rpcJobStatus } from "@/lib/rpc";
 import { isDeviceTree } from "./deviceTrees";
-import { checkTree, mountTree, safReleaseImportTree, unmountTree } from "./safVaultRoot";
+import { checkTree, mountTree, safReleaseImportTree, unmountTree } from "./safDataFolder";
 
 /** How often an ended call asks whether core still runs its job. */
 const SETTLE_POLL_MS = 1_000;

@@ -27,7 +27,7 @@ export interface VaultRuntimeStats {
 export interface VaultInfoPaths {
   storePath: string;
   backupsPath: string;
-  /** Where the system file manager opens `storePath` (`vaultRootUprivOpenPath`). */
+  /** Where the system file manager opens `storePath` (`dataFolderUprivOpenPath`). */
   storeOpenPath: string;
   backupsOpenPath: string;
 }

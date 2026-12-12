@@ -2211,10 +2211,10 @@ mod tests {
         use super::super::{VaultPlainFiles, VaultStorageMode};
         let file = concat!(
             r#"{"saves":3,"#,
-            r#""storage":{"mode":"upriv_plain","plain_files":"whole"},"nodes":[]}"#,
+            r#""storage":{"mode":"plain_text","plain_files":"whole"},"nodes":[]}"#,
         );
         let mut index = decode_index(file.as_bytes()).unwrap();
-        assert_eq!(index.storage.mode, VaultStorageMode::UprivPlain);
+        assert_eq!(index.storage.mode, VaultStorageMode::PlainText);
         assert_eq!(index.storage.plain_files, VaultPlainFiles::Whole);
         assert_eq!(encode_index(&index).unwrap(), file.as_bytes());
 
@@ -2252,7 +2252,7 @@ mod tests {
         super::super::create_empty_store(&dir, b"storage-ok", crate::test_support::FAST_KDF)
             .unwrap();
         let mut opened = super::super::open_store(&dir, b"storage-ok").unwrap();
-        opened.index.storage.mode = super::super::VaultStorageMode::UprivPlain;
+        opened.index.storage.mode = super::super::VaultStorageMode::PlainText;
         save_sealed_index(&dir, &opened.keys, &mut opened.index, PreviousCopies::Keep).unwrap();
         let again = super::super::open_store(&dir, b"storage-ok").unwrap();
         assert!(again.index.storage.is_plain());

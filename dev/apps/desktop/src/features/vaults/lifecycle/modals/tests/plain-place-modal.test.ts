@@ -48,7 +48,7 @@ const VAULT: DeviceGroups<VaultUnlockedChoice> = {
 
 vi.mock("@/platform/services", () => ({
   useTooNew: () => tooNew,
-  useVaultRootService: () => ({
+  useDataFolderService: () => ({
     resolve: async () => ({ status: "found", rootPath: "/data", source: "default" }),
     pickFolder,
   }),

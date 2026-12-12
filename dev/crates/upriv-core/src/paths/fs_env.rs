@@ -1,4 +1,4 @@
-//! Shared filesystem / env helpers for vault-root path resolution.
+//! Shared filesystem / env helpers for data folder path resolution.
 //!
 //! Keeps write-probe, AppImage, and path-equality logic in one place so
 //! `resolve` and `distribution` cannot drift (e.g. macOS `.app` bundles).
@@ -73,10 +73,10 @@ pub(crate) fn is_inside_macos_app_bundle(path: &Path) -> bool {
 }
 
 /// Preferred folder for “create structure here” / auto search / alias home.
-/// Electron `--dev` sets `UPRIV_DEFAULT_ROOT_ANCHOR` to `upriv/dev/`.
+/// Electron `--dev` sets `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` to `upriv/dev/`.
 /// Relative values are ignored (must be absolute).
-pub fn env_default_root_anchor() -> Option<PathBuf> {
-    std::env::var_os("UPRIV_DEFAULT_ROOT_ANCHOR").and_then(|value| {
+pub fn env_default_data_folder_anchor() -> Option<PathBuf> {
+    std::env::var_os("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR").and_then(|value| {
         let path = PathBuf::from(value);
         if path.as_os_str().is_empty() || !path.is_absolute() {
             None

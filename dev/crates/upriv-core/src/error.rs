@@ -11,13 +11,13 @@ use crate::folder_list::PathIssue;
 pub enum UprivError {
     /// Path is not a data folder: no `.upriv` folder there (missing, or an
     /// entry of that name that is not a folder).
-    #[error("vault root not found: missing {0}")]
-    VaultRootNotFound(PathBuf),
+    #[error("data folder not found: missing {0}")]
+    DataFolderNotFound(PathBuf),
 
     /// An entry named `.upriv` that is not a folder is in the folder: it is
     /// not Upriv's, so no data folder is made beside it.
     #[error("{0} is not an Upriv data folder")]
-    VaultRootUnrecognized(PathBuf),
+    DataFolderUnrecognized(PathBuf),
 
     /// A newer Upriv wrote this file: its `format_version` is above the one
     /// this Upriv reads. Nothing more of it was read, and nothing touches it.
@@ -34,10 +34,10 @@ pub enum UprivError {
     /// A vault is open, opening, closing, or being created, or the data
     /// folder is being exported: the data folder in use cannot change.
     #[error("wait until open, close, create, export, password change, and Unlock effort change finish before switching data folder")]
-    VaultRootBusy,
+    DataFolderSwitchBusy,
 
-    /// No vault directory / id under the vault-root (vault layer — not Gate).
-    /// Mid-session: toast + invalidate that vault session; do not reopen VaultRootGate.
+    /// No vault directory / id under the data folder (vault layer — not Gate).
+    /// Mid-session: toast + invalidate that vault session; do not reopen DataFolderGate.
     #[error("vault not found: {0}")]
     VaultNotFound(PathBuf),
 
@@ -229,7 +229,7 @@ pub enum UprivError {
     VaultMountFailed(String),
 
     /// Import `.zip` / `.7z` path is relative, missing, or unreadable.
-    /// Not transport `io_error` — that wire code is mapped to the vault-root data-folder toast.
+    /// Not transport `io_error` — that wire code is mapped to the data folder toast.
     #[error("import archive unreadable: {0}")]
     ImportArchiveNotFound(PathBuf),
 
@@ -246,7 +246,7 @@ pub enum UprivError {
     /// not a regular file, inside this vault's `store/`, or failed while it
     /// was read; `reason` says which (wire `details.reason`), so the file is
     /// told from a failure of the vault it goes into.
-    /// Not `io_error` (vault-root toast) and not `workspace_path_*` (Gate).
+    /// Not `io_error` (data folder toast) and not `workspace_path_*` (Gate).
     #[error("import source unreadable: {path}")]
     ImportSourceUnreadable {
         path: PathBuf,
@@ -311,7 +311,7 @@ pub enum UprivError {
     /// A vault in this data folder is open, closing, or held by other work, so
     /// the data folder cannot be exported now.
     #[error("close every vault and wait for its work to finish before exporting the data folder")]
-    DataFolderBusy,
+    DataFolderExportBusy,
 
     /// A job was stopped: by the person, by an auto-close set to close on
     /// time, or because Upriv is quitting. What it had written was removed.
@@ -329,7 +329,7 @@ pub enum UprivError {
     /// The data folder is being exported. Another export, a new vault, and a
     /// backup delete or pin wait until it ends.
     #[error("the data folder is being exported")]
-    DataFolderExportBusy,
+    DataFolderExporting,
 
     /// A copy is reading this backup (a backup export, a create from a
     /// backup). Delete and pin wait until it ends.

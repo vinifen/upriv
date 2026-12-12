@@ -10,10 +10,10 @@ import {
   type DeviceGroups,
 } from "../folder-lists";
 import {
-  vaultRootLogsDisplayPath,
-  vaultRootUprivOpenPath,
+  dataFolderLogsDisplayPath,
+  dataFolderUprivOpenPath,
   type AppDistribution,
-} from "../vault-root";
+} from "../data-folder";
 import {
   loadingField,
   renamedFilesField,
@@ -64,10 +64,10 @@ const VIEW_MODE_KEYS = {
   blocks: "vault.list.view.mode.blocks",
 } as const;
 
-const ROOT_SOURCE_KEYS = {
-  explicit: "modal.info.value.root_source.explicit",
-  row: "modal.info.value.root_source.row",
-  default: "modal.info.value.root_source.default",
+const DATA_FOLDER_SOURCE_KEYS = {
+  explicit: "modal.info.value.data_folder_source.explicit",
+  row: "modal.info.value.data_folder_source.row",
+  default: "modal.info.value.data_folder_source.default",
 } as const;
 
 /** Required WinFsp redistribution notice. Kept in English in every locale. */
@@ -96,7 +96,7 @@ export function buildSystemInfoSections(
     app,
     device,
     root,
-    dataFolders,
+    dataFolderList,
     dataFolderBytes,
     quarantinedFiles,
     tooNew,
@@ -118,28 +118,28 @@ export function buildSystemInfoSections(
 
   const dataFolderInUseLabel = t("modal.info.field.data_folder_in_use");
   const dataFolderInUse: InfoField =
-    root && dataFolders && device
+    root && dataFolderList && device
       ? {
           id: "data_folder_in_use",
           label: dataFolderInUseLabel,
           value:
             found?.source === "explicit"
-              ? t("modal.info.value.root_source.explicit")
+              ? t("modal.info.value.data_folder_source.explicit")
               : selectionLabel(
-                  selectionHere(dataFolders.groups, here, DATA_FOLDER_LIST),
-                  groupHere(dataFolders.groups),
+                  selectionHere(dataFolderList.groups, here, DATA_FOLDER_LIST),
+                  groupHere(dataFolderList.groups),
                   t,
                 ),
         }
       : loadingField("data_folder_in_use", dataFolderInUseLabel);
   const rowsHereLabel = t("modal.info.field.rows_here");
   const rowCounts: InfoField =
-    dataFolders && device
+    dataFolderList && device
       ? {
           id: "rows_here",
           label: rowsHereLabel,
           value: t("modal.info.value.rows_here", {
-            data: rowsHere(dataFolders.groups, here),
+            data: rowsHere(dataFolderList.groups, here),
             unlocked: rowsHere(unlockedFolders.devices, here),
             backups: rowsHere(backups.devices, here),
           }),
@@ -208,35 +208,39 @@ export function buildSystemInfoSections(
           value: formatBytes(dataFolderBytes ?? undefined),
         };
 
-  const rootFields: InfoField[] = !root
+  const dataFolderFields: InfoField[] = !root
     ? [
-        loadingField("root_status", t("modal.info.field.root_status")),
-        loadingField("root_path", t("modal.info.field.root_path")),
+        loadingField("data_folder_status", t("modal.info.field.data_folder_status")),
+        loadingField("data_folder_path", t("modal.info.field.data_folder_path")),
         sizeField,
       ]
     : root.status === "found"
       ? [
           {
-            id: "root_status",
-            label: t("modal.info.field.root_status"),
-            value: t("modal.info.value.root_status.found"),
+            id: "data_folder_status",
+            label: t("modal.info.field.data_folder_status"),
+            value: t("modal.info.value.data_folder_status.found"),
           },
           withOpenPath(
-            { id: "root_path", label: t("modal.info.field.root_path"), value: root.rootPath },
+            {
+              id: "data_folder_path",
+              label: t("modal.info.field.data_folder_path"),
+              value: root.rootPath,
+            },
             root.rootPath,
           ),
           {
-            id: "root_source",
-            label: t("modal.info.field.root_source"),
-            value: t(ROOT_SOURCE_KEYS[root.source]),
+            id: "data_folder_source",
+            label: t("modal.info.field.data_folder_source"),
+            value: t(DATA_FOLDER_SOURCE_KEYS[root.source]),
           },
           sizeField,
         ]
       : [
           {
-            id: "root_status",
-            label: t("modal.info.field.root_status"),
-            value: t("modal.info.value.root_status.needs_setup"),
+            id: "data_folder_status",
+            label: t("modal.info.field.data_folder_status"),
+            value: t("modal.info.value.data_folder_status.needs_setup"),
           },
         ];
 
@@ -274,7 +278,7 @@ export function buildSystemInfoSections(
       title: t("modal.info.section.data_folder"),
       fields: [
         dataFolderInUse,
-        ...rootFields,
+        ...dataFolderFields,
         rowCounts,
         renamedFilesField(quarantinedFiles, t),
         // A vault's own files show in its Info.
@@ -521,14 +525,14 @@ export function buildSystemInfoSections(
       title: t("modal.info.section.paths"),
       fields: [
         // The app home holds the data folder list; on a computer it is Default's folder.
-        dataFolders
+        dataFolderList
           ? withOpenPath(
               {
                 id: "app_home",
                 label: t("modal.info.field.app_home"),
-                value: dataFolders.defaultFolder ?? "—",
+                value: dataFolderList.defaultFolder ?? "—",
               },
-              dataFolders.defaultFolder,
+              dataFolderList.defaultFolder,
             )
           : loadingField("app_home", t("modal.info.field.app_home")),
         root === null
@@ -537,9 +541,9 @@ export function buildSystemInfoSections(
               {
                 id: "logs_path",
                 label: t("modal.info.field.logs_path"),
-                value: found ? vaultRootLogsDisplayPath(found.rootPath) : "—",
+                value: found ? dataFolderLogsDisplayPath(found.rootPath) : "—",
               },
-              found ? vaultRootUprivOpenPath(found.rootPath, "logs") : null,
+              found ? dataFolderUprivOpenPath(found.rootPath, "logs") : null,
             ),
       ],
     },

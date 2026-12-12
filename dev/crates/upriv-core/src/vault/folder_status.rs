@@ -17,7 +17,7 @@ use crate::folder_list::{path_issue, row_folder, ListKind, Row, SHARED_BACKUPS_C
 use crate::folder_probe::{
     holds_unlocked_mount, probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT,
 };
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 
 use super::backup_folder::{folder_id, zip_bytes_of};
 
@@ -59,7 +59,7 @@ pub struct FolderStatus {
 /// `folder_status`: the status of `path` as a row of `list` on this device.
 /// `vault_id` names the vault of a vault's list.
 pub fn folder_status(
-    root: &VaultRoot,
+    root: &DataFolder,
     list: StatusList,
     path: &str,
     vault_id: Option<&str>,
@@ -98,7 +98,7 @@ pub fn folder_status(
     FolderStatus { state, details }
 }
 
-fn unlocked_details(root: &VaultRoot, row: &Row) -> Option<FolderDetails> {
+fn unlocked_details(root: &DataFolder, row: &Row) -> Option<FolderDetails> {
     let container = UnlockedPlace::AppRow(row.clone()).container(root.root());
     let base = row_folder(&row.path);
     let open_vaults = super::unlocked_folder::open_vault_names_under(root, &container);
@@ -117,7 +117,7 @@ fn unlocked_details(root: &VaultRoot, row: &Row) -> Option<FolderDetails> {
     )
 }
 
-fn backup_details(root: &VaultRoot, row: &Row, vault_id: Option<&str>) -> Option<FolderDetails> {
+fn backup_details(root: &DataFolder, row: &Row, vault_id: Option<&str>) -> Option<FolderDetails> {
     let base = row_folder(&row.path);
     let (dirs, next_zip_bytes) = match vault_id {
         Some(id) => {
@@ -202,7 +202,7 @@ pub(super) fn count_zips(dir: &Path, per_vault: bool) -> (u32, u64) {
 
 /// `device_trees`: the storage-access trees this device's rows name, in
 /// every list, for a phone to mount. Each once.
-pub fn device_trees(root: &VaultRoot) -> Vec<String> {
+pub fn device_trees(root: &DataFolder) -> Vec<String> {
     let device = this_device();
     let mut trees = BTreeSet::new();
     let mut take = |rows: &[Row]| {
@@ -229,11 +229,11 @@ pub fn device_trees(root: &VaultRoot) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{vault_root_with, VaultSpec};
+    use crate::test_support::{data_folder_with, VaultSpec};
 
     #[test]
     fn a_folder_that_answers_shows_what_it_holds() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
         let notes = drive.join(SHARED_BACKUPS_CONTAINER).join("notes");
         std::fs::create_dir_all(notes.join("saves")).unwrap();
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_gone_has_no_details() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let gone = tmp.path().join("gone").display().to_string();
         let status = folder_status(&root, StatusList::Unlocked, &gone, None);
         assert_eq!(status.state, FolderState::Missing);
@@ -262,14 +262,14 @@ mod tests {
 
     #[test]
     fn a_path_the_rules_refuse_is_never_looked_at() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let status = folder_status(&root, StatusList::Backup, "relative", None);
         assert_eq!(status.state, FolderState::Refused);
     }
 
     #[test]
     fn the_trees_are_those_this_devices_rows_name() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut config = load_vault_config(&vault_dir).unwrap();
         let tree = std::path::Path::new(

@@ -6,7 +6,7 @@ import { useDataFolderExportDestination } from "../hooks/useDataFolderExportDest
 const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<string | null>>();
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("@/platform/services", () => ({ useVaultRootService: () => ({ pickFolder }) }));
+vi.mock("@/platform/services", () => ({ useDataFolderService: () => ({ pickFolder }) }));
 
 afterEach(() => {
   pickFolder.mockReset();

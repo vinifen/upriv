@@ -10,14 +10,14 @@ import {
 } from "@upriv/shared";
 import { rpcDataFolderList, rpcDeviceInfo } from "@/lib/rpc";
 import { isAndroidDocumentsDefaultGrant } from "./documentsGrant";
-import { pickVaultRootFolder } from "./pickVaultRootFolder";
+import { pickDataFolder } from "./pickDataFolder";
 import {
   mountSafRoot,
   safDocumentsGrant,
   safDocumentsInitialUri,
   safPersist,
   unmountSafRoot,
-} from "./safVaultRoot";
+} from "./safDataFolder";
 
 /**
  * The phone's data folder is the one Rust reaches at `/upriv-saf-root`: the
@@ -123,7 +123,7 @@ export async function mountSelectedDataFolder(view?: DataFolderListView): Promis
 export async function mountDefaultDataFolder(): Promise<void> {
   let grant = safDocumentsGrant();
   if (!grant) {
-    const picked = await pickVaultRootFolder(safDocumentsInitialUri());
+    const picked = await pickDataFolder(safDocumentsInitialUri());
     if (!picked) throw new RpcError(JOB_ERROR_CODES.STOPPED, "Documents was not confirmed");
     if (!isAndroidDocumentsDefaultGrant(picked)) {
       throw new RpcError("documents_grant_rejected", "Default is Documents/Upriv", {

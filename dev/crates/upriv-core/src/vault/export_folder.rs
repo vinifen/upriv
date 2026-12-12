@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::runtime_state::UnfinishedWork;
 use crate::session::Job;
 
@@ -26,7 +26,7 @@ pub(super) const PART_SUFFIX: &str = ".upriv-part";
 
 /// Refuse a folder inside a `.upriv`, including a picked Android tree whose
 /// address is, and a path that is not a folder.
-pub(super) fn check_export_folder(root: &VaultRoot, dest_dir: &Path) -> Result<()> {
+pub(super) fn check_export_folder(root: &DataFolder, dest_dir: &Path) -> Result<()> {
     // A picked Android folder is reached at its tree's root. Its tree address
     // says whether it sits inside a `.upriv`.
     let picked_tree = crate::host_fs::tree_uri_of(dest_dir);
@@ -192,7 +192,7 @@ impl NumberedExportTarget {
     /// stop reads as the stop.
     pub(super) fn write(
         &self,
-        root: &VaultRoot,
+        root: &DataFolder,
         job: &Job,
         work: UnfinishedWork,
         write: impl FnOnce(&Path) -> Result<u64>,
@@ -209,7 +209,7 @@ impl NumberedExportTarget {
     /// goes on up to the job, which logs it.
     pub(super) fn write_clearing(
         &self,
-        root: &VaultRoot,
+        root: &DataFolder,
         job: &Job,
         work: UnfinishedWork,
         write: impl FnOnce(&Path) -> Result<u64>,
@@ -258,7 +258,7 @@ pub(super) fn name_taken_as(error: UprivError, taken: impl FnOnce() -> UprivErro
 /// A picked Android folder whose drive stops answering fails the export like
 /// any write error. Only a data folder that stops answering stays unreachable,
 /// which asks the person to reconnect it.
-pub(super) fn unreachable_folder_as_io(error: UprivError, root: &VaultRoot) -> UprivError {
+pub(super) fn unreachable_folder_as_io(error: UprivError, root: &DataFolder) -> UprivError {
     match error {
         UprivError::Io(io) if crate::host_fs::is_unreachable(&io) && root.root().host_is_dir() => {
             UprivError::Io(std::io::Error::new(io.kind(), io.to_string()))
@@ -270,11 +270,11 @@ pub(super) fn unreachable_folder_as_io(error: UprivError, root: &VaultRoot) -> U
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::data_folder_with;
 
     #[test]
     fn a_folder_inside_a_upriv_is_refused() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
         assert!(matches!(
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_refused() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let gone = tempfile::tempdir().unwrap().path().join("gone");
         assert!(matches!(
             check_export_folder(&root, &gone),
@@ -374,7 +374,7 @@ mod tests {
         use crate::session::stop_job;
         use crate::test_support::test_job_id;
 
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let dir = tempfile::tempdir().unwrap();
         let target = |dir: &Path| {
             NumberedExportTarget::new(dir, NumberedExportName::new("Notes-upriv", "zip")).unwrap()
@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn a_panic_in_the_write_still_clears_the_partial_and_its_record() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let dir = tempfile::tempdir().unwrap();
         let target = NumberedExportTarget::new(
             dir.path(),

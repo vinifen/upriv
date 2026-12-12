@@ -38,7 +38,7 @@ import {
   parseVaultListResult,
   parseVaultRebuildResult,
   parseVaultRenameResult,
-  parseVaultRootResolve,
+  parseDataFolderResolve,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parseBackupListing,
@@ -123,8 +123,8 @@ import {
   type VaultListItem,
   type VaultListChanges,
   type VaultRebuildResult,
-  type VaultRootBootstrapPrefs,
-  type VaultRootResolveResult,
+  type DataFolderBootstrapPrefs,
+  type DataFolderResolveResult,
   type VaultRenameResult,
   type VaultSettingsConfig,
   type MovedPath,
@@ -298,13 +298,13 @@ export async function rpcAppSettingsSave(
   return { wrote: (raw as { wrote: boolean }).wrote, ...parseListsSaved(raw) };
 }
 
-export async function rpcVaultRootResolve(options: {
-  bootstrap: VaultRootBootstrapPrefs;
+export async function rpcDataFolderResolve(options: {
+  bootstrap: DataFolderBootstrapPrefs;
   explicitPath?: string | null;
   binaryDir?: string | null;
-}): Promise<VaultRootResolveResult> {
-  return parseVaultRootResolve(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_RESOLVE, {
+}): Promise<DataFolderResolveResult> {
+  return parseDataFolderResolve(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RESOLVE, {
       bootstrap: options.bootstrap,
       explicitPath: options.explicitPath ?? null,
       binaryDir: options.binaryDir ?? null,
@@ -398,8 +398,8 @@ export async function rpcDeviceTrees(): Promise<string[]> {
     : [];
 }
 
-export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_SUGGESTED_CUSTOM_PATH);
+export async function rpcDataFolderSuggestedPath(): Promise<string> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SUGGESTED_PATH);
   if (
     typeof raw !== "object" ||
     raw === null ||
@@ -407,7 +407,7 @@ export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
   ) {
     throw new RpcError(
       BRIDGE.INVALID_RESPONSE,
-      "vault_root_suggested_custom_path: expected { path }",
+      "data_folder_suggested_path: expected { path }",
       raw,
     );
   }

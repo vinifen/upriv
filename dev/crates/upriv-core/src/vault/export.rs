@@ -22,7 +22,7 @@ use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::runtime_state::{refuse_if_held_elsewhere, UnfinishedWork};
 use crate::session::{
     check_unlock_allowed, ensure_vault_session_closed, is_vault_closing_at, is_vault_open_at,
@@ -59,7 +59,7 @@ pub(super) enum ClosedVaultUse {
 }
 
 fn closed_vault_paths(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     touches: ClosedVaultUse,
 ) -> Result<(PathBuf, PathBuf)> {
@@ -89,7 +89,7 @@ pub(super) struct ClosedVaultHold {
 }
 
 pub(super) fn hold_closed_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     touches: ClosedVaultUse,
 ) -> Result<ClosedVaultHold> {
@@ -150,7 +150,7 @@ fn unlock_closed_store<T>(
 /// in its package (`{display_name}-upriv/{vault_id}/`). This vault must be
 /// closed.
 pub fn export_store_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     dest_dir: &Path,
     job_id: &str,
@@ -189,7 +189,7 @@ struct ExportPlan {
 }
 
 fn export_target(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     dest_dir: &Path,
     kind: PackageKind,
@@ -272,7 +272,7 @@ fn log_export_unreadable(vault_id: &str, written: &Result<ExportedFile>) {
 /// Run `f` on the closed vault, unlocked with `password`: its folder, where its
 /// logical files are read from, and their index.
 fn with_logical_store<T>(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     f: impl FnOnce(&Path, LogicalSource<'_>, &VaultIndex) -> Result<T>,
@@ -309,7 +309,7 @@ fn with_logical_store<T>(
 /// and is named in [`ExportedFile::unreadable`].
 #[allow(clippy::too_many_arguments)]
 pub fn export_logical_seven_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_password: &[u8],
     archive_password: &[u8],
@@ -371,7 +371,7 @@ pub fn export_logical_seven_zip(
 /// readable parts, with zeros for the rest, and is named in
 /// [`ExportedFile::unreadable`].
 pub fn export_plain_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     include: ExportInclude,
@@ -422,7 +422,7 @@ mod tests {
     use crate::error::UprivError;
     use crate::session::stop_job;
     use crate::store::SEED_LOGICAL_PATH;
-    use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
+    use crate::test_support::{data_folder_with, test_job_id, write_with_folders, FAST_KDF};
     use crate::vault::create::create_vault;
     use crate::vault::files_zip::{import_logical_files_zip, probe_import_zip_bytes};
     use crate::vault::fs::{fs_full_tree, fs_mkdir, fs_write_file};
@@ -450,7 +450,7 @@ mod tests {
     const LAYOUT: &[u8] = b"{\"format_version\":1,\"open_tabs\":[\"/docs/hi.txt\"]}\n";
 
     /// The store zip a fresh export job writes.
-    fn store_zip(root: &VaultRoot, vault_id: &str) -> Result<Vec<u8>> {
+    fn store_zip(root: &DataFolder, vault_id: &str) -> Result<Vec<u8>> {
         let out = tempfile::tempdir().unwrap();
         let file = export_store_zip(root, vault_id, out.path(), &test_job_id())?;
         let bytes = crate::host_fs::read(&file.path).unwrap();
@@ -459,7 +459,7 @@ mod tests {
     }
 
     /// The `.7z` a fresh export job writes.
-    fn seven_zip(root: &VaultRoot, vault_id: &str, password: &[u8]) -> Result<Vec<u8>> {
+    fn seven_zip(root: &DataFolder, vault_id: &str, password: &[u8]) -> Result<Vec<u8>> {
         let out = tempfile::tempdir().unwrap();
         let file = export_logical_seven_zip(
             root,
@@ -475,7 +475,7 @@ mod tests {
     }
 
     /// The plain-text `.zip` a fresh export job writes.
-    fn plain_zip(root: &VaultRoot, vault_id: &str, include: ExportInclude) -> Result<Vec<u8>> {
+    fn plain_zip(root: &DataFolder, vault_id: &str, include: ExportInclude) -> Result<Vec<u8>> {
         let out = tempfile::tempdir().unwrap();
         let file = export_plain_zip(
             root,
@@ -488,8 +488,8 @@ mod tests {
         Ok(crate::host_fs::read(&file.path).unwrap())
     }
 
-    fn notes_root() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes_root() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "My notes"),
@@ -715,7 +715,7 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -723,7 +723,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn zip_export_contains_ciphertext_not_plaintext() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -742,7 +742,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn zip_export_keeps_the_store_danger_notice() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -773,7 +773,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn zip_export_carries_the_vault_settings() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -840,7 +840,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn seven_zip_export_rejects_empty_password() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -859,7 +859,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn seven_zip_export_round_trip_hides_seed() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -926,7 +926,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn seven_zip_clean_vault_imports_with_no_folders() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -955,7 +955,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn seven_zip_reimport_keeps_one_readme() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let first = VaultWelcome {
             readme: "# First note\n",
             workspace: "{\"format_version\":1}\n",
@@ -1008,7 +1008,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn seven_zip_round_trip_keeps_empty_folders() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -1046,7 +1046,7 @@ mode = "encrypted_dir"
     }
 
     /// A closed vault `notes` ("My notes") with a file, an empty folder, and a layout.
-    fn vault_with_a_layout() -> (tempfile::TempDir, VaultRoot) {
+    fn vault_with_a_layout() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = notes_root();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         write_with_folders(&root, "notes", "/docs/hi.txt", b"hello-export");
@@ -1063,7 +1063,7 @@ mode = "encrypted_dir"
     }
 
     /// Top-level names the file manager shows in an open vault.
-    fn root_names(root: &VaultRoot, id: &str) -> Vec<String> {
+    fn root_names(root: &DataFolder, id: &str) -> Vec<String> {
         let mut names: Vec<String> = fs_full_tree(root, id)
             .unwrap()
             .children
@@ -1075,7 +1075,7 @@ mode = "encrypted_dir"
         names
     }
 
-    fn read_layout(root: &VaultRoot, id: &str) -> Vec<u8> {
+    fn read_layout(root: &DataFolder, id: &str) -> Vec<u8> {
         crate::vault::fs::fs_read_file(root, id, "/.upriv-workspace.json").unwrap()
     }
 
@@ -1301,7 +1301,7 @@ mode = "encrypted_dir"
 
     /// Write `/a.txt` and `/b.txt` into the closed vault `notes`, and return
     /// the blob of `b.txt`.
-    fn two_files(root: &VaultRoot) -> PathBuf {
+    fn two_files(root: &DataFolder) -> PathBuf {
         open_vault(root, "notes", b"pass-word-ok").unwrap();
         fs_write_file(root, "notes", "/a.txt", b"written first").unwrap();
         fs_write_file(root, "notes", "/b.txt", b"second file").unwrap();
@@ -1414,7 +1414,7 @@ mode = "encrypted_dir"
     }
 
     /// A vault with `files` files of `size` bytes no coder can shrink.
-    fn vault_of_noise(files: usize, size: usize) -> (tempfile::TempDir, VaultRoot) {
+    fn vault_of_noise(files: usize, size: usize) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = notes_root();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let mut state: u64 = 0x2545_f491_4f6c_dd1d;
@@ -2047,7 +2047,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn export_refuses_while_the_vault_is_held() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -2063,7 +2063,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn export_refuses_while_this_vault_is_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -2081,7 +2081,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn export_allows_while_another_vault_is_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -2104,7 +2104,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_stopped_export_writes_nothing_and_frees_the_vault() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -2143,7 +2143,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_stop_during_the_pack_ends_it() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),

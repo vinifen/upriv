@@ -5,7 +5,7 @@ import { isJobErrorCode, jobErrorI18nKey } from "../jobs";
 import { isVaultPipelineError } from "../vault-lifecycle/errors/codes";
 import { vaultPipelineErrorI18nKey } from "../vault-lifecycle/errors/messages";
 import { isVaultErrorCode, VAULT_ERROR_CODES, vaultErrorI18nKey } from "../vault";
-import { isVaultRootMessageCode, vaultRootErrorI18nKey } from "../vault-root/messages";
+import { isDataFolderMessageCode, dataFolderErrorI18nKey } from "../data-folder/messages";
 
 /** The `reason` an error's details carry, when they carry one. */
 function detailsReason(details: unknown): unknown {
@@ -48,8 +48,8 @@ export function errorDisplayI18nKey(error: unknown): I18nKey | null {
     return dataFolderExportErrorI18nKey(error.code);
   }
   if (isRpcError(error) && isJobErrorCode(error.code)) return jobErrorI18nKey(error.code);
-  if (isRpcError(error) && isVaultRootMessageCode(error.code)) {
-    return vaultRootErrorI18nKey(error.code);
+  if (isRpcError(error) && isDataFolderMessageCode(error.code)) {
+    return dataFolderErrorI18nKey(error.code);
   }
   return null;
 }

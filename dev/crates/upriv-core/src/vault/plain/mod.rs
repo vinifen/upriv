@@ -1,4 +1,4 @@
-//! Plaintext vaults (`upriv_plain`). While one is open, its files can also be
+//! Plaintext vaults (`plain_text`). While one is open, its files can also be
 //! real files in a folder other apps can open, with no FUSE or WinFsp. With
 //! `plain_files = "chosen"` the folder starts empty and holds what the person
 //! sends from the file manager; with `"whole"` it holds every file. The store
@@ -44,7 +44,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::{fail_over, Failover, Switch, Try};
 use crate::folder_probe::FolderState;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::runtime_state::{self, PlainRecord};
 use crate::session::{is_vault_closing_at, with_open_session, Job};
 use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
@@ -256,7 +256,7 @@ pub(crate) fn require_known_device() -> Result<()> {
 /// folder stops the open before the key is derived. A leftover folder is
 /// checked for every open, whatever the mode ([`ensure_no_leftover`]).
 pub(crate) fn check_before_unlock(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<()> {
@@ -290,7 +290,7 @@ struct FillPlan {
 /// written is wiped first; when that wipe falls short, the record stays and
 /// the vault lists as recovery. The fill is the job's last stoppable step.
 pub(crate) fn activate(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     job: &Job,
@@ -371,7 +371,7 @@ pub(crate) fn activate(
 /// Fill `dest`: room and names first, so those failures hand over with
 /// nothing written; then the record, the folder, and every file.
 fn fill_place(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     dest: &dest::Destination,
@@ -517,7 +517,7 @@ fn fill(
 /// Undo a fill that ended: wipe what it wrote and drop the folder session.
 /// Returns the files the wipe could not remove; while any are left, the
 /// record stays.
-fn abandon(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> u32 {
+fn abandon(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> u32 {
     worker::release(vault_dir);
     let plain = with_open_session(vault_dir, |session| Ok(session.plain.take()))
         .ok()
@@ -562,7 +562,7 @@ fn logical_paths(ui_paths: &[String]) -> Result<Vec<String>> {
 /// in the folder. The sync thread writes them; this returns how many files
 /// are on their way. Refused whole when a name does not fit the folder or the
 /// drive lacks the room.
-pub fn plain_send(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<u32> {
+pub fn plain_send(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> Result<u32> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
     let picks = logical_paths(ui_paths)?;
     let queued = with_open_session(&vault_dir, |session| {
@@ -631,7 +631,7 @@ pub struct PlainUnsend {
 /// from the folder. The vault keeps them. A pass runs first, so what other
 /// apps changed is saved before the folder copy goes. A whole-vault folder
 /// holds every file by choice, so nothing leaves it.
-pub fn plain_unsend(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<PlainUnsend> {
+pub fn plain_unsend(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> Result<PlainUnsend> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
     let picks = logical_paths(ui_paths)?;
     let whole = with_open_session(&vault_dir, |session| {
@@ -800,7 +800,7 @@ pub(crate) fn drop_files_before_seal(vault_id: &str, plain: &mut PlainSession) {
 /// After the store is saved: clear what the folder holds, and leave the
 /// folder the way the next open expects. `hurry` is the running close's flag.
 pub(crate) fn after_close(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     plain: PlainSession,
     closing: Option<PlainSyncReport>,
@@ -847,7 +847,7 @@ struct FolderCleared {
 /// and that also takes what the last pass never saw while the marker proves
 /// the folder is this session's.
 fn clear_folder(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     plain: &PlainSession,
     hurry: &AtomicBool,
@@ -907,7 +907,7 @@ fn saved_or_ours(plain: &PlainSession, rel: &str, stamp: &DiskStamp) -> Visit {
     }
 }
 
-fn plain_vault_dir(root: &VaultRoot, vault_id: &str) -> Result<PathBuf> {
+fn plain_vault_dir(root: &DataFolder, vault_id: &str) -> Result<PathBuf> {
     let vault_dir = root.vault_dir(vault_id)?;
     let open_plain = with_open_session(&vault_dir, |session| Ok(session.plain.is_some()))?;
     if !open_plain {
@@ -918,13 +918,13 @@ fn plain_vault_dir(root: &VaultRoot, vault_id: &str) -> Result<PathBuf> {
 
 /// `vault_plain_sync`: one immediate two-way pass now, for an explicit
 /// explorer refresh or a phone app returning to the foreground.
-pub fn plain_sync(root: &VaultRoot, vault_id: &str) -> Result<PlainSyncReport> {
+pub fn plain_sync(root: &DataFolder, vault_id: &str) -> Result<PlainSyncReport> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
     worker::run_now(&vault_dir, vault_id, sync::PassMode::Immediate)
 }
 
 /// `vault_plain_status`: the open folder and how syncing went.
-pub fn plain_status(root: &VaultRoot, vault_id: &str) -> Result<PlainStatus> {
+pub fn plain_status(root: &DataFolder, vault_id: &str) -> Result<PlainStatus> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
     with_open_session(&vault_dir, |session| {
         let plain = session
@@ -949,7 +949,7 @@ pub fn plain_status(root: &VaultRoot, vault_id: &str) -> Result<PlainStatus> {
 
 /// `vault_plain_deletions`: remove the files whose deletion is held from the
 /// store (`apply`), or write them back to the folder.
-pub fn plain_deletions(root: &VaultRoot, vault_id: &str, apply: bool) -> Result<PlainStatus> {
+pub fn plain_deletions(root: &DataFolder, vault_id: &str, apply: bool) -> Result<PlainStatus> {
     let vault_dir = plain_vault_dir(root, vault_id)?;
     let removed = worker::exclusive(&vault_dir, vault_id, || {
         with_open_session(&vault_dir, |session| {

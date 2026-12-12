@@ -929,7 +929,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);
         let storage = VaultStorage {
-            mode: VaultStorageMode::UprivPlain,
+            mode: VaultStorageMode::PlainText,
             plain_files: VaultPlainFiles::Whole,
         };
         create_seeded_store(&dir, b"seed-plain-ok", FAST_KDF, storage, false, &[]).expect("create");

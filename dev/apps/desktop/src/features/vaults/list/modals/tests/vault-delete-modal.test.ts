@@ -19,7 +19,7 @@ const CLOSED: VaultListItem = {
   id: "notes",
   displayName: "Notes",
   session: null,
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };

@@ -1,7 +1,7 @@
 import type { AppSettingsConfig } from "../app-settings";
 import type { DeviceInfo, OsNames } from "../device";
 import type { TooNewFile } from "../too-new";
-import type { DataFolderListView, AppDistribution, VaultRootResolveResult } from "../vault-root";
+import type { DataFolderListView, AppDistribution, DataFolderResolveResult } from "../data-folder";
 
 /**
  * What System Info shows. The settings and the list are known at once; each
@@ -17,9 +17,9 @@ export interface SystemInfoSnapshot {
   device: DeviceInfo | null;
   /** The OS names devices are named by, this device's own among them (`useOsNames`). */
   osNames: OsNames;
-  root: VaultRootResolveResult | null;
+  root: DataFolderResolveResult | null;
   /** The data folder list: this device's group names the folder in use. */
-  dataFolders: DataFolderListView | null;
+  dataFolderList: DataFolderListView | null;
   /**
    * The bytes of every file in the data folder's `.upriv`: `"measuring"`
    * while core walks it, `null` when the measure failed.

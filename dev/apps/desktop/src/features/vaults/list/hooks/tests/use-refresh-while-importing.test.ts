@@ -5,7 +5,7 @@ import type { VaultListItem } from "@upriv/shared";
 import { IMPORTING_ROW_POLL_MS, useRefreshWhileImporting } from "@upriv/shared/react";
 
 const row = (id: string, session: VaultListItem["session"]) =>
-  ({ id, displayName: id, session, storageMode: "encrypted_dir" }) as VaultListItem;
+  ({ id, displayName: id, session, storageMode: "encrypted" }) as VaultListItem;
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());

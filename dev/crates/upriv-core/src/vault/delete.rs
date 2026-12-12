@@ -48,7 +48,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    VaultRoot, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
+    DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME, STORE_DIR_NAME,
     UNCLAIMED_DIR_NAME,
 };
 use crate::session::{
@@ -92,10 +92,10 @@ pub(crate) fn is_deleting(vault_dir: &Path) -> bool {
     load_vault_config(vault_dir).is_ok_and(|config| config.deleting.is_some())
 }
 
-fn clear_last_opened(root: &VaultRoot, vault_id: &str) -> Result<()> {
+fn clear_last_opened(root: &DataFolder, vault_id: &str) -> Result<()> {
     let loaded = match load_app_settings_at(root.root()) {
         Ok(loaded) => loaded,
-        Err(UprivError::VaultRootNotFound(_)) => return Ok(()),
+        Err(UprivError::DataFolderNotFound(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
     if loaded.settings.app.last_opened_vault.trim() != vault_id {
@@ -151,7 +151,7 @@ pub struct VaultDeleteOutcome {
 /// goes on with the choice it began with. `now` is Delete now from the
 /// start.
 pub fn delete_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     choice: VaultDeletingSection,
     now: bool,
@@ -166,7 +166,7 @@ pub fn delete_vault(
 /// Remove a vault an import made and could not finish, with what it holds:
 /// the delete of [`delete_vault`] in `keys` mode, run as part of the
 /// import's own work.
-pub(crate) fn delete_unfinished_import(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn delete_unfinished_import(root: &DataFolder, vault_id: &str) -> Result<()> {
     let choice = VaultDeletingSection {
         outside_backups: false,
         overwrite: DeleteMode::Keys,
@@ -175,7 +175,7 @@ pub(crate) fn delete_unfinished_import(root: &VaultRoot, vault_id: &str) -> Resu
 }
 
 fn delete_as(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     choice: VaultDeletingSection,
     now: bool,
@@ -300,7 +300,7 @@ fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultC
 }
 
 /// Release what this process still holds of the vault: a recorded mount.
-fn release_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
+fn release_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     if let Some(mount) = crate::runtime_state::load_runtime_state(root)
         .ok()
         .and_then(|state| state.vaults.get(vault_id).cloned())
@@ -508,7 +508,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{data_folder_with, quiet_config, test_job_id};
     use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
     #[cfg(unix)]
     use {
@@ -532,9 +532,9 @@ mod tests {
 
     /// A data folder with the closed vault `notes` holding two files, one
     /// longer than a key copy. Overwrites on this thread write zeros.
-    fn notes() -> (tempfile::TempDir, VaultRoot) {
+    fn notes() -> (tempfile::TempDir, DataFolder) {
         crate::vault::wipe::overwrite_with_zeros();
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", &[1; 10_000]).unwrap();
@@ -546,7 +546,7 @@ mod tests {
     /// [`notes`] with one backup in its data folder (Back up now writes it
     /// to `saves/`), and that zip's path.
     #[cfg(unix)]
-    fn notes_with_backup() -> (tempfile::TempDir, VaultRoot, PathBuf) {
+    fn notes_with_backup() -> (tempfile::TempDir, DataFolder, PathBuf) {
         let (tmp, root) = notes();
         let zip = super::super::backup::save_backup_now(&root, "notes", &test_job_id())
             .unwrap()
@@ -555,7 +555,7 @@ mod tests {
         (tmp, root, zip)
     }
 
-    fn delete(root: &VaultRoot, mode: DeleteMode, now: bool) -> Result<VaultDeleteOutcome> {
+    fn delete(root: &DataFolder, mode: DeleteMode, now: bool) -> Result<VaultDeleteOutcome> {
         delete_vault(root, "notes", choice(mode), now, &test_job_id())
     }
 
@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn blobs(root: &VaultRoot) -> Vec<PathBuf> {
+    fn blobs(root: &DataFolder) -> Vec<PathBuf> {
         let store = root.vault_store_dir("notes").unwrap();
         crate::store::list_blobs(&store)
             .unwrap()
@@ -619,7 +619,7 @@ mod tests {
     /// overwrites: its header and index files, its positions list, and
     /// `persistence.json`.
     #[cfg(unix)]
-    fn whole_files(root: &VaultRoot) -> Vec<PathBuf> {
+    fn whole_files(root: &DataFolder) -> Vec<PathBuf> {
         let dir = root.vault_dir("notes").unwrap();
         let store = dir.join(STORE_DIR_NAME);
         let mut files: Vec<PathBuf> = [HEADER_DIR_NAME, INDEX_DIR_NAME]
@@ -811,7 +811,7 @@ mod tests {
     }
 
     /// Cut the delete `notes` short right after it records itself.
-    fn cut_short(root: &VaultRoot, mode: DeleteMode) {
+    fn cut_short(root: &DataFolder, mode: DeleteMode) {
         let job = test_job_id();
         let stop = job.clone();
         let mut calls = 0;
@@ -1004,7 +1004,7 @@ mod tests {
 
     #[test]
     fn an_empty_vault_folder_does_not_block_a_create_of_its_id() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let dir = root.vault_dir("notes").unwrap();
         crate::host_fs::create_dir_all(&dir).unwrap();
         assert!(!crate::config::known_vault_ids(&root)

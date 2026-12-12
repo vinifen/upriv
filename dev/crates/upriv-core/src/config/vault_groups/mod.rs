@@ -25,7 +25,7 @@ use crate::config::tolerant::{
 };
 use crate::config::vault_config::set_vault_hidden;
 use crate::error::{Result, UprivError};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 
 pub use types::{VaultGroup, VaultGroupsFile};
 
@@ -86,21 +86,21 @@ fn lock_groups_write() -> MutexGuard<'static, ()> {
 }
 
 /// Absolute path to `.upriv/vault_groups.toml`.
-pub fn vault_groups_path(root: &VaultRoot) -> PathBuf {
+pub fn vault_groups_path(root: &DataFolder) -> PathBuf {
     root.root().join(".upriv").join(VAULT_GROUPS_FILE_NAME)
 }
 
-fn groups_invalid(root: &VaultRoot, detail: impl Into<String>) -> UprivError {
+fn groups_invalid(root: &DataFolder, detail: impl Into<String>) -> UprivError {
     UprivError::VaultGroupsInvalid {
         path: vault_groups_path(root),
         detail: detail.into(),
     }
 }
 
-fn require_upriv_dir(root: &VaultRoot) -> Result<()> {
+fn require_upriv_dir(root: &DataFolder) -> Result<()> {
     let dir = root.root().join(".upriv");
     if !dir.host_is_dir() {
-        return Err(UprivError::VaultRootNotFound(dir));
+        return Err(UprivError::DataFolderNotFound(dir));
     }
     Ok(())
 }
@@ -120,7 +120,7 @@ fn trim_vault_ids(ids: &[String]) -> Vec<String> {
     out
 }
 
-fn require_assignable_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
+fn require_assignable_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     let dir = root.vault_dir(vault_id)?;
     if !dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(dir));
@@ -147,7 +147,7 @@ fn unique_vault_ids(left: &[String], right: &[String]) -> Vec<String> {
 
 /// Load every existing member first so an invalid `config.toml` fails before any write.
 fn plan_set_grouped_vaults_hidden(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_ids: &[String],
     hidden: bool,
 ) -> Result<Vec<(PathBuf, bool)>> {
@@ -197,7 +197,7 @@ fn apply_vault_hidden_plan(
 /// Cascade `[vault].hidden` on members. Skips missing dirs (orphans kept on
 /// mutate). Invalid `config.toml` fails the op before any vault write.
 fn set_grouped_vaults_hidden(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_ids: &[String],
     hidden: bool,
 ) -> Result<Vec<VaultHiddenRevert>> {
@@ -212,7 +212,7 @@ fn find_group_index(groups: &[VaultGroup], group_id: &str) -> Option<usize> {
 
 /// The groups the file holds, as the reader keeps them. A file that cannot
 /// be salvaged is quarantined and reads as no groups.
-fn read_groups(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
+fn read_groups(root: &DataFolder) -> Result<Vec<VaultGroup>> {
     Ok(
         read_toml_or_quarantine::<VaultGroupsFile>(&vault_groups_path(root), None)?
             .unwrap_or_default()
@@ -224,7 +224,7 @@ fn read_groups(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
 /// whose **directory** is gone (in memory only). A vault whose `config.toml`
 /// does not read still counts.
 pub fn load_vault_groups(
-    root: &VaultRoot,
+    root: &DataFolder,
     known_vault_ids: &HashSet<String>,
 ) -> Result<Vec<VaultGroup>> {
     let mut groups = read_groups(root)?;
@@ -238,7 +238,7 @@ pub fn load_vault_groups(
 
 /// The groups a mutation starts from: every vault the file names, so a
 /// change that is not about membership never drops one.
-fn load_vault_groups_for_mutate(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
+fn load_vault_groups_for_mutate(root: &DataFolder) -> Result<Vec<VaultGroup>> {
     read_groups(root)
 }
 
@@ -259,7 +259,7 @@ fn serialize_vault_groups(groups: &[VaultGroup]) -> Result<String> {
     ))
 }
 
-fn prepare_groups_for_write(root: &VaultRoot, groups: &[VaultGroup]) -> Result<Vec<VaultGroup>> {
+fn prepare_groups_for_write(root: &DataFolder, groups: &[VaultGroup]) -> Result<Vec<VaultGroup>> {
     let path = vault_groups_path(root);
     let mut out = Vec::with_capacity(groups.len());
     let mut seen_ids = HashSet::new();
@@ -325,7 +325,7 @@ fn prepare_groups_for_write(root: &VaultRoot, groups: &[VaultGroup]) -> Result<V
     Ok(out)
 }
 
-pub(super) fn clean_groups(root: &VaultRoot) {
+pub(super) fn clean_groups(root: &DataFolder) {
     let _guard = lock_groups_write();
     let path = vault_groups_path(root);
     crate::config::tolerant::clean_toml(&path, None, |file: VaultGroupsFile, bytes| {
@@ -336,7 +336,7 @@ pub(super) fn clean_groups(root: &VaultRoot) {
 
 /// Atomic write via [`crate::paths::write_bytes_atomic_existing_parent`].
 /// Never creates `.upriv/` (mid-session Case B must stay not-found).
-fn save_vault_groups(root: &VaultRoot, groups: &[VaultGroup]) -> Result<()> {
+fn save_vault_groups(root: &DataFolder, groups: &[VaultGroup]) -> Result<()> {
     require_upriv_dir(root)?;
     let prepared = prepare_groups_for_write(root, groups)?;
     let body = serialize_vault_groups(&prepared)?;
@@ -344,7 +344,7 @@ fn save_vault_groups(root: &VaultRoot, groups: &[VaultGroup]) -> Result<()> {
 }
 
 /// Remap a vault id inside every group's `vaults` (deep rename).
-pub fn remap_grouped_vault_id(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<()> {
+pub fn remap_grouped_vault_id(root: &DataFolder, old_id: &str, new_id: &str) -> Result<()> {
     let _guard = lock_groups_write();
     require_upriv_dir(root)?;
     let old_id = old_id.trim();
@@ -369,7 +369,7 @@ pub fn remap_grouped_vault_id(root: &VaultRoot, old_id: &str, new_id: &str) -> R
 }
 
 /// Drop `vault_id` from every group's `vaults` (delete / hide cleanup).
-pub fn remove_vault_from_groups(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub fn remove_vault_from_groups(root: &DataFolder, vault_id: &str) -> Result<()> {
     let _guard = lock_groups_write();
     require_upriv_dir(root)?;
     let vault_id = vault_id.trim();
@@ -393,7 +393,7 @@ pub fn remove_vault_from_groups(root: &VaultRoot, vault_id: &str) -> Result<()> 
 
 /// Known vault ids from scanning `vaults/*/`. Invalid `config.toml` still counts
 /// (directory name) so list sanitize does not treat a broken config as an orphan.
-pub fn known_vault_ids(root: &VaultRoot) -> Result<HashSet<String>> {
+pub fn known_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
     let vaults_dir = root.vaults_dir();
     let mut ids = HashSet::new();
     if !vaults_dir.host_is_dir() {
@@ -428,7 +428,7 @@ pub fn known_vault_ids(root: &VaultRoot) -> Result<HashSet<String>> {
 /// `sibling_vaults_moved` is not discarded.
 #[cfg(test)]
 fn create_vault_group(
-    root: &VaultRoot,
+    root: &DataFolder,
     id: &str,
     display_name: &str,
     vaults: &[String],
@@ -438,7 +438,7 @@ fn create_vault_group(
 
 /// Create a group with an optional in-group vault sort (same defaults as [`create_vault_group`]).
 pub fn create_vault_group_with_sort(
-    root: &VaultRoot,
+    root: &DataFolder,
     id: &str,
     display_name: &str,
     vaults: &[String],
@@ -524,7 +524,7 @@ pub fn create_vault_group_with_sort(
 }
 
 /// Delete group; vaults stay on disk. Returns removed group if found.
-pub fn delete_vault_group(root: &VaultRoot, group_id: &str) -> Result<Option<VaultGroup>> {
+pub fn delete_vault_group(root: &DataFolder, group_id: &str) -> Result<Option<VaultGroup>> {
     let _guard = lock_groups_write();
     require_upriv_dir(root)?;
     let mut groups = load_vault_groups_for_mutate(root)?;
@@ -587,7 +587,7 @@ pub struct UpdateVaultGroupParams<'a> {
 
 /// Update display_name / collapsed / vaults / order / sort for one group.
 pub fn update_vault_group(
-    root: &VaultRoot,
+    root: &DataFolder,
     group_id: &str,
     params: UpdateVaultGroupParams<'_>,
 ) -> Result<VaultGroupUpdate> {
@@ -596,7 +596,7 @@ pub fn update_vault_group(
 }
 
 fn update_vault_group_locked(
-    root: &VaultRoot,
+    root: &DataFolder,
     group_id: &str,
     params: UpdateVaultGroupParams<'_>,
 ) -> Result<VaultGroupUpdate> {
@@ -720,7 +720,10 @@ fn update_vault_group_locked(
 }
 
 /// Persist root-level `order` values for the listed groups (one round-trip).
-pub fn reorder_vault_groups(root: &VaultRoot, orders: &[(String, i64)]) -> Result<Vec<VaultGroup>> {
+pub fn reorder_vault_groups(
+    root: &DataFolder,
+    orders: &[(String, i64)],
+) -> Result<Vec<VaultGroup>> {
     let _guard = lock_groups_write();
     require_upriv_dir(root)?;
     let mut groups = load_vault_groups_for_mutate(root)?;
@@ -746,7 +749,7 @@ fn same_id_multiset(left: &[String], right: &[String]) -> bool {
 
 /// Permute a group's existing vaults. Rejects a different id set.
 pub fn reorder_vault_group_vaults(
-    root: &VaultRoot,
+    root: &DataFolder,
     group_id: &str,
     ordered_vault_ids: &[String],
 ) -> Result<VaultGroup> {
@@ -776,7 +779,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use tempfile::TempDir;
 
-    fn root_with_vaults(ids: &[&str]) -> (TempDir, VaultRoot) {
+    fn root_with_vaults(ids: &[&str]) -> (TempDir, DataFolder) {
         let tmp = TempDir::new().unwrap();
         let root_path = tmp.path().to_path_buf();
         crate::host_fs::create_dir_all(root_path.join(".upriv/vaults")).unwrap();
@@ -789,7 +792,7 @@ mod tests {
             )
             .unwrap();
         }
-        let root = VaultRoot::discover(&root_path).unwrap();
+        let root = DataFolder::discover(&root_path).unwrap();
         (tmp, root)
     }
 
@@ -824,7 +827,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(other).unwrap(), "foo = 1");
     }
 
-    fn disk_body(root: &VaultRoot) -> String {
+    fn disk_body(root: &DataFolder) -> String {
         crate::host_fs::read_to_string(vault_groups_path(root)).unwrap()
     }
 
@@ -1111,7 +1114,7 @@ vaults = ["notes"]
             },
         )
         .unwrap_err();
-        assert!(matches!(err, UprivError::VaultRootNotFound(_)));
+        assert!(matches!(err, UprivError::DataFolderNotFound(_)));
         assert!(!root.root().join(".upriv").host_exists());
     }
 
@@ -1430,7 +1433,7 @@ vault_sort_direction = "asc"
         assert!(ungrouped.group.vaults.is_empty());
     }
 
-    fn vault_is_hidden(root: &VaultRoot, id: &str) -> bool {
+    fn vault_is_hidden(root: &DataFolder, id: &str) -> bool {
         crate::config::vault_config::load_vault_config(root.vault_dir(id).unwrap())
             .unwrap()
             .vault
@@ -1620,7 +1623,7 @@ vault_sort_direction = "asc"
         assert!(vault_hidden_raw(&root, "taxes"));
     }
 
-    fn vault_hidden_raw(root: &VaultRoot, id: &str) -> bool {
+    fn vault_hidden_raw(root: &DataFolder, id: &str) -> bool {
         crate::config::vault_config::load_vault_config(root.vault_dir(id).unwrap())
             .unwrap()
             .vault

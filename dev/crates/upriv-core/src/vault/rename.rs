@@ -11,7 +11,7 @@ use crate::config::{
 };
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, VaultRoot};
+use crate::paths::{display_name_to_vault_id, DataFolder};
 use crate::runtime_state::refuse_if_held_elsewhere;
 use crate::session::{
     is_vault_backup_read_at, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
@@ -98,7 +98,7 @@ fn log_vault_renamed(previous_id: &str, id: &str, from: &str, to: &str) {
     );
 }
 
-fn allocate_id(root: &VaultRoot, old_id: &str, display_name: &str) -> Result<String> {
+fn allocate_id(root: &DataFolder, old_id: &str, display_name: &str) -> Result<String> {
     let known = known_vault_ids(root)?;
     let mut existing: Vec<String> = known
         .into_iter()
@@ -108,10 +108,10 @@ fn allocate_id(root: &VaultRoot, old_id: &str, display_name: &str) -> Result<Str
     Ok(display_name_to_vault_id(display_name, &existing))
 }
 
-pub(super) fn patch_last_opened(root: &VaultRoot, old_id: &str, new_id: &str) -> Result<bool> {
+pub(super) fn patch_last_opened(root: &DataFolder, old_id: &str, new_id: &str) -> Result<bool> {
     let loaded = match load_app_settings_at(root.root()) {
         Ok(loaded) => loaded,
-        Err(UprivError::VaultRootNotFound(_)) => return Ok(false),
+        Err(UprivError::DataFolderNotFound(_)) => return Ok(false),
         Err(error) => return Err(error),
     };
     if loaded.settings.app.last_opened_vault.trim() != old_id {
@@ -131,7 +131,7 @@ fn rollback_error(old_dir: &Path, parts: Vec<String>) -> UprivError {
 }
 
 struct RenameRollback<'a> {
-    root: &'a VaultRoot,
+    root: &'a DataFolder,
     old_id: &'a str,
     new_id: &'a str,
     old_dir: &'a Path,
@@ -199,7 +199,7 @@ fn combine_migrate_and_rollback(
 
 /// Rename a closed vault's display name; migrate folder/`id` when the slug changes.
 pub fn rename_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     old_id: &str,
     display_name: &str,
 ) -> Result<VaultRenameResult> {
@@ -307,7 +307,7 @@ pub fn rename_vault(
 }
 
 fn rename_display_name_only(
-    root: &VaultRoot,
+    root: &DataFolder,
     old_dir: &PathBuf,
     old_id: &str,
     display_name: &str,
@@ -357,7 +357,7 @@ mod tests {
     use crate::config::{create_vault_group_with_sort, load_vault_groups};
     use crate::host_fs::HostFsQuery;
     use crate::session::PreparingGuard;
-    use crate::test_support::{vault_root_with, VaultSpec, FAST_KDF};
+    use crate::test_support::{data_folder_with, VaultSpec, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
     fn sample_config(id: &str, name: &str) -> crate::config::VaultConfig {
@@ -368,7 +368,7 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -376,7 +376,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_updates_display_name_when_slug_unchanged() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let result = rename_vault(&root, "notes", "NOTES").expect("rename");
         assert!(!result.id_changed);
         assert_eq!(result.id, "notes");
@@ -388,7 +388,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_slug_matches_typescript_for_non_nfd_letters() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let result = rename_vault(&root, "notes", "Øresund").expect("rename");
         assert_eq!(result.id, "resund");
         assert!(root.vault_dir("resund").unwrap().host_is_dir());
@@ -402,7 +402,7 @@ mode = "encrypted_dir"
     #[test]
     fn a_skipped_seal_moves_only_after_a_successful_rename() {
         use crate::vault::persistence::{remember_skipped_hash, skipped_hash};
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let old = root.vault_dir("notes").unwrap();
         let new = root.vault_dir("work-docs").unwrap();
         remember_skipped_hash(&old, "sealed".into());
@@ -417,7 +417,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_migrates_folder_and_groups() {
-        let (_tmp, root) = vault_root_with(&[
+        let (_tmp, root) = data_folder_with(&[
             VaultSpec::encrypted("notes", "Notes", 1),
             VaultSpec::encrypted("other", "Other", 2),
         ]);
@@ -450,7 +450,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_collapses_internal_whitespace() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let result = rename_vault(&root, "notes", "Work    Docs").expect("rename");
         assert_eq!(result.display_name, "Work Docs");
         assert_eq!(result.id, "work-docs");
@@ -460,7 +460,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_collision_gets_suffix() {
-        let (_tmp, root) = vault_root_with(&[
+        let (_tmp, root) = data_folder_with(&[
             VaultSpec::encrypted("notes", "Notes", 1),
             VaultSpec::encrypted("work-docs", "Work Docs", 2),
         ]);
@@ -470,7 +470,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_refuses_when_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -486,7 +486,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_refuses_when_preparing() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let dir = root.vault_dir("notes").unwrap();
         let _preparing = PreparingGuard::enter(&dir);
         let err = rename_vault(&root, "notes", "Renamed").unwrap_err();
@@ -495,7 +495,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_display_name_only_refuses_when_open_inside_lock() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -512,7 +512,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rename_refuses_windows_reserved_display_name() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let err = rename_vault(&root, "notes", "CON").unwrap_err();
         assert!(matches!(err, UprivError::VaultConfigInvalid { .. }));
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
@@ -520,7 +520,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn injected_failure_after_groups_rolls_back_through_rename_vault() {
-        let (_tmp, root) = vault_root_with(&[
+        let (_tmp, root) = data_folder_with(&[
             VaultSpec::encrypted("notes", "Notes", 1),
             VaultSpec::encrypted("other", "Other", 2),
         ]);
@@ -551,7 +551,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn rollback_restores_config_id_match_after_groups_failure_simulation() {
-        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
         let old_dir = root.vault_dir("notes").unwrap();
         let new_dir = root.vault_dir("work-docs").unwrap();
         let prior = load_vault_config(&old_dir).unwrap();

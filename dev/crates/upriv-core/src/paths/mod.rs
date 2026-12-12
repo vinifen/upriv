@@ -1,8 +1,8 @@
-//! Vault-root path contract (PRD §5 / SDD §3).
+//! Data folder path contract (PRD §5 / SDD §3).
 //!
-//! - [`VaultRoot`] — paths under an opened root
-//! - [`resolve_vault_root`] — launch discovery (explicit → this device's choice in the data folder list)
-//! - [`initialize_vault_root`] — create default `.upriv/` layout
+//! - [`DataFolder`] — paths under an opened root
+//! - [`resolve_data_folder`] — launch discovery (explicit → this device's choice in the data folder list)
+//! - [`initialize_data_folder`] — create default `.upriv/` layout
 //!
 //! App settings TOML (`.upriv/settings.toml`) lives in [`crate::config`]. The
 //! data folder list (`.upriv-data-folders.toml` in the app home) lives in
@@ -18,23 +18,23 @@ mod resolve;
 mod slug_alloc;
 
 pub use distribution::{
-    default_vault_root_anchor, default_vault_root_anchor_for, detect_app_distribution,
+    default_data_folder_anchor, default_data_folder_anchor_for, detect_app_distribution,
     distribution_str, env_app_distribution, infer_app_distribution, init_app_distribution,
-    suggested_vault_root, AppDistribution, ENV_DISTRIBUTION,
+    suggested_data_folder, AppDistribution, ENV_DISTRIBUTION,
 };
-pub use fs_env::env_default_root_anchor;
+pub use fs_env::env_default_data_folder_anchor;
 pub use init::{
-    initialize_vault_root, initialize_vault_root_with_bootstrap, inspect_vault_root_at,
-    open_or_initialize_vault_root, validate_existing_vault_root, DataFolderContent,
-    OpenedVaultRoot, VaultRootBootstrapPrefs,
+    initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
+    open_or_initialize_data_folder, validate_data_folder, DataFolderBootstrapPrefs,
+    DataFolderContent, OpenedDataFolder,
 };
 pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
 pub(crate) use reserved::is_content_uri;
 pub use reserved::{is_absolute_address, is_inside_upriv_of, path_is_under_reserved_upriv_tree};
 pub use resolve::{
-    app_home_dir, data_folder_lost, discover_vault_root_upward, explicit_data_folder,
-    resolve_vault_root, setup_default_root_anchor, ResolveVaultRoot, ResolveVaultRootOptions,
-    VaultRootSource,
+    app_home_dir, data_folder_lost, discover_data_folder_upward, explicit_data_folder,
+    resolve_data_folder, setup_default_data_folder_anchor, DataFolderSource, ResolveDataFolder,
+    ResolveDataFolderOptions,
 };
 pub(crate) use resolve::{
     chosen_data_folder, data_folder_in_use, default_data_folder, selected_folder,
@@ -87,10 +87,10 @@ impl Drop for EnvGuard {
 }
 
 /// The data folder's settings file, from the folder that holds `.upriv`.
-pub const VAULT_ROOT_SETTINGS_REL: &str = ".upriv/settings.toml";
+pub const DATA_FOLDER_SETTINGS_REL: &str = ".upriv/settings.toml";
 
 const UPRIV_DIR_REL: &str = ".upriv";
-const SETTINGS_REL: &str = VAULT_ROOT_SETTINGS_REL;
+const SETTINGS_REL: &str = DATA_FOLDER_SETTINGS_REL;
 const VAULTS_DIR_REL: &str = ".upriv/vaults";
 const STATE_FILE_REL: &str = ".upriv/state.json";
 const LOGS_DIR_REL: &str = ".upriv/logs";
@@ -120,7 +120,7 @@ pub const POSITIONS_FILE_NAME: &str = "positions.json";
 /// After rename, fsync the parent directory on Unix and return that error.
 ///
 /// Creates missing parent directories. Prefer
-/// [`write_bytes_atomic_existing_parent`] for vault-root `settings.toml` so a
+/// [`write_bytes_atomic_existing_parent`] for data folder `settings.toml` so a
 /// deleted `.upriv` is not silently recreated mid-session.
 pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     write_bytes_atomic_inner(path, bytes, true)
@@ -630,9 +630,9 @@ fn write_bytes_atomic_placing(
             crate::host_fs::create_dir_all(parent)
                 .map_err(|error| AtomicWriteError::NotWritten(error.into()))?;
         } else if !parent.host_is_dir() {
-            return Err(AtomicWriteError::NotWritten(UprivError::VaultRootNotFound(
-                path.to_path_buf(),
-            )));
+            return Err(AtomicWriteError::NotWritten(
+                UprivError::DataFolderNotFound(path.to_path_buf()),
+            ));
         }
     }
     #[cfg(test)]
@@ -838,26 +838,26 @@ fn take_one(counter: &'static std::thread::LocalKey<std::cell::Cell<u32>>) -> bo
 
 /// True when `path` holds a data folder: its `.upriv` is a folder, or a link
 /// to one.
-pub fn is_vault_root_marker(path: impl AsRef<Path>) -> bool {
+pub fn is_data_folder_marker(path: impl AsRef<Path>) -> bool {
     path.as_ref().join(".upriv").host_is_dir()
 }
 
 /// Canonical paths under a data folder.
 #[derive(Debug, Clone)]
-pub struct VaultRoot {
+pub struct DataFolder {
     root: PathBuf,
 }
 
-impl VaultRoot {
+impl DataFolder {
     /// Open an existing data folder: its `.upriv` is a folder. Missing, or an
-    /// entry of that name that is not a folder, is `VaultRootNotFound`.
+    /// entry of that name that is not a folder, is `DataFolderNotFound`.
     pub fn discover(path: impl AsRef<Path>) -> Result<Self> {
         let root = crate::host_fs::canonicalize(path.as_ref()).map_err(UprivError::from)?;
-        crate::paths::validate_existing_vault_root(&root)?;
+        crate::paths::validate_data_folder(&root)?;
         Ok(Self { root })
     }
 
-    /// Use a vault-root path without requiring the marker (unit tests).
+    /// Use a data folder path without requiring the marker (unit tests).
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
@@ -909,7 +909,7 @@ impl VaultRoot {
 }
 
 /// Reject `..`, empty, separators, Windows reserved names / illegal chars, and controls
-/// so joins cannot escape the vault-root or create invalid OS paths.
+/// so joins cannot escape the data folder or create invalid OS paths.
 pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     let trimmed = name.trim();
     if !slug_id_is_valid(trimmed) {
@@ -1157,7 +1157,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
 
-    use crate::test_support::{vault_root_with, VaultSpec};
+    use crate::test_support::{data_folder_with, VaultSpec};
 
     /// A run finds the aside files of a file a crash left by looking beside it
     /// once, at its first save; it keeps knowing each one until it is gone,
@@ -1265,9 +1265,9 @@ mod tests {
     }
 
     #[test]
-    fn discovers_minimal_vault_root() {
-        let (_tmp, root) = vault_root_with(&[
-            VaultSpec::upriv_plain("plain-folder-demo", "Plain Folder Demo", 3),
+    fn discovers_minimal_data_folder() {
+        let (_tmp, root) = data_folder_with(&[
+            VaultSpec::plain_text("plain-folder-demo", "Plain Folder Demo", 3),
             VaultSpec::encrypted("my-encrypted-notes", "My Encrypted Notes", 4),
         ]);
         assert!(root.settings_path().host_is_file());
@@ -1290,15 +1290,15 @@ mod tests {
     #[test]
     fn a_folder_without_an_upriv_folder_is_no_data_folder() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!is_vault_root_marker(dir.path()));
-        let err = VaultRoot::discover(dir.path()).unwrap_err();
-        assert!(matches!(err, UprivError::VaultRootNotFound(_)));
+        assert!(!is_data_folder_marker(dir.path()));
+        let err = DataFolder::discover(dir.path()).unwrap_err();
+        assert!(matches!(err, UprivError::DataFolderNotFound(_)));
 
         crate::host_fs::write(dir.path().join(".upriv"), b"").unwrap();
-        assert!(!is_vault_root_marker(dir.path()));
+        assert!(!is_data_folder_marker(dir.path()));
         assert!(matches!(
-            VaultRoot::discover(dir.path()),
-            Err(UprivError::VaultRootNotFound(_))
+            DataFolder::discover(dir.path()),
+            Err(UprivError::DataFolderNotFound(_))
         ));
     }
 
@@ -1306,8 +1306,8 @@ mod tests {
     fn an_empty_upriv_folder_is_a_data_folder() {
         let dir = tempfile::tempdir().unwrap();
         crate::host_fs::create_dir_all(dir.path().join(".upriv")).unwrap();
-        assert!(is_vault_root_marker(dir.path()));
-        VaultRoot::discover(dir.path()).unwrap();
+        assert!(is_data_folder_marker(dir.path()));
+        DataFolder::discover(dir.path()).unwrap();
     }
 
     #[test]

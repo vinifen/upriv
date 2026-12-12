@@ -13,7 +13,10 @@ import {
 /** Explorer toggle icon and each toolbar action are this square. */
 export const TOOL_BUTTON_SIZE = 24;
 
-/** New and Import land in the selected folder, the selected file's folder, or the vault root. */
+/**
+ * New and Import land in the selected folder, the selected file's folder, or
+ * the vault's top folder.
+ */
 function explorerTargetPath(fm: FileManagerApi): string {
   const selected = fm.workspace.selectedPath;
   if (!selected || selected === "/") return "/";

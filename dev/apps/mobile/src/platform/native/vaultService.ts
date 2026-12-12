@@ -42,7 +42,7 @@ import { mountDeviceTrees } from "./deviceTrees";
 import { nativeFileNoticeFeed } from "./fileNoticeFeed";
 import { nativeTooNewStore } from "./tooNewStore";
 import { nativePickedTrees } from "./pickedTrees";
-import { checkTree } from "./safVaultRoot";
+import { checkTree } from "./safDataFolder";
 
 const contentIo: ContentTreeImportIo = {
   importRoom: (request) => rpcImportRoom(request),

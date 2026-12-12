@@ -21,7 +21,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{ImportBlockReason, Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{with_open_session, AttachState, DeferredWrites, Job, JobKind, OpenSession};
 use crate::store::{
     blobs_need_pack, child_logical_path, delete_empty_directory, delete_logical_path,
@@ -285,7 +285,7 @@ fn released(retired: impl IntoIterator<Item = RetiredFileChunks>) -> Vec<Release
         .collect()
 }
 
-/// The layout the file manager writes at the vault root. A layout file in a
+/// The layout the file manager writes in the vault's top folder. A layout file in a
 /// folder below is reserved too, but nothing writes it, so it is not held.
 fn is_root_layout(path: &str) -> bool {
     path == INTERNAL_WORKSPACE_FILE
@@ -524,7 +524,7 @@ fn seal_packed(session: &mut OpenSession, packed: &ChunkBlobMutation) -> Result<
     commit(session)
 }
 
-fn require_open(root: &VaultRoot, vault_id: &str) -> Result<std::path::PathBuf> {
+fn require_open(root: &DataFolder, vault_id: &str) -> Result<std::path::PathBuf> {
     let dir = root.vault_dir(vault_id)?;
     if !dir.host_is_dir() {
         return Err(UprivError::VaultNotFound(dir));
@@ -564,7 +564,7 @@ fn require_user_visible_logical(path: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn fs_tree_revision(root: &VaultRoot, vault_id: &str) -> Result<u64> {
+pub fn fs_tree_revision(root: &DataFolder, vault_id: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| Ok(session.tree_revision))
 }
@@ -620,7 +620,7 @@ pub struct PreviewFit {
 
 /// `vault_fs_preview_fits`. A system that does not report free RAM gets the read.
 pub fn fs_preview_fits(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     kind: PreviewKind,
@@ -683,7 +683,7 @@ fn with_folder_marks<T>(session: &OpenSession, read: impl FnOnce(FolderMarks<'_>
     }
 }
 
-pub fn fs_list(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<FsListing> {
+pub fn fs_list(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> Result<FsListing> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         let folders = with_folder_marks(session, |marks| {
@@ -697,7 +697,7 @@ pub fn fs_list(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<
     })
 }
 
-pub fn fs_search(root: &VaultRoot, vault_id: &str, query: &str) -> Result<FsSearch> {
+pub fn fs_search(root: &DataFolder, vault_id: &str, query: &str) -> Result<FsSearch> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         let (tree, truncated) = with_folder_marks(session, |marks| {
@@ -711,7 +711,7 @@ pub fn fs_search(root: &VaultRoot, vault_id: &str, query: &str) -> Result<FsSear
     })
 }
 
-pub fn fs_problems(root: &VaultRoot, vault_id: &str) -> Result<FsProblems> {
+pub fn fs_problems(root: &DataFolder, vault_id: &str) -> Result<FsProblems> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         Ok(FsProblems {
@@ -721,7 +721,7 @@ pub fn fs_problems(root: &VaultRoot, vault_id: &str) -> Result<FsProblems> {
     })
 }
 
-pub fn fs_stat(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<FsStat> {
+pub fn fs_stat(root: &DataFolder, vault_id: &str, ui_paths: &[String]) -> Result<FsStat> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         Ok(FsStat {
@@ -734,7 +734,7 @@ pub fn fs_stat(root: &VaultRoot, vault_id: &str, ui_paths: &[String]) -> Result<
 /// The whole tree of an open vault, listed folder by folder. Tests only: the
 /// explorer never asks for it.
 #[cfg(test)]
-pub(crate) fn fs_full_tree(root: &VaultRoot, vault_id: &str) -> Result<FileTreeNode> {
+pub(crate) fn fs_full_tree(root: &DataFolder, vault_id: &str) -> Result<FileTreeNode> {
     fn fill(
         index: &VaultIndex,
         root_name: &str,
@@ -785,7 +785,7 @@ pub(crate) fn fs_full_tree(root: &VaultRoot, vault_id: &str) -> Result<FileTreeN
     })
 }
 
-pub fn fs_read_file(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<Vec<u8>> {
+pub fn fs_read_file(root: &DataFolder, vault_id: &str, ui_path: &str) -> Result<Vec<u8>> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     with_open_session(&dir, |session| {
@@ -830,7 +830,7 @@ pub fn fs_read_file(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<V
 }
 
 pub fn fs_read_range(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     offset: u64,
@@ -894,7 +894,7 @@ pub fn fs_read_range(
 /// The root layout file is held in RAM instead (reads return it) and reaches
 /// `store/` with the next seal of any change, or at close. A crash loses the
 /// layout written since then, never a file.
-pub fn fs_write_file(root: &VaultRoot, vault_id: &str, ui_path: &str, data: &[u8]) -> Result<u64> {
+pub fn fs_write_file(root: &DataFolder, vault_id: &str, ui_path: &str, data: &[u8]) -> Result<u64> {
     if data.len() as u64 > VAULT_FS_MAX_INLINE_BYTES {
         return Err(UprivError::VaultFileTooLarge {
             path: std::path::PathBuf::from(ui_path),
@@ -938,7 +938,7 @@ pub fn fs_write_file(root: &VaultRoot, vault_id: &str, ui_path: &str, data: &[u8
 /// and that seal fails, the error is returned and the batch, this write
 /// included, stays pending for the next seal.
 pub fn fs_write_range(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     offset: u64,
@@ -1147,7 +1147,7 @@ fn seal_deferred(session: &mut OpenSession) -> Result<()> {
 /// `fsync`: of a file, of a folder, or of the whole volume. With nothing
 /// pending it touches no disk.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-pub fn fs_flush(root: &VaultRoot, vault_id: &str) -> Result<u64> {
+pub fn fs_flush(root: &DataFolder, vault_id: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         if session.deferred.is_some() {
@@ -1649,7 +1649,7 @@ fn import_timer_due(session: &OpenSession, now: Instant) -> Instant {
 /// stays staged until the batch's timer or [`fs_seal_staged_imports`]. The
 /// check and the seal hold the session lock together, so an import's workers
 /// that each finish a file at once seal a due wave once.
-pub(crate) fn fs_seal_staged_wave(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn fs_seal_staged_wave(root: &DataFolder, vault_id: &str) -> Result<()> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         if import_wave_due(session, Instant::now()) {
@@ -1660,7 +1660,7 @@ pub(crate) fn fs_seal_staged_wave(root: &VaultRoot, vault_id: &str) -> Result<()
 }
 
 /// Flush the blobs staged since the last seal, then write the index once.
-pub(crate) fn fs_seal_staged_imports(root: &VaultRoot, vault_id: &str) -> Result<u64> {
+pub(crate) fn fs_seal_staged_imports(root: &DataFolder, vault_id: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         if session.unsealed_imports == 0 {
@@ -1676,7 +1676,7 @@ pub(crate) fn fs_seal_staged_imports(root: &VaultRoot, vault_id: &str) -> Result
 /// folders this batch already ensured, so a deep tree does not rescan the
 /// index for every file or folder it is called for.
 pub(crate) fn fs_ensure_folder_path_staged(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     logical: &str,
     known: &mut HashSet<String>,
@@ -1713,7 +1713,7 @@ pub(crate) fn fs_ensure_folder_path_staged(
 /// [`stage_import`]). It is encrypted without holding the session lock, so
 /// other imports can encrypt at the same time.
 pub(crate) fn fs_write_staged(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     reader: &mut (impl Read + ?Sized),
@@ -1848,7 +1848,7 @@ fn import_destination(session: &OpenSession, parent: &str, name: &str) -> Result
 /// folder `parent_ui`, or the first free name there. Answers the path it
 /// took and the tree revision. See [`import_file_ahead`].
 pub(crate) fn fs_import_reader(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
@@ -1863,7 +1863,7 @@ pub(crate) fn fs_import_reader(
 
 /// Stream plaintext into the open session without the NDJSON inline size cap.
 pub fn fs_write_from_reader(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     reader: &mut (impl Read + ?Sized),
@@ -1954,7 +1954,7 @@ pub fn fs_write_from_reader(
 /// a chosen file sits in), no longer answers either: then the batch's source
 /// is gone (`ImportSourceGone`).
 pub fn fs_import_from_os_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     base_name: &str,
@@ -2002,7 +2002,7 @@ fn canonical_file(path: &Path) -> Result<PathBuf> {
         .map_err(|error| reject_unreadable(path, super::os_import::read_reason(&error)))
 }
 
-fn validate_import_os_path(root: &VaultRoot, vault_id: &str, os_path: &Path) -> Result<PathBuf> {
+fn validate_import_os_path(root: &DataFolder, vault_id: &str, os_path: &Path) -> Result<PathBuf> {
     if !os_path.is_absolute() {
         return Err(reject_unreadable(os_path, ImportBlockReason::Unreadable));
     }
@@ -2036,7 +2036,7 @@ fn validate_import_os_path(root: &VaultRoot, vault_id: &str, os_path: &Path) -> 
 /// large save with it, at the size it wrote in parts ([`fs_write_range`]), so
 /// that save is sealed before it returns. The unlocked folder resizes through
 /// [`fs_set_len`], which waits for the next seal.
-pub fn fs_truncate(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -> Result<u64> {
+pub fn fs_truncate(root: &DataFolder, vault_id: &str, ui_path: &str, size: u64) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     with_open_session(&dir, |session| {
@@ -2068,7 +2068,7 @@ pub fn fs_truncate(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -
 /// that flushes takes it out, unless the file was written again under its id
 /// first ([`VaultIndex::take_released`]).
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-pub fn fs_set_len(root: &VaultRoot, vault_id: &str, ui_path: &str, size: u64) -> Result<u64> {
+pub fn fs_set_len(root: &DataFolder, vault_id: &str, ui_path: &str, size: u64) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     require_user_visible_logical(&path)?;
@@ -2108,7 +2108,7 @@ fn file_size(index: &VaultIndex, path: &str) -> Result<u64> {
 /// Create the folder `ui_path` through the unlocked folder, staged for the
 /// next seal ([`defer_tree_change`]). The file manager's "New folder" is
 /// [`fs_create_folder`], which seals.
-pub fn fs_mkdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
+pub fn fs_mkdir(root: &DataFolder, vault_id: &str, ui_path: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     require_user_visible_logical(&path)?;
@@ -2126,7 +2126,7 @@ pub fn fs_mkdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> 
 /// file manager's New file, and a file an import writes in parts after it.
 /// Answers the path it took and the tree revision.
 pub fn fs_create_file(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     base_name: &str,
@@ -2162,7 +2162,7 @@ pub fn fs_create_file(
 /// "New file" is [`fs_create_file`], which picks a free name and seals.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn fs_create_named_file(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
@@ -2192,7 +2192,7 @@ pub fn fs_create_named_file(
 }
 
 pub fn fs_create_folder(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     base_name: &str,
@@ -2222,7 +2222,7 @@ pub fn fs_create_folder(
 /// (`Photos_2`); a missing folder is staged with the import (see
 /// [`stage_import`]). Answers the folder's path and the tree revision.
 pub fn fs_ensure_folder(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
@@ -2291,7 +2291,7 @@ fn top_most_changes(ui_paths: &[String]) -> Result<Vec<String>> {
         if path.is_empty() {
             return Err(UprivError::VaultStoreInvalid {
                 path: std::path::PathBuf::from("/"),
-                detail: "cannot change the vault root".into(),
+                detail: "cannot change the vault's top folder".into(),
             });
         }
         require_user_visible_logical(&path)?;
@@ -2344,7 +2344,7 @@ fn discard_pending_tree(session: &mut OpenSession, path: &str) {
 /// first; then what it let go of leaves the disk by the vault's Overwriting
 /// setting.
 pub fn fs_delete(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_paths: &[String],
     job_id: Option<&str>,
@@ -2384,13 +2384,13 @@ pub fn fs_delete(
 /// taken out once the batch seals, so OS file-manager deletes of many items
 /// seal once per batch rather than once per file.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-pub fn fs_unlink(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
+pub fn fs_unlink(root: &DataFolder, vault_id: &str, ui_path: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     if path.is_empty() {
         return Err(UprivError::VaultStoreInvalid {
             path: std::path::PathBuf::from("/"),
-            detail: "cannot change the vault root".into(),
+            detail: "cannot change the vault's top folder".into(),
         });
     }
     require_user_visible_logical(&path)?;
@@ -2410,13 +2410,13 @@ pub fn fs_unlink(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64>
 /// Remove an empty folder through the unlocked folder, staged for the next
 /// seal ([`defer_tree_change`]).
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
-pub fn fs_rmdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> {
+pub fn fs_rmdir(root: &DataFolder, vault_id: &str, ui_path: &str) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
     if path.is_empty() {
         return Err(UprivError::VaultStoreInvalid {
             path: std::path::PathBuf::from("/"),
-            detail: "cannot delete vault root".into(),
+            detail: "cannot delete the vault's top folder".into(),
         });
     }
     require_user_visible_logical(&path)?;
@@ -2428,7 +2428,7 @@ pub fn fs_rmdir(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<u64> 
 }
 
 pub fn fs_rename(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     new_name: &str,
@@ -2461,7 +2461,7 @@ pub struct FsMoved {
 /// move, so the tree stays as it was. Answers each top-most item's new path,
 /// in order (the same path when it already was in that folder).
 pub fn fs_move(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     from_ui: &[String],
     to_folder_ui: &str,
@@ -2493,7 +2493,7 @@ pub fn fs_move(
 
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub fn fs_relocate(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     from_ui: &str,
     to_folder_ui: &str,
@@ -2736,7 +2736,7 @@ pub struct UnclaimedFile {
 
 /// The unclaimed blobs of the open vault: files first, most recently changed
 /// first, then pieces, largest first.
-pub fn fs_unclaimed_list(root: &VaultRoot, vault_id: &str) -> Result<Vec<UnclaimedItem>> {
+pub fn fs_unclaimed_list(root: &DataFolder, vault_id: &str) -> Result<Vec<UnclaimedItem>> {
     let dir = require_open(root, vault_id)?;
     with_open_session(&dir, |session| {
         let mut items: Vec<UnclaimedItem> = session
@@ -2777,7 +2777,7 @@ pub fn fs_unclaimed_list(root: &VaultRoot, vault_id: &str) -> Result<Vec<Unclaim
 /// Returns where each one is now, as file manager paths, and the tree
 /// revision. A failed seal leaves every one unclaimed.
 pub fn fs_unclaimed_put_back(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     names: &[String],
 ) -> Result<(Vec<String>, u64)> {
@@ -2810,7 +2810,7 @@ pub fn fs_unclaimed_put_back(
 /// mode as `config.toml` says now ([`super::release::delete_unclaimed`]), as
 /// the job `job_id` when the file manager names one ([`as_file_delete`]).
 pub fn fs_unclaimed_delete(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     names: &[String],
     job_id: Option<&str>,
@@ -2839,7 +2839,7 @@ pub fn fs_unclaimed_delete(
 /// Where a logical item is in the OS, for Show in unlocked folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OsFolder {
-    /// In the plaintext folder of an open `upriv_plain` vault, or on the
+    /// In the plaintext folder of an open `plain_text` vault, or on the
     /// vault's mounted unlocked folder.
     Path(PathBuf),
     /// The unlocked folder attach still runs.
@@ -2850,7 +2850,7 @@ pub enum OsFolder {
 
 /// [`OsFolder`] of a logical item of an open vault. Creates nothing, and
 /// never extracts plaintext.
-pub fn fs_os_path(root: &VaultRoot, vault_id: &str, ui_path: &str) -> Result<OsFolder> {
+pub fn fs_os_path(root: &DataFolder, vault_id: &str, ui_path: &str) -> Result<OsFolder> {
     let dir = require_open(root, vault_id)?;
     let logical = logical(ui_path)?;
     with_open_session(&dir, |session| {
@@ -2873,7 +2873,7 @@ mod tests {
 
     use crate::host_fs::HostFsQuery;
     use crate::store::open_store;
-    use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, test_job_id, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
     #[test]
@@ -2980,7 +2980,7 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -2988,7 +2988,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn missing_workspace_snapshot_reads_as_empty() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3029,7 +3029,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn scratch_create_seals_welcome_readme_and_layout() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let readme = "# Welcome-note-plaintext\n";
         let workspace = "{\"format_version\":1,\"open_tabs\":[\"/README.md\"]}\n";
         crate::vault::create::create_vault_with_welcome(
@@ -3068,7 +3068,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn plain_create_has_no_welcome_readme() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3084,7 +3084,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_listing_holds_one_snapshot_with_the_session_revision() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3127,7 +3127,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn oversized_welcome_is_refused_before_the_folder_exists() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let readme = "x".repeat(crate::vault::WELCOME_FILE_MAX_BYTES + 1);
         let err = crate::vault::create::create_vault_with_welcome(
             &root,
@@ -3147,7 +3147,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn write_is_durable_before_close() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3499,7 +3499,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn write_from_reader_accepts_payload_over_inline_rpc_cap() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3527,7 +3527,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn write_from_reader_restores_index_when_a_later_read_fails() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3576,8 +3576,8 @@ mode = "encrypted_dir"
         assert_eq!(durable, b"generation-one");
     }
 
-    fn open_notes() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn open_notes() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -3591,7 +3591,7 @@ mode = "encrypted_dir"
 
     /// What a crash now would keep: the file as the sealed index on disk names
     /// it, read with the session keys so no unlock runs.
-    fn sealed_bytes(root: &VaultRoot, path: &str) -> Vec<u8> {
+    fn sealed_bytes(root: &DataFolder, path: &str) -> Vec<u8> {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let store = store_dir(session);
             let sealed = crate::store::open_index_under(&store, &session.keys)?;
@@ -3600,7 +3600,7 @@ mode = "encrypted_dir"
         .unwrap()
     }
 
-    fn pending_batch(root: &VaultRoot) -> Option<u64> {
+    fn pending_batch(root: &DataFolder) -> Option<u64> {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             Ok(session.deferred.as_ref().map(|pending| pending.batch))
         })
@@ -3608,7 +3608,7 @@ mode = "encrypted_dir"
     }
 
     /// Whether the sealed index on disk names `path`: what a crash now keeps.
-    fn sealed_has(root: &VaultRoot, path: &str) -> bool {
+    fn sealed_has(root: &DataFolder, path: &str) -> bool {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let sealed = crate::store::open_index_under(&store_dir(session), &session.keys)?;
             Ok(sealed.find(path).is_some())
@@ -3822,7 +3822,7 @@ mode = "encrypted_dir"
 
     /// The size the newest record of `path`'s blob gives, read the way a
     /// rebuild reads it.
-    fn recorded_size(root: &VaultRoot, path: &str) -> u64 {
+    fn recorded_size(root: &DataFolder, path: &str) -> u64 {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let (file_id, _, _) = session.index.find(path).unwrap().as_file().unwrap();
             let blob = crate::store::blob_path(store_dir(session), file_id)?;
@@ -3860,7 +3860,7 @@ mode = "encrypted_dir"
 
     /// Check that the newest record of every file of the closed vault
     /// describes it as its index does; returns how many files were checked.
-    fn every_file_ends_with_its_record(root: &VaultRoot) -> usize {
+    fn every_file_ends_with_its_record(root: &DataFolder) -> usize {
         let store = root.vault_store_dir("notes").unwrap();
         let opened = open_store(&store, b"pass-word-ok").unwrap();
         let mut files = 0;
@@ -3917,7 +3917,7 @@ mode = "encrypted_dir"
 
     const LAYOUT: &str = "/.upriv-workspace.json";
 
-    fn sealed_index_file(root: &VaultRoot) -> Vec<u8> {
+    fn sealed_index_file(root: &DataFolder) -> Vec<u8> {
         let store = root.vault_store_dir("notes").unwrap();
         crate::host_fs::read(
             store
@@ -3927,7 +3927,7 @@ mode = "encrypted_dir"
         .unwrap()
     }
 
-    fn blob_count(root: &VaultRoot) -> usize {
+    fn blob_count(root: &DataFolder) -> usize {
         fn count(dir: &Path) -> usize {
             crate::host_fs::read_dir(dir)
                 .unwrap()
@@ -4137,7 +4137,7 @@ mode = "encrypted_dir"
     }
 
     /// How many seals the open vault's index has had.
-    fn saves(root: &VaultRoot) -> u64 {
+    fn saves(root: &DataFolder) -> u64 {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             Ok(session.index.saves)
         })
@@ -4145,7 +4145,7 @@ mode = "encrypted_dir"
     }
 
     /// The size of the sealed primary index file, in KiB.
-    fn index_kib(root: &VaultRoot) -> u64 {
+    fn index_kib(root: &DataFolder) -> u64 {
         let index = root
             .vault_store_dir("notes")
             .unwrap()
@@ -4295,7 +4295,7 @@ mode = "encrypted_dir"
             for workers in [1, slots] {
                 for _ in 0..2 {
                     // Its close writes no backup, which the report would not time.
-                    let (_tmp, root) = vault_root_with(&[]);
+                    let (_tmp, root) = data_folder_with(&[]);
                     let config = crate::test_support::quiet_config("notes", "Notes");
                     create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
                     open_vault(&root, "notes", b"pass-word-ok").unwrap();
@@ -4344,7 +4344,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_from_os_path_streams_over_inline_cap() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -4427,7 +4427,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn short_reads_still_land_as_full_chunks() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -4466,7 +4466,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn parallel_imports_of_the_same_name_stay_distinct() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -4556,7 +4556,7 @@ mode = "encrypted_dir"
             }
         }
 
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -4604,7 +4604,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_batch_is_readable_after_close_seals_the_index() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -4647,7 +4647,7 @@ mode = "encrypted_dir"
         close_vault(&root, "notes").unwrap();
     }
 
-    fn sealed_index_names(root: &VaultRoot, path: &str) -> bool {
+    fn sealed_index_names(root: &DataFolder, path: &str) -> bool {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             crate::store::sealed_index_contains(&store_dir(session), &session.keys, path)
         })
@@ -4723,7 +4723,7 @@ mode = "encrypted_dir"
     }
 
     /// Hold the next import seal of the open notes vault until `next`.
-    fn pace_seals(root: &VaultRoot, next: Option<Instant>) {
+    fn pace_seals(root: &DataFolder, next: Option<Instant>) {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             session.next_paced_seal = next;
             Ok(())
@@ -4731,7 +4731,7 @@ mode = "encrypted_dir"
         .unwrap();
     }
 
-    fn paced_seal(root: &VaultRoot) -> Option<Instant> {
+    fn paced_seal(root: &DataFolder) -> Option<Instant> {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             Ok(session.next_paced_seal)
         })
@@ -4740,7 +4740,7 @@ mode = "encrypted_dir"
 
     /// When the pending batch's timer seals it, as the batch and the timer
     /// table each say.
-    fn batch_due(root: &VaultRoot) -> (Option<Instant>, Option<Instant>) {
+    fn batch_due(root: &DataFolder) -> (Option<Instant>, Option<Instant>) {
         let dir = root.vault_dir("notes").unwrap();
         let pending = with_open_session(&dir, |session| {
             Ok(session.deferred.as_ref().map(|pending| pending.due))
@@ -4756,7 +4756,7 @@ mode = "encrypted_dir"
 
     /// Import each name as a file holding its name, the way a vault import
     /// does: stage it, then seal the wave when it is due.
-    fn import_files(root: &VaultRoot, names: &[String]) {
+    fn import_files(root: &DataFolder, names: &[String]) {
         for name in names {
             let mut body = name.as_bytes();
             fs_write_staged(root, "notes", &format!("/{name}"), &mut body).unwrap();
@@ -5132,7 +5132,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn staged_imports_seal_once_and_stay_readable() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -5180,7 +5180,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_full_import_wave_is_sealed_before_the_importer_returns() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -5233,7 +5233,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn os_path_requires_open_session_and_a_mount() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -5443,7 +5443,7 @@ mode = "encrypted_dir"
     }
 
     /// The blob of `path` in the open vault `notes`.
-    fn blob_of(root: &VaultRoot, path: &str) -> PathBuf {
+    fn blob_of(root: &DataFolder, path: &str) -> PathBuf {
         with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let (file_id, _, _) = session
                 .index
@@ -5465,7 +5465,7 @@ mode = "encrypted_dir"
     }
 
     /// The mark the explorer shows on `name` at the root of `notes`.
-    fn tree_mark(root: &VaultRoot, name: &str) -> Option<FileProblem> {
+    fn tree_mark(root: &DataFolder, name: &str) -> Option<FileProblem> {
         fs_full_tree(root, "notes")
             .unwrap()
             .children
@@ -5552,7 +5552,7 @@ mode = "encrypted_dir"
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
         let old_blob = blob_of(&root, "a.txt");
         let old_id = old_blob.file_stem().unwrap().to_str().unwrap().to_string();
-        let released = |root: &VaultRoot| {
+        let released = |root: &DataFolder| {
             with_open_session(&root.vault_dir("notes").unwrap(), |session| {
                 Ok(session
                     .index
@@ -5666,7 +5666,7 @@ mode = "encrypted_dir"
     /// `a.txt` sealed, then `b.txt` saved by a close whose index never landed
     /// in either file: the record its blob carries and the backup of that
     /// close still name it. Leaves the vault closed.
-    fn lose_the_last_index(root: &VaultRoot) {
+    fn lose_the_last_index(root: &DataFolder) {
         fs_write_file(root, "notes", "/a.txt", b"first").unwrap();
         close_vault(root, "notes").unwrap();
         let index_dir = root

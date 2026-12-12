@@ -25,7 +25,7 @@ enum Held {
 pub(super) struct ImportNames {
     /// The import's top is the vault's top folder, the only one where the
     /// seed's name is Upriv's.
-    at_vault_root: bool,
+    at_vault_top: bool,
     /// What each folder of the import holds, by its path (`""` the top).
     held: HashMap<String, HashMap<String, Held>>,
     /// Each folder an archive names, by its path in the archive.
@@ -35,9 +35,9 @@ pub(super) struct ImportNames {
 }
 
 impl ImportNames {
-    pub(super) fn new(at_vault_root: bool) -> Self {
+    pub(super) fn new(at_vault_top: bool) -> Self {
         Self {
-            at_vault_root,
+            at_vault_top,
             held: HashMap::new(),
             folders: HashMap::new(),
             renamed: 0,
@@ -99,11 +99,11 @@ impl ImportNames {
     }
 
     fn place(&mut self, parent: &str, name: &str, kind: Held) -> String {
-        let at_vault_root = self.at_vault_root;
+        let at_vault_top = self.at_vault_top;
         let held = self.held.entry(parent.to_string()).or_default();
         let leaf = first_free(name, kind == Held::Folder, |candidate| {
             let path = join_name(parent, candidate);
-            if is_upriv_name(&path) && (at_vault_root || path != SEED_LOGICAL_PATH) {
+            if is_upriv_name(&path) && (at_vault_top || path != SEED_LOGICAL_PATH) {
                 return true;
             }
             // A folder joins the folder of its name; anything else held there

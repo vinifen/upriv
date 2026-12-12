@@ -138,7 +138,7 @@ pub(crate) fn note<T>(path: &Path, file: FileKind, reads_up_to: u32, read: Resul
 /// the data folder list at `list` when it is noted: what the list and the
 /// resolve answer. With no data folder in use (`root` `None`), only the list.
 pub fn too_new_files(root: Option<&Path>, list: Option<&Path>) -> Vec<TooNewFile> {
-    let upriv = root.map(|root| crate::paths::VaultRoot::new(root).upriv_dir());
+    let upriv = root.map(|root| crate::paths::DataFolder::new(root).upriv_dir());
     crate::session::lock_table(&FILES)
         .iter()
         .filter(|(path, _)| {

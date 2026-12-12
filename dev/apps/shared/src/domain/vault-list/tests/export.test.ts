@@ -240,17 +240,17 @@ describe("vaultCanExport", () => {
     expect(
       vaultCanExport(
         vaultListItemFixture({
-          storageMode: "encrypted_dir",
+          storageMode: "encrypted",
           session: "open",
         }),
       ),
     ).toBe(false);
   });
 
-  it("allows upriv_plain vaults", () => {
-    expect(
-      vaultCanExport(vaultListItemFixture({ storageMode: "upriv_plain", session: null })),
-    ).toBe(true);
+  it("allows plain_text vaults", () => {
+    expect(vaultCanExport(vaultListItemFixture({ storageMode: "plain_text", session: null }))).toBe(
+      true,
+    );
   });
 
   it("blocks closing vaults", () => {

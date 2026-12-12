@@ -7,7 +7,7 @@ export interface StorageChangeResult {
   storage: VaultStorage;
 }
 
-const MODES = new Set<StorageMode>(["encrypted_dir", "upriv_plain"]);
+const MODES = new Set<StorageMode>(["encrypted", "plain_text"]);
 const PLAIN_FILES = new Set<PlainFiles>(["chosen", "whole"]);
 
 /** A `vault_change_storage` answer, or `null` when it names no storage value. */
@@ -40,7 +40,7 @@ export function storageChangeReportLines(outcome: {
 }): KeyChangeReportLine[] | null {
   const { result } = outcome;
   if (!result) return outcome.stopped ? [{ key: "vault.change_storage.stopped" }] : null;
-  if (result.storage.mode === "encrypted_dir") {
+  if (result.storage.mode === "encrypted") {
     return [{ key: "vault.change_storage.success_encrypted" }];
   }
   return [

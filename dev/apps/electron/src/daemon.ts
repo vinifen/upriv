@@ -64,11 +64,11 @@ function resolveDaemonBinary(): string {
 }
 
 /** Dev workspace (`…/upriv/dev`) — Electron `dist/` → `../../..`. */
-function resolveDevDefaultRootAnchor(): string {
+function resolveDevDefaultDataFolderAnchor(): string {
   const anchor = path.resolve(__dirname, "../../..");
   if (!fs.existsSync(anchor)) {
     console.warn(
-      `[upriv-daemon] UPRIV_DEFAULT_ROOT_ANCHOR candidate missing: ${anchor} (check tsc outDir layout)`,
+      `[upriv-daemon] UPRIV_DEFAULT_DATA_FOLDER_ANCHOR candidate missing: ${anchor} (check tsc outDir layout)`,
     );
   }
   return anchor;
@@ -170,8 +170,8 @@ function daemonEnv(): NodeJS.ProcessEnv {
     "LC_ALL",
     "TEMP",
     "TMP",
-    "UPRIV_VAULT_ROOT",
-    "UPRIV_DEFAULT_ROOT_ANCHOR",
+    "UPRIV_DATA_FOLDER",
+    "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
     "UPRIV_DISTRIBUTION",
     // AppImageKit — portable root is beside the .AppImage file, not the FUSE mount.
     "APPIMAGE",
@@ -245,18 +245,18 @@ function daemonEnv(): NodeJS.ProcessEnv {
       env.UPRIV_DEV = "1";
     }
     env.UPRIV_DISTRIBUTION = "dev";
-    if (!env.UPRIV_DEFAULT_ROOT_ANCHOR) {
-      env.UPRIV_DEFAULT_ROOT_ANCHOR = resolveDevDefaultRootAnchor();
+    if (!env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR) {
+      env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR = resolveDevDefaultDataFolderAnchor();
     }
-  } else if (!env.UPRIV_DEFAULT_ROOT_ANCHOR) {
+  } else if (!env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR) {
     // App home owns `.upriv-data-folders.toml` (the data folder list) and is Default for every
     // distribution. Distribution only affects UI copy and how Default is searched.
 
     // macOS packaged: always installed (Application Support). No portable-beside-.app.
     if (process.platform === "darwin") {
       env.UPRIV_DISTRIBUTION = "installed";
-      env.UPRIV_DEFAULT_ROOT_ANCHOR = resolveUserDataAppHome();
-      cleanupWriteProbes(env.UPRIV_DEFAULT_ROOT_ANCHOR);
+      env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR = resolveUserDataAppHome();
+      cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
     } else {
       let candidate: string;
       const portableDir = process.env.PORTABLE_EXECUTABLE_DIR?.trim();
@@ -284,8 +284,8 @@ function daemonEnv(): NodeJS.ProcessEnv {
         // AppImage and the portable exe keep the data folder beside the program
         // when that folder is writable. A read-only folder falls back to user data.
         env.UPRIV_DISTRIBUTION = "portable";
-        env.UPRIV_DEFAULT_ROOT_ANCHOR = resolveWritableAppHome(candidate);
-        cleanupWriteProbes(env.UPRIV_DEFAULT_ROOT_ANCHOR);
+        env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR = resolveWritableAppHome(candidate);
+        cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
       } else {
         // NSIS, .deb, and any other packaged install. A writable per-user
         // install directory is still an install: uninstall deletes it, so the
@@ -297,12 +297,12 @@ function daemonEnv(): NodeJS.ProcessEnv {
             : { anchor: userData, notice: null, noticePath: null };
         env.UPRIV_DISTRIBUTION =
           path.resolve(relocated.anchor) === path.resolve(userData) ? "installed" : "portable";
-        env.UPRIV_DEFAULT_ROOT_ANCHOR = relocated.anchor;
+        env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR = relocated.anchor;
         if (relocated.notice && relocated.noticePath) {
           env.UPRIV_VAULT_RELOCATE_NOTICE = relocated.notice;
           env.UPRIV_VAULT_RELOCATE_PATH = relocated.noticePath;
         }
-        cleanupWriteProbes(env.UPRIV_DEFAULT_ROOT_ANCHOR);
+        cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
       }
     }
   } else if (!env.UPRIV_DISTRIBUTION) {
@@ -310,9 +310,9 @@ function daemonEnv(): NodeJS.ProcessEnv {
     // Portable is the product default (USB/HD-first). Only mark installed when the
     // anchor already matches the OS user-data home (installed-like layout).
     const userData = resolveUserDataAppHome();
-    const anchor = path.resolve(env.UPRIV_DEFAULT_ROOT_ANCHOR);
+    const anchor = path.resolve(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
     env.UPRIV_DISTRIBUTION = anchor === path.resolve(userData) ? "installed" : "portable";
-    cleanupWriteProbes(env.UPRIV_DEFAULT_ROOT_ANCHOR);
+    cleanupWriteProbes(env.UPRIV_DEFAULT_DATA_FOLDER_ANCHOR);
   }
   return env;
 }

@@ -1565,7 +1565,7 @@ export function useVaultLifecycleActions({
       }
       void (async () => {
         try {
-          const destination = await rpcVaultUnlockedDestination(vault.id, "upriv_plain");
+          const destination = await rpcVaultUnlockedDestination(vault.id, "plain_text");
           switch (destination.outcome) {
             case "unset":
               setPlaceVaultId(vault.id);

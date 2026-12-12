@@ -7,7 +7,7 @@ import { useAttachWhenFoldersTurnOn } from "../useAttachWhenFoldersTurnOn";
 function vault(
   id: string,
   session: VaultListItem["session"],
-  storageMode: VaultListItem["storageMode"] = "encrypted_dir",
+  storageMode: VaultListItem["storageMode"] = "encrypted",
 ): VaultListItem {
   return { id, session, storageMode } as VaultListItem;
 }
@@ -16,7 +16,7 @@ const VAULTS = {
   current: [
     vault("notes", "open"),
     vault("photos", null),
-    vault("plain", "open", "upriv_plain"),
+    vault("plain", "open", "plain_text"),
     vault("leaving", "closing"),
   ],
 };

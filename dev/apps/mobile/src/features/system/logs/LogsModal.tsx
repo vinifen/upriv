@@ -6,7 +6,7 @@ import {
   MODAL_CLOSE_MS,
   parseLogLine,
   logSeqRange,
-  shouldBumpVaultRootEpoch,
+  shouldBumpDataFolderEpoch,
   sortLogFilesNewestFirst,
   type AppLogFile,
   type ParsedLogLine,
@@ -43,7 +43,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
   const { t, locale } = useTranslation();
   const { colors, typography } = useTheme();
   const logService = useLogService();
-  const { reportVaultRootIntegrityFailure } = useAppSettingsContext();
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
 
   const [files, setFiles] = useState<AppLogFile[]>([]);
@@ -179,16 +179,16 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
 
   useEffect(() => {
     if (!open || !listFailed || loadError == null) return;
-    if (shouldBumpVaultRootEpoch(loadError)) {
+    if (shouldBumpDataFolderEpoch(loadError)) {
       if (rootIntegrityHandled.current) return;
       rootIntegrityHandled.current = true;
-      void reportVaultRootIntegrityFailure(loadError).then(() => {
+      void reportDataFolderIntegrityFailure(loadError).then(() => {
         onClose();
       });
       return;
     }
     showToast(t(mobileErrorI18nKey(loadError, "toast.logs_load_failed")));
-  }, [listFailed, loadError, onClose, open, reportVaultRootIntegrityFailure, showToast, t]);
+  }, [listFailed, loadError, onClose, open, reportDataFolderIntegrityFailure, showToast, t]);
 
   useEffect(() => {
     setSelected((current) => {
@@ -392,7 +392,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
       </ModalFooterActions>
     ) : undefined;
 
-  const integrityHideEmpty = shouldBumpVaultRootEpoch(loadError);
+  const integrityHideEmpty = shouldBumpDataFolderEpoch(loadError);
 
   return (
     <Modal

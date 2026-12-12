@@ -33,7 +33,7 @@ const NOTES = {
   id: "notes",
   displayName: "Notes",
   session: "opening",
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
 } as unknown as VaultListItem;
 
 function show(work: VaultRowWork | null, pipelineStep = 0) {

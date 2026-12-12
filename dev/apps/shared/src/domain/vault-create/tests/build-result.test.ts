@@ -8,7 +8,7 @@ describe("buildCreateVaultResult", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([1, 2], {
         displayName: "My Vault",
-        storage: { mode: "upriv_plain", plain_files: "chosen" },
+        storage: { mode: "plain_text", plain_files: "chosen" },
         security: {
           overwrite: "keys",
           hide_sizes: true,
@@ -18,8 +18,8 @@ describe("buildCreateVaultResult", () => {
     );
 
     expect(result.vaultId).toBe("my-vault");
-    expect(result.storageMode).toBe("upriv_plain");
-    expect(result.settings.storage.mode).toBe("upriv_plain");
+    expect(result.storageMode).toBe("plain_text");
+    expect(result.settings.storage.mode).toBe("plain_text");
     expect(result.settings.vault.display_name).toBe("My Vault");
     expect(result.kdf).toEqual({ memoryMib: 256, passes: 8 });
     expect(result.settings.vault.order).toBe(3);

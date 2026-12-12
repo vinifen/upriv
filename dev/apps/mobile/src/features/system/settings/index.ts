@@ -4,4 +4,4 @@ export {
   useOptionalPasswordSettings,
 } from "./AppSettingsContext";
 export { SettingsPersistErrorToast } from "./SettingsPersistErrorToast";
-export { VaultRootGate } from "./VaultRootGate";
+export { DataFolderGate } from "./DataFolderGate";

@@ -9,7 +9,7 @@ import type {
 } from "../dataFolderExportTypes";
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("@/platform/services", () => ({ useVaultRootService: () => ({}) }));
+vi.mock("@/platform/services", () => ({ useDataFolderService: () => ({}) }));
 
 const SWITCH = "modal.data_folder_export.include_backups";
 const OUTSIDE = "modal.data_folder_export.outside_backups";

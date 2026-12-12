@@ -1,5 +1,5 @@
 import { rpcDeviceTrees } from "@/lib/rpc";
-import { mountTree } from "./safVaultRoot";
+import { mountTree } from "./safDataFolder";
 
 /** The trees this phone's rows name, as last mounted. */
 const listed = new Set<string>();

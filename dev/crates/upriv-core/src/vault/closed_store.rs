@@ -25,7 +25,7 @@ use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::runtime_state::refuse_if_held_elsewhere;
 use crate::session::{
     check_unlock_allowed, counts_as_failed_unlock, ensure_vault_session_closed,
@@ -404,7 +404,7 @@ pub(crate) fn steady(
 /// checks every change makes ([`lock_closed_vault`]), and with no password
 /// change pending: only an open and a rebuild settle one.
 pub(crate) fn with_closed_vault<T>(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     work: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
@@ -420,7 +420,7 @@ pub(crate) fn with_closed_vault<T>(
 /// a newer Upriv wrote, the vault closed and not held by another app, no
 /// plain-text folder left, no delete started.
 pub(crate) fn lock_closed_vault<T>(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     work: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {

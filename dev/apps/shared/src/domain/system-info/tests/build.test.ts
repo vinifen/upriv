@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InfoTranslate } from "../../info";
 import { createDefaultAppSettings } from "../../app-settings";
-import { DATA_FOLDER_LIST_FILE } from "../../vault-root";
+import { DATA_FOLDER_LIST_FILE } from "../../data-folder";
 import { buildSystemInfoSections } from "../build";
 import type { SystemInfoSnapshot } from "../types";
 
@@ -16,7 +16,7 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
     device: { id: HERE, system: "linux", os: "Ubuntu 24.04.5 LTS" },
     osNames: { [HERE]: "Ubuntu 24.04.5 LTS" },
     root: { status: "found", rootPath: "/data", source: "row", fileNotices: [], tooNew: [] },
-    dataFolders: {
+    dataFolderList: {
       osNames: {},
       groups: {
         [HERE]: {
@@ -116,8 +116,8 @@ describe("buildSystemInfoSections", () => {
   it("names the data folder in use and counts this device's rows", () => {
     const byId = fields(buildSystemInfoSections(snapshot(), t));
     expect(byId.data_folder_in_use.value).toBe("USB");
-    expect(byId.root_path.openPath).toBe("/data");
-    expect(byId.root_source.value).toBe("modal.info.value.root_source.row");
+    expect(byId.data_folder_path.openPath).toBe("/data");
+    expect(byId.data_folder_source.value).toBe("modal.info.value.data_folder_source.row");
     expect(byId.rows_here.value).toBe(
       'modal.info.value.rows_here {"data":1,"unlocked":0,"backups":0}',
     );
@@ -138,7 +138,7 @@ describe("buildSystemInfoSections", () => {
         t,
       ),
     );
-    expect(byId.data_folder_in_use.value).toBe("modal.info.value.root_source.explicit");
+    expect(byId.data_folder_in_use.value).toBe("modal.info.value.data_folder_source.explicit");
   });
 
   it("names the unlocked and backup folders in use", () => {
@@ -183,7 +183,7 @@ describe("buildSystemInfoSections", () => {
         snapshot({
           root: {
             status: "needs_setup",
-            defaultRootAnchor: "/app",
+            defaultDataFolderAnchor: "/app",
             distribution: "dev",
             ended: [],
             fileNotices: [],
@@ -193,8 +193,8 @@ describe("buildSystemInfoSections", () => {
         t,
       ),
     );
-    expect(byId.root_status.value).toBe("modal.info.value.root_status.needs_setup");
-    expect(byId.root_path).toBeUndefined();
+    expect(byId.data_folder_status.value).toBe("modal.info.value.data_folder_status.needs_setup");
+    expect(byId.data_folder_path).toBeUndefined();
   });
 
   it("attaches open paths for absolute locations", () => {
@@ -208,7 +208,7 @@ describe("buildSystemInfoSections", () => {
   it("shows each part core has not answered yet as loading, and the rest at once", () => {
     const byId = fields(
       buildSystemInfoSections(
-        snapshot({ app: null, device: null, root: null, dataFolders: null }),
+        snapshot({ app: null, device: null, root: null, dataFolderList: null }),
         t,
       ),
     );
@@ -216,7 +216,7 @@ describe("buildSystemInfoSections", () => {
       "version",
       "device_name",
       "data_folder_in_use",
-      "root_status",
+      "data_folder_status",
       "rows_here",
       "unlocked_folder_in_use",
       "app_home",
@@ -230,10 +230,10 @@ describe("buildSystemInfoSections", () => {
   });
 
   it("fills the version as soon as it lands, before the data folder answers", () => {
-    const byId = fields(buildSystemInfoSections(snapshot({ root: null, dataFolders: null }), t));
+    const byId = fields(buildSystemInfoSections(snapshot({ root: null, dataFolderList: null }), t));
     expect(byId.version.value).toBe("0.1.0-beta");
     expect(byId.version.loading).toBeUndefined();
-    expect(byId.root_status.loading).toBe(true);
+    expect(byId.data_folder_status.loading).toBe(true);
   });
 
   it("shows the size of the data folder in use, loading on its own while it is measured", () => {
@@ -244,7 +244,7 @@ describe("buildSystemInfoSections", () => {
       buildSystemInfoSections(snapshot({ dataFolderBytes: "measuring" }), t),
     );
     expect(measuring.data_folder_size.loading).toBe(true);
-    expect(measuring.root_path.loading).toBeUndefined();
+    expect(measuring.data_folder_path.loading).toBeUndefined();
     expect(measuring.rows_here.loading).toBeUndefined();
 
     const failed = fields(buildSystemInfoSections(snapshot({ dataFolderBytes: null }), t));
@@ -299,7 +299,7 @@ describe("buildSystemInfoSections", () => {
         snapshot({
           root: {
             status: "needs_setup",
-            defaultRootAnchor: "/app",
+            defaultDataFolderAnchor: "/app",
             distribution: "dev",
             ended: [],
             fileNotices: [],

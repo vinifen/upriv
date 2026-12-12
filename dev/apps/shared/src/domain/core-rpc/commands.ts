@@ -30,9 +30,9 @@ export const CORE_RPC_COMMANDS = {
    * does). Finding the one in use lost ends the vaults still open there,
    * and both answers name them (`ended`).
    */
-  VAULT_ROOT_RESOLVE: "vault_root_resolve",
+  DATA_FOLDER_RESOLVE: "data_folder_resolve",
   /** The starting folder of Add folder's picker on desktop. */
-  VAULT_ROOT_SUGGESTED_CUSTOM_PATH: "vault_root_suggested_custom_path",
+  DATA_FOLDER_SUGGESTED_PATH: "data_folder_suggested_path",
   /** The data folder list: every device's group, and where Default is. */
   DATA_FOLDER_LIST: "data_folder_list",
   /**

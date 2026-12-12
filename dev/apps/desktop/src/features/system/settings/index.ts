@@ -5,5 +5,5 @@ export {
   useAppSettingsContext,
   useOptionalPasswordSettings,
 } from "./AppSettingsContext";
-export { VaultRootGate } from "./VaultRootGate";
-export { VaultRootDataFolderModal } from "./VaultRootDataFolderModal";
+export { DataFolderGate } from "./DataFolderGate";
+export { DataFolderModal } from "./DataFolderModal";

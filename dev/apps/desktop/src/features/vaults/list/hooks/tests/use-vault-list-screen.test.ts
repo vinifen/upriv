@@ -107,23 +107,23 @@ const mocks = vi.hoisted(() => {
       settings: null as unknown,
       patchSettings: vi.fn(async () => undefined),
       showHiddenVaultsSession: false,
-      reportVaultRootIntegrityFailure: vi.fn(),
+      reportDataFolderIntegrityFailure: vi.fn(),
       settingsOnDisk: true,
-      vaultRootEpoch: 0,
+      dataFolderEpoch: 0,
     },
   };
 });
 
 vi.mock("@/platform/services", () => ({
   useBackupService: () => mocks.backupService,
-  useDataFolderService: () => mocks.empty,
+  useDataFolderExportService: () => mocks.empty,
   useJobService: () => mocks.jobs,
   useVaultGroupService: () => mocks.groups,
   useLogService: () => mocks.empty,
   useVaultLifecycleService: () => mocks.lifecycleService,
   useVaultSecurityService: () => mocks.empty,
   useVaultService: () => mocks.vaultService,
-  useVaultRootService: () => mocks.empty,
+  useDataFolderService: () => mocks.empty,
 }));
 vi.mock("@/features/system/settings", () => ({
   useAppSettingsContext: () => mocks.settings,
@@ -153,7 +153,7 @@ const NOTES: VaultListItem = {
   id: "notes",
   displayName: "Notes",
   session: null,
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };

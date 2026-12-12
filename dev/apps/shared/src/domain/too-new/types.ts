@@ -18,7 +18,7 @@ export type TooNewFileKind =
   /** A vault's header files. */
   | "header";
 
-/** One file of `tooNew`, as `vault_list` and `vault_root_resolve` answer it. */
+/** One file of `tooNew`, as `vault_list` and `data_folder_resolve` answer it. */
 export interface TooNewFile {
   file: TooNewFileKind;
   /** The vault a vault's file belongs to. */

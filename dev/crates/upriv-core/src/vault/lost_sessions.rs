@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{abandon_session, busy_vault_dirs, lock_table, open_session_names};
 
 /// The data folder in use, as its sessions name it.
@@ -33,8 +33,8 @@ pub(crate) fn data_folder_entered(root: &Path) -> bool {
 /// Record the folder in use. Returns true on first entry, a switch or a return
 /// after a loss. Two different phone grants can be mounted at the same path.
 pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
-    let vaults = VaultRoot::new(root).vaults_dir();
-    let tree = if root == Path::new(crate::host_fs::SAF_VAULT_ROOT) {
+    let vaults = DataFolder::new(root).vaults_dir();
+    let tree = if root == Path::new(crate::host_fs::SAF_DATA_FOLDER) {
         crate::paths::selected_folder()
             .ok()
             .and_then(|path| path.to_str().map(crate::host_fs::tree_root))
@@ -60,7 +60,7 @@ pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
 
 /// Key for in-memory records only. Never use this path for I/O.
 pub(super) fn vault_key(dir: &Path) -> Option<PathBuf> {
-    match dir.strip_prefix(crate::host_fs::SAF_VAULT_ROOT) {
+    match dir.strip_prefix(crate::host_fs::SAF_DATA_FOLDER) {
         Ok(relative) => Some(lock_table(&IN_USE).as_ref()?.tree.as_ref()?.join(relative)),
         Err(_) => Some(dir.to_path_buf()),
     }
@@ -146,7 +146,7 @@ pub(crate) fn forget_data_folder_in_use() {
 mod tests {
     use super::*;
     use crate::session::is_vault_open_at;
-    use crate::test_support::{vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, FAST_KDF};
     use crate::vault::{create_vault, open_vault};
 
     /// A data folder holding the vault `id`, open: the data folder's root
@@ -155,10 +155,10 @@ mod tests {
         id: &str,
         name: &str,
     ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let config = toml::from_str(&format!(
             "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n\
-             [storage]\nmode = \"encrypted_dir\"\n"
+             [storage]\nmode = \"encrypted\"\n"
         ))
         .unwrap();
         create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn a_seal_is_scoped_to_the_phone_tree_even_with_the_same_mount_and_id() {
         let _turn = one_data_folder_at_a_time();
-        let root = VaultRoot::new(crate::host_fs::SAF_VAULT_ROOT);
+        let root = DataFolder::new(crate::host_fs::SAF_DATA_FOLDER);
         let dir = root.vault_dir("notes").unwrap();
         let mount = |uri: &str| {
             *lock_table(&IN_USE) = Some(InUse {

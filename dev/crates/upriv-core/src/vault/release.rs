@@ -503,7 +503,7 @@ fn log_count(vault_id: &str, event: &str, count: usize) {
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::paths::{VaultRoot, ERASING_DIR_NAME, STORE_DIR_NAME};
+    use crate::paths::{DataFolder, ERASING_DIR_NAME, STORE_DIR_NAME};
     #[cfg(unix)]
     use crate::session::stop_job;
     use crate::session::with_open_session;
@@ -597,28 +597,28 @@ mod tests {
         out
     }
 
-    fn vault_dir(root: &VaultRoot) -> PathBuf {
+    fn vault_dir(root: &DataFolder) -> PathBuf {
         root.vault_dir("notes").unwrap()
     }
 
     #[cfg(unix)]
-    fn erasing(root: &VaultRoot) -> PathBuf {
+    fn erasing(root: &DataFolder) -> PathBuf {
         vault_dir(root).join(ERASING_DIR_NAME)
     }
 
-    fn node_of(root: &VaultRoot, path: &str) -> VaultNode {
+    fn node_of(root: &DataFolder, path: &str) -> VaultNode {
         with_open_session(&vault_dir(root), |session| {
             Ok(session.index.find(path).unwrap().clone())
         })
         .unwrap()
     }
 
-    fn blob_of(root: &VaultRoot, node: &VaultNode) -> PathBuf {
+    fn blob_of(root: &DataFolder, node: &VaultNode) -> PathBuf {
         let store = root.vault_store_dir("notes").unwrap();
         blob_path(&store, node.as_file().unwrap().0).unwrap()
     }
 
-    fn released_names(root: &VaultRoot) -> Vec<String> {
+    fn released_names(root: &DataFolder) -> Vec<String> {
         with_open_session(&vault_dir(root), |session| {
             Ok(session
                 .index
@@ -633,7 +633,7 @@ mod tests {
     /// `a.bin`, three full pieces and a short one, written and sealed with
     /// its record. Returns its node, its blob, and the blob's bytes.
     #[cfg(unix)]
-    fn sealed_file(root: &VaultRoot) -> (VaultNode, PathBuf, Vec<u8>) {
+    fn sealed_file(root: &DataFolder) -> (VaultNode, PathBuf, Vec<u8>) {
         fs_write_file(root, "notes", "/a.bin", &patterned(3 * CHUNK + 1000, 1)).unwrap();
         let node = node_of(root, "a.bin");
         let blob = blob_of(root, &node);
@@ -836,7 +836,7 @@ mod tests {
     /// `unclaimed/`, named by that record. Returns its name there and the file
     /// the record names.
     #[cfg(unix)]
-    fn unclaimed_file(root: &VaultRoot, path: &str) -> (String, VaultNode) {
+    fn unclaimed_file(root: &DataFolder, path: &str) -> (String, VaultNode) {
         close_vault(root, "notes").unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         let mut opened = open_store(&store, PW).unwrap();
@@ -1188,8 +1188,8 @@ mod tests {
             blob_file_id, header_opens, index_opens, VaultHeader, INDEX_COPY_FILE_NAME,
             INDEX_DIR_NAME, INDEX_FILE_NAME,
         };
-        use crate::test_support::{quiet_config, vault_root_with};
-        let (tmp, root) = vault_root_with(&[]);
+        use crate::test_support::{data_folder_with, quiet_config};
+        let (tmp, root) = data_folder_with(&[]);
         let mut config = quiet_config("notes", "Notes");
         config.backup.enabled = true;
         config.backup.keep_last = 1;

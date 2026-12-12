@@ -5,7 +5,7 @@ import { useExportFolder } from "../useExportFolder";
 
 const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<string | null>>();
 
-vi.mock("@/platform/services", () => ({ useVaultRootService: () => ({ pickFolder }) }));
+vi.mock("@/platform/services", () => ({ useDataFolderService: () => ({ pickFolder }) }));
 
 const TITLE = "Save the vault .zip in";
 

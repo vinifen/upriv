@@ -8,7 +8,7 @@ const listVaults = vi.fn<() => Promise<VaultListItem[]>>();
 const listGroups = vi.fn<() => Promise<VaultGroup[]>>();
 const settings = vi.hoisted(() => ({
   reloadSettings: vi.fn(async () => undefined),
-  vaultRootEpoch: 0,
+  dataFolderEpoch: 0,
 }));
 
 vi.mock("@/platform/services", () => ({
@@ -46,7 +46,7 @@ afterEach(() => {
   listVaults.mockReset();
   listGroups.mockReset();
   settings.reloadSettings.mockClear();
-  settings.vaultRootEpoch = 0;
+  settings.dataFolderEpoch = 0;
 });
 
 describe("useAppRefresh", () => {
@@ -91,9 +91,9 @@ describe("useAppRefresh", () => {
   });
 
   it("reports a failure once, and applies nothing", async () => {
-    const gone = new Error("vault_root_not_found");
+    const gone = new Error("data_folder_not_found");
     listVaults.mockRejectedValue(gone);
-    listGroups.mockRejectedValue(new Error("vault_root_not_found again"));
+    listGroups.mockRejectedValue(new Error("data_folder_not_found again"));
     const { result, applyVaultList, applyGroups, onGroupsError, onError } = setup();
 
     await act(() => result.current.refresh());
@@ -127,10 +127,10 @@ describe("useAppRefresh", () => {
     act(() => {
       pending = result.current.refresh();
     });
-    settings.vaultRootEpoch = 1;
+    settings.dataFolderEpoch = 1;
     rerender();
     await act(async () => {
-      vaults.reject(new Error("vault_root_not_found"));
+      vaults.reject(new Error("data_folder_not_found"));
       await pending;
     });
     expect(applyVaultList).not.toHaveBeenCalled();

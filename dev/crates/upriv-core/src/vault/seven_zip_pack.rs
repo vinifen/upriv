@@ -727,7 +727,7 @@ mod tests {
     use crate::config::vault_config::SevenZipCompression;
     use crate::session::{job_status, stop_job};
     use crate::store::{blob_path, is_reserved_logical, open_store};
-    use crate::test_support::{test_job_id, vault_root_with, write_with_folders, FAST_KDF};
+    use crate::test_support::{data_folder_with, test_job_id, write_with_folders, FAST_KDF};
     use crate::vault::create::create_vault;
     use crate::vault::fs::fs_read_file;
     use crate::vault::meta_folder::ImportExtras;
@@ -787,14 +787,14 @@ mod tests {
 
     fn vault_config(id: &str) -> crate::config::VaultConfig {
         toml::from_str(&format!(
-            "[vault]\nid = \"{id}\"\ndisplay_name = \"{id}\"\norder = 1\n[storage]\nmode = \"encrypted_dir\"\n"
+            "[vault]\nid = \"{id}\"\ndisplay_name = \"{id}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
         ))
         .unwrap()
     }
 
     /// A closed vault `notes` holding `files`.
-    fn closed_vault(files: &[(&str, &[u8])]) -> (tempfile::TempDir, crate::paths::VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn closed_vault(files: &[(&str, &[u8])]) -> (tempfile::TempDir, crate::paths::DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, vault_config("notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         for (path, bytes) in files {
@@ -807,7 +807,7 @@ mod tests {
     /// Pack the closed vault `notes` into `dest` with `limits`. Also returns
     /// the files kept with zeros.
     fn pack_into<W: Write + Seek>(
-        root: &crate::paths::VaultRoot,
+        root: &crate::paths::DataFolder,
         dest: W,
         opts: &VaultSevenZipSection,
         limits: PackLimits,

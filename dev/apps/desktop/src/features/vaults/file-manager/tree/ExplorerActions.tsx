@@ -6,7 +6,10 @@ import { getParentPath } from "@upriv/shared";
 import { filesFromFileInput } from "../lib/osFileDrop";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
 
-/** New and Import land in the selected folder, the selected file's folder, or the vault root. */
+/**
+ * New and Import land in the selected folder, the selected file's folder, or
+ * the vault's top folder.
+ */
 function explorerTargetPath(fm: FileManagerApi): string {
   const selected = fm.workspace.selectedPath;
   if (!selected || selected === "/") return "/";

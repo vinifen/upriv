@@ -8,8 +8,8 @@ import {
   type UseVaultChangeScreensOptions,
 } from "@upriv/shared/react";
 
-const ENCRYPTED: VaultStorage = { mode: "encrypted_dir", plain_files: "chosen" };
-const PLAIN: VaultStorage = { mode: "upriv_plain", plain_files: "chosen" };
+const ENCRYPTED: VaultStorage = { mode: "encrypted", plain_files: "chosen" };
+const PLAIN: VaultStorage = { mode: "plain_text", plain_files: "chosen" };
 
 /** Options for a closed vault `notes` whose window shows `area`. */
 function options(over: Partial<UseVaultChangeScreensOptions> = {}): UseVaultChangeScreensOptions {

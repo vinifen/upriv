@@ -4,7 +4,7 @@ import type {
   AppSettingsService,
   DataFolderStatus,
   LogService,
-  VaultRootService,
+  DataFolderService,
 } from "@upriv/shared";
 import { isSafContentUri, newJobId, normalizeAppSettings } from "@upriv/shared";
 import {
@@ -20,7 +20,7 @@ import {
   rpcLogGet,
   rpcLogList,
   rpcQuarantinedFileList,
-  rpcVaultRootResolve,
+  rpcDataFolderResolve,
 } from "@/lib/rpc";
 import { nativeVaultGroupService } from "./vaultGroupService";
 import { nativeVaultLifecycleService } from "./vaultLifecycleService";
@@ -28,7 +28,7 @@ import { nativeVaultService } from "./vaultService";
 import { nativeVaultFileSystemService } from "./vaultFileSystemService";
 import { nativeBackupService } from "./backupService";
 import { nativeClipboardService } from "./clipboardService";
-import { nativeDataFolderService } from "./dataFolderService";
+import { nativeDataFolderExportService } from "./dataFolderExportService";
 import { nativeDeviceService } from "./deviceService";
 import { nativeFileNoticeFeed } from "./fileNoticeFeed";
 import { nativeTooNewStore } from "./tooNewStore";
@@ -49,8 +49,13 @@ import {
   selectedDataFolder,
   unmountDataFolder,
 } from "./phoneDataFolder";
-import { pickVaultRootFolder } from "./pickVaultRootFolder";
-import { mountSafRoot, mountTree, safDocumentsGrant, safDocumentsInitialUri } from "./safVaultRoot";
+import { pickDataFolder } from "./pickDataFolder";
+import {
+  mountSafRoot,
+  mountTree,
+  safDocumentsGrant,
+  safDocumentsInitialUri,
+} from "./safDataFolder";
 
 const nativeLogService: LogService = {
   async listFiles() {
@@ -110,14 +115,14 @@ const DEFAULT_TO_MAKE: DataFolderStatus = { state: "ok", content: "empty", detai
  * grant, mounted here before each call that reads it. Every other row's
  * tree is checked at its own root.
  */
-function createNativeVaultRootService(): VaultRootService {
+function createNativeDataFolderService(): DataFolderService {
   /** The tree the data folder root serves, for a found data folder's path. */
   const shownRoot = (rootPath: string) => mountedDataFolder()?.tree ?? rootPath;
 
   return {
     async resolve(options) {
       await mountSelectedDataFolder();
-      const result = await rpcVaultRootResolve(options);
+      const result = await rpcDataFolderResolve(options);
       nativeFileNoticeFeed.push(result.fileNotices);
       nativeTooNewStore.set(result.tooNew);
       if (result.status === "found") await mountDeviceTrees();
@@ -174,12 +179,12 @@ function createNativeVaultRootService(): VaultRootService {
       return rpcDataFolderSearch(job);
     },
 
-    async suggestedCustomRootPath() {
+    async suggestedPath() {
       return safDocumentsInitialUri() ?? "";
     },
 
     async pickFolder(defaultPath) {
-      return pickVaultRootFolder(defaultPath);
+      return pickDataFolder(defaultPath);
     },
   };
 }
@@ -194,7 +199,7 @@ function createNativeVaultRootService(): VaultRootService {
 export function createNativeServices(): AppServices {
   return {
     device: nativeDeviceService,
-    vaultRoot: createNativeVaultRootService(),
+    dataFolder: createNativeDataFolderService(),
     folderLists: nativeFolderListService,
     appSettings: nativeAppSettingsService,
     logs: nativeLogService,
@@ -203,7 +208,7 @@ export function createNativeServices(): AppServices {
     vaultGroups: nativeVaultGroupService,
     filesystem: nativeVaultFileSystemService,
     backups: nativeBackupService,
-    dataFolder: nativeDataFolderService,
+    dataFolderExport: nativeDataFolderExportService,
     pickedFolderGrants: nativePickedTrees,
     jobs: nativeJobService,
     createVault: nativeCreateVaultService,

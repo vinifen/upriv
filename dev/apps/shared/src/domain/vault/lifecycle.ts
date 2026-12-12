@@ -18,7 +18,7 @@ export interface VaultLifecycleRequest {
 }
 
 /**
- * Idle auto-close runs for every open vault, including `upriv_plain`.
+ * Idle auto-close runs for every open vault, including `plain_text`.
  * The lock is the normal close, so plaintext wipes its folder.
  */
 export function canRunIdleAutoClose(vault: VaultRow): boolean {

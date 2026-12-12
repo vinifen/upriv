@@ -18,7 +18,7 @@ use crate::error::{PlainDestinationReason, Result, UprivError};
 use crate::folder_list::unlocked::{self, AppUnlockedFolders, UnlockedPlace};
 use crate::folder_list::{fail_over, Failover, Try};
 use crate::folder_probe::{FolderState, FOLDER_SWITCH_CHECK_LIMIT};
-use crate::paths::{is_inside_upriv_of, path_is_under_reserved_upriv_tree, VaultRoot};
+use crate::paths::{is_inside_upriv_of, path_is_under_reserved_upriv_tree, DataFolder};
 use crate::vault::unlocked_destination::UnlockedDestination;
 use crate::vault::unlocked_folder::check_place;
 
@@ -30,7 +30,7 @@ pub(super) struct Destination {
 }
 
 impl Destination {
-    pub(super) fn new(root: &VaultRoot, place: UnlockedPlace, display_name: &str) -> Self {
+    pub(super) fn new(root: &DataFolder, place: UnlockedPlace, display_name: &str) -> Self {
         let folder = place.vault_folder(root.root(), display_name);
         Self { place, folder }
     }
@@ -40,7 +40,7 @@ impl Destination {
     }
 
     /// The `upriv-unlocked` folder that holds this vault's folder.
-    pub(super) fn container(&self, root: &VaultRoot) -> PathBuf {
+    pub(super) fn container(&self, root: &DataFolder) -> PathBuf {
         self.place.container(root.root())
     }
 }
@@ -54,7 +54,7 @@ pub(super) struct Places {
 
 /// The selected place and the chain. [`UprivError::UnlockedFolderUnset`]
 /// when nothing is selected on this device.
-pub(super) fn places(root: &VaultRoot, config: &VaultConfig) -> Result<Places> {
+pub(super) fn places(root: &DataFolder, config: &VaultConfig) -> Result<Places> {
     let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
     let device = this_device();
     let selected = unlocked::selected_place(&app, &config.unlocked_folder, device)
@@ -73,7 +73,7 @@ pub(super) fn places(root: &VaultRoot, config: &VaultConfig) -> Result<Places> {
 /// first place that answers and whose vault folder is free; a leftover or an
 /// occupied folder is the open's error.
 pub(crate) fn plain_destination(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<UnlockedDestination> {
@@ -125,7 +125,7 @@ pub(crate) fn plain_destination(
 /// Resolve the first working plain-text destination without creating any
 /// directory on disk, so an open can check sealed trust before extracting files.
 pub(crate) fn preview_place(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<(UnlockedPlace, PathBuf, volume::PlainFolderClass)> {
@@ -154,7 +154,7 @@ pub(crate) fn preview_place(
 /// itself moves the walk on; a leftover or an occupied folder stops it.
 /// With `make`, `upriv-unlocked` is made with its folder ID file.
 pub(super) fn try_place(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     place: &UnlockedPlace,
     display_name: &str,
@@ -184,7 +184,7 @@ fn refused(path: &Path, reason: PlainDestinationReason) -> UprivError {
 
 /// Refuse a place other apps could not use, or one inside `.upriv` or
 /// around the data folder.
-pub(super) fn check(root: &VaultRoot, dest: &Destination) -> Result<()> {
+pub(super) fn check(root: &DataFolder, dest: &Destination) -> Result<()> {
     let folder = &dest.folder;
     if cfg!(target_os = "android") && !crate::host_fs::is_bridge_path(folder) {
         return Err(refused(folder, PlainDestinationReason::PrivateStorage));
@@ -303,11 +303,11 @@ fn nested_under(inner: &[OsString], outer: &[OsString]) -> bool {
 mod tests {
     use super::*;
     use crate::folder_list::Row;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::data_folder_with;
 
     #[test]
     fn a_folder_inside_upriv_or_around_the_data_folder_is_reserved() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let beside = Destination::new(&root, UnlockedPlace::Beside, "Notes");
         check(&root, &beside).unwrap();
         for folder in [
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn an_unplugged_row_moves_the_walk_on_and_a_free_one_takes_it() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let gone = tmp.path().join("unplugged");
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();

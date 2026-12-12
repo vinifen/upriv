@@ -169,7 +169,7 @@ pub struct AppSectionSettings {
 #[derive(Debug, Clone)]
 pub struct LoadedAppSettings {
     pub settings: AppSettings,
-    /// Vault-root used when loading from disk (`None` = defaults, no root yet).
+    /// Data folder used when loading from disk (`None` = defaults, no root yet).
     pub root_path: Option<PathBuf>,
     /// A data folder is in use and the settings are its `settings.toml`'s,
     /// or the defaults standing in for one a newer Upriv wrote, which
@@ -181,7 +181,7 @@ pub struct LoadedAppSettings {
 impl AppSettings {
     /// The settings a data folder's `settings.toml` starts with: the
     /// defaults, with the locale of `prefs` when it holds one.
-    pub(crate) fn seeded(prefs: Option<&crate::paths::VaultRootBootstrapPrefs>) -> Self {
+    pub(crate) fn seeded(prefs: Option<&crate::paths::DataFolderBootstrapPrefs>) -> Self {
         let mut settings = Self::default();
         if let Some(locale) = prefs
             .and_then(|prefs| prefs.locale.as_deref())

@@ -97,9 +97,9 @@ pub fn force_unmount(path: &Path) -> Result<()> {
     }
 }
 
-/// Mount `encrypted_dir` at `mount_point` backed by the open session.
-pub fn mount_encrypted_dir(
-    root: crate::paths::VaultRoot,
+/// Mount `encrypted` at `mount_point` backed by the open session.
+pub fn mount_encrypted(
+    root: crate::paths::DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {
@@ -207,7 +207,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn mount_prepared(
-    root: crate::paths::VaultRoot,
+    root: crate::paths::DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {
@@ -216,7 +216,7 @@ fn mount_prepared(
 
 #[cfg(windows)]
 fn mount_prepared(
-    root: crate::paths::VaultRoot,
+    root: crate::paths::DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {

@@ -16,7 +16,7 @@ use crate::folder_list::backup::{
 };
 use crate::folder_list::{path_issue, DeviceGroups, ListKind};
 use crate::folder_probe::{probe_writable, room_for, within_limit, FolderState};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 
 use super::persistence::load_vault_persistence;
 
@@ -30,7 +30,7 @@ pub(super) struct BackupLists {
     pub vault: DeviceGroups<VaultBackupChoice>,
 }
 
-pub(super) fn backup_lists(root: &VaultRoot, vault_dir: &Path) -> BackupLists {
+pub(super) fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
     BackupLists {
         app: load_app_settings_at(root.root())
             .map(|loaded| loaded.settings.backups)
@@ -77,7 +77,7 @@ pub(super) struct Targets {
     pub chain: Vec<BackupTarget>,
 }
 
-pub(super) fn targets(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Targets {
+pub(super) fn targets(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Targets {
     let lists = backup_lists(root, vault_dir);
     let id = folder_id(vault_dir, vault_id);
     let device = this_device();

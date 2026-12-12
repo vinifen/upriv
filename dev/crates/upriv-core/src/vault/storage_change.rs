@@ -26,7 +26,7 @@ use serde::Serialize;
 use crate::config::{load_vault_config, save_vault_config};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::VaultStorage;
 
@@ -42,7 +42,7 @@ pub struct StorageChangeResult {
 /// Make `storage` the storage value of the closed vault `vault_id`, as the
 /// job `job_id`. `password` is the vault's.
 pub fn change_vault_storage(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     storage: VaultStorage,
@@ -54,7 +54,7 @@ pub fn change_vault_storage(
 }
 
 fn change_storage(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     storage: VaultStorage,
@@ -104,21 +104,21 @@ mod tests {
     use super::*;
     use crate::store::{open_store, VaultPlainFiles, VaultStorageMode};
     use crate::test_support::{
-        quiet_config, test_job_id, unlocked_rows, vault_root_with, FAST_KDF, OTHER_KDF,
+        data_folder_with, quiet_config, test_job_id, unlocked_rows, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::{close_vault, create_vault, open_vault, StorageReset};
 
     const PW: &[u8] = b"pass-word-ok";
 
     const PLAIN_WHOLE: VaultStorage = VaultStorage {
-        mode: VaultStorageMode::UprivPlain,
+        mode: VaultStorageMode::PlainText,
         plain_files: VaultPlainFiles::Whole,
     };
 
     /// A closed encrypted vault `notes` with an unlocked folder row on this
     /// device, and the folder a plain-text open of it fills.
-    fn notes() -> (tempfile::TempDir, VaultRoot, std::path::PathBuf) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes() -> (tempfile::TempDir, DataFolder, std::path::PathBuf) {
+        let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         crate::host_fs::create_dir_all(&places).unwrap();
         let mut config = quiet_config("notes", "Notes");
@@ -130,18 +130,18 @@ mod tests {
         (tmp, root, folder)
     }
 
-    fn change(root: &VaultRoot, password: &[u8], storage: VaultStorage) -> Result<VaultStorage> {
+    fn change(root: &DataFolder, password: &[u8], storage: VaultStorage) -> Result<VaultStorage> {
         change_vault_storage(root, "notes", password, storage, &test_job_id())
             .map(|result| result.storage)
     }
 
-    fn copy(root: &VaultRoot) -> VaultStorage {
+    fn copy(root: &DataFolder) -> VaultStorage {
         load_vault_config(root.vault_dir("notes").unwrap())
             .unwrap()
             .storage
     }
 
-    fn sealed(root: &VaultRoot) -> VaultStorage {
+    fn sealed(root: &DataFolder) -> VaultStorage {
         open_store(root.vault_store_dir("notes").unwrap(), PW)
             .unwrap()
             .index

@@ -9,7 +9,7 @@ import {
   StorageAccessFramework,
 } from "expo-file-system";
 import { VAULT_FS_INLINE_CHUNK_BYTES, type VaultBinaryByteSource } from "@upriv/shared";
-import { checkTree, safReleaseImportTree } from "@/platform/native/safVaultRoot";
+import { checkTree, safReleaseImportTree } from "@/platform/native/safDataFolder";
 import { safDocumentName } from "./safDocumentName";
 
 export interface MobileImportFile {
@@ -310,7 +310,7 @@ async function collectSafTree(
  * System folder picker. Does not walk the tree.
  * Returns `null` when the user cancels. iOS has no directory picker here.
  * The caller drops the persistable grant when the read finishes, unless this
- * tree is the active vault-root.
+ * tree is the active data folder.
  */
 export async function pickImportFolderGrant(): Promise<{
   directoryUri: string;

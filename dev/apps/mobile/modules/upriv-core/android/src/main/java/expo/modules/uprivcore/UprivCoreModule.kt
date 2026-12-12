@@ -36,11 +36,11 @@ import uniffi.upriv_ffi.unmountSafTreeFs
  * Same CORE RPC surface as desktop `upriv-daemon` via `invoke(method, paramsJson)`.
  *
  * Before any Rust call we pin app home through UniFFI `configureRuntime`
- * (`UPRIV_DEFAULT_ROOT_ANCHOR` + `UPRIV_DISTRIBUTION=installed`) — Android has
+ * (`UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` + `UPRIV_DISTRIBUTION=installed`) — Android has
  * no HOME / XDG_DATA_HOME; Electron sets the same env for the daemon on desktop.
  *
- * **SAF surface (`saf*` functions):** custom vault-root on Android goes through
- * SAF `content://` URIs, which Rust `std::fs` cannot address. `SafVaultRoot`
+ * **SAF surface (`saf*` functions):** custom data folder on Android goes through
+ * SAF `content://` URIs, which Rust `std::fs` cannot address. `SafDataFolder`
  * handles create / inspect / read / write on the SAF tree; TOML parsing +
  * serialization still happen in Rust via the pure `app_settings_*_toml` RPCs.
  * See `dev/docs/sdd.md` §9.4 for the Android SAF flow.
@@ -92,7 +92,7 @@ class UprivCoreModule : Module() {
      */
     Function("safPersistPermission") { treeUri: String ->
       ensureRuntimeConfigured()
-      runSafOrThrow { SafVaultRoot.persist(requireContext(), treeUri) }
+      runSafOrThrow { SafDataFolder.persist(requireContext(), treeUri) }
     }
 
     /**
@@ -101,16 +101,16 @@ class UprivCoreModule : Module() {
      * it without browsing. This does not grant it. `Upriv` is created after.
      */
     Function("safDocumentsInitialUri") {
-      SafVaultRoot.documentsUprivInitialUri()
+      SafDataFolder.documentsUprivInitialUri()
     }
 
     /**
      * Release persistable permission — best-effort (missing perm is not an error).
-     * Refuses to drop the currently active vault-root tree (import-folder).
+     * Refuses to drop the currently active data folder tree (import-folder).
      */
     Function("safReleasePermission") { treeUri: String ->
       ensureRuntimeConfigured()
-      runSafOrThrow { SafVaultRoot.release(requireContext(), treeUri) }
+      runSafOrThrow { SafDataFolder.release(requireContext(), treeUri) }
     }
 
     /**
@@ -119,7 +119,7 @@ class UprivCoreModule : Module() {
      */
     Function("safDocumentsGrant") {
       ensureRuntimeConfigured()
-      SafVaultRoot.documentsGrant(requireContext())
+      SafDataFolder.documentsGrant(requireContext())
     }
 
     /**
@@ -137,7 +137,7 @@ class UprivCoreModule : Module() {
         // An unplugged drive keeps its grant. Report it as unreachable, not as
         // a folder that cannot store vaults.
         if (!SafFs.isReachable(ctx, trimmed)) {
-          if (!SafVaultRoot.hasGrant(ctx, trimmed)) {
+          if (!SafDataFolder.hasGrant(ctx, trimmed)) {
             throw SafException("saf_unauthorized", "pick the data folder again")
           }
           throw SafException("saf_unreachable", "data folder is not reachable")
@@ -204,7 +204,7 @@ class UprivCoreModule : Module() {
       val ctx = requireContext()
       runSafOrThrow {
         if (!SafTrees.isReachable(ctx, trimmed)) {
-          if (!SafVaultRoot.hasGrant(ctx, trimmed)) {
+          if (!SafDataFolder.hasGrant(ctx, trimmed)) {
             throw SafException("saf_unauthorized", "pick the folder again")
           }
           throw SafException("saf_unreachable", "the folder is not reachable")

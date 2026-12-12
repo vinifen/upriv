@@ -40,7 +40,7 @@ use crate::config::VaultConfig;
 use crate::error::{ImportBlockReason, ImportBlockedItem, Result, UprivError};
 use crate::folder_probe::file_size_limit;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{is_quitting, Job, JobKind};
 use crate::store::{
     is_skipped_on_import, largest_storable, portable_name, portable_os_name, stored_bytes, KdfCost,
@@ -518,7 +518,7 @@ impl<R: Read> Read for SourceReader<R> {
 /// rest must then fit on that drive (`ImportSpaceShort`). A drive that does
 /// not report its file limit or its free space is not checked for it.
 pub(super) fn ready_to_copy(
-    root: &VaultRoot,
+    root: &DataFolder,
     planned: &mut PlannedOs,
     blocked_items: BlockedItems,
 ) -> Result<()> {
@@ -558,7 +558,7 @@ fn leave_out_too_large(planned: &mut PlannedOs, largest: u64) {
 /// together (`ImportSpaceShort`). A drive that does not report its file
 /// limit or its free space is not checked for it.
 pub(super) fn ensure_archive_fits<'a>(
-    root: &VaultRoot,
+    root: &DataFolder,
     files: impl IntoIterator<Item = (&'a str, u64)>,
 ) -> Result<()> {
     let largest = drive_file_limit(&root.vaults_dir()).map(largest_storable);
@@ -583,7 +583,7 @@ pub(super) fn ensure_archive_fits<'a>(
 /// `ImportSpaceShort` when `files` files holding `bytes` bytes in all do not
 /// fit on the data folder's drive now, once in a vault. A drive that does not
 /// report its free space is not checked.
-fn ensure_import_room(root: &VaultRoot, bytes: u64, files: u64) -> Result<()> {
+fn ensure_import_room(root: &DataFolder, bytes: u64, files: u64) -> Result<()> {
     let needed = stored_bytes(bytes, files);
     match drive_free_bytes(&root.vaults_dir()) {
         Some(available) if available < needed => {
@@ -644,7 +644,7 @@ fn drive_file_limit(drive: &Path) -> Option<u64> {
 /// as one file: the files above `limit` bytes join the walk's items, and the
 /// caller asks again for the rest. `ImportSpaceShort` when the files do not
 /// fit, and `Ok(None)` when they do.
-pub fn import_room(root: &VaultRoot, bytes: u64, files: u64, largest: u64) -> Result<Option<u64>> {
+pub fn import_room(root: &DataFolder, bytes: u64, files: u64, largest: u64) -> Result<Option<u64>> {
     if let Some(limit) = drive_file_limit(&root.vaults_dir()).map(largest_storable) {
         if largest > limit {
             return Ok(Some(limit));
@@ -743,7 +743,7 @@ fn note_left_out(job: &Job) {
 /// (`ImportSourceGone`), or a vault error, ends the copy and is the error. A
 /// quit's stop is `JobStopped`, so the caller leaves the vault as it is.
 pub(super) fn ingest_planned(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     planned: &PlannedOs,
     workers: usize,
@@ -838,7 +838,7 @@ pub(super) fn ingest_planned(
 /// the one it cut with the reason it failed the first time, and tries none
 /// of the rest.
 fn try_again(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     planned: &PlannedOs,
     mut failed: Vec<(usize, ImportBlockReason)>,
@@ -897,7 +897,7 @@ fn try_again(
 /// Make every planned folder, each after its parent, sealing each wave that
 /// comes due. A chosen folder that lands under its own name is made first,
 /// even when it holds nothing.
-fn make_folders(root: &VaultRoot, vault_id: &str, planned: &PlannedOs, job: &Job) -> Result<()> {
+fn make_folders(root: &DataFolder, vault_id: &str, planned: &PlannedOs, job: &Job) -> Result<()> {
     let mut made = HashSet::new();
     let top = (planned.top.is_some() && !planned.is_file).then_some(String::new());
     for folder in top.iter().chain(&planned.folders) {
@@ -956,7 +956,7 @@ impl Drop for HaltOnEnd<'_, '_> {
 /// plan. `end` is the stop, the vault's error, or the chosen item gone; the
 /// files already in `failed` stay with it.
 fn stream_files(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     planned: &PlannedOs,
     queue: &FileQueue<'_>,
@@ -1002,7 +1002,7 @@ fn stream_files(
 /// already made. `Some` says why the file itself could not be opened or
 /// read. An error is the vault's, a stop, or the chosen item gone.
 fn ingest_file(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     planned: &PlannedOs,
     file: &PlannedFile,
@@ -1126,8 +1126,9 @@ fn most_common(reasons: &[ImportBlockReason]) -> ImportBlockReason {
 
 /// Create a vault and stream `source` into it, as the job `job_id`.
 ///
-/// A file becomes that one document. A folder's children become the vault
-/// root, including subfolders. The folder's own name is not added as a prefix.
+/// A file becomes that one document. A folder's children land in the vault's
+/// top folder, including subfolders. The folder's own name is not added as a
+/// prefix.
 /// Before the vault is made ([`ready_to_copy`]), the walk's items refuse the
 /// import, or are left out and counted when `blocked_items` says so (the
 /// chosen item itself always refuses it, since nothing would be left), and
@@ -1136,7 +1137,7 @@ fn most_common(reasons: &[ImportBlockReason]) -> ImportBlockReason {
 /// the copy had already failed to read and does not try them again.
 #[allow(clippy::too_many_arguments)]
 pub fn import_logical_os_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -1229,7 +1230,7 @@ pub(super) fn log_renamed(renamed: usize) {
 ///
 /// Does not attach a desktop mount. The creating row stays up until
 /// [`crate::close_vault`] or [`abort_import_vault`].
-pub fn open_import_session(root: &VaultRoot, vault_id: &str, password: &[u8]) -> Result<()> {
+pub fn open_import_session(root: &DataFolder, vault_id: &str, password: &[u8]) -> Result<()> {
     open_vault_for_ingest(root, vault_id, password)
         .map(|_| ())
         .map_err(|error| super::create::new_vault_open_failure(root, vault_id, error))
@@ -1250,7 +1251,7 @@ pub fn open_import_session(root: &VaultRoot, vault_id: &str, password: &[u8]) ->
 /// A read of the document that fails is `ImportSourceUnreadable`, with why,
 /// so it is told from a failure of the vault.
 pub fn ingest_import_reader(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     parent_ui: &str,
     name: &str,
@@ -1269,7 +1270,7 @@ pub fn ingest_import_reader(
 /// `[importing]`, or whose create is recorded as unfinished. Any other vault,
 /// open or closed, is refused (`VaultNotImporting`) and left as it is. A
 /// vault already gone leaves only its record to drop.
-pub fn abort_import_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub fn abort_import_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     let vault_dir = root.vault_dir(vault_id)?;
     if vault_dir.host_is_dir()
         && !crate::config::load_vault_config(&vault_dir)
@@ -1286,7 +1287,7 @@ pub fn abort_import_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
 /// got in, which stay with the vault's `[importing]` mark (`Failed`). See
 /// [`close_filled_vault`].
 pub fn finish_import_session(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     end: ImportEnd,
 ) -> Result<CloseVaultOutcome> {
@@ -1312,7 +1313,7 @@ id = "notes"
 display_name = "Notes"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#,
         )
         .expect("config")
@@ -1320,7 +1321,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_file_is_one_document_and_a_folder_keeps_its_children() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Photos");
         fs::create_dir_all(dir.join("trip")).unwrap();
         fs::write(dir.join("trip/a.txt"), b"alpha").unwrap();
@@ -1386,7 +1387,7 @@ mode = "encrypted_dir"
     }
 
     fn import_with(
-        root: &VaultRoot,
+        root: &DataFolder,
         source: &Path,
         blocked_items: BlockedItems,
     ) -> Result<ImportedVault> {
@@ -1402,7 +1403,7 @@ mode = "encrypted_dir"
         )
     }
 
-    fn import(root: &VaultRoot, source: &Path) -> Result<ImportedVault> {
+    fn import(root: &DataFolder, source: &Path) -> Result<ImportedVault> {
         import_with(root, source, BlockedItems::Refuse)
     }
 
@@ -1420,7 +1421,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_missing_file_blocks_the_import_and_leaves_no_vault() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let err = import(&root, &_tmp.path().join("gone.txt")).unwrap_err();
         assert_eq!(
             blocked(err),
@@ -1431,7 +1432,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_chosen_item_that_blocks_refuses_even_an_import_without_it() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let err =
             import_with(&root, &_tmp.path().join("gone"), BlockedItems::LeaveOut).unwrap_err();
         assert!(matches!(err, UprivError::ImportBlocked { whole: true, .. }));
@@ -1445,7 +1446,7 @@ mode = "encrypted_dir"
         if crate::test_support::running_as_root() {
             return;
         }
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Work");
         fs::create_dir_all(dir.join("db")).unwrap();
         fs::create_dir_all(dir.join("notes")).unwrap();
@@ -1506,7 +1507,7 @@ mode = "encrypted_dir"
         if crate::test_support::running_as_root() {
             return;
         }
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Work");
         fs::create_dir_all(dir.join("db")).unwrap();
         fs::create_dir_all(dir.join("notes")).unwrap();
@@ -1556,7 +1557,7 @@ mode = "encrypted_dir"
     }
 
     /// The files the open vault's index names, sorted.
-    fn files_in(root: &VaultRoot) -> Vec<String> {
+    fn files_in(root: &DataFolder) -> Vec<String> {
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut files = crate::session::with_open_session(&vault_dir, |session| {
             Ok(session
@@ -1574,7 +1575,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_file_gone_since_the_walk_is_left_out_named_and_the_copy_goes_on() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
         for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
@@ -1614,7 +1615,7 @@ mode = "encrypted_dir"
     #[test]
     fn a_stop_names_a_file_already_left_out_and_counts_the_ones_not_started() {
         let _reset = ResetLeftOutStop;
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
         for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
@@ -1655,7 +1656,7 @@ mode = "encrypted_dir"
     #[test]
     fn a_stop_during_the_second_try_names_every_file_not_retried() {
         let _reset = ResetLeftOutStop;
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(&dir).unwrap();
         for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
@@ -1714,7 +1715,7 @@ mode = "encrypted_dir"
     /// A new vault open for an import, as [`fill_new_vault`] opens it.
     /// The vault `notes` made for an import, as a phone's picked folder makes
     /// it (marked `[importing]`), with its import session open.
-    fn ingest_session(root: &VaultRoot) {
+    fn ingest_session(root: &DataFolder) {
         crate::create_vault_as_job(
             root,
             config(),
@@ -1731,7 +1732,7 @@ mode = "encrypted_dir"
     /// Stream `source` into the open vault with `workers` at once, as a new
     /// vault's import does.
     fn ingest_with_workers(
-        root: &VaultRoot,
+        root: &DataFolder,
         source: &Path,
         workers: usize,
     ) -> Result<ImportUnreadable> {
@@ -1741,7 +1742,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn workers_get_every_folder_first_and_seal_the_import_in_waves() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let wave = crate::vault::fs::STAGED_IMPORT_WAVE as usize;
         let (dir, files) = album(_tmp.path(), 3 * wave + 5);
         ingest_session(&root);
@@ -1781,7 +1782,7 @@ mode = "encrypted_dir"
         if crate::test_support::running_as_root() {
             return;
         }
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let (dir, files) = album(_tmp.path(), 60);
         // No folder loses all its files, so each is a line of its own.
         let locked = [2, 17, 18, 31, 59];
@@ -1821,7 +1822,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_folder_none_of_whose_files_got_in_is_one_line() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let (dir, files) = album(_tmp.path(), 60);
         let planned = plan_os_path(&dir, ChosenName::Dropped).unwrap();
         // Every file of `part0/side0` goes, and one of `part1/side1`.
@@ -1849,7 +1850,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_file_that_failed_goes_in_when_it_reads_the_second_time() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let (dir, _) = album(_tmp.path(), 6);
         let planned = plan_os_path(&dir, ChosenName::Dropped).unwrap();
         let (held, lost) = (&planned.files[1], &planned.files[3]);
@@ -1882,7 +1883,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn the_chosen_folder_gone_mid_copy_ends_the_copy_and_halts_the_queue() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let (dir, _) = album(_tmp.path(), 6);
         let planned = plan_os_path(&dir, ChosenName::Dropped).unwrap();
         // The chosen folder goes after the walk, as a removed drive's does.
@@ -2069,7 +2070,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_total_the_drive_cannot_hold_refuses_the_import() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let refused = import_room(&root, u64::MAX / 2, 1, 1);
         assert!(
             matches!(refused, Err(UprivError::ImportSpaceShort { .. })),
@@ -2090,7 +2091,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn an_archive_with_a_file_the_drive_cannot_hold_is_refused_whole() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let limit = 1 << 20;
         let largest = crate::store::largest_storable(limit);
         let files = [
@@ -2130,7 +2131,7 @@ mode = "encrypted_dir"
     #[cfg(unix)]
     #[test]
     fn a_symlink_inside_the_folder_is_skipped_not_followed() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let dir = _tmp.path().join("Album");
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::write(dir.join("photo.txt"), b"kept").unwrap();
@@ -2157,7 +2158,7 @@ mode = "encrypted_dir"
     #[cfg(unix)]
     #[test]
     fn a_chosen_symlink_is_refused_and_leaves_no_vault() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let real = _tmp.path().join("Album");
         fs::create_dir(&real).unwrap();
         let link = _tmp.path().join("Shortcut");
@@ -2176,7 +2177,7 @@ mode = "encrypted_dir"
     /// password", and the vault goes with the session's abort.
     #[test]
     fn an_import_session_whose_new_vault_does_not_open_says_why() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::store::flip_derived_keks(1);
         crate::create_vault_as_job(
             &root,
@@ -2198,7 +2199,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_streamed_tree_is_stored_then_closed() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs_ensure_folder(&root, "notes", "/", "empty").unwrap();
@@ -2232,7 +2233,7 @@ mode = "encrypted_dir"
     /// it. A vault made for an import goes.
     #[test]
     fn the_discard_of_an_import_refuses_a_vault_no_import_fills() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         let dir = root.vault_dir("notes").unwrap();
         assert!(matches!(
@@ -2251,7 +2252,7 @@ mode = "encrypted_dir"
         assert_eq!(files_in(&root), ["kept.txt"]);
         crate::close_vault(&root, "notes").unwrap();
 
-        let (_other, fresh) = crate::test_support::vault_root_with(&[]);
+        let (_other, fresh) = crate::test_support::data_folder_with(&[]);
         ingest_session(&fresh);
         abort_import_vault(&fresh, "notes").unwrap();
         assert!(!fresh.vault_dir("notes").unwrap().host_exists());
@@ -2259,7 +2260,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_streamed_document_and_a_made_folder_take_portable_free_names() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         ingest_session(&root);
         let stream = |parent: &str, name: &str| {
             ingest_import_reader(&root, "notes", parent, name, &mut &b"x"[..], &job()).unwrap()
@@ -2292,7 +2293,7 @@ mode = "encrypted_dir"
                 Err(std::io::ErrorKind::PermissionDenied.into())
             }
         }
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let err =
@@ -2314,7 +2315,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_stopped_file_import_leaves_no_file() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let id = job();
@@ -2330,7 +2331,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_phone_import_keeps_its_mark_until_it_finishes() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
             config(),
@@ -2367,7 +2368,7 @@ mode = "encrypted_dir"
     fn a_phone_import_drops_its_mark_only_once_every_file_is_sealed() {
         use std::os::unix::fs::PermissionsExt;
 
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault_as_job(
             &root,
             config(),
@@ -2417,7 +2418,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_new_vault_never_takes_the_marks_its_settings_carry() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let mut carried = config();
         carried.deleting = Some(crate::config::vault_config::VaultDeletingSection {
             outside_backups: true,
@@ -2434,7 +2435,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_plain_reserved_chosen_file_refuses_before_creating_a_vault() {
-        let (tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (tmp, root) = crate::test_support::data_folder_with(&[]);
         let file = tmp.path().join(".upriv-plain-marker");
         crate::host_fs::write(&file, b"marker").unwrap();
         let err = import_logical_os_path(

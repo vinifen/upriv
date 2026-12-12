@@ -43,7 +43,7 @@ use serde::Serialize;
 
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{is_vault_closing_at, with_open_session, Job, JobKind, JobStep, OpenSession};
 use crate::store::{
     append_record, blob_path, drop_filler, pack_blob_waste, pass_one, pass_targets, BlobPackMode,
@@ -192,7 +192,7 @@ fn copy_failed(store: &mut ClosedStore, file_ids: &[String]) -> Result<Vec<Relea
 /// the sizes; each part answers `done` at once when nothing of it is due.
 /// Refused with [`UprivError::JobStopped`] once a close began, and with
 /// [`UprivError::VaultBusy`] while a pass already runs.
-pub fn update_blobs(root: &VaultRoot, vault_id: &str, job_id: &str) -> Result<BlobsUpdate> {
+pub fn update_blobs(root: &DataFolder, vault_id: &str, job_id: &str) -> Result<BlobsUpdate> {
     let vault_dir = root.vault_dir(vault_id)?;
     Job::run(job_id, JobKind::BlobsUpdate, Some(vault_id), |job| {
         if is_vault_closing_at(&vault_dir) {
@@ -541,7 +541,7 @@ pub struct KeyStatus {
 
 /// Where the keys of the open vault `vault_id` stand; `None` while it has no
 /// open session. Reads the session's tree in RAM and nothing on disk.
-pub fn vault_key_status(root: &VaultRoot, vault_id: &str) -> Result<Option<KeyStatus>> {
+pub fn vault_key_status(root: &DataFolder, vault_id: &str) -> Result<Option<KeyStatus>> {
     let vault_dir = root.vault_dir(vault_id)?;
     let status = with_open_session(&vault_dir, |session| {
         let since = session.keys.since();
@@ -583,7 +583,7 @@ mod tests {
     use super::*;
     use crate::store::{open_store, read_prefix, VaultHeader, KEY_COPY_LEN};
     use crate::test_support::{
-        patterned, quiet_config, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF,
+        data_folder_with, patterned, quiet_config, test_job_id, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::{
         change_vault_password, close_vault, create_vault, fs_read_file, fs_unclaimed_list,
@@ -593,8 +593,8 @@ mod tests {
     const PW: &[u8] = b"pass-word-ok";
     const NEXT: &[u8] = b"next-pass-ok";
 
-    fn notes() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
@@ -602,12 +602,12 @@ mod tests {
         (tmp, root)
     }
 
-    fn store(root: &VaultRoot) -> PathBuf {
+    fn store(root: &DataFolder) -> PathBuf {
         root.vault_store_dir("notes").unwrap()
     }
 
     /// Every blob of `data/` and `unclaimed/`.
-    fn blobs(root: &VaultRoot) -> Vec<PathBuf> {
+    fn blobs(root: &DataFolder) -> Vec<PathBuf> {
         let store = store(root);
         let mut found: Vec<PathBuf> = crate::store::list_blobs(&store)
             .unwrap()
@@ -620,7 +620,7 @@ mod tests {
 
     /// Put each blob's first `KEY_COPY_LEN` bytes back as `earlier` held them,
     /// and seal the pass due, as a pass that reached none of them leaves it.
-    fn put_back_key_copies(root: &VaultRoot, password: &[u8], earlier: &[(PathBuf, Vec<u8>)]) {
+    fn put_back_key_copies(root: &DataFolder, password: &[u8], earlier: &[(PathBuf, Vec<u8>)]) {
         for (blob, copy) in earlier {
             let mut bytes = crate::host_fs::read(blob).unwrap();
             bytes[..copy.len()].copy_from_slice(copy);
@@ -631,7 +631,7 @@ mod tests {
         crate::store::flush_index(store(root), &mut opened).unwrap();
     }
 
-    fn key_copies(root: &VaultRoot) -> Vec<(PathBuf, Vec<u8>)> {
+    fn key_copies(root: &DataFolder) -> Vec<(PathBuf, Vec<u8>)> {
         blobs(root)
             .into_iter()
             .map(|blob| {
@@ -642,7 +642,7 @@ mod tests {
     }
 
     /// The blobs a header write put behind it: the keys of a new generation.
-    fn behind(root: &VaultRoot) {
+    fn behind(root: &DataFolder) {
         let earlier = key_copies(root);
         crate::vault::change_vault_kdf(root, "notes", PW, OTHER_KDF, &test_job_id()).unwrap();
         put_back_key_copies(root, PW, &earlier);
@@ -762,8 +762,8 @@ mod tests {
 
     /// A vault written while it shows its sizes: two files with data and an
     /// empty one.
-    fn shown_sizes() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn shown_sizes() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         let mut config = quiet_config("notes", "Notes");
         config.security.hide_sizes = false;
         create_vault(&root, config, PW, FAST_KDF).unwrap();
@@ -784,7 +784,7 @@ mod tests {
     }
 
     /// Turn the vault's Hide file sizes `on` or off, for its next open.
-    fn hide_sizes(root: &VaultRoot, on: bool) {
+    fn hide_sizes(root: &DataFolder, on: bool) {
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
         config.security.hide_sizes = on;
@@ -807,14 +807,14 @@ mod tests {
     }
 
     /// The blob of the file at `path`, as the sealed index on disk names it.
-    fn blob_of(root: &VaultRoot, path: &str) -> PathBuf {
+    fn blob_of(root: &DataFolder, path: &str) -> PathBuf {
         let opened = open_store(store(root), PW).unwrap();
         let (file_id, _, _) = opened.index.find(path).unwrap().as_file().unwrap();
         blob_path(store(root), file_id).unwrap()
     }
 
     /// The end of each file's blob with data, by path.
-    fn ends(root: &VaultRoot) -> std::collections::BTreeMap<String, BlobEnd> {
+    fn ends(root: &DataFolder) -> std::collections::BTreeMap<String, BlobEnd> {
         let opened = open_store(store(root), PW).unwrap();
         let mut ends = std::collections::BTreeMap::new();
         for node in opened.index.nodes() {
@@ -843,7 +843,7 @@ mod tests {
     }
 
     /// Every file reads back as it was written.
-    fn read_back(root: &VaultRoot) {
+    fn read_back(root: &DataFolder) {
         open_vault(root, "notes", PW).unwrap();
         for (path, body) in files() {
             assert_eq!(fs_read_file(root, "notes", path).unwrap(), body, "{path}");

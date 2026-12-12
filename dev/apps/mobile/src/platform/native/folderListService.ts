@@ -1,6 +1,6 @@
 import { isSafContentUri, type FolderListService } from "@upriv/shared";
 import { rpcFolderStatus, rpcVaultUnlockedFolderInfo } from "@/lib/rpc";
-import { mountTree } from "./safVaultRoot";
+import { mountTree } from "./safDataFolder";
 
 /**
  * Native → `upriv-ffi` `folder_status` and `vault_unlocked_folder_info`. A

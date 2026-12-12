@@ -24,7 +24,7 @@ use crate::config::tolerant::{
 };
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::paths::{self, VaultRoot};
+use crate::paths::{self, DataFolder};
 
 /// The layout of `state.json` this Upriv writes, and the highest it reads.
 pub(crate) const STATE_FORMAT_VERSION: u32 = 1;
@@ -360,7 +360,7 @@ impl PlainRecord {
         self.in_data_folder || self.device == this_device().record_key()
     }
 
-    pub fn folder(&self, root: &VaultRoot) -> std::path::PathBuf {
+    pub fn folder(&self, root: &DataFolder) -> std::path::PathBuf {
         if self.in_data_folder {
             self.path
                 .split('/')
@@ -396,11 +396,11 @@ impl UnfinishedFileRecord {
 /// parse, or is not the shape of `state.json`, is quarantined and read as
 /// empty; one that cannot be moved aside fails the read, so nothing writes
 /// over its records.
-pub fn load_runtime_state(root: &VaultRoot) -> Result<RuntimeState> {
+pub fn load_runtime_state(root: &DataFolder) -> Result<RuntimeState> {
     with_state_lock(|| load_runtime_state_locked(root))
 }
 
-fn load_runtime_state_locked(root: &VaultRoot) -> Result<RuntimeState> {
+fn load_runtime_state_locked(root: &DataFolder) -> Result<RuntimeState> {
     let path = root.state_path();
     let read = || -> Result<_> {
         let (read, fixes) =
@@ -413,7 +413,7 @@ fn load_runtime_state_locked(root: &VaultRoot) -> Result<RuntimeState> {
     Ok(settle(read()?, &path, FileKind::State, None, read)?.unwrap_or_default())
 }
 
-pub fn save_runtime_state(root: &VaultRoot, state: &RuntimeState) -> Result<()> {
+pub fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Result<()> {
     let path = root.state_path();
     if let Some(parent) = path.parent() {
         crate::host_fs::create_dir_all(parent)?;
@@ -431,7 +431,7 @@ fn with_state_lock<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 pub fn mark_session_open(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     mount_point: Option<String>,
 ) -> Result<()> {
@@ -439,7 +439,7 @@ pub fn mark_session_open(
 }
 
 fn mark_session_open_locked(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     mount_point: Option<String>,
 ) -> Result<()> {
@@ -452,7 +452,7 @@ fn mark_session_open_locked(
     save_runtime_state(root, &state)
 }
 
-pub fn mark_session_closed(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub fn mark_session_closed(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| mark_session_closed_locked(root, vault_id))
 }
 
@@ -499,7 +499,7 @@ fn mount_leaf_on_this_device(entry: &RuntimeVaultEntry) -> Option<&Path> {
 ///
 /// Does not change `state.json`. Call this before `mark_session_open` replaces
 /// the record, so a leftover FUSE leaf is gone before a new mount is attached.
-pub fn release_recorded_mount(root: &VaultRoot, vault_id: &str) {
+pub fn release_recorded_mount(root: &DataFolder, vault_id: &str) {
     let Ok(state) = load_runtime_state(root) else {
         return;
     };
@@ -521,7 +521,7 @@ pub fn release_recorded_mount(root: &VaultRoot, vault_id: &str) {
 }
 
 /// The session is over. A plaintext record outlives it, so its entry stays.
-fn mark_session_closed_locked(root: &VaultRoot, vault_id: &str) -> Result<()> {
+fn mark_session_closed_locked(root: &DataFolder, vault_id: &str) -> Result<()> {
     let mut state = load_runtime_state_locked(root)?;
     match state.vaults.get_mut(vault_id) {
         Some(entry) if entry.holds_plain() => {
@@ -539,7 +539,7 @@ fn mark_session_closed_locked(root: &VaultRoot, vault_id: &str) -> Result<()> {
 /// Record a plaintext folder before any of it is written. The vault's session
 /// must already be recorded as open.
 pub(crate) fn add_plain_record(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     record: PlainRecord,
 ) -> Result<()> {
@@ -558,7 +558,7 @@ pub(crate) fn add_plain_record(
 /// Record a plaintext folder found on disk without a record, for a vault
 /// that is not open. Its entry is made when missing.
 pub(crate) fn adopt_plain_record(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     record: PlainRecord,
 ) -> Result<()> {
@@ -578,7 +578,7 @@ pub(crate) fn adopt_plain_record(
 
 /// Forget one plaintext folder after it was wiped. An entry with no session
 /// and no other folder goes away.
-pub(crate) fn remove_plain_record(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
+pub(crate) fn remove_plain_record(root: &DataFolder, vault_id: &str, token: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         let Some(entry) = state.vaults.get_mut(vault_id) else {
@@ -594,7 +594,7 @@ pub(crate) fn remove_plain_record(root: &VaultRoot, vault_id: &str, token: &str)
 
 /// Forget every plain-text record of `vault_id` that does not read. Those
 /// that read stay. An entry with no session and no other folder goes away.
-pub(crate) fn remove_unreadable_plain_records(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn remove_unreadable_plain_records(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         let Some(entry) = state.vaults.get_mut(vault_id) else {
@@ -612,7 +612,7 @@ pub(crate) fn remove_unreadable_plain_records(root: &VaultRoot, vault_id: &str) 
 }
 
 /// True while `vault_id` has a plain-text record that does not read.
-pub(crate) fn has_unreadable_plain_record(root: &VaultRoot, vault_id: &str) -> Result<bool> {
+pub(crate) fn has_unreadable_plain_record(root: &DataFolder, vault_id: &str) -> Result<bool> {
     Ok(load_runtime_state(root)?
         .vaults
         .get(vault_id)
@@ -621,7 +621,7 @@ pub(crate) fn has_unreadable_plain_record(root: &VaultRoot, vault_id: &str) -> R
 
 /// [`UprivError::PlainRecordUnreadable`] while `vault_id` has a plain-text
 /// record that does not read: no device can tell where that folder is.
-pub(crate) fn refuse_unreadable_plain_record(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn refuse_unreadable_plain_record(root: &DataFolder, vault_id: &str) -> Result<()> {
     if has_unreadable_plain_record(root, vault_id)? {
         return Err(UprivError::PlainRecordUnreadable(vault_id.to_string()));
     }
@@ -630,7 +630,7 @@ pub(crate) fn refuse_unreadable_plain_record(root: &VaultRoot, vault_id: &str) -
 
 /// The record `token` of `vault_id` becomes this device's: its folder was
 /// found here with its marker.
-pub(crate) fn follow_plain_record(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
+pub(crate) fn follow_plain_record(root: &DataFolder, vault_id: &str, token: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         let Some(entry) = state.vaults.get_mut(vault_id) else {
@@ -650,7 +650,7 @@ pub(crate) fn follow_plain_record(root: &VaultRoot, vault_id: &str, token: &str)
 }
 
 /// Plaintext folders recorded for `vault_id`, from every computer.
-pub(crate) fn plain_records(root: &VaultRoot, vault_id: &str) -> Result<Vec<PlainRecord>> {
+pub(crate) fn plain_records(root: &DataFolder, vault_id: &str) -> Result<Vec<PlainRecord>> {
     Ok(load_runtime_state(root)?
         .vaults
         .remove(vault_id)
@@ -660,7 +660,7 @@ pub(crate) fn plain_records(root: &VaultRoot, vault_id: &str) -> Result<Vec<Plai
 
 /// The plaintext folder this device can reach, if one is recorded.
 pub(crate) fn reachable_plain_record(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
 ) -> Result<Option<PlainRecord>> {
     Ok(plain_records(root, vault_id)?
@@ -669,7 +669,7 @@ pub(crate) fn reachable_plain_record(
 }
 
 /// Record a file before any of it is written.
-pub(crate) fn add_unfinished_file(root: &VaultRoot, record: UnfinishedFileRecord) -> Result<()> {
+pub(crate) fn add_unfinished_file(root: &DataFolder, record: UnfinishedFileRecord) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         state
@@ -681,7 +681,7 @@ pub(crate) fn add_unfinished_file(root: &VaultRoot, record: UnfinishedFileRecord
 }
 
 /// Forget a file once it is gone or complete.
-pub(crate) fn remove_unfinished_file(root: &VaultRoot, path: &str) -> Result<()> {
+pub(crate) fn remove_unfinished_file(root: &DataFolder, path: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         let before = state.unfinished_files.len();
@@ -694,7 +694,7 @@ pub(crate) fn remove_unfinished_file(root: &VaultRoot, path: &str) -> Result<()>
 }
 
 /// Unfinished files this device recorded.
-pub(crate) fn unfinished_files_here(root: &VaultRoot) -> Result<Vec<UnfinishedFileRecord>> {
+pub(crate) fn unfinished_files_here(root: &DataFolder) -> Result<Vec<UnfinishedFileRecord>> {
     let here = this_device().record_key();
     let mut records = load_runtime_state(root)?.unfinished_files;
     records.retain(|record| record.device == here);
@@ -702,7 +702,7 @@ pub(crate) fn unfinished_files_here(root: &VaultRoot) -> Result<Vec<UnfinishedFi
 }
 
 /// Record a new vault before a create or store copy fills its folder.
-pub(crate) fn add_unfinished_create(root: &VaultRoot, vault_id: &str, token: &str) -> Result<()> {
+pub(crate) fn add_unfinished_create(root: &DataFolder, vault_id: &str, token: &str) -> Result<()> {
     let record = UnfinishedCreateRecord {
         vault_id: vault_id.to_string(),
         device: this_device().record_key(),
@@ -719,7 +719,7 @@ pub(crate) fn add_unfinished_create(root: &VaultRoot, vault_id: &str, token: &st
 }
 
 /// Forget a create once its vault is complete or removed.
-pub(crate) fn remove_unfinished_create(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn remove_unfinished_create(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         let before = state.unfinished_creates.len();
@@ -734,7 +734,7 @@ pub(crate) fn remove_unfinished_create(root: &VaultRoot, vault_id: &str) -> Resu
 }
 
 /// Unfinished creates and store copies this device recorded.
-pub(crate) fn unfinished_creates_here(root: &VaultRoot) -> Result<Vec<UnfinishedCreateRecord>> {
+pub(crate) fn unfinished_creates_here(root: &DataFolder) -> Result<Vec<UnfinishedCreateRecord>> {
     let here = this_device().record_key();
     let mut records = load_runtime_state(root)?.unfinished_creates;
     records.retain(|record| record.device == here);
@@ -743,7 +743,7 @@ pub(crate) fn unfinished_creates_here(root: &VaultRoot) -> Result<Vec<Unfinished
 
 /// The creating token recorded for `vault_id`, when a create or store copy has
 /// not finished. A `state.json` that does not read holds no record.
-pub(crate) fn unfinished_create_token(root: &VaultRoot, vault_id: &str) -> Option<String> {
+pub(crate) fn unfinished_create_token(root: &DataFolder, vault_id: &str) -> Option<String> {
     load_runtime_state(root).ok().and_then(|state| {
         state
             .unfinished_creates
@@ -754,7 +754,7 @@ pub(crate) fn unfinished_create_token(root: &VaultRoot, vault_id: &str) -> Optio
 }
 
 /// Drop every record of a deleted vault.
-pub(crate) fn forget_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn forget_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         if state.vaults.remove(vault_id).is_some() {
@@ -766,7 +766,7 @@ pub(crate) fn forget_vault(root: &VaultRoot, vault_id: &str) -> Result<()> {
 
 /// Carry every record of the vault `from` over to `to`: its folder took that
 /// id outside Upriv. An id that already has records keeps its own.
-pub(crate) fn move_vault_records(root: &VaultRoot, from: &str, to: &str) -> Result<()> {
+pub(crate) fn move_vault_records(root: &DataFolder, from: &str, to: &str) -> Result<()> {
     with_state_lock(|| {
         let mut state = load_runtime_state_locked(root)?;
         if state.vaults.contains_key(to) {
@@ -781,7 +781,7 @@ pub(crate) fn move_vault_records(root: &VaultRoot, from: &str, to: &str) -> Resu
 }
 
 /// True when this process holds the session or a live lock still owns the vault.
-pub(crate) fn vault_is_live(root: &VaultRoot, id: &str) -> bool {
+pub(crate) fn vault_is_live(root: &DataFolder, id: &str) -> bool {
     if let Ok(dir) = root.vault_dir(id) {
         if crate::session::is_vault_open_at(&dir) {
             return true;
@@ -797,7 +797,7 @@ pub(crate) fn vault_is_live(root: &VaultRoot, id: &str) -> bool {
 /// Upriv running, the core of an app that went away, still closing that
 /// vault. A session of this process, open or closing, holds the lock itself,
 /// so then no other process can. An id with no lock path has no holder.
-pub fn vault_held_elsewhere(root: &VaultRoot, id: &str) -> bool {
+pub fn vault_held_elsewhere(root: &DataFolder, id: &str) -> bool {
     if let Ok(dir) = root.vault_dir(id) {
         if crate::session::is_vault_open_at(&dir) || crate::session::is_vault_closing_at(&dir) {
             return false;
@@ -809,7 +809,7 @@ pub fn vault_held_elsewhere(root: &VaultRoot, id: &str) -> bool {
 
 /// [`UprivError::VaultOpenElsewhere`] while [`vault_held_elsewhere`]: work on that
 /// vault's folder waits until the previous session has closed it.
-pub(crate) fn refuse_if_held_elsewhere(root: &VaultRoot, id: &str) -> Result<()> {
+pub(crate) fn refuse_if_held_elsewhere(root: &DataFolder, id: &str) -> Result<()> {
     if vault_held_elsewhere(root, id) {
         return Err(UprivError::VaultOpenElsewhere(root.runtime_lock_path(id)?));
     }
@@ -820,7 +820,7 @@ pub(crate) fn refuse_if_held_elsewhere(root: &VaultRoot, id: &str) -> Result<()>
 /// live lock: a session recorded as open (a crash), a plaintext folder this
 /// device can reach that was never wiped, or a plain-text record that does
 /// not read. `state` is `state.json` of `root` as its caller read it.
-pub(crate) fn dirty_close_ids(root: &VaultRoot, state: &RuntimeState) -> Vec<String> {
+pub(crate) fn dirty_close_ids(root: &DataFolder, state: &RuntimeState) -> Vec<String> {
     let mut dirty = Vec::new();
     for (id, entry) in &state.vaults {
         let leftover = entry.plain.iter().any(PlainRecord::reachable_here)
@@ -839,11 +839,11 @@ pub(crate) fn dirty_close_ids(root: &VaultRoot, state: &RuntimeState) -> Vec<Str
 /// Clear a dirty-close record once a leftover plaintext folder was wiped: the
 /// store was saved after every change, so the crash left nothing else to
 /// decide. Other plaintext records stay; only a wipe of that folder removes one.
-pub(crate) fn acknowledge_dirty_close(root: &VaultRoot, vault_id: &str) -> Result<()> {
+pub(crate) fn acknowledge_dirty_close(root: &DataFolder, vault_id: &str) -> Result<()> {
     mark_session_closed(root, vault_id)
 }
 
-pub fn sweep_stale_mount_leaves(root: &VaultRoot) -> Result<Vec<String>> {
+pub fn sweep_stale_mount_leaves(root: &DataFolder) -> Result<Vec<String>> {
     let state = load_runtime_state(root)?;
     let mut swept = Vec::new();
     for (id, entry) in &state.vaults {
@@ -875,7 +875,7 @@ pub fn sweep_stale_mount_leaves(root: &VaultRoot) -> Result<Vec<String>> {
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::data_folder_with;
     use crate::test_support::FAST_KDF;
     use crate::vault::{close_vault, create_vault, open_vault};
 
@@ -887,7 +887,7 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -895,7 +895,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn sweep_leaves_mount_dir_while_session_is_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -915,7 +915,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn empty_state_file_reads_as_no_open_sessions() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         crate::host_fs::write(root.state_path(), b"").unwrap();
         assert!(load_runtime_state(&root).unwrap().vaults.is_empty());
         mark_session_open(&root, "notes", None).unwrap();
@@ -927,7 +927,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn corrupt_state_file_is_quarantined_and_does_not_block_vault_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -968,7 +968,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_missing_or_invalid_version_reads_as_one_and_a_higher_one_is_too_new() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         crate::host_fs::write(
             root.state_path(),
             br#"{"vaults":{"notes":{"session":"closed"}}}"#,
@@ -1001,7 +1001,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_state_file_with_the_wrong_shape_is_quarantined() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         for body in [r#"{"vaults":[]}"#, r#"{"unfinished_files":{}}"#, "[1]"] {
             crate::host_fs::write(root.state_path(), body.as_bytes()).unwrap();
             assert!(
@@ -1014,7 +1014,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_state_file_round_trips_with_its_format_version_first() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let record = PlainRecord::written_here(
             "upriv-unlocked/Notes".into(),
             true,
@@ -1053,7 +1053,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn each_record_reads_on_its_own_and_one_that_does_not_read_is_never_acted_on() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let good = PlainRecord::written_here("/p".into(), false, "t1".into(), "f".repeat(32));
         let body = serde_json::json!({
             "format_version": 1,
@@ -1154,7 +1154,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn sweep_removes_mount_dir_when_session_and_lock_are_gone() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
         crate::folder_list::unlocked::ensure_container(&container).unwrap();
         let mount = container.join("stale-mount");
@@ -1167,7 +1167,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn sweep_refuses_arbitrary_directory_outside_unlocked_container() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let victim = root.root().join("arbitrary-dir");
         crate::host_fs::create_dir(&victim).unwrap();
         mark_session_open(&root, "notes", Some(victim.display().to_string())).unwrap();
@@ -1189,7 +1189,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn sweep_refuses_mount_recorded_by_another_device() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let container = root.root().join(crate::folder_list::UNLOCKED_CONTAINER);
         crate::folder_list::unlocked::ensure_container(&container).unwrap();
         let mount = container.join("other-device-mount");

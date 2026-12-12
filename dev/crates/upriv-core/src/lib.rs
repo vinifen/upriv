@@ -53,14 +53,14 @@ pub use password::{
     VAULT_PASSWORD_LENGTH,
 };
 pub use paths::{
-    app_home_dir, data_folder_lost, default_vault_root_anchor, detect_app_distribution,
-    discover_vault_root_upward, display_name_to_vault_id, distribution_str,
-    env_default_root_anchor, explicit_data_folder, init_app_distribution, initialize_vault_root,
-    initialize_vault_root_with_bootstrap, inspect_vault_root_at, is_vault_root_marker,
-    open_or_initialize_vault_root, resolve_vault_root, setup_default_root_anchor,
-    suggested_vault_root, validate_existing_vault_root, AppDistribution, DataFolderContent,
-    OpenedVaultRoot, ResolveVaultRoot, ResolveVaultRootOptions, UprivDirRelocate, VaultRoot,
-    VaultRootBootstrapPrefs, VaultRootSource, VAULT_ROOT_SETTINGS_REL,
+    app_home_dir, data_folder_lost, default_data_folder_anchor, detect_app_distribution,
+    discover_data_folder_upward, display_name_to_vault_id, distribution_str,
+    env_default_data_folder_anchor, explicit_data_folder, init_app_distribution,
+    initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
+    is_data_folder_marker, open_or_initialize_data_folder, resolve_data_folder,
+    setup_default_data_folder_anchor, suggested_data_folder, validate_data_folder, AppDistribution,
+    DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, OpenedDataFolder,
+    ResolveDataFolder, ResolveDataFolderOptions, UprivDirRelocate, DATA_FOLDER_SETTINGS_REL,
 };
 pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
 pub use session::{

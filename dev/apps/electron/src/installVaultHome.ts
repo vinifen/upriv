@@ -25,7 +25,7 @@ export function packagedVaultHome(input: {
 export type InstallVaultRelocateNotice = "left_behind" | "move_failed";
 
 export type InstallVaultRelocate = {
-  /** Folder Electron should pin as `UPRIV_DEFAULT_ROOT_ANCHOR`. */
+  /** Folder Electron should pin as `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR`. */
   anchor: string;
   notice: InstallVaultRelocateNotice | null;
   /** Install directory that still holds `.upriv`, or where the move failed. */

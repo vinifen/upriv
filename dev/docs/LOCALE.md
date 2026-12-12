@@ -59,7 +59,7 @@ locale = "en"   # "en" | "pt-BR" | "es"
 | Warnings, confirmations, empty states | File paths, crypto algorithm names |
 | Settings labels in the app UI | `7zz` / CLI output (English logs OK) |
 
-**Persistence / protocol** stay English identifiers: `open`, `closed`, `recovery`, `encrypted_dir`, `upriv_plain` — UI translates them for display via `vault.status.*` keys.
+**Persistence / protocol** stay English identifiers: `open`, `closed`, `recovery`, `encrypted`, `plain_text` — UI translates them for display via `vault.status.*` keys.
 
 ### PRD / SDD convention
 

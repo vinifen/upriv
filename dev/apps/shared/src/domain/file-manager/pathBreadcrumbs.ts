@@ -1,4 +1,4 @@
-/** Vault name first, then each folder from the vault root, then the file name. */
+/** Vault name first, then each folder from the vault's top folder, then the file name. */
 export function pathBreadcrumbs(vaultName: string, path: string): string[] {
   return [vaultName, ...path.split("/").filter(Boolean)];
 }

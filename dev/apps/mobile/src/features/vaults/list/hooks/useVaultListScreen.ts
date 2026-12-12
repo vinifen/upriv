@@ -47,9 +47,9 @@ import {
   vaultCanSaveBackupNow,
   RpcError,
   isRpcError,
-  shouldBumpVaultRootEpoch,
-  isVaultRootGoneError,
-  VAULT_ROOT_ERROR_CODES,
+  shouldBumpDataFolderEpoch,
+  isDataFolderGoneError,
+  DATA_FOLDER_ERROR_CODES,
   shouldRecordVaultHidden,
   validateDisplayName,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
@@ -91,7 +91,7 @@ import {
 } from "@upriv/shared";
 import {
   useBackupService,
-  useDataFolderService,
+  useDataFolderExportService,
   useJobService,
   useLogService,
   usePickedFolderGrants,
@@ -168,10 +168,10 @@ export function useVaultListScreen() {
     settings,
     patchSettings,
     showHiddenVaultsSession,
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
     settingsOnDisk,
     settingsReady,
-    vaultRootEpoch,
+    dataFolderEpoch,
   } = useAppSettingsContext();
   const insets = useSafeAreaInsets();
   const headerHeightFallback = insets.top + spacing.lg * 2 + CONTROL_HEIGHT_MD;
@@ -234,8 +234,8 @@ export function useVaultListScreen() {
       setExportVault(null);
     },
     onFailed: (error, target) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       const key = mobileErrorI18nKey(error, "vault.export.failed");
@@ -282,20 +282,20 @@ export function useVaultListScreen() {
   const existingOrders = useMemo(() => vaults.map((vault) => vault.order ?? 0), [vaults]);
   const existingDisplayNames = useMemo(() => vaults.map((vault) => vault.displayName), [vaults]);
 
-  const dataFolderService = useDataFolderService();
+  const dataFolderExportService = useDataFolderExportService();
   const {
     job: dataFolderExportJob,
     written: dataFolderExportWritten,
     clearWritten: clearDataFolderExportWritten,
     start: startDataFolderExport,
     stop: stopDataFolderExport,
-  } = useDataFolderExportJob(dataFolderService, jobs, {
+  } = useDataFolderExportJob(dataFolderExportService, jobs, {
     onExported: (written) => {
       show(t("toast.data_folder_exported", { name: fileNameOfPath(written.path) }));
     },
     onFailed: (error) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       show(t(mobileErrorI18nKey(error, "toast.data_folder_export_failed")));
@@ -310,7 +310,7 @@ export function useVaultListScreen() {
     (draft: CreateVaultDraft | null = null, step: CreateVaultStepId | null = null) => {
       // A new vault would land beside a data-folder copy in progress. Core refuses it too.
       if (dataFolderExportJob) {
-        show(t("error.data_folder_export_busy"));
+        show(t("error.data_folder_exporting"));
         return;
       }
       setCreateDraft(draft);
@@ -378,9 +378,9 @@ export function useVaultListScreen() {
   const sessionWritesRef = useRef(new Map<string, number>());
   const settingsPersistVaultIdsRef = useRef(new Set<string>());
   const blockOpenVaultIdsRef = useRef(new Set<string>());
-  const prevVaultRootEpochRef = useRef(vaultRootEpoch);
-  const vaultRootEpochRef = useRef(vaultRootEpoch);
-  vaultRootEpochRef.current = vaultRootEpoch;
+  const prevDataFolderEpochRef = useRef(dataFolderEpoch);
+  const dataFolderEpochRef = useRef(dataFolderEpoch);
+  dataFolderEpochRef.current = dataFolderEpoch;
 
   const setVaultRuntimeState = useCallback(
     (vaultId: string, patch: VaultRuntimePatch) => {
@@ -424,7 +424,7 @@ export function useVaultListScreen() {
     onOpenFileManager: openFromVault,
     settingsPersistVaultIdsRef,
     blockOpenVaultIdsRef,
-    onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted_dir"),
+    onStorageReset: (vaultId) => setVaultStorageMode(vaultId, "encrypted"),
     onOutsideBackups: setVaultOutsideBackups,
   });
 
@@ -437,7 +437,7 @@ export function useVaultListScreen() {
     reloadsInFlightRef.current += 1;
     setRefreshing(true);
     const fetchStartedAt = Date.now();
-    const epochAtStart = vaultRootEpochRef.current;
+    const epochAtStart = dataFolderEpochRef.current;
     try {
       // The groups load on their own: a failure there never stops the vault list.
       const groupsRead = vaultGroupService.list().then(
@@ -446,7 +446,7 @@ export function useVaultListScreen() {
       );
       const list = await vaultService.listVaults();
       const groupsAnswer = await groupsRead;
-      if (vaultRootEpochRef.current !== epochAtStart) return [];
+      if (dataFolderEpochRef.current !== epochAtStart) return [];
       for (const row of list) {
         pendingCreatesRef.current.delete(row.id);
       }
@@ -477,17 +477,17 @@ export function useVaultListScreen() {
       }
       return list;
     } catch (error) {
-      if (vaultRootEpochRef.current !== epochAtStart) {
+      if (dataFolderEpochRef.current !== epochAtStart) {
         // The data folder changed under this reload; the new one loads on its own.
       } else if (
         !settingsOnDisk &&
-        (isVaultRootGoneError(error) ||
-          (isRpcError(error) && error.code === VAULT_ROOT_ERROR_CODES.UNREACHABLE))
+        (isDataFolderGoneError(error) ||
+          (isRpcError(error) && error.code === DATA_FOLDER_ERROR_CODES.UNREACHABLE))
       ) {
         // Children stay mounted under Gate. First-run and an already-unplugged
         // folder are not a new integrity failure (that would loop the epoch).
-      } else if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      } else if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
       } else {
         show(t(mobileErrorI18nKey(error, "toast.refresh_failed")));
       }
@@ -497,7 +497,7 @@ export function useVaultListScreen() {
       if (reloadsInFlightRef.current === 0) setRefreshing(false);
     }
   }, [
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
     setGroups,
     setRefreshing,
     setVaults,
@@ -512,7 +512,7 @@ export function useVaultListScreen() {
   // The vaults whose create or store copy a crash cut off go, and the toast
   // names them. Core runs inside this app, so no import outlives the screen
   // that started it.
-  useUnfinishedSweep(vaultService, settingsOnDisk, vaultRootEpoch, (removed) => {
+  useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, (removed) => {
     const names = removed.map(
       (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
     );
@@ -567,8 +567,8 @@ export function useVaultListScreen() {
   }, [reload, settingsReady]);
 
   useEffect(() => {
-    if (prevVaultRootEpochRef.current === vaultRootEpoch) return;
-    prevVaultRootEpochRef.current = vaultRootEpoch;
+    if (prevDataFolderEpochRef.current === dataFolderEpoch) return;
+    prevDataFolderEpochRef.current = dataFolderEpoch;
     sessionWritesRef.current.clear();
     pendingCreatesRef.current.clear();
     pendingCreateGroupsRef.current.clear();
@@ -577,7 +577,7 @@ export function useVaultListScreen() {
     setGroupsUnavailable(null);
     if (!settingsReady) return;
     void reload();
-  }, [reload, setGroups, setVaults, settingsReady, vaultRootEpoch]);
+  }, [reload, setGroups, setVaults, settingsReady, dataFolderEpoch]);
 
   useEffect(() => {
     syncWithVaultList(vaults);
@@ -754,8 +754,8 @@ export function useVaultListScreen() {
       // A refusal leaves everything as it was; a failure once the delete
       // began leaves its marks, and Continue finishes it.
       onFailed: (error, item) => {
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error);
+        if (shouldBumpDataFolderEpoch(error)) {
+          void reportDataFolderIntegrityFailure(error);
           return;
         }
         if (item.kind === "backups") {
@@ -776,7 +776,7 @@ export function useVaultListScreen() {
         }
       },
     },
-    { paused: false, dataFolderEpoch: vaultRootEpoch },
+    { paused: false, dataFolderEpoch: dataFolderEpoch },
   );
   const deletePipeline = deletes.pipeline;
   const runningDelete = deletes.running;
@@ -839,7 +839,7 @@ export function useVaultListScreen() {
   };
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
     onImported: (result, target) => {
-      if (result.storageReset) setVaultStorageMode(target.vaultId, "encrypted_dir");
+      if (result.storageReset) setVaultStorageMode(target.vaultId, "encrypted");
       show(importedIntoText(result, target.vaultName, t, vaultName), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImport(leftOut);
@@ -850,9 +850,9 @@ export function useVaultListScreen() {
       setRefusedImportInto({ vaultName: target.vaultName, blocked, stage: "refused" });
     },
     onFailed: (error, target, choice) => {
-      if (shouldBumpVaultRootEpoch(error)) {
+      if (shouldBumpDataFolderEpoch(error)) {
         importIntoSource.clear();
-        void reportVaultRootIntegrityFailure(error);
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       // A refused password opens the window again, with what it chose.
@@ -901,8 +901,8 @@ export function useVaultListScreen() {
       setBackupListRefresh((token) => token + 1);
     },
     onFailed: (_vaultId, error) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       show(t(mobileErrorI18nKey(error, "toast.backup_now_failed")));
@@ -952,8 +952,8 @@ export function useVaultListScreen() {
       show(t("toast.backup_export_saved", { name: fileNameOfPath(written.path) }));
     },
     onFailed: (error) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       show(t(mobileErrorI18nKey(error, "toast.backup_export_failed")));
@@ -1171,7 +1171,7 @@ export function useVaultListScreen() {
   const outsideBackupVaults = vaults.filter((vault) => vault.outsideBackups).length;
   const dataFolderExportControls = useMemo<DataFolderExportControls | undefined>(
     () =>
-      dataFolderService
+      dataFolderExportService
         ? {
             canStart: dataFolderExportCanStart,
             job: dataFolderExportJob,
@@ -1188,7 +1188,7 @@ export function useVaultListScreen() {
       dataFolderExportCanStart,
       dataFolderExportJob,
       dataFolderExportWritten,
-      dataFolderService,
+      dataFolderExportService,
       outsideBackupVaults,
       startDataFolderExport,
       stopDataFolderExport,
@@ -1277,7 +1277,7 @@ export function useVaultListScreen() {
       const listStatus = resolveVaultListStatus(vault, pipelineStatus);
       if (!vaultService.canExportVault) return;
       if (dataFolderExportJob) {
-        show(t("error.data_folder_export_busy"));
+        show(t("error.data_folder_exporting"));
         return;
       }
       if (exportJob && exportJob.vaultId !== vault.id) {
@@ -1360,8 +1360,8 @@ export function useVaultListScreen() {
   };
 
   const showGroupErr = (error: unknown) => {
-    if (shouldBumpVaultRootEpoch(error)) {
-      void reportVaultRootIntegrityFailure(error);
+    if (shouldBumpDataFolderEpoch(error)) {
+      void reportDataFolderIntegrityFailure(error);
       return;
     }
     const message = t(mobileErrorI18nKey(error));
@@ -1406,7 +1406,7 @@ export function useVaultListScreen() {
     ).catch(() => undefined);
   };
 
-  const persistVaultRootOrders = (nextVaults: VaultListItem[], previous: VaultListItem[]) => {
+  const persistDataFolderOrders = (nextVaults: VaultListItem[], previous: VaultListItem[]) => {
     const orders = nextVaults
       .filter(
         (vault) =>
@@ -1429,8 +1429,8 @@ export function useVaultListScreen() {
         }
       } catch (error) {
         if (vaultOrderGenRef.current !== generation) return;
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error);
+        if (shouldBumpDataFolderEpoch(error)) {
+          void reportDataFolderIntegrityFailure(error);
           return;
         }
         show(t(mobileErrorI18nKey(error)));
@@ -1536,7 +1536,7 @@ export function useVaultListScreen() {
             );
             setVaults(nextVaults);
             setGroups(nextGroupsWithOrder);
-            persistVaultRootOrders(nextVaults, previousVaults);
+            persistDataFolderOrders(nextVaults, previousVaults);
             const orders = nextGroupsWithOrder
               .filter((group) => previous.find((g) => g.id === group.id)?.order !== group.order)
               .map((group) => ({ id: group.id, order: group.order }));
@@ -2097,7 +2097,7 @@ export function useVaultListScreen() {
     applyListedIfCurrent,
     runWithGroupBusy,
     persistRootOrders,
-    persistVaultRootOrders,
+    persistDataFolderOrders,
     assignVaultToGroupByDrag,
     ungroupVaultFromGroup,
     handleCreateGroup,

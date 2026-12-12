@@ -3,7 +3,7 @@
 //! written again with its defaults, a record of unfinished work left as it is.
 //!
 //! The notices since launch wait in one list. The first answer that carries
-//! them (`vault_root_resolve`, `vault_list`) empties it.
+//! them (`data_folder_resolve`, `vault_list`) empties it.
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;

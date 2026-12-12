@@ -1209,7 +1209,7 @@ function renderPreferenceSection(
           here={lists.here}
           vaultId={lists.vaultId}
           appUnlocked={lists.app.unlocked_folders}
-          plaintext={draft.storage.mode === "upriv_plain"}
+          plaintext={draft.storage.mode === "plain_text"}
           lockedHint={locks.unlockedLockedHint}
           confirmLockedHint={locks.unlockedConfirmLockedHint}
           onChange={(patch) => patchDraft("unlocked_folder", patch)}
@@ -1244,7 +1244,7 @@ function renderPreferenceSection(
       return (
         <VaultSettingsOverwritingSection
           config={draft.security}
-          plaintext={draft.storage.mode === "upriv_plain"}
+          plaintext={draft.storage.mode === "plain_text"}
           onChange={(patch) => patchDraft("security", patch)}
         />
       );

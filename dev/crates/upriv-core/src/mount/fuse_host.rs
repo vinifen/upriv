@@ -15,7 +15,7 @@ use upriv_fuse_abi::{FuseHost, FuseStat};
 use zeroize::Zeroize;
 
 use crate::error::{Result, UprivError};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::with_open_session;
 use crate::store::{is_reserved_logical, parent_logical, to_ui_path};
 use crate::vault::fs as vfs;
@@ -41,7 +41,7 @@ impl Drop for FuseSession {
 }
 
 pub(crate) fn spawn(
-    root: VaultRoot,
+    root: DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<super::MountedVault> {
@@ -265,9 +265,9 @@ fn text<'a>(ptr: *const c_char) -> std::result::Result<&'a str, i32> {
     cstr(ptr)?.to_str().map_err(|_| libc::EINVAL)
 }
 
-fn vault_root(ptr: *const c_char) -> std::result::Result<VaultRoot, i32> {
+fn data_folder(ptr: *const c_char) -> std::result::Result<DataFolder, i32> {
     let bytes = cstr(ptr)?.to_bytes();
-    Ok(VaultRoot::new(PathBuf::from(OsStr::from_bytes(bytes))))
+    Ok(DataFolder::new(PathBuf::from(OsStr::from_bytes(bytes))))
 }
 
 unsafe extern "C" fn host_stat(
@@ -295,7 +295,7 @@ unsafe fn serve_stat(
         found: 0,
         is_dir: 0,
     };
-    let (root, vault_id, logical) = match (vault_root(root), text(vault_id), text(logical)) {
+    let (root, vault_id, logical) = match (data_folder(root), text(vault_id), text(logical)) {
         (Ok(root), Ok(vault_id), Ok(logical)) => (root, vault_id, logical),
         _ => return libc::EINVAL,
     };
@@ -343,7 +343,7 @@ unsafe fn serve_list(
     visit: unsafe extern "C" fn(ctx: *mut libc::c_void, path: *const c_char, is_dir: u8),
     ctx: *mut libc::c_void,
 ) -> i32 {
-    let (root, vault_id, parent) = match (vault_root(root), text(vault_id), text(parent)) {
+    let (root, vault_id, parent) = match (data_folder(root), text(vault_id), text(parent)) {
         (Ok(root), Ok(vault_id), Ok(parent)) => (root, vault_id, parent),
         _ => return libc::EINVAL,
     };
@@ -406,7 +406,7 @@ unsafe fn serve_read_range(
         *out_ptr = std::ptr::null_mut();
         *out_len = 0;
     }
-    let (root, vault_id, logical) = match (vault_root(root), text(vault_id), text(logical)) {
+    let (root, vault_id, logical) = match (data_folder(root), text(vault_id), text(logical)) {
         (Ok(root), Ok(vault_id), Ok(logical)) => (root, vault_id, logical),
         _ => return libc::EINVAL,
     };
@@ -471,7 +471,7 @@ unsafe fn serve_write_range(
     data: *const u8,
     len: usize,
 ) -> i32 {
-    let (root, vault_id, logical) = match (vault_root(root), text(vault_id), text(logical)) {
+    let (root, vault_id, logical) = match (data_folder(root), text(vault_id), text(logical)) {
         (Ok(root), Ok(vault_id), Ok(logical)) => (root, vault_id, logical),
         _ => return libc::EINVAL,
     };
@@ -522,7 +522,7 @@ unsafe fn serve_create_file(
     name: *const c_char,
 ) -> i32 {
     let (root, vault_id, parent, name) =
-        match (vault_root(root), text(vault_id), text(parent), text(name)) {
+        match (data_folder(root), text(vault_id), text(parent), text(name)) {
             (Ok(root), Ok(vault_id), Ok(parent), Ok(name)) => (root, vault_id, parent, name),
             _ => return libc::EINVAL,
         };
@@ -607,7 +607,7 @@ unsafe fn serve_relocate(
     replace: u8,
 ) -> i32 {
     let (root, vault_id, from, new_parent, new_name) = match (
-        vault_root(root),
+        data_folder(root),
         text(vault_id),
         text(from),
         text(new_parent),
@@ -639,7 +639,7 @@ unsafe extern "C" fn host_flush(root: *const c_char, vault_id: *const c_char) ->
 }
 
 unsafe fn serve_flush(root: *const c_char, vault_id: *const c_char) -> i32 {
-    let (root, vault_id) = match (vault_root(root), text(vault_id)) {
+    let (root, vault_id) = match (data_folder(root), text(vault_id)) {
         (Ok(root), Ok(vault_id)) => (root, vault_id),
         _ => return libc::EINVAL,
     };
@@ -653,9 +653,9 @@ fn call_logical(
     root: *const c_char,
     vault_id: *const c_char,
     logical: *const c_char,
-    op: impl FnOnce(&VaultRoot, &str, &str) -> Result<()>,
+    op: impl FnOnce(&DataFolder, &str, &str) -> Result<()>,
 ) -> i32 {
-    let (root, vault_id, logical) = match (vault_root(root), text(vault_id), text(logical)) {
+    let (root, vault_id, logical) = match (data_folder(root), text(vault_id), text(logical)) {
         (Ok(root), Ok(vault_id), Ok(logical)) => (root, vault_id, logical),
         _ => return libc::EINVAL,
     };

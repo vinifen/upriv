@@ -135,7 +135,7 @@ export {
   type SystemInfoAppVersion,
   type UseSystemInfoDataOptions,
 } from "./useSystemInfoData";
-export { useVaultRootIntegrityClose } from "./useVaultRootIntegrityClose";
+export { useDataFolderIntegrityClose } from "./useDataFolderIntegrityClose";
 export { useClosingDisplayHold } from "./useClosingDisplayHold";
 export {
   useIdleAutoClose,

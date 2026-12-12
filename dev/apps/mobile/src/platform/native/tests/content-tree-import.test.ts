@@ -31,7 +31,7 @@ describe("relativeUnderPickedFolder", () => {
 });
 
 describe("contentTreeFromFolderPick", () => {
-  it("places the folder's children at the vault root", () => {
+  it("places the folder's children in the vault's top folder", () => {
     const tree = contentTreeFromFolderPick({
       folderName: "Photos",
       releaseSafTree: "content://tree/photos",
@@ -95,7 +95,7 @@ describe("contentTreeFromFolderPick", () => {
 });
 
 describe("contentTreeFromPickedFile", () => {
-  it("keeps one document at the vault root, with its size", () => {
+  it("keeps one document in the vault's top folder, with its size", () => {
     const tree = contentTreeFromPickedFile({
       path: "/data/user/0/app/cache/DocumentPicker/note.pdf",
       uri: "file:///data/user/0/app/cache/DocumentPicker/note.pdf",

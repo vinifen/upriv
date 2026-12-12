@@ -41,7 +41,7 @@ describe("buildCreatingVaultListItem", () => {
       id: "travel",
       displayName: "Travel",
       session: null,
-      storageMode: "encrypted_dir",
+      storageMode: "encrypted",
       order: result.order,
       lastAccessedWhen: "",
       lastAccessedAt: "",

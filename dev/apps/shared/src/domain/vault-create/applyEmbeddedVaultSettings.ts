@@ -167,7 +167,7 @@ export function parseEmbeddedVaultSettings(
   }
   if (!isRecord(settings.seven_zip) || !isRecord(settings.file_manager)) return null;
   const displayName = str(settings.vault.display_name);
-  const mode = oneOf(str(settings.storage.mode) ?? "", ["encrypted_dir", "upriv_plain"] as const);
+  const mode = oneOf(str(settings.storage.mode) ?? "", ["encrypted", "plain_text"] as const);
   const plainFiles =
     oneOf(str(settings.storage.plain_files) ?? "", ["chosen", "whole"] as const) ?? "chosen";
   const retention = oneOf(str(settings.backup.retention) ?? "", ["keep_last", "keep_all"] as const);

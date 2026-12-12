@@ -12,9 +12,9 @@ describe("defaultOrderAtEnd", () => {
 });
 
 describe("createEmptyCreateVaultDraft", () => {
-  it("defaults to encrypted_dir and 256 MiB with 8 passes, each on its radio", () => {
+  it("defaults to encrypted and 256 MiB with 8 passes, each on its radio", () => {
     const draft = createEmptyCreateVaultDraft([2, 4]);
-    expect(draft.storage.mode).toBe("encrypted_dir");
+    expect(draft.storage.mode).toBe("encrypted");
     expect(draft.kdf.memory.radio).toBe(256);
     expect(draft.kdf.passes.radio).toBe(8);
     expect(draft.archiveKdf).toBeNull();

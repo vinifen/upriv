@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { VaultRootService } from "../services";
+import type { DataFolderService } from "../services";
 
 /**
  * The data folder in use, for the folder lists to name the folders their
@@ -8,7 +8,7 @@ import type { VaultRootService } from "../services";
  * `locale` seeds `settings.toml` only if the resolve writes it new.
  */
 export function useDataFolderPath(
-  service: VaultRootService,
+  service: DataFolderService,
   locale: string,
   active = true,
 ): string | null {

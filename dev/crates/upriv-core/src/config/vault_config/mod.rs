@@ -208,7 +208,7 @@ pub(crate) fn marks_in_text(
 }
 
 /// The `config.toml` written for a vault folder whose own is missing or does
-/// not parse: `encrypted_dir`, its unlocked folder off, every other setting
+/// not parse: `encrypted`, its unlocked folder off, every other setting
 /// at its default.
 pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
     let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
@@ -362,28 +362,28 @@ mod tests {
     }
 
     #[test]
-    fn loads_encrypted_dir_vault_config() {
+    fn loads_encrypted_vault_config() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = write_vault_dir(
             tmp.path(),
             &VaultSpec::encrypted("my-encrypted-notes", "My Encrypted Notes", 4),
         );
-        let cfg = load_vault_config(&dir).expect("encrypted_dir config");
+        let cfg = load_vault_config(&dir).expect("encrypted config");
         assert_eq!(cfg.id(), "my-encrypted-notes");
         assert_eq!(cfg.display_name(), "My Encrypted Notes");
-        assert_eq!(cfg.storage_mode(), VaultStorageMode::EncryptedDir);
+        assert_eq!(cfg.storage_mode(), VaultStorageMode::Encrypted);
         assert_eq!(cfg.vault.order, 4);
     }
 
     #[test]
-    fn loads_upriv_plain_vault_config() {
+    fn loads_plain_text_vault_config() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = write_vault_dir(
             tmp.path(),
-            &VaultSpec::upriv_plain("plain-folder-demo", "Plain Folder Demo", 3),
+            &VaultSpec::plain_text("plain-folder-demo", "Plain Folder Demo", 3),
         );
-        let cfg = load_vault_config(&dir).expect("upriv_plain config");
-        assert_eq!(cfg.storage_mode(), VaultStorageMode::UprivPlain);
+        let cfg = load_vault_config(&dir).expect("plain_text config");
+        assert_eq!(cfg.storage_mode(), VaultStorageMode::PlainText);
     }
 
     #[test]
@@ -460,7 +460,7 @@ display_name = "X"
         )
         .unwrap();
         let cfg = load_vault_config(&dir).expect("the vault still loads");
-        assert_eq!(cfg.storage.mode, VaultStorageMode::EncryptedDir);
+        assert_eq!(cfg.storage.mode, VaultStorageMode::Encrypted);
         assert_eq!(cfg.storage.plain_files, VaultPlainFiles::Whole);
     }
 

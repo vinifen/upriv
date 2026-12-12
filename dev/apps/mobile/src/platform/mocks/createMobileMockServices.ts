@@ -63,7 +63,7 @@ import {
   unregisterMockVaultId,
 } from "./data/vaults";
 import { MOCK_VAULT_GROUPS } from "./data/vaultGroups";
-import { MOCK_DEFAULT_ANCHOR, MOCK_VAULT_ROOT_URI } from "./data/paths";
+import { MOCK_DEFAULT_ANCHOR, MOCK_DATA_FOLDER_URI } from "./data/paths";
 import {
   getMockVaultSettings,
   registerMockVaultSettings,
@@ -78,7 +78,7 @@ const MOCK_IMPORT_PASSWORD_TEST_MS = 400;
 
 /** Pre-seeded so Expo Go lands on the vault list; Gate still re-resolves. */
 let dataFolderConfigured = true;
-let dataFolders: DeviceGroups<DataFolderChoice> = {};
+let dataFolderGroups: DeviceGroups<DataFolderChoice> = {};
 
 let runtimeSettings = createDefaultAppSettings();
 runtimeSettings = {
@@ -130,7 +130,7 @@ function mockBackup(
     createdAt: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`,
     sizeBytes,
     saved,
-    path: `${MOCK_VAULT_ROOT_URI}/.upriv/vaults/${vaultId}/backups/${place}`,
+    path: `${MOCK_DATA_FOLDER_URI}/.upriv/vaults/${vaultId}/backups/${place}`,
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
@@ -153,7 +153,7 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
       {
         folder: "data",
         kind: "data_folder",
-        path: `${MOCK_VAULT_ROOT_URI}/.upriv/vaults/${vaultId}/backups`,
+        path: `${MOCK_DATA_FOLDER_URI}/.upriv/vaults/${vaultId}/backups`,
         device: null,
         status: "ok",
         entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
@@ -441,7 +441,7 @@ export function createMobileMockServices(): AppServices {
       },
     },
 
-    vaultRoot: {
+    dataFolder: {
       async resolve(options) {
         const explicit = options.explicitPath?.trim();
         if (explicit) {
@@ -456,7 +456,7 @@ export function createMobileMockServices(): AppServices {
         if (!dataFolderConfigured) {
           return {
             status: "needs_setup",
-            defaultRootAnchor: MOCK_DEFAULT_ANCHOR,
+            defaultDataFolderAnchor: MOCK_DEFAULT_ANCHOR,
             distribution: "installed",
             ended: [],
             fileNotices: [],
@@ -465,7 +465,7 @@ export function createMobileMockServices(): AppServices {
         }
         return {
           status: "found",
-          rootPath: MOCK_VAULT_ROOT_URI,
+          rootPath: MOCK_DATA_FOLDER_URI,
           source: "default",
           fileNotices: [],
           tooNew: [],
@@ -474,7 +474,7 @@ export function createMobileMockServices(): AppServices {
 
       async list() {
         return {
-          groups: cloneJson(dataFolders),
+          groups: cloneJson(dataFolderGroups),
           osNames: {},
           defaultFolder: null,
           explicit: null,
@@ -499,26 +499,26 @@ export function createMobileMockServices(): AppServices {
       },
 
       async apply(request) {
-        dataFolders = applyMockListChanges(dataFolders, request.changes, MOCK_DEVICE);
+        dataFolderGroups = applyMockListChanges(dataFolderGroups, request.changes, MOCK_DEVICE);
         const switched = !dataFolderConfigured;
         dataFolderConfigured = true;
         settingsOnDisk = true;
-        return { rootPath: MOCK_VAULT_ROOT_URI, source: "default", switched, ended: [] };
+        return { rootPath: MOCK_DATA_FOLDER_URI, source: "default", switched, ended: [] };
       },
 
       async search() {
         return { found: false, switch: null, ended: [] };
       },
 
-      async suggestedCustomRootPath() {
+      async suggestedPath() {
         return MOCK_DEFAULT_ANCHOR;
       },
 
       async pickFolder(defaultPath) {
         // Prefer real Android SAF when the OS picker is available (Expo Go / device).
         try {
-          const { pickVaultRootFolder } = await import("@/platform/native/pickVaultRootFolder");
-          const picked = await pickVaultRootFolder(defaultPath);
+          const { pickDataFolder } = await import("@/platform/native/pickDataFolder");
+          const picked = await pickDataFolder(defaultPath);
           if (picked) return picked;
         } catch (error) {
           if (isRpcError(error) && error.code === "unsupported_platform") {
@@ -544,7 +544,7 @@ export function createMobileMockServices(): AppServices {
         return {
           settings: cloneJson(runtimeSettings),
           onDisk: settingsOnDisk,
-          rootPath: settingsOnDisk ? MOCK_VAULT_ROOT_URI : null,
+          rootPath: settingsOnDisk ? MOCK_DATA_FOLDER_URI : null,
           osNames: {},
         };
       },

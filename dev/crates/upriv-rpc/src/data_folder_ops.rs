@@ -19,8 +19,8 @@ use upriv_core::{
 
 use super::{
     bootstrap_prefs, current_root_path_for_log, err, leave_then_reopen_logging,
-    log_data_folder_applied, map_core_err, ok, path_utf8, require_vault_root, BootstrapPrefsParams,
-    RpcResponse,
+    log_data_folder_applied, map_core_err, ok, path_utf8, require_data_folder,
+    BootstrapPrefsParams, RpcResponse,
 };
 
 fn optional_path(path: Option<PathBuf>) -> Result<Option<String>, RpcResponse> {
@@ -96,7 +96,7 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     // While a data folder is in use nothing ends here.
     let ended = upriv_core::end_lost_sessions();
     if upriv_core::vault_activity_blocks_root_switch() {
-        return map_core_err(upriv_core::UprivError::VaultRootBusy);
+        return map_core_err(upriv_core::UprivError::DataFolderSwitchBusy);
     }
     let from_path = current_root_path_for_log();
     let prev_logger = session_logger();
@@ -188,7 +188,7 @@ pub(super) fn export(params: Value) -> RpcResponse {
     if !dest_dir.host_is_dir() {
         return err("invalid_request", "destDir is not a folder".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };

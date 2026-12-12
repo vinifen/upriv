@@ -12,7 +12,7 @@
 //! Every vault stays held until the zip is written: open, rename, delete,
 //! the password and Unlock effort changes, export, and Back up now refuse with
 //! `vault_busy`. A new vault, an import, and a backup delete or pin refuse with
-//! `data_folder_export_busy`. Settings, groups, and logs keep working: each
+//! `data_folder_exporting`. Settings, groups, and logs keep working: each
 //! write replaces its file whole or appends to it, so the copy holds one
 //! complete version of every file.
 //!
@@ -30,7 +30,7 @@ use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::host_fs::{File, Metadata, OpenOptions};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{VaultRoot, ERASING_DIR_NAME};
+use crate::paths::{DataFolder, ERASING_DIR_NAME};
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
 use crate::session::{
     any_preparing_under, any_session_under, is_vault_closing_at, is_vault_open_at,
@@ -72,7 +72,7 @@ const DATA_FOLDER_ZIP_NAME_MAX_BYTES: usize = 200;
 /// `include_backups`, each vault's `backups/` folder goes in empty: a copy
 /// restored from it writes a new zip on its next close.
 pub fn export_data_folder(
-    root: &VaultRoot,
+    root: &DataFolder,
     dest_dir: &Path,
     name: &str,
     include_backups: bool,
@@ -80,7 +80,7 @@ pub fn export_data_folder(
 ) -> Result<DataFolderExport> {
     Job::run(job_id, JobKind::DataFolderExport, None, |job| {
         validate_data_folder_zip_name(name)?;
-        crate::paths::validate_existing_vault_root(root.root())?;
+        crate::paths::validate_data_folder(root.root())?;
         check_export_folder(root, dest_dir)?;
         // Asked before the vaults are held; the write itself refuses a late arrival.
         let target = ZipTarget::new(root, dest_dir, name);
@@ -144,7 +144,7 @@ struct ZipTarget {
 }
 
 impl ZipTarget {
-    fn new(root: &VaultRoot, dest_dir: &Path, name: &str) -> Self {
+    fn new(root: &DataFolder, dest_dir: &Path, name: &str) -> Self {
         Self {
             package: DataFolderPackage {
                 outer: name.to_string(),
@@ -158,8 +158,8 @@ impl ZipTarget {
 /// The name of the folder that holds `.upriv`, kept inside the zip. A phone's
 /// data folder is a storage-access tree with no path, and is `Upriv`, as is a
 /// folder whose name some system cannot hold.
-fn data_folder_name(root: &VaultRoot) -> String {
-    let own = (root.root() != Path::new(crate::host_fs::SAF_VAULT_ROOT))
+fn data_folder_name(root: &DataFolder) -> String {
+    let own = (root.root() != Path::new(crate::host_fs::SAF_DATA_FOLDER))
         .then(|| root.root().file_name()?.to_str())
         .flatten()
         .filter(|name| validate_data_folder_zip_name(name).is_ok());
@@ -172,14 +172,14 @@ struct HeldDataFolder {
     vaults: Vec<PreparingGuard>,
 }
 
-fn hold_data_folder(root: &VaultRoot) -> Result<HeldDataFolder> {
+fn hold_data_folder(root: &DataFolder) -> Result<HeldDataFolder> {
     let vaults_dir = root.vaults_dir();
     // Create and import make `vaults/<id>/` and mark it inside this section,
     // so a vault on its way in is either counted below or refused afterwards.
     with_vault_registry_lock(|| {
         let running = DataFolderExportGuard::enter(root.root())?;
         if any_session_under(&vaults_dir) || any_preparing_under(&vaults_dir) {
-            return Err(UprivError::DataFolderBusy);
+            return Err(UprivError::DataFolderExportBusy);
         }
         let mut vaults = Vec::new();
         for dir in vault_dirs(&vaults_dir)? {
@@ -187,17 +187,17 @@ fn hold_data_folder(root: &VaultRoot) -> Result<HeldDataFolder> {
             // folder whose name is no vault id has no lock.
             let id = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
             if vault_held_elsewhere(root, id) {
-                return Err(UprivError::DataFolderBusy);
+                return Err(UprivError::DataFolderExportBusy);
             }
             match PreparingGuard::enter_exclusive(&dir) {
                 Ok(hold) => vaults.push(hold),
-                Err(UprivError::VaultBusy) => return Err(UprivError::DataFolderBusy),
+                Err(UprivError::VaultBusy) => return Err(UprivError::DataFolderExportBusy),
                 Err(error) => return Err(error),
             }
         }
         // An open that finished between the check and its hold is a session now.
         if any_session_under(&vaults_dir) {
-            return Err(UprivError::DataFolderBusy);
+            return Err(UprivError::DataFolderExportBusy);
         }
         Ok(HeldDataFolder {
             _running: running,
@@ -223,7 +223,7 @@ fn vault_dirs(vaults_dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn write_data_folder_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     target: &ZipTarget,
     include_backups: bool,
     job: &Job,
@@ -317,7 +317,7 @@ fn write_zip(
 fn verify_zip(path: &Path, package: &DataFolderPackage, entries: usize) -> Result<()> {
     let archive =
         ZipArchive::new(BufReader::new(File::open(path)?)).map_err(|error| zip_err(path, error))?;
-    let marker = package.member(crate::paths::VAULT_ROOT_SETTINGS_REL);
+    let marker = package.member(crate::paths::DATA_FOLDER_SETTINGS_REL);
     if archive.len() != entries || !archive.file_names().any(|name| name == marker) {
         return Err(UprivError::VaultStoreInvalid {
             path: path.to_path_buf(),
@@ -458,7 +458,7 @@ impl DataFolderTree<'_> {
             return Ok(());
         }
         if is_vault_open_at(dir) || is_vault_closing_at(dir) {
-            return Err(UprivError::DataFolderBusy);
+            return Err(UprivError::DataFolderExportBusy);
         }
         self.walk_dir(dir, name, meta, sink)
     }
@@ -580,7 +580,7 @@ mod tests {
     use super::*;
     use crate::config::VaultConfig;
     use crate::session::{ensure_data_folder_export_idle, job_status, stop_job};
-    use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, test_job_id, FAST_KDF};
     use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
     use crate::vault::fs::{fs_read_file, fs_write_file};
@@ -592,14 +592,14 @@ mod tests {
 
     fn sample_config(id: &str, name: &str) -> VaultConfig {
         toml::from_str(&format!(
-            "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"encrypted_dir\"\n"
+            "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
         ))
         .expect("config")
     }
 
     /// A data folder with one closed vault that holds `/secret.txt`.
-    fn notes_root() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes_root() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         fs_write_file(&root, "notes", "/secret.txt", b"kept-secret").unwrap();
@@ -638,7 +638,7 @@ mod tests {
         let unzipped = tempfile::tempdir().unwrap();
         archive.extract(unzipped.path()).unwrap();
 
-        let copy = VaultRoot::discover(unzipped.path().join(&top)).unwrap();
+        let copy = DataFolder::discover(unzipped.path().join(&top)).unwrap();
         let ids: Vec<String> = list_vaults(&copy)
             .unwrap()
             .into_iter()
@@ -664,7 +664,7 @@ mod tests {
                 "[package]\nversion = 1\n",
             )
             .unwrap();
-            let root = VaultRoot::discover(&path).unwrap();
+            let root = DataFolder::discover(&path).unwrap();
             assert_eq!(data_folder_name(&root), kept);
             let dest = tempfile::tempdir().unwrap();
             let export =
@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn the_copy_leaves_out_locks_and_unfinished_writes() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let upriv = root.root().join(UPRIV_DIR_NAME);
         let backups = upriv.join("vaults/notes/backups");
         for dir in [upriv.join("runtime"), upriv.join("other"), backups.clone()] {
@@ -761,7 +761,7 @@ mod tests {
 
     #[test]
     fn without_backups_the_copy_keeps_the_folders_and_no_zip() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let upriv = root.root().join(UPRIV_DIR_NAME);
         let backups = upriv.join("vaults/notes/backups");
         crate::host_fs::create_dir_all(backups.join("saves")).unwrap();
@@ -799,7 +799,7 @@ mod tests {
         let job = test_job_id();
         assert!(matches!(
             export_data_folder(&root, dest.path(), NAME, true, &job),
-            Err(UprivError::DataFolderBusy)
+            Err(UprivError::DataFolderExportBusy)
         ));
         assert!(job_status(&job).is_none());
         ensure_data_folder_export_idle(root.root()).unwrap();
@@ -818,21 +818,21 @@ mod tests {
         ));
         assert!(matches!(
             create_vault(&root, sample_config("more", "More"), PASSWORD, FAST_KDF),
-            Err(UprivError::DataFolderExportBusy)
+            Err(UprivError::DataFolderExporting)
         ));
         assert!(!root.vault_dir("more").unwrap().host_exists());
         assert!(matches!(
             delete_backups(&root, "notes", &[], false, &test_job_id()),
-            Err(UprivError::DataFolderExportBusy)
+            Err(UprivError::DataFolderExporting)
         ));
         assert!(matches!(
             export_data_folder(&root, dest.path(), NAME, true, &test_job_id()),
-            Err(UprivError::DataFolderExportBusy)
+            Err(UprivError::DataFolderExporting)
         ));
         assert!(crate::session::vault_activity_blocks_root_switch());
         assert!(matches!(
             ensure_data_folder_export_idle(root.root()),
-            Err(UprivError::DataFolderExportBusy)
+            Err(UprivError::DataFolderExporting)
         ));
 
         drop(held);
@@ -891,7 +891,7 @@ mod tests {
 
     #[test]
     fn the_zip_cannot_go_inside_a_upriv_folder() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
         assert!(matches!(
@@ -911,7 +911,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_in_the_data_folder_stops_the_export() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let elsewhere = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), root.root().join(".upriv/other")).unwrap();
         let dest = tempfile::tempdir().unwrap();

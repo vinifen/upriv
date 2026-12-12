@@ -5,7 +5,7 @@ import { VAULT_ERROR_CODES } from "../vault/errors/codes";
 import { insufficientRamMessage, type ErrorMessage } from "../vault/errors/insufficientRam";
 import { VAULT_ERROR_I18N_KEYS } from "../vault/errors/messages";
 import { DISPLAY_NAME_ERROR_I18N_KEYS } from "../vault/errors/nameMessages";
-import { VAULT_ROOT_ERROR_CODES } from "../vault-root/errors";
+import { DATA_FOLDER_ERROR_CODES } from "../data-folder/errors";
 import { importSpaceShortMessage, parseImportBlocked } from "./importBlocked";
 import type { CreateVaultValidationCode } from "./validate";
 
@@ -93,7 +93,7 @@ export function archiveTestErrorMessage(error: unknown, key: I18nKey): ErrorMess
     if (error.code === VAULT_ERROR_CODES.IMPORT_ARCHIVE_INVALID) {
       return { key: "vault.create.error.import_7z_rejected" };
     }
-    if (error.code === VAULT_ROOT_ERROR_CODES.IO_ERROR) {
+    if (error.code === DATA_FOLDER_ERROR_CODES.IO_ERROR) {
       return { key: VAULT_ERROR_I18N_KEYS.import_archive_not_found };
     }
   }

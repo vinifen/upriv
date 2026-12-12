@@ -110,7 +110,7 @@ describe("buildVaultInfoSections", () => {
       "config",
       "backups",
     ]);
-    expect(field(sections, "storage_mode")).toBe("modal.storage.option.encrypted_dir");
+    expect(field(sections, "storage_mode")).toBe("modal.storage.option.encrypted");
     expect(sections.flatMap((section) => section.fields).map((entry) => entry.id)).not.toContain(
       "plain_files",
     );
@@ -196,7 +196,7 @@ describe("buildVaultInfoSections", () => {
       "modal.info.value.encrypted_switch.inherit",
     );
     const plain = buildVaultInfoSections(
-      snapshot({ vault: vaultListItemFixture({ storageMode: "upriv_plain" }) }),
+      snapshot({ vault: vaultListItemFixture({ storageMode: "plain_text" }) }),
       t,
     );
     expect(field(plain, "unlocked_folder_mounted")).toBeUndefined();

@@ -2,7 +2,7 @@ import type { TooNewFile } from "../../domain/too-new";
 
 /**
  * Core's set of files a newer Upriv wrote, as its latest answer carried it.
- * Every `vault_root_resolve` and `vault_list` answer holds the whole set
+ * Every `data_folder_resolve` and `vault_list` answer holds the whole set
  * (`tooNew`), so the services that read those answers set it here, and the
  * screens that name such a file read it (`useTooNewFiles`).
  */

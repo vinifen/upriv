@@ -15,7 +15,7 @@ import { Button } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { getAppVersion, getSessionAppVersion } from "@/lib/appVersion";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 
 const DEFAULT_DESC_KEYS: Record<AppDistribution, I18nKey> = {
   portable: "folder_list.choice.default_desc_portable",
@@ -56,7 +56,7 @@ export function DataFolderListSection({
   onEdit,
 }: DataFolderListSectionProps) {
   const { t } = useTranslation();
-  const vaultRoot = useVaultRootService();
+  const dataFolder = useDataFolderService();
   const listTooNew = holdsTooNew(useTooNew(), "data_folder_list");
   const device = useDeviceInfo(useDeviceService());
   const [pickStart, setPickStart] = useState<string | null>(null);
@@ -77,7 +77,7 @@ export function DataFolderListSection({
 
   useEffect(() => {
     let current = true;
-    void vaultRoot.suggestedCustomRootPath().then(
+    void dataFolder.suggestedPath().then(
       (path) => {
         if (current) setPickStart(path || null);
       },
@@ -86,12 +86,12 @@ export function DataFolderListSection({
     return () => {
       current = false;
     };
-  }, [vaultRoot]);
+  }, [dataFolder]);
 
   const pickFolder = useCallback(
     (start: string | null) =>
-      vaultRoot.pickFolder(start, t("modal.vault_root_setup.pick_folder_title")),
-    [t, vaultRoot],
+      dataFolder.pickFolder(start, t("modal.data_folder_setup.pick_folder_title")),
+    [t, dataFolder],
   );
 
   if (loadError && !view) {
@@ -101,7 +101,7 @@ export function DataFolderListSection({
           className="rounded-md bg-error-container/10 px-3 py-2 text-xs leading-relaxed text-on-error-container"
           role="alert"
         >
-          {t(desktopErrorI18nKey(loadError, "modal.vault_root_setup.error_io"))}
+          {t(desktopErrorI18nKey(loadError, "modal.data_folder_setup.error_io"))}
         </p>
         <Button
           type="button"
@@ -167,7 +167,7 @@ export function DataFolderListSection({
           className="rounded-md bg-surface-container px-3 py-2 text-xs leading-relaxed text-on-surface"
           role="status"
         >
-          {t("modal.vault_root_setup.env_override", { path: view.explicit })}
+          {t("modal.data_folder_setup.env_override", { path: view.explicit })}
         </p>
       ) : null}
       {/* The list file names its own devices. */}

@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::config::{save_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{
     ensure_data_folder_export_idle, with_unlock_lock, with_vault_dir_lock,
     with_vault_registry_lock, Job, JobKind, PreparingGuard,
@@ -24,7 +24,7 @@ use super::welcome::VaultWelcome;
 
 /// Registry + Argon2id header + seed chunk.
 pub fn create_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     password: &[u8],
     cost: KdfCost,
@@ -38,7 +38,7 @@ pub fn create_vault(
 /// `[importing]` mark until that session finishes
 /// ([`super::finish_import_session`]).
 pub fn create_vault_as_job(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     password: &[u8],
     cost: KdfCost,
@@ -74,7 +74,7 @@ pub(super) enum NewVault {
 /// person's mistake: it answers [`UprivError::KeyNotReproducible`] and logs
 /// the vault's cost. Any other error stays as it is.
 pub(super) fn new_vault_open_failure(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     error: UprivError,
 ) -> UprivError {
@@ -108,7 +108,7 @@ pub(super) fn fresh_marks(config: &mut VaultConfig, made: NewVault) {
 
 /// Scratch create. `welcome` is sealed in the same pass as the seed chunk.
 pub(super) fn create_vault_with_welcome(
-    root: &VaultRoot,
+    root: &DataFolder,
     mut config: VaultConfig,
     password: &[u8],
     cost: KdfCost,
@@ -200,7 +200,7 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
         && crate::host_fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
 }
 
-pub(super) fn claim_new_vault_dir(root: &VaultRoot, dest: &Path) -> Result<PreparingGuard> {
+pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<PreparingGuard> {
     with_vault_registry_lock(|| {
         ensure_data_folder_export_idle(root.root())?;
         with_vault_dir_lock(dest, || match crate::host_fs::create_dir(dest) {
@@ -224,7 +224,7 @@ pub(super) fn claim_new_vault_dir(root: &VaultRoot, dest: &Path) -> Result<Prepa
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::test_support::{quiet_config, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
     use crate::vault::{close_vault, list_vaults, open_vault};
 
     const PW: &[u8] = b"pass-word-ok";
@@ -234,7 +234,7 @@ mod tests {
     /// keeps nothing, and the next try makes the vault.
     #[test]
     fn a_new_vault_whose_key_does_not_come_out_the_same_is_not_kept() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         crate::store::flip_derived_keks(1);
         let made = create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF);
         assert!(matches!(made, Err(UprivError::KeyNotReproducible)));
@@ -249,7 +249,7 @@ mod tests {
     /// Another failure of that first open stays what it is.
     #[test]
     fn only_a_wrong_password_on_a_new_vault_reads_as_a_key_that_did_not_come_out_the_same() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let ram = UprivError::InsufficientRam {
             needed: 1,
             available: Some(0),

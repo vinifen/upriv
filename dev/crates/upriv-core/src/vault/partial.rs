@@ -14,7 +14,7 @@ use std::sync::{Condvar, LazyLock, Mutex};
 
 use crate::error::UprivError;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::lock_table;
 
 use super::unfinished::forget_file;
@@ -31,7 +31,7 @@ static WIPING: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
 /// a crash or Close now before then leaves it to the next launch; a normal
 /// quit waits ([`wait_for_partial_wipes`]). A file in a
 /// picked storage-access folder is wiped here, while that folder is mounted.
-pub(super) fn wipe_partial_behind(root: &VaultRoot, path: &Path, work: PartialWork) {
+pub(super) fn wipe_partial_behind(root: &DataFolder, path: &Path, work: PartialWork) {
     if crate::host_fs::tree_uri_of(path).is_some() {
         return wipe_and_forget(root, path, work);
     }
@@ -59,7 +59,7 @@ pub(super) fn wipe_partial_behind(root: &VaultRoot, path: &Path, work: PartialWo
     }
 }
 
-fn wipe_and_forget(root: &VaultRoot, path: &Path, work: PartialWork) {
+fn wipe_and_forget(root: &DataFolder, path: &Path, work: PartialWork) {
     if wipe_partial(path, work) {
         forget_file(root, path);
     }

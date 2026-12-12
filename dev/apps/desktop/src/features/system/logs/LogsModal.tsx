@@ -6,7 +6,7 @@ import {
   logSeqRange,
   MODAL_CLOSE_MS,
   parseLogLine,
-  shouldBumpVaultRootEpoch,
+  shouldBumpDataFolderEpoch,
   type AppLogFile,
   type ParsedLogLine,
 } from "@upriv/shared";
@@ -30,7 +30,7 @@ interface LogsModalProps {
 export function LogsModal({ open, onClose }: LogsModalProps) {
   const { locale, t } = useTranslation();
   const { toast, show: showToast, dismiss: dismissToast } = useToast();
-  const { reportVaultRootIntegrityFailure } = useAppSettingsContext();
+  const { reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const {
     files,
     loading,
@@ -69,16 +69,16 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
       return;
     }
     if (!loadFailed || loadError == null) return;
-    if (shouldBumpVaultRootEpoch(loadError)) {
+    if (shouldBumpDataFolderEpoch(loadError)) {
       if (rootIntegrityHandled.current) return;
       rootIntegrityHandled.current = true;
-      void reportVaultRootIntegrityFailure(loadError).then(() => {
+      void reportDataFolderIntegrityFailure(loadError).then(() => {
         onClose();
       });
       return;
     }
     showToast(t(desktopErrorI18nKey(loadError, "toast.logs_load_failed")));
-  }, [open, loadFailed, loadError, onClose, reportVaultRootIntegrityFailure, showToast, t]);
+  }, [open, loadFailed, loadError, onClose, reportDataFolderIntegrityFailure, showToast, t]);
 
   const allFilenames = useMemo(() => files.map((entry) => entry.filename), [files]);
   const allSelected =
@@ -391,7 +391,7 @@ export function LogsModal({ open, onClose }: LogsModalProps) {
             ) : !loading &&
               loadFailed &&
               files.length === 0 &&
-              !shouldBumpVaultRootEpoch(loadError) ? (
+              !shouldBumpDataFolderEpoch(loadError) ? (
               <div className="py-10 text-center text-sm text-on-surface-variant">
                 <p role="alert">{t("toast.logs_load_failed")}</p>
                 <div className="mt-4 flex justify-center">

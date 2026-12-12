@@ -16,7 +16,7 @@ use crate::folder_list::backup::AppBackupFolders;
 use crate::folder_list::model::prepare_groups;
 use crate::folder_list::unlocked::AppUnlockedFolders;
 use crate::os_name::OsNames;
-use crate::paths::VAULT_ROOT_SETTINGS_REL;
+use crate::paths::DATA_FOLDER_SETTINGS_REL;
 
 use super::types::{
     AppSectionSettings, AppSettings, LoggingSettings, PasswordSettings, UiSettings,
@@ -411,13 +411,13 @@ fn inject_unlocked_section_comments(body: &str) -> String {
 
 /// Write the whole `settings.toml` from `settings`.
 pub(super) fn write_settings_toml_only(root: &Path, settings: &AppSettings) -> Result<()> {
-    let path = root.join(VAULT_ROOT_SETTINGS_REL);
+    let path = root.join(DATA_FOLDER_SETTINGS_REL);
     let contents = serialize_settings_toml_str(settings)?;
     // Mid-session: if `.upriv` was deleted, fail — never recreate it via create_dir_all.
     // First-time init already created `.upriv/` before this write (settings may not exist yet).
     let upriv = root.join(".upriv");
     if !upriv.host_is_dir() {
-        return Err(UprivError::VaultRootNotFound(path.clone()));
+        return Err(UprivError::DataFolderNotFound(path.clone()));
     }
     crate::paths::write_bytes_atomic_existing_parent(&path, contents.as_bytes())
 }

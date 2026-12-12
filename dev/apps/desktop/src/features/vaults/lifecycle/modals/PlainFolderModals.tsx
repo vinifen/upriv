@@ -10,7 +10,7 @@ import {
   useDeviceService,
   useFolderListService,
   useTooNew,
-  useVaultRootService,
+  useDataFolderService,
 } from "@/platform/services";
 import {
   besideFolder,
@@ -65,7 +65,7 @@ export function PlainPlaceModal({
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const { toast, showError, dismiss } = useErrorToast();
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const folderLists = useFolderListService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const group = useId();
@@ -94,7 +94,7 @@ export function PlainPlaceModal({
   useEffect(() => {
     if (!open || !system) return;
     let cancelled = false;
-    void vaultRootService.resolve({ bootstrap: { locale: localeRef.current } }).then(
+    void dataFolderService.resolve({ bootstrap: { locale: localeRef.current } }).then(
       (resolved) => {
         if (!cancelled) setDataFolder(resolved.status === "found" ? resolved.rootPath : null);
       },
@@ -105,7 +105,7 @@ export function PlainPlaceModal({
     return () => {
       cancelled = true;
     };
-  }, [open, system, vaultRootService]);
+  }, [open, system, dataFolderService]);
 
   /** `null` while the folder beside the data folder is still being worked out. */
   const besidePath =
@@ -178,7 +178,7 @@ export function PlainPlaceModal({
   const pickInto = (apply: (path: string) => void, current: string) => {
     void (async () => {
       try {
-        const picked = await vaultRootService.pickFolder(
+        const picked = await dataFolderService.pickFolder(
           current.trim() || null,
           t("folder_list.action.browse"),
         );

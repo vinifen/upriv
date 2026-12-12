@@ -175,7 +175,7 @@ fn ensure_logs_dir(logs_dir: &Path) -> io::Result<()> {
                     "refusing to create logs: .upriv has no parent",
                 ));
             };
-            crate::paths::validate_existing_vault_root(root).map_err(|error| {
+            crate::paths::validate_data_folder(root).map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
                     format!("refusing to create logs: {error}"),

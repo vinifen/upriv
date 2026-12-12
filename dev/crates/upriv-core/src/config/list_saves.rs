@@ -22,7 +22,7 @@ use crate::folder_list::unlocked::{
     app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedSelections, VaultUnlockedChoice,
 };
 use crate::folder_list::{apply_changes, DeviceGroups, FixedChoice, ListChanges, Row};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 
 use super::app_settings::AppSettings;
 use super::vault_config::VaultConfig;
@@ -91,7 +91,7 @@ fn rows_leaving<F: FixedChoice>(
 /// `saved` (the file as it is now). Returns the unlocked rows this device
 /// lost, for [`release_unlocked_rows`].
 pub(crate) fn apply_app_lists(
-    root: &VaultRoot,
+    root: &DataFolder,
     saved: &AppSettings,
     settings: &mut AppSettings,
     changes: &AppListChanges,
@@ -129,7 +129,7 @@ pub(crate) fn apply_app_lists(
 /// `before` (the file as it is now). Returns the unlocked rows this device
 /// lost.
 pub(crate) fn apply_vault_lists(
-    root: &VaultRoot,
+    root: &DataFolder,
     before: &VaultConfig,
     after: &mut VaultConfig,
     changes: &VaultListChanges,
@@ -177,7 +177,7 @@ fn remove_groups<F: FixedChoice>(groups: &mut DeviceGroups<F>, removed: &[Device
 
 /// Carry the app lists' removals of other devices' groups to every vault.
 /// Returns the vaults whose files kept their previous content.
-pub(crate) fn carry_device_removals(root: &VaultRoot, changes: &AppListChanges) -> Vec<String> {
+pub(crate) fn carry_device_removals(root: &DataFolder, changes: &AppListChanges) -> Vec<String> {
     let device = this_device();
     let unlocked = removed_devices(&changes.unlocked_folders, device);
     let backups = removed_devices(&changes.backups, device);
@@ -227,7 +227,7 @@ pub(crate) fn update_vault_config_locked(
 /// in `settings.toml`. False when a file kept its previous content: the
 /// switch then holds for this run only.
 pub(crate) fn save_unlocked_switch(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_dir: &Path,
     taking: UnlockedSelections,
 ) -> bool {
@@ -251,7 +251,7 @@ pub(crate) fn save_unlocked_switch(
 /// Save the selections a backup folder switch makes. The caller holds the
 /// vault's directory lock.
 pub(crate) fn save_backup_switch(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_dir: &Path,
     taking: BackupSelections,
 ) -> bool {
@@ -275,7 +275,7 @@ pub(crate) fn save_backup_switch(
 /// After a save that selects a backup folder on this device: each vault it
 /// leads to makes its folder there again when it is missing.
 pub(crate) fn reuse_selected_backup_folders<'a>(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_ids: impl IntoIterator<Item = &'a String>,
 ) {
     for vault_id in vault_ids {
@@ -302,7 +302,7 @@ pub(crate) fn selects_here<F: FixedChoice>(changes: &ListChanges<F>) -> bool {
 /// The `upriv-unlocked` folders the deleted rows used: each goes when it
 /// holds nothing but its folder ID file and no row of this device still
 /// names it. Returns the ones that stayed.
-pub(crate) fn release_unlocked_rows(root: &VaultRoot, leaving: &[UnlockedPlace]) -> Vec<String> {
+pub(crate) fn release_unlocked_rows(root: &DataFolder, leaving: &[UnlockedPlace]) -> Vec<String> {
     let still_named = crate::vault::unlocked_containers_named(root);
     let mut kept = Vec::new();
     for place in leaving {

@@ -15,7 +15,7 @@ import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 
@@ -54,14 +54,14 @@ export function DataFolderListSection({
 }: DataFolderListSectionProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const vaultRoot = useVaultRootService();
+  const dataFolder = useDataFolderService();
   const listTooNew = holdsTooNew(useTooNew(), "data_folder_list");
   const device = useDeviceInfo(useDeviceService());
   const { view, loadError, gate } = list;
 
   const pickFolder = useCallback(
-    () => vaultRoot.pickFolder(null, t("modal.vault_root_setup.pick_folder_title")),
-    [t, vaultRoot],
+    () => dataFolder.pickFolder(null, t("modal.data_folder_setup.pick_folder_title")),
+    [t, dataFolder],
   );
 
   if (loadError && !view) {
@@ -71,7 +71,7 @@ export function DataFolderListSection({
           accessibilityRole="alert"
           style={[typography.body, { color: colors.onErrorContainer }]}
         >
-          {t(mobileErrorI18nKey(loadError, "modal.vault_root_setup.error_io"))}
+          {t(mobileErrorI18nKey(loadError, "modal.data_folder_setup.error_io"))}
         </Text>
         <Button label={t("action.retry")} variant="secondary" size="sm" onPress={list.reload} />
       </View>
@@ -125,7 +125,7 @@ export function DataFolderListSection({
     <View style={styles.wrap}>
       {view.explicit ? (
         <Text style={typography.caption}>
-          {t("modal.vault_root_setup.env_override", { path: view.explicit })}
+          {t("modal.data_folder_setup.env_override", { path: view.explicit })}
         </Text>
       ) : null}
       {/* The list file names its own devices. */}

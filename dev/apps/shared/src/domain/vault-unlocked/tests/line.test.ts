@@ -10,52 +10,50 @@ const folder = (path: string, cls: "local" | "cloud" | null): UnlockedDestinatio
 
 describe("unlockFolderLine", () => {
   it("names where plain text goes, with the warning of a cloud folder", () => {
-    expect(unlockFolderLine(folder("/home/me/Dropbox/Notes", "cloud"), "upriv_plain")).toEqual({
+    expect(unlockFolderLine(folder("/home/me/Dropbox/Notes", "cloud"), "plain_text")).toEqual({
       key: "unlock.folder.plain",
       params: { path: "/home/me/Dropbox/Notes" },
       warning: "plain.folder_class.cloud",
     });
-    expect(unlockFolderLine(folder("/home/me/Notes", "local"), "upriv_plain")?.warning).toBeNull();
+    expect(unlockFolderLine(folder("/home/me/Notes", "local"), "plain_text")?.warning).toBeNull();
   });
 
   it("leaves no plain-text line when the window asks where first or the open is refused", () => {
-    expect(unlockFolderLine({ outcome: "unset" }, "upriv_plain")).toBeNull();
+    expect(unlockFolderLine({ outcome: "unset" }, "plain_text")).toBeNull();
     expect(
       unlockFolderLine(
         { outcome: "unavailable", path: "/media/usb", reason: "missing" },
-        "upriv_plain",
+        "plain_text",
       ),
     ).toBeNull();
   });
 
   it("names an encrypted vault's mount point, warns for cloud folders, and says when none is chosen or answers", () => {
-    expect(
-      unlockFolderLine(folder("/home/me/upriv-unlocked/Notes", null), "encrypted_dir"),
-    ).toEqual({
+    expect(unlockFolderLine(folder("/home/me/upriv-unlocked/Notes", null), "encrypted")).toEqual({
       key: "unlock.folder.mount",
       params: { path: "/home/me/upriv-unlocked/Notes" },
       warning: null,
     });
     expect(
-      unlockFolderLine(folder("/home/me/Dropbox/upriv-unlocked/Notes", "cloud"), "encrypted_dir"),
+      unlockFolderLine(folder("/home/me/Dropbox/upriv-unlocked/Notes", "cloud"), "encrypted"),
     ).toEqual({
       key: "unlock.folder.mount",
       params: { path: "/home/me/Dropbox/upriv-unlocked/Notes" },
       warning: "plain.folder_class.cloud",
     });
-    expect(unlockFolderLine({ outcome: "unset" }, "encrypted_dir")?.key).toBe(
+    expect(unlockFolderLine({ outcome: "unset" }, "encrypted")?.key).toBe(
       "unlock.folder.mount_unset",
     );
     expect(
       unlockFolderLine(
         { outcome: "unavailable", path: "/media/usb", reason: "missing" },
-        "encrypted_dir",
+        "encrypted",
       )?.key,
     ).toBe("unlock.folder.mount_unavailable");
   });
 
   it("shows nothing for a vault whose folder is off", () => {
-    expect(unlockFolderLine({ outcome: "off" }, "encrypted_dir")).toBeNull();
+    expect(unlockFolderLine({ outcome: "off" }, "encrypted")).toBeNull();
   });
 });
 

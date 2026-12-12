@@ -24,7 +24,7 @@ Templates live in [`.github/ISSUE_TEMPLATE/`](../../.github/ISSUE_TEMPLATE/). Bl
 Examples:
 
 ```text
-[BUG] Gate stays on applying after vault-root probe fails
+[BUG] Gate stays on applying after data folder probe fails
 [SUGGESTION] Remember last export folder
 [TASK: FEAT] Open vault into store/ on desktop
 ```

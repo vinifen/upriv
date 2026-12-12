@@ -36,7 +36,7 @@ vi.mock("@/lib/invoke", async (importOriginal) => ({
 const OPEN = {
   id: "notes",
   displayName: "Notes",
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   session: "open",
 } as VaultListItem;
 const CLOSED = { ...OPEN, session: null } as VaultListItem;

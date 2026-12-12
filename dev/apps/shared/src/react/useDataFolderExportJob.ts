@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { DataFolderService, JobService, VaultPathWriteResult } from "../services";
+import type { DataFolderExportService, JobService, VaultPathWriteResult } from "../services";
 import { useCoreJob, type CoreJob } from "./useCoreJob";
 
 /** The export in flight. */
@@ -24,7 +24,7 @@ export interface DataFolderExportJobEvents {
  * so its saved line belongs to the window that saw the export finish.
  */
 export function useDataFolderExportJob(
-  service: DataFolderService | undefined,
+  service: DataFolderExportService | undefined,
   jobs: JobService,
   events: DataFolderExportJobEvents,
 ) {

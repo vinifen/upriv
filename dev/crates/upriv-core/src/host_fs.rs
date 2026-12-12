@@ -2,7 +2,7 @@
 //!
 //! Desktop paths use `std::fs`. On Android a user-chosen data folder is a
 //! storage-access tree (`content://`), which is not a path `std::fs` can open.
-//! While that folder is mounted, every path under [`SAF_VAULT_ROOT`] is sent to
+//! While that folder is mounted, every path under [`SAF_DATA_FOLDER`] is sent to
 //! the bridge. The logical path is never created on disk. Every other tree
 //! the person picks (a row of a folder list, an export's folder) is reached
 //! the same way at its own root under [`SAF_TREE_PREFIX`] ([`tree_root`]).
@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 pub use std::fs::{FileType, Metadata, Permissions};
 
-/// Logical vault root while a storage-access tree is the data folder.
+/// Logical path of the data folder while it is a storage-access tree.
 /// Not a directory on disk. Bytes live in the mounted bridge.
-pub const SAF_VAULT_ROOT: &str = "/upriv-saf-root";
+pub const SAF_DATA_FOLDER: &str = "/upriv-saf-root";
 
 /// Where the other storage-access trees are reached: `/upriv-saf-tree/<key>`,
 /// one per tree ([`tree_root`]). Not a directory on disk.
@@ -54,17 +54,17 @@ fn mount_lock() -> std::sync::MutexGuard<'static, Option<Mounted>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Send later vault I/O under [`SAF_VAULT_ROOT`] to `bridge`.
+/// Send later vault I/O under [`SAF_DATA_FOLDER`] to `bridge`.
 pub fn mount_bridge(bridge: Arc<dyn SafBridge>) {
     *mount_lock() = Some(Mounted::Bridge(bridge));
 }
 
-/// Drop the mounted data folder. Later I/O under [`SAF_VAULT_ROOT`] fails.
+/// Drop the mounted data folder. Later I/O under [`SAF_DATA_FOLDER`] fails.
 pub fn unmount() {
     *mount_lock() = None;
 }
 
-/// Whether a storage-access tree is currently attached at [`SAF_VAULT_ROOT`].
+/// Whether a storage-access tree is currently attached at [`SAF_DATA_FOLDER`].
 pub fn is_saf_mounted() -> bool {
     mount_lock().is_some()
 }
@@ -143,7 +143,7 @@ pub fn tree_uri_of(path: &Path) -> Option<String> {
 /// That path is not a disk folder. Opening it before the mount is not a
 /// failed read of the data folder.
 pub fn is_unmounted_saf_root(path: &Path) -> bool {
-    path == Path::new(SAF_VAULT_ROOT) && !is_saf_mounted()
+    path == Path::new(SAF_DATA_FOLDER) && !is_saf_mounted()
 }
 
 /// Create, write, and exclusive-lock one file on the mounted data folder, then delete it.
@@ -151,7 +151,7 @@ pub fn is_unmounted_saf_root(path: &Path) -> bool {
 /// A folder that fails this cannot host a vault. The lock is the same `flock` the
 /// open-vault lockfile uses.
 pub fn probe_mounted() -> io::Result<()> {
-    let path = Path::new(SAF_VAULT_ROOT).join(".upriv-write-probe");
+    let path = Path::new(SAF_DATA_FOLDER).join(".upriv-write-probe");
     let _ = remove_file(&path);
     let mut file = File::create(&path)?;
     let result = probe_file(&mut file);
@@ -421,7 +421,7 @@ fn route(path: &Path) -> io::Result<Route> {
 /// A logical folder a bridge serves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SafRoot {
-    /// [`SAF_VAULT_ROOT`], the data folder.
+    /// [`SAF_DATA_FOLDER`], the data folder.
     Data,
     /// [`tree_root`] of another tree, by its key.
     Tree(String),
@@ -445,7 +445,7 @@ impl SafRoot {
 
     fn path(&self) -> PathBuf {
         match self {
-            Self::Data => PathBuf::from(SAF_VAULT_ROOT),
+            Self::Data => PathBuf::from(SAF_DATA_FOLDER),
             Self::Tree(key) => Path::new(SAF_TREE_PREFIX).join(key),
         }
     }
@@ -755,13 +755,14 @@ fn dir_template_metadata() -> io::Result<Metadata> {
 
 /// A real folder whose metadata and read handle stand for a storage-access
 /// folder's: the app home, which the platform module makes before any call
-/// (`UPRIV_DEFAULT_ROOT_ANCHOR`), or the system's temporary folder with no
+/// (`UPRIV_DEFAULT_DATA_FOLDER_ANCHOR`), or the system's temporary folder with no
 /// app home set. Android's fallback temporary folder is one an app cannot
 /// reach, so a phone never depends on it.
 fn dir_template_path() -> io::Result<&'static Path> {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
-    let path = DIR
-        .get_or_init(|| crate::paths::env_default_root_anchor().unwrap_or_else(std::env::temp_dir));
+    let path = DIR.get_or_init(|| {
+        crate::paths::env_default_data_folder_anchor().unwrap_or_else(std::env::temp_dir)
+    });
     if !path.is_dir() {
         std::fs::create_dir_all(path)?;
     }
@@ -1993,7 +1994,7 @@ mod tests {
 
     static TEST_MOUNT: Mutex<()> = Mutex::new(());
 
-    use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_VAULT_ROOT};
+    use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_DATA_FOLDER};
 
     /// A tree is reached at the folder its key names, and `state.json` keeps
     /// such paths across launches (an unfinished export's file), so the key
@@ -2266,7 +2267,7 @@ mod tests {
                 inner: TempBridge::new(dir.path()),
                 fails,
             }));
-            let made = super::create_dir_all(Path::new(SAF_VAULT_ROOT).join("store/data/ab"));
+            let made = super::create_dir_all(Path::new(SAF_DATA_FOLDER).join("store/data/ab"));
             unmount();
             if fails {
                 assert!(made.is_err(), "a folder that is not there is not made");
@@ -2282,11 +2283,11 @@ mod tests {
     fn unmounted_saf_root_is_not_created_on_disk() {
         let _guard = TEST_MOUNT.lock().unwrap();
         unmount();
-        let error = super::create_dir_all(SAF_VAULT_ROOT).unwrap_err();
+        let error = super::create_dir_all(SAF_DATA_FOLDER).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         let error = super::probe_mounted().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(!Path::new(SAF_VAULT_ROOT).exists());
+        assert!(!Path::new(SAF_DATA_FOLDER).exists());
     }
 
     #[cfg(unix)]
@@ -2326,7 +2327,7 @@ mod tests {
     fn private_folders_in_a_tree_are_made_through_its_bridge() {
         let _guard = TEST_MOUNT.lock().unwrap();
         let mounted = Mounted::new();
-        let root = Path::new(SAF_VAULT_ROOT);
+        let root = Path::new(SAF_DATA_FOLDER);
         super::create_dir_all_private(root.join(".upriv/vaults")).unwrap();
         super::create_dir_private(root.join(".upriv/logs")).unwrap();
         assert!(mounted.root().join(".upriv/vaults").is_dir());
@@ -2343,17 +2344,18 @@ mod tests {
     fn a_phone_row_whose_tree_is_not_mounted_fails_and_is_found_once_mounted() {
         use crate::folder_list::data_folder::{save_data_folder_list, DataFolderList};
         use crate::folder_list::{DeviceGroup, Row, Selection};
-        use crate::paths::{resolve_vault_root, ResolveVaultRoot, ResolveVaultRootOptions};
+        use crate::paths::{resolve_data_folder, ResolveDataFolder, ResolveDataFolderOptions};
 
         let _env = crate::paths::ENV_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
-        let _vars = crate::paths::EnvGuard::capture(&["APPIMAGE", "UPRIV_DEFAULT_ROOT_ANCHOR"]);
+        let _vars =
+            crate::paths::EnvGuard::capture(&["APPIMAGE", "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR"]);
         unmount();
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
         let device = crate::device::this_device();
         let mut list = DataFolderList::default();
         list.devices.0.insert(
@@ -2374,16 +2376,16 @@ mod tests {
 
         assert!(crate::config::discover_bootstrap_root().unwrap().is_none());
         assert!(matches!(
-            resolve_vault_root(ResolveVaultRootOptions::default()).unwrap(),
-            ResolveVaultRoot::SelectedFailed { .. }
+            resolve_data_folder(ResolveDataFolderOptions::default()).unwrap(),
+            ResolveDataFolder::SelectedFailed { .. }
         ));
 
         let _mounted = Mounted::new();
-        let logical = Path::new(SAF_VAULT_ROOT);
-        crate::paths::initialize_vault_root(logical).unwrap();
+        let logical = Path::new(SAF_DATA_FOLDER);
+        crate::paths::initialize_data_folder(logical).unwrap();
         let found = crate::config::discover_bootstrap_root().unwrap().unwrap();
         assert_eq!(found.root(), logical);
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
 
     /// A pulled drive keeps the old bytes only if the live document is never
@@ -2392,7 +2394,7 @@ mod tests {
     fn bridge_rewrite_never_truncates_the_live_file() {
         let _guard = TEST_MOUNT.lock().unwrap();
         let mounted = Mounted::new();
-        let logical = Path::new(SAF_VAULT_ROOT).join(".upriv/settings.toml");
+        let logical = Path::new(SAF_DATA_FOLDER).join(".upriv/settings.toml");
         crate::paths::write_bytes_atomic(&logical, b"theme = \"dark\"\nlocale = \"en\"\n").unwrap();
         crate::paths::write_bytes_atomic(&logical, b"theme = \"light\"\n").unwrap();
         assert_eq!(super::read(&logical).unwrap(), b"theme = \"light\"\n");
@@ -2406,29 +2408,29 @@ mod tests {
 
     /// A removed drive is an I/O failure of the data folder, not a deleted `.upriv`.
     #[test]
-    fn unreachable_bridge_is_not_a_missing_vault_root() {
+    fn unreachable_bridge_is_not_a_missing_data_folder() {
         let _guard = TEST_MOUNT.lock().unwrap();
         let mounted = Mounted::new();
-        let logical = Path::new(SAF_VAULT_ROOT);
-        crate::paths::initialize_vault_root(logical).unwrap();
+        let logical = Path::new(SAF_DATA_FOLDER);
+        crate::paths::initialize_data_folder(logical).unwrap();
         mounted.bridge.unreachable.store(true, Ordering::Relaxed);
 
-        match crate::paths::validate_existing_vault_root(logical) {
+        match crate::paths::validate_data_folder(logical) {
             Err(crate::UprivError::Io(error)) => assert!(super::is_unreachable(&error)),
             other => panic!("expected an unreachable I/O error, got {other:?}"),
         }
         assert_eq!(
-            crate::paths::inspect_vault_root_at(logical),
+            crate::paths::inspect_data_folder_at(logical),
             crate::paths::DataFolderContent::Unreadable
         );
-        match crate::paths::VaultRoot::discover(logical) {
+        match crate::paths::DataFolder::discover(logical) {
             Err(crate::UprivError::Io(error)) => assert!(super::is_unreachable(&error)),
             other => panic!("expected an unreachable I/O error, got {other:?}"),
         }
 
         mounted.bridge.unreachable.store(false, Ordering::Relaxed);
         assert_eq!(
-            crate::paths::inspect_vault_root_at(logical),
+            crate::paths::inspect_data_folder_at(logical),
             crate::paths::DataFolderContent::Valid
         );
     }
@@ -2477,8 +2479,8 @@ mod tests {
             }
         }
         let _unmount = Unmount;
-        let logical = Path::new(SAF_VAULT_ROOT);
-        crate::paths::initialize_vault_root(logical).unwrap();
+        let logical = Path::new(SAF_DATA_FOLDER);
+        crate::paths::initialize_data_folder(logical).unwrap();
         let vault = logical.join(".upriv/vaults/notes");
         super::create_dir_all(&vault).unwrap();
         let config =
@@ -2494,10 +2496,10 @@ mod tests {
             other => panic!("expected a missing config.toml, got {other:?}"),
         }
 
-        crate::paths::validate_existing_vault_root(logical).unwrap();
+        crate::paths::validate_data_folder(logical).unwrap();
         std::fs::remove_dir_all(dir.path().join(".upriv")).unwrap();
-        match crate::paths::validate_existing_vault_root(logical) {
-            Err(crate::UprivError::VaultRootNotFound(_)) => {}
+        match crate::paths::validate_data_folder(logical) {
+            Err(crate::UprivError::DataFolderNotFound(_)) => {}
             other => panic!("expected a data folder that is gone, got {other:?}"),
         }
     }
@@ -2528,7 +2530,7 @@ mod tests {
         let _guard = TEST_MOUNT.lock().unwrap();
         let mounted = Mounted::new();
         super::probe_mounted().unwrap();
-        let logical = Path::new(SAF_VAULT_ROOT);
+        let logical = Path::new(SAF_DATA_FOLDER);
         super::create_dir_all(logical.join(".upriv/vaults")).unwrap();
         super::write(logical.join(".upriv/vaults/note.txt"), b"cipher").unwrap();
         assert_eq!(
@@ -2538,7 +2540,7 @@ mod tests {
         assert!(mounted.root().join(".upriv/vaults/note.txt").is_file());
         assert!(!logical.exists());
 
-        let root = crate::paths::initialize_vault_root(logical).unwrap();
+        let root = crate::paths::initialize_data_folder(logical).unwrap();
         assert_eq!(root.root(), logical);
         let config: crate::config::VaultConfig = toml::from_str(
             r#"
@@ -2547,7 +2549,7 @@ id = "notes"
 display_name = "Notes"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#,
         )
         .unwrap();
@@ -2631,7 +2633,7 @@ mode = "encrypted_dir"
             }
         }
         let _unmount = Unmount;
-        let root = crate::paths::initialize_vault_root(Path::new(SAF_VAULT_ROOT)).unwrap();
+        let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let config =
             crate::config::vault_config::default_recovered_config("notes".into(), "Notes".into());
         crate::vault::create_vault(&root, config, PASSWORD, crate::test_support::FAST_KDF).unwrap();
@@ -2656,7 +2658,7 @@ mode = "encrypted_dir"
         let mounted = Mounted::new();
         let bridge = &mounted.bridge;
 
-        let logical = Path::new(SAF_VAULT_ROOT).join("note.txt");
+        let logical = Path::new(SAF_DATA_FOLDER).join("note.txt");
         super::write(&logical, b"hi").unwrap();
         bridge.opens.store(0, Ordering::Relaxed);
         bridge.stats.store(0, Ordering::Relaxed);
@@ -2683,7 +2685,7 @@ mode = "encrypted_dir"
         let mounted = Mounted::new();
 
         let spilled = mounted.root().join("left-the-root");
-        let mut escaped_logical = PathBuf::from(SAF_VAULT_ROOT);
+        let mut escaped_logical = PathBuf::from(SAF_DATA_FOLDER);
         escaped_logical.push("..");
         for component in spilled.components() {
             if matches!(
@@ -2799,7 +2801,7 @@ mode = "encrypted_dir"
         let _guard = TEST_MOUNT.lock().unwrap();
         let data = Mounted::new();
         let export = TreeMounted::new(DOWNLOAD_TREE);
-        let in_data = Path::new(SAF_VAULT_ROOT).join("note.txt");
+        let in_data = Path::new(SAF_DATA_FOLDER).join("note.txt");
         let in_export = export.root.join("note.txt");
         super::write(&in_data, b"data").unwrap();
         super::write(&in_export, b"export").unwrap();
@@ -2816,13 +2818,13 @@ mode = "encrypted_dir"
             super::tree_uri_of(&export.root).as_deref(),
             Some(DOWNLOAD_TREE)
         );
-        assert!(super::tree_uri_of(Path::new(SAF_VAULT_ROOT)).is_none());
+        assert!(super::tree_uri_of(Path::new(SAF_DATA_FOLDER)).is_none());
 
         // One tree's provider cannot move a document into the other tree.
         let error = super::rename(&in_data, export.root.join("moved.txt")).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         let error =
-            super::rename_no_replace(&in_export, Path::new(SAF_VAULT_ROOT).join("moved.txt"))
+            super::rename_no_replace(&in_export, Path::new(SAF_DATA_FOLDER).join("moved.txt"))
                 .unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
         assert!(data.root().join("note.txt").is_file());
@@ -2840,7 +2842,7 @@ mode = "encrypted_dir"
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
         let data = Mounted::new();
-        let root = crate::paths::initialize_vault_root(Path::new(SAF_VAULT_ROOT)).unwrap();
+        let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
         let export = TreeMounted::new(DOWNLOAD_TREE);
 
@@ -2868,7 +2870,7 @@ mode = "encrypted_dir"
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
         let _data = Mounted::new();
-        let root = crate::paths::initialize_vault_root(Path::new(SAF_VAULT_ROOT)).unwrap();
+        let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
         let export = TreeMounted::new(DOWNLOAD_TREE);
         std::fs::write(export.dir.path().join("phone-copy.zip"), b"kept").unwrap();
@@ -2891,7 +2893,7 @@ mode = "encrypted_dir"
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
         let _data = Mounted::new();
-        let root = crate::paths::initialize_vault_root(Path::new(SAF_VAULT_ROOT)).unwrap();
+        let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
         let export = TreeMounted::new(
             "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv%2F.upriv",
@@ -2912,7 +2914,7 @@ mode = "encrypted_dir"
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
         let _data = Mounted::new();
-        let root = crate::paths::initialize_vault_root(Path::new(SAF_VAULT_ROOT)).unwrap();
+        let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
 
         /// Answers until the zip is created, then stops answering.
@@ -2971,7 +2973,7 @@ mode = "encrypted_dir"
             }
         }
         let _unmount = Unmount;
-        let names: Vec<_> = super::read_dir(SAF_VAULT_ROOT)
+        let names: Vec<_> = super::read_dir(SAF_DATA_FOLDER)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();

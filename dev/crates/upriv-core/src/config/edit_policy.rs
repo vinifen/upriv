@@ -18,7 +18,7 @@ use crate::config::list_saves::{
 use crate::config::VaultConfig;
 use crate::device::{this_device, ThisDevice};
 use crate::error::{Result, UprivError};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{
     is_unlock_in_flight, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     try_with_vault_dir_lock,
@@ -86,7 +86,7 @@ pub fn refuse_config_save_if_busy(
 /// A plaintext folder left by an earlier session blocks a change of this
 /// device's unlocked folder.
 pub fn save_vault_config_checked(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     after: &VaultConfig,
     lists: &VaultListChanges,
@@ -167,15 +167,15 @@ pub fn save_vault_config_checked(
 mod storage_tests {
     use super::*;
     use crate::store::{VaultPlainFiles, VaultStorage, VaultStorageMode};
-    use crate::test_support::{quiet_config, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
 
     const PLAIN_WHOLE: VaultStorage = VaultStorage {
-        mode: VaultStorageMode::UprivPlain,
+        mode: VaultStorageMode::PlainText,
         plain_files: VaultPlainFiles::Whole,
     };
 
-    fn stored_storage(root: &VaultRoot) -> VaultStorage {
+    fn stored_storage(root: &DataFolder) -> VaultStorage {
         let vault_dir = root.vault_dir("notes").unwrap();
         crate::config::load_vault_config(&vault_dir)
             .unwrap()
@@ -184,7 +184,7 @@ mod storage_tests {
 
     #[test]
     fn a_save_stores_the_storage_value_on_disk_whatever_it_is_sent() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             quiet_config("notes", "Notes"),
@@ -210,7 +210,7 @@ mod storage_tests {
 
     #[test]
     fn a_save_keeps_the_import_mark_on_disk_whatever_it_is_sent() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             quiet_config("notes", "Notes"),
@@ -241,7 +241,7 @@ mod storage_tests {
 mod tests {
     use super::*;
     use crate::session::{with_unlock_lock, with_vault_dir_lock, PreparingGuard};
-    use crate::test_support::{vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, FAST_KDF};
     use crate::vault::{close_vault, create_vault, open_vault};
     use std::sync::mpsc;
     use std::time::Duration;
@@ -254,7 +254,7 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -280,7 +280,7 @@ mode = "encrypted_dir"
         let before = sample_config("notes", "Notes");
         let mut after = before.clone();
         after.unlocked_folder.when_encrypted = crate::folder_list::unlocked::EncryptedSwitch::On;
-        after.storage.mode = crate::store::VaultStorageMode::UprivPlain;
+        after.storage.mode = crate::store::VaultStorageMode::PlainText;
         let mut changed =
             quiet_targets_changed(&before, &after, &VaultListChanges::default(), this_device());
         changed.sort_unstable();
@@ -291,7 +291,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn open_session_blocks_display_name_save() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
@@ -342,7 +342,7 @@ mode = "encrypted_dir"
         if this_device().id.is_none() {
             return;
         }
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
@@ -375,7 +375,7 @@ mode = "encrypted_dir"
         if this_device().id.is_none() {
             return;
         }
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
@@ -399,7 +399,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn closed_session_allows_order_save() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         let dir = root.vault_dir("notes").unwrap();
@@ -413,7 +413,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn open_session_allows_order_save() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
@@ -445,7 +445,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn id_change_is_migration_error_even_when_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let cfg = sample_config("notes", "Notes");
         create_vault(&root, cfg, b"pass-word-ok", FAST_KDF).expect("create");
         open_vault(&root, "notes", b"pass-word-ok").expect("open");
@@ -492,7 +492,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn preparing_vault_refuses_config_save() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -514,7 +514,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_held_directory_lock_refuses_config_save() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -549,7 +549,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn config_save_keeps_password_changed_at() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -578,7 +578,7 @@ mode = "encrypted_dir"
         if this_device().id.is_none() {
             return;
         }
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),

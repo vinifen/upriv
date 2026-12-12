@@ -13,7 +13,7 @@ import type {
   VaultWorkspaceState,
 } from "./workspaceTypes";
 
-/** Logical file at vault root — encrypted in `store/` with the rest of the vault. */
+/** Logical file in the vault's top folder, encrypted in `store/` with the rest of the vault. */
 export const UPRIV_WORKSPACE_FILE_NAME = ".upriv-workspace.json";
 export const UPRIV_WORKSPACE_PATH = `/${UPRIV_WORKSPACE_FILE_NAME}`;
 

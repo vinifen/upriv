@@ -1,5 +1,5 @@
 ---
-description: Ship-blocking invariant — encrypted_dir must never spill decrypted vault files to disk; do not port temp/ tempfile staging.
+description: Ship-blocking invariant — an encrypted vault must never spill decrypted vault files to disk; do not port temp/ tempfile staging.
 alwaysApply: true
 ---
 

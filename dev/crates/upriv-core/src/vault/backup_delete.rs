@@ -37,7 +37,7 @@ use crate::error::Result;
 use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{ensure_backups_not_read, ensure_data_folder_export_idle, Job, JobKind};
 
 use super::backup::{
@@ -93,7 +93,7 @@ fn record_of<'a>(
 /// now (the default when it does not read); a Continue goes on with the mode
 /// it began with. `now` is Delete now from the start.
 pub fn delete_backups(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     keys: &[String],
     now: bool,
@@ -148,7 +148,7 @@ pub fn delete_backups(
 /// [`FOLDER_STATUS_CHECK_LIMIT`]: they keep their records. Asked before the
 /// vault folder's lock, so a drive that stopped answering holds nothing up.
 fn folders_away(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     keys: &[String],
@@ -178,7 +178,7 @@ fn folders_away(
 /// Step 1: every key to a target, or the request fails before anything is
 /// written. A key in a folder that is `away` is left out.
 fn resolve(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     keys: &[String],
@@ -347,7 +347,7 @@ mod tests {
     use crate::paths::observe_atomic_writes;
     use crate::session::{stop_job, PreparingGuard};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{backup_rows, quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{backup_rows, data_folder_with, quiet_config, test_job_id};
     use crate::vault::backup::{
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
         WrittenBackup,
@@ -390,9 +390,9 @@ mod tests {
     /// A data folder with the closed vault `notes`, which backs up on close
     /// to the folders `rows` (the data folder when there are none).
     /// Overwrites on this thread write zeros.
-    fn notes(rows: &[&Path]) -> (tempfile::TempDir, VaultRoot) {
+    fn notes(rows: &[&Path]) -> (tempfile::TempDir, DataFolder) {
         crate::vault::wipe::overwrite_with_zeros();
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let mut config = quiet_config("notes", "Notes");
         config.backup.enabled = true;
         config.backup.keep_last = 10;
@@ -404,7 +404,7 @@ mod tests {
     }
 
     /// A backup of `notes` where its backups go now.
-    fn backup(root: &VaultRoot) -> WrittenBackup {
+    fn backup(root: &DataFolder) -> WrittenBackup {
         close_backup_zip(root, "notes", &Job::untracked()).unwrap()
     }
 
@@ -422,12 +422,12 @@ mod tests {
         entry_key(&written.folder, false, &file_name(written))
     }
 
-    fn delete(root: &VaultRoot, keys: &[String]) -> Result<BackupDeleteOutcome> {
+    fn delete(root: &DataFolder, keys: &[String]) -> Result<BackupDeleteOutcome> {
         delete_backups(root, "notes", keys, false, &test_job_id())
     }
 
     /// `notes` lets go of data in `mode` from now on.
-    fn set_mode(root: &VaultRoot, mode: DeleteMode) {
+    fn set_mode(root: &DataFolder, mode: DeleteMode) {
         let dir = root.vault_dir("notes").unwrap();
         let mut config = crate::config::load_vault_config(&dir).unwrap();
         config.security.overwrite = mode;
@@ -446,14 +446,14 @@ mod tests {
         expected
     }
 
-    fn records(root: &VaultRoot) -> Vec<DeletingZip> {
+    fn records(root: &DataFolder) -> Vec<DeletingZip> {
         load_vault_persistence(root.vault_dir("notes").unwrap())
             .unwrap()
             .map(|saved| saved.backups_deleting)
             .unwrap_or_default()
     }
 
-    fn deleting_rows(root: &VaultRoot) -> Vec<BackupDeletingEntry> {
+    fn deleting_rows(root: &DataFolder) -> Vec<BackupDeletingEntry> {
         backup_listing(root, "notes")
             .unwrap()
             .sections
@@ -462,7 +462,7 @@ mod tests {
             .collect()
     }
 
-    fn listed_names(root: &VaultRoot) -> Vec<String> {
+    fn listed_names(root: &DataFolder) -> Vec<String> {
         list_backups(root, "notes")
             .unwrap()
             .into_iter()
@@ -473,7 +473,7 @@ mod tests {
     /// Cut the delete of `keys` short right after it records them: the stop
     /// then ends it after the rename, before its first overwrite. True when
     /// each zip was still under its name once its record was on disk.
-    fn cut_short(root: &VaultRoot, keys: &[String], zips: &[PathBuf]) -> bool {
+    fn cut_short(root: &DataFolder, keys: &[String], zips: &[PathBuf]) -> bool {
         let job = test_job_id();
         let stop = job.clone();
         let unrenamed = Arc::new(AtomicBool::new(false));
@@ -729,7 +729,7 @@ mod tests {
     }
 
     /// Record `written` as a delete a crash cut off before its rename.
-    fn record_unrenamed(root: &VaultRoot, written: &WrittenBackup, mode: DeleteMode) {
+    fn record_unrenamed(root: &DataFolder, written: &WrittenBackup, mode: DeleteMode) {
         let name = file_name(written);
         update_vault_persistence(&root.vault_dir("notes").unwrap(), "notes", |persistence| {
             persistence.backups_written.retain(|zip| zip.name != name);
@@ -875,7 +875,7 @@ mod tests {
     }
 
     /// A backup of `notes` in its data folder, whatever its list selects.
-    fn save_in_data_folder(root: &VaultRoot) -> WrittenBackup {
+    fn save_in_data_folder(root: &DataFolder) -> WrittenBackup {
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
         let rows = std::mem::take(&mut config.backup.devices);

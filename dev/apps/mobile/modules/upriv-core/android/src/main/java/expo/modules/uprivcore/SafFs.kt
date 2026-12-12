@@ -60,7 +60,7 @@ internal object SafTrees {
 
   /** True while the tree is mounted for Rust. */
   fun isMounted(uri: String): Boolean =
-    mounted.keys().asSequence().any { SafVaultRoot.sameTreeUri(it, uri) }
+    mounted.keys().asSequence().any { SafDataFolder.sameTreeUri(it, uri) }
 
   /** True when the tree's own document answers a query. */
   fun isReachable(context: Context, uri: String): Boolean =

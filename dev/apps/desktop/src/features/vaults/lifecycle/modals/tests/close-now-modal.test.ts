@@ -19,7 +19,7 @@ const QUIT: CloseNowTarget = { kind: "quit", vaultsOpen: true, workRunning: true
 
 function modal(props: Partial<Parameters<typeof CloseNowModal>[0]>) {
   return createElement(CloseNowModal, {
-    target: vault("notes", "encrypted_dir"),
+    target: vault("notes", "encrypted"),
     asks: true,
     onCancel: () => {},
     onConfirm: () => {},
@@ -52,7 +52,7 @@ describe("CloseNowModal", () => {
     expect(screen.getByText("modal.lock_now.no_backup")).toBeTruthy();
     expect(screen.getByText("modal.lock_now.changes_lost")).toBeTruthy();
     expect(screen.queryByText("modal.lock_now.not_wiped")).toBeNull();
-    rerender(modal({ target: vault("notes", "upriv_plain") }));
+    rerender(modal({ target: vault("notes", "plain_text") }));
     expect(screen.getByText("modal.lock_now.no_backup")).toBeTruthy();
     expect(screen.getByText("modal.lock_now.changes_lost_plain")).toBeTruthy();
     expect(screen.getByText("modal.lock_now.not_wiped")).toBeTruthy();
@@ -61,7 +61,7 @@ describe("CloseNowModal", () => {
   it("names unsaved editor tabs only when there are some", () => {
     const { rerender } = render(modal({}));
     expect(screen.queryByText("modal.lock_now.unsaved")).toBeNull();
-    rerender(modal({ target: vault("notes", "encrypted_dir", true) }));
+    rerender(modal({ target: vault("notes", "encrypted", true) }));
     expect(screen.getByText("modal.lock_now.unsaved")).toBeTruthy();
   });
 
@@ -113,7 +113,7 @@ describe("CloseNowModal", () => {
     const onConfirm = vi.fn();
     const { rerender } = render(modal({ onConfirm }));
     fireEvent.click(screen.getByRole("checkbox"));
-    rerender(modal({ onConfirm, target: vault("photos", "encrypted_dir") }));
+    rerender(modal({ onConfirm, target: vault("photos", "encrypted") }));
     confirm();
     expect(onConfirm).toHaveBeenLastCalledWith(false);
     fireEvent.click(screen.getByRole("checkbox"));

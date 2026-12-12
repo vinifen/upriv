@@ -13,7 +13,7 @@ import type { VaultService } from "../services/vault/VaultService";
 export function useUnfinishedSweep(
   vaultService: Pick<VaultService, "sweepUnfinished">,
   ready: boolean,
-  vaultRootEpoch: number,
+  dataFolderEpoch: number,
   onRemovedVaults: (vaultIds: string[]) => void,
 ): void {
   const onRemovedRef = useRef(onRemovedVaults);
@@ -26,5 +26,5 @@ export function useUnfinishedSweep(
       },
       () => undefined,
     );
-  }, [ready, vaultRootEpoch, vaultService]);
+  }, [ready, dataFolderEpoch, vaultService]);
 }

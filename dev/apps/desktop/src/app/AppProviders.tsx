@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AppSettingsProvider, VaultRootGate } from "@/features/system/settings";
+import { AppSettingsProvider, DataFolderGate } from "@/features/system/settings";
 import { FileManagerProvider } from "@/features/vaults/file-manager";
 import { createServices, ServicesProvider } from "@/platform/services";
 import { FileNoticeToasts } from "./FileNoticeToasts";
@@ -15,7 +15,7 @@ const appServices = createServices();
  * Provider order (invariant):
  * 1. `ServicesProvider` — daemon RPC adapters
  * 2. `AppSettingsProvider` — settings + i18n (Gate needs settings)
- * 3. `VaultRootGate` — overlay until vault-root ready; children stay mounted
+ * 3. `DataFolderGate` — overlay until data folder ready; children stay mounted
  *    (`inert` + `pointer-events-none` + `aria-hidden` while blocked).
  *    (`ready` kept across re-resolve until a blocking state is confirmed)
  * 4. `FileManagerProvider` — under gate so session state survives the Gate's screens
@@ -26,9 +26,9 @@ export function AppProviders({ children }: AppProvidersProps) {
   return (
     <ServicesProvider services={appServices}>
       <AppSettingsProvider>
-        <VaultRootGate>
+        <DataFolderGate>
           <FileManagerProvider>{children}</FileManagerProvider>
-        </VaultRootGate>
+        </DataFolderGate>
         <FileNoticeToasts />
         <QuitClosingOverlay />
       </AppSettingsProvider>

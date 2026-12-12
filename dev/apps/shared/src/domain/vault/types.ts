@@ -18,21 +18,18 @@ export type PasswordChangeState = "none" | "pending" | "unfinished";
 /**
  * Storage mode from `config.toml` → `[storage] mode`.
  *
- * - `encrypted_dir` — default. Rest = `store/`. While open: decrypt in RAM
+ * - `encrypted` — default. Rest = `store/`. While open: decrypt in RAM
  *   (FUSE/WinFsp on desktop; in-app file manager on mobile).
- * - `upriv_plain` — rest = `store/`. While open: plaintext in the vault's
+ * - `plain_text` — rest = `store/`. While open: plaintext in the vault's
  *   unlocked folder on disk (wipe on close).
  */
-export type StorageMode = "encrypted_dir" | "upriv_plain";
+export type StorageMode = "encrypted" | "plain_text";
 
-export const STORAGE_MODES = [
-  "encrypted_dir",
-  "upriv_plain",
-] as const satisfies readonly StorageMode[];
+export const STORAGE_MODES = ["encrypted", "plain_text"] as const satisfies readonly StorageMode[];
 
-/** `upriv_plain` writes decrypted bytes under the open mount folder while open. */
+/** `plain_text` writes decrypted bytes under the open mount folder while open. */
 export function storageModeIsPlaintext(mode: StorageMode): boolean {
-  return mode === "upriv_plain";
+  return mode === "plain_text";
 }
 
 /**
@@ -413,7 +410,7 @@ export function isVaultTooNewHeld(row: VaultRow, status: VaultDisplayStatus): bo
 }
 
 /**
- * Data-folder (vault-root) switch is allowed only for **closed** and **recovery**,
+ * A data folder switch is allowed only for **closed** and **recovery**,
  * and for a delete that is not running. Open / opening / closing / creating /
  * queued keep keys or in-flight work on the current root — switching would
  * orphan sessions. No bulk-close helper.

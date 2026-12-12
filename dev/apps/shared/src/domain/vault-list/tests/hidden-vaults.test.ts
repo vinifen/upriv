@@ -130,7 +130,7 @@ describe("hidden vaults", () => {
         },
         quarantinedFiles: [],
         tooNew: [],
-        dataFolders: { groups: {}, osNames: {}, defaultFolder: "/data", explicit: null },
+        dataFolderList: { groups: {}, osNames: {}, defaultFolder: "/data", explicit: null },
         dataFolderBytes: "measuring",
         inventory: { vaultsTotal: 1, vaultsOpen: 0, groupsTotal: 0 },
         ui: settings.ui,

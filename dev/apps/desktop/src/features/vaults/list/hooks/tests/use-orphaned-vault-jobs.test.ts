@@ -5,7 +5,7 @@ import type { JobProgress, JobService, VaultRow } from "@upriv/shared";
 import { JOB_PROGRESS_POLL_MS, useOrphanedVaultJobs } from "@upriv/shared/react";
 
 function row(id: string, session: VaultRow["session"], activeJob: string | null = null): VaultRow {
-  return { id, displayName: id, session, storageMode: "encrypted_dir", activeJob };
+  return { id, displayName: id, session, storageMode: "encrypted", activeJob };
 }
 
 function makeJobs(overrides: Partial<JobService> = {}): JobService {

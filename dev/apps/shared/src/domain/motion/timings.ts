@@ -5,7 +5,7 @@ export const MODAL_CLOSE_MS = 160;
 /** Panel scale at the start of open / end of close — keep subtle for large dialogs. */
 export const MODAL_SCALE_FROM = 0.98;
 
-/** Launch cover fade once settings and the first vault-root resolve settle. */
+/** Launch cover fade once settings and the first data folder resolve settle. */
 export const BOOT_COVER_FADE_MS = 180;
 /** Shortest launch-cover time from process/page start, so a fast boot does not blink. */
 export const BOOT_COVER_MIN_MS = 600;

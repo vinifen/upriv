@@ -2,7 +2,7 @@
  * Vault wire codes from `upriv-rpc` (`map_core_err`).
  *
  * Mid-session integrity (vault layer): `vault_not_found` when the root is valid
- * but `vaults/<id>` is gone — do **not** reopen VaultRootGate (root still OK).
+ * but `vaults/<id>` is gone — do **not** reopen DataFolderGate (root still OK).
  * See AGENT.md § mid-session integrity.
  */
 export const VAULT_ERROR_CODES = {

@@ -60,7 +60,7 @@ mod tests {
     use crate::store::padme::padme;
     use crate::store::{BLOB_FILE_SUFFIX, DATA_DIR_NAME};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{quiet_config, vault_root_with};
+    use crate::test_support::{data_folder_with, quiet_config};
 
     /// FAT32's limit: no file of 4 GiB or more.
     const FAT32: u64 = u32::MAX as u64;
@@ -115,7 +115,7 @@ mod tests {
     }
 
     /// The blobs under `store/data/`, with their sizes.
-    fn blobs(root: &crate::paths::VaultRoot) -> Vec<u64> {
+    fn blobs(root: &crate::paths::DataFolder) -> Vec<u64> {
         let data = root.vault_store_dir("notes").unwrap().join(DATA_DIR_NAME);
         let mut sizes = Vec::new();
         for shard in std::fs::read_dir(data).unwrap().flatten() {
@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn a_real_blob_fits_its_figure_with_little_to_spare() {
         for hide_sizes in [false, true] {
-            let (_tmp, root) = vault_root_with(&[]);
+            let (_tmp, root) = data_folder_with(&[]);
             let password = b"pass-word-ok";
             let mut config = quiet_config("notes", "Notes");
             config.security.hide_sizes = hide_sizes;

@@ -6,8 +6,8 @@ import {
   closeNowQuitNoticeKeys,
 } from "../closeNow";
 
-const encrypted = { storageMode: "encrypted_dir" as const };
-const plain = { storageMode: "upriv_plain" as const };
+const encrypted = { storageMode: "encrypted" as const };
+const plain = { storageMode: "plain_text" as const };
 
 describe("closeNowNoticeKeys", () => {
   it("says the folder is not wiped only on a plaintext vault", () => {

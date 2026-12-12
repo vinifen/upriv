@@ -1,11 +1,11 @@
-//! Tempfile vault-root fixtures for crate tests.
+//! Tempfile data folder fixtures for crate tests.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tempfile::TempDir;
 
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::store::{KdfCost, VaultStorageMode};
 
 /// 32 MiB and 1 pass: the cheapest unlock effort, for every test that only
@@ -29,27 +29,23 @@ impl VaultSpec {
             id,
             display_name,
             order,
-            storage_mode: Some(VaultStorageMode::EncryptedDir),
+            storage_mode: Some(VaultStorageMode::Encrypted),
         }
     }
 
-    pub fn upriv_plain(id: &'static str, display_name: &'static str, order: i64) -> Self {
+    pub fn plain_text(id: &'static str, display_name: &'static str, order: i64) -> Self {
         Self {
             id,
             display_name,
             order,
-            storage_mode: Some(VaultStorageMode::UprivPlain),
+            storage_mode: Some(VaultStorageMode::PlainText),
         }
     }
 
     fn to_toml(&self) -> String {
         let storage = match self.storage_mode {
-            Some(VaultStorageMode::EncryptedDir) => {
-                "\n[storage]\nmode = \"encrypted_dir\"\n".to_string()
-            }
-            Some(VaultStorageMode::UprivPlain) => {
-                "\n[storage]\nmode = \"upriv_plain\"\n".to_string()
-            }
+            Some(VaultStorageMode::Encrypted) => "\n[storage]\nmode = \"encrypted\"\n".to_string(),
+            Some(VaultStorageMode::PlainText) => "\n[storage]\nmode = \"plain_text\"\n".to_string(),
             None => String::new(),
         };
         format!(
@@ -67,8 +63,8 @@ pub fn write_vault_dir(vaults_parent: &Path, spec: &VaultSpec) -> PathBuf {
     dir
 }
 
-/// Minimal discoverable vault-root with the given vaults.
-pub fn vault_root_with(specs: &[VaultSpec]) -> (TempDir, VaultRoot) {
+/// Minimal discoverable data folder with the given vaults.
+pub fn data_folder_with(specs: &[VaultSpec]) -> (TempDir, DataFolder) {
     let tmp = TempDir::new().unwrap();
     let root_path = tmp.path();
     let vaults_dir = root_path.join(".upriv/vaults");
@@ -81,13 +77,13 @@ pub fn vault_root_with(specs: &[VaultSpec]) -> (TempDir, VaultRoot) {
     for spec in specs {
         write_vault_dir(&vaults_dir, spec);
     }
-    let root = VaultRoot::discover(root_path).unwrap();
+    let root = DataFolder::discover(root_path).unwrap();
     (tmp, root)
 }
 
 /// Write `ui_path` in the open vault, making the folders above it first the
 /// way the file manager does: a write refuses a folder that is not there.
-pub fn write_with_folders(root: &VaultRoot, vault_id: &str, ui_path: &str, bytes: &[u8]) {
+pub fn write_with_folders(root: &DataFolder, vault_id: &str, ui_path: &str, bytes: &[u8]) {
     let parts: Vec<&str> = ui_path.trim_matches('/').split('/').collect();
     let mut parent = "/".to_string();
     for name in &parts[..parts.len() - 1] {
@@ -124,9 +120,9 @@ pub fn short_of_ram() -> crate::error::UprivError {
 /// The open vault `notes`, with no close backup, password `pass-word-ok`,
 /// whose Overwriting mode is `mode`. Overwrites on this thread write zeros,
 /// so a test can tell what an overwrite reached.
-pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, VaultRoot) {
+pub fn open_vault_overwriting(mode: crate::vault::DeleteMode) -> (TempDir, DataFolder) {
     crate::vault::wipe::overwrite_with_zeros();
-    let (tmp, root) = vault_root_with(&[]);
+    let (tmp, root) = data_folder_with(&[]);
     let mut config = quiet_config("notes", "Notes");
     config.security.overwrite = mode;
     crate::vault::create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
@@ -253,7 +249,7 @@ pub fn dir_bytes(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 /// close.
 pub fn quiet_config(id: &str, name: &str) -> crate::config::VaultConfig {
     let mut config: crate::config::VaultConfig = toml::from_str(&format!(
-        "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"encrypted_dir\"\n"
+        "[vault]\nid = \"{id}\"\ndisplay_name = \"{name}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
     ))
     .unwrap();
     config.backup.enabled = false;

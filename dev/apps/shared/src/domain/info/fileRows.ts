@@ -1,5 +1,5 @@
 import type { TooNewFile, TooNewFileKind } from "../too-new";
-import { DATA_FOLDER_LIST_FILE } from "../vault-root/types";
+import { DATA_FOLDER_LIST_FILE } from "../data-folder/types";
 import { loadingField } from "./loading";
 import type { InfoField, InfoTranslate } from "./types";
 

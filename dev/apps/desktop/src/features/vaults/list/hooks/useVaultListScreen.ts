@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useBackupService,
-  useDataFolderService,
+  useDataFolderExportService,
   useJobService,
   useVaultGroupService,
   useLogService,
@@ -57,8 +57,8 @@ import {
   filterVisibleVaults,
   filterVaultListRowsBySearch,
   normalizeVaultListSearch,
-  shouldBumpVaultRootEpoch,
-  isVaultRootGoneError,
+  shouldBumpDataFolderEpoch,
+  isDataFolderGoneError,
   switchesMessage,
   shouldRecordVaultHidden,
   vaultIdsInHiddenGroups,
@@ -142,9 +142,9 @@ export function useVaultListScreen() {
     settings,
     patchSettings,
     showHiddenVaultsSession,
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
     settingsOnDisk,
-    vaultRootEpoch,
+    dataFolderEpoch,
   } = useAppSettingsContext();
   const showHiddenVaults = settings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
   const {
@@ -155,13 +155,13 @@ export function useVaultListScreen() {
   } = useErrorToast();
   const showError = useCallback(
     (error: unknown, fallback: I18nKey = "error.unexpected", options?: InsufficientRamOptions) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       baseShowError(error, fallback, options);
     },
-    [baseShowError, reportVaultRootIntegrityFailure],
+    [baseShowError, reportDataFolderIntegrityFailure],
   );
   const daemonReady = useDaemonReady();
   const blockOpenVaultIdsRef = useRef(new Set<string>());
@@ -456,9 +456,9 @@ export function useVaultListScreen() {
    */
   const applyGroupsFailure = useCallback(
     (error: unknown) => {
-      if (!settingsOnDisk && isVaultRootGoneError(error)) return;
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (!settingsOnDisk && isDataFolderGoneError(error)) return;
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       applyGroupListResult([]);
@@ -466,7 +466,7 @@ export function useVaultListScreen() {
       setGroupsUnavailable(why);
       if (why === "failed") showError(error, "toast.refresh_failed");
     },
-    [applyGroupListResult, reportVaultRootIntegrityFailure, settingsOnDisk, showError],
+    [applyGroupListResult, reportDataFolderIntegrityFailure, settingsOnDisk, showError],
   );
 
   const reloadGroups = useCallback(async () => {
@@ -515,22 +515,22 @@ export function useVaultListScreen() {
     },
     onGroupsError: applyGroupsFailure,
     onError: (error) => {
-      if (!settingsOnDisk && isVaultRootGoneError(error)) return;
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (!settingsOnDisk && isDataFolderGoneError(error)) return;
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       showError(error, "toast.refresh_failed");
     },
   });
 
-  const prevVaultRootEpochRef = useRef(vaultRootEpoch);
+  const prevDataFolderEpochRef = useRef(dataFolderEpoch);
   useEffect(() => {
-    if (prevVaultRootEpochRef.current !== vaultRootEpoch) {
-      prevVaultRootEpochRef.current = vaultRootEpoch;
+    if (prevDataFolderEpochRef.current !== dataFolderEpoch) {
+      prevDataFolderEpochRef.current = dataFolderEpoch;
       resetSessionWrites();
     }
-  }, [resetSessionWrites, vaultRootEpoch]);
+  }, [resetSessionWrites, dataFolderEpoch]);
 
   useEffect(() => {
     let cancelled = false;
@@ -554,9 +554,9 @@ export function useVaultListScreen() {
         if (cancelled) return;
         // Children stay mounted under Gate. First-run has no `.upriv` yet — do not
         // treat that as mid-session integrity (epoch bump / Setup "lost").
-        if (!settingsOnDisk && isVaultRootGoneError(error)) return;
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error);
+        if (!settingsOnDisk && isDataFolderGoneError(error)) return;
+        if (shouldBumpDataFolderEpoch(error)) {
+          void reportDataFolderIntegrityFailure(error);
           return;
         }
         showError(error, "toast.refresh_failed");
@@ -568,11 +568,11 @@ export function useVaultListScreen() {
     applyGroupListResult,
     applyGroupsFailure,
     applyVaultList,
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
     settingsOnDisk,
     showError,
     vaultGroupService,
-    vaultRootEpoch,
+    dataFolderEpoch,
     vaultService,
   ]);
 
@@ -635,7 +635,7 @@ export function useVaultListScreen() {
 
   // The vaults whose create or store copy a crash cut off go, and the toast
   // names them.
-  useUnfinishedSweep(vaultService, settingsOnDisk, vaultRootEpoch, (removed) => {
+  useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, (removed) => {
     showToast(unfinishedVaultsRemovedText(removed.map(vaultName), t), 8000);
     reloadVaults();
   });
@@ -752,7 +752,7 @@ export function useVaultListScreen() {
   };
   const importInto = useImportIntoJob(vaultService, lifecycleService, jobs, {
     onImported: (result, target) => {
-      if (result.storageReset) updateVaultStorageMode(target.vaultId, "encrypted_dir");
+      if (result.storageReset) updateVaultStorageMode(target.vaultId, "encrypted");
       showToast(importedIntoText(result, target.vaultName, t, vaultName), 8000);
       const leftOut = leftOutReport(target.vaultName, result);
       if (leftOut) setLeftOutImport(leftOut);
@@ -763,8 +763,8 @@ export function useVaultListScreen() {
       setRefusedImportInto({ vaultName: target.vaultName, blocked, stage: "refused" });
     },
     onFailed: (error, target, choice) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       // A refused password opens the window again, with what it chose.
@@ -862,8 +862,8 @@ export function useVaultListScreen() {
       // A refusal leaves everything as it was; a failure once the delete
       // began leaves its marks, and Continue finishes it.
       onFailed: (error, item) => {
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error);
+        if (shouldBumpDataFolderEpoch(error)) {
+          void reportDataFolderIntegrityFailure(error);
           return;
         }
         if (item.kind === "backups") {
@@ -884,7 +884,7 @@ export function useVaultListScreen() {
         }
       },
     },
-    { paused: quitClose.quitStarted, dataFolderEpoch: vaultRootEpoch },
+    { paused: quitClose.quitStarted, dataFolderEpoch: dataFolderEpoch },
   );
   const backupExportFolder = useExportFolder(t("modal.backup.export_picker_title"));
   const backupExport = useBackupExportJob(backupService, jobs, {
@@ -892,8 +892,8 @@ export function useVaultListScreen() {
       showToast(t("toast.backup_export_saved", { name: fileNameOfPath(written.path) }));
     },
     onFailed: (error) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       showError(error, "toast.backup_export_failed");
@@ -903,14 +903,14 @@ export function useVaultListScreen() {
     },
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
-  const dataFolderService = useDataFolderService();
-  const dataFolderExport = useDataFolderExportJob(dataFolderService, jobs, {
+  const dataFolderExportService = useDataFolderExportService();
+  const dataFolderExport = useDataFolderExportJob(dataFolderExportService, jobs, {
     onExported: (written) => {
       showToast(t("toast.data_folder_exported", { name: fileNameOfPath(written.path) }));
     },
     onFailed: (error) => {
-      if (shouldBumpVaultRootEpoch(error)) {
-        void reportVaultRootIntegrityFailure(error);
+      if (shouldBumpDataFolderEpoch(error)) {
+        void reportDataFolderIntegrityFailure(error);
         return;
       }
       showError(error, "toast.data_folder_export_failed");
@@ -965,7 +965,7 @@ export function useVaultListScreen() {
     t,
     settingsPersistVaultIdsRef,
     blockOpenVaultIdsRef,
-    onStorageReset: (vaultId) => updateVaultStorageMode(vaultId, "encrypted_dir"),
+    onStorageReset: (vaultId) => updateVaultStorageMode(vaultId, "encrypted"),
     onOutsideBackups: updateVaultOutsideBackups,
   });
   const closeBackup = lifecycle.pipeline.closeBackup;
@@ -1507,7 +1507,7 @@ export function useVaultListScreen() {
   /** A new vault would land beside a data-folder copy in progress. Core refuses it too. */
   const refuseCreateWhileDataFolderExports = useCallback((): boolean => {
     if (!dataFolderExport.job) return false;
-    showToast(t("error.data_folder_export_busy"));
+    showToast(t("error.data_folder_exporting"));
     return true;
   }, [dataFolderExport.job, showToast, t]);
 
@@ -1975,7 +1975,7 @@ export function useVaultListScreen() {
       onToggleGroupCollapsed: handleToggleGroupCollapsed,
       onExportVault: (vault: VaultListItem) => {
         if (dataFolderExport.job) {
-          showToast(t("error.data_folder_export_busy"));
+          showToast(t("error.data_folder_exporting"));
           return;
         }
         lifecycle.handleExportVault(vault);
@@ -2296,7 +2296,7 @@ export function useVaultListScreen() {
         void modals.setDataFolderOpen(false);
       },
       onDirtyChange: modals.setDataFolderDirty,
-      exportControls: dataFolderService
+      exportControls: dataFolderExportService
         ? {
             canStart: dataFolderExportCanStart,
             job: dataFolderExport.job,

@@ -278,7 +278,7 @@ describe("useKdfChangeJob", () => {
 });
 
 describe("useStorageChangeJob", () => {
-  const PLAIN = { mode: "upriv_plain", plain_files: "whole" } as const;
+  const PLAIN = { mode: "plain_text", plain_files: "whole" } as const;
 
   function storageEvents() {
     return {

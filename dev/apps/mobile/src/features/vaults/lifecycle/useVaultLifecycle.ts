@@ -1108,7 +1108,7 @@ export function useVaultLifecycle({
           return;
         }
         if (vault && storageModeIsPlaintext(vault.storageMode)) {
-          void rpcVaultUnlockedDestination(vaultId, "upriv_plain")
+          void rpcVaultUnlockedDestination(vaultId, "plain_text")
             .then((destination) => {
               switch (destination.outcome) {
                 case "unset":

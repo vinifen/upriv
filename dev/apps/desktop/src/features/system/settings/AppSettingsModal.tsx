@@ -8,9 +8,9 @@ import {
   hereDevice,
   useDeviceInfo,
   useOperationLimit,
-  useVaultRootIntegrityClose,
+  useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import {
   APP_BACKUP_LIST,
@@ -24,9 +24,9 @@ import {
   isRpcError,
   encryptedFolderUnchosen,
   listDraftBlocks,
-  shouldBumpVaultRootEpoch,
+  shouldBumpDataFolderEpoch,
   normalizeAppSettings,
-  vaultRootGoneRpcError,
+  dataFolderGoneRpcError,
   type AppSettingsConfig,
   type AppSettingsSectionId,
   type HereDevice,
@@ -68,8 +68,8 @@ type PendingAppSave = {
 };
 
 /**
- * System settings for the **active** vault-root (language, general UI, vault list, groups, logging, hidden vaults).
- * Creating groups lives in `VaultGroupsModal` (⋯ menu). Data folder is `VaultRootDataFolderModal`.
+ * System settings for the **active** data folder (language, general UI, vault list, groups, logging, hidden vaults).
+ * Creating groups lives in `VaultGroupsModal` (⋯ menu). Data folder is `DataFolderModal`.
  */
 export function AppSettingsModal({
   open,
@@ -83,7 +83,7 @@ export function AppSettingsModal({
   const { toast, dismiss, showError } = useErrorToast();
   const openRef = useRef(open);
   openRef.current = open;
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const settingsTooNew = holdsTooNew(useTooNew(), "settings");
   const {
@@ -92,7 +92,7 @@ export function AppSettingsModal({
     showHiddenVaultsSession,
     setShowHiddenVaultsSession,
     settingsOnDisk,
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
     getSettingsSnapshot,
   } = useAppSettingsContext();
 
@@ -161,7 +161,7 @@ export function AppSettingsModal({
     let cancelled = false;
     void (async () => {
       try {
-        const resolved = await vaultRootService.resolve({
+        const resolved = await dataFolderService.resolve({
           bootstrap: { locale: getSettingsSnapshot().ui.locale },
         });
         if (cancelled) return;
@@ -170,7 +170,7 @@ export function AppSettingsModal({
           setResolvedRootPath(resolved.rootPath);
         } else {
           setResolvedRootPath(null);
-          setResolveFailure(vaultRootGoneRpcError());
+          setResolveFailure(dataFolderGoneRpcError());
         }
       } catch (error) {
         if (!cancelled) {
@@ -182,7 +182,7 @@ export function AppSettingsModal({
     return () => {
       cancelled = true;
     };
-  }, [getSettingsSnapshot, open, vaultRootService]);
+  }, [getSettingsSnapshot, open, dataFolderService]);
 
   useEffect(() => {
     if (!open) {
@@ -250,7 +250,7 @@ export function AppSettingsModal({
     onClose();
   };
 
-  useVaultRootIntegrityClose(open, resolveFailure, reportVaultRootIntegrityFailure, handleClose);
+  useDataFolderIntegrityClose(open, resolveFailure, reportDataFolderIntegrityFailure, handleClose);
 
   // Mid-session root loss: Gate reopens Setup — do not leave settings on top.
   // Only close on true→false (had on-disk this session). Bootstrap / failed first load
@@ -356,7 +356,7 @@ export function AppSettingsModal({
       } catch (error) {
         if (generation !== saveBusyGen.current) return;
         setSaveConfirmOpen(false);
-        if (shouldBumpVaultRootEpoch(error)) {
+        if (shouldBumpDataFolderEpoch(error)) {
           // Context already toasted + bumped Gate epoch; dismiss so the Gate's list is usable.
           setDraft(settings);
           if (openRef.current) handleClose();
@@ -489,7 +489,7 @@ export function AppSettingsModal({
                 onShowHiddenVaultsSessionChange: setDraftHiddenSession,
                 saved: listBase,
                 here,
-                vaultRootPath: resolvedRootPath,
+                dataFolderPath: resolvedRootPath,
                 unlockedLockedHint: hasOpenVault
                   ? t("modal.app_settings.field.unlocked_folders.locked")
                   : null,
@@ -510,7 +510,7 @@ interface SectionContext {
   /** The settings the lists' change is sent from. */
   saved: AppSettingsConfig;
   here: HereDevice | null;
-  vaultRootPath: string | null;
+  dataFolderPath: string | null;
   unlockedLockedHint: string | null;
 }
 
@@ -551,7 +551,7 @@ function renderAppSettingsSection(
           config={draft.unlocked_folders}
           saved={context.saved.unlocked_folders}
           here={context.here}
-          vaultRootPath={context.vaultRootPath}
+          dataFolderPath={context.dataFolderPath}
           lockedHint={context.unlockedLockedHint}
           onChange={(patch) => patchDraft("unlocked_folders", patch)}
         />

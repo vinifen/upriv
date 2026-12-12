@@ -8,7 +8,7 @@ import {
   listDraftBlocks,
   selectionHere,
   type DataFolderChoice,
-  type DataFolderGate,
+  type DataFolderChoiceGate,
   type DataFolderListView,
   type DataFolderStatus,
   type DeviceGroups,
@@ -16,16 +16,16 @@ import {
   type HereDevice,
   type ListChanges,
   type Selection,
-  type VaultRootConfirmAction,
+  type DataFolderConfirmAction,
 } from "../domain";
-import type { VaultRootService } from "../services";
+import type { DataFolderService } from "../services";
 import { useFolderStatuses } from "./useFolderStatuses";
 
 /** The status key of Default, which has no row path. No absolute path or URI starts with `:`. */
 const DEFAULT_KEY = ":default";
 
 export interface UseDataFolderListOptions {
-  service: VaultRootService;
+  service: DataFolderService;
   here: HereDevice | null;
   /** Load while true. Turning it off drops the draft. */
   active: boolean;
@@ -34,7 +34,7 @@ export interface UseDataFolderListOptions {
    * list selects is always opened, so it is always checked.
    */
   opening: boolean;
-  primaryAction: VaultRootConfirmAction;
+  primaryAction: DataFolderConfirmAction;
 }
 
 export interface DataFolderListDraft {
@@ -59,7 +59,7 @@ export interface DataFolderListDraft {
   /** Check every folder again. */
   retryStatuses: () => void;
   /** What the selected folder still needs before the primary action. */
-  gate: DataFolderGate;
+  gate: DataFolderChoiceGate;
   /** The primary action would open a folder other than the one in use. */
   switching: boolean;
   /** The draft differs from the list as loaded. */
