@@ -5,35 +5,39 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 ## Three classes
 
 **Settings** — `settings.toml`, `config.toml` (except its marks), `vault_groups.toml`, `.upriv-data-folders.toml`.
-- A key Upriv does not know is ignored, and removed at the next save.
+- A key Upriv does not know is ignored and removed on entry or save.
+- On startup, a data folder switch or a return after a loss, save only TOML files whose reads reported fixes. Only clean idle vaults with a store, no creation marker and no conflicting ID. After staging, compare the original bytes under the same lock as replacement and quarantine. Skip links, newer files and files that changed. A failed cleanup does not block entry. Ordinary reads never trigger this pass.
 - A value that does not read takes that field's default. A bad row is fixed when it can be, otherwise dropped.
-- A file that does not parse is quarantined: renamed to `<name>.corrupt.<stamp>` (`_2`, `_3` when taken), started over with its defaults, and a toast says so.
+- Drop a line that is invalid UTF-8 or breaks TOML. A broken section header takes its section with it so the keys cannot land in the preceding section. Keep every readable setting without a toast. Restore any lost `[deleting]` or `[importing]` mark from the original text with its defaults.
+- Quarantine only when the damaged file yields no usable table. Rename it to `<name>.corrupt.<stamp>` (`_2`, `_3` when taken), start over with its defaults, and show a toast.
 
 **Records** — `state.json`, `persistence.json`, and the `[deleting]` and `[importing]` marks of `config.toml`.
 - A key Upriv does not know is ignored.
 - A record holding a value that does not read is never acted on and leaves at its file's next write. A plain-text record keeps its vault locked on every device until the person forgets it; a backup record keeps the zip it names.
-- A file that does not parse is quarantined before anything writes it, started empty, and a toast says so.
+- Invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
 
 **Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
 - Read strictly: their strictness is the protection (tokens, keys, hashes). Each failure lands on the safe side.
 
 ## Rules for every class
 
-- **A read never writes**, except: quarantining a file that does not parse; writing the defaults of a missing `settings.toml` (only the Gate's resolve and an apply, never a lookup a request or a log line makes) or of a missing `config.toml`; and `recover_vault_dir`'s rewrite of an id that differs from its folder.
+- **A read never writes** except to quarantine an unreadable file, write the defaults of a missing `settings.toml` (only the Gate's resolve and an apply) or `config.toml`, or correct an id that differs from its folder in `recover_vault_dir`.
+- Before quarantine, check that the path still holds a regular file with the failed bytes. A replacement gets a fresh read, up to three reads in total. A link, a special file or a file that keeps changing stays untouched.
 - An I/O error is not a parse error: nothing is quarantined, and the error stays an I/O error.
 - A file with no key at all (empty, or only comments) counts as missing.
-- Corrections are logged once per launch per file (`file_read_corrected`): counts and Upriv's own field paths, never a value, never the name of an unknown key.
+- Log corrections only for a successful read, once per launch per file (`file_read_corrected`). Report counts including `lines` and Upriv's own field paths. Never log a value, a dropped line or the name of an unknown key. A data folder switch resets correction and record notices.
 - A default never lands on the side that does less: with no `content_hash` the next close backs up, with no `spans_overwritten_save` that close overwrites every dead span, with no Overwriting mode the mode is `keys`.
-- Words: a file that does not parse is "quarantined" in code and logs, and "renamed" in toasts. A missing settings file written again with its defaults is "missing". Never call a file corrupt or damaged when it is only one Upriv does not recognize, and leave what is not Upriv's untouched.
+- An unreadable file moved aside is "quarantined" in code and logs, and "renamed" in toasts. A missing settings file written again with its defaults is "missing". Suppress only the first recreation notice after quarantine. Leave unrecognized files untouched.
 
 ## The warning
 
 Every settings file starts with its title line, then:
 
 ```
-# Written by Upriv. Edit only while Upriv is closed: anything Upriv does not
-# know is removed for good the next time it saves this file, and a file that
-# no longer reads as TOML is renamed with .corrupt and started over.
+# Written by Upriv. Edit only while Upriv is closed. At startup, on data
+# folder selection or on save, Upriv removes unknown keys and broken lines.
+# A broken section title removes its whole section. If nothing can be read,
+# Upriv renames the file with .corrupt and starts over.
 ```
 
 Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv settings of this vault.` (`config.toml`), `# Upriv vault groups of this data folder.` (`vault_groups.toml`), `# Upriv data folder list. Not a vault; holds no secrets.` (`.upriv-data-folders.toml`). The records carry none: JSON has no comments, and nobody is meant to edit them.
@@ -41,6 +45,7 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 ## `format_version`
 
 - One name in every file: a top-level key (the first key of a JSON file), or the four bytes after a binary file's magic.
+- A missing number reads as 1. A number no Upriv writes (0, a fraction, a negative number, text) reads as 1 in a settings or records file. A proof with one does not read.
 - A number says what its file holds. A later Upriv raises it only when it writes something new into that file, and writes the lowest number that holds what the file holds.
 - An Upriv reads a number up to its own. It never reads further, writes, renames, moves, quarantines, or deletes a file with a higher one, whoever asks (`file_too_new`), and every save checks its file's number first, under the file's lock where it has one.
 - A newer file stops only what needs it, and the UI says "Needs a newer Upriv".

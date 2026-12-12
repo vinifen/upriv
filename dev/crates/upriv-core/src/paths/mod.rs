@@ -36,7 +36,9 @@ pub use resolve::{
     resolve_vault_root, setup_default_root_anchor, ResolveVaultRoot, ResolveVaultRootOptions,
     VaultRootSource,
 };
-pub(crate) use resolve::{chosen_data_folder, data_folder_in_use, default_data_folder};
+pub(crate) use resolve::{
+    chosen_data_folder, data_folder_in_use, default_data_folder, selected_folder,
+};
 pub use slug_alloc::display_name_to_vault_id;
 
 pub(crate) use resolve::resolve_user_data_app_home;
@@ -509,8 +511,16 @@ fn temp_path(path: &Path) -> PathBuf {
 /// that wrote it, when `name` is a temporary file's: `<file>.tmp.<pid>.<nonce>`,
 /// both numbers in digits.
 fn temp_name_parts(name: &str) -> Option<(&str, u32)> {
-    let at = name.rfind(TEMP_MARK)?;
-    let (pid, nonce) = name[at + TEMP_MARK.len()..].split_once('.')?;
+    numbered_name(name, TEMP_MARK)
+}
+
+pub(crate) fn is_aside_file_name(name: &str) -> bool {
+    numbered_name(name, ASIDE_MARK).is_some()
+}
+
+fn numbered_name<'a>(name: &'a str, mark: &str) -> Option<(&'a str, u32)> {
+    let at = name.rfind(mark)?;
+    let (pid, nonce) = name[at + mark.len()..].split_once('.')?;
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     if at == 0 || !digits(pid) || !digits(nonce) {
         return None;
@@ -559,6 +569,36 @@ fn write_bytes_atomic_inner(path: &Path, bytes: &[u8], create_parents: bool) -> 
     write_bytes_atomic_staged(path, bytes, create_parents).map_err(UprivError::from)
 }
 
+// Quarantine and cleanup compare bytes under the same lock as the final rename.
+// Never hold it during serialization, staging, logging or directory sync.
+static FILE_COMMIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn check_original(path: &Path, original: &[u8]) -> std::io::Result<()> {
+    let meta = crate::host_fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink()
+        || !meta.host_is_file()
+        || crate::host_fs::read(path)? != original
+    {
+        return Err(std::io::Error::other("settings changed during cleanup"));
+    }
+    Ok(())
+}
+
+pub(crate) fn remove_corrected(path: &Path, original: &[u8]) -> Result<()> {
+    let _guard = crate::session::lock_table(&FILE_COMMIT);
+    check_original(path, original)?;
+    Ok(crate::host_fs::remove_file(path)?)
+}
+
+pub(crate) fn write_corrected(path: &Path, original: &[u8], text: &str) -> Result<()> {
+    write_bytes_atomic_placing(path, text.as_bytes(), false, |tmp, path| {
+        let _guard = crate::session::lock_table(&FILE_COMMIT);
+        check_original(path, original)?;
+        crate::host_fs::rename(tmp, path)
+    })
+    .map_err(UprivError::from)
+}
+
 /// The atomic write of a file whose earlier copies hold nothing to erase,
 /// which first removes the temporary files another process left beside it
 /// ([`temps_left`]).
@@ -571,6 +611,7 @@ fn write_bytes_atomic_staged(
         let _ = crate::host_fs::remove_file(&left);
     }
     write_bytes_atomic_placing(path, bytes, create_parents, |tmp, path| {
+        let _guard = crate::session::lock_table(&FILE_COMMIT);
         crate::host_fs::rename(tmp, path)
     })
 }
@@ -1031,22 +1072,40 @@ pub(crate) fn quarantined_in(dir: &Path, file: Option<&str>) -> Result<Vec<Strin
     Ok(names)
 }
 
-/// Rename a file of Upriv's that does not parse to `<name>.corrupt.<stamp>`
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Quarantine {
+    Moved,
+    Gone,
+    Changed,
+    Stays,
+}
+
+impl Quarantine {
+    fn failed(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Self::Gone
+        } else {
+            Self::Stays
+        }
+    }
+}
+
+/// Rename an unreadable file of Upriv's to `<name>.corrupt.<stamp>`
 /// (`_2`, `_3`, … while taken), so nothing is lost and no earlier one is
 /// replaced, then flush its folder. Only a regular file moves: a link or a
 /// special file stays as it is. Logs `file_quarantined` and leaves the
-/// notice the UI shows. Returns the new path.
+/// notice the UI shows. Check the failed bytes again before each rename.
 pub(crate) fn quarantine_corrupt_file(
     path: &Path,
     file: crate::config::tolerant::FileKind,
     vault: Option<crate::config::file_notices::NoticeVault<'_>>,
-) -> Option<PathBuf> {
-    let meta = crate::host_fs::symlink_metadata(path).ok()?;
-    if meta.file_type().is_symlink() || !meta.host_is_file() {
-        return None;
-    }
-    let parent = path.parent()?;
-    let file_name = path.file_name()?.to_str()?;
+    failed: &[u8],
+) -> Quarantine {
+    let (Some(parent), Some(file_name)) =
+        (path.parent(), path.file_name().and_then(|n| n.to_str()))
+    else {
+        return Quarantine::Stays;
+    };
     let stamp = crate::time::utc_filename_stamp();
     for attempt in 1..=1000u32 {
         let name = if attempt == 1 {
@@ -1055,7 +1114,22 @@ pub(crate) fn quarantine_corrupt_file(
             format!("{file_name}{QUARANTINE_MARK}{stamp}_{attempt}")
         };
         let target = parent.join(&name);
-        match crate::host_fs::rename_no_replace(path, &target) {
+        let guard = crate::session::lock_table(&FILE_COMMIT);
+        match crate::host_fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() || !meta.host_is_file() => {
+                return Quarantine::Stays
+            }
+            Ok(_) => {}
+            Err(error) => return Quarantine::failed(error),
+        }
+        match crate::host_fs::read(path) {
+            Ok(bytes) if bytes != failed => return Quarantine::Changed,
+            Ok(_) => {}
+            Err(error) => return Quarantine::failed(error),
+        }
+        let moved = crate::host_fs::rename_no_replace(path, &target);
+        drop(guard);
+        match moved {
             Ok(()) => {
                 #[cfg(unix)]
                 let _ = sync_dir_durable(parent);
@@ -1069,13 +1143,13 @@ pub(crate) fn quarantine_corrupt_file(
                     &line,
                 );
                 crate::config::file_notices::note_quarantined(file, vault, name);
-                return Some(target);
+                return Quarantine::Moved;
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
+            Err(error) => return Quarantine::failed(error),
         }
     }
-    None
+    Quarantine::Stays
 }
 
 #[cfg(test)]
@@ -1117,6 +1191,21 @@ mod tests {
         );
         new_run();
         assert_eq!(asides_left(&file), [left], "the next run looks again");
+    }
+
+    #[test]
+    fn a_newer_edit_during_staging_survives_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.toml");
+        std::fs::write(&path, "broken").unwrap();
+        let edited = path.clone();
+        observe_atomic_writes(Some(Box::new(move || {
+            std::fs::write(&edited, "format_version = 2").unwrap();
+        })));
+        let result = write_corrected(&path, b"broken", "format_version = 1");
+        observe_atomic_writes(None);
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "format_version = 2");
     }
 
     #[test]

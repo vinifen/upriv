@@ -1423,7 +1423,7 @@ export function useVaultFileManager({
     requestDelete,
     confirmDelete,
     stopAskingBeforeDelete,
-    /** The deletes in flight (Unclaimed data's Delete for good too), for the Deleting files… line. */
+    /** Running deletes, including Delete for good, for the Deleting files… line. */
     deleteWork,
     stopDeletes,
     toast,

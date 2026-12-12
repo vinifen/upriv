@@ -55,6 +55,8 @@ export interface FileManagerController {
    * file manager says so once.
    */
   holdLayout: (vaultId: string) => boolean;
+  /** A completed read permits writes unless this session already found a newer layout. */
+  allowLayout: (vaultId: string) => boolean;
   /**
    * Stop this vault's import: the files still waiting are dropped, and the
    * ones being written stop and leave nothing. `by` goes to core's log.
@@ -90,15 +92,15 @@ export function FileManagerProvider({
   /** Layout writes by vault, so a close right after a dismiss waits for its write. */
   const [layoutWrites] = useState(() => new Map<string, Promise<void>>());
   const [layoutFlushes] = useState(() => new Map<string, () => void>());
-  /** Vaults whose layout file a newer Upriv wrote, until they close. */
-  const [heldLayouts] = useState(() => new Set<string>());
+  /** A dismiss or close can arrive before the first layout read finishes. */
+  const [layoutAccess] = useState(() => new Map<string, "writable" | "held">());
   const [importCancels] = useState(() => new Map<string, (by: JobStopBy) => void>());
   const [refreshHandlers] = useState(() => new Map<string, () => Promise<void>>());
 
   const controller = useMemo<FileManagerController>(() => {
     const getEntry = (vaultId: string) => store.getState().entries[vaultId] ?? null;
     const writeLayout = (vaultId: string, workspace: VaultWorkspaceState): Promise<void> => {
-      if (heldLayouts.has(vaultId)) return Promise.resolve();
+      if (layoutAccess.get(vaultId) !== "writable") return Promise.resolve();
       const write = persistWorkspaceSnapshot(fs, vaultId, workspace).then(
         () => undefined,
         () => {
@@ -123,6 +125,7 @@ export function FileManagerProvider({
         layoutFlushes.get(vaultId)?.();
         const entry = getEntry(vaultId);
         if (entry) void writeLayout(vaultId, entry.workspace);
+        if (layoutAccess.get(vaultId) === "writable") layoutAccess.delete(vaultId);
         store.dispatch({ type: "dismiss", vaultId });
       },
       async flushWorkspaceSnapshot(vaultId) {
@@ -137,8 +140,13 @@ export function FileManagerProvider({
         };
       },
       holdLayout(vaultId) {
-        if (heldLayouts.has(vaultId)) return false;
-        heldLayouts.add(vaultId);
+        if (layoutAccess.get(vaultId) === "held") return false;
+        layoutAccess.set(vaultId, "held");
+        return true;
+      },
+      allowLayout(vaultId) {
+        if (layoutAccess.get(vaultId) === "held") return false;
+        layoutAccess.set(vaultId, "writable");
         return true;
       },
       cancelImports(vaultId, by = "user") {
@@ -167,18 +175,19 @@ export function FileManagerProvider({
       },
       purgeForVaultClose(vaultId) {
         fs.resetSession(vaultId);
-        heldLayouts.delete(vaultId);
+        layoutAccess.delete(vaultId);
         store.dispatch({ type: "purge_for_vault_close", vaultId });
       },
       syncWithVaultList(vaults) {
         const openIds = new Set(
           vaults.filter((vault) => isVaultFileManagerRetained(vault)).map((vault) => vault.id),
         );
-        const knownIds = new Set(vaults.map((vault) => vault.id));
+        for (const vaultId of layoutAccess.keys()) {
+          if (!openIds.has(vaultId)) layoutAccess.delete(vaultId);
+        }
         for (const vaultId of store.getState().order) {
-          if (!knownIds.has(vaultId) || !openIds.has(vaultId)) {
+          if (!openIds.has(vaultId)) {
             fs.resetSession(vaultId);
-            heldLayouts.delete(vaultId);
           }
         }
         store.dispatch({ type: "sync_with_vault_list", vaults });

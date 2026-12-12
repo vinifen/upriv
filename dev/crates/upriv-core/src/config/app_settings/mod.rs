@@ -8,11 +8,13 @@ mod load_save;
 mod toml;
 mod types;
 
+pub(crate) use load_save::{
+    clean_settings, note_os_name_in_settings, update_app_settings, write_missing_settings,
+};
 pub use load_save::{
     current_password_settings, discover_bootstrap_root, load_app_settings, load_app_settings_at,
     save_app_settings_at, save_app_settings_session,
 };
-pub(crate) use load_save::{note_os_name_in_settings, update_app_settings, write_missing_settings};
 pub(crate) use toml::serialize_settings_toml_str;
 pub use types::{
     AppSectionSettings, AppSettings, LoadedAppSettings, LoggingSettings, PasswordSettings,

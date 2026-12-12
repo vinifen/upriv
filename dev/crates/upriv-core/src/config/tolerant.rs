@@ -4,18 +4,23 @@
 //!
 //! A read takes what it can out of a file and never writes it:
 //! - no file, or one with no key at all, is [`FileRead::Missing`];
-//! - text that is not TOML or JSON, or not the shape of its file, is
-//!   [`FileRead::Unparsed`], which its caller quarantines
-//!   ([`crate::paths::quarantine_corrupt_file`]);
+//! - a line of a TOML file that is not UTF-8 or breaks TOML is dropped, and a
+//!   broken section title takes its whole section with it, so none of its
+//!   keys lands in the section above;
+//! - TOML of which nothing is left to read, JSON that does not parse, and a
+//!   file that is not the shape of its file are [`FileRead::Unparsed`], which
+//!   its caller quarantines ([`crate::paths::quarantine_corrupt_file`]);
 //! - a `format_version` above the file's own is [`UprivError::FileTooNew`],
-//!   and nothing more of the file is read;
+//!   and nothing more of the file is read; one no Upriv writes (zero, a
+//!   fraction, text) reads as 1, as a missing one does;
 //! - a value that does not read is left out, so it takes its default: a key
 //!   the file does not know is ignored, a bad value of a setting takes the
 //!   setting's default, and a record that does not read is left out whole.
 //!   Each fix is logged once per run per file (`file_read_corrected`), with
-//!   counts and Upriv's own field names, never a value or an unknown key.
+//!   counts and Upriv's own field names, never a value, an unknown key, or a
+//!   line dropped.
 //!
-//! The next save writes only what was read, so what was left out goes then.
+//! On data folder entry a separate pass saves corrected TOML files.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -28,6 +33,7 @@ use serde_path_to_error::Segment;
 
 use crate::config::file_notices::NoticeVault;
 use crate::error::{Result, UprivError};
+use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 
 /// A file this reader serves, as the log, the notices, and the wire name it.
@@ -85,9 +91,9 @@ impl FileKind {
 pub enum FileRead<T> {
     /// No file, or one with no key at all.
     Missing,
-    /// Not text of its format, not the shape of its file, or a
-    /// `format_version` no Upriv writes. Holds the file's text, read lossily.
-    Unparsed(String),
+    /// Nothing of it reads, or it is not the shape of its file. Holds the
+    /// bytes read.
+    Unparsed(Vec<u8>),
     Read(T),
 }
 
@@ -95,61 +101,72 @@ impl<T> FileRead<T> {
     pub fn map<U>(self, change: impl FnOnce(T) -> U) -> FileRead<U> {
         match self {
             Self::Missing => FileRead::Missing,
-            Self::Unparsed(text) => FileRead::Unparsed(text),
+            Self::Unparsed(bytes) => FileRead::Unparsed(bytes),
             Self::Read(value) => FileRead::Read(change(value)),
         }
     }
 }
 
-/// Read a TOML file of kind `T`, quarantining one that does not parse:
+/// Read a TOML file of kind `T`, quarantining one that cannot be salvaged:
 /// `None` for a file missing or quarantined, which the caller starts over.
 pub fn read_toml_or_quarantine<T: FileShape>(
     path: &Path,
     vault: Option<NoticeVault<'_>>,
 ) -> Result<Option<T>> {
-    let read = read_toml_file::<T>(path, vault.map(|vault| vault.id))?;
-    settle(read, path, T::FILE, vault)
+    let read = || read_toml_file::<T>(path, vault.map(|vault| vault.id));
+    settle(read()?, path, T::FILE, vault, read)
 }
 
-/// Read a JSON file of kind `T`, quarantining one that does not parse:
-/// `None` for a file missing or quarantined, which the caller starts over.
-pub fn read_json_or_quarantine<T: FileShape>(
-    path: &Path,
-    vault: Option<NoticeVault<'_>>,
-) -> Result<Option<T>> {
-    let read = read_json_file::<T>(path, vault.map(|vault| vault.id))?;
-    settle(read, path, T::FILE, vault)
-}
+/// How many times [`settle`] reads a file that keeps changing between its
+/// read and its rename before it gives up.
+const SETTLE_READS_MAX: usize = 3;
 
-/// A read's value, with a file that does not parse quarantined. One that
-/// cannot be moved aside (a link, a special file, a rename that fails)
-/// stays, and its read fails, so nothing writes over it. One already gone
-/// (another read moved it aside first) is missing.
+/// The value read from the file at `path`, with a file that does not
+/// parse quarantined. The rename happens only while the file still holds the
+/// bytes the read failed on: one a writer replaced meanwhile is read again,
+/// never moved aside. One that cannot be moved aside (a link, a special file,
+/// a rename that fails), or keeps changing, stays, and its read fails, so
+/// nothing writes over it. One already gone (another read moved it aside
+/// first) is missing.
 pub fn settle<T>(
-    read: FileRead<T>,
+    first_read: FileRead<T>,
     path: &Path,
     file: FileKind,
     vault: Option<NoticeVault<'_>>,
+    mut read_again: impl FnMut() -> Result<FileRead<T>>,
 ) -> Result<Option<T>> {
-    match read {
-        FileRead::Read(value) => Ok(Some(value)),
-        FileRead::Missing => Ok(None),
-        FileRead::Unparsed(_) => match crate::paths::quarantine_corrupt_file(path, file, vault) {
-            Some(_) => Ok(None),
-            None if crate::host_fs::symlink_metadata(path)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                Ok(None)
+    use crate::paths::Quarantine;
+    let mut read = first_read;
+    let mut reads = 1;
+    loop {
+        let failed = match read {
+            FileRead::Read(value) => return Ok(Some(value)),
+            FileRead::Missing => return Ok(None),
+            FileRead::Unparsed(bytes) => bytes,
+        };
+        match crate::paths::quarantine_corrupt_file(path, file, vault, &failed) {
+            Quarantine::Moved | Quarantine::Gone => return Ok(None),
+            Quarantine::Changed if reads < SETTLE_READS_MAX => {
+                read = read_again()?;
+                reads += 1;
             }
-            None => Err(UprivError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(
-                    "{} does not parse and could not be moved aside",
-                    file.as_str()
-                ),
-            ))),
-        },
+            Quarantine::Changed => return Err(unsettled(file, "kept changing while it was read")),
+            Quarantine::Stays => {
+                return Err(unsettled(
+                    file,
+                    "does not parse and could not be moved aside",
+                ))
+            }
+        }
     }
+}
+
+/// The error of a file that does not parse and stays where it is.
+fn unsettled(file: FileKind, why: &str) -> UprivError {
+    UprivError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("{} {why}", file.as_str()),
+    ))
 }
 
 /// How one kind of file is laid out, and what its read fixes.
@@ -170,6 +187,10 @@ pub trait FileShape: DeserializeOwned {
 
     /// Fixes after the typed read.
     fn sanitize(&mut self, _fixes: &mut Fixes) {}
+
+    /// Fixes after a read that dropped lines of the TOML `text`, the whole
+    /// file as read (bytes that are not UTF-8 read lossily).
+    fn after_dropped_lines(&mut self, _text: &str, _fixes: &mut Fixes) {}
 }
 
 /// What a read left out or changed, for its log line.
@@ -178,6 +199,8 @@ pub struct Fixes {
     unknown: u32,
     fixed: u32,
     dropped: u32,
+    /// Lines of a TOML file dropped: not UTF-8, or breaking TOML.
+    lines: u32,
     fields: BTreeSet<String>,
 }
 
@@ -207,6 +230,7 @@ impl Fixes {
         self.unknown += other.unknown;
         self.fixed += other.fixed;
         self.dropped += other.dropped;
+        self.lines += other.lines;
         self.fields.extend(other.fields);
     }
 
@@ -217,7 +241,7 @@ impl Fixes {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.unknown == 0 && self.fixed == 0 && self.dropped == 0
+        self.unknown == 0 && self.fixed == 0 && self.dropped == 0 && self.lines == 0
     }
 }
 
@@ -228,73 +252,212 @@ pub const FORMAT_VERSION_KEY: &str = "format_version";
 /// for the log. What it finds of the file's number is noted
 /// ([`super::too_new`]).
 pub fn read_toml_file<T: FileShape>(path: &Path, vault: Option<&str>) -> Result<FileRead<T>> {
-    let read = match read_text(path)? {
+    let read = match read_bytes(path)? {
         None => Ok(FileRead::Missing),
-        Some(text) => parse_toml(&text, vault),
+        Some(bytes) => parse_toml(&bytes, vault),
     };
     super::too_new::note(path, T::FILE, T::FORMAT_VERSION, read)
 }
 
 /// Read TOML text of kind `T` (no disk access).
-pub fn parse_toml<T: FileShape>(text: &str, vault: Option<&str>) -> Result<FileRead<T>> {
-    let (read, fixes) = parse_toml_fixes::<T>(text)?;
-    log_fixes(T::FILE, vault, &fixes);
+pub fn parse_toml<T: FileShape>(bytes: &[u8], vault: Option<&str>) -> Result<FileRead<T>> {
+    let (read, fixes) = parse_toml_fixes::<T>(bytes)?;
+    if matches!(read, FileRead::Read(_)) {
+        log_fixes(T::FILE, vault, &fixes);
+    }
     Ok(read)
 }
 
 /// Read TOML text of kind `T` that a file carries (a backup's or an export's
 /// copy of a vault's settings), as [`parse_toml`] reads it. Its fixes are not
 /// logged: it is no file of this data folder.
-pub fn parse_carried_toml<T: FileShape>(text: &str) -> Result<FileRead<T>> {
-    parse_toml_fixes::<T>(text).map(|(read, _)| read)
+pub fn parse_carried_toml<T: FileShape>(bytes: &[u8]) -> Result<FileRead<T>> {
+    parse_toml_fixes::<T>(bytes).map(|(read, _)| read)
 }
 
-fn parse_toml_fixes<T: FileShape>(text: &str) -> Result<(FileRead<T>, Fixes)> {
-    let mut fixes = Fixes::default();
-    let Ok(mut table) = toml::from_str::<toml::Table>(text) else {
-        return Ok((FileRead::Unparsed(text.to_string()), fixes));
+fn regular_file_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    match crate::host_fs::symlink_metadata(path) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.host_is_file() => read_bytes(path),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Entry only, under the file's writer lock. Ordinary reads still own quarantine
+/// and recovery. Never let one failed cleanup block the rest of the folder.
+pub(crate) fn clean_toml<T: FileShape>(
+    path: &Path,
+    vault: Option<&str>,
+    save: impl FnOnce(T, &[u8]) -> Result<()>,
+) {
+    let result = regular_file_bytes(path).and_then(|bytes| match bytes {
+        Some(bytes) => clean_snapshot(path, vault, &bytes, save),
+        None => Ok(()),
+    });
+    if let Err(error) = result {
+        if !matches!(error, UprivError::FileTooNew { .. }) {
+            log_event(
+                LogLevel::Warn,
+                "file_cleanup_failed",
+                &[("file", T::FILE.as_str())],
+            );
+        }
+    }
+}
+
+fn clean_snapshot<T: FileShape>(
+    path: &Path,
+    vault: Option<&str>,
+    bytes: &[u8],
+    save: impl FnOnce(T, &[u8]) -> Result<()>,
+) -> Result<()> {
+    let parsed = parse_toml_fixes::<T>(bytes);
+    let (FileRead::Read(value), fixes) =
+        super::too_new::note(path, T::FILE, T::FORMAT_VERSION, parsed)?
+    else {
+        return Ok(());
+    };
+    if !fixes.is_empty() {
+        log_fixes(T::FILE, vault, &fixes);
+        save(value, bytes)?;
+    }
+    Ok(())
+}
+
+const SALVAGE_PARSES_MAX: usize = 64;
+
+struct Salvaged {
+    table: toml::Table,
+    lines: u32,
+}
+
+/// Drop only the offending lines. A broken header takes its section with it
+/// so its keys cannot become settings of the preceding section.
+fn salvage_toml(bytes: &[u8]) -> Option<Salvaged> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        if let Ok(table) = toml::from_str(text) {
+            return Some(Salvaged { table, lines: 0 });
+        }
+    }
+    let mut lines = Vec::new();
+    let mut dropped = 0;
+    let mut skip_section = false;
+    for line in bytes.split(|&byte| byte == b'\n') {
+        let header = line.trim_ascii_start().starts_with(b"[");
+        if header {
+            skip_section = false;
+        }
+        match std::str::from_utf8(line) {
+            Ok(text) if !skip_section => lines.push(text),
+            _ => {
+                skip_section |= header;
+                dropped += 1;
+            }
+        }
+    }
+    for _ in 0..SALVAGE_PARSES_MAX {
+        let text = lines.join("\n");
+        let error = match toml::from_str(&text) {
+            Ok(table) => {
+                return Some(Salvaged {
+                    table,
+                    lines: dropped,
+                })
+            }
+            Err(error) => error,
+        };
+        let offset = error.span()?.start.min(text.len());
+        // An unclosed multiline value reports EOF. Remove its opening line
+        // instead of peeling off every setting that follows it.
+        if offset == text.len() && error.message().contains("multiline") {
+            if let Some(start) = lines.iter().rposition(|line| {
+                let Some((_, value)) = line.split_once('=') else {
+                    return false;
+                };
+                ["\"\"\"", "'''"].into_iter().any(|quote| {
+                    value
+                        .trim_start()
+                        .strip_prefix(quote)
+                        .is_some_and(|rest| !rest.contains(quote))
+                })
+            }) {
+                lines.remove(start);
+                dropped += 1;
+                continue;
+            }
+        }
+        let mut at = text.as_bytes()[..offset]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count()
+            .min(lines.len().checked_sub(1)?);
+        // An unterminated value can point at the end of the file.
+        while at > 0 && lines[at].trim().is_empty() {
+            at -= 1;
+        }
+        let mut end = at + 1;
+        if lines[at].trim_start().starts_with('[') {
+            while end < lines.len() && !lines[end].trim_start().starts_with('[') {
+                end += 1;
+            }
+        }
+        dropped += (end - at) as u32;
+        lines.drain(at..end);
+    }
+    None
+}
+
+fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T>, Fixes)> {
+    let Some(Salvaged { mut table, lines }) = salvage_toml(bytes) else {
+        return Ok((FileRead::Unparsed(bytes.to_vec()), Fixes::default()));
+    };
+    let mut fixes = Fixes {
+        lines,
+        ..Fixes::default()
     };
     if table.is_empty() {
-        return Ok((FileRead::Missing, fixes));
+        let read = if lines == 0 {
+            FileRead::Missing
+        } else {
+            FileRead::Unparsed(bytes.to_vec())
+        };
+        return Ok((read, fixes));
     }
-    match version_of(
-        table.get(FORMAT_VERSION_KEY).map(TomlNumber),
-        T::FORMAT_VERSION,
-    ) {
-        Version::Readable => {}
-        Version::TooNew(format_version) => {
-            return Err(UprivError::FileTooNew {
-                file: T::FILE,
-                format_version,
-            })
-        }
-        Version::Unreadable => return Ok((FileRead::Unparsed(text.to_string()), fixes)),
-    }
+    check_version(
+        T::FILE,
+        version_of(
+            table.get(FORMAT_VERSION_KEY).map(TomlNumber),
+            T::FORMAT_VERSION,
+        ),
+        &mut fixes,
+    )?;
     table.remove(FORMAT_VERSION_KEY);
     T::prepare(&mut table, &mut fixes);
     let read = match read_typed::<T, _>(toml::Value::Table(table), &mut fixes) {
         Some(mut value) => {
             value.sanitize(&mut fixes);
+            if lines > 0 {
+                value.after_dropped_lines(&String::from_utf8_lossy(bytes), &mut fixes);
+            }
             FileRead::Read(value)
         }
-        None => FileRead::Unparsed(text.to_string()),
+        None => FileRead::Unparsed(bytes.to_vec()),
     };
     Ok((read, fixes))
 }
 
-/// [`UprivError::FileTooNew`] when the TOML file at `path` is one a newer
-/// Upriv wrote; nothing else of it is read. A save calls this before it
-/// writes the file: no file, or one that does not parse, is written over.
+/// Before a save, check the version with the same recovery rules as a read.
 pub fn refuse_newer_toml(path: &Path, file: FileKind, format_version: u32) -> Result<()> {
-    let Some(text) = read_text(path)? else {
+    let Some(bytes) = read_bytes(path)? else {
         return super::too_new::note(path, file, format_version, Ok(()));
     };
-    let found = match toml::from_str::<toml::Table>(&text) {
-        Ok(table) => version_of(
+    let found = match salvage_toml(&bytes) {
+        Some(Salvaged { table, .. }) => version_of(
             table.get(FORMAT_VERSION_KEY).map(TomlNumber),
             format_version,
         ),
-        Err(_) => Version::Unreadable,
+        None => Version::Unreadable,
     };
     let read = match found {
         Version::TooNew(found) => Err(UprivError::FileTooNew {
@@ -309,45 +472,40 @@ pub fn refuse_newer_toml(path: &Path, file: FileKind, format_version: u32) -> Re
 /// Read a JSON file of kind `T`. What it finds of the file's number is noted
 /// ([`super::too_new`]).
 pub fn read_json_file<T: FileShape>(path: &Path, vault: Option<&str>) -> Result<FileRead<T>> {
-    let Some(text) = read_text(path)? else {
-        return super::too_new::note(path, T::FILE, T::FORMAT_VERSION, Ok(FileRead::Missing));
-    };
-    let object = super::too_new::note(
-        path,
-        T::FILE,
-        T::FORMAT_VERSION,
-        parse_json_object(&text, T::FILE, T::FORMAT_VERSION),
-    )?;
-    match object {
-        FileRead::Missing => Ok(FileRead::Missing),
-        FileRead::Unparsed(text) => Ok(FileRead::Unparsed(text)),
-        FileRead::Read(object) => {
-            let mut fixes = Fixes::default();
-            match read_typed::<T, _>(serde_json::Value::Object(object), &mut fixes) {
-                Some(mut value) => {
-                    value.sanitize(&mut fixes);
-                    log_fixes(T::FILE, vault, &fixes);
-                    Ok(FileRead::Read(value))
-                }
-                None => Ok(FileRead::Unparsed(text)),
-            }
-        }
+    let (read, fixes) = read_json_object(path, T::FILE, T::FORMAT_VERSION, |object, fixes| {
+        let mut value = read_typed::<T, _>(serde_json::Value::Object(object), fixes)?;
+        value.sanitize(fixes);
+        Some(value)
+    })?;
+    if matches!(read, FileRead::Read(_)) {
+        log_fixes(T::FILE, vault, &fixes);
     }
+    Ok(read)
 }
 
 /// Read a JSON file as its top-level object, without its `format_version`,
 /// for a record file whose entries its caller reads one by one. What it
 /// finds of the file's number is noted ([`super::too_new`]).
-pub fn read_json_object(
+pub fn read_json_object<T>(
     path: &Path,
     file: FileKind,
     format_version: u32,
-) -> Result<FileRead<serde_json::Map<String, serde_json::Value>>> {
-    let read = match read_text(path)? {
-        None => Ok(FileRead::Missing),
-        Some(text) => parse_json_object(&text, file, format_version),
+    shape: impl FnOnce(serde_json::Map<String, serde_json::Value>, &mut Fixes) -> Option<T>,
+) -> Result<(FileRead<T>, Fixes)> {
+    let mut fixes = Fixes::default();
+    let Some(bytes) = read_bytes(path)? else {
+        return super::too_new::note(path, file, format_version, Ok((FileRead::Missing, fixes)));
     };
-    super::too_new::note(path, file, format_version, read)
+    let object = parse_json_object(&bytes, file, format_version, &mut fixes);
+    let read = match super::too_new::note(path, file, format_version, object)? {
+        FileRead::Missing => FileRead::Missing,
+        FileRead::Unparsed(bytes) => FileRead::Unparsed(bytes),
+        FileRead::Read(object) => match shape(object, &mut fixes) {
+            Some(value) => FileRead::Read(value),
+            None => FileRead::Unparsed(bytes),
+        },
+    };
+    Ok((read, fixes))
 }
 
 /// The `format_version` of the JSON file at `path`, read as the reader reads
@@ -355,49 +513,57 @@ pub fn read_json_object(
 /// missing or does not parse, [`UprivError::FileTooNew`] above.
 pub fn json_version_readable(path: &Path, file: FileKind, format_version: u32) -> Result<bool> {
     Ok(matches!(
-        read_json_object(path, file, format_version)?,
-        FileRead::Read(_)
+        read_json_object(path, file, format_version, |_, _| Some(()))?,
+        (FileRead::Read(()), _)
     ))
 }
 
 fn parse_json_object(
-    text: &str,
+    bytes: &[u8],
     file: FileKind,
     format_version: u32,
+    fixes: &mut Fixes,
 ) -> Result<FileRead<serde_json::Map<String, serde_json::Value>>> {
-    if text.trim().is_empty() {
+    if bytes.trim_ascii().is_empty() {
         return Ok(FileRead::Missing);
     }
-    let Ok(serde_json::Value::Object(mut object)) = serde_json::from_str(text) else {
-        return Ok(FileRead::Unparsed(text.to_string()));
+    let Ok(serde_json::Value::Object(mut object)) = serde_json::from_slice(bytes) else {
+        return Ok(FileRead::Unparsed(bytes.to_vec()));
     };
     if object.is_empty() {
         return Ok(FileRead::Missing);
     }
-    match version_of(
-        object.get(FORMAT_VERSION_KEY).map(JsonNumber),
-        format_version,
-    ) {
-        Version::Readable => {}
-        Version::TooNew(found) => {
-            return Err(UprivError::FileTooNew {
-                file,
-                format_version: found,
-            })
-        }
-        Version::Unreadable => return Ok(FileRead::Unparsed(text.to_string())),
-    }
+    check_version(
+        file,
+        version_of(
+            object.get(FORMAT_VERSION_KEY).map(JsonNumber),
+            format_version,
+        ),
+        fixes,
+    )?;
     object.remove(FORMAT_VERSION_KEY);
     Ok(FileRead::Read(object))
 }
 
-/// The file's text: `None` when there is no file. Bytes that are not UTF-8
-/// are read lossily, so they count as text that does not parse.
-fn read_text(path: &Path) -> Result<Option<String>> {
+/// Settings and records treat a value no Upriv writes as a missing number.
+fn check_version(file: FileKind, version: Version, fixes: &mut Fixes) -> Result<()> {
+    match version {
+        Version::Readable => {}
+        Version::Unreadable => fixes.fixed(FORMAT_VERSION_KEY),
+        Version::TooNew(format_version) => {
+            return Err(UprivError::FileTooNew {
+                file,
+                format_version,
+            })
+        }
+    }
+    Ok(())
+}
+
+/// The original bytes for parsing and quarantine, or `None` for a missing file.
+fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     match crate::host_fs::read(path) {
-        Ok(bytes) => Ok(Some(String::from_utf8(bytes).unwrap_or_else(|error| {
-            String::from_utf8_lossy(error.as_bytes()).into_owned()
-        }))),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -411,9 +577,10 @@ pub fn settings_file_text(title: &str, format_version: u32, body: &str) -> Strin
 
 /// The warning at the top of every settings file.
 pub const SETTINGS_FILE_WARNING: &str = "\
-# Written by Upriv. Edit only while Upriv is closed: anything Upriv does not
-# know is removed for good the next time it saves this file, and a file that
-# no longer reads as TOML is renamed with .corrupt and started over.";
+# Written by Upriv. Edit only while Upriv is closed. At startup, on data
+# folder selection or on save, Upriv removes unknown keys and broken lines.
+# A broken section title removes its whole section. If nothing can be read,
+# Upriv renames the file with .corrupt and starts over.";
 
 /// JSON text of a record file: its `format_version` first, then `record`'s
 /// fields.
@@ -712,6 +879,10 @@ fn parent_path(field: &str) -> &str {
 /// The files whose fixes this run already logged: one line per file per run.
 static LOGGED: Mutex<BTreeSet<(FileKind, Option<String>)>> = Mutex::new(BTreeSet::new());
 
+pub(crate) fn clear_logged() {
+    crate::session::lock_table(&LOGGED).clear();
+}
+
 /// Log what a read of `file` fixed (`file_read_corrected`), once per run per
 /// file. `vault` names the vault of a vault's file.
 pub fn log_fixes(file: FileKind, vault: Option<&str>, fixes: &Fixes) {
@@ -725,6 +896,7 @@ pub fn log_fixes(file: FileKind, vault: Option<&str>, fixes: &Fixes) {
     let unknown = fixes.unknown.to_string();
     let fixed = fixes.fixed.to_string();
     let dropped = fixes.dropped.to_string();
+    let lines = fixes.lines.to_string();
     let fields = fixes.fields.iter().cloned().collect::<Vec<_>>().join(",");
     let mut line = vec![("file", file.as_str())];
     if let Some(id) = vault {
@@ -734,6 +906,7 @@ pub fn log_fixes(file: FileKind, vault: Option<&str>, fixes: &Fixes) {
         ("unknown", unknown.as_str()),
         ("fixed", fixed.as_str()),
         ("dropped", dropped.as_str()),
+        ("lines", lines.as_str()),
         ("fields", fields.as_str()),
     ]);
     log_event(LogLevel::Warn, "file_read_corrected", &line);
@@ -940,8 +1113,28 @@ mod tests {
     }
 
     #[test]
+    fn only_successful_reads_log_fixes_and_switching_folders_resets_the_log() {
+        let _turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
+        let tmp = tempfile::tempdir().unwrap();
+        crate::vault::data_folder_entered(tmp.path());
+        let vault = "correction-test";
+        let key = (FileKind::State, Some(vault.to_string()));
+        let logged = || crate::session::lock_table(&LOGGED).contains(&key);
+        let failed = parse_toml::<Required>(b"format_version = 0\nname = 3", Some(vault));
+        assert!(matches!(failed, Ok(FileRead::Unparsed(_))));
+        assert!(!logged());
+        let good = parse_toml::<Required>(b"format_version = 0\nname = 'n'", Some(vault));
+        assert!(matches!(good, Ok(FileRead::Read(_))));
+        crate::vault::data_folder_entered(tmp.path());
+        assert!(logged());
+        crate::vault::data_folder_entered(&tmp.path().join("other"));
+        assert!(!logged());
+        crate::vault::forget_data_folder_in_use();
+    }
+
+    #[test]
     fn format_version_missing_or_up_to_this_upriv_s_reads_and_above_is_too_new() {
-        let parse = |text: &str| parse_toml::<Settings>(text, None);
+        let parse = |text: &str| parse_toml::<Settings>(text.as_bytes(), None);
         assert!(matches!(
             parse("[ui]\nflag = true\n"),
             Ok(FileRead::Read(_))
@@ -963,37 +1156,129 @@ mod tests {
             "format_version = 1.5\n",
             "format_version = -1\n",
         ] {
-            assert!(matches!(parse(text), Ok(FileRead::Unparsed(_))), "{text}");
+            let (read, fixes) = parse_toml_fixes::<Settings>(text.as_bytes()).unwrap();
+            assert!(matches!(read, FileRead::Read(_)), "{text}");
+            assert_eq!(fields(&fixes), ["format_version"]);
+            assert_eq!(fixes.fixed, 1);
         }
     }
 
     #[test]
-    fn empty_or_only_comments_is_missing_and_broken_text_is_unparsed() {
+    fn unclosed_multiline_values_keep_the_settings_after_them() {
+        for quote in ["\"\"\"", "'''"] {
+            let text = format!("format_version = 1\nbad = {quote}oops\n[ui]\nflag = true\n");
+            let (read, fixes) = parse_toml_fixes::<Settings>(text.as_bytes()).unwrap();
+            assert!(matches!(read, FileRead::Read(settings) if settings.ui.flag));
+            assert_eq!(fixes.lines, 1);
+        }
+    }
+
+    #[test]
+    fn cleanup_leaves_newer_unreadable_and_clean_files_alone_and_tolerates_write_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.toml");
+        for text in ["format_version = 9\njunk", "junk", "[ui]\nflag = true"] {
+            std::fs::write(&path, text).unwrap();
+            clean_toml::<Settings>(&path, None, |_, _| panic!());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::write(&path, "junk\n[ui]\nflag = true").unwrap();
+        let mut attempted = false;
+        clean_toml::<Settings>(&path, None, |_, _| {
+            attempted = true;
+            Err(std::io::Error::other("write failed").into())
+        });
+        assert!(attempted);
+        let read = read_toml_file::<Settings>(&path, None).unwrap();
+        assert!(matches!(read, FileRead::Read(settings) if settings.ui.flag));
+    }
+
+    #[test]
+    fn broken_lines_leave_the_other_settings_in_place() {
+        let bytes = b"format_version = 1sd\n[ui]\nlocale = 'pt-BR'sdf\nbad\nflag = true\n# \xff";
+        let (read, fixes) = parse_toml_fixes::<Settings>(bytes).unwrap();
+        assert!(matches!(read, FileRead::Read(settings) if settings.ui.flag));
+        assert_eq!(fixes.lines, 4);
+        assert!(fields(&fixes).is_empty());
+    }
+
+    #[test]
+    fn a_broken_header_never_moves_settings_to_the_section_above() {
+        for header in [b"[backup]x".as_slice(), b"[backup]\xff"] {
+            let bytes = [
+                b"[auto_close]\n",
+                header,
+                b"\nenabled = true\n[ui]\nflag = true",
+            ]
+            .concat();
+            let salvaged = salvage_toml(&bytes).unwrap();
+            assert_eq!(salvaged.lines, 2);
+            assert!(salvaged.table["auto_close"].get("enabled").is_none());
+            assert_eq!(salvaged.table["ui"]["flag"].as_bool(), Some(true));
+        }
+    }
+
+    #[test]
+    fn a_newer_version_survives_salvage_on_read_and_before_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.toml");
+        let bytes = b"format_version = 2\n[ui]\nbad\n";
+        crate::host_fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            read_toml_or_quarantine::<Settings>(&path, None),
+            Err(UprivError::FileTooNew { .. })
+        ));
+        assert!(matches!(
+            refuse_newer_toml(&path, FileKind::Settings, 1),
+            Err(UprivError::FileTooNew { .. })
+        ));
+        assert_eq!(crate::host_fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn empty_or_only_comments_is_missing() {
         for text in ["", "\n", "# only a comment\n"] {
             assert!(matches!(
-                parse_toml::<Settings>(text, None),
+                parse_toml::<Settings>(text.as_bytes(), None),
                 Ok(FileRead::Missing)
             ));
         }
+    }
+
+    #[test]
+    fn nothing_readable_or_too_many_bad_lines_keeps_the_failed_bytes() {
+        for text in [
+            "[ui\n".into(),
+            "# comment\nbad\n".into(),
+            "bad\n".repeat(64),
+        ] {
+            assert!(matches!(
+                parse_toml::<Settings>(text.as_bytes(), None),
+                Ok(FileRead::Unparsed(bytes)) if bytes == text.as_bytes()
+            ));
+        }
+    }
+
+    #[test]
+    fn json_keeps_records_with_an_invalid_version_and_rejects_invalid_bytes() {
+        let mut fixes = Fixes::default();
+        let mut parse = |bytes: &[u8]| parse_json_object(bytes, FileKind::State, 1, &mut fixes);
+        assert!(matches!(parse(b" {} "), Ok(FileRead::Missing)));
+        assert!(matches!(parse(b"[]"), Ok(FileRead::Unparsed(_))));
+        let invalid = b"{\"name\":\"\xff\"}";
+        assert!(matches!(parse(invalid), Ok(FileRead::Unparsed(bytes)) if bytes == invalid));
         assert!(matches!(
-            parse_toml::<Settings>("[ui\n", None),
-            Ok(FileRead::Unparsed(_))
-        ));
-        assert!(matches!(
-            parse_json_object(" {} ", FileKind::State, 1),
-            Ok(FileRead::Missing)
-        ));
-        assert!(matches!(
-            parse_json_object("[]", FileKind::State, 1),
-            Ok(FileRead::Unparsed(_))
-        ));
-        assert!(matches!(
-            parse_json_object("{\"format_version\":3}", FileKind::State, 1),
+            parse(b"{\"format_version\":3}"),
             Err(UprivError::FileTooNew {
                 file: FileKind::State,
                 format_version: 3
             })
         ));
+        assert!(matches!(
+            parse(br#"{"format_version":0,"hash":"saved"}"#),
+            Ok(FileRead::Read(object)) if object["hash"] == "saved"
+        ));
+        assert_eq!(fields(&fixes), ["format_version"]);
     }
 
     #[test]
@@ -1058,12 +1343,44 @@ mod tests {
         let path = tmp.path().join("settings.toml");
         let unparsed = || FileRead::<Settings>::Unparsed("[ui\n".into());
         assert!(matches!(
-            settle(unparsed(), &path, FileKind::Settings, None),
+            settle(unparsed(), &path, FileKind::Settings, None, || panic!()),
             Ok(None)
         ));
 
         crate::host_fs::create_dir_all(&path).unwrap();
-        assert!(settle(unparsed(), &path, FileKind::Settings, None).is_err());
+        assert!(settle(unparsed(), &path, FileKind::Settings, None, || panic!()).is_err());
         assert!(path.is_dir(), "what cannot be moved aside stays");
+    }
+
+    #[test]
+    fn settle_reads_a_replacement_and_leaves_it_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.toml");
+        let read = || read_toml_file::<Settings>(&path, None);
+        crate::host_fs::write(&path, b"broken").unwrap();
+        let first = read().unwrap();
+        let good = b"[ui]\nflag = true";
+        crate::host_fs::write(&path, good).unwrap();
+        let settings = settle(first, &path, FileKind::Settings, None, read).unwrap();
+        assert!(settings.unwrap().ui.flag);
+        assert_eq!(crate::host_fs::read(&path).unwrap(), good);
+    }
+
+    #[test]
+    fn settle_stops_after_three_reads_of_a_changing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.toml");
+        crate::host_fs::write(&path, b"broken").unwrap();
+        let mut reads = 0;
+        let mut read = || {
+            let result = read_toml_file::<Settings>(&path, None);
+            reads += 1;
+            crate::host_fs::write(&path, format!("broken{reads}")).unwrap();
+            result
+        };
+        let error = settle(read().unwrap(), &path, FileKind::Settings, None, read).unwrap_err();
+        assert!(error.to_string().contains("kept changing"));
+        assert_eq!(reads, SETTLE_READS_MAX);
+        assert_eq!(crate::host_fs::read(&path).unwrap(), b"broken3");
     }
 }

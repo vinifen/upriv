@@ -93,7 +93,7 @@ impl FileShape for SettingsToml {
 }
 
 impl SettingsToml {
-    fn into_settings(self) -> AppSettings {
+    pub(super) fn into_settings(self) -> AppSettings {
         AppSettings {
             ui: ui_settings_from_toml(&self.ui),
             passwords: password_settings_from_toml(&self.passwords),
@@ -128,7 +128,7 @@ fn entries_per_file_in_range(entries: u32) -> u32 {
     }
 }
 
-/// Read `settings.toml` at `path`, quarantining one that does not parse:
+/// Read `settings.toml` at `path`, quarantining one that cannot be salvaged:
 /// `None` for a file missing or quarantined.
 pub(super) fn read_settings_or_quarantine(path: &Path) -> Result<Option<AppSettings>> {
     Ok(read_toml_or_quarantine::<SettingsToml>(path, None)?.map(SettingsToml::into_settings))
@@ -138,7 +138,7 @@ pub(super) fn read_settings_or_quarantine(path: &Path) -> Result<Option<AppSetti
 #[cfg(test)]
 pub(crate) fn parse_settings_text(raw: &str) -> Result<FileRead<AppSettings>> {
     Ok(
-        crate::config::tolerant::parse_toml::<SettingsToml>(raw, None)?
+        crate::config::tolerant::parse_toml::<SettingsToml>(raw.as_bytes(), None)?
             .map(SettingsToml::into_settings),
     )
 }
@@ -667,7 +667,7 @@ system = "linux"
     }
 
     #[test]
-    fn format_version_above_this_upriv_s_is_too_new_and_another_value_does_not_parse() {
+    fn format_version_above_this_upriv_s_is_too_new_and_another_value_reads_as_one() {
         assert!(matches!(
             parse_settings_text("format_version = 2\n"),
             Err(UprivError::FileTooNew {
@@ -678,7 +678,7 @@ system = "linux"
         for raw in ["format_version = 0\n", "format_version = \"1\"\n"] {
             assert!(matches!(
                 parse_settings_text(raw).unwrap(),
-                FileRead::Unparsed(_)
+                FileRead::Read(_)
             ));
         }
     }

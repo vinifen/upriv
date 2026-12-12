@@ -157,8 +157,8 @@ pub fn list_path(home: &Path) -> PathBuf {
     home.join(DATA_FOLDER_LIST_FILE)
 }
 
-/// Read the list. No file is the empty list, and so is one that does not
-/// parse, which is quarantined first: this device then uses Default. A list
+/// Read the list. A missing file or one that cannot be salvaged gives the
+/// empty list, so this device uses Default. A list
 /// a newer Upriv wrote is [`UprivError::FileTooNew`]: what writes the list
 /// reads it here.
 pub fn load_data_folder_list(home: &Path) -> Result<DataFolderList> {
@@ -179,10 +179,17 @@ pub fn data_folder_list_in_use(home: &Path) -> Result<DataFolderList> {
 /// removes the file. Upriv runs one instance per machine, so it is the only
 /// writer.
 pub fn save_data_folder_list(home: &Path, list: &DataFolderList) -> Result<()> {
+    write_list(home, list, None)
+}
+
+fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Result<()> {
     let path = list_path(home);
     let mut list = list.clone();
     list.settle_os_names(this_device(), this_os_name());
     if list.devices.is_empty() {
+        if let Some(bytes) = original {
+            return crate::paths::remove_corrected(&path, bytes);
+        }
         return match crate::host_fs::remove_file(&path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
@@ -194,7 +201,17 @@ pub fn save_data_folder_list(home: &Path, list: &DataFolderList) -> Result<()> {
         )))
     })?;
     let text = settings_file_text(TITLE, DATA_FOLDER_LIST_FORMAT_VERSION, &body);
-    crate::paths::write_bytes_atomic(&path, text.as_bytes())
+    match original {
+        Some(bytes) => crate::paths::write_corrected(&path, bytes, &text),
+        None => crate::paths::write_bytes_atomic(&path, text.as_bytes()),
+    }
+}
+
+pub(crate) fn clean_list(home: &Path) {
+    let _guard = lock_data_folder_list();
+    crate::config::tolerant::clean_toml(&list_path(home), None, |list, bytes| {
+        write_list(home, &list, Some(bytes))
+    });
 }
 
 /// Note this device's OS name in the list at `home`, under the list's lock,
@@ -286,6 +303,11 @@ mod tests {
         list.os_names.note_here(&phone, Some("Android 15 (Xiaomi)"));
         save_data_folder_list(home.path(), &list).unwrap();
         let saved = load_data_folder_list(home.path()).unwrap();
+        let path = list_path(home.path());
+        let clean = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("junk\n{clean}")).unwrap();
+        clean_list(home.path());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), clean);
         assert_eq!(
             saved.os_names.get(laptop.id.as_ref().unwrap()),
             Some("Fedora Linux 41")

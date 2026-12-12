@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -438,8 +439,9 @@ pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<Vaul
     let vault_dir = vault_dir.as_ref();
     let path = persistence_path(vault_dir);
     let id = folder_id(vault_dir);
-    let read = read_json_file::<VaultPersistence>(&path, id.as_deref())?;
-    let name = matches!(read, crate::config::tolerant::FileRead::Unparsed(_))
+    let read = || read_json_file::<VaultPersistence>(&path, id.as_deref());
+    let first = read()?;
+    let name = matches!(first, crate::config::tolerant::FileRead::Unparsed(_))
         .then(|| crate::config::load_vault_config(vault_dir).ok())
         .flatten()
         .map(|config| config.vault.display_name);
@@ -447,7 +449,7 @@ pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<Vaul
         id,
         name: name.as_deref(),
     });
-    settle(read, &path, FileKind::Persistence, vault)
+    settle(first, &path, FileKind::Persistence, vault, read)
 }
 
 /// The vault id `vault_dir`'s name gives, for the log and the notices.
@@ -540,9 +542,45 @@ pub(super) fn read_for_close(
     })
 }
 
+/// The last seal while its record could not be read. A later write of the
+/// store hash makes the on-disk record authoritative again.
+static SKIPPED_HASHES: Mutex<BTreeMap<PathBuf, String>> = Mutex::new(BTreeMap::new());
+
+pub(super) fn remember_skipped_hash(vault_dir: &Path, hash: String) {
+    if let Some(key) = super::lost_sessions::vault_key(vault_dir) {
+        crate::session::lock_table(&SKIPPED_HASHES).insert(key, hash);
+    }
+}
+
+pub(super) fn skipped_hash(vault_dir: &Path) -> Option<String> {
+    let key = super::lost_sessions::vault_key(vault_dir)?;
+    crate::session::lock_table(&SKIPPED_HASHES)
+        .get(&key)
+        .cloned()
+}
+
+pub(super) fn forget_skipped_hash(vault_dir: &Path) {
+    if let Some(key) = super::lost_sessions::vault_key(vault_dir) {
+        crate::session::lock_table(&SKIPPED_HASHES).remove(&key);
+    }
+}
+
+pub(super) fn move_skipped_hash(from: &Path, to: &Path) {
+    use super::lost_sessions::vault_key;
+    if let (Some(old), Some(new)) = (vault_key(from), vault_key(to)) {
+        let mut hashes = crate::session::lock_table(&SKIPPED_HASHES);
+        hashes.remove(&new);
+        if let Some(hash) = hashes.remove(&old) {
+            hashes.insert(new, hash);
+        }
+    }
+}
+
 /// Write the record a close read with [`read_for_close`] and changed.
 pub(super) fn write_after_close(vault_dir: &Path, persistence: &VaultPersistence) -> Result<()> {
-    write_vault_persistence(&persistence_path(vault_dir), persistence)
+    write_vault_persistence(&persistence_path(vault_dir), persistence)?;
+    forget_skipped_hash(vault_dir);
+    Ok(())
 }
 
 /// The header or index files of the closed vault at `vault_dir` were written
@@ -553,7 +591,9 @@ pub(crate) fn record_store_hash(vault_dir: &Path, vault_id: &str) -> Result<()> 
     let hash = crate::store::content_hash_hex(vault_dir.join(crate::paths::STORE_DIR_NAME))?;
     update_vault_persistence(vault_dir, vault_id, |persistence| {
         persistence.content_hash = Some(hash);
-    })
+    })?;
+    forget_skipped_hash(vault_dir);
+    Ok(())
 }
 
 /// What the vault's files hold, `bytes`, as `persistence.json` records it:
@@ -588,7 +628,9 @@ pub(super) fn record_store_rewritten(
             persistence.files_bytes = files_bytes;
         }
         persistence.mark_store_rewritten();
-    })
+    })?;
+    forget_skipped_hash(vault_dir);
+    Ok(())
 }
 
 /// Drop the last-backup records of `devices`: their backup groups were removed.
@@ -665,20 +707,42 @@ mod tests {
     }
 
     #[test]
+    fn invalid_format_numbers_keep_the_record_without_rewriting_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = notes_dir(&tmp);
+        for number in ["0", r#""x""#, "-1", "1.5"] {
+            let body = format!(r#"{{"format_version":{number},"content_hash":"saved"}}"#);
+            crate::host_fs::write(persistence_path(&dir), body.as_bytes()).unwrap();
+            let saved = load_vault_persistence(&dir).unwrap().unwrap();
+            assert_eq!(saved.content_hash.as_deref(), Some("saved"));
+            assert_eq!(
+                crate::host_fs::read(persistence_path(&dir)).unwrap(),
+                body.as_bytes()
+            );
+        }
+    }
+
+    #[test]
     fn a_file_that_does_not_parse_is_quarantined_and_reads_as_none() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = notes_dir(&tmp);
-        for body in ["{not json", r#"{"format_version":"x"}"#, "[1, 2]"] {
+        for body in ["{not json", "[1, 2]"] {
             crate::host_fs::write(persistence_path(&dir), body.as_bytes()).unwrap();
             assert_eq!(load_vault_persistence(&dir).unwrap(), None, "{body}");
             assert!(!persistence_path(&dir).exists(), "{body}");
         }
-        let set_aside = std::fs::read_dir(&dir)
+        let invalid = b"{\"display_name\":\"Notes \xff\"}";
+        crate::host_fs::write(persistence_path(&dir), invalid).unwrap();
+        assert_eq!(load_vault_persistence(&dir).unwrap(), None);
+        let set_aside: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
             .filter(|name| name.starts_with("persistence.json.corrupt."))
-            .count();
-        assert_eq!(set_aside, 3);
+            .collect();
+        assert_eq!(set_aside.len(), 3);
+        assert!(set_aside
+            .iter()
+            .any(|name| crate::host_fs::read(dir.join(name)).unwrap() == invalid));
 
         // The next write starts a new record.
         update_vault_persistence(&dir, "notes", |persistence| {

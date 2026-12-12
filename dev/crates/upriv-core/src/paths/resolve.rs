@@ -371,7 +371,7 @@ pub(crate) fn default_data_folder() -> Result<PathBuf> {
 }
 
 /// The folder this device's selection names, for a message about it.
-fn selected_folder() -> Result<PathBuf> {
+pub(crate) fn selected_folder() -> Result<PathBuf> {
     let list = data_folder_list_in_use(&app_home_dir()?)?;
     match selected_place(&list, this_device()) {
         DataFolderPlace::Row(row) => Ok(PathBuf::from(row.path)),

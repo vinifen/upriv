@@ -35,8 +35,23 @@ describe("closeNowNoticeKeys", () => {
     );
   });
 
-  it("names the overwrite in the quit's window always", () => {
-    expect(closeNowQuitNoticeKeys()).toContain("modal.lock_now.quit_not_erased");
+  it("names only the work and vaults the quit affects", () => {
+    const vaults = [
+      "modal.lock_now.quit_no_backup",
+      "modal.lock_now.quit_changes_lost",
+      "modal.lock_now.quit_not_wiped",
+      "modal.lock_now.quit_not_erased",
+    ];
+    const work = "modal.lock_now.quit_stops_work";
+    expect(closeNowQuitNoticeKeys({ vaultsOpen: true, workRunning: true })).toEqual([
+      work,
+      ...vaults,
+    ]);
+    expect(closeNowQuitNoticeKeys({ vaultsOpen: true, workRunning: false })).toEqual(vaults);
+    expect(closeNowQuitNoticeKeys({ vaultsOpen: false, workRunning: true })).toEqual([work]);
+    expect(closeNowQuitNoticeKeys({ vaultsOpen: false, workRunning: false })).toEqual([
+      "modal.quit_now.wipe_later",
+    ]);
   });
 });
 

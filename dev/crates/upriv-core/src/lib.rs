@@ -47,7 +47,7 @@ pub use config::{
 };
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{ImportBlockReason, ImportBlockedItem, Result, UprivError};
-pub use os_name::{note_os_name, this_os_name, OsNames};
+pub use os_name::{this_os_name, OsNames};
 pub use password::{
     generate_password, PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH,
     VAULT_PASSWORD_LENGTH,
@@ -77,7 +77,7 @@ pub use vault::{
     abort_import_vault, apply_data_folder, attach_unlocked_folder,
     attach_unlocked_folder_with_decision, backup_listing, change_vault_kdf, change_vault_password,
     change_vault_storage, close_all_vaults, close_all_vaults_now, close_state, close_vault,
-    close_vault_auto, close_vault_now, create_vault, create_vault_as_job, data_folder_entered,
+    close_vault_auto, close_vault_now, create_vault, create_vault_as_job,
     data_folder_quarantined_files, data_folder_size, data_folder_status, data_folder_view,
     delete_backups, delete_vault, device_trees, end_lost_sessions, export_backups,
     export_data_folder, export_logical_seven_zip, export_plain_zip, export_store_zip,

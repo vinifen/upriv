@@ -2031,7 +2031,8 @@ fn keep_lost_data(vault_dir: &Path, vault_id: &str, folder: &str, keep: &[KeepLo
 /// What rotation erases in `folder`, the folder in use, recorded on the disk
 /// before any is set aside: every delete of a zip there that did not finish,
 /// with its own mode, then each zip beyond what `config` keeps that no copy
-/// reads, with the Overwriting mode of `config`. In Count mode, each recorded file within `keep_last`
+/// reads, with the Overwriting mode of `config`. In Count mode, each
+/// recorded file within `keep_last`
 /// other than `newest` is checked with [`super::zip_io::backup_written`]: real
 /// backups count, files that read and hold no backup stay and drop their
 /// record, and files whose read failed keep their record without counting. A
@@ -4637,11 +4638,11 @@ mode = "encrypted_dir"
             first.backup_folder.is_some(),
             "the first close writes a zip"
         );
-        assert!(first.outside_backups);
+        assert_eq!(first.outside_backups, Some(true));
         assert!(save(&root).outside_backups);
         let unchanged = close(&root);
         assert!(unchanged.backup_folder.is_none(), "unchanged files skip it");
-        assert!(unchanged.outside_backups);
+        assert_eq!(unchanged.outside_backups, Some(true));
 
         // The data folder takes the zips from here on; the row's stay.
         let dir = root.vault_dir("notes").unwrap();
@@ -4652,7 +4653,7 @@ mode = "encrypted_dir"
         crate::config::save_vault_config(&dir, &config).unwrap();
         let moved = close(&root);
         assert!(moved.backup_folder.is_some(), "its last zip is elsewhere");
-        assert!(moved.outside_backups);
+        assert_eq!(moved.outside_backups, Some(true));
 
         let outside: Vec<String> = backup_listing(&root, "notes")
             .unwrap()
@@ -4663,7 +4664,7 @@ mode = "encrypted_dir"
             .collect();
         assert_eq!(outside.len(), 2, "the row's zip and its save");
         crate::vault::delete_backups(&root, "notes", &outside, false, &test_job_id()).unwrap();
-        assert!(!close(&root).outside_backups);
+        assert_eq!(close(&root).outside_backups, Some(false));
         assert!(!save(&root).outside_backups);
         assert!(
             !crate::vault::vault_list_item(&root, "notes")

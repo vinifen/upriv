@@ -1,15 +1,34 @@
 /** @vitest-environment jsdom */
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook as renderReactHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultWorkspaceState,
   serializeWorkspaceSnapshot,
   workspaceSnapshotFromState,
   type VaultFileSystemService,
+  type VaultListItem,
   type VaultWorkspaceAction,
   type VaultWorkspaceState,
 } from "@upriv/shared";
-import { useWorkspacePersistence, WORKSPACE_WRITE_DELAY_MS } from "@upriv/shared/react";
+import {
+  FileManagerProvider,
+  useFileManager,
+  useWorkspacePersistence,
+  WORKSPACE_WRITE_DELAY_MS,
+} from "@upriv/shared/react";
+
+function renderHook<Result, Props>(
+  hook: (props: Props) => Result,
+  options?: { initialProps: Props },
+  fs = stubFs(),
+) {
+  return renderReactHook(hook, {
+    ...options,
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(FileManagerProvider, { fs, children }),
+  });
+}
 
 function stubFs(overrides: Partial<VaultFileSystemService> = {}): VaultFileSystemService {
   return {
@@ -399,6 +418,80 @@ describe("useWorkspacePersistence", () => {
     expect(setFileContent.mock.calls[0]?.[2]).toBe(
       serializeWorkspaceSnapshot(workspaceSnapshotFromState(createDefaultWorkspaceState())),
     );
+  });
+
+  it("does not flush the empty layout while saved tabs are being checked", async () => {
+    const content = '{"open_tabs":["/a.md"],"active_tab_path":"/a.md"}';
+    const write = vi.fn(async () => 1);
+    let finish: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const statPaths = vi.fn(async () => {
+      await pending;
+      return new Map<string, "file">([["/a.md", "file"]]);
+    });
+    const fs = stubFs({
+      getFileContent: async () => ({ language: "text", content }),
+      statPaths,
+      setFileContent: write,
+    });
+    const workspace = createDefaultWorkspaceState();
+    const { result, unmount } = renderHook(
+      () => {
+        useWorkspacePersistence({ vaultId: "notes", workspace, fs, dispatch: vi.fn() });
+        return useFileManager();
+      },
+      undefined,
+      fs,
+    );
+    const vault = { id: "notes", displayName: "Notes", session: "open" } as VaultListItem;
+    act(() => result.current.openFromVault(vault));
+    await waitFor(() => expect(statPaths).toHaveBeenCalledOnce());
+    const flush = result.current.flushWorkspaceSnapshot("notes");
+    act(() => result.current.dismiss("notes"));
+    unmount();
+    finish();
+    await flush;
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer layout byte-identical on dismiss and close", async () => {
+    const original = '{"format_version":2, "extra":"kept"}\n';
+    let content = original;
+    let finishRead: () => void = () => {};
+    const fs = stubFs({
+      getFileContent: () =>
+        new Promise((resolve) => {
+          finishRead = () => resolve({ language: "text", content });
+        }),
+      setFileContent: async (_id, _path, text) => {
+        content = text;
+        return 1;
+      },
+    });
+    const onTooNew = vi.fn();
+    const workspace = createDefaultWorkspaceState();
+    const { result } = renderHook(
+      () => {
+        useWorkspacePersistence({ vaultId: "notes", workspace, fs, dispatch: vi.fn(), onTooNew });
+        return useFileManager();
+      },
+      undefined,
+      fs,
+    );
+    const vault = { id: "notes", displayName: "Notes", session: "open" } as VaultListItem;
+    act(() => result.current.openFromVault(vault));
+    await result.current.flushWorkspaceSnapshot("notes");
+    expect(content).toBe(original);
+    act(() => finishRead());
+    await waitFor(() => expect(onTooNew).toHaveBeenCalledTimes(1));
+    expect(result.current.allowLayout("notes")).toBe(false);
+    await result.current.flushWorkspaceSnapshot("notes");
+    expect(content).toBe(original);
+    act(() => result.current.dismiss("notes"));
+    await result.current.flushWorkspaceSnapshot("notes");
+    expect(content).toBe(original);
   });
 
   it("leaves a newer Upriv's layout unread and unwritten, and says so once", async () => {

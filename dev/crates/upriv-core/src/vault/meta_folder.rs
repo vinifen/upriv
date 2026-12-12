@@ -189,7 +189,7 @@ pub(crate) fn read_carried_settings(reader: &mut dyn Read) -> std::io::Result<Ca
     match parse_embedded_settings(&bytes) {
         Ok(settings) => Ok(CarriedSettings::Read(Box::new(settings))),
         Err(UprivError::FileTooNew { format_version, .. }) => {
-            log_met(FileKind::CarriedConfig, format_version);
+            log_met(FileKind::CarriedConfig, None, format_version);
             Ok(CarriedSettings::TooNew)
         }
         Err(_) => {
@@ -252,7 +252,7 @@ pub(crate) fn read_carried_effort(reader: &mut dyn Read) -> std::io::Result<Opti
     match Version::of_json(&value, EXPORT_META_FORMAT_VERSION) {
         Version::Readable => {}
         Version::TooNew(format_version) => {
-            log_met(FileKind::ExportMeta, format_version);
+            log_met(FileKind::ExportMeta, None, format_version);
             return Ok(None);
         }
         Version::Unreadable => return Ok(None),
@@ -345,8 +345,7 @@ mod tests {
         assert_eq!(parsed.read().unwrap().config.vault.display_name, "Notes");
     }
 
-    /// No number reads as 1, `2` is a newer Upriv's and is not used, and
-    /// another value does not read.
+    /// A missing or invalid number reads as 1, and a newer file stays unused.
     #[test]
     fn carried_settings_follow_their_format_version() {
         let body = "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n";
@@ -357,10 +356,9 @@ mod tests {
             read(format!("format_version = 2\n{body}")),
             CarriedSettings::TooNew
         );
-        assert_eq!(
-            read(format!("format_version = \"x\"\n{body}")),
-            CarriedSettings::None
-        );
+        assert!(read(format!("format_version = \"x\"\n{body}"))
+            .read()
+            .is_some());
     }
 
     #[test]

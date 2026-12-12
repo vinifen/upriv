@@ -34,6 +34,8 @@ describe("parseCloseVaultOutcome", () => {
   });
 
   it("reads a close that left the records as they were", () => {
+    expect(parseCloseVaultOutcome({ outsideBackups: null }).outsideBackups).toBeNull();
+    expect(parseCloseVaultOutcome({ outsideBackups: false }).outsideBackups).toBe(false);
     expect(parseCloseVaultOutcome({ persistenceSkipped: "too_new" }).persistenceSkipped).toBe(
       "too_new",
     );
@@ -68,7 +70,7 @@ describe("parseCloseVaultOutcome", () => {
         backupFolder: null,
         backupKept: 0,
         plain: null,
-        outsideBackups: false,
+        outsideBackups: null,
         persistenceSkipped: null,
       });
     }

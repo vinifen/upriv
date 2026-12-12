@@ -157,6 +157,7 @@ describe("FileManagerProvider", () => {
     const { result } = renderFileManager();
     const { controller } = result.current;
     act(() => controller.openFromVault(notes));
+    controller.allowLayout("notes");
     act(() => controller.dispatchWorkspace("notes", { type: "open_file", path: "/trip.mp4" }));
     let seconds = 754;
     controller.handleLayoutFlush("notes", () =>

@@ -6,7 +6,7 @@ import { useTranslation } from "@/i18n";
 
 interface VaultRootConfirmFooterProps {
   busy: boolean;
-  /** The selected folder misses a step (a check running, a folder that cannot be used, …) or no draft change. */
+  /** A folder check is pending, the folder cannot be used, or the draft is unchanged. */
   blocked: boolean;
   confirmOpen: boolean;
   /** Side-effect reminders shown only while confirming. */

@@ -278,10 +278,15 @@ fn read_list<T: Record>(
     Some(records)
 }
 
+static LOGGED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+pub(crate) fn clear_logged() {
+    crate::session::lock_table(&LOGGED).clear();
+}
+
 /// A record of unfinished work that does not read: logged once per run for
 /// each kind, and said once in the UI.
 fn note_unreadable_record(kind: &'static str) {
-    static LOGGED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
     if crate::session::lock_table(&LOGGED).insert(kind) {
         crate::logging::log_event(
             crate::logging::LogLevel::Warn,
@@ -294,13 +299,15 @@ fn note_unreadable_record(kind: &'static str) {
 
 /// The state `object` holds. `None` when it is not the shape of `state.json`:
 /// `vaults` no object, or a list of records no list.
-fn state_from(mut object: serde_json::Map<String, Value>) -> Option<RuntimeState> {
-    let mut fixes = Fixes::default();
+fn state_from(
+    mut object: serde_json::Map<String, Value>,
+    fixes: &mut Fixes,
+) -> Option<RuntimeState> {
     let vaults = match object.remove("vaults") {
         None => BTreeMap::new(),
         Some(Value::Object(vaults)) => vaults
             .into_iter()
-            .map(|(id, value)| (id, read_entry(value, &mut fixes)))
+            .map(|(id, value)| (id, read_entry(value, fixes)))
             .collect(),
         Some(_) => return None,
     };
@@ -308,18 +315,17 @@ fn state_from(mut object: serde_json::Map<String, Value>) -> Option<RuntimeState
         object.remove("unfinished_files"),
         "unfinished_files.*",
         "files",
-        &mut fixes,
+        fixes,
     )?;
     let unfinished_creates = read_list(
         object.remove("unfinished_creates"),
         "unfinished_creates.*",
         "creates",
-        &mut fixes,
+        fixes,
     )?;
     for _ in object.keys() {
         fixes.unknown("");
     }
-    log_fixes(FileKind::State, None, &fixes);
     Some(RuntimeState {
         vaults,
         unfinished_files,
@@ -396,15 +402,15 @@ pub fn load_runtime_state(root: &VaultRoot) -> Result<RuntimeState> {
 
 fn load_runtime_state_locked(root: &VaultRoot) -> Result<RuntimeState> {
     let path = root.state_path();
-    let read = match read_json_object(&path, FileKind::State, STATE_FORMAT_VERSION)? {
-        FileRead::Missing => return Ok(RuntimeState::default()),
-        FileRead::Unparsed(text) => FileRead::Unparsed(text),
-        FileRead::Read(object) => match state_from(object) {
-            Some(state) => FileRead::Read(state),
-            None => FileRead::Unparsed(String::new()),
-        },
+    let read = || -> Result<_> {
+        let (read, fixes) =
+            read_json_object(&path, FileKind::State, STATE_FORMAT_VERSION, state_from)?;
+        if matches!(read, FileRead::Read(_)) {
+            log_fixes(FileKind::State, None, &fixes);
+        }
+        Ok(read)
     };
-    Ok(settle(read, &path, FileKind::State, None)?.unwrap_or_default())
+    Ok(settle(read()?, &path, FileKind::State, None, read)?.unwrap_or_default())
 }
 
 pub fn save_runtime_state(root: &VaultRoot, state: &RuntimeState) -> Result<()> {
@@ -949,7 +955,19 @@ mode = "encrypted_dir"
     }
 
     #[test]
-    fn a_missing_format_version_reads_as_one_a_higher_is_too_new_and_text_is_quarantined() {
+    fn switching_folders_clears_the_unreadable_record_log() {
+        let _turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
+        let tmp = tempfile::tempdir().unwrap();
+        crate::vault::data_folder_entered(tmp.path());
+        note_unreadable_record("test-kind");
+        assert!(crate::session::lock_table(&LOGGED).contains("test-kind"));
+        crate::vault::data_folder_entered(&tmp.path().join("other"));
+        assert!(!crate::session::lock_table(&LOGGED).contains("test-kind"));
+        crate::vault::forget_data_folder_in_use();
+    }
+
+    #[test]
+    fn a_missing_or_invalid_version_reads_as_one_and_a_higher_one_is_too_new() {
         let (_tmp, root) = vault_root_with(&[]);
         crate::host_fs::write(
             root.state_path(),
@@ -972,12 +990,19 @@ mode = "encrypted_dir"
         ));
         assert_eq!(crate::host_fs::read(root.state_path()).unwrap(), newer);
 
-        for body in [
-            r#"{"format_version":"x","vaults":{}}"#,
-            r#"{"vaults":[]}"#,
-            r#"{"unfinished_files":{}}"#,
-            "[1]",
-        ] {
+        let text = br#"{"format_version":"x","vaults":{"notes":{"session":"closed"}}}"#;
+        crate::host_fs::write(root.state_path(), text).unwrap();
+        assert!(load_runtime_state(&root)
+            .unwrap()
+            .vaults
+            .contains_key("notes"));
+        assert_eq!(crate::host_fs::read(root.state_path()).unwrap(), text);
+    }
+
+    #[test]
+    fn a_state_file_with_the_wrong_shape_is_quarantined() {
+        let (_tmp, root) = vault_root_with(&[]);
+        for body in [r#"{"vaults":[]}"#, r#"{"unfinished_files":{}}"#, "[1]"] {
             crate::host_fs::write(root.state_path(), body.as_bytes()).unwrap();
             assert!(
                 load_runtime_state(&root).unwrap().vaults.is_empty(),

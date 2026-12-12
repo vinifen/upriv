@@ -41,6 +41,7 @@ mod plain_zip;
 mod positions;
 mod rebuild;
 mod recover_dir;
+pub(crate) use recover_dir::idle_store;
 mod release;
 mod rename;
 mod seven_zip;
@@ -110,7 +111,10 @@ pub use kdf_change::{change_vault_kdf, KdfChangeResult};
 pub use key_pass::{
     update_blobs, vault_key_status, BlobsUpdate, Checks, KeyCopies, KeyStatus, Sizes,
 };
-pub use lost_sessions::{data_folder_entered, end_lost_sessions, leave_lost_data_folder};
+pub(crate) use lost_sessions::mark_data_folder_entered;
+#[cfg(test)]
+pub(crate) use lost_sessions::{data_folder_entered, forget_data_folder_in_use};
+pub use lost_sessions::{end_lost_sessions, leave_lost_data_folder};
 pub use meta_folder::{CarriedSettings, ExportInclude, ImportExtras};
 pub use open_close::{
     close_all_vaults, close_all_vaults_now, close_state, close_vault, close_vault_auto,
@@ -387,7 +391,8 @@ fn listed_persistence(vault_dir: &std::path::Path) -> (Option<VaultPersistence>,
 /// Chunk files are not part of the hash. An open session stays `open` — this
 /// only applies while the vault is closed, which is what the open action reads.
 fn content_hash_mismatch(vault_dir: &Path, saved: Option<&str>) -> bool {
-    let Some(saved) = saved else {
+    let skipped = persistence::skipped_hash(vault_dir);
+    let Some(saved) = skipped.as_deref().or(saved) else {
         return false;
     };
     let store = vault_dir.join(crate::paths::STORE_DIR_NAME);

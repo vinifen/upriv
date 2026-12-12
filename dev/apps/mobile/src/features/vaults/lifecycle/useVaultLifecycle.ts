@@ -778,7 +778,7 @@ export function useVaultLifecycle({
                 ? "auto"
                 : "user",
           );
-          onOutsideBackups(id, outcome.outsideBackups);
+          if (outcome.outsideBackups !== null) onOutsideBackups(id, outcome.outsideBackups);
           plainCloseRef.current.set(id, outcome.plain);
           if (outcome.backupFailed) {
             backupFailureRef.current.set(id, outcome.backupFailure ?? "other");
@@ -823,7 +823,7 @@ export function useVaultLifecycle({
               } else {
                 revealClosed(vaultId, source === "auto_close");
               }
-              // A close that left the records as they were wrote no backup: told even in a Close all.
+              // Report a skipped record and backup even during Close all.
               if (backupReason?.persistenceSkipped) {
                 showToast(
                   t(persistenceSkippedToastKey(backupReason.persistenceSkipped), { name }),

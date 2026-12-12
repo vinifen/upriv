@@ -60,7 +60,7 @@ export interface CloseVaultOutcome {
    * Zips of the vault are recorded outside the data folder once the close is
    * done, as `vault_list` reads it: the row follows it with no reload.
    */
-  outsideBackups: boolean;
+  outsideBackups: boolean | null;
   /** The close sealed the vault but skipped its records, the backup, and rotation. */
   persistenceSkipped: PersistenceSkipped | null;
 }
@@ -106,7 +106,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
         ? body.backupKept
         : 0,
     plain: parsePlainCloseSummary(body.plain),
-    outsideBackups: body.outsideBackups === true,
+    outsideBackups: typeof body.outsideBackups === "boolean" ? body.outsideBackups : null,
     persistenceSkipped:
       body.persistenceSkipped === "too_new" || body.persistenceSkipped === "io_error"
         ? body.persistenceSkipped

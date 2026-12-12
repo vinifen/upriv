@@ -73,12 +73,8 @@ pub(crate) fn format_backup_bytes(bytes: u64) -> String {
 /// The settings a carried `config.toml` holds. The effort is the caller's to
 /// read, from where the copy keeps it.
 pub fn parse_embedded_settings(bytes: &[u8]) -> Result<EmbeddedVaultSettings> {
-    let text = std::str::from_utf8(bytes).map_err(|_| UprivError::VaultConfigInvalid {
-        path: std::path::PathBuf::from(ZIP_CONFIG_ENTRY),
-        detail: "embedded vault settings are not utf-8".into(),
-    })?;
     let config = crate::config::vault_config::parse_carried_config(
-        text,
+        bytes,
         std::path::Path::new(ZIP_CONFIG_ENTRY),
     )?;
     Ok(EmbeddedVaultSettings { config, kdf: None })

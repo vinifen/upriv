@@ -4,8 +4,8 @@
 //! The file is read with the reader of Upriv's settings files
 //! ([`crate::config::tolerant`]): a group whose id is no valid id, a second
 //! group of an id already seen, and a vault entry that is no valid id are left
-//! out, and a vault in two groups stays in the first. A file that does not
-//! parse is quarantined, and the vaults show without groups until the person
+//! out, and a vault in two groups stays in the first. A file that cannot be
+//! salvaged is quarantined, and the vaults show without groups until the person
 //! makes them again; no file means no groups.
 //! Missing group on mutate → [`UprivError::VaultGroupNotFound`]; a save that
 //! cannot keep its input → [`UprivError::VaultGroupsInvalid`].
@@ -210,8 +210,8 @@ fn find_group_index(groups: &[VaultGroup], group_id: &str) -> Option<usize> {
     groups.iter().position(|g| g.id == id)
 }
 
-/// The groups the file holds, as the reader keeps them. A file that does not
-/// parse is quarantined and reads as no groups; nothing is written for it.
+/// The groups the file holds, as the reader keeps them. A file that cannot
+/// be salvaged is quarantined and reads as no groups.
 fn read_groups(root: &VaultRoot) -> Result<Vec<VaultGroup>> {
     Ok(
         read_toml_or_quarantine::<VaultGroupsFile>(&vault_groups_path(root), None)?
@@ -323,6 +323,15 @@ fn prepare_groups_for_write(root: &VaultRoot, groups: &[VaultGroup]) -> Result<V
         });
     }
     Ok(out)
+}
+
+pub(super) fn clean_groups(root: &VaultRoot) {
+    let _guard = lock_groups_write();
+    let path = vault_groups_path(root);
+    crate::config::tolerant::clean_toml(&path, None, |file: VaultGroupsFile, bytes| {
+        let groups = prepare_groups_for_write(root, &file.groups)?;
+        crate::paths::write_corrected(&path, bytes, &serialize_vault_groups(&groups)?)
+    });
 }
 
 /// Atomic write via [`crate::paths::write_bytes_atomic_existing_parent`].
@@ -784,13 +793,45 @@ mod tests {
         (tmp, root)
     }
 
+    #[test]
+    fn entry_cleans_settings_groups_and_vaults_without_touching_clean_files() {
+        let (_tmp, root) = root_with_vaults(&["notes", "clean", "other"]);
+        for id in ["notes", "clean"] {
+            std::fs::create_dir(root.vault_store_dir(id).unwrap()).unwrap();
+        }
+        let other = root.vault_config_path("other").unwrap();
+        std::fs::write(&other, "foo = 1").unwrap();
+        let clean = root.vault_config_path("clean").unwrap();
+        let before = std::fs::read(&clean).unwrap();
+        let notes = root.vault_config_path("notes").unwrap();
+        let groups = vault_groups_path(&root);
+        let settings = root.root().join(".upriv/settings.toml");
+        let edited = "format_version = 1\njunk\n[ui]\ntheme = 'dark'\n[os_names]\njunk";
+        std::fs::write(&settings, edited).unwrap();
+        std::fs::write(&notes, "[vault]\nid = 'notes'\n[deleting]x\njunk").unwrap();
+        std::fs::write(&groups, "format_version = 0\ngroups = []\njunk").unwrap();
+        crate::config::clean_folder_settings(&root);
+        for path in [&notes, &settings, &groups] {
+            let text = std::fs::read_to_string(path).unwrap();
+            assert!(!text.contains("junk"));
+            assert!(text.contains("format_version = 1"));
+        }
+        assert!(std::fs::read_to_string(settings).unwrap().contains("dark"));
+        assert!(std::fs::read_to_string(notes)
+            .unwrap()
+            .contains("[deleting]"));
+        assert_eq!(std::fs::read(clean).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(other).unwrap(), "foo = 1");
+    }
+
     fn disk_body(root: &VaultRoot) -> String {
         crate::host_fs::read_to_string(vault_groups_path(root)).unwrap()
     }
 
     /// The groups `raw` holds, read as the file is read.
     fn parse(raw: &str) -> Vec<VaultGroup> {
-        match crate::config::tolerant::parse_toml::<VaultGroupsFile>(raw, None).unwrap() {
+        match crate::config::tolerant::parse_toml::<VaultGroupsFile>(raw.as_bytes(), None).unwrap()
+        {
             crate::config::tolerant::FileRead::Read(file) => file.groups,
             other => panic!("{raw}: {other:?}"),
         }

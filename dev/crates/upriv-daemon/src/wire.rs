@@ -135,7 +135,8 @@ pub fn is_pack_io_method(method: &str) -> bool {
 /// an encrypted vault's unlocked folder after its open, and listing, pinning,
 /// naming, and forgetting backups; the sizes Info measures by walking every
 /// file of a vault or of the data folder, and the files renamed aside it
-/// lists there; and the room an import needs on the data folder's drive. A folder can be a sleeping or dead drive, and a walk
+/// lists there, and the room an import needs on the data folder's drive.
+/// A folder can be a sleeping or dead drive, and a walk
 /// of many files takes long on a slow one, so they stay off stdin, where a
 /// stop and Close now arrive, on a lane of several threads, so the rows of a
 /// list check side by side. The backups themselves run on the close and pack

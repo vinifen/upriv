@@ -220,6 +220,7 @@ fn delete_as(
         let _ = crate::runtime_state::forget_vault(root, vault_id);
         record_unlock_success(&vault_dir);
         let kept = erase_vault(&vault_dir, job, choice.overwrite, &outside)?;
+        super::persistence::forget_skipped_hash(&vault_dir);
         let outcome = outside_outcome(&outside, choice.outside_backups, kept);
         if outcome.outside != OutsideBackups::None {
             log_event(
@@ -825,6 +826,23 @@ mod tests {
         let stopped = delete_vault(root, "notes", choice(mode), false, &job);
         crate::paths::observe_atomic_writes(None);
         assert!(matches!(stopped, Err(UprivError::JobStopped)));
+    }
+
+    #[test]
+    fn a_recreated_vault_does_not_inherit_the_deleted_vaults_seal() {
+        use crate::vault::persistence::{remember_skipped_hash, skipped_hash};
+
+        let (_tmp, root) = notes();
+        let dir = root.vault_dir("notes").unwrap();
+        remember_skipped_hash(&dir, "previous-seal".into());
+        cut_short(&root, DeleteMode::Keys);
+        assert_eq!(skipped_hash(&dir).as_deref(), Some("previous-seal"));
+
+        delete(&root, DeleteMode::Keys, false).unwrap();
+        assert_eq!(skipped_hash(&dir), None);
+        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+        let item = crate::vault::vault_list_item(&root, "notes").unwrap();
+        assert_eq!(item.session, None);
     }
 
     #[test]

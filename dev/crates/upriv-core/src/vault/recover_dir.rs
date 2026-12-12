@@ -6,7 +6,7 @@
 //!   last-opened pointer, `persistence.json`, and `state.json` records follow
 //!   that id.
 //! - A missing `config.toml` is written with the defaults: `encrypted_dir`,
-//!   its unlocked folder off. One that was read whole and does not parse is
+//!   its unlocked folder off. One that cannot be salvaged is
 //!   quarantined as `config.toml.corrupt.<stamp>` first, and the defaults
 //!   written in its place keep the `[deleting]` or `[importing]` mark its text
 //!   still shows. Each says so once (a file notice).
@@ -49,10 +49,7 @@ pub(super) fn recover_vault_dir(
     root: &VaultRoot,
     vault_dir: &Path,
 ) -> Option<(PathBuf, VaultConfig)> {
-    if !holds_store(vault_dir)
-        || super::unfinished::has_creating_marker(vault_dir)
-        || in_use(vault_dir)
-    {
+    if !idle_store(vault_dir) {
         return None;
     }
     let file = read_vault_config_file(vault_dir);
@@ -96,6 +93,12 @@ pub(super) fn recover_vault_dir(
         Ok((dir, config))
     });
     recovered.ok()
+}
+
+pub(crate) fn idle_store(vault_dir: &Path) -> bool {
+    holds_store(vault_dir)
+        && !super::unfinished::has_creating_marker(vault_dir)
+        && !in_use(vault_dir)
 }
 
 fn holds_store(vault_dir: &Path) -> bool {
@@ -201,8 +204,8 @@ fn settle_folder(root: &VaultRoot, vault_dir: &Path, dir_name: &str) -> Result<(
 }
 
 /// Write the config of the vault folder `dir` under `id`: the one it holds
-/// with its id and a usable name, or the defaults. A file that does not parse
-/// is quarantined first; one that cannot be moved aside is not replaced.
+/// with its id and a usable name, or the defaults. A file that cannot be
+/// salvaged is quarantined first. If that fails the file stays untouched.
 fn write_config(
     dir: &Path,
     id: &str,
@@ -226,18 +229,22 @@ fn write_config(
             log_event(LogLevel::Warn, "vault_config_id_repaired", &[("id", id)]);
             Ok(config)
         }
-        ConfigFile::Invalid(text) => {
+        ConfigFile::Invalid(bytes) => {
+            use crate::paths::Quarantine;
             let path = vault_config_path(dir);
-            if crate::paths::quarantine_corrupt_file(&path, FileKind::Config, Some(vault)).is_none()
-            {
+            if matches!(
+                crate::paths::quarantine_corrupt_file(&path, FileKind::Config, Some(vault), &bytes),
+                Quarantine::Changed | Quarantine::Stays
+            ) {
                 return Err(UprivError::VaultConfigInvalid {
                     path,
                     detail: "config.toml could not be moved aside".into(),
                 });
             }
             let mut config = default_recovered_config(id.to_string(), name.clone());
-            (config.deleting, config.importing) = marks_in_text(&text);
+            (config.deleting, config.importing) = marks_in_text(&String::from_utf8_lossy(&bytes));
             save_vault_config(dir, &config)?;
+            note_missing(FileKind::Config, Some(vault));
             Ok(config)
         }
         ConfigFile::Absent => {

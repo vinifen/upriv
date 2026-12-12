@@ -148,8 +148,15 @@ describe("workspaceSnapshot", () => {
     expect(workspaceSnapshotTooNew(newer)).toBe(true);
   });
 
-  it("reads a file that does not parse, or whose number does not read, as no layout", () => {
-    for (const raw of ["not-json", "[]", '{"format_version":"x"}', '{"format_version":0}']) {
+  it("reads a layout with an invalid number as version one", () => {
+    for (const raw of ['{"format_version":"x"}', '{"format_version":0}']) {
+      expect(parseWorkspaceSnapshot(raw)?.format_version).toBe(1);
+      expect(workspaceSnapshotTooNew(raw)).toBe(false);
+    }
+  });
+
+  it("reads a file that does not parse as no layout", () => {
+    for (const raw of ["not-json", "[]"]) {
       expect(parseWorkspaceSnapshot(raw)).toBeNull();
       expect(workspaceSnapshotTooNew(raw)).toBe(false);
     }

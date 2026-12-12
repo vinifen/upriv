@@ -22,6 +22,15 @@ fn lock_settings_write() -> MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+pub(crate) fn clean_settings(root: &Path) {
+    let _guard = lock_settings_write();
+    let path = root.join(VAULT_ROOT_SETTINGS_REL);
+    crate::config::tolerant::clean_toml(&path, None, |file: super::toml::SettingsToml, bytes| {
+        let text = super::serialize_settings_toml_str(&file.into_settings())?;
+        crate::paths::write_corrected(&path, bytes, &text)
+    });
+}
+
 /// The data folder this device uses: the explicit one, or its choice in the
 /// data folder list. `None` while that choice holds no data folder that
 /// answers (the first run, a selected choice that does not answer).
@@ -60,9 +69,9 @@ pub fn current_password_settings() -> PasswordSettings {
         .unwrap_or_default()
 }
 
-/// Load `.upriv/settings.toml` at `root`, read once. A file that is missing
-/// reads as the defaults, in RAM, and so does one that does not parse, which
-/// is quarantined first. Only a save, the resolve, and an apply write it.
+/// Load `.upriv/settings.toml` at `root`, keeping the settings that read.
+/// A missing file and one that cannot be salvaged read as defaults in RAM.
+/// Only a save, the resolve, and an apply write it.
 ///
 /// A file a newer Upriv wrote reads as the defaults too: Upriv goes by them
 /// in RAM, and nothing writes that file (each writer reads it with
@@ -88,8 +97,8 @@ fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
     Ok(read_settings_or_quarantine(&root.join(VAULT_ROOT_SETTINGS_REL))?.unwrap_or_default())
 }
 
-/// Write the defaults of a `settings.toml` that is missing, or that does not
-/// parse (quarantined first), seeded from `prefs`, with the notice that says
+/// Write the defaults of a missing or quarantined `settings.toml`,
+/// seeded from `prefs`, with the notice that says
 /// so. A file that reads stays as it is, and so does one a newer Upriv wrote.
 pub(crate) fn write_missing_settings(
     root: &Path,

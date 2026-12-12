@@ -347,6 +347,7 @@ fn is_transient_file(name: &str) -> bool {
         || name.ends_with(".partial")
         || name.ends_with(SET_ASIDE_SUFFIX)
         || crate::paths::is_temp_file_name(name)
+        || crate::paths::is_aside_file_name(name)
 }
 
 /// What one walk of `.upriv` reports. The size pass and the zip pass see the
@@ -1016,6 +1017,7 @@ mod tests {
         for name in [
             "settings.toml.tmp.41.7",
             "root.idx.enc.copy.tmp.9.1765400000000000000",
+            "vault.header.old.41.7",
             "20260101000000-notes.zip.partial",
             "upriv-2026-10-18-143012.zip.upriv-part",
         ] {
@@ -1026,6 +1028,8 @@ mod tests {
             "settings.toml.tmp",
             "settings.toml.tmp.41",
             "settings.toml.tmp.x.7",
+            "notas.old.zip",
+            "notas.old.41.zip",
             ".tmp.41.7",
             "vault_groups.toml.bak",
             "upriv-2026-10-18.log",

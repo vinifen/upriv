@@ -105,9 +105,11 @@ fn first_meeting(path: &Path, format_version: u64) -> bool {
     crate::session::lock_table(&LOGGED).insert((path.to_path_buf(), format_version))
 }
 
-/// Log a newer file the set does not hold (a carried file, a marker), each
-/// time it is met: nothing keeps it.
-pub(crate) fn log_met(file: FileKind, format_version: u64) {
+/// Log a marker once per path and version, and a carried file at its probe.
+pub(crate) fn log_met(file: FileKind, path: Option<&Path>, format_version: u64) {
+    if path.is_some_and(|path| !first_meeting(path, format_version)) {
+        return;
+    }
     log_event(
         LogLevel::Warn,
         "file_too_new",
@@ -191,6 +193,14 @@ mod tests {
         std::fs::remove_file(&header).unwrap();
         assert!(too_new_files(Some(root), None).is_empty());
         assert!(too_new_files(Some(&root.join("other")), None).is_empty());
+    }
+
+    #[test]
+    fn a_marker_is_logged_once_per_path_and_version() {
+        let path = Path::new("test-marker/.upriv-plain");
+        log_met(FileKind::Marker, Some(path), 2);
+        assert!(!first_meeting(path, 2));
+        assert!(first_meeting(path, 3));
     }
 
     #[test]

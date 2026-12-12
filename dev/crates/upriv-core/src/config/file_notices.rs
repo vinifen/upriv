@@ -50,8 +50,7 @@ pub struct NoticeVault<'a> {
 #[derive(Default)]
 struct Notices {
     waiting: Vec<FileNotice>,
-    /// Every file quarantined this run, so its write with the defaults later
-    /// in the run says nothing more.
+    /// Quarantines waiting for the write of the defaults.
     quarantined: BTreeSet<(FileKind, Option<String>)>,
     /// A record of unfinished work that does not read is said once per run.
     record_unreadable_said: bool,
@@ -80,9 +79,11 @@ fn notice(
 
 pub(crate) fn note_quarantined(file: FileKind, vault: Option<NoticeVault<'_>>, renamed_to: String) {
     let mut notices = crate::session::lock_table(&NOTICES);
-    notices
-        .quarantined
-        .insert((file, vault.map(|vault| vault.id.to_string())));
+    if matches!(file, FileKind::Settings | FileKind::Config) {
+        notices
+            .quarantined
+            .insert((file, vault.map(|vault| vault.id.to_string())));
+    }
     notices.waiting.push(notice(
         FileNoticeKind::Quarantined,
         file,
@@ -96,7 +97,7 @@ pub(crate) fn note_quarantined(file: FileKind, vault: Option<NoticeVault<'_>>, r
 pub(crate) fn note_missing(file: FileKind, vault: Option<NoticeVault<'_>>) {
     let mut notices = crate::session::lock_table(&NOTICES);
     let key = (file, vault.map(|vault| vault.id.to_string()));
-    if notices.quarantined.contains(&key) {
+    if notices.quarantined.remove(&key) {
         return;
     }
     notices
@@ -104,7 +105,13 @@ pub(crate) fn note_missing(file: FileKind, vault: Option<NoticeVault<'_>>) {
         .push(notice(FileNoticeKind::Missing, file, vault, None));
 }
 
-/// A record of unfinished work that does not read: said once per run.
+pub(crate) fn clear_suppressions() {
+    let mut notices = crate::session::lock_table(&NOTICES);
+    notices.quarantined.clear();
+    notices.record_unreadable_said = false;
+}
+
+/// A record of unfinished work that does not read: said once per data folder.
 pub(crate) fn note_record_unreadable() {
     let mut notices = crate::session::lock_table(&NOTICES);
     if notices.record_unreadable_said {
@@ -144,6 +151,7 @@ mod tests {
     /// looks only at its own vaults, and is the only test that takes them.
     #[test]
     fn a_notice_is_taken_once_and_a_quarantined_file_written_again_says_nothing_more() {
+        let _turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
         let vault = NoticeVault {
             id: "notice-test",
             name: Some("Notes"),
@@ -153,6 +161,8 @@ mod tests {
             Some(vault),
             "config.toml.corrupt.20260101T000000Z".into(),
         );
+        note_missing(FileKind::Config, Some(vault));
+        assert_eq!(waiting_for(vault.id).len(), 1);
         note_missing(FileKind::Config, Some(vault));
         note_missing(
             FileKind::Config,
@@ -175,9 +185,14 @@ mod tests {
         let kinds: Vec<_> = taken.iter().map(|n| n.kind).collect();
         assert_eq!(
             kinds,
-            [FileNoticeKind::Quarantined, FileNoticeKind::Missing]
+            [
+                FileNoticeKind::Quarantined,
+                FileNoticeKind::Missing,
+                FileNoticeKind::Missing
+            ]
         );
-        assert_eq!(taken[1].vault_id.as_deref(), Some("notice-test-other"));
+        assert_eq!(taken[1].vault_id.as_deref(), Some(vault.id));
+        assert_eq!(taken[2].vault_id.as_deref(), Some("notice-test-other"));
         assert_eq!(
             serde_json::to_value(&taken[0]).unwrap(),
             serde_json::json!({
@@ -189,5 +204,27 @@ mod tests {
             })
         );
         assert!(own(take_file_notices()).is_empty(), "taken once");
+    }
+
+    #[test]
+    fn a_folder_switch_clears_suppressions_and_keeps_pending_notices() {
+        let _turn = crate::session::lock_table(&crate::paths::ENV_LOCK);
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = NoticeVault {
+            id: "folder-switch",
+            name: None,
+        };
+        crate::vault::data_folder_entered(tmp.path());
+        note_quarantined(FileKind::Config, Some(vault), "renamed".into());
+        note_record_unreadable();
+        crate::vault::data_folder_entered(tmp.path());
+        assert!(crate::session::lock_table(&NOTICES).record_unreadable_said);
+        crate::vault::data_folder_entered(&tmp.path().join("second"));
+        assert!(!crate::session::lock_table(&NOTICES).record_unreadable_said);
+        note_missing(FileKind::Config, Some(vault));
+        let pending = waiting_for(vault.id);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[1].kind, FileNoticeKind::Missing);
+        crate::vault::forget_data_folder_in_use();
     }
 }

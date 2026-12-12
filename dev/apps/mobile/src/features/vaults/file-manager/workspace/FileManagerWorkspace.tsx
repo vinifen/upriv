@@ -7,6 +7,7 @@ import {
   useWorkspacePersistence,
 } from "@upriv/shared/react";
 import { useTheme } from "@/theme";
+import { useTranslation } from "@/i18n";
 import { useVaultFileSystemService } from "@/platform/services";
 import { useFileManager } from "../FileManagerContext";
 import { FileManagerDialogs } from "../dialogs/FileManagerDialogs";
@@ -45,6 +46,7 @@ function OpenFileManagerWorkspace({
   onDismissConfirmed,
 }: Omit<FileManagerWorkspaceProps, "vaultId"> & { entry: FileManagerEntry }) {
   const vaultId = entry.vaultId;
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const isNarrow = windowWidth <= NARROW_MAX_WIDTH;
@@ -77,6 +79,7 @@ function OpenFileManagerWorkspace({
     fs,
     dispatch,
     suspend: fm.importBusy,
+    onTooNew: () => fm.showToast(t("modal.file_manager.workspace_too_new")),
   });
 
   // Moves resize the explorer through native props: a re-render per move is too slow.

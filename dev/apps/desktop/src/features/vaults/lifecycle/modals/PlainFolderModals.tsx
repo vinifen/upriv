@@ -6,10 +6,16 @@ import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 import { useErrorToast } from "@/hooks/useErrorToast";
 import { hereDevice, useDeviceInfo, useFolderStatuses } from "@upriv/shared/react";
-import { useDeviceService, useFolderListService, useVaultRootService } from "@/platform/services";
+import {
+  useDeviceService,
+  useFolderListService,
+  useTooNew,
+  useVaultRootService,
+} from "@/platform/services";
 import {
   besideFolder,
   folderStatusLine,
+  holdsTooNew,
   plainPlaceProblem,
   type AppUnlockedChoice,
   type DeviceGroups,
@@ -46,13 +52,15 @@ interface PlainPlaceModalProps {
 export function PlainPlaceModal({
   open,
   vaultName,
-  appChoices,
+  appChoices: editable,
   appUnlocked,
   vaultUnlocked,
   submitting,
   onClose,
   onContinue,
 }: PlainPlaceModalProps) {
+  const settingsTooNew = holdsTooNew(useTooNew(), "settings");
+  const appChoices = editable && !settingsTooNew;
   const { t, locale } = useTranslation();
   const localeRef = useRef(locale);
   localeRef.current = locale;
@@ -219,7 +227,7 @@ export function PlainPlaceModal({
           <div role="radiogroup" aria-label={t("plain.place.title")} className="grid gap-2">
             {!appChoices ? (
               <p className="text-sm leading-relaxed text-on-surface-variant">
-                {t("plain.place.app_locked")}
+                {t(settingsTooNew ? "modal.app_settings.too_new" : "plain.place.app_locked")}
               </p>
             ) : null}
             <PolicyRadioOption

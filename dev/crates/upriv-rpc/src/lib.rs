@@ -321,8 +321,7 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
                 Err(response) => return response,
             };
             let source = source.as_str();
-            upriv_core::data_folder_entered(root.root());
-            upriv_core::note_os_name(root.root());
+            upriv_core::config::enter_data_folder(&root, false);
             log_app_started("vault_root_resolve");
             log_data_folder_ready(source, &root_path);
             // Probe can run more than once on Gate launch — keep at DEBUG.

@@ -219,13 +219,10 @@ function workspaceObject(raw: string): Record<string, unknown> | null {
     : null;
 }
 
-/** Its `format_version`: none reads as 1, and `null` is one that does not read. */
-function workspaceFormatVersion(obj: Record<string, unknown>): number | null {
+/** A missing or invalid format number reads as 1. */
+function workspaceFormatVersion(obj: Record<string, unknown>): number {
   const version = obj.format_version;
-  if (version === undefined) return 1;
-  return typeof version === "number" && Number.isSafeInteger(version) && version >= 1
-    ? version
-    : null;
+  return typeof version === "number" && Number.isInteger(version) && version >= 1 ? version : 1;
 }
 
 /**
@@ -234,8 +231,7 @@ function workspaceFormatVersion(obj: Record<string, unknown>): number | null {
  */
 export function workspaceSnapshotTooNew(raw: string): boolean {
   const obj = workspaceObject(raw);
-  const version = obj ? workspaceFormatVersion(obj) : null;
-  return version !== null && version > WORKSPACE_SNAPSHOT_FORMAT_VERSION;
+  return obj !== null && workspaceFormatVersion(obj) > WORKSPACE_SNAPSHOT_FORMAT_VERSION;
 }
 
 /** A path the snapshot may name as its active tab or selection; anything else reads as none. */
@@ -244,8 +240,7 @@ function optionalPath(value: unknown): string | null {
 }
 
 /**
- * Parse raw JSON text: `null` for a file that does not parse, whose
- * `format_version` does not read, or that a newer Upriv wrote
+ * Parse raw JSON text: `null` for a file that does not parse or that a newer Upriv wrote
  * (`workspaceSnapshotTooNew` tells that one apart).
  * Does **not** check that paths exist — use `sanitizeWorkspaceSnapshot` for that.
  */

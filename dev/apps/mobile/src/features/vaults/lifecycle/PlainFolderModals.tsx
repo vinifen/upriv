@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   besideFolder,
+  holdsTooNew,
   plainFolderClassI18nKey,
   plainPlaceProblem,
   type AppUnlockedChoice,
@@ -18,7 +19,7 @@ import { PolicyRadioOption } from "@/components/settings";
 import { problemKey, shownPath } from "@/components/folder-list";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { useDeviceService, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 
@@ -49,13 +50,15 @@ interface PlainPlaceModalProps {
 export function PlainPlaceModal({
   open,
   vaultName,
-  appChoices,
+  appChoices: editable,
   appUnlocked,
   vaultUnlocked,
   submitting,
   onClose,
   onContinue,
 }: PlainPlaceModalProps) {
+  const settingsTooNew = holdsTooNew(useTooNew(), "settings");
+  const appChoices = editable && !settingsTooNew;
   const { t, locale } = useTranslation();
   const { typography, colors } = useTheme();
   const vaultRootService = useVaultRootService();
@@ -169,7 +172,9 @@ export function PlainPlaceModal({
         <Text style={typography.bodyMuted}>{t("plain.place.body")}</Text>
         <View style={styles.actions}>
           {!appChoices ? (
-            <Text style={typography.bodyMuted}>{t("plain.place.app_locked")}</Text>
+            <Text style={typography.bodyMuted}>
+              {t(settingsTooNew ? "modal.app_settings.too_new" : "plain.place.app_locked")}
+            </Text>
           ) : null}
           <PolicyRadioOption
             value="beside_data_folder"

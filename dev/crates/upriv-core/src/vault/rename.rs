@@ -292,6 +292,7 @@ pub fn rename_vault(
                     Err(rollback) => Err(combine_migrate_and_rollback(&old_dir, error, rollback)),
                 };
             }
+            super::persistence::move_skipped_hash(&old_dir, &new_dir);
             log_vault_renamed(old_id, &new_id, &prior_display, &display_name);
             Ok(())
         })?;
@@ -396,6 +397,22 @@ mode = "encrypted_dir"
         let again = rename_vault(&root, "resund", "Øresund").expect("same title");
         assert!(!again.id_changed);
         assert_eq!(again.id, "resund");
+    }
+
+    #[test]
+    fn a_skipped_seal_moves_only_after_a_successful_rename() {
+        use crate::vault::persistence::{remember_skipped_hash, skipped_hash};
+        let (_tmp, root) = vault_root_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let old = root.vault_dir("notes").unwrap();
+        let new = root.vault_dir("work-docs").unwrap();
+        remember_skipped_hash(&old, "sealed".into());
+        set_rename_fail_at(Some("after_groups"));
+        assert!(rename_vault(&root, "notes", "Work Docs").is_err());
+        assert_eq!(skipped_hash(&old).as_deref(), Some("sealed"));
+        assert_eq!(skipped_hash(&new), None);
+        rename_vault(&root, "notes", "Work Docs").unwrap();
+        assert_eq!(skipped_hash(&old), None);
+        assert_eq!(skipped_hash(&new).as_deref(), Some("sealed"));
     }
 
     #[test]

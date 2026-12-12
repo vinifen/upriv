@@ -2,7 +2,7 @@
 //! folders.
 //!
 //! A folder named `.upriv`, or a link to one, is a data folder whatever it
-//! holds: a `settings.toml` that is missing or does not parse is written
+//! holds: a missing or quarantined `settings.toml` is written
 //! again with its defaults when the data folder comes into use. An entry
 //! named `.upriv` that is not a folder is not Upriv's: it is never touched,
 //! and no data folder is made beside it.
@@ -68,7 +68,7 @@ fn entry_kind_or_absent(path: &Path) -> Result<Option<crate::host_fs::EntryKind>
             Ok(meta) if meta.is_dir() => Ok(Some(EntryKind::Dir)),
             Ok(meta) if meta.is_file() => Ok(Some(EntryKind::File)),
             Ok(_) => Ok(Some(EntryKind::Symlink)),
-            Err(error) if absent(&error) => Ok(None),
+            Err(error) if absent(&error) => Ok(Some(EntryKind::Symlink)),
             Err(error) => Err(error.into()),
         },
         Ok(kind) => Ok(Some(kind)),
@@ -134,7 +134,7 @@ pub struct OpenedVaultRoot {
 }
 
 /// Open the data folder in `dir`, or make one there when it holds no
-/// `.upriv`. A data folder whose `settings.toml` is missing or does not parse
+/// `.upriv`. A data folder whose `settings.toml` is missing or quarantined
 /// gets its defaults, from `prefs`; one whose settings read is not written.
 /// An entry named `.upriv` that is not a folder is
 /// [`UprivError::VaultRootUnrecognized`], and nothing is written.
@@ -407,6 +407,17 @@ mod tests {
         initialize_vault_root_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
         let loaded = crate::config::load_app_settings_at(dir.path()).unwrap();
         assert_eq!(loaded.settings.ui.locale, "en\"; rogue = \"x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_upriv_link_is_unrecognized() {
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("gone", dir.path().join(".upriv")).unwrap();
+        assert_eq!(
+            inspect_vault_root_at(dir.path()),
+            DataFolderContent::Unrecognized
+        );
     }
 
     #[cfg(unix)]

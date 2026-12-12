@@ -564,8 +564,8 @@ pub struct CloseVaultOutcome {
     /// Zips of this vault are recorded in folders outside the data folder,
     /// as the vault list reads it ([`VaultPersistence::has_outside_backups`]):
     /// once the close's zip and its rotation are recorded, or as the close
-    /// left `persistence.json` when it wrote no zip.
-    pub outside_backups: bool,
+    /// left `persistence.json` when it wrote no zip. Unknown if the read failed.
+    pub outside_backups: Option<bool>,
     /// The close left `persistence.json` as it was, since a newer Upriv
     /// wrote it or it could not be read, and so wrote no backup.
     pub persistence_skipped: Option<PersistenceSkipped>,
@@ -737,7 +737,7 @@ struct Flushed {
     positions: ClosePositions,
     /// Zips are recorded outside the data folder, as the close saved
     /// `persistence.json`: the answer when it writes no zip.
-    outside_backups: bool,
+    outside_backups: Option<bool>,
     /// The close left `persistence.json` as it was, and writes no zip.
     persistence_skipped: Option<PersistenceSkipped>,
 }
@@ -1167,13 +1167,14 @@ fn close_vault_inner(
         let previous = match previous {
             Ok(previous) => previous,
             Err(skipped) => {
+                super::persistence::remember_skipped_hash(&vault_dir, hash);
                 return Ok(Flushed {
                     backup_due: None,
                     spans,
                     positions,
-                    outside_backups: false,
+                    outside_backups: None,
                     persistence_skipped: Some(skipped),
-                })
+                });
             }
         };
         // Only what a close decides changes: the record of the vault's backups stays.
@@ -1195,7 +1196,7 @@ fn close_vault_inner(
             backup_due: (!skip_backup && (forced || !backups_off)).then_some(due),
             spans,
             positions,
-            outside_backups: persistence.has_outside_backups(),
+            outside_backups: Some(persistence.has_outside_backups()),
             persistence_skipped: None,
         })
     })();
@@ -1281,7 +1282,7 @@ fn close_vault_inner(
         backup_folder: report.folder,
         backup_kept: report.kept,
         plain,
-        outside_backups: report.outside_backups.unwrap_or(flushed.outside_backups),
+        outside_backups: report.outside_backups.or(flushed.outside_backups),
         persistence_skipped: flushed.persistence_skipped,
     })
 }
@@ -2514,6 +2515,38 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn a_skipped_record_uses_the_sealed_hash_until_the_next_close() {
+        let (tmp, root) = vault_root_with(&[]);
+        let dir = records_vault(&root);
+        close_vault(&root, "records").unwrap();
+        let store = root.vault_store_dir("records").unwrap();
+        let snapshot = tmp.path().join("snapshot");
+        copy_tree(&store, &snapshot);
+        open_vault(&root, "records", b"pass-word-ok").unwrap();
+        crate::vault::fs_write_file(&root, "records", "/b.txt", b"beta").unwrap();
+        let path = crate::vault::persistence_path(&dir);
+        let saved = crate::host_fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let closed = close_vault(&root, "records").unwrap();
+        assert_eq!(
+            closed.persistence_skipped,
+            Some(PersistenceSkipped::IoError)
+        );
+        assert_eq!(closed.outside_backups, None);
+        std::fs::remove_dir(&path).unwrap();
+        crate::host_fs::write(&path, saved).unwrap();
+        assert_eq!(listed_session(&root, "records"), None);
+
+        replace_tree(&snapshot, &store);
+        assert_eq!(listed_session(&root, "records"), Some("recovery"));
+        open_vault(&root, "records", b"pass-word-ok").unwrap();
+        close_vault(&root, "records").unwrap();
+        assert_eq!(crate::vault::persistence::skipped_hash(&dir), None);
+        assert_eq!(listed_session(&root, "records"), None);
+    }
+
+    #[test]
     fn a_record_a_newer_upriv_wrote_stays_the_close_seals_without_a_backup_and_no_unlock_starts() {
         let (_tmp, root) = vault_root_with(&[]);
         let dir = records_vault(&root);
@@ -2523,6 +2556,7 @@ mode = "encrypted_dir"
 
         let closed = close_vault(&root, "records").unwrap();
         assert_eq!(closed.persistence_skipped, Some(PersistenceSkipped::TooNew));
+        assert_eq!(closed.outside_backups, None);
         assert_eq!(closed.backup_folder, None);
         assert!(!is_vault_open_at(&dir));
         assert_eq!(crate::host_fs::read(&path).unwrap(), newer);

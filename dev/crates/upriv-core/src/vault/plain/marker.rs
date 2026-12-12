@@ -109,7 +109,7 @@ pub(super) fn read(folder: &Path) -> io::Result<Option<Marker>> {
     match Version::of_json(&value, MARKER_FORMAT_VERSION) {
         Version::Readable => {}
         Version::TooNew(format_version) => {
-            crate::config::too_new::log_met(FileKind::Marker, format_version);
+            crate::config::too_new::log_met(FileKind::Marker, Some(&path), format_version);
             return Err(io::Error::new(io::ErrorKind::InvalidData, MarkerTooNew));
         }
         Version::Unreadable => {

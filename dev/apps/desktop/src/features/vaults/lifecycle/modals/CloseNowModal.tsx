@@ -11,7 +11,7 @@ export type CloseNowTarget =
       /** An editor tab in this vault has unsaved changes. */
       unsaved: boolean;
     }
-  | { kind: "quit" };
+  | { kind: "quit"; vaultsOpen: boolean; workRunning: boolean };
 
 interface CloseNowModalProps {
   target: CloseNowTarget | null;
@@ -35,14 +35,19 @@ export function CloseNowModal({ target, asks, onCancel, onConfirm }: CloseNowMod
   }, [targetKey]);
 
   const quit = target?.kind === "quit";
-  const notices =
-    target?.kind === "vault" ? closeNowNoticeKeys(target.vault) : closeNowQuitNoticeKeys();
+  const quitOnly = quit && !target.vaultsOpen;
+  const title = quit ? "modal.lock_now.quit_title" : "modal.lock_now.title";
+  const notices = quit
+    ? closeNowQuitNoticeKeys(target)
+    : target
+      ? closeNowNoticeKeys(target.vault)
+      : [];
 
   return (
     <Modal
       open={target !== null}
-      title={t(quit ? "modal.lock_now.quit_title" : "modal.lock_now.title")}
-      titleIcon="lock"
+      title={t(quitOnly ? "modal.quit_now.title" : title)}
+      titleIcon={quitOnly ? "close" : "lock"}
       contextTitle={target?.kind === "vault" ? target.vault.displayName : undefined}
       onClose={onCancel}
       panelClassName="max-w-md"
@@ -53,7 +58,7 @@ export function CloseNowModal({ target, asks, onCancel, onConfirm }: CloseNowMod
             {t("action.cancel")}
           </Button>
           <Button variant="danger" size="sm" onClick={() => onConfirm(dontAskAgain)}>
-            {t("modal.lock_now.confirm")}
+            {t(quitOnly ? "quit.quit_now" : "modal.lock_now.confirm")}
           </Button>
         </div>
       }

@@ -15,7 +15,7 @@ function vault(
   return { kind: "vault", vault: { id, displayName: id, storageMode } as VaultListItem, unsaved };
 }
 
-const QUIT: CloseNowTarget = { kind: "quit" };
+const QUIT: CloseNowTarget = { kind: "quit", vaultsOpen: true, workRunning: true };
 
 function modal(props: Partial<Parameters<typeof CloseNowModal>[0]>) {
   return createElement(CloseNowModal, {
@@ -63,6 +63,15 @@ describe("CloseNowModal", () => {
     expect(screen.queryByText("modal.lock_now.unsaved")).toBeNull();
     rerender(modal({ target: vault("notes", "encrypted_dir", true) }));
     expect(screen.getByText("modal.lock_now.unsaved")).toBeTruthy();
+  });
+
+  it("asks only about quitting while a stopped export is being wiped", () => {
+    render(modal({ target: { kind: "quit", vaultsOpen: false, workRunning: false } }));
+    expect(screen.getByText("modal.quit_now.title")).toBeTruthy();
+    expect(screen.getByText("modal.quit_now.wipe_later")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "quit.quit_now" })).toBeTruthy();
+    expect(screen.getByRole("checkbox")).toBeTruthy();
+    expect(screen.queryByText("modal.lock_now.quit_no_backup")).toBeNull();
   });
 
   it("lists what the quit gives up for every vault and the running work", () => {

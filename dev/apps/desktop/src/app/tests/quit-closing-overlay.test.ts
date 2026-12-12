@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDefaultAppSettings } from "@upriv/shared";
+import { createDefaultAppSettings, LOADING_APPEAR_DELAY_MS } from "@upriv/shared";
 import { publishQuitClose } from "@/lib/quitClose";
 import { publishRunningWork } from "@/lib/runningWork";
 
@@ -37,19 +37,47 @@ describe("QuitClosingOverlay", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     act(() => {
       publishQuitClose([]);
       publishRunningWork({ items: [], closing: 0 });
     });
   });
 
-  it("only says it is quitting, with no Close now, when no vault was open", () => {
+  it("offers Quit now only once a quit without vaults or work lingers", () => {
+    vi.useFakeTimers();
     render(createElement(QuitClosingOverlay));
     startQuit();
     expect(screen.getByText("quit.quitting.title")).toBeTruthy();
     expect(screen.getByText("quit.quitting.body")).toBeTruthy();
     expect(screen.queryByText("quit.locking.title")).toBeNull();
     expect(screen.queryByRole("button", { name: "quit.lock_now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "quit.quit_now" })).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(LOADING_APPEAR_DELAY_MS + 1000);
+    });
+    expect(screen.getByRole("button", { name: "quit.quit_now" })).toBeTruthy();
+  });
+
+  it("speaks of locking during work only when a vault is open", () => {
+    const job = {
+      key: "export",
+      label: "Export",
+      startedAt: null,
+      stoppingSince: null,
+      stoppable: true,
+      stop: vi.fn(),
+    };
+    render(createElement(QuitClosingOverlay));
+    act(() => publishRunningWork({ items: [job], closing: 0 }));
+    startQuit();
+    expect(screen.getByText("quit.work.body_no_vault")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "quit.quit_now" })).toBeTruthy();
+    act(() =>
+      publishQuitClose([{ vaultId: "notes", name: "Notes", stage: "waiting", startedAt: null }]),
+    );
+    expect(screen.getByText("quit.work.body")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "quit.lock_now" })).toBeTruthy();
   });
 
   it("lists each vault the quit closes, with Close now", () => {

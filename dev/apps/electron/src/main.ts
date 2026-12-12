@@ -350,7 +350,9 @@ async function confirmQuitIfBusy(): Promise<QuitChoice> {
   const copy = quitCopyForLocale(locale);
   const options: Electron.MessageBoxOptions = {
     type: "warning",
-    buttons: [copy.confirm, copy.now, copy.cancel],
+    buttons: vaultOpen
+      ? [copy.confirm, copy.now, copy.cancel]
+      : [copy.workConfirm, copy.workNow, copy.cancel],
     defaultId: 0,
     cancelId: 2,
     noLink: true,

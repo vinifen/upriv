@@ -70,6 +70,18 @@ impl FileShape for VaultConfig {
             fixes.fixed("clipboard.clear_minutes");
         }
     }
+
+    fn after_dropped_lines(&mut self, text: &str, fixes: &mut Fixes) {
+        let (deleting, importing) = marks_in_text(text);
+        if self.deleting.is_none() && deleting.is_some() {
+            self.deleting = deleting;
+            fixes.fixed("deleting");
+        }
+        if self.importing.is_none() && importing.is_some() {
+            self.importing = importing;
+            fixes.fixed("importing");
+        }
+    }
 }
 
 /// Absolute path to `vaults/<id>/config.toml`.
@@ -126,10 +138,11 @@ pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
 /// Upriv wrote gives no name.
 pub(crate) fn recorded_display_name(vault_dir: &Path) -> Option<String> {
     let path = crate::vault::persistence_path(vault_dir);
-    let FileRead::Read(record) = read_json_object(
+    let (FileRead::Read(record), _) = read_json_object(
         &path,
         FileKind::Persistence,
         crate::vault::PERSISTENCE_FORMAT_VERSION,
+        |object, _| Some(object),
     )
     .ok()?
     else {
@@ -147,8 +160,8 @@ pub(crate) enum ConfigFile {
     Parsed(Box<VaultConfig>),
     /// There is none, or it holds no key.
     Absent,
-    /// It was read whole and does not parse. Holds its text.
-    Invalid(String),
+    /// It could not be salvaged. Holds the original bytes.
+    Invalid(Vec<u8>),
     /// A newer Upriv wrote it: nothing may replace it.
     TooNew,
     /// It is a link or no regular file, or reading it failed (`EIO`,
@@ -171,7 +184,7 @@ pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
     match read_toml_file::<VaultConfig>(&path, vault.as_deref()) {
         Ok(FileRead::Read(config)) => ConfigFile::Parsed(Box::new(config)),
         Ok(FileRead::Missing) => ConfigFile::Absent,
-        Ok(FileRead::Unparsed(text)) => ConfigFile::Invalid(text),
+        Ok(FileRead::Unparsed(bytes)) => ConfigFile::Invalid(bytes),
         Err(UprivError::FileTooNew { .. }) => ConfigFile::TooNew,
         Err(_) => ConfigFile::Unknown,
     }
@@ -224,8 +237,8 @@ pub(crate) fn default_recovered_config(id: String, display_name: String) -> Vaul
 
 /// Read the text of a `config.toml` a file carries (a backup's, an export's)
 /// as a vault's own is read. Its id and name are left as they are.
-pub(crate) fn parse_carried_config(text: &str, path: &Path) -> Result<VaultConfig> {
-    match parse_carried_toml::<VaultConfig>(text)? {
+pub(crate) fn parse_carried_config(bytes: &[u8], path: &Path) -> Result<VaultConfig> {
+    match parse_carried_toml::<VaultConfig>(bytes)? {
         FileRead::Read(config) => Ok(config),
         FileRead::Missing | FileRead::Unparsed(_) => Err(UprivError::VaultConfigInvalid {
             path: path.to_path_buf(),
@@ -453,7 +466,7 @@ display_name = "X"
 
     /// `raw` read as `config.toml` is read.
     fn parse(raw: &str) -> VaultConfig {
-        match parse_carried_toml::<VaultConfig>(raw).unwrap() {
+        match parse_carried_toml::<VaultConfig>(raw.as_bytes()).unwrap() {
             FileRead::Read(config) => config,
             other => panic!("{raw}: {other:?}"),
         }
@@ -602,6 +615,14 @@ idle_minutes = "soon"
             load_vault_config(&vault_dir),
             Err(UprivError::VaultConfigInvalid { .. })
         ));
+    }
+
+    #[test]
+    fn broken_mark_headers_keep_their_marks_with_safe_defaults() {
+        let cfg = parse("[vault]\nid = 'notes'\n[deleting]x\noverwrite = 'none'\n[importing]x");
+        assert_eq!(cfg.vault.id, "notes");
+        assert_eq!(cfg.deleting, Some(VaultDeletingSection::default()));
+        assert!(cfg.importing.is_some());
     }
 
     #[test]
