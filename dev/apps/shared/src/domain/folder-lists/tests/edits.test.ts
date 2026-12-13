@@ -15,6 +15,7 @@ import {
   type HereDevice,
 } from "../edits";
 import { isEmptyListChanges, listChanges, rowProblems, rowUnsaved } from "../changes";
+import { NO_LISTS_SAVED, listsSavedNotice, parseListsSaved } from "../saves";
 import { parseDeviceGroups } from "../normalize";
 import {
   APP_BACKUP_LIST,
@@ -37,6 +38,16 @@ function withRows(paths: string[]) {
 }
 
 describe("folder list edits", () => {
+  it("sorts by numeric reservations before unnumbered devices, independently of names", () => {
+    const group = withRows(["/home/a"])[here.id];
+    const groups = { [phone]: group, [here.id]: group, [laptop]: group };
+    const ordered = otherGroups(groups, null, {
+      [laptop]: { system: "linux", number: 2, name: "Z" },
+      [here.id]: { system: "linux", number: 10, name: "A" },
+    });
+    expect(ordered.map(([id]) => id)).toEqual([laptop, here.id, phone]);
+  });
+
   it("numbers rows once and selects a row added here", () => {
     const groups = withRows(["/mnt/a", "/mnt/b"]);
     const group = groups[here.id];
@@ -162,6 +173,17 @@ describe("copy between devices", () => {
     expect(again[here.id].selected).toBe(2);
   });
 
+  it("keeps the local selection when the selected source path cannot be resolved", () => {
+    const source = groups[laptop];
+    const partial = {
+      ...groups,
+      [laptop]: { ...source, rows: [source.rows[0], { ...source.rows[1], path: "" }] },
+    };
+    const copied = copyAll(partial, laptop, here, DATA_FOLDER_LIST);
+    expect(copied[here.id].selected).toBe("default");
+    expect(copied[here.id].rows).toHaveLength(1);
+  });
+
   it("refuses what this device cannot hold", () => {
     const fromPhone = groups[phone];
     expect(copyRefusal(groups, fromPhone, fromPhone.rows[0], here, DATA_FOLDER_LIST)).toBe(
@@ -256,4 +278,21 @@ describe("change sets", () => {
     );
     expect(unsaved(moveRow(before, here.id, 1, 1, APP_BACKUP_LIST))).toEqual([]);
   });
+});
+
+it("reports deferred device reconciliation independently of per-vault failures", () => {
+  const pending = { deviceRegistryPending: true, unchangedVaults: ["notes"], keptFolders: [] };
+  expect(parseListsSaved(pending)).toEqual(pending);
+  expect(parseListsSaved({ deviceRegistryPending: "true" }).deviceRegistryPending).toBeFalsy();
+});
+
+it("puts every notice of one save in one message", () => {
+  const t = (key: string, params?: Record<string, unknown>) =>
+    params ? `${key}(${Object.values(params).join(",")})` : key;
+  const saved = { deviceRegistryPending: true, unchangedVaults: ["notes"], keptFolders: ["/a"] };
+  expect(listsSavedNotice(saved, t, (id) => id.toUpperCase())).toBe(
+    "folder_list.toast.folder_kept(/a) folder_list.toast.registry_pending " +
+      "folder_list.toast.vaults_unchanged(NOTES)",
+  );
+  expect(listsSavedNotice(NO_LISTS_SAVED, t, (id) => id)).toBeNull();
 });

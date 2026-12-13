@@ -6,13 +6,10 @@ import {
   parseEmbeddedVaultSettings,
   revertEmbeddedVaultSettings,
 } from "../applyEmbeddedVaultSettings";
-import {
-  kdfChoiceFromCost,
-  kdfCostFromChoice,
-  type VaultSettingsConfig,
-} from "../../vault-settings";
+import type { CarriedVaultSettings } from "../applyEmbeddedVaultSettings";
+import { kdfChoiceFromCost, kdfCostFromChoice } from "../../vault-settings";
 
-function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig {
+function settings(patch: Partial<CarriedVaultSettings> = {}): CarriedVaultSettings {
   return {
     vault: {
       id: "notes",
@@ -20,15 +17,14 @@ function settings(patch: Partial<VaultSettingsConfig> = {}): VaultSettingsConfig
       order: 4,
       hidden: true,
     },
-    storage: { mode: "encrypted_dir", plain_files: "whole" },
-    unlocked_folder: { when_encrypted: "on", confirm_changes: true, devices: {} },
+    storage: { mode: "encrypted", plain_files: "whole" },
+    unlocked_folder: { when_encrypted: "on", confirm_changes: true },
     backup: {
       enabled: false,
       retention: "keep_all",
       keep_last: 3,
       skip_unchanged: false,
       keep_current: false,
-      devices: {},
     },
     security: {
       overwrite: "all",
@@ -132,8 +128,7 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.kdf).toEqual(typed);
   });
 
-  it("brings every device's groups a file carried, and lets go of them with its settings", () => {
-    const snapshot = createEmptyCreateVaultDraft([]);
+  it("keeps the draft's folder lists and lets go of the file's settings", () => {
     const devices = {
       ["b".repeat(32)]: {
         system: "windows" as const,
@@ -142,16 +137,35 @@ describe("applyEmbeddedVaultSettings", () => {
         rows: [{ number: 1, name: "", path: "D:\\Backups" }],
       },
     };
+    const empty = createEmptyCreateVaultDraft([]);
+    const snapshot = {
+      ...empty,
+      backup: { ...empty.backup, devices },
+      unlocked_folder: { ...empty.unlocked_folder, devices },
+    };
     const applied = applyEmbeddedVaultSettings(
       snapshot,
-      { settings: settings({ backup: { ...settings().backup, devices } }), kdf: null },
+      { settings: settings(), kdf: null },
       snapshot,
     );
     expect(applied.backup.devices).toEqual(devices);
+    expect(applied.backup.keep_last).toBe(3);
+    expect(applied.unlocked_folder.devices).toEqual(devices);
     expect(applied.unlocked_folder.when_encrypted).toBe("on");
 
     const reverted = revertEmbeddedVaultSettings(applied, applied, snapshot);
-    expect(reverted.backup.devices).toEqual({});
+    expect(reverted.backup).toEqual(snapshot.backup);
+    expect(reverted.unlocked_folder).toEqual(snapshot.unlocked_folder);
+  });
+
+  it("reads no folder list from a file", () => {
+    const carried = {
+      ...settings(),
+      backup: { ...settings().backup, devices: { ["c".repeat(32)]: { system: "linux" } } },
+    };
+    const parsed = parseEmbeddedVaultSettings({ settings: carried });
+    expect(parsed?.settings.backup).not.toHaveProperty("devices");
+    expect(parsed?.settings.unlocked_folder).not.toHaveProperty("devices");
   });
 
   it("does not change KDF for a store zip", () => {

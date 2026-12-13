@@ -8,7 +8,7 @@ const DEFAULTS: VaultSettingsConfig = {
     order: 0,
     hidden: false,
   },
-  storage: { mode: "encrypted_dir", plain_files: "chosen" },
+  storage: { mode: "encrypted", plain_files: "chosen" },
   unlocked_folder: { when_encrypted: "inherit", confirm_changes: true, devices: {} },
   backup: {
     enabled: true,

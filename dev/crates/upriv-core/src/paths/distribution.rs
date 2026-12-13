@@ -4,7 +4,7 @@
 //! |------|-------------------------------------------------------------------------|
 //! | **Portable** | Beside AppImage / portable exe |
 //! | **Installed** | User data dir |
-//! | **Dev** | `UPRIV_DEFAULT_ROOT_ANCHOR` / `dev/` |
+//! | **Dev** | `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` / `dev/` |
 //!
 //! Installed includes NSIS even when the install directory is writable.
 //! Uninstall removes that directory, so the data folder is the user-data dir
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::paths::fs_env::{
-    dir_is_writable, env_appimage_dir, env_default_root_anchor, is_inside_macos_app_bundle,
+    dir_is_writable, env_appimage_dir, env_default_data_folder_anchor, is_inside_macos_app_bundle,
 };
 
 pub const ENV_DISTRIBUTION: &str = "UPRIV_DISTRIBUTION";
@@ -66,10 +66,8 @@ pub fn env_app_distribution() -> Option<AppDistribution> {
             "portable" => Some(AppDistribution::Portable),
             "installed" => Some(AppDistribution::Installed),
             "dev" => Some(AppDistribution::Dev),
-            other => {
-                eprintln!(
-                    "upriv-core: unknown {ENV_DISTRIBUTION}={other:?}; ignoring (will infer)"
-                );
+            _ => {
+                eprintln!("upriv-core: unknown {ENV_DISTRIBUTION}, inferring distribution");
                 None
             }
         }
@@ -81,7 +79,7 @@ pub fn infer_app_distribution() -> AppDistribution {
     if std::env::var_os("UPRIV_DEV").is_some() {
         return AppDistribution::Dev;
     }
-    if let Some(anchor) = env_default_root_anchor() {
+    if let Some(anchor) = env_default_data_folder_anchor() {
         if super::resolve::resolve_user_data_app_home()
             .ok()
             .is_some_and(|home| home == anchor)
@@ -119,7 +117,7 @@ fn compute_app_distribution() -> AppDistribution {
 /// Effective distribution: explicit env wins, else infer.
 ///
 /// Outside tests, the first call pins a process-wide value so `app_version` and
-/// `vault_root_resolve` stay aligned for the daemon lifetime. Unit tests always
+/// `data_folder_resolve` stay aligned for the daemon lifetime. Unit tests always
 /// recompute (env is mutated under `ENV_LOCK`).
 pub fn detect_app_distribution() -> AppDistribution {
     #[cfg(test)]
@@ -142,12 +140,12 @@ pub fn init_app_distribution() -> AppDistribution {
 ///
 /// Always the app home: beside the binary when portable/dev; OS user-data dir
 /// when installed (`~/.local/share/upriv`, …).
-pub fn default_vault_root_anchor() -> Result<PathBuf> {
-    default_vault_root_anchor_for(None)
+pub fn default_data_folder_anchor() -> Result<PathBuf> {
+    default_data_folder_anchor_for(None)
 }
 
-/// Like [`default_vault_root_anchor`], but honors test/dev `binary_dir` override.
-pub fn default_vault_root_anchor_for(binary_dir: Option<&std::path::Path>) -> Result<PathBuf> {
+/// Like [`default_data_folder_anchor`], but honors test/dev `binary_dir` override.
+pub fn default_data_folder_anchor_for(binary_dir: Option<&std::path::Path>) -> Result<PathBuf> {
     if let Some(dir) = binary_dir {
         return Ok(dir.to_path_buf());
     }
@@ -158,20 +156,17 @@ pub fn default_vault_root_anchor_for(binary_dir: Option<&std::path::Path>) -> Re
 /// Where the data folder list's Add folder picker starts.
 ///
 /// Prefers `~/Documents/Upriv` (visible location); falls back to home/`Upriv`.
-/// Not Default, and never searched at launch — see [`default_vault_root_anchor`].
+/// Not Default, and never searched at launch — see [`default_data_folder_anchor`].
 ///
-/// Desktop calls this via daemon RPC `vault_root_suggested_custom_path`.
+/// Desktop calls this via daemon RPC `data_folder_suggested_path`.
 /// Does not implement Windows Known Folder / OneDrive redirects — callers that
 /// need that should wire OS APIs separately.
-pub fn suggested_vault_root() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            crate::error::UprivError::Io(std::io::Error::other(
-                "cannot resolve suggested vault root (HOME / USERPROFILE unset)",
-            ))
-        })?;
+pub fn suggested_data_folder() -> Result<PathBuf> {
+    let home = super::stored::account_home().ok_or_else(|| {
+        crate::error::UprivError::Io(std::io::Error::other(
+            "cannot resolve suggested data folder (HOME / USERPROFILE unset)",
+        ))
+    })?;
 
     // Windows / macOS: ~/Documents. Linux: XDG_DOCUMENTS_DIR when absolute, else Documents.
     let documents = if cfg!(windows) || cfg!(target_os = "macos") {
@@ -210,36 +205,37 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         std::env::set_var(ENV_DISTRIBUTION, "weird");
         std::env::remove_var("UPRIV_DEV");
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
         std::env::remove_var("APPIMAGE");
         assert_eq!(detect_app_distribution(), infer_app_distribution());
         std::env::remove_var(ENV_DISTRIBUTION);
     }
 
     #[test]
-    fn suggested_vault_root_under_documents_when_present() {
+    fn suggested_data_folder_under_documents_when_present() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
+        let _vars = crate::paths::EnvGuard::capture(&["HOME", "USERPROFILE", "XDG_DOCUMENTS_DIR"]);
+        std::env::set_var("USERPROFILE", home.path());
         let docs = home.path().join("Documents");
         crate::host_fs::create_dir_all(&docs).unwrap();
         std::env::set_var("HOME", home.path());
         std::env::remove_var("XDG_DOCUMENTS_DIR");
-        assert_eq!(suggested_vault_root().unwrap(), docs.join("Upriv"));
-        std::env::remove_var("HOME");
+        assert_eq!(suggested_data_folder().unwrap(), docs.join("Upriv"));
     }
 
     #[test]
-    fn installed_default_root_anchor_is_app_home() {
+    fn installed_default_data_folder_anchor_is_app_home() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let appdata = home.path().join("appdata");
         crate::host_fs::create_dir_all(&appdata).unwrap();
         std::env::set_var(ENV_DISTRIBUTION, "installed");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", &appdata);
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &appdata);
         std::env::remove_var("APPIMAGE");
-        assert_eq!(default_vault_root_anchor().unwrap(), appdata);
+        assert_eq!(default_data_folder_anchor().unwrap(), appdata);
         std::env::remove_var(ENV_DISTRIBUTION);
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
 
     #[test]
@@ -252,6 +248,7 @@ mod tests {
         std::env::remove_var("UPRIV_DEV");
         std::env::remove_var("APPIMAGE");
         let home = tempfile::tempdir().unwrap();
+        let _vars = crate::paths::EnvGuard::capture(&["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"]);
         // Match `user_data_app_home()` shape for this host OS.
         let support = if cfg!(windows) {
             let local = home.path().join("Local");
@@ -274,10 +271,10 @@ mod tests {
             xdg.join("upriv")
         };
         crate::host_fs::create_dir_all(&support).unwrap();
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", &support);
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &support);
         assert_eq!(detect_app_distribution(), AppDistribution::Installed);
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
-        std::env::remove_var("HOME");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
+
         std::env::remove_var("XDG_DATA_HOME");
         std::env::remove_var("LOCALAPPDATA");
     }
@@ -290,7 +287,7 @@ mod tests {
         let local = base.path().join("Local");
         crate::host_fs::create_dir_all(&local).unwrap();
         std::env::set_var("LOCALAPPDATA", &local);
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
         std::env::remove_var("APPIMAGE");
         let home = crate::paths::resolve::resolve_user_data_app_home().unwrap();
         assert_eq!(home, local.join("Upriv"));
@@ -305,7 +302,7 @@ mod tests {
         let xdg = base.path().join("xdg-data");
         crate::host_fs::create_dir_all(&xdg).unwrap();
         std::env::set_var("XDG_DATA_HOME", &xdg);
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
         std::env::remove_var("APPIMAGE");
         let home = crate::paths::resolve::resolve_user_data_app_home().unwrap();
         assert_eq!(home, xdg.join("upriv"));

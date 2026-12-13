@@ -78,6 +78,7 @@ export interface VaultBackupSection {
   /** The zips whose delete started there and did not finish. */
   deleting: VaultBackupDeleting[];
   /** The zips there a newer Upriv wrote: counted, never listed. */
+  confirmFolder?: string;
   tooNewCount: number;
 }
 

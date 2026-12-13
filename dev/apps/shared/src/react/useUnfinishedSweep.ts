@@ -13,18 +13,22 @@ import type { VaultService } from "../services/vault/VaultService";
 export function useUnfinishedSweep(
   vaultService: Pick<VaultService, "sweepUnfinished">,
   ready: boolean,
-  vaultRootEpoch: number,
+  dataFolderEpoch: number,
   onRemovedVaults: (vaultIds: string[]) => void,
+  onReview: () => void,
 ): void {
+  const reviewRef = useRef(onReview);
+  reviewRef.current = onReview;
   const onRemovedRef = useRef(onRemovedVaults);
   onRemovedRef.current = onRemovedVaults;
   useEffect(() => {
     if (!ready) return;
     void vaultService.sweepUnfinished().then(
-      ({ removedVaults }) => {
+      ({ removedVaults, needsReview }) => {
+        if (needsReview) reviewRef.current();
         if (removedVaults.length > 0) onRemovedRef.current(removedVaults);
       },
       () => undefined,
     );
-  }, [ready, vaultRootEpoch, vaultService]);
+  }, [ready, dataFolderEpoch, vaultService]);
 }

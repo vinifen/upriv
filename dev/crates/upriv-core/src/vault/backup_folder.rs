@@ -16,7 +16,7 @@ use crate::folder_list::backup::{
 };
 use crate::folder_list::{path_issue, DeviceGroups, ListKind};
 use crate::folder_probe::{probe_writable, room_for, within_limit, FolderState};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 
 use super::persistence::load_vault_persistence;
 
@@ -30,7 +30,7 @@ pub(super) struct BackupLists {
     pub vault: DeviceGroups<VaultBackupChoice>,
 }
 
-pub(super) fn backup_lists(root: &VaultRoot, vault_dir: &Path) -> BackupLists {
+pub(super) fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
     BackupLists {
         app: load_app_settings_at(root.root())
             .map(|loaded| loaded.settings.backups)
@@ -77,7 +77,7 @@ pub(super) struct Targets {
     pub chain: Vec<BackupTarget>,
 }
 
-pub(super) fn targets(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Targets {
+pub(super) fn targets(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Targets {
     let lists = backup_lists(root, vault_dir);
     let id = folder_id(vault_dir, vault_id);
     let device = this_device();
@@ -102,15 +102,16 @@ pub(super) fn targets(root: &VaultRoot, vault_id: &str, vault_dir: &Path) -> Tar
 /// is away, and none is made in its place.
 fn wrote_here(vault_dir: &Path, dir: &Path) -> bool {
     let key = this_device().record_key();
-    let dir = dir.to_string_lossy();
+
     load_vault_persistence(vault_dir)
         .ok()
         .flatten()
         .is_some_and(|saved| {
-            saved
-                .backup_folders
-                .iter()
-                .any(|folder| folder.path == dir && folder.device == key && !folder.recreate_folder)
+            saved.backup_folders.iter().any(|folder| {
+                folder.candidate().as_deref() == Some(dir)
+                    && folder.device == key
+                    && !folder.recreate_folder
+            })
         })
 }
 
@@ -136,8 +137,20 @@ pub(super) fn check_target(
         .row_folder()
         .unwrap_or_else(|| vault_dir.to_path_buf());
     let away_if_missing = !target.is_data_folder() && wrote_here(vault_dir, &dir);
+    let recorded = load_vault_persistence(vault_dir)
+        .ok()
+        .flatten()
+        .map(|s| s.backup_folders)
+        .unwrap_or_default();
     let key = base.clone();
     within_limit(&key, "backup_target", limit, move || {
+        if recorded.iter().any(|f| {
+            f.device == this_device().record_key()
+                && f.candidate().as_ref() == Some(&dir)
+                && f.verified().is_none()
+        }) {
+            return FolderState::Missing;
+        }
         if !base.host_is_dir() {
             return FolderState::Missing;
         }

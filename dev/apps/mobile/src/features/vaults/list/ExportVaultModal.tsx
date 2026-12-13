@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import {
   DEFAULT_SEVEN_ZIP,
   DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS,
@@ -8,6 +8,7 @@ import {
   VAULT_EXPORT_PROGRESS_COPY,
   createVaultErrorI18nKey,
   exportFilenameSanitizeKind,
+  plainZipDestinationAvailable,
   sevenZipArchivePassword,
   sevenZipNewPasswordPending,
   vaultExportFilename,
@@ -313,10 +314,14 @@ export function ExportVaultModal({
     archiveFields.confirm.length > 0 &&
     archiveFields.confirm !== archiveFields.password;
   const folder = folders[format];
+  const plainAvailable = plainZipDestinationAvailable(
+    folders.plain_zip.path,
+    Platform.OS === "android",
+  );
   const formatReady =
     format === "store_zip"
       ? zipPending === null
-      : (format !== "seven_zip" || sevenZipAvailable) &&
+      : (format === "seven_zip" ? sevenZipAvailable : plainAvailable) &&
         passwordPending(format) === null &&
         passwordError === null;
   const ready = !exporting && !folder.picking && formatReady;
@@ -621,17 +626,23 @@ export function ExportVaultModal({
             value="plain_zip"
             checked={format === "plain_zip"}
             title={t("vault.export.option.plain_zip")}
-            description={t("vault.export.option.plain_zip_desc")}
+            description={t(
+              plainAvailable
+                ? "vault.export.option.plain_zip_desc"
+                : "vault.export.option.plain_zip_android",
+            )}
             badge="insecure"
             tone="insecure"
-            disabled={exporting && format !== "plain_zip"}
-            attention={passwordPending("plain_zip") !== null || passwordError !== null}
+            disabled={exporting ? format !== "plain_zip" : !plainAvailable}
+            attention={
+              plainAvailable && (passwordPending("plain_zip") !== null || passwordError !== null)
+            }
             onSelect={() => {
-              if (!exporting) chooseFormat("plain_zip");
+              if (!exporting && plainAvailable) chooseFormat("plain_zip");
             }}
             primaryInputRef={plainPasswordRef}
             footer={
-              format === "plain_zip" && runningPanel ? (
+              !plainAvailable ? null : format === "plain_zip" && runningPanel ? (
                 runningPanel
               ) : (
                 <View style={styles.footer}>

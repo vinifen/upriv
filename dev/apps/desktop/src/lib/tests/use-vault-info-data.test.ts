@@ -9,8 +9,8 @@ import {
   type VaultDiskUsage,
   type VaultKeyStatus,
   type VaultListItem,
-  type VaultRootResolveResult,
-  type VaultRootService,
+  type DataFolderResolveResult,
+  type DataFolderService,
   type VaultSecurityService,
   type VaultService,
   type VaultSettingsConfig,
@@ -32,14 +32,14 @@ const vault: VaultListItem = {
   id: "notes",
   displayName: "Notes",
   session: null,
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   lastAccessedWhen: "—",
   lastAccessedAt: "2026-01-01T00:00:00.000Z",
 };
 
 const backup = backupEntry("20260528120000", { sizeBytes: 10 });
 
-const FOUND: VaultRootResolveResult = {
+const FOUND: DataFolderResolveResult = {
   status: "found",
   rootPath: "/data",
   source: "default",
@@ -49,7 +49,7 @@ const FOUND: VaultRootResolveResult = {
 
 function renderInfo(shown: VaultListItem = vault) {
   const settings = deferred<VaultSettingsConfig | null>();
-  const root = deferred<VaultRootResolveResult>();
+  const root = deferred<DataFolderResolveResult>();
   const backups = deferred<VaultBackupListing>();
   const diskUsage = deferred<VaultDiskUsage | null>();
   const unlocked = deferred<UnlockedFolderInfo>();
@@ -61,13 +61,13 @@ function renderInfo(shown: VaultListItem = vault) {
     diskUsage: () => diskUsage.promise,
   } as unknown as VaultService;
   const backupService = { listBackups: () => backups.promise } as unknown as BackupService;
-  const vaultRootService = {
+  const dataFolderService = {
     resolve: () => root.promise,
     quarantinedFiles: (vaultId?: string) => {
       listedFor.push(vaultId);
       return quarantined.promise;
     },
-  } as unknown as VaultRootService;
+  } as unknown as DataFolderService;
   const folderListService = {
     unlockedFolderInfo: () => unlocked.promise,
   } as unknown as FolderListService;
@@ -80,12 +80,12 @@ function renderInfo(shown: VaultListItem = vault) {
       locale: "en",
       vaultService,
       backupService,
-      vaultRootService,
+      dataFolderService,
       folderListService,
       securityService,
-      osNames: {},
+      deviceRegistry: {},
       tooNew: [],
-      fallbackVaultRootBase: "/data",
+      fallbackDataFolderBase: "/data",
     }),
   );
   return { ...hook, settings, root, backups, diskUsage, unlocked, keys, quarantined, listedFor };
@@ -128,7 +128,7 @@ describe("useVaultInfoData", () => {
       }),
     );
     expect(result.current.snapshot).toBeNull();
-    expect(result.current.loadFailure).toMatchObject({ code: "vault_root_not_found" });
+    expect(result.current.loadFailure).toMatchObject({ code: "data_folder_not_found" });
   });
 
   it("fills in each slow value as it lands", async () => {

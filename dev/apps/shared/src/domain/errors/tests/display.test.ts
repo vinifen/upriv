@@ -32,12 +32,12 @@ describe("errorDisplayI18nKey", () => {
     );
   });
 
-  it("maps vault-root A/B codes and transport io_error", () => {
-    expect(errorDisplayI18nKey(new RpcError("vault_root_not_found", "gone"))).toBe(
-      "modal.vault_root_setup.lost",
+  it("maps data folder A/B codes and transport io_error", () => {
+    expect(errorDisplayI18nKey(new RpcError("data_folder_not_found", "gone"))).toBe(
+      "modal.data_folder_setup.lost",
     );
     expect(errorDisplayI18nKey(new RpcError("io_error", "disk"))).toBe(
-      "modal.vault_root_setup.error_io",
+      "modal.data_folder_setup.error_io",
     );
     expect(errorDisplayI18nKey(new RpcError("import_archive_not_found", "gone"))).toBe(
       "error.import_archive_not_found",
@@ -66,15 +66,15 @@ describe("errorDisplayI18nKey", () => {
     );
   });
 
-  it("maps vault_root_busy to the data-folder activity key", () => {
-    expect(errorDisplayI18nKey(new RpcError("vault_root_busy", "sessions"))).toBe(
+  it("maps data_folder_switch_busy to the data-folder activity key", () => {
+    expect(errorDisplayI18nKey(new RpcError("data_folder_switch_busy", "sessions"))).toBe(
       "modal.data_folder.blocked_vault_activity",
     );
   });
 
-  it("maps vault_root_unreachable to the reconnect key", () => {
-    expect(errorDisplayI18nKey(new RpcError("vault_root_unreachable", "unplugged"))).toBe(
-      "modal.vault_root_setup.error_unreachable",
+  it("maps data_folder_unreachable to the reconnect key", () => {
+    expect(errorDisplayI18nKey(new RpcError("data_folder_unreachable", "unplugged"))).toBe(
+      "modal.data_folder_setup.error_unreachable",
     );
   });
 

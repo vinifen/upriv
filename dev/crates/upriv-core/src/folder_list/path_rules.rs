@@ -114,6 +114,24 @@ struct Parts {
 
 fn parts(system: DeviceSystem, path: &str) -> Option<Parts> {
     let path = path.trim();
+    if let Some((base, tail)) = crate::paths::stored::marker(system, path) {
+        if !crate::paths::stored::safe_suffix(system, tail) {
+            return None;
+        }
+        let separators: &[char] = if system == DeviceSystem::Windows {
+            &['/', '\\']
+        } else {
+            &['/']
+        };
+        return Some(Parts {
+            root: base.to_owned(),
+            segments: split(
+                tail,
+                separators,
+                matches!(system, DeviceSystem::Windows | DeviceSystem::Macos),
+            ),
+        });
+    }
     match system {
         DeviceSystem::Linux => unix_parts(path, false),
         DeviceSystem::Macos | DeviceSystem::Ios => unix_parts(path, true),

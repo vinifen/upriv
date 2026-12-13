@@ -37,11 +37,11 @@ use crate::error::Result;
 use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{ensure_backups_not_read, ensure_data_folder_export_idle, Job, JobKind};
 
 use super::backup::{
-    key_dir, locate_backup_zip, parse_backup_key, record_file_len, record_places, set_aside_name,
+    key_dir, locate_backup_zip, parse_backup_key, record_gone, record_places, set_aside_name,
     sync_dir, with_backups_settled, BackupKey, IN_USE_KEY, SAVES_DIR,
 };
 use super::backup_folder::check_readable;
@@ -66,6 +66,8 @@ pub struct BackupDeleteOutcome {
 /// One zip a delete erases.
 #[derive(Debug, Clone)]
 pub(super) struct Target {
+    /// Captured before recording, checked again before each destructive pass.
+    pub(super) marker: Option<String>,
     /// The backup folder its record names.
     pub(super) base: PathBuf,
     /// Its record: the one on file, or the one this delete writes. Its
@@ -73,6 +75,25 @@ pub(super) struct Target {
     pub(super) record: DeletingZip,
     /// Not on record yet: this delete records it.
     pub(super) new: bool,
+}
+
+impl Target {
+    fn verify(&self) -> Result<()> {
+        let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+        if let Some(expected) = &self.marker {
+            if super::persistence::read_marker(&self.base)?.as_ref() != Some(expected) {
+                return Err(invalid().into());
+            }
+        }
+        if self.record.saved {
+            match crate::host_fs::symlink_metadata(self.base.join(SAVES_DIR)) {
+                Ok(meta) if meta.host_is_dir() && !meta.file_type().is_symlink() => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                _ => return Err(invalid().into()),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The record of the key `parsed`, when its delete started.
@@ -93,7 +114,7 @@ fn record_of<'a>(
 /// now (the default when it does not read); a Continue goes on with the mode
 /// it began with. `now` is Delete now from the start.
 pub fn delete_backups(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     keys: &[String],
     now: bool,
@@ -148,7 +169,7 @@ pub fn delete_backups(
 /// [`FOLDER_STATUS_CHECK_LIMIT`]: they keep their records. Asked before the
 /// vault folder's lock, so a drive that stopped answering holds nothing up.
 fn folders_away(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     keys: &[String],
@@ -178,7 +199,7 @@ fn folders_away(
 /// Step 1: every key to a target, or the request fails before anything is
 /// written. A key in a folder that is `away` is left out.
 fn resolve(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     keys: &[String],
@@ -190,6 +211,29 @@ fn resolve(
     for key in keys {
         let parsed = parse_backup_key(key)?;
         let base = key_dir(root, vault_id, vault_dir, saved.as_ref(), parsed.folder)?;
+        let marker = if parsed.folder == IN_USE_KEY {
+            // An unbound account-relative destination cannot safely receive
+            // a pending delete. Only the original directory may resume it.
+            let raw = base
+                .to_str()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+            let stored = crate::paths::stored::stored_here(raw)?;
+            let marker = super::persistence::read_marker(&base)?;
+            if crate::paths::stored::marker(crate::device::DeviceSystem::current(), &stored)
+                .is_some()
+                && marker.is_none()
+            {
+                return Err(crate::error::UprivError::VaultPathNotFound(
+                    parsed.folder.into(),
+                ));
+            }
+            marker
+        } else {
+            saved
+                .as_ref()
+                .and_then(|s| s.folder(parsed.folder))
+                .and_then(|f| f.marker.clone())
+        };
         if away.contains(&base) {
             continue;
         }
@@ -219,6 +263,7 @@ fn resolve(
             }
         };
         targets.push(Target {
+            marker,
             base,
             record: DeletingZip {
                 name: parsed.file.to_string(),
@@ -239,7 +284,8 @@ pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [
     for target in targets.iter_mut().filter(|target| target.new) {
         let record = &mut target.record;
         if record.folder == IN_USE_KEY {
-            record.folder = persistence.folder_ref_for(&target.base.to_string_lossy());
+            record.folder =
+                persistence.folder_ref_for(&target.base.to_string_lossy(), target.marker.clone());
         }
         // The list of written zips names a zip by its folder, in it or in its
         // `saves/`.
@@ -256,7 +302,11 @@ pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [
 pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
     let mut renamed: HashSet<PathBuf> = HashSet::new();
     for target in targets {
+        target.verify()?;
         let [aside, zip] = record_places(&target.base, &target.record);
+        if aside.host_exists() && zip.host_exists() {
+            return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
+        }
         if aside.host_exists() || !zip.host_is_file() {
             continue;
         }
@@ -278,9 +328,9 @@ pub(super) fn set_targets_aside(targets: &[Target]) -> Result<()> {
 pub(super) fn erase_targets(targets: &[Target], job: &Job) -> Result<()> {
     let mut eraser = Eraser::new(job);
     for target in targets {
-        for path in record_places(&target.base, &target.record) {
-            eraser.measure(&path, Reach::ZipPieces, target.record.overwrite);
-        }
+        target.verify()?;
+        let [aside, _] = record_places(&target.base, &target.record);
+        eraser.measure(&aside, Reach::ZipPieces, target.record.overwrite);
     }
     eraser.begin();
     let two = targets
@@ -288,9 +338,9 @@ pub(super) fn erase_targets(targets: &[Target], job: &Job) -> Result<()> {
         .any(|target| target.record.overwrite == DeleteMode::All);
     eraser.passes(two, |eraser| {
         for target in targets {
-            for path in record_places(&target.base, &target.record) {
-                eraser.file(&path, Reach::ZipPieces, target.record.overwrite)?;
-            }
+            target.verify()?;
+            let [aside, _] = record_places(&target.base, &target.record);
+            eraser.file(&aside, Reach::ZipPieces, target.record.overwrite)?;
         }
         Ok(())
     })
@@ -318,7 +368,11 @@ pub(super) fn mode_counts(targets: &[Target]) -> String {
 pub(super) fn drop_records(vault_dir: &Path, vault_id: &str, targets: &[Target]) -> Result<usize> {
     let gone: Vec<&DeletingZip> = targets
         .iter()
-        .filter(|target| record_file_len(&target.base, &target.record).is_none())
+        .filter(|target| {
+            target.verify().is_ok()
+                && record_gone(&target.base, &target.record)
+                && target.verify().is_ok()
+        })
         .map(|target| &target.record)
         .collect();
     if gone.is_empty() {
@@ -347,7 +401,7 @@ mod tests {
     use crate::paths::observe_atomic_writes;
     use crate::session::{stop_job, PreparingGuard};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{backup_rows, quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{backup_rows, data_folder_with, quiet_config, test_job_id};
     use crate::vault::backup::{
         backup_listing, close_backup_zip, entry_key, list_backups, BackupDeletingEntry,
         WrittenBackup,
@@ -361,11 +415,46 @@ mod tests {
         crate::vault::backup::{locate_backup_zip, rename_backup, save_backup},
     };
 
+    #[test]
+    fn a_changed_folder_or_a_conflicting_file_stops_a_delete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("drive");
+        std::fs::create_dir(&base).unwrap();
+        let marker = super::super::persistence::create_backup_marker(&base).unwrap();
+        let target = Target {
+            marker: Some(marker),
+            base: base.clone(),
+            record: DeletingZip {
+                name: "notes.zip".into(),
+                folder: "f1".into(),
+                saved: false,
+                overwrite: DeleteMode::Keys,
+            },
+            new: false,
+        };
+        let [aside, zip] = record_places(&base, &target.record);
+        std::fs::write(&zip, b"original").unwrap();
+        let targets = std::slice::from_ref(&target);
+        set_targets_aside(targets).unwrap();
+        std::fs::write(&zip, b"replacement").unwrap();
+        assert!(set_targets_aside(targets).is_err());
+        assert_eq!(std::fs::read(&aside).unwrap(), b"original");
+        assert_eq!(std::fs::read(&zip).unwrap(), b"replacement");
+        std::fs::rename(&base, tmp.path().join("away")).unwrap();
+        assert!(!record_gone(&base, &target.record));
+        std::fs::create_dir(&base).unwrap();
+        super::super::persistence::create_backup_marker(&base).unwrap();
+        std::fs::write(&zip, b"other").unwrap();
+        assert!(set_targets_aside(targets).is_err());
+        assert_eq!(std::fs::read(&zip).unwrap(), b"other");
+    }
+
     /// A delete's log line counts its zips by the mode each goes by: a
     /// Continue keeps each zip's recorded mode.
     #[test]
     fn the_log_counts_the_zips_of_each_mode() {
         let target = |mode| Target {
+            marker: None,
             base: PathBuf::from("/backups"),
             record: DeletingZip {
                 name: "20260101000000-notes.zip".into(),
@@ -390,9 +479,9 @@ mod tests {
     /// A data folder with the closed vault `notes`, which backs up on close
     /// to the folders `rows` (the data folder when there are none).
     /// Overwrites on this thread write zeros.
-    fn notes(rows: &[&Path]) -> (tempfile::TempDir, VaultRoot) {
+    fn notes(rows: &[&Path]) -> (tempfile::TempDir, DataFolder) {
         crate::vault::wipe::overwrite_with_zeros();
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let mut config = quiet_config("notes", "Notes");
         config.backup.enabled = true;
         config.backup.keep_last = 10;
@@ -404,7 +493,7 @@ mod tests {
     }
 
     /// A backup of `notes` where its backups go now.
-    fn backup(root: &VaultRoot) -> WrittenBackup {
+    fn backup(root: &DataFolder) -> WrittenBackup {
         close_backup_zip(root, "notes", &Job::untracked()).unwrap()
     }
 
@@ -422,12 +511,12 @@ mod tests {
         entry_key(&written.folder, false, &file_name(written))
     }
 
-    fn delete(root: &VaultRoot, keys: &[String]) -> Result<BackupDeleteOutcome> {
+    fn delete(root: &DataFolder, keys: &[String]) -> Result<BackupDeleteOutcome> {
         delete_backups(root, "notes", keys, false, &test_job_id())
     }
 
     /// `notes` lets go of data in `mode` from now on.
-    fn set_mode(root: &VaultRoot, mode: DeleteMode) {
+    fn set_mode(root: &DataFolder, mode: DeleteMode) {
         let dir = root.vault_dir("notes").unwrap();
         let mut config = crate::config::load_vault_config(&dir).unwrap();
         config.security.overwrite = mode;
@@ -446,14 +535,14 @@ mod tests {
         expected
     }
 
-    fn records(root: &VaultRoot) -> Vec<DeletingZip> {
+    fn records(root: &DataFolder) -> Vec<DeletingZip> {
         load_vault_persistence(root.vault_dir("notes").unwrap())
             .unwrap()
             .map(|saved| saved.backups_deleting)
             .unwrap_or_default()
     }
 
-    fn deleting_rows(root: &VaultRoot) -> Vec<BackupDeletingEntry> {
+    fn deleting_rows(root: &DataFolder) -> Vec<BackupDeletingEntry> {
         backup_listing(root, "notes")
             .unwrap()
             .sections
@@ -462,7 +551,7 @@ mod tests {
             .collect()
     }
 
-    fn listed_names(root: &VaultRoot) -> Vec<String> {
+    fn listed_names(root: &DataFolder) -> Vec<String> {
         list_backups(root, "notes")
             .unwrap()
             .into_iter()
@@ -473,7 +562,7 @@ mod tests {
     /// Cut the delete of `keys` short right after it records them: the stop
     /// then ends it after the rename, before its first overwrite. True when
     /// each zip was still under its name once its record was on disk.
-    fn cut_short(root: &VaultRoot, keys: &[String], zips: &[PathBuf]) -> bool {
+    fn cut_short(root: &DataFolder, keys: &[String], zips: &[PathBuf]) -> bool {
         let job = test_job_id();
         let stop = job.clone();
         let unrenamed = Arc::new(AtomicBool::new(false));
@@ -729,7 +818,7 @@ mod tests {
     }
 
     /// Record `written` as a delete a crash cut off before its rename.
-    fn record_unrenamed(root: &VaultRoot, written: &WrittenBackup, mode: DeleteMode) {
+    fn record_unrenamed(root: &DataFolder, written: &WrittenBackup, mode: DeleteMode) {
         let name = file_name(written);
         update_vault_persistence(&root.vault_dir("notes").unwrap(), "notes", |persistence| {
             persistence.backups_written.retain(|zip| zip.name != name);
@@ -875,7 +964,7 @@ mod tests {
     }
 
     /// A backup of `notes` in its data folder, whatever its list selects.
-    fn save_in_data_folder(root: &VaultRoot) -> WrittenBackup {
+    fn save_in_data_folder(root: &DataFolder) -> WrittenBackup {
         let vault_dir = root.vault_dir("notes").unwrap();
         let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
         let rows = std::mem::take(&mut config.backup.devices);

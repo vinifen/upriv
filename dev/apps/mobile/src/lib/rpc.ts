@@ -22,7 +22,7 @@ import {
   parseDataFolderSearch,
   parseDataFolderStatus,
   parseDeviceInfo,
-  parseOsNames,
+  parseDeviceRegistry,
   parseEmbeddedVaultSettings,
   parseFolderStatus,
   parseListsSaved,
@@ -38,7 +38,7 @@ import {
   parseVaultListResult,
   parseVaultRebuildResult,
   parseVaultRenameResult,
-  parseVaultRootResolve,
+  parseDataFolderResolve,
   vaultFsDeleteTimeoutMs,
   vaultImportProbeTimeoutMs,
   parseBackupListing,
@@ -123,8 +123,8 @@ import {
   type VaultListItem,
   type VaultListChanges,
   type VaultRebuildResult,
-  type VaultRootBootstrapPrefs,
-  type VaultRootResolveResult,
+  type DataFolderBootstrapPrefs,
+  type DataFolderResolveResult,
   type VaultRenameResult,
   type VaultSettingsConfig,
   type MovedPath,
@@ -256,8 +256,7 @@ async function settleInvocation(
 }
 
 /**
- * This device as core knows it: its ID when it has one, its system, and the
- * name its OS gives itself.
+ * Core reports the system family and the device ID when available.
  */
 export async function rpcDeviceInfo(): Promise<DeviceInfo> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.DEVICE_INFO);
@@ -278,7 +277,8 @@ export async function rpcAppSettingsGet(): Promise<AppSettingsLoadResult> {
     settings: normalizeAppSettings(record.settings as AppSettingsConfig),
     rootPath: typeof record.rootPath === "string" ? record.rootPath : null,
     onDisk: record.onDisk === true,
-    osNames: parseOsNames(record.osNames),
+    deviceRegistry: parseDeviceRegistry(record.devices),
+    activation: typeof record.activation === "string" ? record.activation : null,
   };
 }
 
@@ -298,13 +298,13 @@ export async function rpcAppSettingsSave(
   return { wrote: (raw as { wrote: boolean }).wrote, ...parseListsSaved(raw) };
 }
 
-export async function rpcVaultRootResolve(options: {
-  bootstrap: VaultRootBootstrapPrefs;
+export async function rpcDataFolderResolve(options: {
+  bootstrap: DataFolderBootstrapPrefs;
   explicitPath?: string | null;
   binaryDir?: string | null;
-}): Promise<VaultRootResolveResult> {
-  return parseVaultRootResolve(
-    await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_RESOLVE, {
+}): Promise<DataFolderResolveResult> {
+  return parseDataFolderResolve(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_RESOLVE, {
       bootstrap: options.bootstrap,
       explicitPath: options.explicitPath ?? null,
       binaryDir: options.binaryDir ?? null,
@@ -398,8 +398,8 @@ export async function rpcDeviceTrees(): Promise<string[]> {
     : [];
 }
 
-export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
-  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_ROOT_SUGGESTED_CUSTOM_PATH);
+export async function rpcDataFolderSuggestedPath(): Promise<string> {
+  const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SUGGESTED_PATH);
   if (
     typeof raw !== "object" ||
     raw === null ||
@@ -407,7 +407,7 @@ export async function rpcVaultRootSuggestedCustomPath(): Promise<string> {
   ) {
     throw new RpcError(
       BRIDGE.INVALID_RESPONSE,
-      "vault_root_suggested_custom_path: expected { path }",
+      "data_folder_suggested_path: expected { path }",
       raw,
     );
   }
@@ -945,19 +945,17 @@ export async function rpcVaultExportToFolder(
 
 /**
  * Clear what a crash left from a job: the vaults whose create or store copy
- * never finished and the unfinished export files. `folders` are the picked
- * folders that hold one and are not mounted now; `removedVaults` the vaults
- * it deleted.
+ * never finished and the partial exports with proof of ownership.
  */
 export async function rpcVaultUnfinishedSweep(): Promise<{
-  folders: string[];
+  needsReview: boolean;
   removedVaults: string[];
 }> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNFINISHED_SWEEP, {});
   const record = requireRecord(raw, "vault_unfinished_sweep");
   const strings = (value: unknown) =>
     (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string");
-  return { folders: strings(record.folders), removedVaults: strings(record.removedVaults) };
+  return { needsReview: record.needsReview === true, removedVaults: strings(record.removedVaults) };
 }
 
 /** Each import runs as the job `job`; a stop removes the vault it was making. */
@@ -1504,4 +1502,18 @@ export async function rpcBackupExport(
     throw new RpcError(BRIDGE.INVALID_RESPONSE, "backup_export: expected path+size", raw);
   }
   return written;
+}
+
+export async function rpcDeviceRename(edit: import("@upriv/shared").DeviceEdit) {
+  return parseDeviceRegistry(await nativeInvokeRaw(CORE_RPC_COMMANDS.DEVICE_RENAME, { ...edit }));
+}
+export async function rpcFolderPathPreview(path: string) {
+  const result = (await nativeInvokeRaw(CORE_RPC_COMMANDS.FOLDER_PATH_PREVIEW, { path })) as {
+    stored?: unknown;
+    resolved?: unknown;
+  };
+  return {
+    stored: typeof result.stored === "string" ? result.stored : null,
+    resolved: typeof result.resolved === "string" ? result.resolved : null,
+  };
 }

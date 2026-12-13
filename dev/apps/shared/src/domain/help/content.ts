@@ -39,7 +39,12 @@ export const HELP_SECTION_BODY_KEYS: Record<HelpSectionId, readonly string[]> = 
   ],
   backups: ["modal.help.body.backups.1", "modal.help.body.backups.2"],
   system_settings: ["modal.help.body.system_settings.1", "modal.help.body.system_settings.2"],
-  data_folder: ["modal.help.body.data_folder.1", "modal.help.body.data_folder.2"],
+  data_folder: [
+    "modal.help.body.data_folder.1",
+    "modal.help.body.data_folder.2",
+    "modal.help.body.data_folder.3",
+    "modal.help.body.data_folder.4",
+  ],
   logs: ["modal.help.body.logs.1", "modal.help.body.logs.2"],
   security: [
     "modal.help.body.security.1",

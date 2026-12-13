@@ -12,7 +12,7 @@ vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, loc
 const generatePassword = vi.fn(async () => "Ab3!Cd4@Ef5#Gh6$Jk");
 vi.mock("@/platform/services", () => ({
   useCreateVaultService: () => ({}),
-  useVaultRootService: () => ({}),
+  useDataFolderService: () => ({}),
   useOptionalClipboardService: () => null,
   useOptionalVaultSecurityService: () => ({ generatePassword }),
 }));
@@ -227,7 +227,7 @@ describe("the Overwriting section", () => {
     const empty = createEmptyCreateVaultDraft([]);
     show("general", {
       ...empty,
-      storage: { mode: "upriv_plain", plain_files: "chosen" },
+      storage: { mode: "plain_text", plain_files: "chosen" },
       security: { ...empty.security, overwrite: "none", hide_sizes: false },
     });
     expect(mode("none").checked).toBe(true);

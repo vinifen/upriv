@@ -27,7 +27,7 @@ Created from **`develop`** (except hotfix — see below). Deleted after the PR i
 Examples:
 
 ```text
-feat/vault-root-gate
+feat/data-folder-gate
 feat/142/contents-export-zip
 fix/login-timeout
 fix/210/argon2-header-read

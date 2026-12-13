@@ -4,7 +4,7 @@
 //!
 //! | Module | On-disk | Role |
 //! |--------|---------|------|
-//! | [`app_settings`] | `.upriv/settings.toml` | **System / app** preferences (UI, logging, package layout). Marker for vault-root. |
+//! | [`app_settings`] | `.upriv/settings.toml` | **System / app** preferences (UI, logging, package layout). Marker for data folder. |
 //! | [`vault_config`] | `.upriv/vaults/<id>/config.toml` | **Per-vault** options (identity, storage, …) |
 //! | [`vault_groups`] | `.upriv/vault_groups.toml` | Optional vault **groups** (list organization only) |
 //!
@@ -21,7 +21,7 @@ pub mod vault_config;
 pub mod vault_groups;
 
 /// Run once when a data folder comes into use, before vaults open.
-pub fn enter_data_folder(root: &crate::paths::VaultRoot, switched: bool) {
+pub fn enter_data_folder(root: &crate::paths::DataFolder, switched: bool) {
     if !crate::vault::mark_data_folder_entered(root.root(), switched) {
         return;
     }
@@ -29,10 +29,10 @@ pub fn enter_data_folder(root: &crate::paths::VaultRoot, switched: bool) {
         crate::folder_list::data_folder::clean_list(&home);
     }
     clean_folder_settings(root);
-    crate::os_name::note_os_name(root.root());
+    app_settings::reconcile_devices(root);
 }
 
-fn clean_folder_settings(root: &crate::paths::VaultRoot) {
+fn clean_folder_settings(root: &crate::paths::DataFolder) {
     use crate::host_fs::HostFsQuery;
 
     app_settings::clean_settings(root.root());
@@ -84,8 +84,7 @@ pub use app_settings::{
     LoadedAppSettings, LoggingSettings, PasswordSettings, UiSettings,
 };
 pub(crate) use app_settings::{
-    note_os_name_in_settings, serialize_settings_toml_str, update_app_settings,
-    write_missing_settings,
+    serialize_settings_toml_str, update_app_settings, write_missing_settings,
 };
 pub use edit_policy::{
     quiet_targets_changed, refuse_config_save_if_busy, save_vault_config_checked,

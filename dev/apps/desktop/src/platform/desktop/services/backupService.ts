@@ -2,6 +2,7 @@ import type { BackupService } from "@upriv/shared";
 import {
   rpcBackupDelete,
   rpcBackupExport,
+  rpcBackupFolderConfirm,
   rpcBackupFolderForget,
   rpcBackupList,
   rpcBackupRename,
@@ -15,6 +16,7 @@ export const desktopBackupService: BackupService = {
   deleteBackups: (vaultId, input) => rpcBackupDelete(vaultId, input),
   save: (vaultId, key) => rpcBackupSave(vaultId, key),
   renameBackup: (vaultId, key, name) => rpcBackupRename(vaultId, key, name),
+  confirmFolder: rpcBackupFolderConfirm,
   forgetFolder: (vaultId, folder) => rpcBackupFolderForget(vaultId, folder),
   saveNow: (vaultId, job) => rpcBackupWrite(vaultId, job),
   exportTo: (vaultId, keys, destDir, job) => rpcBackupExport(vaultId, keys, destDir, job),

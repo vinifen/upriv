@@ -26,7 +26,7 @@ use zip::ZipArchive;
 use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{VaultRoot, STORE_DIR_NAME};
+use crate::paths::{DataFolder, STORE_DIR_NAME};
 use crate::session::{Job, JobKind};
 use crate::store::{is_skipped_on_import, KdfCost, HEADER_DIR_NAME, HEADER_FILE_NAME, META_DIR};
 
@@ -47,7 +47,7 @@ use super::zip_io::{buffered_zip_reader, StoreEnvelope};
 /// Deflate of text can be well above the store-zip factor. Still finite.
 const FILES_ZIP_EXPAND_FACTOR: u64 = 64;
 /// Zip comment of a plain-text export. Its package's vault folder is the
-/// vault root, and a `store/` there is a document. A zip tool that packs it
+/// vault's top folder, and a `store/` there is a document. A zip tool that packs it
 /// again drops the comment; a carried `.upriv-meta/` still marks it.
 pub(crate) const PLAIN_ZIP_COMMENT: &str = "Upriv plain-text vault export";
 const S_IFMT: u32 = 0o170000;
@@ -317,7 +317,7 @@ fn is_plain_text_export<R: Read + Seek>(archive: &ZipArchive<R>) -> bool {
 }
 
 /// Decide vault paths before any vault is created. `exported` is a zip this
-/// app wrote. A plain-text export's vault folder is the vault root
+/// app wrote. A plain-text export's vault folder is the vault's top folder
 /// ([`plain_text_package`]), and only its `.upriv-meta/` is read, for the
 /// settings and layout it carries; a zip of documents loses one shared top
 /// folder. Every name takes the one the vault
@@ -555,7 +555,7 @@ fn entry_failure(error: UprivError, entry_failed: bool, source_failed: &Cell<boo
 /// settles the new vault: it keeps the files that got in, and deletes it only
 /// when none did.
 fn ingest_planned<R: Read + Seek>(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     archive: &mut ZipArchive<R>,
     planned: &[PlannedZipEntry],
@@ -604,7 +604,7 @@ fn ingest_planned<R: Read + Seek>(
 
 #[allow(clippy::too_many_arguments)]
 fn import_reader<R: Read + Seek>(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -661,7 +661,7 @@ fn import_reader<R: Read + Seek>(
 /// Create a new vault and stream documents from an in-memory files `.zip`, as
 /// the job `job_id`.
 pub fn import_logical_files_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -686,7 +686,7 @@ pub fn import_logical_files_zip(
 
 /// Same import, reading the archive from an absolute path one entry at a time.
 pub fn import_logical_files_zip_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -1083,7 +1083,7 @@ mod tests {
 
     #[test]
     fn import_streams_documents_into_a_new_vault() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let config: crate::config::VaultConfig = toml::from_str(
             r#"
 [vault]
@@ -1091,7 +1091,7 @@ id = "notes"
 display_name = "Notes"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#,
         )
         .expect("config");
@@ -1139,7 +1139,7 @@ mode = "encrypted_dir"
     #[test]
     fn files_the_drive_cannot_hold_refuse_the_zip_before_a_vault_is_made() {
         use crate::vault::os_import::{with_file_limit, with_free_bytes};
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let config: VaultConfig = toml::from_str(
             r#"
 [vault]
@@ -1228,7 +1228,7 @@ order = 1
 
     #[test]
     fn a_read_of_the_zips_own_file_that_fails_answers_that_failure() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let config: VaultConfig =
             toml::from_str("[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n")
                 .expect("config");
@@ -1271,7 +1271,7 @@ order = 1
 
     #[test]
     fn a_damaged_entry_fails_the_import_as_the_archives_fault() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let config: VaultConfig =
             toml::from_str("[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n")
                 .expect("config");
@@ -1306,9 +1306,9 @@ order = 1
 
     #[test]
     fn symlink_entries_are_skipped_and_the_rest_imports() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let config: VaultConfig = toml::from_str(
-            "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n[storage]\nmode = \"encrypted_dir\"\n",
+            "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n[storage]\nmode = \"encrypted\"\n",
         )
         .expect("config");
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -1352,10 +1352,10 @@ order = 1
 
     #[test]
     fn welcome_readme_is_added_only_when_the_root_has_none() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let config = |id: &str| -> VaultConfig {
             toml::from_str(&format!(
-                "[vault]\nid = \"{id}\"\ndisplay_name = \"{id}\"\norder = 1\n[storage]\nmode = \"encrypted_dir\"\n"
+                "[vault]\nid = \"{id}\"\ndisplay_name = \"{id}\"\norder = 1\n[storage]\nmode = \"encrypted\"\n"
             ))
             .expect("config")
         };

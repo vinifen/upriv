@@ -200,7 +200,7 @@ describe("useCreateVaultWizard / the vault password of a .7z", () => {
 describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
   /** The wizard on the Password step of a `.7z` whose test throws `error`. */
   async function testThrowing(error: unknown, errorKey: (error: unknown) => I18nKey) {
-    const onVaultRootFailure = vi.fn();
+    const onDataFolderFailure = vi.fn();
     const rendered = renderHook(() =>
       useCreateVaultWizard({
         open: true,
@@ -220,12 +220,12 @@ describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
         }),
         errorKey,
         stopJob: vi.fn(async () => undefined),
-        onVaultRootFailure,
+        onDataFolderFailure,
       }),
     );
     act(() => rendered.result.current.handleTestImportPassword());
     await waitFor(() => expect(rendered.result.current.testingPassword).toBe(false));
-    return { ...rendered, onVaultRootFailure };
+    return { ...rendered, onDataFolderFailure };
   }
 
   const appMap = (error: unknown): I18nKey =>
@@ -289,19 +289,19 @@ describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
   });
 
   it("hands a lost data folder to the Gate and marks nothing", async () => {
-    const lost = new RpcError("vault_root_not_found", "gone");
-    const { result, onVaultRootFailure } = await testThrowing(lost, appMap);
-    expect(onVaultRootFailure).toHaveBeenCalledWith(lost);
+    const lost = new RpcError("data_folder_not_found", "gone");
+    const { result, onDataFolderFailure } = await testThrowing(lost, appMap);
+    expect(onDataFolderFailure).toHaveBeenCalledWith(lost);
     expect(result.current.draft.archivePasswordTestError).toBeNull();
     expect(result.current.draft.archivePasswordTestFailed).toBe(false);
   });
 
   it("marks nothing when the person stopped the test", async () => {
-    const { result, onVaultRootFailure } = await testThrowing(
+    const { result, onDataFolderFailure } = await testThrowing(
       new RpcError("job_stopped", "stopped"),
       appMap,
     );
-    expect(onVaultRootFailure).not.toHaveBeenCalled();
+    expect(onDataFolderFailure).not.toHaveBeenCalled();
     expect(result.current.draft.archivePasswordTestError).toBeNull();
     expect(result.current.draft.archivePasswordTestFailed).toBe(false);
   });

@@ -7,9 +7,7 @@ describe("vaultSettingsMenuEntries", () => {
   it("lists every settings screen, then Delete vault, for a closed vault of either mode", () => {
     const areas = ["preferences", "password", "kdf", "storage", "group", "delete"] as const;
     expect(vaultSettingsMenuEntries(vaultRowFixture())).toEqual(areas);
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ storageMode: "upriv_plain" }))).toEqual(
-      areas,
-    );
+    expect(vaultSettingsMenuEntries(vaultRowFixture({ storageMode: "plain_text" }))).toEqual(areas);
   });
 
   it("offers the Delete vault window alone while a delete runs or did not finish", () => {
@@ -56,7 +54,7 @@ describe("vaultSettingsMenuEntries", () => {
       "group",
     ]);
     expect(
-      vaultSettingsMenuEntries(vaultRowFixture({ storageMode: "upriv_plain" }), {
+      vaultSettingsMenuEntries(vaultRowFixture({ storageMode: "plain_text" }), {
         passwordChangeVaultIds: ["demo"],
       }),
     ).toEqual(["preferences", "password", "group"]);

@@ -2,7 +2,7 @@
 
 **Language:** English (UI copy: `dev/apps/shared/locales/` — see `LOCALE.md`)
 
-> **Rest layout, storage modes, backups, and export:** [`.agent/SECURITY-CRYPTO.md`](../../.agent/SECURITY-CRYPTO.md). Two modes (`encrypted_dir`, `upriv_plain`); rest = `store/`; lock = close; export is an action (`.zip` of `store/` or `.7z`).
+> **Rest layout, storage modes, backups, and export:** [`.agent/SECURITY-CRYPTO.md`](../../.agent/SECURITY-CRYPTO.md). Two modes (`encrypted`, `plain_text`); rest = `store/`; lock = close; export is an action (`.zip` of `store/` or `.7z`).
 
 **Product Requirements Document**  
 **Version:** 0.2  
@@ -18,9 +18,9 @@
 
 Upriv is a **portable vault manager**. At rest the vault body is **`store/`** (Argon2id → HKDF → XChaCha20-Poly1305 chunks, AES-SIV names). **Lock = close** (flush the session into `store/`). Portable files are a **separate export action**: recommended ordinary **`.zip` of `store/`** (zip is an envelope, no zip password), **`.7z`** (logical Plan B), or a **plain-text `.zip`** (not encrypted, so a person with the password can always take their data out). Canonical protocol: [`.agent/SECURITY-CRYPTO.md`](../../.agent/SECURITY-CRYPTO.md).
 
-**v1 (initial goal):** both storage modes on **Linux and Windows desktop** (Electron + `upriv-daemon` + `upriv-core`): default **`encrypted_dir`** (FUSE on Linux, WinFsp on Windows; decrypt in RAM) and exception **`upriv_plain`** (real plaintext unlocked folder on disk while open, UI warning + wipe on close). macOS and mobile follow the same layout (in-app file manager on mobile — no FUSE).
+**v1 (initial goal):** both storage modes on **Linux and Windows desktop** (Electron + `upriv-daemon` + `upriv-core`): default **`encrypted`** (FUSE on Linux, WinFsp on Windows; decrypt in RAM) and exception **`plain_text`** (real plaintext unlocked folder on disk while open, UI warning + wipe on close). macOS and mobile follow the same layout (in-app file manager on mobile — no FUSE).
 
-The user opens with a password, edits via a virtual mount / in-app file manager (or the plaintext unlocked folder in `upriv_plain`), ciphertext stays in `.upriv/vaults/<vault_id>/store/`, and close writes the session back into `store/`. Export (when the user asks) writes `{display_name}.zip` or `{display_name}.7z` **outside** the vault directory — never a durable twin beside `store/`.
+The user opens with a password, edits via a virtual mount / in-app file manager (or the plaintext unlocked folder in `plain_text`), ciphertext stays in `.upriv/vaults/<vault_id>/store/`, and close writes the session back into `store/`. Export (when the user asks) writes `{display_name}.zip` or `{display_name}.7z` **outside** the vault directory — never a durable twin beside `store/`.
 
 Differentiators vs. manual 7-Zip use:
 
@@ -28,7 +28,7 @@ Differentiators vs. manual 7-Zip use:
 - **Standardized** vault-oriented layout (`.upriv/settings.toml`, `vaults/<vault_id>/` per vault)
 - Works on **external HD, local system folder, or synced cloud** (as long as the vault is a folder)
 - **Plan B:** export a `.7z` that opens in 7-Zip / ZArchiver (weaker offline guessing than `store/`; honest copy — not “more secure than 7-Zip”)
-- Recovery after dirty close (unlock the encrypted vault). A leftover `upriv_plain` folder stays until the user removes it
+- Recovery after dirty close (unlock the encrypted vault). A leftover `plain_text` folder stays until the user removes it
 
 ### 1.2 Problem it solves
 
@@ -61,16 +61,16 @@ Differentiators vs. manual 7-Zip use:
 
 | Mode | ID | When to use | Close behavior | v1 UI |
 |------|-----|-------------|----------------|-------|
-| **Encrypted directory (default)** | `encrypted_dir` | Normal use. Rest = `store/`. While open: decrypt in RAM (FUSE/WinFsp; in-app file manager on mobile). | Lock = close → flush session into `store/` → `closed` | **Yes** |
-| **Plaintext folder while open** | `upriv_plain` | Large vaults / when RAM cannot hold the working set. Rest = `store/`. While open: real plaintext files in its unlocked folder. UI badge **Not recommended**: while open, anyone or any app that can read the folder reads the files, and system copies can outlast the wipe. | Lock = close → write `store/` → wipe that folder → `closed` | **Yes** |
+| **Encrypted directory (default)** | `encrypted` | Normal use. Rest = `store/`. While open: decrypt in RAM (FUSE/WinFsp; in-app file manager on mobile). | Lock = close → flush session into `store/` → `closed` | **Yes** |
+| **Plaintext folder while open** | `plain_text` | Large vaults / when RAM cannot hold the working set. Rest = `store/`. While open: real plaintext files in its unlocked folder. UI badge **Not recommended**: while open, anyone or any app that can read the folder reads the files, and system copies can outlast the wipe. | Lock = close → write `store/` → wipe that folder → `closed` | **Yes** |
 
-**`encrypted_dir` RAM:** decrypted content is served through the virtual mount / session buffers. Open, edit, or close may **fail** if RAM is insufficient — never silently spill plaintext to ordinary disk. UI: `warning.encrypted_dir_ram`. Prefer **`upriv_plain`**, smaller vaults, or more RAM when hardware cannot meet this limit.
+**`encrypted` RAM:** decrypted content is served through the virtual mount / session buffers. Open, edit, or close may **fail** if RAM is insufficient — never silently spill plaintext to ordinary disk. UI: `warning.encrypted_ram`. Prefer **`plain_text`**, smaller vaults, or more RAM when hardware cannot meet this limit.
 
-The user chooses the mode when creating the vault, and changes it on the vault's **Storage** screen with the vault's password, while the vault is closed (RF-43e). The choice is sealed in the vault's index, where only the password changes it; `vaults/<id>/config.toml` `[storage]` holds a copy for what shows before the password. UI warnings: `warning.encrypted_dir_ram`, `warning.upriv_plain`.
+The user chooses the mode when creating the vault, and changes it on the vault's **Storage** screen with the vault's password, while the vault is closed (RF-43e). The choice is sealed in the vault's index, where only the password changes it; `vaults/<id>/config.toml` `[storage]` holds a copy for what shows before the password. UI warnings: `warning.encrypted_ram`, `warning.plain_text`.
 
-`plain_files` says what a plaintext folder holds: `chosen` (default, **Only files I choose**) or `whole`. It is a choice inside `upriv_plain`, not a third mode, and it is sealed with the mode.
+`plain_files` says what a plaintext folder holds: `chosen` (default, **Only files I choose**) or `whole`. It is a choice inside `plain_text`, not a third mode, and it is sealed with the mode.
 
-**Helper (shared domain):** `storageModeIsPlaintext` = `upriv_plain`. Both modes keep `store/` at rest and both can export.
+**Helper (shared domain):** `storageModeIsPlaintext` = `plain_text`. Both modes keep `store/` at rest and both can export.
 
 ### 1.7 Vault states
 
@@ -78,19 +78,19 @@ The user chooses the mode when creating the vault, and changes it on the vault's
 
 | State (ID) | UI (i18n) | What exists |
 |-------------|---------|----------------|
-| **`open`** | `vault.status.unlocked` | Session + mount (or the plaintext unlocked folder for `upriv_plain`) + `store/` |
+| **`open`** | `vault.status.unlocked` | Session + mount (or the plaintext unlocked folder for `plain_text`) + `store/` |
 | **`closed`** | `vault.status.locked` | `store/` at rest; no session |
 
 ```text
-encrypted_dir / upriv_plain:
+encrypted / plain_text:
   closed ──open──► open ──close──► closed
-  # upriv_plain open: plaintext unlocked folder (wipe on close)
+  # plain_text open: plaintext unlocked folder (wipe on close)
 ```
 
 - Implementation transients: `closing`, `opening`, `recovery` (not resting UI states).
 - **`open`:** active lock + mount (or plaintext unlocked folder) + session key in RAM. Folders on disk are **not** sufficient.
 - **`closed`:** `store/` at rest + no active session.
-- **Recovery:** dirty close → unlock the encrypted vault. A leftover `upriv_plain` folder is not adopted as the open session: recovery wipes that folder. An import into a new vault that an error, a quit, or a crash cut off keeps what it got in: the vault is in recovery, named Import not finished, until the person keeps it (the unlock) or deletes it; one that ends before any file got in deletes the vault, which holds nothing. One the person stops keeps what it got in too, with no recovery: the vault closes, opens like any other, and a toast says the import stopped before it finished; files the copy had already failed to read are named, and the files the stop kept out are counted, in the toast and in the end window; a stop before any file got in removes the vault and still names those files; the person deletes a vault the stop kept whenever they like; a vault whose making a crash cut off holds nothing to keep and is removed at the next launch. Dead header → create a **new** vault from backup (do not dual-pick archive vs store). Both index files dead under a header the password opens → the row shows recovery and the unlock offers **Rebuild from its own data**, from the recovery records each file's blob carries and the vault's backups, then opens the vault; a backup can still make a new vault.
+- **Recovery:** dirty close → unlock the encrypted vault. A leftover `plain_text` folder is not adopted as the open session: recovery wipes that folder. An import into a new vault that an error, a quit, or a crash cut off keeps what it got in: the vault is in recovery, named Import not finished, until the person keeps it (the unlock) or deletes it; one that ends before any file got in deletes the vault, which holds nothing. One the person stops keeps what it got in too, with no recovery: the vault closes, opens like any other, and a toast says the import stopped before it finished; files the copy had already failed to read are named, and the files the stop kept out are counted, in the toast and in the end window; a stop before any file got in removes the vault and still names those files; the person deletes a vault the stop kept whenever they like; a vault whose making a crash cut off holds nothing to keep and is removed at the next launch. Dead header → create a **new** vault from backup (do not dual-pick archive vs store). Both index files dead under a header the password opens → the row shows recovery and the unlock offers **Rebuild from its own data**, from the recovery records each file's blob carries and the vault's backups, then opens the vault; a backup can still make a new vault.
 
 **Detection on startup (per vault):**
 
@@ -104,7 +104,7 @@ encrypted_dir / upriv_plain:
 
 ### 1.9 v1 flows (both modes)
 
-#### `encrypted_dir` (default)
+#### `encrypted` (default)
 
 | Step | What |
 |-------|--------|
@@ -114,7 +114,7 @@ encrypted_dir / upriv_plain:
 | 4 | **Close:** flush session into `store/`; optional backup = Stored zip of `store/` as `<stamp>-<id>.zip` in the vault's backup folder in use (no zip password). |
 | 5 | **Close:** unmount, zero password/keys in RAM → **`closed`**. |
 
-#### `upriv_plain` (plaintext while open)
+#### `plain_text` (plaintext while open)
 
 | Step | What |
 |-------|--------|
@@ -122,7 +122,7 @@ encrypted_dir / upriv_plain:
 | 2 | **Edit:** what is in the folder is the working copy of those files. `store/` stays the source of truth, and the in-app file manager reads, edits, deletes, and finds every file, sent or not. Outside edits are saved after the folder is quiet, on a two-minute pass, and on close. Deleting a sent file from the folder deletes it from the vault for good, with no extra step. **Remove from folder** wipes the folder's copy and keeps the file. |
 | 3 | **Lock:** the same triggers as RAM mode. Lock starts the close immediately. A clean wipe removes the folder. |
 
-**Accepted trade-off (v1):** after reboot, the user **must re-enter the password** to open again. Data in `store/` is not lost. Crash while `upriv_plain` is **open** leaves plaintext on disk until close/wipe.
+**Accepted trade-off (v1):** after reboot, the user **must re-enter the password** to open again. Data in `store/` is not lost. Crash while `plain_text` is **open** leaves plaintext on disk until close/wipe.
 
 **Export (separate action):** user chooses `.zip` of `store/` (Recommended), portable `.7z`, or a plain-text `.zip` (Insecure). **This vault must be closed** (other vaults may stay open). File zip/7z import and create-from-backup copy a frozen tree; they do not require the source vault closed. `.7z` never stores `.enc` blobs; zip envelope has **no** zip password.
 
@@ -132,13 +132,13 @@ encrypted_dir / upriv_plain:
 |---|--------|----------------------|
 | 1 | Incomplete close | Recovery: unlock the encrypted vault again (`resume_store`). A leftover plaintext folder is wiped. Create-from-backup is for a dead store (row 2), not a dirty-close peer |
 | 2 | Dead `vault.header` / index | New vault from a backup zip — not a dual store/`.7z` picker |
-| 3 | Direct writes to the unlocked folder on HD (`encrypted_dir`) | **Virtual** mount (FUSE/WinFsp) or in-app FM; tests that forbid persistent plaintext |
+| 3 | Direct writes to the unlocked folder on HD (`encrypted`) | **Virtual** mount (FUSE/WinFsp) or in-app FM; tests that forbid persistent plaintext |
 | 4 | Plaintext temp when exporting `.7z` | Pack in process with `sevenz-rust2`; never stage a decrypted tree |
 | 5 | Swap/hibernation | **Minimize** swap of sensitive buffers (`mlock`, RAM buffers); do not promise 100% on all OSes |
 | 6 | External apps (Word, etc.) | An encrypted vault's unlocked folder switch decides. Off keeps the files in Upriv. On is a folder on this computer, and apps that can see that path can read the files |
-| 7 | Encrypted traces on SSD | Ciphertext in `store/` / `backups/`; `upriv_plain` wipe is best-effort on flash |
+| 7 | Encrypted traces on SSD | Ciphertext in `store/` / `backups/`; `plain_text` wipe is best-effort on flash |
 | 8 | Two PCs on same HD | `runtime/<id>.lock` + warning; simultaneous use remains user responsibility |
-| 9 | `upriv_plain` mode | Strong UI warning; wipe on close (documented SSD limits) |
+| 9 | `plain_text` mode | Strong UI warning; wipe on close (documented SSD limits) |
 | 10 | Custom crypto | Standard primitives (Argon2id + AEAD); universality/portability via **`.7z`** |
 | 11 | Old backups | UI: list/export/delete; **create new vault from backup** (no in-place restore) |
 
@@ -182,15 +182,15 @@ encrypted_dir / upriv_plain:
 ### UC-4 — Plan B without Upriv
 
 1. User **exports** `{display_name}-upriv.zip` (Recommended — ciphertext envelope) or `{display_name}-sevenzip.7z` (logical Plan B). Neither file lives in the vault at rest.
-2. Opens the `.7z` with 7-Zip / ZArchiver + password (documented in `README.md` at vault root if needed). The zip lists opaque ciphertext; only Upriv decrypts it.
+2. Opens the `.7z` with 7-Zip / ZArchiver + password (documented in `README.md` in the vault's top folder if needed). The zip lists opaque ciphertext; only Upriv decrypts it.
 
 ### UC-5 — Vault on Android (OTG HD)
 
 1. **First time on phone:** user installs Upriv from its APK (a copy kept on the HD, or another source); opens app from Android launcher.
 2. **Link the data folder:** setup opens the system screen on Documents; the user confirms once and Upriv creates `Documents/Upriv` inside that grant — or the user adds another folder to the list (an OTG HD included). Each grant persists.
-3. **Open vault:** enter password → the vault opens in the **in-app file manager**; in `encrypted_dir` decrypted files stay in RAM. `upriv_plain` writes its plaintext folder into the unlocked folder its list selects on this phone (a picked folder, an SD card included).
+3. **Open vault:** enter password → the vault opens in the **in-app file manager**; in `encrypted` decrypted files stay in RAM. `plain_text` writes its plaintext folder into the unlocked folder its list selects on this phone (a picked folder, an SD card included).
 4. **Work:** edit in the in-app file manager. **Open unlocked folder** hands a plain-text vault's folder to the system Files app.
-5. **Close vault:** in Upriv → flush the session into `store/`; `upriv_plain` also wipes and removes its plaintext folder.
+5. **Close vault:** in Upriv → flush the session into `store/`; `plain_text` also wipes and removes its plaintext folder.
 6. **Next times:** open installed app; use already authorized vault URI (no need to reinstall APK if app stays installed).
 
 **Android v1 non-goal:** run app "unpacked" from HD folder (without installation).
@@ -205,11 +205,11 @@ encrypted_dir / upriv_plain:
 |----|-----------|------------|
 | RF-01 | Create new vault (`vaults/<vault_id>/` layout + `.upriv/settings.toml` + `store/`) | P0 |
 | RF-01b | **Create-new wizard (not import):** require password + confirm password; advise choosing a discreet vault name that does not reveal what the vault holds | P0 |
-| RF-02 | Open vault (`encrypted_dir` default): validate password, load encrypted store into the in-app file manager at once; on desktop, then mount its unlocked folder when its switch is on, without holding the open | P0 |
+| RF-02 | Open vault (`encrypted` default): validate password, load encrypted store into the in-app file manager at once; on desktop, then mount its unlocked folder when its switch is on, without holding the open | P0 |
 | RF-03 | Expose the unlocked folder to the user (vault row **Open unlocked folder**, file manager **Show in unlocked folder** → OS file manager) | P0 |
-| RF-04 | Close vault (`encrypted_dir`): unmount the unlocked folder, flush session into `store/` using **session keys** (not a newly typed password), clear session keys. Default lock has **no password prompt** | P0 |
-| RF-04h | `upriv_plain` mode: rest = `store/`; while open plaintext files in its unlocked folder; UI **`warning.upriv_plain`** + badge **not recommended**; lock always **close** + wipe that folder → `closed`. Lock starts immediately and does not ask for the password | P1 |
-| RF-04c | (`encrypted_dir`) Require sufficient RAM for the **entire unlocked vault** while open; fail open/edit/close with user-visible error if not; UI **`warning.encrypted_dir_ram`** (RF-UI-17) | P0 |
+| RF-04 | Close vault (`encrypted`): unmount the unlocked folder, flush session into `store/` using **session keys** (not a newly typed password), clear session keys. Default lock has **no password prompt** | P0 |
+| RF-04h | `plain_text` mode: rest = `store/`; while open plaintext files in its unlocked folder; UI **`warning.plain_text`** + badge **not recommended**; lock always **close** + wipe that folder → `closed`. Lock starts immediately and does not ask for the password | P1 |
+| RF-04c | (`encrypted`) Require sufficient RAM for the **entire unlocked vault** while open; fail open/edit/close with user-visible error if not; UI **`warning.encrypted_ram`** (RF-UI-17) | P0 |
 | RF-05 | On close: verify **open session / `vault.header`** before backup or flush — failure aborts; `store/` unchanged. Flush uses the open session keys. Lock does not ask for the password and does not write the header | P0 |
 | RF-06 | Atomic write of `store/` (header + index + chunks); `.7z` is never kept at rest | P0 |
 | RF-07 | Backup on close: Stored zip of `store/` as `<stamp>-<id>.zip` in the vault's backup folder in use (RF-07c) if `[backup] enabled` (no zip password). `skip_unchanged` (default on) skips the zip when vault files match this device's last backup; with `keep_current` (default on) only while that zip is still in the folder in use and the store was not rewritten since, so the folder in use always holds a backup of the vault as it is; the file manager workspace is not a change | P1 |
@@ -223,15 +223,16 @@ encrypted_dir / upriv_plain:
 | RF-10 | Keep the data folder list, one group per device, in the app home (`.upriv-data-folders.toml`), and the last opened vault in `settings.toml` `[app]`. A selected data folder that does not answer, at launch or once it is lost while Upriv runs, stays selected and hands over to the next one that does, with a toast; vaults left open in a lost one close as after a crash, are named, and recover once it is back | P1 |
 | RF-11 | **Multiple vaults** per HD: one `vaults/<id>/` folder per vault (`config.toml` + encrypted `store/`) | P1 |
 | RF-12 | **Unlocked folders** while open: `{folder}/upriv-unlocked/{display_name}/`, from a list per device: the app's (rows, then Beside the data folder) and each vault's (rows, then As System settings). A failing selection hands over to the next folder that works, with a toast. Not created at init. See `.agent/AGENT.md`. | P0 |
-| RF-12b | **Devices:** each list keeps one group per device (machine or phone, keyed by an ID derived from the OS machine ID, and named on screen by the name its OS gives itself, such as "Windows 11 Pro", with the start of that ID; never by the computer's name), so a data folder carried between machines finds each machine's own folders. Other devices' groups show collapsed, with Copy and text edits, only when another device has a group in that list. A group stays when its folders are deleted; Remove device takes it, and only that list's setting goes: the device keeps working with the defaults | P1 |
+| RF-12b | **Devices:** each list keeps one group per device (machine or phone, keyed by an ID derived from the OS machine ID, and shown with a data-folder nickname or a system label and stable number, followed by a short ID tag), so a data folder carried between machines finds each machine's own folders. Other devices' groups show collapsed, with Copy and text edits, only when another device has a group in that list. A group stays when its folders are deleted; Remove device takes it, and only that list's setting goes: the device keeps working with the defaults | P1 |
+| RF-12c | Desktop writers use `~` for the account home and, on Linux, `/media/~` or `/run/media/~` for the account component. The owning device resolves its own markers for use. Foreign rows remain text until explicitly copied. A marker alone grants no access. Folder names below it, nicknames and device tags can identify a person. Logs omit nicknames and OS details. Whole-folder ZIPs keep the session log directory empty and exclude their own pending operation. Existing archives and custom files can contain personal information. | P1 |
 | RF-13 | Discover vaults by listing `.upriv/vaults/<id>/config.toml` | P0 |
 | RF-14 | Open/close vaults **independently** (several open at once) | P1 |
 | RF-15 | **Unique `vault_id`:** normalized slug for `vaults/<vault_id>/` and the vault folder inside an export; `display_name` for UI / export file name / the vault's folder under `upriv-unlocked/` | P0 |
 | RF-15b | **Validate `display_name`:** reject `\ / : * ? " < > \|`, controls, empty, trailing space/`.`, reserved Windows stems, length > 64 (the same limit as the vault id); allow Unicode accents and spaces. A group name has the same limit | P0 |
 | RF-15c | **`vault_id` slug:** normalize from `display_name` (lowercase, spaces→`-`, strip forbidden, accent fold); max 64 chars, the same limit as the display name; a Windows device name takes `-2`, `-3`, … | P0 |
-| RF-15d | **Export:** each option (`.zip` of encrypted `store/`, `.7z`, or plain-text `.zip`) has its own folder field, chosen before Export and kept for the session; the file is `{display_name}-upriv.zip`, `{display_name}-sevenzip.7z`, or `{display_name}-plain-text.zip` in that folder, with characters a system refuses replaced in the file name only; a file already using that name is never replaced: the export gets the next free number after an underscore (`{display_name}-upriv_2.zip`) and the toast names it; source `display_name` unchanged. Inside, an outer folder named like the file holds the vault in a folder named after its `vault_id` (with optional `.upriv-meta/` beside the vault folder inside that outer folder). An import accepts both that two-folder package and a single-folder re-packed archive (or ordinary loose files in `.zip` / `.7z`), and names the new vault after the name the file's settings carry, or after its vault folder when it carries none, so the file can be renamed freely. The `.7z` option asks for the vault password, then for the `.7z`'s: the vault's (the default) or a new one the user types and confirms | P1 |
+| RF-15d | **Export:** the Android tree picker disables plain ZIP export before password entry because it cannot verify interrupted files after a restart. Each available option (`.zip` of encrypted `store/`, `.7z`, or plain-text `.zip`) has its own folder field, chosen before Export and kept for the session; the file is `{display_name}-upriv.zip`, `{display_name}-sevenzip.7z`, or `{display_name}-plain-text.zip` in that folder, with characters a system refuses replaced in the file name only; a file already using that name is never replaced: the export gets the next free number after an underscore (`{display_name}-upriv_2.zip`) and the toast names it; source `display_name` unchanged. Inside, an outer folder named like the file holds the vault in a folder named after its `vault_id` (with optional `.upriv-meta/` beside the vault folder inside that outer folder). An import accepts both that two-folder package and a single-folder re-packed archive (or ordinary loose files in `.zip` / `.7z`), and names the new vault after the name the file's settings carry, or after its vault folder when it carries none, so the file can be renamed freely. The `.7z` option asks for the vault password, then for the `.7z`'s: the vault's (the default) or a new one the user types and confirms | P1 |
 | RF-15e | **Plain-text `.zip` export:** a third export option below `.7z`, marked Insecure on a red card that explains the file is readable by anyone who gets it. It asks for the vault password and a folder, and has the same progress and Stop as the other exports. `{display_name}-plain-text.zip` holds its package, `{display_name}-plain-text/{vault_id}/`, with the vault's files directly inside (and optional `.upriv-meta/` beside `{vault_id}/`). A stop or a failure answers at once and wipes the unfinished file behind it; a normal quit waits for that wipe, and the launch after a crash or Close now wipes what is left. Purpose: a person who has the password can always take their data out | P1 |
-| RF-15f | **`.upriv-meta/`:** a `.7z` and a plain-text `.zip` may carry the vault's settings (`config.toml`, with `export.json` naming its unlock effort) and file manager workspace (`.upriv-workspace.json`) in this folder, beside the folder that holds the vault's files, with a `README.md`. Each has an export toggle, on by default. The create wizard has a matching switch, on by default, and applies what the file carries; a new vault never keeps the folder. A `.zip` is read when it is picked. A `.7z` is read when its password test passes, so the input fields it can fill stay locked until then, with a notice, while their steps and sections stay open. Importing works with any of this missing. A backup carries the same folder at its root, beside `{vault_id}/`, holding `backup.json` (the time it was written), which makes it a backup | P1 |
+| RF-15f | **`.upriv-meta/`:** a `.7z` and a plain-text `.zip` may carry the vault's settings (`config.toml`, with `export.json` naming its unlock effort; like every copy's `config.toml`, without the vault's folder lists, which belong to each device and data folder) and file manager workspace (`.upriv-workspace.json`) in this folder, beside the folder that holds the vault's files, with a `README.md`. Each has an export toggle, on by default. The create wizard has a matching switch, on by default, and applies what the file carries; a new vault never keeps the folder. A `.zip` is read when it is picked. A `.7z` is read when its password test passes, so the input fields it can fill stay locked until then, with a notice, while their steps and sections stay open. Importing works with any of this missing. A backup carries the same folder at its root, beside `{vault_id}/`, holding `backup.json` (the time it was written), which makes it a backup | P1 |
 | RF-15e | **Import `.zip` / `.7z` → new vault:** stem → `display_name` in the create wizard; an invalid stem is pre-filled with a valid suggestion (`suggestValidDisplayName`), and a name already in use gets ` 2`, ` 3`, … (`suggestedImportDisplayName`); the user can edit it before Create | P0 |
 | RF-15f | **`[vault] order`:** optional non-negative integer in `config.toml`; vault list sorted ascending by `order`, tie-break by `display_name`; editable in vault settings and via drag-and-drop on list | P1 |
 | RF-15g | **One rule for every import of files and folders** (a new vault from a file or folder, the import into a closed vault, the file manager's import; not archives): it never pauses to ask, opens no file before its copy, and never redoes work. Before anything is made or unlocked, the walk lists names, kinds, and sizes and asks one question about everything that cannot be imported (Cancel, or Import without them; a chosen item that is itself blocked leaves only Close), and the data folder's drive must hold the rest: a file larger than it holds as one file is one of those items, and a total that does not fit refuses the import. The files go in several at a time, each durable as it lands. A file that cannot be read once its copy began is left out while the rest goes on, tried once more after the rest, then named in an end window (a folder none of whose files got in is one line; up to 1,000 lines, with a count of the rest) and counted in the toast. A stop names the files already left out, without that second try. The chosen item no longer answering, or a write into the vault that fails, ends the import as Stop does, keeping what got in | P0 |
@@ -275,18 +276,18 @@ encrypted_dir / upriv_plain:
 | RF-38 | One notice 60 seconds before idle auto-close (30 seconds when idle is 1 minute), which leaves full screen so it shows. Fixed; not a vault setting | P2 |
 | RF-39 | Auto-close uses the same close as a user close: flush `store/`, unmount, drop the session. No `.7z` pack | P0 |
 | RF-40 | Global default: `enabled = false` if section missing | P0 |
-| RF-41 | `upriv_plain` close and discard overwrite the plaintext folder before delete | P1 |
+| RF-41 | `plain_text` close and discard overwrite the plaintext folder before delete | P1 |
 | RF-42 | Plaintext close does that overwrite; only Close now (RF-42b) skips it. Pass count is a hidden default of 1, not a screen | P1 |
-| RF-42b | **Close now** closes one open vault with no backup, from More options below Backups, on desktop and mobile. `store/` is sealed, the keys dropped, and the mount released. An `upriv_plain` folder gets no closing pass and no overwrite: changes the vault has not saved are lost, and file bytes stay on the disk until it reuses the space. What waits to be overwritten (RF-44b) is removed with no overwrite, and the old parts of edited files wait for the next normal close; its window says so while the vault's Overwriting mode overwrites, and the quit's always does. It asks first (global setting, on by default, with Don't ask again); an unsaved editor tab always asks. A close already running or waiting offers it in the same menu: what is left of the final sync, the overwriting, the backup, and the overwrite stops, and the seal finishes. The quit dialog offers the same close for every open vault, limited to 30 s | P1 |
-| RF-43 | Wipe also on recovery **Remove the folder** (`upriv_plain`). The wipe runs on the row as **Recovering…** with its elapsed time and **Stop**, with no time limit; the rest of the app stays usable | P1 |
+| RF-42b | **Close now** closes one open vault with no backup, from More options below Backups, on desktop and mobile. `store/` is sealed, the keys dropped, and the mount released. A `plain_text` folder gets no closing pass and no overwrite: changes the vault has not saved are lost, and file bytes stay on the disk until it reuses the space. What waits to be overwritten (RF-44b) is removed with no overwrite, and the old parts of edited files wait for the next normal close; its window says so while the vault's Overwriting mode overwrites, and the quit's always does. It asks first (global setting, on by default, with Don't ask again); an unsaved editor tab always asks. A close already running or waiting offers it in the same menu: what is left of the final sync, the overwriting, the backup, and the overwrite stops, and the seal finishes. The quit dialog offers the same close for every open vault, limited to 30 s | P1 |
+| RF-43 | Wipe also on recovery **Remove the folder** (`plain_text`). The wipe runs on the row as **Recovering…** with its elapsed time and **Stop**, with no time limit; the rest of the app stays usable | P1 |
 | RF-43b | **Only files I choose** (`plain_files`, default on) on the plain-text option, in create and on the Storage screen, changes only with the vault closed and its password (RF-43e). On: the folder starts empty on every open; **Send to folder** and **Remove from folder** in the file manager move a file or a whole folder in and out, and each explorer row shows what the folder holds. Off: every open writes the whole vault there. Other apps see only what is in the folder. | P1 |
 | RF-43c | The file manager explorer finds files and folders by name at any depth, in both storage modes, on desktop and mobile. It shows the first 2,000 matches, and says when more match so the person types more. The search button, right after the Explorer label and apart from the other buttons, opens and closes the search bar. The bar starts closed. Each vault's layout remembers the bar and the search text, also across closing and reopening the vault. The search keeps filtering the explorer while the bar is closed, and the button says so. Folders in the results collapse and open for that search only; that is never saved and leaves the vault's expanded folders as they were. | P2 |
-| RF-43d | A file the viewer cannot hold (over the preview cap, or more than free RAM holds) opens from the disk instead on `upriv_plain`: when the person opens it, a vault of chosen files sends it to the folder, and the notice offers **Show in unlocked folder**. A tab restored with the vault writes nothing until the person presses **Send to folder**. An `encrypted_dir` vault never writes plaintext for this; with a mounted folder the notice offers that folder. | P2 |
+| RF-43d | A file the viewer cannot hold (over the preview cap, or more than free RAM holds) opens from the disk instead on `plain_text`: when the person opens it, a vault of chosen files sends it to the folder, and the notice offers **Show in unlocked folder**. A tab restored with the vault writes nothing until the person presses **Send to folder**. An `encrypted` vault never writes plaintext for this; with a mounted folder the notice offers that folder. | P2 |
 | RF-43e | **Storage** screen of vault settings (the row's Settings menu, after Unlock effort): Encrypted or Plain text, **Only files I choose** under Plain text with a note naming the folder its files would be written to on this device (and the removable, network, or cloud warning), and the vault's password. The vault must be closed; the change is a job with its progress and Stop until its last step, and it converts no file. The mode and Only files I choose are sealed in the vault's index; `config.toml` holds a copy, and editing that copy never turns plain text on: when the two differ, the next open opens the vault encrypted, mounts no unlocked folder, sets both back to Encrypted with the vault's encrypted unlocked folder switch off, and says so in a toast. A missing or unknown value reads as Encrypted and never keeps the vault from listing or opening. The unlock window names the folder before the password: a plain-text vault's always, an encrypted vault's on desktop while its folder is on. A copy of a vault's store (a store `.zip` import, create-from-backup) keeps its mode, shown locked in the wizard; a rebuild of the tree opens encrypted. | P1 |
 | RF-44 | Document limit: SSD/flash **do not** guarantee physical wipe in exception mode | P1 |
 | RF-44b | **Overwriting**, the last section of vault settings and a section of the create wizard's General step (after Auto-close, filled from a carried `config.toml`), sets how the vault lets go of data: files and folders deleted in the file manager or the unlocked folder, Unclaimed data deleted for good, the old versions of edited files, and the old backups a close replaces. **Overwrite the keys** (default, Recommended) overwrites the parts that open them at the delete itself, so what stays cannot be read, even with the password; the old parts of edited files are overwritten when the vault closes. **Don't overwrite** removes them as they are and tracks nothing for later. **Overwrite everything** (Not recommended: it wears SSDs and flash drives without reaching every copy; meant for hard drives) does the same, then overwrites every byte of what was deleted when the vault closes, and every byte of each old backup it replaces. A delete in the file manager that runs past a second shows **Deleting files…** with its elapsed time and **Stop**; after a Stop the rest is overwritten when the vault closes. The close shows **Overwriting…** on the row while it overwrites, with no key in RAM. The Backups window's delete follows the setting and names it, with no choice. Delete vault keeps its own choice, which starts on the setting, marked **In use**. **Hide file sizes** (on by default, below the section's note) rounds each stored file's size so its exact size does not show, from the next open. A plain-text vault's section adds one line: its folder is overwritten in full at every close, whatever is chosen. Vault Info shows both settings and what waits to be overwritten. The setting can change at any time | P1 |
-| RF-45 | (`encrypted_dir`) Flush / export `.7z` using **logical content stream** (do not pack `.enc` blobs; no plaintext temp) | P0 |
-| RF-46 | (`encrypted_dir`) After reboot: reopen requires password; data preserved in `store/` | P0 |
+| RF-45 | (`encrypted`) Flush / export `.7z` using **logical content stream** (do not pack `.enc` blobs; no plaintext temp) | P0 |
+| RF-46 | (`encrypted`) After reboot: reopen requires password; data preserved in `store/` | P0 |
 | RF-47 | **`persistence.json`** per vault: last OK close timestamp; content identity lives in `vault.header` | P0 |
 | RF-48 | Recovery UI for dirty close: **Continue** (`resume_store`) unlocks the encrypted vault. A leftover plaintext folder shows a warning, and **Remove the folder** wipes it. Create-from-backup is via Backups / New vault when the header is dead — not a dirty-close peer. No silent overwrite; no fake archive-vs-store compare | P0 |
 | RF-48b | **Rebuild from its own data:** when neither index file opens or both are gone, the row shows recovery; when the password opens the header, the unlock window says the files are still there and offers the rebuild with the password typed. It runs on the row as **Recovering…** with its elapsed time and **Stop**, with no time limit. A copy of `store/` as it is is pinned in Backups first; a drive with no room for it refuses, naming the space needed and free. Each file comes back from the newer of the record its blob carries and the newest backup that names it, as the last close (or the save that made it) left it; folders and empty files come back from the newest backup; a blob nothing places is left unclaimed, for review in the file manager. Once it lands the vault opens with the same password, ready to use, and a toast reports the files placed and those left unclaimed. The review window of Unclaimed data, laid out like Backups, puts back or deletes one item or every chosen one (select all). Never automatic; refused while an index opens | P1 |
@@ -296,7 +297,7 @@ encrypted_dir / upriv_plain:
 | RF-51 | **Minimize swap** of session data buffers (`mlock` / per-OS policies where supported) | P1 |
 | RF-52 | Who can open an encrypted vault's files while it is open is its unlocked folder switch. Off keeps them in Upriv. On is a folder on this computer; apps of the account that opened the vault that can see that path can read the files, and other accounts cannot, apart from Windows' administrators. No separate copy-out block | P1 |
 | RF-52b | **Sensitive clipboard & timed auto-clear:** text copied in a vault's file manager (`vault_fs_clipboard_write`) and passwords copied from a filled password field (`clipboard_write_sensitive`) go on the system clipboard with the system's sensitive mark where the system lets Upriv write it (Windows: kept out of clipboard history, cloud sync, and clipboard monitors; Linux: kept out of clipboard managers' history; Android 13 and later: dots in the copy preview). Per-vault `[clipboard]` settings (`enabled`, default `true`; `clear_minutes`, default `2`, 1–1440) clear a vault's copy automatically after the configured time; turning it off disables only the timer while closing the vault always clears its copy. Passwords copied from password fields always clear automatically after `[passwords].clipboard_clear_seconds` (10–600 s, default 120 s; always enabled) and when Upriv quits on desktop. Clearing happens only while the clipboard still holds that copy, and re-checks on desktop wake and Android foreground return. Elsewhere (macOS, Expo Go) copies work unmarked without auto-clear. Copies the OS makes on its own (press and hold on Android, PDF selection on Android) stay as the OS makes them. Help, System settings → Passwords, and vault settings state platform limitations plainly | P1 |
-| RF-53 | **Lock = close** for both modes → **`closed`** (`store/` at rest). **`upriv_plain`** also wipes its unlocked folder. | P0 |
+| RF-53 | **Lock = close** for both modes → **`closed`** (`store/` at rest). **`plain_text`** also wipes its unlocked folder. | P0 |
 | RF-53b | **`persistence.json`:** what the last close recorded; it never marks a vault open. Session is runtime: `"open" \| "closing" \| "recovery"`. UI `vault.status.unlocked` = runtime only | P0 |
 | RF-53c | Lock UI is **`action.lock` / `action.close` only** | P0 |
 | RF-54 | **Lockfile** `runtime/<id>.lock` on vault open; a second open in another process waits, queued and stoppable, until that process lets go; other work on the vault refuses meanwhile | P1 |
@@ -316,7 +317,7 @@ At rest the vault body is **`store/`** (`header/vault.header`, `header/vault.hea
 
 1. No active session (lockfile gone)
 2. Ciphertext lives in `vaults/<id>/store/`
-3. `upriv_plain` unlocked folder wiped if that mode was used
+3. `plain_text` unlocked folder wiped if that mode was used
 
 **During `open`:** write-through puts each write's ciphertext in `store/` at once and seals it on `fsync`, with any other change, or within about 2 s (RF-49b). UI state = **`vault.status.unlocked`** (runtime).
 
@@ -336,23 +337,23 @@ At rest the vault body is **`store/`** (`header/vault.header`, `header/vault.hea
 
 ### 3.3.1 Threat: sensitive traces on disk
 
-While a vault is **open**, plaintext exists only in **session RAM** (desktop: FUSE/WinFsp; mobile: in-app file manager). On ordinary disk, default mode `encrypted_dir` persists **ciphertext in `store/`** only. Close flushes the session into `store/` (lock = close). Export `.zip` of `store/`, portable `.7z`, or plain-text `.zip` is a **separate** user action; the exported file is not kept in the data folder.
+While a vault is **open**, plaintext exists only in **session RAM** (desktop: FUSE/WinFsp; mobile: in-app file manager). On ordinary disk, default mode `encrypted` persists **ciphertext in `store/`** only. Close flushes the session into `store/` (lock = close). Export `.zip` of `store/`, portable `.7z`, or plain-text `.zip` is a **separate** user action; the exported file is not kept in the data folder.
 
 | Mitigated in v1 | Outside app control |
 |----------------|-------------------------|
-| No persistent plaintext folder in `encrypted_dir` | OS swap/hibernation |
+| No persistent plaintext folder in `encrypted` | OS swap/hibernation |
 | `store/` always encrypted at rest | External app cache/temp |
 | File and folder names encrypted in the store (AES-SIV index; opaque `data/` blobs — forensic tools cannot map blobs to logical paths without the password) | Registry metadata still visible (`display_name`, vault folder id) |
 | Password stays in session RAM and is never written to disk | Compromised host (keylogger) |
 | Export streams logical content or copies ciphertext; never stages a decrypted tree | Last write if power loss during write |
-| Close of `upriv_plain` overwrites the plaintext folder, then removes it | Old encrypted versions on SSD; file bytes after the person chooses Close now (RF-42b) |
+| Close of `plain_text` overwrites the plaintext folder, then removes it | Old encrypted versions on SSD; file bytes after the person chooses Close now (RF-42b) |
 | Deleted files, old versions of edited files, and old backups lose what opens them, even with the password or a copy of the key (Overwriting, RF-44b) | Copies an SSD, a phone, or a file system keeps internally; what the vault let go of in Don't overwrite; what Close now removed with no overwrite; the backups the person keeps |
 | Stored file sizes rounded so no exact size shows (Hide file sizes) | The number of files, their dates, each file's rounded size |
 | Swap minimization (RF-51) | 100% anti-swap on all OSes (platform limitation) |
 
 **Encrypted traces on SSD:** do not expose content without the password; with Overwrite the keys, what the vault lets go of does not open even with it. Old ciphertext copies an SSD keeps internally may remain — acceptable for confidentiality, document in UI.
 
-**Exception mode `upriv_plain`:** plaintext unlocked folder on HD **while open**; mitigation = UI warning + overwrite of that folder on close (RF-41–44), and a record that keeps the folder tracked until it is wiped, proven gone, or forgotten by the person. Never use that path as a helper for `encrypted_dir`.
+**Exception mode `plain_text`:** plaintext unlocked folder on HD **while open**; mitigation = UI warning + overwrite of that folder on close (RF-41–44), and a record that keeps the folder tracked until it is wiped, proven gone, or forgotten by the person. Never use that path as a helper for `encrypted`.
 
 ### 3.5 Platforms
 
@@ -388,8 +389,8 @@ The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8,
 |----|-----------|------------|
 | RF-A01 | App installed via APK (a copy kept on the HD, or another source) | P0 |
 | RF-A02 | First run: confirm Documents via **SAF** (`ACTION_OPEN_DOCUMENT_TREE`) and create `Documents/Upriv` inside the grant, or pick another folder; persist with `takePersistableUriPermission` | P0 |
-| RF-A03 | Identify vault-root by `.upriv/settings.toml`; identify a vault by `.upriv/vaults/<id>/` (`store/` at rest) | P0 |
-| RF-A04 | Encrypted open creates no folder. `upriv_plain` puts its plaintext folder at the chosen place **on the vault volume**, never in the private app folder | P0 |
+| RF-A03 | Identify data folder by `.upriv/settings.toml`; identify a vault by `.upriv/vaults/<id>/` (`store/` at rest) | P0 |
+| RF-A04 | Encrypted open creates no folder. `plain_text` puts its plaintext folder at the chosen place **on the vault volume**, never in the private app folder | P0 |
 | RF-A05 | The **in-app file manager** is the editor. **Open unlocked folder** and the folder buttons hand a folder to the system Files app (chooser) | P0 |
 | RF-A06 | Same open/close/recovery cycle as desktop | P0 |
 | RF-A07 | Remember the data folder grant in the private app folder — **outside** the vault folder | P1 |
@@ -404,9 +405,9 @@ The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8,
 |-------|----------------|
 | Install | Tap APK → Package Installer → app in launcher |
 | Link folder | Once: confirm Documents (Upriv creates `Upriv` inside) or pick another folder |
-| Open | Password → in-app file manager; plaintext only in RAM (`encrypted_dir`) |
+| Open | Password → in-app file manager; plaintext only in RAM (`encrypted`) |
 | Edit | In-app file manager |
-| Close | Flush the session into `store/`; `upriv_plain` wipes its folder |
+| Close | Flush the session into `store/`; `plain_text` wipes its folder |
 
 **Accepted product limitations**
 
@@ -505,7 +506,7 @@ Opened by **`action.settings`** on vault row.
 | RF-UI-14 | Vault settings modal exposes **`order`** field under `[vault]` (alternative to drag-and-drop) | P1 |
 | RF-UI-15 | Vault settings: **Save** only when dirty (with confirm); close/backdrop/Esc with unsaved edits → confirm **discard all and close**; field visibility per SDD §3.2.3a | P1 |
 | RF-UI-16 | Minimized file-manager dock: expand/collapse toggle persists `[ui] file_manager_dock_expanded` on each open/close of the dock list; **not** a System settings field (SDD §3.1) | P1 |
-| RF-UI-17 | **Storage mode warnings:** `warning.encrypted_dir_ram` / `warning.upriv_plain` | P0 |
+| RF-UI-17 | **Storage mode warnings:** `warning.encrypted_ram` / `warning.plain_text` | P0 |
 | RF-UI-18 | **File manager — Save in the menus:** Save on a file with unsaved changes (explorer menu, tab menu, the phone's row menu); Save all ({count}) on a folder, a group, and the tab menu while 2 or more tabs are unsaved; each runs the same save as Ctrl+S | P1 |
 | RF-UI-19 | **File manager — group selection:** several explorer rows selected at once, as in VS Code on desktop (Ctrl/⌘, Shift, arrows, Ctrl/⌘+A, Esc, Delete) and through a selection mode with checkboxes on the phone; a group's menu (Save all, Send to folder / Remove from folder, Copy paths, Delete) and a group's drag act on its top-most items in one call and one seal; the group lives in RAM only (SDD §9.5) | P1 |
 | RF-UI-20 | **File manager — PDF tabs:** a `.pdf` opens as pages read by range in RAM (pdf.js; on the phone in a WebView with no cache or file access), never written to a file, with no Save or Print of the viewer's own; page {page} of {count}, zoom, Fit width, text selection and copy; the PDF's own password asked in the pane and kept only by the viewer; each PDF's page and zoom kept per file. No search, outline, clickable links, forms, or print (SDD §9.5) | P1 |
@@ -527,8 +528,8 @@ The password string stays in the app after a successful unlock, until lock or qu
 
 **Warnings:**
 
-- **RAM capacity:** show **`warning.encrypted_dir_ram`** when `encrypted_dir` (the Storage screen + create wizard). Insufficient memory → open/edit/close may fail (no silent spill to plaintext disk).
-- **`upriv_plain`:** show **`warning.upriv_plain`** (plaintext while open); radio badge **not recommended**. Lock starts the close immediately and does not ask for the password.
+- **RAM capacity:** show **`warning.encrypted_ram`** when `encrypted` (the Storage screen + create wizard). Insufficient memory → open/edit/close may fail (no silent spill to plaintext disk).
+- **`plain_text`:** show **`warning.plain_text`** (plaintext while open); radio badge **not recommended**. Lock starts the close immediately and does not ask for the password.
 
 ---
 
@@ -555,11 +556,11 @@ The password string stays in the app after a successful unlock, until lock or qu
         └── backups/<stamp>-<id>.zip        # Stored zip of store/ in <id>/ + .upriv-meta/ (pins in backups/saves/)
 ```
 
-**Clean root:** the user sees the portable app files (when used), `upriv-unlocked/` while a vault is open beside the data folder, and `.upriv/`; everything else is under `.upriv/`. Folders Upriv makes inside a folder the person added start with `upriv-` (`upriv-unlocked`, `upriv-backups`, `upriv-<id>-backups`). Passwords are never stored.
+**Clean data folder:** the user sees the portable app files (when used), `upriv-unlocked/` while a vault is open beside the data folder, and `.upriv/`; everything else is under `.upriv/`. Folders Upriv makes inside a folder the person added start with `upriv-` (`upriv-unlocked`, `upriv-backups`, `upriv-<id>-backups`). Passwords are never stored.
 
 **Desktop:** working folder = contains `.upriv/settings.toml`.
 
-**Android:** vault identified by **SAF URI** of root folder; app installed separately from APK.
+**Android:** the data folder is identified by the **SAF URI** of its tree; app installed separately from APK.
 
 ---
 
@@ -600,10 +601,10 @@ The password string stays in the app after a successful unlock, until lock or qu
 | Swap leaks session | RF-51 (minimize; document limit) |
 | External apps read an open folder | An encrypted vault with no unlocked folder keeps its files in Upriv (RF-52) |
 | Copied text or passwords stay on the clipboard | Marked sensitive where the system allows; cleared on timer (per-vault `[clipboard]` or global `[passwords].clipboard_clear_seconds`), vault close, and desktop quit while still in place (RF-52b) |
-| Plaintext traces after `upriv_plain` | Close overwrites the folder before removing it (RF-41–44); SSD/flash limits are documented |
+| Plaintext traces after `plain_text` | Close overwrites the folder before removing it (RF-41–44); SSD/flash limits are documented |
 | Two PCs on same USB | RF-54 lockfile + warning |
 | External 7-Zip vs in-app export | Do not spawn `7zz`; pack with `sevenz-rust2` |
-| Very large vault / insufficient RAM | UI documents limits (`warning.encrypted_dir_ram`); split vaults; or **`upriv_plain`** |
+| Very large vault / insufficient RAM | UI documents limits (`warning.encrypted_ram`); split vaults; or **`plain_text`** |
 | Android: OTG disconnected with vault open | Recovery; UI warnings |
 | Android: Intent doesn't open folder in some manager | Chooser + document tested apps |
 | Android: storage scope | SAF mandatory |
@@ -615,9 +616,9 @@ The password string stays in the app after a successful unlock, until lock or qu
 
 ### MVP (v0.1)
 - **Linux + Windows desktop** (first implementation)
-- **Storage modes (UI):** `encrypted_dir` (default), `upriv_plain` — warnings per §1.6
-- `encrypted_dir` flow: `store/` → in-app file manager, then the virtual unlocked folder → close → flush `store/`
-- `upriv_plain` flow: `store/` → plaintext unlocked folder → close → `store/` + wipe that folder
+- **Storage modes (UI):** `encrypted` (default), `plain_text` — warnings per §1.6
+- `encrypted` flow: `store/` → in-app file manager, then the virtual unlocked folder → close → flush `store/`
+- `plain_text` flow: `store/` → plaintext unlocked folder → close → `store/` + wipe that folder
 - Compression presets for `.7z` export (none/low/medium/high → RF-31b)
 - `settings.toml` + defaults
 - Basic recovery + `persistence.json` (RF-47–48)
@@ -637,7 +638,7 @@ The password string stays in the app after a successful unlock, until lock or qu
 ### v0.4 — Android
 - React Native + `upriv-ffi` (UniFFI); single APK bundles UI, bridge, and `libupriv_ffi.so`
 - Storage-access data folder: Documents/Upriv, or a picked folder (OTG HD included)
-- In-app file manager; `upriv_plain` folder at the chosen place
+- In-app file manager; `plain_text` folder at the chosen place
 - Open/close vault; OTG recovery
 - Open a folder in the system Files app
 - Documented Plan B (ZArchiver + exported `{display_name}-sevenzip.7z`)
@@ -672,7 +673,7 @@ Upriv = **vault UX** + **universal 7z container**.
 |-------------|---------|-------|----------------|
 | **`store`** | — | Ciphertext at rest | `vaults/<id>/store/` |
 | **`session`** | `layer.session` | Active logical view (mount + RAM) | virtual unlocked folder |
-| **`plain`** | `layer.plain` | `upriv_plain` only: files in plaintext on disk while open | real unlocked folder from the vault's list |
+| **`plain`** | `layer.plain` | `plain_text` only: files in plaintext on disk while open | real unlocked folder from the vault's list |
 
 Open: **`store` → `session`** (or **`plain`**). Close: flush back to **`store`**.
 
@@ -680,8 +681,8 @@ The storage mode (sealed in the index, copied to `[storage] mode` in TOML):
 
 | Mode | Layers used |
 |------|-------------|
-| `encrypted_dir` | `store` + `session` (default) |
-| `upriv_plain` | `store` + `plain` |
+| `encrypted` | `store` + `session` (default) |
+| `plain_text` | `store` + `plain` |
 
 Suggested Rust modules: `upriv_core::store`, `::session`, `::plain`.
 
@@ -689,19 +690,20 @@ Suggested Rust modules: `upriv_core::store`, `::session`, `::plain`.
 
 | Term | Definition |
 |-------|-----------|
-| Vault / vault-root | Folder `<vault-root>` with standardized layout (not the vault itself) |
+| Data folder | The folder that holds `.upriv`, with a standardized layout (not a vault itself). Upriv uses one at a time, "the data folder"; the plural names only several of them, such as the choices of the data folder list |
+| **Data folder list** | The data folders each device may use, one device group per device, in `.upriv-data-folders.toml` in the app home. The UI says "the list of data folders"; code and docs say "the data folder list" (`DataFolderList`) |
 | **`store`** | Ciphertext at rest — `vaults/<id>/store/` |
-| **`session`** | Virtual mount + keys in RAM (`encrypted_dir`) |
-| **`plain`** | Plaintext unlocked folder on disk while `upriv_plain` is open |
+| **`session`** | Virtual mount + keys in RAM (`encrypted`) |
+| **`plain`** | Plaintext unlocked folder on disk while `plain_text` is open |
 | **Unlocked folder** | The folder on a device where an open vault's files appear to other apps: `{folder}/upriv-unlocked/{vault name}` |
 | **Workspace** | The in-app file manager's working area for one vault (open tabs, expanded folders, unsaved edits, view choices, where each audio or video file was), kept in `.upriv-workspace.json` |
 | **Device group** | What one folder list keeps for one device: its system, rows, and selection. The screen names the device by its system and the first 5 characters of its ID |
 | Close vault | Flush session into `store/` → unmount → zeroize RAM |
 | `open` | Active `session` (runtime) |
 | `closed` | `store/` at rest |
-| Export | Separate action: `.zip` of `store/` (Recommended), `.7z`, or plain-text `.zip` (Insecure) |
+| Export | Separate action: `.zip` of `store/` (Recommended), `.7z`, or plain-text `.zip` (Insecure, only with durable recovery support) |
 | SAF | Storage Access Framework (Android) |
-| Vault URI | `content://` reference to vault root on Android |
+| Data folder tree | `content://` tree of the data folder's grant on Android |
 
 ---
 

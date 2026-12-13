@@ -4,8 +4,8 @@
 |------|---------|
 | **[`AGENT.md`](AGENT.md)** | Full project context for coding agents (stack, rules, PRD/SDD map, commands) |
 | **[`GIT.md`](GIT.md)** | Commits, branches, PRs, **human-only Git authorship** — read before any git write |
-| **[`SECURITY-PLAINTEXT.md`](SECURITY-PLAINTEXT.md)** | **Ship blocker** — no durable plaintext on disk in `encrypted_dir`; what not to port from `temp/` |
-| **[`SECURITY-CRYPTO.md`](SECURITY-CRYPTO.md)** | Store crypto + rest layout — Argon2id + HKDF + XChaCha20-Poly1305; `.7z` export only; two storage modes (`encrypted_dir` / `upriv_plain`) |
+| **[`SECURITY-PLAINTEXT.md`](SECURITY-PLAINTEXT.md)** | **Ship blocker** — no durable plaintext on disk in `encrypted`; what not to port from `temp/` |
+| **[`SECURITY-CRYPTO.md`](SECURITY-CRYPTO.md)** | Store crypto + rest layout — Argon2id + HKDF + XChaCha20-Poly1305; `.7z` export only; two storage modes (`encrypted` / `plain_text`) |
 | **[`rules/`](rules/)** | Always-on short rules: greenfield (no legacy, no dead code), `temp/` isolation (never link `temp/` or audit IDs in tracked code), no plaintext on disk, store crypto, operation durations, Info modals sync, radio choices, reading Upriv's own files, Git |
 
 **Single source of truth.** Tool entry points only point here — edit `.agent/`, never them:

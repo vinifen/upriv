@@ -22,7 +22,7 @@ use crate::config::tolerant::{FileKind, Version};
 use crate::config::too_new::log_met;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::store::{
     probe_kdf_cost, read_logical_file, KdfCost, VaultIndex, INTERNAL_WORKSPACE_FILE, META_DIR,
     VAULT_FS_MAX_INLINE_BYTES,
@@ -293,7 +293,7 @@ impl ImportExtras<'_> {
     /// note. A kept layout is the person's own, so no welcome goes over it.
     pub(crate) fn seal(
         &self,
-        root: &VaultRoot,
+        root: &DataFolder,
         vault_id: &str,
         layout: Option<Zeroizing<Vec<u8>>>,
     ) -> Result<()> {

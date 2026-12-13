@@ -41,8 +41,8 @@ export function useBackupService(): AppServices["backups"] {
   return useServices().backups;
 }
 
-export function useDataFolderService(): AppServices["dataFolder"] {
-  return useServices().dataFolder;
+export function useDataFolderExportService(): AppServices["dataFolderExport"] {
+  return useServices().dataFolderExport;
 }
 
 export function useJobService(): AppServices["jobs"] {
@@ -81,8 +81,8 @@ export function useFolderListService(): AppServices["folderLists"] {
   return useServices().folderLists;
 }
 
-export function useVaultRootService(): AppServices["vaultRoot"] {
-  return useServices().vaultRoot;
+export function useDataFolderService(): AppServices["dataFolder"] {
+  return useServices().dataFolder;
 }
 
 /** Core's set of files a newer Upriv wrote, as the latest answer carried it. */

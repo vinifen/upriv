@@ -9,6 +9,7 @@ import {
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
+  plainZipDestinationAvailable,
   vaultExportPending,
   vaultExportToast,
 } from "..";
@@ -77,6 +78,13 @@ describe("vaultExportToast", () => {
     );
     expect(toast.durationMs).toBe(VAULT_EXPORT_UNREADABLE_TOAST_MS);
   });
+});
+
+it("refuses a plain ZIP before asking for a password on a tree-only picker", () => {
+  expect(plainZipDestinationAvailable("", true)).toBe(false);
+  expect(plainZipDestinationAvailable("content://provider/tree/Downloads", false)).toBe(false);
+  expect(plainZipDestinationAvailable("/media/usb", true)).toBe(true);
+  expect(plainZipDestinationAvailable("", false)).toBe(true);
 });
 
 describe("vaultExportPending", () => {
@@ -240,17 +248,17 @@ describe("vaultCanExport", () => {
     expect(
       vaultCanExport(
         vaultListItemFixture({
-          storageMode: "encrypted_dir",
+          storageMode: "encrypted",
           session: "open",
         }),
       ),
     ).toBe(false);
   });
 
-  it("allows upriv_plain vaults", () => {
-    expect(
-      vaultCanExport(vaultListItemFixture({ storageMode: "upriv_plain", session: null })),
-    ).toBe(true);
+  it("allows plain_text vaults", () => {
+    expect(vaultCanExport(vaultListItemFixture({ storageMode: "plain_text", session: null }))).toBe(
+      true,
+    );
   });
 
   it("blocks closing vaults", () => {

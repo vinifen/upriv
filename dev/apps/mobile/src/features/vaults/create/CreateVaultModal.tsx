@@ -70,7 +70,7 @@ export function CreateVaultModal({
   const {
     settings: appSettings,
     showHiddenVaultsSession,
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
   } = useAppSettingsContext();
   const deviceInfo = useDeviceInfo(useDeviceService());
   const here = useMemo(() => hereDevice(deviceInfo), [deviceInfo]);
@@ -84,11 +84,11 @@ export function CreateVaultModal({
     [here, appSettings.unlocked_folders],
   );
 
-  const reportImportVaultRootFailure = useCallback(
+  const reportImportDataFolderFailure = useCallback(
     (error: unknown) => {
-      void reportVaultRootIntegrityFailure(error);
+      void reportDataFolderIntegrityFailure(error);
     },
-    [reportVaultRootIntegrityFailure],
+    [reportDataFolderIntegrityFailure],
   );
 
   const includeHidden = appSettings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
@@ -134,7 +134,7 @@ export function CreateVaultModal({
     stopJob: (job) => jobService.stop(job, "user"),
     readImportPackageSettings: (importFile) =>
       createVaultService.readImportPackageSettings(importFile),
-    onVaultRootFailure: reportImportVaultRootFailure,
+    onDataFolderFailure: reportImportDataFolderFailure,
   });
   importPathRef.current = wizard.draft.importFilePath;
 

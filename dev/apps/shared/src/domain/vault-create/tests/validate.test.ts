@@ -573,7 +573,7 @@ describe("canSubmitCreateVault", () => {
     expect(validateCreateVaultStep("advanced", on, [], [], phone)).toEqual([]);
     const plain = {
       ...on,
-      storage: { mode: "upriv_plain" as const, plain_files: "chosen" as const },
+      storage: { mode: "plain_text" as const, plain_files: "chosen" as const },
     };
     expect(validateCreateVaultStep("advanced", plain, [], [], lists())).toEqual([]);
   });
@@ -584,9 +584,9 @@ describe("canSubmitCreateVault", () => {
     expect(validateCreateVaultStep("advanced", draft, [], [], lists(appOn))).toEqual([]);
   });
 
-  it("allows upriv_plain on the advanced step", () => {
+  it("allows plain_text on the advanced step", () => {
     const draft = createVaultDraftFixture([], {
-      storage: { mode: "upriv_plain", plain_files: "chosen" },
+      storage: { mode: "plain_text", plain_files: "chosen" },
     });
     expect(validateCreateVaultStep("advanced", draft, [])).toEqual([]);
     expect(canSubmitCreateVault(draft, [])).toBe(true);

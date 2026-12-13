@@ -7,8 +7,8 @@ import {
   type DataFolderListView,
   type DeviceService,
   type VaultListItem,
-  type VaultRootResolveResult,
-  type VaultRootService,
+  type DataFolderResolveResult,
+  type DataFolderService,
 } from "@upriv/shared";
 import { useSystemInfoData } from "@upriv/shared/react";
 
@@ -17,7 +17,7 @@ function vaultItem(id: string, session: VaultListItem["session"] = null): VaultL
     id,
     displayName: id,
     session,
-    storageMode: "encrypted_dir",
+    storageMode: "encrypted",
     lastAccessedWhen: "—",
     lastAccessedAt: "2026-01-01T00:00:00.000Z",
   };
@@ -31,13 +31,12 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function foundRoot(rootPath = "/data"): VaultRootResolveResult {
+function foundRoot(rootPath = "/data"): DataFolderResolveResult {
   return { status: "found", rootPath, source: "default", fileNotices: [], tooNew: [] };
 }
 
-const DATA_FOLDERS: DataFolderListView = {
+const DATA_FOLDER_LIST: DataFolderListView = {
   groups: {},
-  osNames: {},
   defaultFolder: "/home",
   explicit: null,
 };
@@ -47,22 +46,22 @@ const DATA_FOLDERS: DataFolderListView = {
  * files renamed aside; Info calls nothing else.
  */
 function rootService(
-  resolve: VaultRootService["resolve"],
-  size: VaultRootService["size"] = async () => 1024,
-  quarantinedFiles: VaultRootService["quarantinedFiles"] = async () => [],
-): VaultRootService {
+  resolve: DataFolderService["resolve"],
+  size: DataFolderService["size"] = async () => 1024,
+  quarantinedFiles: DataFolderService["quarantinedFiles"] = async () => [],
+): DataFolderService {
   const unused = async (): Promise<never> => {
     throw new Error("Info does not call this");
   };
   return {
     resolve,
-    list: async () => DATA_FOLDERS,
+    list: async () => DATA_FOLDER_LIST,
     size,
     quarantinedFiles,
     status: unused,
     apply: unused,
     search: unused,
-    suggestedCustomRootPath: unused,
+    suggestedPath: unused,
     pickFolder: unused,
   };
 }
@@ -75,12 +74,12 @@ describe("useSystemInfoData", () => {
     versionOffline: true,
   });
   const deviceService: DeviceService = {
-    info: async () => ({ id: "a".repeat(32), system: "linux", os: "Ubuntu 24.04.5 LTS" }),
+    info: async () => ({ id: "a".repeat(32), system: "linux" }),
   };
 
   it("does not refetch when vaults is a new array with the same inventory counts", async () => {
     let resolveCount = 0;
-    const vaultRootService = rootService(async () => {
+    const dataFolderService = rootService(async () => {
       resolveCount += 1;
       return foundRoot();
     });
@@ -92,9 +91,9 @@ describe("useSystemInfoData", () => {
           vaults,
           groups: [],
           settings,
-          vaultRootService,
+          dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),
@@ -102,7 +101,7 @@ describe("useSystemInfoData", () => {
     );
 
     await waitFor(() => {
-      expect(result.current.snapshot?.dataFolders?.defaultFolder).toBe("/home");
+      expect(result.current.snapshot?.dataFolderList?.defaultFolder).toBe("/home");
     });
     expect(resolveCount).toBe(1);
     expect(result.current.snapshot?.root).toEqual(foundRoot());
@@ -116,8 +115,8 @@ describe("useSystemInfoData", () => {
   });
 
   it("shows the version and the device before the data folder answers", async () => {
-    const root = deferred<VaultRootResolveResult>();
-    const vaultRootService = rootService(() => root.promise);
+    const root = deferred<DataFolderResolveResult>();
+    const dataFolderService = rootService(() => root.promise);
 
     const { result } = renderHook(() =>
       useSystemInfoData({
@@ -125,9 +124,9 @@ describe("useSystemInfoData", () => {
         vaults: [vaultItem("a")],
         groups: [],
         settings,
-        vaultRootService,
+        dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -150,7 +149,7 @@ describe("useSystemInfoData", () => {
   });
 
   /** Info open or closed on `service`, as the window drives it. */
-  function infoOn(service: VaultRootService) {
+  function infoOn(service: DataFolderService) {
     return renderHook(
       ({ open }: { open: boolean }) =>
         useSystemInfoData({
@@ -158,9 +157,9 @@ describe("useSystemInfoData", () => {
           vaults: [vaultItem("a")],
           groups: [],
           settings,
-          vaultRootService: service,
+          dataFolderService: service,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),
@@ -179,7 +178,7 @@ describe("useSystemInfoData", () => {
 
     await waitFor(() => {
       expect(result.current.snapshot?.root).toEqual(foundRoot());
-      expect(result.current.snapshot?.dataFolders).toEqual(DATA_FOLDERS);
+      expect(result.current.snapshot?.dataFolderList).toEqual(DATA_FOLDER_LIST);
     });
     expect(result.current.snapshot?.dataFolderBytes).toBe("measuring");
 
@@ -273,7 +272,7 @@ describe("useSystemInfoData", () => {
 
   it("follows the list at once, with no new read", async () => {
     let resolveCount = 0;
-    const vaultRootService = rootService(async () => {
+    const dataFolderService = rootService(async () => {
       resolveCount += 1;
       return foundRoot();
     });
@@ -285,9 +284,9 @@ describe("useSystemInfoData", () => {
           vaults,
           groups: [],
           settings,
-          vaultRootService,
+          dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),
@@ -305,7 +304,7 @@ describe("useSystemInfoData", () => {
   });
 
   it("excludes hidden vaults from vaultsOpen and lastOpenedVault when show-hidden is off", async () => {
-    const vaultRootService = rootService(async () => foundRoot());
+    const dataFolderService = rootService(async () => foundRoot());
 
     const hiddenOpen: VaultListItem = { ...vaultItem("secret", "open"), hidden: true };
     const visibleOpen = vaultItem("notes", "open");
@@ -321,9 +320,9 @@ describe("useSystemInfoData", () => {
           vaults: [hiddenOpen, visibleOpen],
           groups: [],
           settings: settingsWithLast,
-          vaultRootService,
+          dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
           showHiddenVaults,
@@ -345,14 +344,14 @@ describe("useSystemInfoData", () => {
     expect(result.current.snapshot?.inventory.vaultsOpen).toBe(1);
   });
 
-  it("clears the snapshot on vault-root A/B so Info does not keep stale found paths", async () => {
+  it("clears the snapshot on data folder A/B so Info does not keep stale found paths", async () => {
     let resolveCount = 0;
-    const vaultRootService = rootService(() => {
+    const dataFolderService = rootService(() => {
       resolveCount += 1;
       if (resolveCount === 1) {
         return Promise.resolve(foundRoot());
       }
-      return Promise.reject(new RpcError("vault_root_not_found", "gone"));
+      return Promise.reject(new RpcError("data_folder_not_found", "gone"));
     });
 
     const { result } = renderHook(() =>
@@ -361,9 +360,9 @@ describe("useSystemInfoData", () => {
         vaults: [vaultItem("a")],
         groups: [],
         settings,
-        vaultRootService,
+        dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -378,11 +377,11 @@ describe("useSystemInfoData", () => {
       expect(result.current.loadError).toBe(true);
     });
     expect(result.current.snapshot).toBeNull();
-    expect(result.current.loadFailure).toMatchObject({ code: "vault_root_not_found" });
+    expect(result.current.loadFailure).toMatchObject({ code: "data_folder_not_found" });
   });
 
-  it("clears the snapshot on SAF epoch codes the same way as vault-root A/B", async () => {
-    const vaultRootService = rootService(async () =>
+  it("clears the snapshot on SAF epoch codes the same way as data folder A/B", async () => {
+    const dataFolderService = rootService(async () =>
       Promise.reject(new RpcError("saf_unauthorized", "grant gone")),
     );
 
@@ -392,9 +391,9 @@ describe("useSystemInfoData", () => {
         vaults: [vaultItem("a")],
         groups: [],
         settings,
-        vaultRootService,
+        dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -408,7 +407,7 @@ describe("useSystemInfoData", () => {
   });
 
   it("treats a selected data folder that does not answer as gone (not a stale Info snapshot)", async () => {
-    const vaultRootService = rootService(async () => ({
+    const dataFolderService = rootService(async () => ({
       status: "selected_failed",
       choice: { kind: "row", number: 1, name: "USB" },
       reason: "missing",
@@ -423,9 +422,9 @@ describe("useSystemInfoData", () => {
         vaults: [vaultItem("a")],
         groups: [],
         settings,
-        vaultRootService,
+        dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -435,12 +434,12 @@ describe("useSystemInfoData", () => {
       expect(result.current.loadError).toBe(true);
     });
     expect(result.current.snapshot).toBeNull();
-    expect(result.current.loadFailure).toMatchObject({ code: "vault_root_not_found" });
+    expect(result.current.loadFailure).toMatchObject({ code: "data_folder_not_found" });
   });
 
   it("does not refetch when settings is a new object with the same Info fields", async () => {
     let resolveCount = 0;
-    const vaultRootService = rootService(async () => {
+    const dataFolderService = rootService(async () => {
       resolveCount += 1;
       return foundRoot();
     });
@@ -452,9 +451,9 @@ describe("useSystemInfoData", () => {
           vaults: [vaultItem("a")],
           groups: [],
           settings: nextSettings,
-          vaultRootService,
+          dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),

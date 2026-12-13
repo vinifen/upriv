@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::registry::DeviceRegistry;
 #[cfg(test)]
 use crate::config::tolerant::FileRead;
 use crate::config::tolerant::{
@@ -15,8 +16,7 @@ use crate::error::{Result, UprivError};
 use crate::folder_list::backup::AppBackupFolders;
 use crate::folder_list::model::prepare_groups;
 use crate::folder_list::unlocked::AppUnlockedFolders;
-use crate::os_name::OsNames;
-use crate::paths::VAULT_ROOT_SETTINGS_REL;
+use crate::paths::DATA_FOLDER_SETTINGS_REL;
 
 use super::types::{
     AppSectionSettings, AppSettings, LoggingSettings, PasswordSettings, UiSettings,
@@ -31,8 +31,8 @@ pub(super) struct SettingsToml {
     pub(super) app: AppToml,
     pub(super) unlocked_folders: AppUnlockedFolders,
     pub(super) backups: AppBackupFolders,
-    #[serde(skip_serializing_if = "OsNames::is_empty")]
-    pub(super) os_names: OsNames,
+    #[serde(skip_serializing_if = "DeviceRegistry::is_empty")]
+    pub(super) devices: DeviceRegistry,
 }
 
 /// The `format_version` of `settings.toml`.
@@ -44,9 +44,10 @@ const BACKUP_DEVICES: &str = "backups.devices";
 impl FileShape for SettingsToml {
     const FILE: FileKind = FileKind::Settings;
     const FORMAT_VERSION: u32 = SETTINGS_FORMAT_VERSION;
-    const DATA_MAPS: &'static [&'static str] = &[UNLOCKED_DEVICES, BACKUP_DEVICES, "os_names"];
+    const DATA_MAPS: &'static [&'static str] = &[UNLOCKED_DEVICES, BACKUP_DEVICES, "devices"];
 
     fn prepare(tree: &mut toml::Table, fixes: &mut Fixes) {
+        super::registry::prepare(tree, fixes);
         prepare_groups(tree, UNLOCKED_DEVICES, fixes);
         prepare_groups(tree, BACKUP_DEVICES, fixes);
     }
@@ -108,7 +109,7 @@ impl SettingsToml {
             },
             unlocked_folders: self.unlocked_folders,
             backups: self.backups,
-            os_names: self.os_names,
+            devices: self.devices,
         }
     }
 }
@@ -366,7 +367,7 @@ const SETTINGS_TITLE: &str = "# Upriv settings of this data folder.";
 /// clears the pointer.
 pub(crate) fn serialize_settings_toml_str(settings: &AppSettings) -> Result<String> {
     let last_opened_vault = settings.app.last_opened_vault.trim().to_string();
-    let file = SettingsToml {
+    let mut file = SettingsToml {
         ui: ui_toml_from_settings(&settings.ui),
         passwords: passwords_toml_from_settings(&settings.passwords),
         logging: LoggingToml {
@@ -378,8 +379,10 @@ pub(crate) fn serialize_settings_toml_str(settings: &AppSettings) -> Result<Stri
         app: AppToml { last_opened_vault },
         unlocked_folders: settings.unlocked_folders.clone(),
         backups: settings.backups.clone(),
-        os_names: settings.os_names.clone(),
+        devices: settings.devices.clone(),
     };
+    file.unlocked_folders.devices.store_paths()?;
+    file.backups.devices.store_paths()?;
     let body = toml::to_string_pretty(&file).map_err(|error| {
         UprivError::Io(std::io::Error::other(format!(
             "serialize settings.toml: {error}"
@@ -411,13 +414,13 @@ fn inject_unlocked_section_comments(body: &str) -> String {
 
 /// Write the whole `settings.toml` from `settings`.
 pub(super) fn write_settings_toml_only(root: &Path, settings: &AppSettings) -> Result<()> {
-    let path = root.join(VAULT_ROOT_SETTINGS_REL);
+    let path = root.join(DATA_FOLDER_SETTINGS_REL);
     let contents = serialize_settings_toml_str(settings)?;
     // Mid-session: if `.upriv` was deleted, fail — never recreate it via create_dir_all.
     // First-time init already created `.upriv/` before this write (settings may not exist yet).
     let upriv = root.join(".upriv");
     if !upriv.host_is_dir() {
-        return Err(UprivError::VaultRootNotFound(path.clone()));
+        return Err(UprivError::DataFolderNotFound(path.clone()));
     }
     crate::paths::write_bytes_atomic_existing_parent(&path, contents.as_bytes())
 }

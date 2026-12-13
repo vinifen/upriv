@@ -5,7 +5,7 @@
 //!   no vault id is renamed to the id it slugs to), and the vault's group,
 //!   last-opened pointer, `persistence.json`, and `state.json` records follow
 //!   that id.
-//! - A missing `config.toml` is written with the defaults: `encrypted_dir`,
+//! - A missing `config.toml` is written with the defaults: `encrypted`,
 //!   its unlocked folder off. One that cannot be salvaged is
 //!   quarantined as `config.toml.corrupt.<stamp>` first, and the defaults
 //!   written in its place keep the `[deleting]` or `[importing]` mark its text
@@ -32,7 +32,7 @@ use crate::config::vault_config::{
 use crate::config::{known_vault_ids, remap_grouped_vault_id, save_vault_config};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, slug_id_is_valid, VaultRoot, STORE_DIR_NAME};
+use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
 use crate::session::{
     ensure_data_folder_export_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_registry_lock,
@@ -46,7 +46,7 @@ use super::persistence::{
 /// back to the list. Returns where it is now (its name may have changed) and
 /// the config written for it; `None` leaves it as it is, out of this listing.
 pub(super) fn recover_vault_dir(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_dir: &Path,
 ) -> Option<(PathBuf, VaultConfig)> {
     if !idle_store(vault_dir) {
@@ -96,9 +96,11 @@ pub(super) fn recover_vault_dir(
 }
 
 pub(crate) fn idle_store(vault_dir: &Path) -> bool {
-    holds_store(vault_dir)
-        && !super::unfinished::has_creating_marker(vault_dir)
-        && !in_use(vault_dir)
+    readable_store(vault_dir) && !in_use(vault_dir)
+}
+
+pub(crate) fn readable_store(vault_dir: &Path) -> bool {
+    holds_store(vault_dir) && !super::unfinished::has_creating_marker(vault_dir)
 }
 
 fn holds_store(vault_dir: &Path) -> bool {
@@ -135,7 +137,7 @@ fn written_id(file: &ConfigFile, saved: Option<&VaultPersistence>) -> Option<Str
 /// another vault's `persistence.json` lists one of the backups outside the
 /// data folder that this one's lists.
 fn is_copy(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_dir: &Path,
     dir_name: &str,
     written: Option<&str>,
@@ -149,7 +151,7 @@ fn is_copy(
 }
 
 fn shares_outside_backups(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_dir: &Path,
     saved: Option<&VaultPersistence>,
 ) -> bool {
@@ -190,7 +192,7 @@ fn outside_zips(saved: &VaultPersistence) -> HashSet<(String, String)> {
 
 /// The folder and its id: `vault_dir` when its name is a vault id, or else
 /// the folder renamed to the id its name slugs to.
-fn settle_folder(root: &VaultRoot, vault_dir: &Path, dir_name: &str) -> Result<(PathBuf, String)> {
+fn settle_folder(root: &DataFolder, vault_dir: &Path, dir_name: &str) -> Result<(PathBuf, String)> {
     if slug_id_is_valid(dir_name) {
         return Ok((vault_dir.to_path_buf(), dir_name.to_string()));
     }
@@ -277,7 +279,7 @@ fn recovered_display_name(saved: Option<&VaultPersistence>, dir_name: &str, id: 
 /// Everything that names the vault by `from` names it by `to`: its own
 /// `persistence.json`, its group, the last-opened pointer, and its records in
 /// `state.json`. Each goes on its own; one that fails is logged.
-fn follow_id(root: &VaultRoot, dir: &Path, from: &str, to: &str) {
+fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
     let persistence = load_vault_persistence(dir).and_then(|saved| match saved {
         Some(mut saved) => {
             saved.vault_id = to.to_string();

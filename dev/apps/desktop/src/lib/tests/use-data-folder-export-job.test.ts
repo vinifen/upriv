@@ -5,7 +5,7 @@ import {
   DATA_FOLDER_EXPORT_ERROR_CODES,
   JOB_ERROR_CODES,
   RpcError,
-  type DataFolderService,
+  type DataFolderExportService,
   type JobProgress,
   type JobService,
   type VaultPathWriteResult,
@@ -33,7 +33,7 @@ const written: VaultPathWriteResult = {
 
 const ZIP = "upriv-2026-10-19-101500";
 
-function service(exportTo: DataFolderService["exportTo"]): DataFolderService {
+function service(exportTo: DataFolderExportService["exportTo"]): DataFolderExportService {
   return { exportTo };
 }
 
@@ -75,7 +75,7 @@ describe("useDataFolderExportJob", () => {
 
   it("holds the job until the zip is written, then reports it", async () => {
     const run = deferred<VaultPathWriteResult>();
-    const exportTo = vi.fn<DataFolderService["exportTo"]>(() => run.promise);
+    const exportTo = vi.fn<DataFolderExportService["exportTo"]>(() => run.promise);
     const on = events();
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), jobs(), on));
 
@@ -102,7 +102,7 @@ describe("useDataFolderExportJob", () => {
     const first = deferred<VaultPathWriteResult>();
     const second = deferred<VaultPathWriteResult>();
     const exportTo = vi
-      .fn<DataFolderService["exportTo"]>()
+      .fn<DataFolderExportService["exportTo"]>()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
     const { result } = renderHook(() =>
@@ -151,7 +151,7 @@ describe("useDataFolderExportJob", () => {
   it("shows the progress core reports for its job", async () => {
     vi.useFakeTimers();
     const progress = { bytesDone: 10, bytesTotal: 40, stoppable: true };
-    const exportTo = vi.fn<DataFolderService["exportTo"]>(
+    const exportTo = vi.fn<DataFolderExportService["exportTo"]>(
       () => new Promise<VaultPathWriteResult>(() => undefined),
     );
     const runner = jobs(progress);
@@ -172,7 +172,7 @@ describe("useDataFolderExportJob", () => {
 
   it("asks core to stop its job, then reports a stop rather than a failure", async () => {
     const run = deferred<VaultPathWriteResult>();
-    const exportTo = vi.fn<DataFolderService["exportTo"]>(() => run.promise);
+    const exportTo = vi.fn<DataFolderExportService["exportTo"]>(() => run.promise);
     const runner = jobs();
     const on = events();
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), runner, on));
@@ -226,7 +226,7 @@ describe("useDataFolderExportJob", () => {
   it("has no time limit: it waits for the zip however long it takes", async () => {
     vi.useFakeTimers();
     const run = deferred<VaultPathWriteResult>();
-    const exportTo = vi.fn<DataFolderService["exportTo"]>(() => run.promise);
+    const exportTo = vi.fn<DataFolderExportService["exportTo"]>(() => run.promise);
     const runner = jobs();
     const on = events();
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), runner, on));
@@ -251,7 +251,7 @@ describe("useDataFolderExportJob", () => {
     const runner = jobs();
     runner.stop.mockRejectedValueOnce(refusal);
     const on = events();
-    const exportTo = vi.fn<DataFolderService["exportTo"]>(
+    const exportTo = vi.fn<DataFolderExportService["exportTo"]>(
       () => new Promise<VaultPathWriteResult>(() => undefined),
     );
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), runner, on));

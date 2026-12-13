@@ -10,7 +10,7 @@ export {
   type CreateVaultService,
   type ImportPackageProbe,
 } from "./vault-create/CreateVaultService";
-export type { DataFolderService } from "./data-folder/DataFolderService";
+export type { DataFolderExportService } from "./data-folder-export/DataFolderExportService";
 export type { DeviceService } from "./device/DeviceService";
 export { createFileNoticeFeed, type FileNoticeFeed } from "./file-notices/FileNoticeFeed";
 export { createTooNewStore, type TooNewStore } from "./too-new/TooNewStore";
@@ -71,7 +71,7 @@ export type { LiveVaultFileSystemRpc } from "./filesystem/createLiveVaultFileSys
 export { parsePathWriteResult } from "./backup/pathWriteResult";
 export type { VaultPathWriteResult } from "./backup/pathWriteResult";
 export type { VaultGroupService } from "./vault-groups/VaultGroupService";
-export type { DataFolderApplyRequest, VaultRootService } from "./vault-root/VaultRootService";
+export type { DataFolderApplyRequest, DataFolderService } from "./data-folder/DataFolderService";
 export type {
   ChangeVaultKdfInput,
   ChangeVaultPasswordInput,

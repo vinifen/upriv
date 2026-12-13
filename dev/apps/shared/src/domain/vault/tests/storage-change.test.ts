@@ -4,8 +4,8 @@ import { parseStorageChangeResult, storageChangeReportLines } from "..";
 describe("parseStorageChangeResult", () => {
   it("reads the stored value", () => {
     expect(
-      parseStorageChangeResult({ storage: { mode: "upriv_plain", plain_files: "whole" } }),
-    ).toEqual({ storage: { mode: "upriv_plain", plain_files: "whole" } });
+      parseStorageChangeResult({ storage: { mode: "plain_text", plain_files: "whole" } }),
+    ).toEqual({ storage: { mode: "plain_text", plain_files: "whole" } });
   });
 
   it("refuses an answer that names no value it knows", () => {
@@ -13,24 +13,24 @@ describe("parseStorageChangeResult", () => {
     expect(
       parseStorageChangeResult({ storage: { mode: "later", plain_files: "whole" } }),
     ).toBeNull();
-    expect(parseStorageChangeResult({ storage: { mode: "encrypted_dir" } })).toBeNull();
+    expect(parseStorageChangeResult({ storage: { mode: "encrypted" } })).toBeNull();
   });
 });
 
 describe("storageChangeReportLines", () => {
-  const changed = (mode: "encrypted_dir" | "upriv_plain", plain_files: "chosen" | "whole") => ({
+  const changed = (mode: "encrypted" | "plain_text", plain_files: "chosen" | "whole") => ({
     result: { storage: { mode, plain_files } },
     stopped: false,
   });
 
   it("names the value stored", () => {
-    expect(storageChangeReportLines(changed("encrypted_dir", "chosen"))).toEqual([
+    expect(storageChangeReportLines(changed("encrypted", "chosen"))).toEqual([
       { key: "vault.change_storage.success_encrypted" },
     ]);
-    expect(storageChangeReportLines(changed("upriv_plain", "chosen"))).toEqual([
+    expect(storageChangeReportLines(changed("plain_text", "chosen"))).toEqual([
       { key: "vault.change_storage.success_plain_chosen" },
     ]);
-    expect(storageChangeReportLines(changed("upriv_plain", "whole"))).toEqual([
+    expect(storageChangeReportLines(changed("plain_text", "whole"))).toEqual([
       { key: "vault.change_storage.success_plain_whole" },
     ]);
   });

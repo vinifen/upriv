@@ -31,7 +31,7 @@ import {
   resolveCreateVaultNextKeyField,
   resolveCreateVaultOpenStep,
   selectCreateVaultWizardView,
-  shouldBumpVaultRootEpoch,
+  shouldBumpDataFolderEpoch,
   shouldSelectCreateVaultFocusText,
   validateCreateVaultStep,
   VAULT_ERROR_CODES,
@@ -107,7 +107,7 @@ export interface UseCreateVaultWizardOptions {
    * A data folder gone, found by a `.zip`'s read or a `.7z`'s password
    * test. Neither marks its file or its password.
    */
-  onVaultRootFailure?: (error: unknown) => void;
+  onDataFolderFailure?: (error: unknown) => void;
 }
 
 export function useCreateVaultWizard<
@@ -127,7 +127,7 @@ export function useCreateVaultWizard<
   errorKey,
   stopJob,
   readImportPackageSettings,
-  onVaultRootFailure,
+  onDataFolderFailure,
 }: UseCreateVaultWizardOptions) {
   const [state, dispatch] = useReducer(
     createVaultWizardReducer,
@@ -276,8 +276,8 @@ export function useCreateVaultWizard<
       })
       .catch((error: unknown) => {
         if (settingsGen.current !== generation) return;
-        if (shouldBumpVaultRootEpoch(error)) {
-          onVaultRootFailure?.(error);
+        if (shouldBumpDataFolderEpoch(error)) {
+          onDataFolderFailure?.(error);
           return;
         }
         dispatch({
@@ -296,7 +296,7 @@ export function useCreateVaultWizard<
     state.draft.importFileName,
     state.draft.importKind,
     state.draft.importShape,
-    onVaultRootFailure,
+    onDataFolderFailure,
   ]);
 
   useEffect(() => {
@@ -375,9 +375,9 @@ export function useCreateVaultWizard<
       if (failure) {
         const { error } = failure;
         // The data folder is gone: the Gate takes over, and the step stays as it was.
-        if (shouldBumpVaultRootEpoch(error)) {
+        if (shouldBumpDataFolderEpoch(error)) {
           dispatch({ type: "importPasswordTestStopped" });
-          onVaultRootFailure?.(error);
+          onDataFolderFailure?.(error);
           return;
         }
         dispatch({
@@ -401,7 +401,7 @@ export function useCreateVaultWizard<
       if (embedded) dispatch({ type: "embeddedSettings", embedded, snapshot });
       if (settingsTooNew) dispatch({ type: "settingsTooNew" });
     })();
-  }, [state.draft, testImportPassword, errorKey, onVaultRootFailure]);
+  }, [state.draft, testImportPassword, errorKey, onDataFolderFailure]);
 
   /** Stop the `.7z` test in flight. Its own call ends it, with nothing marked or filled. */
   const stopTestImportPassword = useCallback(() => {

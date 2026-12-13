@@ -23,7 +23,7 @@ export type FileNoticeKind =
   | "record_unreadable";
 
 /**
- * One notice, carried once by `vault_root_resolve` or `vault_list`
+ * One notice, carried once by `data_folder_resolve` or `vault_list`
  * (`fileNotices`). The Gate and the vault list toast each one.
  */
 export interface FileNotice {

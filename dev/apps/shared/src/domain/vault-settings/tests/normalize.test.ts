@@ -5,7 +5,7 @@ import { vaultSettingsFixture } from "./fixtures";
 describe("normalizeVaultSettingsConfig", () => {
   it("reads an unknown .7z compression as none and keeps a known one", () => {
     const unknown = vaultSettingsFixture({
-      storageMode: "upriv_plain",
+      storageMode: "plain_text",
       sevenZip: { compression: "ultra" as "high" },
     });
     const normalized = normalizeVaultSettingsConfig(unknown);

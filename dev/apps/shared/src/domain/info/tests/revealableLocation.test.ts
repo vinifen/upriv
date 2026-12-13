@@ -15,6 +15,8 @@ describe("revealableLocation", () => {
   });
 
   it("drops labels, relatives, and empty values", () => {
+    expect(revealableLocation("/media/~/Drive")).toBeUndefined();
+    expect(revealableLocation("/run/media/~")).toBeUndefined();
     expect(revealableLocation(null)).toBeUndefined();
     expect(revealableLocation(undefined)).toBeUndefined();
     expect(revealableLocation("")).toBeUndefined();

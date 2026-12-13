@@ -1,3 +1,4 @@
+import { DeviceEditor } from "./DeviceEditor";
 import { useId, useState, type ReactNode } from "react";
 import {
   NOTHING_SELECTED,
@@ -19,7 +20,7 @@ import {
   type RowProblem,
   type Selection,
 } from "@upriv/shared";
-import { useOsNames } from "@upriv/shared/react";
+import { useDeviceRegistry } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
@@ -148,7 +149,7 @@ export function FolderList<F extends string>({
   onChange,
 }: FolderListProps<F>) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const radioName = useId();
   const reveal = useRevealFolder();
   const [editing, setEditing] = useState<number | null>(null);
@@ -262,8 +263,11 @@ export function FolderList<F extends string>({
       {showDevices && here ? (
         <DeviceHeading
           heading={t("folder_list.this_device")}
-          name={deviceName(here.id, here.system, osNames, t)}
+          name={deviceName(here.id, here.system, deviceRegistry, t)}
         />
+      ) : null}
+      {here && !locked ? (
+        <DeviceEditor id={here.id} system={here.system} local kind={policy.kind} />
       ) : null}
       <div role="radiogroup" aria-label={label} className="grid gap-2">
         {fixed.map((option) => {
@@ -361,6 +365,7 @@ export function FolderList<F extends string>({
                     <RowEditor
                       name={row.name}
                       path={row.path}
+                      system={here?.system}
                       pickStart={row.path.trim() || pickStart}
                       pickFolder={pickFolder}
                       pathHeld={rowInUse?.(row) ? t("folder_list.row.in_use") : null}

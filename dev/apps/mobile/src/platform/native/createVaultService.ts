@@ -18,7 +18,7 @@ import {
   startContentTreeListing,
 } from "./contentTreeImport";
 import { releaseImportCache } from "./importCache";
-import { safReleaseImportTree } from "./safVaultRoot";
+import { safReleaseImportTree } from "./safDataFolder";
 
 type DocumentPickerModule = typeof import("expo-document-picker");
 

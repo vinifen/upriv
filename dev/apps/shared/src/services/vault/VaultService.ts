@@ -179,9 +179,10 @@ export interface VaultService {
 
   /**
    * Clear what a crash left from a job: delete the vaults whose create or
-   * store copy never finished and remove the unfinished export files.
+   * store copy never finished and remove verified partial exports.
+   * Unverifiable files need manual review and stay untouched.
    * Answers the ids of the vaults it deleted; core logs the outcome. A vault
    * whose import was cut off is not one: it stays, in recovery.
    */
-  sweepUnfinished(): Promise<{ removedVaults: string[] }>;
+  sweepUnfinished(): Promise<{ needsReview: boolean; removedVaults: string[] }>;
 }

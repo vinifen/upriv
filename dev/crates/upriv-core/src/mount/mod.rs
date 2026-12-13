@@ -97,9 +97,9 @@ pub fn force_unmount(path: &Path) -> Result<()> {
     }
 }
 
-/// Mount `encrypted_dir` at `mount_point` backed by the open session.
-pub fn mount_encrypted_dir(
-    root: crate::paths::VaultRoot,
+/// Mount `encrypted` at `mount_point` backed by the open session.
+pub fn mount_encrypted(
+    root: crate::paths::DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {
@@ -207,7 +207,7 @@ fn clear_windows_mount_leaf(mount_point: &Path) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn mount_prepared(
-    root: crate::paths::VaultRoot,
+    root: crate::paths::DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {
@@ -216,7 +216,7 @@ fn mount_prepared(
 
 #[cfg(windows)]
 fn mount_prepared(
-    root: crate::paths::VaultRoot,
+    root: crate::paths::DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {
@@ -239,7 +239,7 @@ fn linux_umount(path: &Path) -> Result<()> {
     // mount) must stay. Only an `upriv` FUSE leaf is detached. A path that is
     // not in the mount table is already clear.
     match upriv_mount_kind(path) {
-        MountKind::Other => {
+        MountKind::Other | MountKind::Unknown => {
             return Err(UprivError::VaultMountFailed(
                 "path is mounted, but not as an Upriv vault".into(),
             ));
@@ -249,7 +249,7 @@ fn linux_umount(path: &Path) -> Result<()> {
         // This return does not wipe previews. A recorded leftover path is wiped
         // by the caller (`sweep_stale_mount_leaves`, `release_recorded_mount`).
         MountKind::NotListed => return Ok(()),
-        MountKind::Upriv | MountKind::Unknown => {}
+        MountKind::Upriv => {}
     }
     // `fusermount -uz` detaches a FUSE mount whose daemon is gone. `umount2`
     // on that path can itself fail with ENOTCONN, which is the dialog the

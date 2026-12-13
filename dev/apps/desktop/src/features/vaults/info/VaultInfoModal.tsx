@@ -7,7 +7,7 @@ import {
   useBackupService,
   useFolderListService,
   useTooNew,
-  useVaultRootService,
+  useDataFolderService,
   useVaultSecurityService,
   useVaultService,
 } from "@/platform/services";
@@ -18,7 +18,11 @@ import {
   type VaultListItem,
   type VaultPipelineListStatus,
 } from "@upriv/shared";
-import { useOsNames, useVaultInfoData, useVaultRootIntegrityClose } from "@upriv/shared/react";
+import {
+  useDeviceRegistry,
+  useVaultInfoData,
+  useDataFolderIntegrityClose,
+} from "@upriv/shared/react";
 
 interface VaultInfoModalProps {
   vault: VaultListItem | null;
@@ -36,10 +40,10 @@ export function VaultInfoModal({
   pipelineListStatus = {},
 }: VaultInfoModalProps) {
   const { t } = useTranslation();
-  const { settings, reportVaultRootIntegrityFailure } = useAppSettingsContext();
+  const { settings, reportDataFolderIntegrityFailure } = useAppSettingsContext();
   const vaultService = useVaultService();
   const backupService = useBackupService();
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const folderListService = useFolderListService();
   const securityService = useVaultSecurityService();
   const { snapshot, loadError, loadFailure, retryLoad } = useVaultInfoData({
@@ -49,15 +53,15 @@ export function VaultInfoModal({
     locale: settings.ui.locale,
     vaultService,
     backupService,
-    vaultRootService,
+    dataFolderService,
     folderListService,
     securityService,
-    osNames: useOsNames(),
+    deviceRegistry: useDeviceRegistry(),
     tooNew: useTooNew(),
-    fallbackVaultRootBase: "",
+    fallbackDataFolderBase: "",
   });
 
-  useVaultRootIntegrityClose(open, loadFailure, reportVaultRootIntegrityFailure, onClose);
+  useDataFolderIntegrityClose(open, loadFailure, reportDataFolderIntegrityFailure, onClose);
 
   const sections = useMemo(() => {
     if (!snapshot) return [];

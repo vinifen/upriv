@@ -4,19 +4,19 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::error::{Result, UprivError};
-use crate::paths::{VaultRoot, VAULT_ROOT_SETTINGS_REL};
+use crate::paths::{DataFolder, DATA_FOLDER_SETTINGS_REL};
 
 use super::toml::{read_settings_or_quarantine, write_settings_toml_only};
 use super::types::{AppSettings, LoadedAppSettings, PasswordSettings};
 use crate::config::list_saves::{
-    apply_app_lists, carry_device_removals, release_unlocked_rows, reuse_selected_backup_folders,
-    selects_here, AppListChanges, ListsSaved,
+    apply_app_lists, release_unlocked_rows, reuse_selected_backup_folders, selects_here,
+    AppListChanges, DeviceRemovals, ListsSaved,
 };
 
 /// Serializes load-modify-save of settings.toml (UniFFI may dispatch RPCs concurrently).
 static SETTINGS_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-fn lock_settings_write() -> MutexGuard<'static, ()> {
+pub(super) fn lock_settings_write() -> MutexGuard<'static, ()> {
     SETTINGS_WRITE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -24,7 +24,7 @@ fn lock_settings_write() -> MutexGuard<'static, ()> {
 
 pub(crate) fn clean_settings(root: &Path) {
     let _guard = lock_settings_write();
-    let path = root.join(VAULT_ROOT_SETTINGS_REL);
+    let path = root.join(DATA_FOLDER_SETTINGS_REL);
     crate::config::tolerant::clean_toml(&path, None, |file: super::toml::SettingsToml, bytes| {
         let text = super::serialize_settings_toml_str(&file.into_settings())?;
         crate::paths::write_corrected(&path, bytes, &text)
@@ -34,7 +34,7 @@ pub(crate) fn clean_settings(root: &Path) {
 /// The data folder this device uses: the explicit one, or its choice in the
 /// data folder list. `None` while that choice holds no data folder that
 /// answers (the first run, a selected choice that does not answer).
-pub fn discover_bootstrap_root() -> Result<Option<VaultRoot>> {
+pub fn discover_bootstrap_root() -> Result<Option<DataFolder>> {
     crate::paths::chosen_data_folder()
 }
 
@@ -92,9 +92,9 @@ pub fn load_app_settings_at(root: &Path) -> Result<LoadedAppSettings> {
 
 /// The settings of `settings.toml` at `root`, as a writer reads them before
 /// it writes: [`UprivError::FileTooNew`] for a file a newer Upriv wrote.
-fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
-    crate::paths::validate_existing_vault_root(root)?;
-    Ok(read_settings_or_quarantine(&root.join(VAULT_ROOT_SETTINGS_REL))?.unwrap_or_default())
+pub(super) fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
+    crate::paths::validate_data_folder(root)?;
+    Ok(read_settings_or_quarantine(&root.join(DATA_FOLDER_SETTINGS_REL))?.unwrap_or_default())
 }
 
 /// Write the defaults of a missing or quarantined `settings.toml`,
@@ -102,10 +102,10 @@ fn read_app_settings_at(root: &Path) -> Result<AppSettings> {
 /// so. A file that reads stays as it is, and so does one a newer Upriv wrote.
 pub(crate) fn write_missing_settings(
     root: &Path,
-    prefs: Option<&crate::paths::VaultRootBootstrapPrefs>,
+    prefs: Option<&crate::paths::DataFolderBootstrapPrefs>,
 ) -> Result<()> {
     let _guard = lock_settings_write();
-    match read_settings_or_quarantine(&root.join(VAULT_ROOT_SETTINGS_REL)) {
+    match read_settings_or_quarantine(&root.join(DATA_FOLDER_SETTINGS_REL)) {
         Ok(Some(_)) | Err(UprivError::FileTooNew { .. }) => return Ok(()),
         Ok(None) => {}
         Err(error) => return Err(error),
@@ -133,24 +133,6 @@ pub(crate) fn update_app_settings(
     write_settings_toml_only(root, &settings)
 }
 
-/// Note this device's OS name in `settings.toml` at `root`, from a fresh read
-/// under the settings write lock. Written only when its line says something
-/// else. A file a newer Upriv wrote is left as it is: its read logged it.
-pub(crate) fn note_os_name_in_settings(root: &Path) -> Result<()> {
-    let _guard = lock_settings_write();
-    let mut settings = match read_app_settings_at(root) {
-        Err(UprivError::FileTooNew { .. }) => return Ok(()),
-        read => read?,
-    };
-    if settings
-        .os_names
-        .note_here(crate::device::this_device(), crate::os_name::this_os_name())
-    {
-        write_settings_toml_only(root, &settings)?;
-    }
-    Ok(())
-}
-
 /// Write settings.toml at `root` from `settings`, with `lists` applied to the
 /// lists as the file holds them now. The settings lock is let go before any
 /// vault's file is written, so a vault that saves a switch meanwhile never
@@ -160,25 +142,29 @@ pub fn save_app_settings_at(
     settings: &AppSettings,
     lists: &AppListChanges,
 ) -> Result<ListsSaved> {
-    let vault_root = VaultRoot::new(root);
+    let data_folder = DataFolder::new(root);
+    let removals = DeviceRemovals::prepare(&data_folder, lists)?;
     let leaving = {
         let _guard = lock_settings_write();
         let saved = read_app_settings_at(root)?;
         let mut after = settings.clone();
         after.passwords = after.passwords.clamped();
-        // Each device writes its own OS name: a save keeps the file's.
-        after.os_names = saved.os_names.clone();
-        let leaving = apply_app_lists(&vault_root, &saved, &mut after, lists)?;
+        after.devices = saved.devices.clone();
+        let leaving = apply_app_lists(&data_folder, &saved, &mut after, lists)?;
         write_settings_toml_only(root, &after)?;
         leaving
     };
     if selects_here(&lists.backups) {
-        let ids = crate::config::known_vault_ids(&vault_root).unwrap_or_default();
-        reuse_selected_backup_folders(&vault_root, &ids);
+        let ids = crate::config::known_vault_ids(&data_folder).unwrap_or_default();
+        reuse_selected_backup_folders(&data_folder, &ids);
     }
+    let unchanged_vaults = removals.carry();
+    let device_registry_pending = (!lists.backups.is_empty() || !lists.unlocked_folders.is_empty())
+        && !super::reconcile_devices(&data_folder);
     Ok(ListsSaved {
-        unchanged_vaults: carry_device_removals(&vault_root, lists),
-        kept_folders: release_unlocked_rows(&vault_root, &leaving),
+        device_registry_pending,
+        unchanged_vaults,
+        kept_folders: release_unlocked_rows(&data_folder, &leaving),
     })
 }
 
@@ -187,7 +173,7 @@ pub fn save_app_settings_at(
 /// - `Ok(Some(_))` — wrote `settings.toml`
 /// - `Ok(None)` — **only** before this process ever had a data folder (the
 ///   first run): the preferences stay in memory until Setup makes one
-/// - `Err(VaultRootNotFound)` — the data folder was ready this process and is
+/// - `Err(DataFolderNotFound)` — the data folder was ready this process and is
 ///   gone (case B)
 pub fn save_app_settings_session(
     settings: &AppSettings,
@@ -209,7 +195,7 @@ pub fn save_app_settings_session(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::{initialize_vault_root, ENV_LOCK};
+    use crate::paths::{initialize_data_folder, ENV_LOCK};
 
     fn save_app_settings(root: &Path, settings: &AppSettings) -> Result<ListsSaved> {
         save_app_settings_at(root, settings, &AppListChanges::default())
@@ -218,7 +204,7 @@ mod tests {
     #[test]
     fn roundtrip_settings_toml() {
         let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         let mut settings = AppSettings::default();
         settings.ui.locale = "pt-BR".into();
         settings.passwords.clipboard_clear_seconds = 90;
@@ -235,37 +221,9 @@ mod tests {
     }
 
     #[test]
-    fn each_device_notes_its_own_os_name_and_a_save_keeps_every_name() {
-        let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
-        let settings_path = dir.path().join(".upriv/settings.toml");
-        let laptop = crate::device::DeviceId::from_machine_id(b"laptop");
-        let mut raw = crate::host_fs::read_to_string(&settings_path).unwrap();
-        raw.push_str(&format!(
-            "\n[os_names]\n{} = \"Windows 11 Pro\"\n",
-            laptop.as_str()
-        ));
-        crate::host_fs::write(&settings_path, raw).unwrap();
-
-        note_os_name_in_settings(dir.path()).unwrap();
-        let noted = load_app_settings_at(dir.path()).unwrap().settings.os_names;
-        assert_eq!(noted.get(&laptop), Some("Windows 11 Pro"));
-        if let Some(here) = crate::device::this_device().id.as_ref() {
-            assert_eq!(noted.get(here), crate::os_name::this_os_name());
-        }
-
-        // A save from the UI carries no names: the file keeps its own.
-        save_app_settings(dir.path(), &AppSettings::default()).unwrap();
-        assert_eq!(
-            load_app_settings_at(dir.path()).unwrap().settings.os_names,
-            noted
-        );
-    }
-
-    #[test]
     fn load_and_save_normalize_logging_level_preset() {
         let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         let settings_path = dir.path().join(".upriv/settings.toml");
         let mut raw = crate::host_fs::read_to_string(&settings_path).unwrap();
         raw = raw.replace("level = \"info\"", "level = \"ERROR\"");
@@ -294,13 +252,13 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
-            "UPRIV_DEFAULT_ROOT_ANCHOR",
-            "UPRIV_VAULT_ROOT",
+            "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
+            "UPRIV_DATA_FOLDER",
         ]);
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::remove_var("UPRIV_VAULT_ROOT");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
+        std::env::remove_var("UPRIV_DATA_FOLDER");
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
 
         // The first run keeps its preferences in memory: nothing is made.
         crate::logging::reset_data_folder_ready();
@@ -311,7 +269,7 @@ mod tests {
         );
         assert!(!home.path().join(".upriv").exists());
 
-        initialize_vault_root(home.path()).unwrap();
+        initialize_data_folder(home.path()).unwrap();
         let mut settings = AppSettings::default();
         settings.ui.locale = "es".into();
         assert!(
@@ -331,21 +289,21 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
-            "UPRIV_DEFAULT_ROOT_ANCHOR",
-            "UPRIV_VAULT_ROOT",
+            "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
+            "UPRIV_DATA_FOLDER",
         ]);
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::remove_var("UPRIV_VAULT_ROOT");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
-        initialize_vault_root(home.path()).unwrap();
+        std::env::remove_var("UPRIV_DATA_FOLDER");
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
+        initialize_data_folder(home.path()).unwrap();
         crate::logging::log_data_folder_ready("default", &home.path().display().to_string());
 
         crate::host_fs::remove_dir_all(home.path().join(".upriv")).unwrap();
         let err = save_app_settings_session(&AppSettings::default(), &AppListChanges::default())
             .unwrap_err();
         crate::logging::reset_data_folder_ready();
-        assert!(matches!(err, UprivError::VaultRootNotFound(_)), "{err:?}");
+        assert!(matches!(err, UprivError::DataFolderNotFound(_)), "{err:?}");
     }
 
     #[test]
@@ -356,13 +314,13 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let _env = crate::paths::EnvGuard::capture(&[
             "APPIMAGE",
-            "UPRIV_DEFAULT_ROOT_ANCHOR",
-            "UPRIV_VAULT_ROOT",
+            "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
+            "UPRIV_DATA_FOLDER",
         ]);
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::remove_var("UPRIV_VAULT_ROOT");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
+        std::env::remove_var("UPRIV_DATA_FOLDER");
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
         crate::host_fs::create_dir_all(home.path().join(".upriv")).unwrap();
         let mut settings = AppSettings::default();
         settings.ui.locale = "es".into();
@@ -382,7 +340,7 @@ mod tests {
     #[test]
     fn a_read_quarantines_settings_that_do_not_parse_and_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         let path = dir.path().join(".upriv/settings.toml");
         crate::host_fs::write(&path, "[ui\n").unwrap();
 
@@ -395,7 +353,7 @@ mod tests {
     #[test]
     fn settings_a_newer_upriv_wrote_read_as_the_defaults_of_a_data_folder_in_use() {
         let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         let path = dir.path().join(".upriv/settings.toml");
         let newer = crate::host_fs::read_to_string(&path)
             .unwrap()
@@ -417,7 +375,7 @@ mod tests {
     fn the_resolve_writes_missing_settings_once_with_the_prefs() {
         let dir = tempfile::tempdir().unwrap();
         crate::host_fs::create_dir_all(dir.path().join(".upriv")).unwrap();
-        let prefs = crate::paths::VaultRootBootstrapPrefs {
+        let prefs = crate::paths::DataFolderBootstrapPrefs {
             locale: Some("pt-BR".into()),
         };
         write_missing_settings(dir.path(), Some(&prefs)).unwrap();
@@ -425,7 +383,7 @@ mod tests {
         let written = crate::host_fs::read_to_string(&path).unwrap();
         assert!(written.contains("locale = \"pt-BR\""));
 
-        let other = crate::paths::VaultRootBootstrapPrefs {
+        let other = crate::paths::DataFolderBootstrapPrefs {
             locale: Some("es".into()),
         };
         write_missing_settings(dir.path(), Some(&other)).unwrap();
@@ -439,6 +397,7 @@ mod tests {
         lists.unlocked_folders.groups.insert(
             id.clone(),
             crate::folder_list::GroupChange {
+                membership: None,
                 remove: false,
                 rows: Some(vec![crate::folder_list::Row {
                     number: 1,
@@ -454,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_save_applies_list_changes_to_the_file_as_it_is_now() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let device = crate::device::this_device();
         let Some(id) = device.id.clone() else {
             return;
@@ -504,7 +463,7 @@ mod tests {
 
     #[test]
     fn a_row_inside_upriv_is_refused_on_save() {
-        let (_tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         let device = crate::device::this_device();
         let Some(id) = device.id.clone() else {
             return;
@@ -513,6 +472,7 @@ mod tests {
         lists.backups.groups.insert(
             id,
             crate::folder_list::GroupChange {
+                membership: None,
                 remove: false,
                 rows: Some(vec![crate::folder_list::Row {
                     number: 1,

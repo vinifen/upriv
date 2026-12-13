@@ -7,7 +7,7 @@ import { useTranslation } from "@/i18n";
 import {
   APP_SETTINGS_ERROR_I18N_KEYS,
   isRpcError,
-  shouldBumpVaultRootEpoch,
+  shouldBumpDataFolderEpoch,
   validateDisplayName,
   normalizeStoredName,
   type VaultGroup,
@@ -42,7 +42,7 @@ export function VaultGroupsModal({
 }: VaultGroupsModalProps) {
   const { t } = useTranslation();
   const { toast, dismiss, showError } = useErrorToast();
-  const { settingsOnDisk, reportVaultRootIntegrityFailure } = useAppSettingsContext();
+  const { settingsOnDisk, reportDataFolderIntegrityFailure } = useAppSettingsContext();
 
   const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
@@ -160,8 +160,8 @@ export function VaultGroupsModal({
         setSaveConfirmOpen(false);
       } catch (error) {
         setSaveConfirmOpen(false);
-        if (shouldBumpVaultRootEpoch(error)) {
-          void reportVaultRootIntegrityFailure(error).then(() => {
+        if (shouldBumpDataFolderEpoch(error)) {
+          void reportDataFolderIntegrityFailure(error).then(() => {
             handleClose();
           });
           return;

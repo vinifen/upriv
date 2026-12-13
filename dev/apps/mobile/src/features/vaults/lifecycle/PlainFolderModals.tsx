@@ -19,7 +19,7 @@ import { PolicyRadioOption } from "@/components/settings";
 import { problemKey, shownPath } from "@/components/folder-list";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 
@@ -61,13 +61,13 @@ export function PlainPlaceModal({
   const appChoices = editable && !settingsTooNew;
   const { t, locale } = useTranslation();
   const { typography, colors } = useTheme();
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const [choice, setChoice] = useState<PlainPlaceChoice | null>(null);
   const [appPath, setAppPath] = useState("");
   const [vaultPath, setVaultPath] = useState("");
   const [pickError, setPickError] = useState<string | null>(null);
-  const dataFolder = useDataFolderPath(vaultRootService, locale, open);
+  const dataFolder = useDataFolderPath(dataFolderService, locale, open);
   const besidePath = here && dataFolder ? besideFolder(here.system, dataFolder) : null;
 
   useEffect(() => {
@@ -123,7 +123,7 @@ export function PlainPlaceModal({
     void (async () => {
       setPickError(null);
       try {
-        const picked = await vaultRootService.pickFolder(
+        const picked = await dataFolderService.pickFolder(
           null,
           t("modal.app_settings.action.choose_folder"),
         );

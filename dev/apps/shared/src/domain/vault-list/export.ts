@@ -6,6 +6,7 @@ import { normalizeStoredName } from "../format/storedName";
 import { isWindowsReservedName } from "../format/windowsReserved";
 import type { JobProgress, JobProgressCopy } from "../jobs/progress";
 import { isLifecyclePasswordPresent } from "../vault-create/validate";
+import { isContentUri } from "../folder-lists";
 import { exportFolderIssue, type ExportFolderIssue } from "../export-folder";
 
 export type VaultExportFormat = "store_zip" | "seven_zip" | "plain_zip";
@@ -120,6 +121,11 @@ export function sevenZipNewPasswordPending(
   if (!isLifecyclePasswordPresent(fields.password)) return "archive_password";
   if (fields.confirm !== fields.password) return "archive_confirm";
   return null;
+}
+
+/** Android's picker only returns a storage-access tree, which lacks durable file identity. */
+export function plainZipDestinationAvailable(folder: string, treePicker: boolean): boolean {
+  return folder.trim() ? !isContentUri(folder.trim()) : !treePicker;
 }
 
 /** The step the chosen export option still needs, first one first. */

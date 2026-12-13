@@ -30,7 +30,7 @@ export interface ContentImportFile {
 /** Folder or single file held in memory until the creating job streams it. */
 export interface ContentImportTree {
   directoryUri: string;
-  /** What was picked: a folder, whose children reach the vault root, or one file. */
+  /** What was picked: a folder, whose children land in the vault's top folder, or one file. */
   picked: "folder" | "file";
   folderName: string;
   /** From inside the picked folder, the names as the picker gave them, parents first. */
@@ -118,8 +118,8 @@ function byDirectoryDepth(a: string, b: string): number {
 }
 
 /**
- * Children of the picked folder, at the vault root. The folder name is not a
- * prefix. Every name stays as the picker gave it: core makes each portable
+ * Children of the picked folder, in the vault's top folder. The folder name is
+ * not a prefix. Every name stays as the picker gave it: core makes each portable
  * as it stores it, and gives a name taken the first free number. What every
  * import skips (`isSkippedOnImport`) is left out.
  */

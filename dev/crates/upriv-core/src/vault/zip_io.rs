@@ -508,7 +508,7 @@ pub(super) fn read_small_zip_entry<R: Read + Seek>(
 /// The byte ranges of the backup zip at `path` that open its data, for a
 /// delete that holds no key, as `(offset, len)` sorted by offset: every entry
 /// under `store/header/` and `store/index/` of its envelope, its positions
-/// list, and `config.toml` (it holds the vault name and folder lists), whole; and each
+/// list, and `config.toml` (it holds the vault name and preferences), whole; and each
 /// entry under `store/data/` by the slot rule with the zip's own positions list
 /// (`store::slot_ranges`): its key copy, the block at the start of every
 /// slot, every record its footers chain, and every byte outside the slots.
@@ -791,6 +791,7 @@ pub(super) fn zip_store_with_config_to_path(
     created_stamp: &str,
     backup: bool,
     dest: &Path,
+    created: File,
     leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Result<u64> {
@@ -799,11 +800,6 @@ pub(super) fn zip_store_with_config_to_path(
     let tree = ZipTree::list(store, &prefix, leave_out)?;
     job.set_total(tree.bytes);
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
-    let created = if backup {
-        File::create(dest)?
-    } else {
-        File::create_shared(dest)?
-    };
     let file = job_zip_file(job, PacedFile::new(created));
     let backup = backup.then_some(created_stamp);
     let mut file = write_zip_with_config(&tree, envelope, config_toml, &readme, backup, file, job)?;
@@ -1117,6 +1113,7 @@ pub(super) fn zip_packaged_backups_to_path(
     bundle_folder: &str,
     entries: &[(String, PathBuf, String)],
     dest: &Path,
+    created: File,
     job: &Job,
 ) -> Result<u64> {
     if !is_single_zip_segment(bundle_folder) {
@@ -1141,10 +1138,7 @@ pub(super) fn zip_packaged_backups_to_path(
     }
     job.set_total(total_payload);
 
-    let mut zip = ZipWriter::new(job_zip_file(
-        job,
-        PacedFile::new(File::create_shared(dest)?),
-    ));
+    let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(created)));
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
     zip.add_directory(format!("{bundle_folder}/"), options)
         .map_err(|e| zip_err(dest, e))?;
@@ -1170,11 +1164,12 @@ pub(super) fn repackage_store_zip_to_path(
     src: &Path,
     package: &Package,
     dest: &Path,
+    created: File,
     job: &Job,
 ) -> Result<u64> {
     let plan = plan_repackaged_store_zip(src, package)?;
     job.set_total(plan.payload_bytes);
-    let mut out = job_zip_file(job, PacedFile::new(File::create_shared(dest)?));
+    let mut out = job_zip_file(job, PacedFile::new(created));
     let written = write_repackaged_store_zip(src, &plan, &mut out, job)?;
     if written != plan.total_zip_bytes {
         return Err(zip_err(src, "packaged backup zip size mismatch"));
@@ -1983,6 +1978,7 @@ mod tests {
             "20260529120000",
             true,
             &out,
+            File::create(&out).unwrap(),
             &HashSet::new(),
             &job,
         )
@@ -2032,6 +2028,7 @@ mod tests {
             "20260529120000",
             false,
             &out,
+            File::create(&out).unwrap(),
             &HashSet::new(),
             &Job::untracked(),
         )
@@ -2071,6 +2068,7 @@ mod tests {
             "20260529120000",
             true,
             &out,
+            File::create(&out).unwrap(),
             &HashSet::new(),
             &job,
         )
@@ -2106,6 +2104,7 @@ mod tests {
                 "20260529120000",
                 backup,
                 &out,
+                File::create(&out).unwrap(),
                 &HashSet::new(),
                 &job,
             )
@@ -2136,11 +2135,11 @@ mod tests {
 
     /// A backup of a vault holding a file of four pieces and a small one,
     /// and the zip's path.
-    fn backup_of_two_files() -> (tempfile::TempDir, crate::paths::VaultRoot, PathBuf) {
+    fn backup_of_two_files() -> (tempfile::TempDir, crate::paths::DataFolder, PathBuf) {
         use crate::test_support::FAST_KDF;
         use crate::vault::{close_vault, create_vault, fs_write_file, open_vault};
         const PW: &[u8] = b"pass-word-ok";
-        let (tmp, root) = crate::test_support::vault_root_with(&[]);
+        let (tmp, root) = crate::test_support::data_folder_with(&[]);
         create_vault(
             &root,
             crate::test_support::quiet_config("notes", "Notes"),
@@ -2349,6 +2348,7 @@ mod tests {
             "20260529120000",
             true,
             &out,
+            File::create(&out).unwrap(),
             &HashSet::new(),
             &Job::untracked(),
         )

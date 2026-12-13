@@ -35,7 +35,7 @@ pub fn app_version() -> String {
 /**
  * Pin app home + distribution before CORE RPCs (Android/iOS have no HOME/XDG).
  *
- * Mirrors Electron setting `UPRIV_DEFAULT_ROOT_ANCHOR` / `UPRIV_DISTRIBUTION`.
+ * Mirrors Electron setting `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` / `UPRIV_DISTRIBUTION`.
  * Idempotent — later calls with the same values are fine.
  */
 #[uniffi::export]
@@ -45,7 +45,7 @@ pub fn configure_runtime(app_home: String, distribution: String) {
     if !home.is_empty() {
         // SAFETY: called once from the RN module before concurrent RPC use.
         unsafe {
-            std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home);
+            std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home);
         }
     }
     let dist = distribution.trim();

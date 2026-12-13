@@ -11,7 +11,7 @@ const pickFolder = vi.fn<(initial: string | null, title: string) => Promise<stri
 
 // The same service objects on every render, as the app's context gives them.
 const services = vi.hoisted(() => ({
-  vaultRoot: {} as { pickFolder?: unknown },
+  dataFolder: {} as { pickFolder?: unknown },
   vault: {
     getSettings: async () => null,
     exportCapabilities: async () => ({ sevenZip: true }),
@@ -21,12 +21,12 @@ const services = vi.hoisted(() => ({
   },
   toast: { showError: () => {} },
 }));
-services.vaultRoot.pickFolder = pickFolder;
+services.dataFolder.pickFolder = pickFolder;
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));
 vi.mock("@/platform/services", () => ({
-  useVaultRootService: () => services.vaultRoot,
+  useDataFolderService: () => services.dataFolder,
   useVaultService: () => services.vault,
   useOptionalClipboardService: () => null,
   useOptionalVaultSecurityService: () => services.vaultSecurity,
@@ -36,7 +36,7 @@ const vault: VaultListItem = {
   id: "notes",
   displayName: "Notes",
   session: null,
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };

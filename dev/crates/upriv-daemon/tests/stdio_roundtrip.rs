@@ -28,6 +28,23 @@ fn read_line(reader: &mut impl BufRead) -> String {
 }
 
 #[test]
+fn startup_diagnostics_keep_account_paths_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("account-sentinel");
+    std::fs::create_dir(&home).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_upriv-daemon"))
+        .env("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &home)
+        .env("UPRIV_DATA_FOLDER", home.join("missing"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("account-sentinel"));
+    assert!(!stderr.contains("app_home="));
+}
+
+#[test]
 fn stdio_ready_and_daemon_ready_event() {
     let mut child = spawn_daemon();
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
@@ -126,11 +143,11 @@ fn stdio_unknown_method_returns_structured_error() {
 fn stdio_light_rpc_completes_while_vault_create_runs() {
     // Argon2 create runs off the stdin loop, so light RPCs answer before it finishes.
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
@@ -152,7 +169,7 @@ fn stdio_light_rpc_completes_while_vault_create_runs() {
                     "display_name": "Concurrent Create",
                     "order": 1
                 },
-                "storage": { "mode": "encrypted_dir" }
+                "storage": { "mode": "encrypted" }
             },
             "job": "stdio-concurrent-create"
         }
@@ -252,13 +269,13 @@ fn daemon_with_open_vault(
     std::io::BufReader<std::process::ChildStdout>,
     std::process::ChildStderr,
 ) {
-    upriv_core::initialize_vault_root(root).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root).expect("initialize data folder");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_upriv-daemon"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env("UPRIV_DEFAULT_ROOT_ANCHOR", root)
+        .env("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", root)
         .env("UPRIV_DISTRIBUTION", "portable")
         .spawn()
         .expect("spawn upriv-daemon");
@@ -279,7 +296,7 @@ fn daemon_with_open_vault(
                 "kdf": { "memoryMib": 32, "passes": 1 },
                 "settings": {
                     "vault": { "id": "left-open", "display_name": "Left Open", "order": 1 },
-                    "storage": { "mode": "encrypted_dir" }
+                    "storage": { "mode": "encrypted" }
                 },
                 "job": "stdio-left-open-create"
             }
@@ -492,11 +509,11 @@ fn stdio_app_settings_save_rejects_flattened_shape() {
 #[test]
 fn stdio_app_settings_save_wrote_true_roundtrip() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
@@ -547,7 +564,7 @@ fn next_answer(lines: &std::sync::mpsc::Receiver<String>) -> serde_json::Value {
 #[test]
 fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let settings = root.path().join(".upriv/settings.toml");
     let text = std::fs::read_to_string(&settings).expect("read settings");
     assert!(text.contains("level = \"info\""), "text={text}");
@@ -558,7 +575,7 @@ fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let lines = stdout_lines(child.stdout.take().expect("stdout"));
@@ -568,7 +585,7 @@ fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":1,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":1,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -605,7 +622,7 @@ fn stdio_a_settings_file_with_fixes_answers_the_resolve_and_a_save_and_logs_once
 #[test]
 fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_once() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let settings = root.path().join(".upriv/settings.toml");
     let text = std::fs::read_to_string(&settings).expect("read settings");
     assert!(text.contains("format_version = 1"), "text={text}");
@@ -614,7 +631,7 @@ fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_onc
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let lines = stdout_lines(child.stdout.take().expect("stdout"));
@@ -634,7 +651,7 @@ fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_onc
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":2,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":2,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -664,11 +681,11 @@ fn stdio_a_newer_settings_file_answers_the_settings_and_the_resolve_and_logs_onc
 #[test]
 fn stdio_log_list_get_delete_roundtrip() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
@@ -752,11 +769,11 @@ fn stdio_log_list_get_delete_roundtrip() {
 #[test]
 fn stdio_log_list_mid_session_missing_root_is_not_found() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
@@ -777,7 +794,7 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":31,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":31,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -796,7 +813,7 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
     let list: serde_json::Value =
         serde_json::from_str(&read_line(&mut stdout)).expect("parse list");
     assert_eq!(list["ok"], false, "list={list}");
-    assert_eq!(list["error"]["code"], "vault_root_not_found");
+    assert_eq!(list["error"]["code"], "data_folder_not_found");
 
     child.kill().expect("kill daemon");
     child.wait().expect("wait on daemon");
@@ -805,11 +822,11 @@ fn stdio_log_list_mid_session_missing_root_is_not_found() {
 #[test]
 fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let anchor = root.path().to_str().expect("utf8 path");
 
     let mut child = spawn_daemon_with_env(&[
-        ("UPRIV_DEFAULT_ROOT_ANCHOR", anchor),
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
         ("UPRIV_DISTRIBUTION", "portable"),
     ]);
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));
@@ -830,7 +847,7 @@ fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays(
 
     writeln!(
         stdin,
-        r#"{{"type":"request","id":41,"method":"vault_root_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
+        r#"{{"type":"request","id":41,"method":"data_folder_resolve","params":{{"bootstrap":{{"locale":"en"}}}}}}"#
     )
     .expect("write request");
     stdin.flush().expect("flush stdin");
@@ -850,7 +867,7 @@ fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays(
     let list: serde_json::Value =
         serde_json::from_str(&read_line(&mut stdout)).expect("parse list");
     assert_eq!(list["ok"], false, "list={list}");
-    assert_eq!(list["error"]["code"], "vault_root_not_found");
+    assert_eq!(list["error"]["code"], "data_folder_not_found");
     assert_eq!(
         std::fs::read(root.path().join(".upriv")).expect("read .upriv"),
         b"not upriv's"
@@ -867,10 +884,10 @@ fn stdio_log_list_mid_session_upriv_that_is_not_a_folder_is_not_found_and_stays(
 #[test]
 fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
     let root = tempfile::tempdir().expect("tempdir");
-    upriv_core::initialize_vault_root(root.path()).expect("initialize vault root");
+    upriv_core::initialize_data_folder(root.path()).expect("initialize data folder");
     let mut child = spawn_daemon_with_env(&[
         (
-            "UPRIV_DEFAULT_ROOT_ANCHOR",
+            "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
             root.path().to_str().expect("utf8 path"),
         ),
         ("UPRIV_DISTRIBUTION", "portable"),
@@ -894,7 +911,7 @@ fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
                 "kdf": { "memoryMib": 32, "passes": 1 },
                 "settings": {
                     "vault": { "id": vault, "display_name": vault, "order": id },
-                    "storage": { "mode": "encrypted_dir" }
+                    "storage": { "mode": "encrypted" }
                 },
                 "job": format!("stdio-create-{vault}")
             }

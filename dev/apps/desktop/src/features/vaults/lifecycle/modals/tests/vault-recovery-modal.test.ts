@@ -28,7 +28,7 @@ function show(row: Partial<VaultListItem>) {
         id: "notes",
         displayName: "Notes",
         session: "recovery",
-        storageMode: "encrypted_dir",
+        storageMode: "encrypted",
         ...row,
       } as VaultListItem,
       leftover: null,

@@ -134,8 +134,8 @@ pub fn encrypted_folder_on(app: &AppUnlockedFolders, vault: &VaultUnlockedFolder
 pub enum UnlockedPlace {
     /// Beside the data folder.
     Beside,
-    AppRow(Row),
-    VaultRow(Row),
+    AppRow(Row, Option<uuid::Uuid>),
+    VaultRow(Row, Option<uuid::Uuid>),
 }
 
 impl UnlockedPlace {
@@ -144,7 +144,7 @@ impl UnlockedPlace {
     pub fn container(&self, data_folder: &Path) -> PathBuf {
         let base = match self {
             Self::Beside => return data_folder.join(UNLOCKED_CONTAINER),
-            Self::AppRow(row) | Self::VaultRow(row) => super::row_folder(&row.path),
+            Self::AppRow(row, _) | Self::VaultRow(row, _) => super::row_folder(&row.path),
         };
         if super::names_folder(&base, UNLOCKED_CONTAINER) {
             base
@@ -172,7 +172,7 @@ impl UnlockedPlace {
     pub fn row_path(&self) -> Option<&str> {
         match self {
             Self::Beside => None,
-            Self::AppRow(row) | Self::VaultRow(row) => Some(row.path.as_str()),
+            Self::AppRow(row, _) | Self::VaultRow(row, _) => Some(row.path.as_str()),
         }
     }
 
@@ -186,8 +186,11 @@ fn app_selected(app: &AppUnlockedFolders, device: &ThisDevice) -> Option<Unlocke
         Selection::Row(number) => app
             .devices
             .row_here(device, number)
+            .filter(|r| r.usable(device, ListKind::Unlocked))
             .cloned()
-            .map(UnlockedPlace::AppRow),
+            .map(|row| {
+                UnlockedPlace::AppRow(row, app.devices.here(device).and_then(|g| g.membership))
+            }),
         Selection::Fixed(AppUnlockedChoice::BesideDataFolder) => Some(UnlockedPlace::Beside),
         Selection::Nothing => None,
     }
@@ -204,8 +207,11 @@ pub fn selected_place(
         Selection::Row(number) => vault
             .devices
             .row_here(device, number)
+            .filter(|r| r.usable(device, ListKind::Unlocked))
             .cloned()
-            .map(UnlockedPlace::VaultRow),
+            .map(|row| {
+                UnlockedPlace::VaultRow(row, vault.devices.here(device).and_then(|g| g.membership))
+            }),
         Selection::Fixed(VaultUnlockedChoice::Inherit) | Selection::Nothing => {
             app_selected(app, device)
         }
@@ -224,12 +230,23 @@ pub fn chain(
         .devices
         .rows_here(device)
         .iter()
+        .filter(|r| r.usable(device, ListKind::Unlocked))
         .cloned()
-        .map(UnlockedPlace::VaultRow)
+        .map(|row| {
+            UnlockedPlace::VaultRow(row, vault.devices.here(device).and_then(|g| g.membership))
+        })
         .collect();
     chain.extend(app_selected(app, device));
-    for row in app.devices.rows_here(device) {
-        let place = UnlockedPlace::AppRow(row.clone());
+    for row in app
+        .devices
+        .rows_here(device)
+        .iter()
+        .filter(|r| r.usable(device, ListKind::Unlocked))
+    {
+        let place = UnlockedPlace::AppRow(
+            row.clone(),
+            app.devices.here(device).and_then(|g| g.membership),
+        );
         if !chain.contains(&place) {
             chain.push(place);
         }
@@ -252,8 +269,8 @@ pub fn selections_taking(
     place: &UnlockedPlace,
 ) -> UnlockedSelections {
     let (vault_to, app_to) = match place {
-        UnlockedPlace::VaultRow(row) => (Selection::Row(row.number), None),
-        UnlockedPlace::AppRow(row) => (
+        UnlockedPlace::VaultRow(row, _) => (Selection::Row(row.number), None),
+        UnlockedPlace::AppRow(row, _) => (
             Selection::Fixed(VaultUnlockedChoice::Inherit),
             Some(Selection::Row(row.number)),
         ),
@@ -460,6 +477,7 @@ mod tests {
                 rows,
                 selected,
                 next_number: 9,
+                membership: None,
                 ..DeviceGroup::for_device(here)
             },
         );
@@ -478,6 +496,7 @@ mod tests {
                 rows,
                 selected,
                 next_number: 9,
+                membership: None,
                 ..DeviceGroup::for_device(here)
             },
         );
@@ -509,7 +528,7 @@ mod tests {
         let app = app_with(&here, vec![row(1, "/mnt/a")], Selection::Row(1));
         assert_eq!(
             selected_place(&app, &vault, &here),
-            Some(UnlockedPlace::AppRow(row(1, "/mnt/a")))
+            Some(UnlockedPlace::AppRow(row(1, "/mnt/a"), None))
         );
     }
 
@@ -525,9 +544,9 @@ mod tests {
         assert_eq!(
             chain(&app, &vault, &here),
             vec![
-                UnlockedPlace::VaultRow(row(1, "/mnt/v")),
-                UnlockedPlace::AppRow(row(2, "/mnt/b")),
-                UnlockedPlace::AppRow(row(1, "/mnt/a")),
+                UnlockedPlace::VaultRow(row(1, "/mnt/v"), None),
+                UnlockedPlace::AppRow(row(2, "/mnt/b"), None),
+                UnlockedPlace::AppRow(row(1, "/mnt/a"), None),
             ]
         );
     }
@@ -553,7 +572,7 @@ mod tests {
             &app,
             &vault,
             &here,
-            &UnlockedPlace::AppRow(row(2, "/mnt/b")),
+            &UnlockedPlace::AppRow(row(2, "/mnt/b"), None),
         );
         assert_eq!(
             taking,
@@ -577,7 +596,7 @@ mod tests {
             &app,
             &vault,
             &here,
-            &UnlockedPlace::VaultRow(row(1, "/mnt/v")),
+            &UnlockedPlace::VaultRow(row(1, "/mnt/v"), None),
         );
         assert_eq!(same, UnlockedSelections::default());
     }
@@ -604,15 +623,16 @@ mod tests {
             PathBuf::from("/data/upriv-unlocked/My Notes")
         );
         assert_eq!(
-            UnlockedPlace::AppRow(row(1, "/mnt/ssd")).vault_folder(data, "Notes"),
+            UnlockedPlace::AppRow(row(1, "/mnt/ssd"), None).vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
         assert_eq!(
-            UnlockedPlace::VaultRow(row(1, "/mnt/ssd/upriv-unlocked")).vault_folder(data, "Notes"),
+            UnlockedPlace::VaultRow(row(1, "/mnt/ssd/upriv-unlocked"), None)
+                .vault_folder(data, "Notes"),
             PathBuf::from("/mnt/ssd/upriv-unlocked/Notes")
         );
         assert_eq!(
-            UnlockedPlace::AppRow(row(1, "/mnt/ssd")).base(data),
+            UnlockedPlace::AppRow(row(1, "/mnt/ssd"), None).base(data),
             PathBuf::from("/mnt/ssd")
         );
     }

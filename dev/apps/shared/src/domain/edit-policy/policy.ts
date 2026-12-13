@@ -1,5 +1,5 @@
 /**
- * Product edit policy: what may change while a vault / root is busy.
+ * Product edit policy: what may change while a vault or the data folder is busy.
  *
  * Contract: `./edit-policy.json` (bundled at runtime; Rust parity-tests the quiet list).
  * UI locks + `vault_config_save` backstop share this table.

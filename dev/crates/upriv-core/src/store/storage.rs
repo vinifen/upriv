@@ -13,29 +13,29 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 /// `mode` (TS `StorageMode`).
 ///
-/// - `encrypted_dir`: the default. While open, plaintext lives in RAM only
+/// - `encrypted`: the default. While open, plaintext lives in RAM only
 ///   (FUSE or WinFsp on desktop, the in-app file manager on mobile).
-/// - `upriv_plain`: while open, plaintext in the vault's unlocked folder on
+/// - `plain_text`: while open, plaintext in the vault's unlocked folder on
 ///   this device, wiped on close.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VaultStorageMode {
     #[default]
-    EncryptedDir,
-    UprivPlain,
+    Encrypted,
+    PlainText,
 }
 
 impl VaultStorageMode {
     /// The name `config.toml`, the index, and the wire use.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::EncryptedDir => "encrypted_dir",
-            Self::UprivPlain => "upriv_plain",
+            Self::Encrypted => "encrypted",
+            Self::PlainText => "plain_text",
         }
     }
 }
 
-/// `plain_files` (TS `PlainFiles`): what an `upriv_plain` vault puts in its
+/// `plain_files` (TS `PlainFiles`): what a `plain_text` vault puts in its
 /// folder while open. The in-app file manager always holds every file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -72,7 +72,7 @@ impl VaultStorage {
 
     /// An open writes plain text to disk.
     pub fn is_plain(&self) -> bool {
-        self.mode == VaultStorageMode::UprivPlain
+        self.mode == VaultStorageMode::PlainText
     }
 }
 
@@ -123,14 +123,14 @@ mod tests {
     use super::*;
 
     const PLAIN_WHOLE: VaultStorage = VaultStorage {
-        mode: VaultStorageMode::UprivPlain,
+        mode: VaultStorageMode::PlainText,
         plain_files: VaultPlainFiles::Whole,
     };
 
     #[test]
     fn the_default_is_encrypted_with_only_the_chosen_files() {
         let storage = VaultStorage::default();
-        assert_eq!(storage.mode, VaultStorageMode::EncryptedDir);
+        assert_eq!(storage.mode, VaultStorageMode::Encrypted);
         assert_eq!(storage.plain_files, VaultPlainFiles::Chosen);
         assert!(storage.is_default());
         assert!(!storage.is_plain());
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn every_value_round_trips_in_toml_and_json() {
-        for mode in [VaultStorageMode::EncryptedDir, VaultStorageMode::UprivPlain] {
+        for mode in [VaultStorageMode::Encrypted, VaultStorageMode::PlainText] {
             for plain_files in [VaultPlainFiles::Chosen, VaultPlainFiles::Whole] {
                 let storage = VaultStorage { mode, plain_files };
                 let toml_text = toml::to_string(&storage).unwrap();
@@ -152,13 +152,13 @@ mod tests {
             }
         }
         let toml_text = toml::to_string(&PLAIN_WHOLE).unwrap();
-        assert!(toml_text.contains("mode = \"upriv_plain\""), "{toml_text}");
+        assert!(toml_text.contains("mode = \"plain_text\""), "{toml_text}");
         assert!(toml_text.contains("plain_files = \"whole\""), "{toml_text}");
     }
 
     #[test]
     fn each_name_is_the_one_serde_writes() {
-        for mode in [VaultStorageMode::EncryptedDir, VaultStorageMode::UprivPlain] {
+        for mode in [VaultStorageMode::Encrypted, VaultStorageMode::PlainText] {
             let json = serde_json::to_string(&mode).unwrap();
             assert_eq!(json, format!("\"{}\"", mode.as_str()));
         }
@@ -170,8 +170,8 @@ mod tests {
 
     #[test]
     fn a_missing_field_reads_as_its_default() {
-        let storage: VaultStorage = toml::from_str("mode = \"upriv_plain\"").unwrap();
-        assert_eq!(storage.mode, VaultStorageMode::UprivPlain);
+        let storage: VaultStorage = toml::from_str("mode = \"plain_text\"").unwrap();
+        assert_eq!(storage.mode, VaultStorageMode::PlainText);
         assert_eq!(storage.plain_files, VaultPlainFiles::Chosen);
         assert_eq!(
             toml::from_str::<VaultStorage>("").unwrap(),
@@ -183,19 +183,19 @@ mod tests {
     fn an_unknown_value_reads_as_the_default_of_its_field() {
         let storage: VaultStorage =
             toml::from_str("mode = \"future_mode\"\nplain_files = \"whole\"").unwrap();
-        assert_eq!(storage.mode, VaultStorageMode::EncryptedDir);
+        assert_eq!(storage.mode, VaultStorageMode::Encrypted);
         assert_eq!(storage.plain_files, VaultPlainFiles::Whole);
 
         let storage: VaultStorage =
-            serde_json::from_str(r#"{"mode":"upriv_plain","plain_files":7}"#).unwrap();
-        assert_eq!(storage.mode, VaultStorageMode::UprivPlain);
+            serde_json::from_str(r#"{"mode":"plain_text","plain_files":7}"#).unwrap();
+        assert_eq!(storage.mode, VaultStorageMode::PlainText);
         assert_eq!(storage.plain_files, VaultPlainFiles::Chosen);
     }
 
     #[test]
     fn a_value_of_the_wrong_shape_reads_as_the_default() {
         assert_eq!(
-            serde_json::from_str::<VaultStorage>("\"upriv_plain\"").unwrap(),
+            serde_json::from_str::<VaultStorage>("\"plain_text\"").unwrap(),
             VaultStorage::default()
         );
         assert_eq!(
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn other_keys_beside_the_two_are_passed_over() {
-        let storage: VaultStorage = toml::from_str("mode = \"upriv_plain\"\nlater = true").unwrap();
-        assert_eq!(storage.mode, VaultStorageMode::UprivPlain);
+        let storage: VaultStorage = toml::from_str("mode = \"plain_text\"\nlater = true").unwrap();
+        assert_eq!(storage.mode, VaultStorageMode::PlainText);
     }
 }

@@ -21,7 +21,7 @@ vi.mock("@/features/system/settings", () => ({
   useAppSettingsContext: () => ({
     settings,
     showHiddenVaultsSession: false,
-    reportVaultRootIntegrityFailure: () => undefined,
+    reportDataFolderIntegrityFailure: () => undefined,
   }),
 }));
 vi.mock("@/platform/services", () => ({

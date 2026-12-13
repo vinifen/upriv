@@ -1,4 +1,4 @@
-//! Plaintext-folder RPCs. Handlers for an open `upriv_plain` vault and for
+//! Plaintext-folder RPCs. Handlers for an open `plain_text` vault and for
 //! recovery of a leftover folder.
 
 use serde::Deserialize;
@@ -9,7 +9,7 @@ use upriv_core::{
 };
 
 use super::secret::SecretString;
-use super::{err, map_core_err, ok, require_vault_root, RpcResponse};
+use super::{err, map_core_err, ok, require_data_folder, RpcResponse};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -55,7 +55,7 @@ pub fn vault_open_must_wait(params: &Value) -> bool {
     let Some((id, _)) = open_target(params) else {
         return false;
     };
-    require_vault_root().is_ok_and(|root| vault_held_elsewhere(&root, id))
+    require_data_folder().is_ok_and(|root| vault_held_elsewhere(&root, id))
 }
 
 /// Wait, with no time limit, until the vault this `vault_open` names is free,
@@ -67,7 +67,7 @@ pub fn vault_open_wait(params: &Value) {
     let Some((id, job)) = open_target(params) else {
         return;
     };
-    if let Ok(root) = require_vault_root() {
+    if let Ok(root) = require_data_folder() {
         let _ = wait_for_previous_app(&root, id, job);
     }
 }
@@ -81,7 +81,7 @@ pub(super) fn vault_open(params: Value) -> RpcResponse {
         Some(ref value) if !value.is_empty() => value.as_bytes(),
         _ => return err("invalid_request", "password is required".into()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -96,7 +96,7 @@ pub(super) fn vault_plain_leftover(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -119,7 +119,7 @@ pub(super) fn vault_plain_leftover_remove(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -134,7 +134,7 @@ pub(super) fn vault_plain_sync(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -149,7 +149,7 @@ pub(super) fn vault_plain_send(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -164,7 +164,7 @@ pub(super) fn vault_plain_unsend(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -179,7 +179,7 @@ pub(super) fn vault_plain_status(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -194,7 +194,7 @@ pub(super) fn vault_plain_deletions(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };

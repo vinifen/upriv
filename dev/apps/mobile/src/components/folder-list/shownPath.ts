@@ -1,6 +1,6 @@
 import { folderShownName, isContentUri } from "@upriv/shared";
 import { isAndroidSharedDocumentsRoot } from "@/platform/native/documentsGrant";
-import { treeOfPath } from "@/platform/native/safVaultRoot";
+import { treeOfPath } from "@/platform/native/safDataFolder";
 
 /**
  * A folder as the screen names it: a picked tree by where it is

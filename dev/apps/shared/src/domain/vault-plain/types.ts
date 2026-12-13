@@ -1,6 +1,6 @@
 import type { DeviceRef } from "../device";
 
-/** Wire shapes for an open `upriv_plain` folder. Core is the source of these fields. */
+/** Wire shapes for an open `plain_text` folder. Core is the source of these fields. */
 
 /** Where a plain-text folder physically is, as far as the computer can tell. */
 export type PlainFolderClass = "local" | "removable" | "network" | "cloud";

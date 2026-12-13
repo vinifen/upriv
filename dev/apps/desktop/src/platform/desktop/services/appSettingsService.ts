@@ -1,6 +1,11 @@
 import type { AppSettingsLoadResult, AppSettingsService } from "@upriv/shared";
 import { normalizeAppSettings } from "@upriv/shared";
-import { rpcAppSettingsGet, rpcAppSettingsSave } from "@/lib/rpc";
+import {
+  rpcDeviceRename,
+  rpcFolderPathPreview,
+  rpcAppSettingsGet,
+  rpcAppSettingsSave,
+} from "@/lib/rpc";
 
 /**
  * Desktop → daemon `app_settings_get` / `app_settings_save`: `.upriv/settings.toml`
@@ -8,17 +13,20 @@ import { rpcAppSettingsGet, rpcAppSettingsSave } from "@/lib/rpc";
  * memory (`onDisk: false`) and a save writes nothing (`wrote: false`); a
  * `settings.toml` a newer Upriv wrote loads as the defaults, and the UI keeps
  * prefs in memory while the newer-file set names it. Mid-session
- * a missing `.upriv` is an RPC error (`vault_root_not_found`), never a soft
+ * a missing `.upriv` is an RPC error (`data_folder_not_found`), never a soft
  * `wrote: false`.
  */
 export const desktopAppSettingsService: AppSettingsService = {
+  renameDevice: rpcDeviceRename,
+  previewPath: rpcFolderPathPreview,
   async load(): Promise<AppSettingsLoadResult> {
     const result = await rpcAppSettingsGet();
     return {
       settings: normalizeAppSettings(result.settings),
       onDisk: result.onDisk,
       rootPath: result.rootPath,
-      osNames: result.osNames,
+      deviceRegistry: result.deviceRegistry,
+      activation: result.activation,
     };
   },
 

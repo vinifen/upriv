@@ -35,6 +35,7 @@ function parseGroup<F extends string>(
   const next = typeof body.next_number === "number" ? body.next_number : 1;
   return {
     system,
+    ...(typeof body.membership === "string" ? { membership: body.membership } : {}),
     selected: parseSelection(body.selected, policy, rows),
     next_number: Math.max(next, highest + 1),
     rows,

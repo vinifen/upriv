@@ -2,8 +2,7 @@
 //! folder list and record, and its system. Upriv reads no name of the
 //! computer or phone, and keeps none (under X11 the clipboard's connection
 //! reads the host name to find its Xauthority entry, and keeps it nowhere):
-//! the UI names a device by the name its OS gives itself (`os_name`), or its
-//! system, and the start of its ID.
+//! the UI uses a local nickname or system and number, plus a short ID.
 //!
 //! The ID is the first 16 bytes of HMAC-SHA256 keyed by the OS machine ID over
 //! [`DEVICE_ID_LABEL`], in lowercase hex: the app-specific hash machine-id(5)
@@ -159,7 +158,7 @@ impl ThisDevice {
     }
 
     /// The fields of the log lines that name the device: `device` (the ID, or
-    /// `unknown` with the run), `system`, and `os` when the OS gives its name.
+    /// `unknown` with the run) and `system`.
     pub fn log_fields(&self) -> Vec<(&'static str, String)> {
         let mut fields = Vec::with_capacity(4);
         match &self.id {
@@ -170,7 +169,7 @@ impl ThisDevice {
             }
         }
         fields.push(("system", self.system.as_str().to_string()));
-        fields.extend(crate::os_name::this_os_name().map(|name| ("os", name.to_string())));
+
         fields
     }
 }
@@ -397,13 +396,11 @@ mod tests {
         let id = DeviceId::from_machine_id(b"machine");
         let known = ThisDevice::new(Some(id.clone()));
         assert_eq!(known.record_key(), id.as_str());
-        // The ID, the system, and the OS's own name name the device; no name
-        // of the computer is kept.
-        let mut expected = vec![
+        let expected = vec![
             ("device", id.as_str().to_string()),
             ("system", known.system.as_str().to_string()),
         ];
-        expected.extend(crate::os_name::this_os_name().map(|name| ("os", name.to_string())));
+
         assert_eq!(known.log_fields(), expected);
     }
 

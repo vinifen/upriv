@@ -223,7 +223,7 @@ fn run() -> io::Result<()> {
     // gone already: [`log_stderr`] never panics.
     panic::set_hook(Box::new(|info| {
         upriv_core::session::note_panic(info.location());
-        log_stderr(format_args!("panic: {info}"));
+        log_stderr(format_args!("worker panic"));
     }));
     // Pin distribution once after spawn env is in place (Electron sets UPRIV_*).
     let _ = upriv_core::init_app_distribution();
@@ -256,22 +256,6 @@ fn run() -> io::Result<()> {
             payload: json!({ "version": upriv_core::app_version() }),
         },
     )?;
-
-    match upriv_core::app_home_dir() {
-        Ok(home) => {
-            let default_root = upriv_core::setup_default_root_anchor()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|_| home.display().to_string());
-            eprintln!(
-                "[upriv-daemon] startup app_home={} default_root_anchor={}",
-                home.display(),
-                default_root
-            );
-        }
-        Err(error) => {
-            eprintln!("[upriv-daemon] startup: could not resolve app_home: {error}");
-        }
-    }
 
     // Set once the first `app_shutdown` went to the close lane.
     let mut shutting_down = false;
@@ -309,7 +293,11 @@ fn run() -> io::Result<()> {
         let inbound: WireIn = match serde_json::from_str(trimmed) {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("[upriv-daemon] invalid request JSON: {error}");
+                log_stderr(format_args!(
+                    "invalid request JSON at line {}, column {}",
+                    error.line(),
+                    error.column()
+                ));
                 if let Some(id) = extract_request_id(trimmed) {
                     let refused = invalid_request(id, format!("invalid request JSON: {error}"));
                     if write_out(&stdout, &refused).is_err() {

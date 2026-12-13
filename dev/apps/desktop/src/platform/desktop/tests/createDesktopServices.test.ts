@@ -8,7 +8,7 @@ import { desktopLogService } from "../services/logService";
 import { desktopVaultFileSystemService } from "../services/vaultFileSystemService";
 import { desktopVaultGroupService } from "../services/vaultGroupService";
 import { desktopVaultLifecycleService } from "../services/vaultLifecycleService";
-import { desktopVaultRootService } from "../services/vaultRootService";
+import { desktopDataFolderService } from "../services/dataFolderService";
 import { desktopVaultSecurityService } from "../services/vaultSecurityService";
 import { desktopVaultService } from "../services/vaultService";
 
@@ -18,7 +18,7 @@ describe("createDesktopServices", () => {
     expect(services.vault).toBe(desktopVaultService);
     expect(services.lifecycle).toBe(desktopVaultLifecycleService);
     expect(services.vaultGroups).toBe(desktopVaultGroupService);
-    expect(services.vaultRoot).toBe(desktopVaultRootService);
+    expect(services.dataFolder).toBe(desktopDataFolderService);
     expect(services.appSettings).toBe(desktopAppSettingsService);
     expect(services.logs).toBe(desktopLogService);
     expect(services.filesystem).toBe(desktopVaultFileSystemService);

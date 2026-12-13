@@ -61,7 +61,7 @@ use uuid::Uuid;
 use crate::config::{load_vault_config, save_vault_config};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::{
     append_record, convert_files, convert_unclaimed_blob, flush_made_blob, newly_missing,
@@ -111,7 +111,7 @@ pub struct PasswordChangeFinishResult {
 /// `new`, as the job `job_id`. `back_up_first` writes a save of the store
 /// before anything changes, when there is room for it.
 pub fn change_vault_password(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     current: &[u8],
     new: &[u8],
@@ -210,7 +210,7 @@ pub fn change_vault_password(
 /// use, and the pass runs. A stop leaves the files not reached for the next
 /// run.
 pub fn finish_password_change(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     job_id: &str,
@@ -877,7 +877,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::session::stop_job;
     use crate::store::{open_store, read_key_copy, read_prefix, FileProblem, CHUNK_SIZE};
-    use crate::test_support::{copy_dir, dir_bytes, quiet_config, test_job_id, vault_root_with};
+    use crate::test_support::{copy_dir, data_folder_with, dir_bytes, quiet_config, test_job_id};
     use crate::test_support::{FAST_KDF, OTHER_KDF};
     use crate::vault::{
         close_vault, create_vault, fs_read_file, fs_unclaimed_list, fs_write_file, list_backups,
@@ -900,8 +900,8 @@ mod tests {
 
     /// A data folder with the closed vault `notes` holding `files`, under
     /// [`OLD`]. Its closes write no backup.
-    fn notes_with(files: &[(String, Vec<u8>)]) -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes_with(files: &[(String, Vec<u8>)]) -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, quiet_config("notes", "Notes"), OLD, FAST_KDF).unwrap();
         open_vault(&root, "notes", OLD).unwrap();
         for (path, body) in files {
@@ -914,17 +914,17 @@ mod tests {
         (tmp, root)
     }
 
-    fn store_of(root: &VaultRoot) -> PathBuf {
+    fn store_of(root: &DataFolder) -> PathBuf {
         root.vault_store_dir("notes").unwrap()
     }
 
-    fn change(root: &VaultRoot, back_up_first: bool) -> Result<PasswordChangeResult> {
+    fn change(root: &DataFolder, back_up_first: bool) -> Result<PasswordChangeResult> {
         change_vault_password(root, "notes", OLD, NEW, back_up_first, &test_job_id())
     }
 
     /// Open `notes` with `password`, check every one of `files` reads whole,
     /// and close it.
-    fn reads_whole(root: &VaultRoot, password: &[u8], files: &[(String, Vec<u8>)]) {
+    fn reads_whole(root: &DataFolder, password: &[u8], files: &[(String, Vec<u8>)]) {
         open_vault(root, "notes", password).unwrap();
         for (path, body) in files {
             assert_eq!(
@@ -937,7 +937,7 @@ mod tests {
     }
 
     /// The blob files of the vault's `data/` and `unclaimed/`.
-    fn blobs(root: &VaultRoot) -> Vec<PathBuf> {
+    fn blobs(root: &DataFolder) -> Vec<PathBuf> {
         let store = store_of(root);
         let mut found: Vec<PathBuf> = crate::store::list_blobs(&store)
             .unwrap()
@@ -1032,7 +1032,7 @@ mod tests {
     /// write observer. Returns the change's answer, and a copy of the store
     /// at that call.
     fn change_stopped_at(
-        root: &VaultRoot,
+        root: &DataFolder,
         stop_at: usize,
     ) -> (Result<PasswordChangeResult>, PathBuf) {
         let job = test_job_id();
@@ -1195,7 +1195,7 @@ mod tests {
 
     /// Stop changes after a sealed batch until the header holds `keys`: each
     /// stop adds the attempt's key and a fresh one.
-    fn stop_until_keys(root: &VaultRoot, keys: usize) {
+    fn stop_until_keys(root: &DataFolder, keys: usize) {
         TEST_BATCH_BYTES.with(|bytes| bytes.set(1));
         for _ in 0..MAX_KEYS {
             if open_store(store_of(root), OLD).unwrap().keys.ids().count() >= keys {
@@ -1210,7 +1210,7 @@ mod tests {
 
     /// Every one of `files` reads whole from the store under `password`,
     /// with no session: an open would drop the keys nothing uses.
-    fn store_reads_whole(root: &VaultRoot, password: &[u8], files: &[(String, Vec<u8>)]) {
+    fn store_reads_whole(root: &DataFolder, password: &[u8], files: &[(String, Vec<u8>)]) {
         let opened = open_store(store_of(root), password).unwrap();
         for (path, body) in files {
             let read =
@@ -1266,7 +1266,7 @@ mod tests {
         let store = store_of(&root);
         crate::host_fs::remove_dir_all(&store).unwrap();
         copy_dir(&during, &store);
-        let listed = |root: &VaultRoot| crate::vault::vault_list_item(root, "notes").unwrap();
+        let listed = |root: &DataFolder| crate::vault::vault_list_item(root, "notes").unwrap();
         assert_eq!(listed(&root).session, Some("recovery"));
 
         // The new password settles it forward: unfinished, still a recovery row.
@@ -1297,7 +1297,7 @@ mod tests {
     fn overwriting_with(
         mode: crate::vault::DeleteMode,
         files: &[(String, Vec<u8>)],
-    ) -> (tempfile::TempDir, VaultRoot) {
+    ) -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = crate::test_support::open_vault_overwriting(mode);
         for (path, body) in files {
             crate::test_support::write_with_folders(&root, "notes", &format!("/{path}"), body);
@@ -1502,7 +1502,7 @@ mod tests {
     /// `work` runs, once per distinct state. `on_call` is told the number of
     /// each call after its copy.
     fn copies_at_every_write(
-        root: &VaultRoot,
+        root: &DataFolder,
         into: &Path,
         mut on_call: impl FnMut(usize) + 'static,
         work: impl FnOnce(),
@@ -1546,7 +1546,7 @@ mod tests {
     fn one_password_opens_whole(copy: &Path, files: &[(String, Vec<u8>)]) {
         let mut opened = 0;
         for password in [OLD, NEW] {
-            let (_tmp, root) = vault_root_with(&[]);
+            let (_tmp, root) = data_folder_with(&[]);
             let vault = root.vault_dir("notes").unwrap();
             copy_dir(copy, &vault);
             let store = vault.join(crate::paths::STORE_DIR_NAME);
@@ -1826,7 +1826,7 @@ mod tests {
         let files = sample_files();
         let (_tmp, root) = notes_with(&files);
         let store = store_of(&root);
-        let session = |root: &VaultRoot| {
+        let session = |root: &DataFolder| {
             crate::vault::vault_list_item(root, "notes")
                 .unwrap()
                 .session

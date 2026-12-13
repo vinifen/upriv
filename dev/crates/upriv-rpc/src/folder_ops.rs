@@ -11,7 +11,7 @@ use upriv_core::{
     unlocked_folder_info, AttachDecision, PlainRecordTarget, StatusList, VaultStorageMode,
 };
 
-use super::{err, map_core_err, ok, require_vault_root, RpcResponse};
+use super::{err, map_core_err, ok, require_data_folder, RpcResponse};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,7 +55,7 @@ pub(super) fn folder_status_rpc(params: Value) -> RpcResponse {
     let Some(path) = path else {
         return err("invalid_request", "path is required".into());
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -82,7 +82,7 @@ pub(super) fn vault_unlocked_folder_attach(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -117,7 +117,7 @@ pub(super) fn vault_unlocked_destination(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -133,7 +133,7 @@ pub(super) fn vault_unlocked_folder_info(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -145,7 +145,7 @@ pub(super) fn vault_unlocked_folder_info(params: Value) -> RpcResponse {
 
 /// The storage-access trees this device's rows name, for a phone to mount.
 pub(super) fn device_trees_rpc() -> RpcResponse {
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -182,7 +182,7 @@ pub(super) fn plain_record_forget_rpc(params: Value) -> RpcResponse {
             )
         }
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -206,7 +206,7 @@ pub(super) fn backup_rename(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -223,13 +223,39 @@ struct BackupFolderParams {
     folder: String,
 }
 
+pub(super) fn backup_folder_confirm(params: Value) -> RpcResponse {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Confirm {
+        id: String,
+        folder: String,
+        activation: String,
+    }
+    let Ok(input) = serde_json::from_value::<Confirm>(params) else {
+        return err("invalid_request", "invalid destination".into());
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(e) => return e,
+    };
+    match upriv_core::confirm_backup_folder(
+        &root,
+        input.id.trim(),
+        std::path::Path::new(&input.folder),
+        &input.activation,
+    ) {
+        Ok(()) => ok(json!(null)),
+        Err(e) => map_core_err(e),
+    }
+}
+
 /// Stop listing a folder of backups; its files stay.
 pub(super) fn backup_folder_forget(params: Value) -> RpcResponse {
     let parsed: BackupFolderParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };

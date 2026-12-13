@@ -44,7 +44,7 @@ impl Logger {
         }
         let mut guard = self.lock_inner();
         if let Err(error) = self.write_line_locked(&mut guard, level, event, fields) {
-            eprintln!("upriv-core log write failed: {error}");
+            eprintln!("upriv-core: log_write_failed {:?}", error.kind());
         }
     }
 
@@ -175,7 +175,7 @@ fn ensure_logs_dir(logs_dir: &Path) -> io::Result<()> {
                     "refusing to create logs: .upriv has no parent",
                 ));
             };
-            crate::paths::validate_existing_vault_root(root).map_err(|error| {
+            crate::paths::validate_data_folder(root).map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::NotFound,
                     format!("refusing to create logs: {error}"),
@@ -227,7 +227,6 @@ fn try_resume_current(config: &LogConfig) -> io::Result<Option<ActiveFile>> {
     candidates.sort_by_key(|(seq, _)| *seq);
     let (seq, path) = candidates.pop().expect("candidates is non-empty");
     for (_, stale) in candidates {
-        eprintln!("upriv-core: archiving stale active log {}", stale.display());
         let archived = archive_current_path(&stale);
         fs::rename(&stale, &archived)?;
     }
@@ -268,7 +267,7 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
     let archived = archive_current_path(&active.path);
     fs::rename(&active.path, &archived)?;
     if let Err(err) = prune_old_files(config) {
-        eprintln!("upriv-core: prune after rotate failed: {err}");
+        eprintln!("upriv-core: log_prune_failed {:?}", err.kind());
     }
 
     match create_active_file(config, active.seq + 1, 0) {
@@ -280,7 +279,9 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
             // Roll archive back to `current-*` so the writer keeps a live handle.
             if let Err(rollback_err) = fs::rename(&archived, &active.path) {
                 eprintln!(
-                    "upriv-core: rotate create failed ({err}); rollback also failed ({rollback_err})"
+                    "upriv-core: log_rollback_failed {:?} {:?}",
+                    err.kind(),
+                    rollback_err.kind()
                 );
                 *guard = None;
                 return Err(err);
@@ -297,14 +298,14 @@ fn rotate_active(config: &LogConfig, guard: &mut Option<ActiveFile>) -> io::Resu
                     });
                     // Fail soft: keep appending to this (possibly over-threshold) file
                     // instead of dropping the line that triggered rotate.
-                    eprintln!(
-                        "upriv-core: rotate create failed ({err}); continuing on rolled-back current"
-                    );
+                    eprintln!("upriv-core: log_rotation_rolled_back {:?}", err.kind());
                     Ok(())
                 }
                 Err(reopen_err) => {
                     eprintln!(
-                        "upriv-core: rotate create failed ({err}); reopen after rollback failed ({reopen_err})"
+                        "upriv-core: log_reopen_failed {:?} {:?}",
+                        err.kind(),
+                        reopen_err.kind()
                     );
                     *guard = None;
                     Err(err)
@@ -322,9 +323,7 @@ fn archive_current_path(current: &Path) -> PathBuf {
     let archived_name = match filename.strip_prefix("current-") {
         Some(name) => name,
         None => {
-            eprintln!(
-                "[upriv-core] archive_current_path: unexpected active log name {filename:?}; archiving as-is"
-            );
+            eprintln!("upriv-core: unexpected_active_log_name");
             filename
         }
     };
@@ -386,7 +385,7 @@ fn prune_old_files(config: &LogConfig) -> io::Result<()> {
         let lines = match super::store::count_lines_cached(&entry.path()) {
             Ok(n) => n,
             Err(err) => {
-                eprintln!("upriv-core: prune skip {}: {err}", entry.path().display());
+                eprintln!("upriv-core: log_prune_skipped {:?}", err.kind());
                 continue;
             }
         };

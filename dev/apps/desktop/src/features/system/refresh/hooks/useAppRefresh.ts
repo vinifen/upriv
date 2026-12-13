@@ -34,12 +34,12 @@ export function useAppRefresh({
 }: UseAppRefreshOptions) {
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
-  const { reloadSettings, vaultRootEpoch } = useAppSettingsContext();
+  const { reloadSettings, dataFolderEpoch } = useAppSettingsContext();
   const { isRefreshing: spinning, refresh: spin } = useRefreshState();
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
-  const epochRef = useRef(vaultRootEpoch);
-  epochRef.current = vaultRootEpoch;
+  const epochRef = useRef(dataFolderEpoch);
+  epochRef.current = dataFolderEpoch;
 
   const refresh = useCallback(async () => {
     if (runningRef.current) return;

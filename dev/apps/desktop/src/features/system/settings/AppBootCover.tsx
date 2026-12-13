@@ -14,7 +14,7 @@ const BOOT_THEME_STYLE = {
 } as CSSProperties;
 
 interface AppBootCoverProps {
-  /** Settings and the first vault-root resolve settled — fade out and unmount. */
+  /** Settings and the first data folder resolve settled — fade out and unmount. */
   done: boolean;
   /** Status / retry under the logo; `null` while the launch is still quick. */
   status: ReactNode;

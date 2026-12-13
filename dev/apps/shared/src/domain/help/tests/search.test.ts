@@ -12,6 +12,14 @@ describe("sectionMatchesQuery", () => {
     expect(sectionMatchesQuery("overview", "  ", t)).toBe(true);
   });
 
+  it("finds device privacy under the data folder", () => {
+    expect(
+      sectionMatchesQuery("data_folder", "apelido", (key) =>
+        key.endsWith("data_folder.4") ? "Apelido" : key,
+      ),
+    ).toBe(true);
+  });
+
   it("matches diacritics after NFD fold", () => {
     expect(sectionMatchesQuery("overview", "visao", t)).toBe(true);
     expect(sectionMatchesQuery("security", "argon2id", t)).toBe(true);

@@ -36,8 +36,8 @@ export function useBackupService() {
   return useServices().backups;
 }
 /** Export data folder. Undefined where the build cannot write the zip (Expo Go mocks). */
-export function useDataFolderService() {
-  return useServices().dataFolder;
+export function useDataFolderExportService() {
+  return useServices().dataFolderExport;
 }
 /**
  * Grants behind folders picked for an export or an import into a vault.
@@ -61,8 +61,8 @@ export function useVaultLifecycleService() {
 export function useCreateVaultService() {
   return useServices().createVault;
 }
-export function useVaultRootService() {
-  return useServices().vaultRoot;
+export function useDataFolderService() {
+  return useServices().dataFolder;
 }
 export function useFolderListService() {
   return useServices().folderLists;

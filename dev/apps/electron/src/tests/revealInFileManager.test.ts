@@ -7,6 +7,10 @@ describe("isAbsoluteOsPath", () => {
     expect(isAbsoluteOsPath("C:\\Users\\vault", "win32")).toBe(true);
     expect(isAbsoluteOsPath("D:/vaults", "win32")).toBe(true);
     expect(isAbsoluteOsPath("\\\\server\\share\\upriv", "win32")).toBe(true);
+    expect(isAbsoluteOsPath("/media/~/Drive", "linux")).toBe(false);
+    expect(isAbsoluteOsPath("/run/media/~", "linux")).toBe(false);
+    expect(isAbsoluteOsPath("/media/user/Drive", "linux")).toBe(true);
+    expect(isAbsoluteOsPath("/media/~/Drive", "win32")).toBe(false);
     expect(isAbsoluteOsPath("Notes", "linux")).toBe(false);
     expect(isAbsoluteOsPath("content://tree", "linux")).toBe(false);
     expect(isAbsoluteOsPath("CONTENT://tree", "win32")).toBe(false);

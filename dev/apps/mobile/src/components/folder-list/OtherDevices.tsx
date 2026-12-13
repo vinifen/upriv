@@ -1,3 +1,5 @@
+import { accountMarker } from "@upriv/shared";
+import { DeviceEditor } from "./DeviceEditor";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
@@ -19,7 +21,7 @@ import {
   type FolderListPolicy,
   type HereDevice,
 } from "@upriv/shared";
-import { useOsNames } from "@upriv/shared/react";
+import { useDeviceRegistry } from "@upriv/shared/react";
 import { Button, Collapse, DisclosureChevron, MenuActionItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
@@ -57,7 +59,7 @@ export function OtherDevices<F extends string>({
 }) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const others = otherGroups(groups, here?.id ?? null);
+  const others = otherGroups(groups, here?.id ?? null, useDeviceRegistry());
   if (others.length === 0) return null;
   return (
     <View style={styles.section} accessibilityLabel={t("folder_list.other_devices")}>
@@ -101,12 +103,12 @@ function OtherDevice<F extends string>({
   onChange: (groups: DeviceGroups<F>) => void;
 }) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const { colors, typography } = useTheme();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [removing, setRemoving] = useState(false);
-  const name = deviceName(id, group.system, osNames, t);
+  const name = deviceName(id, group.system, deviceRegistry, t);
   const summary = t("folder_list.selected_there", {
     choice: selectionLabel(group.selected, group, t),
   });
@@ -148,6 +150,7 @@ function OtherDevice<F extends string>({
       </Pressable>
       <Collapse open={open}>
         <View style={[styles.deviceBody, divider]}>
+          <DeviceEditor id={id} system={group.system} kind={policy.kind} />
           {group.rows.length > 0 ? (
             <View style={styles.rows}>
               {group.rows.map((row, index) => {
@@ -178,6 +181,15 @@ function OtherDevice<F extends string>({
                         }
                         folder={shown || t("folder_list.row.no_path")}
                       >
+                        {accountMarker(group.system, row.path) ? (
+                          <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
+                            {t(
+                              accountMarker(group.system, row.path) === "media"
+                                ? "folder_list.media_hint"
+                                : "folder_list.home_hint",
+                            )}
+                          </Text>
+                        ) : null}
                         {problem ? (
                           <Text
                             accessibilityRole="alert"

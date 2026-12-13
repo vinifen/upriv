@@ -11,7 +11,7 @@ export type ZipImportLayout = "store" | "files";
 /** How an import draft was chosen — a backup tree is not a `.7z` archive. */
 export type CreateVaultImportKind = "file" | "backup";
 
-/** What the Import option picked. A directory's children become the vault root. */
+/** What the Import option picked. A directory's children land in the vault's top folder. */
 export type CreateVaultImportShape = "file" | "directory";
 
 export const CREATE_VAULT_STEPS = [

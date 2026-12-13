@@ -13,7 +13,7 @@ use crate::config::load_vault_config;
 use crate::error::Result;
 use crate::folder_list::Switch;
 use crate::folder_probe::FolderState;
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::store::VaultStorageMode;
 
 use super::plain::PlainFolderClass;
@@ -45,14 +45,14 @@ pub enum UnlockedDestination {
 /// plain-text folder, an unknown device for plain text, and a vault error are
 /// the errors the open would answer.
 pub fn unlocked_destination(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     mode: VaultStorageMode,
 ) -> Result<UnlockedDestination> {
     let config = load_vault_config(root.vault_dir(vault_id)?)?;
     match mode {
-        VaultStorageMode::UprivPlain => super::plain::plain_destination(root, vault_id, &config),
-        VaultStorageMode::EncryptedDir => {
+        VaultStorageMode::PlainText => super::plain::plain_destination(root, vault_id, &config),
+        VaultStorageMode::Encrypted => {
             super::unlocked_folder::mount_destination(root, vault_id, &config)
         }
     }
@@ -63,15 +63,15 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::EncryptedSwitch;
     use crate::folder_list::UNLOCKED_CONTAINER;
-    use crate::test_support::{quiet_config, unlocked_rows, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_config, unlocked_rows, FAST_KDF};
     use crate::vault::create_vault;
 
     /// A closed vault `notes` whose unlocked folder row on this device is
     /// `<tmp>/places`, made with `edit` applied to its config.
     fn notes(
         edit: impl FnOnce(&mut crate::config::VaultConfig),
-    ) -> (tempfile::TempDir, VaultRoot, std::path::PathBuf) {
-        let (tmp, root) = vault_root_with(&[]);
+    ) -> (tempfile::TempDir, DataFolder, std::path::PathBuf) {
+        let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         crate::host_fs::create_dir_all(&places).unwrap();
         let mut config = quiet_config("notes", "Notes");
@@ -92,7 +92,7 @@ mod tests {
     fn the_plain_text_answer_is_the_folder_the_open_fills_and_nothing_is_made() {
         let (_tmp, root, places) = notes(|_| {});
         let (path, class) =
-            folder_of(unlocked_destination(&root, "notes", VaultStorageMode::UprivPlain).unwrap());
+            folder_of(unlocked_destination(&root, "notes", VaultStorageMode::PlainText).unwrap());
         let folder = places.join(UNLOCKED_CONTAINER).join("Notes");
         assert_eq!(path, folder.display().to_string());
         assert!(class.is_some());
@@ -105,7 +105,7 @@ mod tests {
             config.unlocked_folder.when_encrypted = EncryptedSwitch::Off;
         });
         assert_eq!(
-            unlocked_destination(&root, "notes", VaultStorageMode::EncryptedDir).unwrap(),
+            unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap(),
             UnlockedDestination::Off
         );
     }
@@ -116,9 +116,8 @@ mod tests {
         let (_tmp, root, places) = notes(|config| {
             config.unlocked_folder.when_encrypted = EncryptedSwitch::On;
         });
-        let (path, class) = folder_of(
-            unlocked_destination(&root, "notes", VaultStorageMode::EncryptedDir).unwrap(),
-        );
+        let (path, class) =
+            folder_of(unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap());
         let mount_point = places.join(UNLOCKED_CONTAINER).join("Notes");
         assert_eq!(path, mount_point.display().to_string());
         assert!(class.is_some());
@@ -136,11 +135,11 @@ mod tests {
             };
         });
         assert_eq!(
-            unlocked_destination(&root, "notes", VaultStorageMode::EncryptedDir).unwrap(),
+            unlocked_destination(&root, "notes", VaultStorageMode::Encrypted).unwrap(),
             UnlockedDestination::Unset
         );
         assert_eq!(
-            unlocked_destination(&root, "notes", VaultStorageMode::UprivPlain).unwrap(),
+            unlocked_destination(&root, "notes", VaultStorageMode::PlainText).unwrap(),
             UnlockedDestination::Unset
         );
     }
@@ -150,7 +149,7 @@ mod tests {
         let (_tmp, root, places) = notes(|_| {});
         crate::host_fs::remove_dir_all(&places).unwrap();
         assert!(matches!(
-            unlocked_destination(&root, "notes", VaultStorageMode::UprivPlain).unwrap(),
+            unlocked_destination(&root, "notes", VaultStorageMode::PlainText).unwrap(),
             UnlockedDestination::Unavailable { .. }
         ));
     }

@@ -37,8 +37,9 @@ use crate::folder_probe::{
 };
 use crate::paths::{
     app_home_dir, copy_data_folder_into, data_folder_in_use, default_data_folder,
-    explicit_data_folder, inspect_vault_root_at, open_or_initialize_vault_root, relocate_upriv_dir,
-    DataFolderContent, UprivDirRelocate, VaultRoot, VaultRootBootstrapPrefs, VaultRootSource,
+    explicit_data_folder, inspect_data_folder_at, open_or_initialize_data_folder,
+    relocate_upriv_dir, DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource,
+    UprivDirRelocate,
 };
 use crate::session::{Job, JobKind};
 
@@ -57,7 +58,7 @@ pub struct DataFolderView {
     /// Default's folder on a computer. `None` on a phone, where Default is
     /// Documents/Upriv.
     pub default_folder: Option<PathBuf>,
-    /// The data folder the environment sets (`UPRIV_VAULT_ROOT`), which wins
+    /// The data folder the environment sets (`UPRIV_DATA_FOLDER`), which wins
     /// over the list.
     pub explicit: Option<PathBuf>,
 }
@@ -121,6 +122,8 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
     let (folder, may_make) = match row_path {
         None => (default_data_folder()?, true),
         Some(path) => {
+            let resolved = crate::paths::stored::expand_here(path.trim());
+            let path = resolved.as_deref().unwrap_or_default();
             if path_issue(DeviceSystem::current(), ListKind::DataFolder, path).is_some() {
                 return Ok(DataFolderStatus {
                     state: FolderState::Refused,
@@ -181,7 +184,7 @@ fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
     }
     DataFolderCheck {
         state,
-        content: Some(inspect_vault_root_at(folder)),
+        content: Some(inspect_data_folder_at(folder)),
         class: Some(super::plain::classify_folder(folder)),
     }
 }
@@ -190,7 +193,7 @@ fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
 /// of its backups: no store file is opened.
 fn details_of(folder: &Path) -> DataFolderDetails {
     let mut details = DataFolderDetails::default();
-    let Ok(entries) = crate::host_fs::read_dir(VaultRoot::new(folder).vaults_dir()) else {
+    let Ok(entries) = crate::host_fs::read_dir(DataFolder::new(folder).vaults_dir()) else {
         return details;
     };
     for entry in entries.flatten() {
@@ -226,7 +229,7 @@ pub struct DataFolderApply {
     pub changes: ListChanges<DataFolderChoice>,
     /// What a new data folder's settings start with, and a data folder's
     /// whose `settings.toml` is missing. Settings that read are kept.
-    pub bootstrap: VaultRootBootstrapPrefs,
+    pub bootstrap: DataFolderBootstrapPrefs,
     /// A phone: copy its private data folder into the folder it selects
     /// first, as this job.
     pub adopt_private: Option<String>,
@@ -236,8 +239,8 @@ pub struct DataFolderApply {
 #[derive(Debug)]
 pub struct DataFolderApplied {
     /// The data folder in use afterwards.
-    pub root: VaultRoot,
-    pub source: VaultRootSource,
+    pub root: DataFolder,
+    pub source: DataFolderSource,
     /// The data folder in use changed, or there was none: the caller moves
     /// the log to it.
     pub switched: bool,
@@ -255,7 +258,7 @@ pub struct DataFolderApplied {
 /// The list is edited only while no vault is busy (`root_idle`): the caller
 /// ends the vaults still open in a lost data folder
 /// ([`crate::end_lost_sessions`]), then refuses with
-/// [`UprivError::VaultRootBusy`] while any other work runs.
+/// [`UprivError::DataFolderSwitchBusy`] while any other work runs.
 ///
 /// A list a newer Upriv wrote is never written: with no changes the apply
 /// opens Default, as for a device with no group, and with changes it answers
@@ -289,8 +292,8 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
     if let Some(explicit) = explicit_data_folder() {
         save(&list)?;
         return Ok(DataFolderApplied {
-            root: VaultRoot::discover(&explicit)?,
-            source: VaultRootSource::Explicit,
+            root: DataFolder::discover(&explicit)?,
+            source: DataFolderSource::Explicit,
             switched: false,
             prior: DataFolderContent::Valid,
             created: false,
@@ -299,14 +302,19 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
     }
     let place = selected_place(&list, device);
     let (folder, source) = match &place {
-        DataFolderPlace::Default => (default, VaultRootSource::Default),
-        DataFolderPlace::Row(row) => (data_folder_in_use(row), VaultRootSource::Row),
+        DataFolderPlace::Default => (default, DataFolderSource::Default),
+        DataFolderPlace::Row(row) => {
+            if !row.usable(device, ListKind::DataFolder) {
+                return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
+            }
+            (data_folder_in_use(row), DataFolderSource::Row)
+        }
     };
     let stays = crate::logging::data_folder_was_ready() && selected_place(&before, device) == place;
     if stays {
         save(&list)?;
         return Ok(DataFolderApplied {
-            root: VaultRoot::discover(&folder)?,
+            root: DataFolder::discover(&folder)?,
             source,
             switched: false,
             prior: DataFolderContent::Valid,
@@ -323,15 +331,15 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
     }
     // Checked again before anything is written: an entry named `.upriv` that
     // is not a folder is not Upriv's, and nothing is made beside it.
-    if inspect_vault_root_at(&folder) == DataFolderContent::Unrecognized {
-        return Err(UprivError::VaultRootUnrecognized(folder.join(".upriv")));
+    if inspect_data_folder_at(&folder) == DataFolderContent::Unrecognized {
+        return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
     }
     let private_root = match &request.adopt_private {
         Some(job) => Some(adopt_private_root(&home, &folder, job)?),
         None => None,
     };
-    let prior = inspect_vault_root_at(&folder);
-    let opened = open_or_initialize_vault_root(&folder, Some(&request.bootstrap))
+    let prior = inspect_data_folder_at(&folder);
+    let opened = open_or_initialize_data_folder(&folder, Some(&request.bootstrap))
         .and_then(|opened| save(&list).map(|()| opened));
     match opened {
         Ok(opened) => Ok(DataFolderApplied {
@@ -374,7 +382,7 @@ fn folder_answers(folder: &Path) -> FolderState {
 /// A phone copies the data folder it kept in its private app folder into
 /// the folder it selects, which the platform mounted as the data folder.
 fn adopt_private_root(home: &Path, folder: &Path, job: &str) -> Result<UprivDirRelocate> {
-    if folder != Path::new(crate::host_fs::SAF_VAULT_ROOT)
+    if folder != Path::new(crate::host_fs::SAF_DATA_FOLDER)
         || !crate::host_fs::is_bridge_path(folder)
     {
         return Err(std::io::Error::new(
@@ -437,7 +445,13 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
     for (index, place) in links.iter().enumerate() {
         let folder = match place {
             DataFolderPlace::Default => default.clone(),
-            DataFolderPlace::Row(row) => row_folder(&row.path),
+            DataFolderPlace::Row(row) => {
+                if !row.usable(device, ListKind::DataFolder) {
+                    let _ = sender.send((index, Err(FolderState::Refused)));
+                    continue;
+                }
+                row_folder(&row.path)
+            }
         };
         let sender = sender.clone();
         std::thread::spawn(move || {
@@ -554,7 +568,7 @@ fn save_switch(
 mod tests {
     use super::*;
     use crate::folder_list::{DeviceGroup, GroupChange, Row, Selection};
-    use crate::paths::{initialize_vault_root, EnvGuard, ENV_LOCK};
+    use crate::paths::{initialize_data_folder, EnvGuard, ENV_LOCK};
 
     /// An app home of its own, with Default in it, for the length of a test.
     struct Home {
@@ -566,12 +580,15 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let env =
-                EnvGuard::capture(&["UPRIV_DEFAULT_ROOT_ANCHOR", "APPIMAGE", "UPRIV_VAULT_ROOT"]);
+            let env = EnvGuard::capture(&[
+                "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
+                "APPIMAGE",
+                "UPRIV_DATA_FOLDER",
+            ]);
             let dir = tempfile::tempdir().unwrap();
-            std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", dir.path());
+            std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", dir.path());
             std::env::remove_var("APPIMAGE");
-            std::env::remove_var("UPRIV_VAULT_ROOT");
+            std::env::remove_var("UPRIV_DATA_FOLDER");
             crate::logging::reset_data_folder_ready();
             super::super::lost_sessions::forget_data_folder_in_use();
             Self {
@@ -613,6 +630,7 @@ mod tests {
                 .clone()
                 .expect("tests need this device's ID"),
             GroupChange {
+                membership: None,
                 remove: false,
                 next_number: Some(rows.len() as u32 + 1),
                 rows: Some(rows),
@@ -625,7 +643,7 @@ mod tests {
     fn request(changes: ListChanges<DataFolderChoice>) -> DataFolderApply {
         DataFolderApply {
             changes,
-            bootstrap: VaultRootBootstrapPrefs {
+            bootstrap: DataFolderBootstrapPrefs {
                 locale: Some("pt-BR".into()),
             },
             adopt_private: None,
@@ -652,7 +670,7 @@ mod tests {
         let home = Home::new();
         let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
         assert!(applied.switched && applied.created);
-        assert_eq!(applied.source, VaultRootSource::Default);
+        assert_eq!(applied.source, DataFolderSource::Default);
         assert_eq!(applied.prior, DataFolderContent::Empty);
         let settings = std::fs::read_to_string(home.path().join(".upriv/settings.toml")).unwrap();
         assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
@@ -664,13 +682,13 @@ mod tests {
     fn a_selected_row_opens_and_the_list_is_written_after() {
         let home = Home::new();
         let usb = tempfile::tempdir().unwrap();
-        initialize_vault_root(usb.path()).unwrap();
+        initialize_data_folder(usb.path()).unwrap();
         let applied = apply_data_folder(&request(changes(
             vec![row(1, usb.path())],
             Selection::Row(1),
         )))
         .unwrap();
-        assert_eq!(applied.source, VaultRootSource::Row);
+        assert_eq!(applied.source, DataFolderSource::Row);
         assert!(!applied.created);
         assert_eq!(applied.root.root(), usb.path().canonicalize().unwrap());
         let list = load_data_folder_list(home.path()).unwrap();
@@ -739,7 +757,7 @@ mod tests {
             Selection::Row(1),
         )))
         .unwrap_err();
-        assert!(matches!(error, UprivError::VaultRootUnrecognized(_)));
+        assert!(matches!(error, UprivError::DataFolderUnrecognized(_)));
         assert_eq!(std::fs::read(&entry).unwrap(), b"not ours");
         assert_eq!(
             load_data_folder_list(home.path()).unwrap(),
@@ -784,7 +802,7 @@ mod tests {
 
         let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
         assert!(applied.created);
-        assert_eq!(applied.source, VaultRootSource::Default);
+        assert_eq!(applied.source, DataFolderSource::Default);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
@@ -797,7 +815,7 @@ mod tests {
         assert_eq!(empty.content, Some(DataFolderContent::Empty));
         assert!(empty.details.is_none());
 
-        let root = initialize_vault_root(usb.path()).unwrap();
+        let root = initialize_data_folder(usb.path()).unwrap();
         for spec in [
             crate::test_support::VaultSpec::encrypted("notes", "Notes", 1),
             crate::test_support::VaultSpec::encrypted("work", "Work", 2),
@@ -821,7 +839,10 @@ mod tests {
         let gone = home.path().join("gone").display().to_string();
         let row_status = data_folder_status(Some(&gone)).unwrap();
         assert_eq!(row_status.state, FolderState::Missing);
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path().join("not-yet"));
+        std::env::set_var(
+            "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
+            home.path().join("not-yet"),
+        );
         let default_status = data_folder_status(None).unwrap();
         assert_eq!(default_status.state, FolderState::Ok);
         assert_eq!(default_status.content, Some(DataFolderContent::Empty));
@@ -833,7 +854,7 @@ mod tests {
         let gone = home.path().join("unplugged");
         let empty = tempfile::tempdir().unwrap();
         let usb = tempfile::tempdir().unwrap();
-        initialize_vault_root(usb.path()).unwrap();
+        initialize_data_folder(usb.path()).unwrap();
         save_list(
             home.path(),
             vec![row(1, &gone), row(2, empty.path()), row(3, usb.path())],
@@ -870,7 +891,7 @@ mod tests {
     #[test]
     fn a_search_hands_over_to_default_when_it_holds_a_data_folder() {
         let home = Home::new();
-        initialize_vault_root(home.path()).unwrap();
+        initialize_data_folder(home.path()).unwrap();
         let gone = home.path().join("unplugged");
         save_list(home.path(), vec![row(1, &gone)], Selection::Row(1));
         let found = search_data_folder(&crate::test_support::test_job_id()).unwrap();
@@ -882,7 +903,7 @@ mod tests {
     fn a_search_from_default_with_no_data_folder_takes_a_row_that_answers() {
         let home = Home::new();
         let usb = tempfile::tempdir().unwrap();
-        initialize_vault_root(usb.path()).unwrap();
+        initialize_data_folder(usb.path()).unwrap();
         save_list(
             home.path(),
             vec![row(1, usb.path())],
@@ -899,11 +920,11 @@ mod tests {
         let home = Home::new();
         let lost = tempfile::tempdir().unwrap();
         let usb = tempfile::tempdir().unwrap();
-        initialize_vault_root(usb.path()).unwrap();
-        let root = initialize_vault_root(lost.path()).unwrap();
+        initialize_data_folder(usb.path()).unwrap();
+        let root = initialize_data_folder(lost.path()).unwrap();
         let config = toml::from_str(
             "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n\
-             [storage]\nmode = \"encrypted_dir\"\n",
+             [storage]\nmode = \"encrypted\"\n",
         )
         .unwrap();
         crate::vault::create_vault(

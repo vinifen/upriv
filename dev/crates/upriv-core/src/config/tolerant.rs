@@ -332,6 +332,70 @@ struct Salvaged {
     lines: u32,
 }
 
+/// Lines that can start a key or table outside a multiline string.
+/// Only damaged documents need this scan.
+pub(crate) fn structural_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut multiline = None;
+    text.lines().filter(move |line| {
+        let structural = multiline.is_none();
+        let mut bytes = line.as_bytes();
+        let mut single = None;
+        while let Some((&ch, rest)) = bytes.split_first() {
+            bytes = rest;
+            match multiline.or(single) {
+                Some(b'"') if ch == b'\\' => bytes = bytes.get(1..).unwrap_or_default(),
+                Some(q) if q == ch && single.is_some() => single = None,
+                Some(q) if q == ch && bytes.starts_with(&[q, q]) => {
+                    multiline = None;
+                    while bytes.first() == Some(&q) {
+                        bytes = &bytes[1..];
+                    }
+                }
+                Some(_) => {}
+                None if ch == b'#' => break,
+                None if matches!(ch, b'"' | b'\'') => {
+                    if bytes.starts_with(&[ch, ch]) {
+                        multiline = Some(ch);
+                        bytes = &bytes[2..];
+                    } else {
+                        single = Some(ch);
+                    }
+                }
+                None => {}
+            }
+        }
+        structural
+    })
+}
+
+fn checked_toml(bytes: &[u8], file: FileKind, highest: u32) -> Result<Option<Salvaged>> {
+    let recovered = salvage_toml(bytes);
+    if recovered.as_ref().is_some_and(|r| r.lines == 0) {
+        return Ok(recovered);
+    }
+    // Recovery may discard the version line or exhaust its parse budget.
+    let text = String::from_utf8_lossy(bytes);
+    for line in structural_lines(&text) {
+        if line.trim_start().starts_with('[') {
+            break;
+        }
+        if !line.contains('=') {
+            continue;
+        }
+        if let Ok(table) = toml::from_str::<toml::Table>(line) {
+            if let Version::TooNew(format_version) =
+                version_of(table.get(FORMAT_VERSION_KEY).map(TomlNumber), highest)
+            {
+                return Err(UprivError::FileTooNew {
+                    file,
+                    format_version,
+                });
+            }
+        }
+    }
+    Ok(recovered)
+}
+
 /// Drop only the offending lines. A broken header takes its section with it
 /// so its keys cannot become settings of the preceding section.
 fn salvage_toml(bytes: &[u8]) -> Option<Salvaged> {
@@ -408,8 +472,9 @@ fn salvage_toml(bytes: &[u8]) -> Option<Salvaged> {
     None
 }
 
-fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T>, Fixes)> {
-    let Some(Salvaged { mut table, lines }) = salvage_toml(bytes) else {
+pub(crate) fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T>, Fixes)> {
+    let Some(Salvaged { mut table, lines }) = checked_toml(bytes, T::FILE, T::FORMAT_VERSION)?
+    else {
         return Ok((FileRead::Unparsed(bytes.to_vec()), Fixes::default()));
     };
     let mut fixes = Fixes {
@@ -449,24 +514,28 @@ fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T>, Fixes)> 
 
 /// Before a save, check the version with the same recovery rules as a read.
 pub fn refuse_newer_toml(path: &Path, file: FileKind, format_version: u32) -> Result<()> {
-    let Some(bytes) = read_bytes(path)? else {
-        return super::too_new::note(path, file, format_version, Ok(()));
-    };
-    let found = match salvage_toml(&bytes) {
-        Some(Salvaged { table, .. }) => version_of(
-            table.get(FORMAT_VERSION_KEY).map(TomlNumber),
-            format_version,
-        ),
-        None => Version::Unreadable,
-    };
-    let read = match found {
-        Version::TooNew(found) => Err(UprivError::FileTooNew {
-            file,
-            format_version: found,
-        }),
-        Version::Readable | Version::Unreadable => Ok(()),
-    };
-    super::too_new::note(path, file, format_version, read)
+    toml_before_save(path, file, format_version).map(|_| ())
+}
+
+pub(crate) fn toml_before_save(
+    path: &Path,
+    file: FileKind,
+    highest: u32,
+) -> Result<Option<Vec<u8>>> {
+    let read = (|| {
+        let Some(bytes) = read_bytes(path)? else {
+            return Ok(None);
+        };
+        if let Some(Salvaged { table, .. }) = checked_toml(&bytes, file, highest)? {
+            check_version(
+                file,
+                version_of(table.get(FORMAT_VERSION_KEY).map(TomlNumber), highest),
+                &mut Fixes::default(),
+            )?;
+        }
+        Ok(Some(bytes))
+    })();
+    super::too_new::note(path, file, highest, read)
 }
 
 /// Read a JSON file of kind `T`. What it finds of the file's number is noted
@@ -518,7 +587,7 @@ pub fn json_version_readable(path: &Path, file: FileKind, format_version: u32) -
     ))
 }
 
-fn parse_json_object(
+pub(crate) fn parse_json_object(
     bytes: &[u8],
     file: FileKind,
     format_version: u32,
@@ -561,9 +630,14 @@ fn check_version(file: FileKind, version: Version, fixes: &mut Fixes) -> Result<
 }
 
 /// The original bytes for parsing and quarantine, or `None` for a missing file.
-fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
-    match crate::host_fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
+pub(crate) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    match crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read) {
+        Ok(mut file) => {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            Ok(Some(bytes))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -659,6 +733,38 @@ fn version_of(value: Option<impl Number>, highest: u32) -> Version {
     }
 }
 
+/// Ask the derived deserializer for its declared keys without maintaining
+/// another schema. Maps and custom deserializers need the ordinary reader.
+#[derive(Default)]
+struct StructFields(Option<&'static [&'static str]>);
+
+impl<'de> serde::Deserializer<'de> for &mut StructFields {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        self.0 = Some(fields);
+        self.deserialize_any(visitor)
+    }
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        _: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("field names only"))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+        byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+        identifier ignored_any
+    }
+}
+
 /// A parsed tree the typed read can leave a value out of.
 trait Tree: Clone {
     type Error: fmt::Display;
@@ -667,12 +773,20 @@ trait Tree: Clone {
         self,
     ) -> std::result::Result<T, serde_path_to_error::Error<Self::Error>>;
 
+    fn retain_fields(&mut self, keep: impl FnMut(&str) -> bool);
+
     /// Remove the value at `path`. False when the path names nothing.
     fn remove(&mut self, path: &[Segment]) -> bool;
 }
 
 impl Tree for toml::Value {
     type Error = toml::de::Error;
+
+    fn retain_fields(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        if let Some(map) = self.as_table_mut() {
+            map.retain(|key, _| keep(key));
+        }
+    }
 
     fn read<T: DeserializeOwned>(
         self,
@@ -709,6 +823,12 @@ impl Tree for toml::Value {
 
 impl Tree for serde_json::Value {
     type Error = serde_json::Error;
+
+    fn retain_fields(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        if let Some(map) = self.as_object_mut() {
+            map.retain(|key, _| keep(key));
+        }
+    }
 
     fn read<T: DeserializeOwned>(
         self,
@@ -803,6 +923,25 @@ fn read_tree<T: DeserializeOwned, N: Tree>(
         };
         let path: Vec<Segment> = error.path().iter().cloned().collect();
         let unknown = is_unknown_key(error.inner());
+        // One failed read identifies a struct with extra fields. Remove all
+        // unknown siblings at its root in one pass, never keys in data maps.
+        if unknown && path.len() == 1 {
+            let mut schema = StructFields::default();
+            let _ = T::deserialize(&mut schema);
+            if let Some(names) = schema.0 {
+                let before = fixes.unknown;
+                tree.retain_fields(|key| {
+                    let known = names.contains(&key);
+                    if !known {
+                        fixes.unknown(layout.at);
+                    }
+                    known
+                });
+                if fixes.unknown != before {
+                    continue;
+                }
+            }
+        }
         let cut = if unknown {
             path.len()
         } else {
@@ -812,10 +951,12 @@ fn read_tree<T: DeserializeOwned, N: Tree>(
         if !tree.remove(removed) {
             return None;
         }
-        let field = field_path(layout, removed);
         if unknown {
-            fixes.unknown(parent_path(&field));
-        } else if is_entry(layout, removed) {
+            fixes.unknown(&field_path(layout, &removed[..removed.len() - 1]));
+            continue;
+        }
+        let field = field_path(layout, removed);
+        if is_entry(layout, removed) {
             fixes.dropped(&field);
         } else {
             fixes.fixed(&field);
@@ -870,10 +1011,6 @@ fn local_path(layout: &Layout<'_>, path: &[Segment]) -> String {
         out.push_str(part);
     }
     out
-}
-
-fn parent_path(field: &str) -> &str {
-    field.rsplit_once('.').map_or("", |(parent, _)| parent)
 }
 
 /// The files whose fixes this run already logged: one line per file per run.
@@ -996,6 +1133,20 @@ mod tests {
         assert_eq!(fixes.unknown, 3);
         assert_eq!((fixes.fixed, fixes.dropped), (0, 0));
         assert_eq!(fields(&fixes), ["devices.*", "devices.*.rows.*", "ui"]);
+    }
+
+    #[test]
+    fn a_large_set_of_extra_keys_preserves_groups_and_never_logs_dotted_names() {
+        let mut text = (0..1000)
+            .map(|i| format!("extra{i} = 1\n"))
+            .collect::<String>();
+        text.push_str("[ui]\nlocale = 'es'\n'private.key' = 1\n[devices.abcd]\nsystem = 'linux'\n");
+        let (settings, fixes) = read(&text);
+        let settings = settings.unwrap();
+        assert_eq!(settings.devices.len(), 1);
+        assert_eq!(settings.ui.locale, "es");
+        assert_eq!(fixes.unknown, 1001);
+        assert_eq!(fields(&fixes), ["ui"]);
     }
 
     #[test]
@@ -1233,6 +1384,45 @@ mod tests {
             Err(UprivError::FileTooNew { .. })
         ));
         assert_eq!(crate::host_fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_future_version_survives_exhausted_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.toml");
+        for n in [63, 64, 65] {
+            let text = format!("format_version = 2\n{}", "bad\n".repeat(n));
+            crate::host_fs::write(&path, &text).unwrap();
+            assert!(matches!(
+                read_toml_or_quarantine::<Settings>(&path, None),
+                Err(UprivError::FileTooNew { .. })
+            ));
+            assert!(matches!(
+                refuse_newer_toml(&path, FileKind::Settings, 1),
+                Err(UprivError::FileTooNew { .. })
+            ));
+            assert_eq!(crate::host_fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn multiline_text_cannot_supply_work_marks_or_a_version() {
+        for quote in ["\"\"\"", "'''"] {
+            let text = format!("comment = {quote}\nformat_version = 2\n[deleting]\n[importing]\n{quote}\nbad\nformat_version = 1\n");
+            let FileRead::Read(config) =
+                parse_carried_toml::<crate::config::VaultConfig>(text.as_bytes()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(config.deleting.is_none() && config.importing.is_none());
+            let text = format!("{text}[deleting]\n");
+            let FileRead::Read(config) =
+                parse_carried_toml::<crate::config::VaultConfig>(text.as_bytes()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(config.deleting.is_some());
+        }
     }
 
     #[test]

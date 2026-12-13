@@ -1,4 +1,4 @@
-import { AppSettingsModal, VaultRootDataFolderModal } from "@/features/system/settings";
+import { AppSettingsModal, DataFolderModal } from "@/features/system/settings";
 import { VaultBackupsModal } from "@/features/vaults/backups";
 import { CreateVaultModal } from "@/features/vaults/create";
 import { FileManagerLayer } from "@/features/vaults/file-manager";
@@ -251,7 +251,7 @@ export function VaultListPage() {
         onClose={groupsModal.onClose}
         onDirtyChange={groupsModal.onDirtyChange}
       />
-      <VaultRootDataFolderModal
+      <DataFolderModal
         open={dataFolder.open}
         onClose={dataFolder.onClose}
         onDirtyChange={dataFolder.onDirtyChange}

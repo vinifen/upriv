@@ -2,7 +2,7 @@
  * Vault wire codes from `upriv-rpc` (`map_core_err`).
  *
  * Mid-session integrity (vault layer): `vault_not_found` when the root is valid
- * but `vaults/<id>` is gone — do **not** reopen VaultRootGate (root still OK).
+ * but `vaults/<id>` is gone — do **not** reopen DataFolderGate (root still OK).
  * See AGENT.md § mid-session integrity.
  */
 export const VAULT_ERROR_CODES = {
@@ -132,6 +132,10 @@ export const VAULT_ERROR_CODES = {
   KDF_UNCHANGED: "kdf_unchanged",
   /** A Storage change asked for the value `config.toml` already shows; refused before the password. */
   STORAGE_UNCHANGED: "storage_unchanged",
+  /** A plain-text `.zip` export into a folder where an interrupted one could not be identified and wiped. */
+  PLAIN_EXPORT_RECOVERY_UNAVAILABLE: "plain_export_recovery_unavailable",
+  /** A path of this device under an account folder Upriv cannot determine: nothing that keeps it is written. */
+  ACCOUNT_FOLDER_UNKNOWN: "account_folder_unknown",
   /** A vault export or the data-folder export chose a folder inside a `.upriv`. */
   EXPORT_DESTINATION_RESERVED: "export_destination_reserved",
   /** Delete or pin of a backup a copy is reading (a backup export, a create from a backup). */

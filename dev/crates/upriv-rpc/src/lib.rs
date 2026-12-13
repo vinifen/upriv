@@ -26,11 +26,11 @@ use upriv_core::{
     discover_bootstrap_root, finish_import_session, finish_password_change, hurry_close,
     known_vault_ids, list_vaults, load_app_settings, load_vault_config, load_vault_groups,
     open_import_session, rebuild_vault, rename_vault, reorder_vault_group_vaults,
-    reorder_vault_groups, resolve_vault_root, save_app_settings_session, suggested_vault_root,
+    reorder_vault_groups, resolve_data_folder, save_app_settings_session, suggested_data_folder,
     update_blobs, update_vault_group, vault_disk_usage, vault_key_status, vault_list_item,
-    vault_quarantined_files, AppSettings, CloseState, DataFolderContent, ImportEnd, KdfCost,
-    ResolveVaultRoot, ResolveVaultRootOptions, UpdateVaultGroupParams, VaultConfig, VaultGroup,
-    VaultListItem, VaultPlainFiles, VaultRootBootstrapPrefs, VaultStorage, VaultStorageMode,
+    vault_quarantined_files, AppSettings, CloseState, DataFolderBootstrapPrefs, DataFolderContent,
+    ImportEnd, KdfCost, ResolveDataFolder, ResolveDataFolderOptions, UpdateVaultGroupParams,
+    VaultConfig, VaultGroup, VaultListItem, VaultPlainFiles, VaultStorage, VaultStorageMode,
     VaultWelcome,
 };
 
@@ -135,13 +135,15 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         })),
         "app_shutdown" => vault_ops::app_shutdown(req.params),
         "device_info" => device_ops::info(),
+        "device_rename" => device_ops::rename(req.params),
+        "folder_path_preview" => device_ops::preview(req.params),
         "device_identity_set" => device_ops::identity_set(req.params),
         "device_trees" => folder_ops::device_trees_rpc(),
         "folder_status" => folder_ops::folder_status_rpc(req.params),
         "app_settings_get" => app_settings_get(),
         "app_settings_save" => app_settings_save(req.params),
-        "vault_root_resolve" => vault_root_resolve(req.params),
-        "vault_root_suggested_custom_path" => vault_root_suggested_custom_path(),
+        "data_folder_resolve" => data_folder_resolve(req.params),
+        "data_folder_suggested_path" => data_folder_suggested_path(),
         "data_folder_list" => data_folder_ops::list(),
         "data_folder_apply" => data_folder_ops::apply(req.params),
         "data_folder_search" => data_folder_ops::search(req.params),
@@ -227,6 +229,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "password_generate" => vault_ops::password_generate(req.params),
         "backup_list" => vault_ops::backup_list(req.params),
         "backup_rename" => folder_ops::backup_rename(req.params),
+        "backup_folder_confirm" => folder_ops::backup_folder_confirm(req.params),
         "backup_folder_forget" => folder_ops::backup_folder_forget(req.params),
         "backup_delete" => vault_ops::backup_delete(req.params),
         "backup_save" => vault_ops::backup_save(req.params),
@@ -274,7 +277,7 @@ fn with_relocate_notice(mut body: Value) -> Value {
     body
 }
 
-fn vault_root_resolve(params: Value) -> RpcResponse {
+fn data_folder_resolve(params: Value) -> RpcResponse {
     let parsed: ResolveParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
@@ -300,7 +303,7 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
         Ok(prefs) => prefs,
         Err(response) => return response,
     };
-    let options = ResolveVaultRootOptions {
+    let options = ResolveDataFolderOptions {
         bootstrap: Some(bootstrap),
         explicit: match parsed.explicit_path.filter(|s| !s.trim().is_empty()) {
             Some(path) => {
@@ -314,15 +317,15 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
         },
         binary_dir,
     };
-    match resolve_vault_root(options) {
-        Ok(ResolveVaultRoot::Found { root, source }) => {
+    match resolve_data_folder(options) {
+        Ok(ResolveDataFolder::Found { root, source }) => {
             let root_path = match path_utf8(root.root()) {
                 Ok(p) => p,
                 Err(response) => return response,
             };
             let source = source.as_str();
             upriv_core::config::enter_data_folder(&root, false);
-            log_app_started("vault_root_resolve");
+            log_app_started("data_folder_resolve");
             log_data_folder_ready(source, &root_path);
             // Probe can run more than once on Gate launch — keep at DEBUG.
             log_event(
@@ -338,25 +341,25 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
                 "tooNew": too_new(Some(root.root())),
             })))
         }
-        Ok(ResolveVaultRoot::NeedsSetup {
-            default_root_anchor,
+        Ok(ResolveDataFolder::NeedsSetup {
+            default_data_folder_anchor,
             distribution,
         }) => {
-            let default_root = match path_utf8(&default_root_anchor) {
+            let default_root = match path_utf8(&default_data_folder_anchor) {
                 Ok(p) => p,
                 Err(response) => return response,
             };
             let ended = leave_lost_data_folder();
             ok(with_relocate_notice(json!({
                 "status": "needs_setup",
-                "defaultRootAnchor": default_root,
+                "defaultDataFolderAnchor": default_root,
                 "distribution": upriv_core::distribution_str(distribution),
                 "ended": ended,
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
             })))
         }
-        Ok(ResolveVaultRoot::SelectedFailed { place, reason }) => {
+        Ok(ResolveDataFolder::SelectedFailed { place, reason }) => {
             let ended = leave_lost_data_folder();
             ok(with_relocate_notice(json!({
                 "status": "selected_failed",
@@ -367,7 +370,7 @@ fn vault_root_resolve(params: Value) -> RpcResponse {
                 "tooNew": too_new(None),
             })))
         }
-        Err(error) => fail_loud_vault_root_resolve(error),
+        Err(error) => fail_loud_data_folder_resolve(error),
     }
 }
 
@@ -407,8 +410,8 @@ fn leave_lost_data_folder() -> Vec<String> {
     upriv_core::leave_lost_data_folder()
 }
 
-fn fail_loud_vault_root_resolve(error: upriv_core::UprivError) -> RpcResponse {
-    if matches!(error, upriv_core::UprivError::VaultRootNotFound(_)) {
+fn fail_loud_data_folder_resolve(error: upriv_core::UprivError) -> RpcResponse {
+    if matches!(error, upriv_core::UprivError::DataFolderNotFound(_)) {
         leave_no_data_folder();
     }
     map_core_err(error)
@@ -421,13 +424,13 @@ fn fail_loud_vault_root_resolve(error: upriv_core::UprivError) -> RpcResponse {
 /// default locale.
 fn bootstrap_prefs(
     bootstrap: Option<&BootstrapPrefsParams>,
-) -> Result<VaultRootBootstrapPrefs, RpcResponse> {
+) -> Result<DataFolderBootstrapPrefs, RpcResponse> {
     let locale = bootstrap
         .and_then(|prefs| prefs.locale.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty());
     match locale {
-        Some(value) => Ok(VaultRootBootstrapPrefs {
+        Some(value) => Ok(DataFolderBootstrapPrefs {
             locale: Some(value.to_string()),
         }),
         None => Err(err(
@@ -437,8 +440,8 @@ fn bootstrap_prefs(
     }
 }
 
-fn vault_root_suggested_custom_path() -> RpcResponse {
-    match suggested_vault_root() {
+fn data_folder_suggested_path() -> RpcResponse {
+    match suggested_data_folder() {
         Ok(path) => match path_utf8(&path) {
             Ok(path) => ok(json!({ "path": path })),
             Err(response) => response,
@@ -475,7 +478,8 @@ fn app_settings_get() -> RpcResponse {
                 "settings": loaded.settings,
                 "rootPath": root_path,
                 "onDisk": loaded.on_disk,
-                "osNames": loaded.settings.os_names,
+                "devices": loaded.settings.devices,
+                "activation":loaded.root_path.as_deref().and_then(upriv_core::vault::activation),
             }))
         }
         Err(error) => map_core_err(error),
@@ -600,7 +604,7 @@ fn log_delete(params: Value) -> RpcResponse {
             }
             err("invalid_request", error.to_string())
         }
-        Err(error @ upriv_core::UprivError::VaultRootNotFound(_)) => map_core_err(error),
+        Err(error @ upriv_core::UprivError::DataFolderNotFound(_)) => map_core_err(error),
         Err(error) => {
             let touched_active = parsed
                 .filenames
@@ -623,8 +627,8 @@ fn log_delete(params: Value) -> RpcResponse {
 /// Bootstrap (never `data_folder_ready` this process, no `.upriv` yet) → `Ok(None)`.
 /// After a data folder was ready, finding none is mid-session integrity: the
 /// data folder in use was lost (case B). Its selection stays, and the call
-/// answers `vault_root_not_found`, so the Gate resolves again.
-fn optional_vault_root() -> Result<Option<upriv_core::VaultRoot>, RpcResponse> {
+/// answers `data_folder_not_found`, so the Gate resolves again.
+fn optional_data_folder() -> Result<Option<upriv_core::DataFolder>, RpcResponse> {
     match discover_bootstrap_root() {
         Ok(Some(root)) => Ok(Some(root)),
         Ok(None) if data_folder_was_ready() => Err(map_core_err(data_folder_lost())),
@@ -633,12 +637,12 @@ fn optional_vault_root() -> Result<Option<upriv_core::VaultRoot>, RpcResponse> {
     }
 }
 
-fn require_vault_root() -> Result<upriv_core::VaultRoot, RpcResponse> {
-    match optional_vault_root() {
+fn require_data_folder() -> Result<upriv_core::DataFolder, RpcResponse> {
+    match optional_data_folder() {
         Ok(Some(root)) => Ok(root),
         Ok(None) => Err(err(
-            "vault_root_not_found",
-            "no vault-root available".into(),
+            "data_folder_not_found",
+            "no data folder available".into(),
         )),
         Err(response) => Err(response),
     }
@@ -660,7 +664,7 @@ fn group_to_json(group: &VaultGroup) -> Value {
 /// The groups as they read: what does not read is left out, and a file that
 /// does not parse is quarantined and reads as no groups.
 fn vault_group_list() -> RpcResponse {
-    let root = match optional_vault_root() {
+    let root = match optional_data_folder() {
         Ok(Some(root)) => root,
         Ok(None) => return ok(json!({ "groups": [] })),
         Err(response) => return response,
@@ -697,7 +701,7 @@ fn vault_group_create(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -758,7 +762,7 @@ fn vault_group_update(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -817,7 +821,7 @@ fn vault_group_delete(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -850,7 +854,7 @@ fn vault_group_set_collapsed(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -885,7 +889,7 @@ fn vault_group_reorder(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -918,7 +922,7 @@ fn vault_group_reorder_vaults(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -962,7 +966,7 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
 }
 
 fn vault_list() -> RpcResponse {
-    let root = match optional_vault_root() {
+    let root = match optional_data_folder() {
         Ok(Some(root)) => root,
         Ok(None) => {
             return ok(json!({
@@ -1028,7 +1032,7 @@ fn vault_create(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1070,7 +1074,7 @@ fn vault_ingest_open(params: Value) -> RpcResponse {
         Some(ref value) if !value.is_empty() => value.as_bytes(),
         _ => return err("invalid_request", "password is required".into()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1097,7 +1101,7 @@ fn vault_change_password(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1128,7 +1132,7 @@ fn vault_change_password_finish(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1159,7 +1163,7 @@ fn vault_blobs_update(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1183,7 +1187,7 @@ fn vault_change_kdf(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1218,7 +1222,7 @@ fn vault_change_storage(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1253,7 +1257,7 @@ fn vault_rebuild(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1273,7 +1277,7 @@ fn vault_close(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1362,7 +1366,7 @@ fn vault_close_phase(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1388,7 +1392,7 @@ fn vault_close_hurry(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1401,7 +1405,7 @@ fn vault_close_hurry(params: Value) -> RpcResponse {
 /// The bytes of every file in the data folder's `.upriv`, for System Info:
 /// `{ bytes }`. A walk of every file, so it runs on the folder lane.
 fn data_folder_size_rpc() -> RpcResponse {
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1426,7 +1430,7 @@ fn quarantined_file_list(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1445,7 +1449,7 @@ fn vault_disk_usage_rpc(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1468,7 +1472,7 @@ fn vault_key_status_rpc(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1489,7 +1493,7 @@ fn vault_config_get(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1531,7 +1535,7 @@ fn vault_config_save(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1544,7 +1548,9 @@ fn vault_config_save(params: Value) -> RpcResponse {
         return map_core_err(upriv_core::UprivError::VaultNotFound(dir));
     }
     match upriv_core::save_vault_config_checked(&root, id, &parsed.settings, &parsed.lists) {
-        Ok(saved) => ok(json!({ "id": id, "keptFolders": saved.kept_folders })),
+        Ok(saved) => ok(
+            json!({ "id": id, "deviceRegistryPending": saved.device_registry_pending, "keptFolders": saved.kept_folders }),
+        ),
         Err(error) => map_core_err(error),
     }
 }
@@ -1561,7 +1567,7 @@ fn vault_rename(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1618,6 +1624,7 @@ fn app_settings_save(params: Value) -> RpcResponse {
             let saved = saved.unwrap_or_default();
             ok(json!({
                 "wrote": wrote,
+                "deviceRegistryPending": saved.device_registry_pending,
                 "unchangedVaults": saved.unchanged_vaults,
                 "keptFolders": saved.kept_folders,
             }))
@@ -1681,16 +1688,14 @@ fn log_data_folder_applied(
     } else {
         log_data_folder_ready(source, root_path);
     }
-    log_event(
-        LogLevel::Info,
-        "data_folder_applied",
-        &[
-            ("source", source),
-            ("created", if created { "true" } else { "false" }),
-            ("prior", prior.as_str()),
-            ("path", root_path),
-        ],
-    );
+    let path = upriv_core::paths::stored::stored_here(root_path).ok();
+    let mut fields = vec![
+        ("source", source),
+        ("created", if created { "true" } else { "false" }),
+        ("prior", prior.as_str()),
+    ];
+    fields.extend(path.as_deref().map(|p| ("path", p)));
+    log_event(LogLevel::Info, "data_folder_applied", &fields);
 }
 
 fn map_core_err(error: upriv_core::UprivError) -> RpcResponse {
@@ -1699,13 +1704,15 @@ fn map_core_err(error: upriv_core::UprivError) -> RpcResponse {
 
 fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcResponse {
     let (code, path) = match &error {
-        upriv_core::UprivError::VaultRootNotFound(p) => ("vault_root_not_found", Some(p.as_path())),
-        upriv_core::UprivError::VaultRootUnrecognized(p) => {
-            ("vault_root_unrecognized", Some(p.as_path()))
+        upriv_core::UprivError::DataFolderNotFound(p) => {
+            ("data_folder_not_found", Some(p.as_path()))
+        }
+        upriv_core::UprivError::DataFolderUnrecognized(p) => {
+            ("data_folder_unrecognized", Some(p.as_path()))
         }
         upriv_core::UprivError::FileTooNew { .. } => ("file_too_new", None),
         upriv_core::UprivError::DataFolderUnavailable(_) => ("data_folder_unavailable", None),
-        upriv_core::UprivError::VaultRootBusy => ("vault_root_busy", None),
+        upriv_core::UprivError::DataFolderSwitchBusy => ("data_folder_switch_busy", None),
         upriv_core::UprivError::VaultNotFound(p) => ("vault_not_found", Some(p.as_path())),
         upriv_core::UprivError::VaultConfigInvalid { path, .. } => {
             ("vault_config_invalid", Some(path.as_path()))
@@ -1806,12 +1813,19 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::JobStopped => ("job_stopped", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
-        upriv_core::UprivError::DataFolderBusy => ("data_folder_busy", None),
+        upriv_core::UprivError::DataFolderExportInvalidRecord => {
+            ("data_folder_export_invalid_record", None)
+        }
         upriv_core::UprivError::DataFolderExportBusy => ("data_folder_export_busy", None),
+        upriv_core::UprivError::DataFolderExporting => ("data_folder_exporting", None),
         upriv_core::UprivError::BackupInUse => ("backup_in_use", None),
         upriv_core::UprivError::DataFolderExportSpaceShort { .. } => {
             ("data_folder_export_space_short", None)
         }
+        upriv_core::UprivError::PlainExportRecoveryUnavailable => {
+            ("plain_export_recovery_unavailable", None)
+        }
+        upriv_core::UprivError::AccountFolderUnknown => ("account_folder_unknown", None),
         upriv_core::UprivError::ExportDestinationReserved(p) => {
             ("export_destination_reserved", Some(p.as_path()))
         }
@@ -1824,16 +1838,16 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DeviceUnknown => ("device_unknown", None),
         upriv_core::UprivError::VaultPlainElsewhere { .. } => ("vault_plain_elsewhere", None),
         upriv_core::UprivError::Io(io) if upriv_core::host_fs::is_unreachable(io) => {
-            ("vault_root_unreachable", None)
+            ("data_folder_unreachable", None)
         }
         upriv_core::UprivError::Io(_) => ("io_error", None),
     };
     let message = error.to_string();
     if emit_log {
         let level = match code {
-            "vault_root_unrecognized"
+            "data_folder_unrecognized"
             | "file_too_new"
-            | "vault_root_busy"
+            | "data_folder_switch_busy"
             | "wrong_password"
             | "password_outdated"
             | "password_change_interrupted"
@@ -1970,7 +1984,7 @@ pub(crate) fn isolate_app_home() {
     static APP_HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     APP_HOME.get_or_init(|| {
         let home = tempfile::tempdir().expect("test app home");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
         home
     });
 }
@@ -2232,13 +2246,15 @@ mod contract_tests {
         "app_version",
         "app_shutdown",
         "device_info",
+        "device_rename",
+        "folder_path_preview",
         "device_identity_set",
         "device_trees",
         "folder_status",
         "app_settings_get",
         "app_settings_save",
-        "vault_root_resolve",
-        "vault_root_suggested_custom_path",
+        "data_folder_resolve",
+        "data_folder_suggested_path",
         "data_folder_list",
         "data_folder_apply",
         "data_folder_search",
@@ -2324,6 +2340,7 @@ mod contract_tests {
         "password_generate",
         "backup_list",
         "backup_rename",
+        "backup_folder_confirm",
         "backup_folder_forget",
         "backup_delete",
         "backup_save",
@@ -2531,7 +2548,7 @@ mod contract_tests {
     #[test]
     fn typo_method_is_unknown() {
         let response = handle_rpc(RpcRequest {
-            method: "vault_root_clear_alias".into(),
+            method: "data_folder_clear_alias".into(),
             params: json!({}),
         });
         assert_eq!(
@@ -2667,7 +2684,7 @@ mod contract_tests {
 
     #[test]
     fn the_resolve_needs_a_locale() {
-        let no_locale = call("vault_root_resolve", json!({}));
+        let no_locale = call("data_folder_resolve", json!({}));
         assert_eq!(error_code(&no_locale), Some("invalid_request"));
     }
 
@@ -2713,8 +2730,8 @@ mod contract_tests {
     fn data_folder_apply_refuses_while_vault_session_open() {
         crate::isolate_app_home();
         let dir = tempfile::tempdir().unwrap();
-        upriv_core::initialize_vault_root(dir.path()).unwrap();
-        let root = upriv_core::VaultRoot::discover(dir.path()).unwrap();
+        upriv_core::initialize_data_folder(dir.path()).unwrap();
+        let root = upriv_core::DataFolder::discover(dir.path()).unwrap();
         let cfg = upriv_core::VaultConfig {
             vault: upriv_core::config::VaultIdentitySection {
                 id: "busy-root".into(),
@@ -2746,7 +2763,11 @@ mod contract_tests {
             "data_folder_apply",
             json!({ "bootstrap": { "locale": "en" } }),
         );
-        assert_eq!(error_code(&blocked), Some("vault_root_busy"), "{blocked:?}");
+        assert_eq!(
+            error_code(&blocked),
+            Some("data_folder_switch_busy"),
+            "{blocked:?}"
+        );
 
         upriv_core::close_vault(&root, "busy-root").expect("close");
         // The list is left alone: the app home is shared by every test here.
@@ -2756,8 +2777,8 @@ mod contract_tests {
         );
         assert_ne!(
             after.error.as_ref().map(|e| e.code.as_str()),
-            Some("vault_root_busy"),
-            "idle setup must not return vault_root_busy: {after:?}"
+            Some("data_folder_switch_busy"),
+            "idle setup must not return data_folder_switch_busy: {after:?}"
         );
     }
 

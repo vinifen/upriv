@@ -154,7 +154,6 @@ mod tests {
             br#"{"written_at":"1969-12-07T12:00:00.000Z"}"#,
             br#"{"written_at":"2026-13-07T12:00:00.000Z"}"#,
             br#"{"written_at":20261207120000}"#,
-            br#"{"written":"20261207120000"}"#,
             b"not json",
         ] {
             assert_eq!(

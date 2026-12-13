@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::registry::DeviceRegistry;
 use crate::clipboard::{
     PASSWORD_CLEAR_SECONDS_DEFAULT, PASSWORD_CLEAR_SECONDS_MAX, PASSWORD_CLEAR_SECONDS_MIN,
 };
 use crate::folder_list::backup::AppBackupFolders;
 use crate::folder_list::unlocked::AppUnlockedFolders;
-use crate::os_name::OsNames;
 use crate::password::{
     PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH, VAULT_PASSWORD_LENGTH,
 };
@@ -41,10 +41,9 @@ pub struct AppSettings {
     /// `[backups]`: the app's backup folder list, per device.
     #[serde(default)]
     pub backups: AppBackupFolders,
-    /// `[os_names]`: the name each device's OS gave itself. Core's own: the
-    /// wire carries it apart (`osNames`), and a save never sets it.
+    /// Display metadata belongs to the active data folder.
     #[serde(skip)]
-    pub os_names: OsNames,
+    pub devices: DeviceRegistry,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,7 +168,7 @@ pub struct AppSectionSettings {
 #[derive(Debug, Clone)]
 pub struct LoadedAppSettings {
     pub settings: AppSettings,
-    /// Vault-root used when loading from disk (`None` = defaults, no root yet).
+    /// Data folder used when loading from disk (`None` = defaults, no root yet).
     pub root_path: Option<PathBuf>,
     /// A data folder is in use and the settings are its `settings.toml`'s,
     /// or the defaults standing in for one a newer Upriv wrote, which
@@ -181,7 +180,7 @@ pub struct LoadedAppSettings {
 impl AppSettings {
     /// The settings a data folder's `settings.toml` starts with: the
     /// defaults, with the locale of `prefs` when it holds one.
-    pub(crate) fn seeded(prefs: Option<&crate::paths::VaultRootBootstrapPrefs>) -> Self {
+    pub(crate) fn seeded(prefs: Option<&crate::paths::DataFolderBootstrapPrefs>) -> Self {
         let mut settings = Self::default();
         if let Some(locale) = prefs
             .and_then(|prefs| prefs.locale.as_deref())
@@ -235,7 +234,7 @@ impl Default for AppSettings {
             },
             unlocked_folders: AppUnlockedFolders::default(),
             backups: AppBackupFolders::default(),
-            os_names: OsNames::default(),
+            devices: DeviceRegistry::default(),
         }
     }
 }

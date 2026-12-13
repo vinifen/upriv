@@ -5,7 +5,7 @@ export {
   useBackupService,
   useClipboardService,
   useCreateVaultService,
-  useDataFolderService,
+  useDataFolderExportService,
   useDeviceService,
   useFolderListService,
   useJobService,
@@ -18,7 +18,7 @@ export {
   useVaultFileSystemService,
   useVaultGroupService,
   useVaultLifecycleService,
-  useVaultRootService,
+  useDataFolderService,
   useVaultSecurityService,
   useVaultService,
 } from "./ServicesContext";

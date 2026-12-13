@@ -54,7 +54,7 @@ Why this exists (1–2 sentences) when the subject is not enough.
 **Scopes (optional, one):** `core` `rpc` `daemon` `ffi` `desktop` `electron` `mobile` `shared` `docs` `ci`
 
 ```text
-feat(core): persist vault list from vault-root
+feat(core): persist vault list from the data folder
 fix(desktop): clear gate applying after resolve timeout
 docs: add contributing guide and github templates
 ```

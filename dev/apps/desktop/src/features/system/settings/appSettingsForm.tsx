@@ -636,7 +636,7 @@ interface AppSettingsUnlockedFoldersSectionProps extends SectionPatchProps<"unlo
   saved: AppSettingsConfig["unlocked_folders"];
   here: HereDevice | null;
   /** The data folder in use: Beside the data folder is in it. */
-  vaultRootPath: string | null;
+  dataFolderPath: string | null;
   /** Why this device's group cannot change now (a vault is open); `null` when it can. */
   lockedHint?: string | null;
 }
@@ -650,7 +650,7 @@ export function AppSettingsUnlockedFoldersSection({
   onChange,
   saved,
   here,
-  vaultRootPath,
+  dataFolderPath,
   lockedHint = null,
 }: AppSettingsUnlockedFoldersSectionProps) {
   const { t } = useTranslation();
@@ -659,7 +659,7 @@ export function AppSettingsUnlockedFoldersSection({
   const pickFolder = usePickFolder();
   const phone = here ? isPhoneSystem(here.system) : false;
   const encryptedGroup = useId();
-  const beside = vaultRootPath && here ? besideFolder(here.system, vaultRootPath) : null;
+  const beside = dataFolderPath && here ? besideFolder(here.system, dataFolderPath) : null;
   return (
     <SettingsFormGrid>
       <SettingsField
@@ -730,7 +730,7 @@ export function AppSettingsUnlockedFoldersSection({
               folder: beside,
             },
           ]}
-          fixedFolders={here ? appUnlockedFixedFolders(here.system, vaultRootPath) : []}
+          fixedFolders={here ? appUnlockedFixedFolders(here.system, dataFolderPath) : []}
           renderStatus={renderStatus}
           pickFolder={pickFolder}
           onChange={(devices) => onChange({ devices })}

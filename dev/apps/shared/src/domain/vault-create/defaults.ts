@@ -78,7 +78,7 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     },
     kdf: kdfChoiceFromCost(DEFAULT_KDF_COST),
     archiveKdf: null,
-    storage: { mode: "encrypted_dir", plain_files: "chosen" },
+    storage: { mode: "encrypted", plain_files: "chosen" },
     unlocked_folder: { when_encrypted: "inherit", confirm_changes: true, devices: {} },
     security: {
       overwrite: DEFAULT_DELETE_MODE,

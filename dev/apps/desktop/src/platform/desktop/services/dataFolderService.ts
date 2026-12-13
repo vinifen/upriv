@@ -1,8 +1,32 @@
 import type { DataFolderService } from "@upriv/shared";
-import { rpcDataFolderExport } from "@/lib/rpc";
+import {
+  rpcDataFolderApply,
+  rpcDataFolderList,
+  rpcDataFolderSearch,
+  rpcDataFolderSize,
+  rpcDataFolderStatus,
+  rpcPickDirectory,
+  rpcQuarantinedFileList,
+  rpcDataFolderResolve,
+  rpcDataFolderSuggestedPath,
+} from "@/lib/rpc";
+import { desktopFileNoticeFeed } from "./fileNoticeFeed";
+import { desktopTooNewStore } from "./tooNewStore";
 
-/** Desktop → daemon `data_folder_export`. Progress and stop go through the job service. */
+/** Electron → upriv-daemon data folder calls (+ shell folder picker). */
 export const desktopDataFolderService: DataFolderService = {
-  exportTo: (destDir, name, includeBackups, job) =>
-    rpcDataFolderExport(destDir, name, includeBackups, job),
+  resolve: async (options) => {
+    const answer = await rpcDataFolderResolve(options);
+    desktopFileNoticeFeed.push(answer.fileNotices);
+    desktopTooNewStore.set(answer.tooNew);
+    return answer;
+  },
+  list: () => rpcDataFolderList(),
+  size: () => rpcDataFolderSize(),
+  quarantinedFiles: (vaultId) => rpcQuarantinedFileList(vaultId),
+  status: (path) => rpcDataFolderStatus(path),
+  apply: (request) => rpcDataFolderApply(request),
+  search: (job) => rpcDataFolderSearch(job),
+  suggestedPath: () => rpcDataFolderSuggestedPath(),
+  pickFolder: (defaultPath, title) => rpcPickDirectory(defaultPath, title),
 };

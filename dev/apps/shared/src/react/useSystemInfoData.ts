@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   resolveVaultDisplayStatus,
-  shouldBumpVaultRootEpoch,
-  vaultRootGoneRpcError,
+  shouldBumpDataFolderEpoch,
+  dataFolderGoneRpcError,
 } from "../domain";
 import type {
   AppSettingsConfig,
   DataFolderListView,
   DeviceInfo,
-  OsNames,
+  DeviceRegistry,
   SystemInfoSnapshot,
   TooNewFile,
   VaultGroup,
   VaultListItem,
-  VaultRootResolveResult,
+  DataFolderResolveResult,
 } from "../domain";
-import type { DeviceService, VaultRootService } from "../services";
+import type { DeviceService, DataFolderService } from "../services";
 
 export type SystemInfoAppVersion = NonNullable<SystemInfoSnapshot["app"]>;
 
@@ -24,10 +24,10 @@ export interface UseSystemInfoDataOptions {
   vaults: readonly VaultListItem[];
   groups: readonly VaultGroup[];
   settings: AppSettingsConfig;
-  vaultRootService: VaultRootService;
+  dataFolderService: DataFolderService;
   deviceService: DeviceService;
-  /** The OS names devices are named by (`useOsNames`). */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  deviceRegistry: DeviceRegistry;
   /** The files a newer Upriv wrote, as core's latest answer carried them (`useTooNewFiles`). */
   tooNew: readonly TooNewFile[];
   getVersion: () => Promise<SystemInfoAppVersion> | SystemInfoAppVersion;
@@ -39,8 +39,8 @@ export interface UseSystemInfoDataOptions {
 interface ReadParts {
   app: SystemInfoAppVersion | null;
   device: DeviceInfo | null;
-  root: VaultRootResolveResult | null;
-  dataFolders: DataFolderListView | null;
+  root: DataFolderResolveResult | null;
+  dataFolderList: DataFolderListView | null;
   /** `"measuring"` until it lands, `null` when the measure failed. */
   dataFolderBytes: number | null | "measuring";
   /** `"reading"` until they land, `null` when the listing failed. */
@@ -51,20 +51,20 @@ const NOTHING_READ: ReadParts = {
   app: null,
   device: null,
   root: null,
-  dataFolders: null,
+  dataFolderList: null,
   dataFolderBytes: "measuring",
   quarantinedFiles: "reading",
 };
 
 /** The walk of the data folder each service runs now, while it runs. */
-const measuring = new WeakMap<VaultRootService, Promise<number>>();
+const measuring = new WeakMap<DataFolderService, Promise<number>>();
 
 /**
  * The size of the data folder in use. A walk of every file is slow on a slow
  * drive, so a window opened again while one runs joins it instead of starting
  * another beside it on core's folder lane.
  */
-function measureDataFolder(service: VaultRootService): Promise<number> {
+function measureDataFolder(service: DataFolderService): Promise<number> {
   const running = measuring.get(service);
   if (running) return running;
   const walk = service.size().finally(() => measuring.delete(service));
@@ -82,9 +82,9 @@ export function useSystemInfoData({
   vaults,
   groups,
   settings,
-  vaultRootService,
+  dataFolderService,
   deviceService,
-  osNames,
+  deviceRegistry,
   tooNew,
   getVersion,
   showHiddenVaults = false,
@@ -130,34 +130,34 @@ export function useSystemInfoData({
       .then(getVersion)
       .then((app) => land({ app }), fail);
     deviceService.info().then((device) => land({ device }), fail);
-    vaultRootService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
+    dataFolderService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
       land({ root });
-      if (root.status !== "found") fail(vaultRootGoneRpcError());
+      if (root.status !== "found") fail(dataFolderGoneRpcError());
     }, fail);
-    vaultRootService.list().then((dataFolders) => land({ dataFolders }), fail);
+    dataFolderService.list().then((dataFolderList) => land({ dataFolderList }), fail);
     // Its row alone shows the failure, a dash: a data folder gone is the
     // resolve's to report.
-    measureDataFolder(vaultRootService).then(
+    measureDataFolder(dataFolderService).then(
       (dataFolderBytes) => land({ dataFolderBytes }),
       () => land({ dataFolderBytes: null }),
     );
-    vaultRootService.quarantinedFiles().then(
+    dataFolderService.quarantinedFiles().then(
       (quarantinedFiles) => land({ quarantinedFiles }),
       () => land({ quarantinedFiles: null }),
     );
     return () => {
       cancelled = true;
     };
-  }, [open, vaultRootService, deviceService, getVersion, loadAttempt]);
+  }, [open, dataFolderService, deviceService, getVersion, loadAttempt]);
 
   // A data folder gone shows nothing of it: the window reports and closes.
-  const gone = loadFailure !== null && shouldBumpVaultRootEpoch(loadFailure);
+  const gone = loadFailure !== null && shouldBumpDataFolderEpoch(loadFailure);
   const snapshot = useMemo<SystemInfoSnapshot | null>(
     () =>
       open && !gone
         ? {
             ...read,
-            osNames,
+            deviceRegistry,
             tooNew,
             inventory: { vaultsTotal, vaultsOpen, groupsTotal },
             ui: settings.ui,
@@ -172,7 +172,7 @@ export function useSystemInfoData({
       open,
       gone,
       read,
-      osNames,
+      deviceRegistry,
       tooNew,
       vaultsTotal,
       vaultsOpen,

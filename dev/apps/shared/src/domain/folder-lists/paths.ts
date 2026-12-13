@@ -131,7 +131,34 @@ interface PathParts {
   segments: string[];
 }
 
+/** A stored address remains text on a foreign device. */
+export function accountMarker(system: DeviceSystem, path: string) {
+  if (system === "android" || system === "ios") return null;
+  if (system === "linux" && /^\/(?:run\/)?media\/~(?:\/|$)/.test(path)) return "media";
+  return (system === "windows" ? /^~(?:[\\/]|$)/ : /^~(?:\/|$)/).test(path) ? "home" : null;
+}
+
 function pathParts(system: DeviceSystem, path: string): PathParts | null {
+  if (system !== "android" && system !== "ios") {
+    const windows = system === "windows";
+    const bases = system === "linux" ? ["~", "/media/~", "/run/media/~"] : ["~"];
+    const root = bases.find(
+      (base) =>
+        path === base || path.startsWith(base + "/") || (windows && path.startsWith(base + "\\")),
+    );
+    if (root) {
+      const tail = path.slice(root.length + 1);
+      const segments = splitSegments(tail, windows ? /[\\/]/ : /\//, windows || system === "macos");
+      if (
+        tail.startsWith("/") ||
+        (windows && (tail.startsWith("\\") || tail.includes(":"))) ||
+        tail.includes("\0") ||
+        segments.some((s) => s === "." || s === "..")
+      )
+        return null;
+      return { root, segments };
+    }
+  }
   switch (system) {
     case "linux":
       return unixParts(path, false);

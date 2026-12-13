@@ -35,7 +35,7 @@ dependencies {
   implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:${getKotlinVersion()}"
   // UniFFI Kotlin bindings load libupriv_ffi.so via JNA.
   implementation "net.java.dev.jna:jna:5.14.0@aar"
-  // SAF DocumentFile helpers for content:// vault-root trees.
+  // SAF DocumentFile helpers for content:// data folder trees.
   implementation "androidx.documentfile:documentfile:1.0.1"
   implementation "androidx.core:core-ktx:1.15.0"
   // The PDF viewer's WebView: its assets on an https origin, and a message

@@ -33,7 +33,7 @@ Artifacts: `dev/target/release/bundle/electron/`. On Linux: `.deb` + `.AppImage`
 
 **Linux note:** on Ubuntu 23.10+ the Electron shell uses `--no-sandbox` (AppArmor blocks Chromium user namespaces). Renderer `sandbox: true` still applies. Optional: configure `chrome-sandbox` as root 4755 — see [Electron Linux docs](https://www.electronjs.org/docs/latest/tutorial/sandbox).
 
-**Services:** `createServices()` always returns `createDesktopServices()` — vault-root, settings, logs, list, create, open/close, groups, file manager, export/import, backups, and password / Unlock effort change talk to `upriv-daemon`. There is no in-memory vault list.
+**Services:** `createServices()` always returns `createDesktopServices()` — data folder, settings, logs, list, create, open/close, groups, file manager, export/import, backups, and password / Unlock effort change talk to `upriv-daemon`. There is no in-memory vault list.
 
 ## Source layout
 
@@ -47,7 +47,7 @@ src/
 │   └── AppProviders.tsx     # Services → AppSettings (+ I18n inside) → file manager
 │
 ├── platform/                # Desktop-only adapters
-│   ├── desktop/             # Live RPC adapters (vaultRoot, appSettings, …)
+│   ├── desktop/             # Live RPC adapters (dataFolder, appSettings, …)
 │   └── services/            # createServices(), ServicesProvider, hooks
 │
 ├── features/                # Feature modules grouped by domain
@@ -60,7 +60,7 @@ src/
 │   │   └── file-manager/    # File tree + editor (shell/, workspace/, tree/, editor/, lib/)
 │   └── system/
 │       ├── refresh/         # useAppRefresh — reload settings, vaults, lifecycle, file manager
-│       ├── settings/        # App settings + VaultRootGate / Setup / Data folder window (data folder list)
+│       ├── settings/        # App settings + DataFolderGate / Setup / Data folder window (data folder list)
 │       ├── logs/            # App log viewer
 │       └── help/            # Help modal + search
 │
@@ -112,19 +112,19 @@ Each feature folder under `features/vaults/*` and `features/system/*` has **one*
 
 **Current public APIs** (maintain this table when adding exports)
 
-| Module                       | Import path                            | Exports                                                                                                                              |
-| ---------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `vaults/list/`               | `@/features/vaults/list`               | `VaultListPage`, `VaultListLifecycleModals`                                                                                          |
-| `vaults/lifecycle/`          | `@/features/vaults/lifecycle`          | `VaultLifecycleLayer`, `useVaultLifecycleActions`, `VaultLifecycleRequest`                                                           |
-| `vaults/settings/`           | `@/features/vaults/settings`           | `VaultSettingsModal`                                                                                                                 |
-| `vaults/create/`             | `@/features/vaults/create`             | `CreateVaultModal`                                                                                                                   |
-| `vaults/backups/`            | `@/features/vaults/backups`            | `VaultBackupsModal`                                                                                                                  |
-| `vaults/file-manager/`       | `@/features/vaults/file-manager`       | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                                          |
-| `system/settings/`           | `@/features/system/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `VaultRootGate`, `VaultRootDataFolderModal`, bulk-export helpers |
-| `system/data-folder-export/` | `@/features/system/data-folder-export` | `DataFolderExportPanel`, `DataFolderExportFooter`, `useDataFolderExportDestination`, `DataFolderExportControls`                      |
-| `system/refresh/`            | `@/features/system/refresh`            | `useAppRefresh`                                                                                                                      |
-| `system/logs/`               | `@/features/system/logs`               | `LogsModal`                                                                                                                          |
-| `system/help/`               | `@/features/system/help`               | `HelpModal`                                                                                                                          |
+| Module                       | Import path                            | Exports                                                                                                                      |
+| ---------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `vaults/list/`               | `@/features/vaults/list`               | `VaultListPage`, `VaultListLifecycleModals`                                                                                  |
+| `vaults/lifecycle/`          | `@/features/vaults/lifecycle`          | `VaultLifecycleLayer`, `useVaultLifecycleActions`, `VaultLifecycleRequest`                                                   |
+| `vaults/settings/`           | `@/features/vaults/settings`           | `VaultSettingsModal`                                                                                                         |
+| `vaults/create/`             | `@/features/vaults/create`             | `CreateVaultModal`                                                                                                           |
+| `vaults/backups/`            | `@/features/vaults/backups`            | `VaultBackupsModal`                                                                                                          |
+| `vaults/file-manager/`       | `@/features/vaults/file-manager`       | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                                  |
+| `system/settings/`           | `@/features/system/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `DataFolderGate`, `DataFolderModal`, bulk-export helpers |
+| `system/data-folder-export/` | `@/features/system/data-folder-export` | `DataFolderExportPanel`, `DataFolderExportFooter`, `useDataFolderExportDestination`, `DataFolderExportControls`              |
+| `system/refresh/`            | `@/features/system/refresh`            | `useAppRefresh`                                                                                                              |
+| `system/logs/`               | `@/features/system/logs`               | `LogsModal`                                                                                                                  |
+| `system/help/`               | `@/features/system/help`               | `HelpModal`                                                                                                                  |
 
 **When adding code**
 

@@ -41,6 +41,7 @@ export interface FolderRow {
 
 /** What one list keeps for one device. */
 export interface DeviceGroup<F extends string> {
+  membership?: string;
   system: DeviceSystem;
   selected: Selection<F>;
   next_number: number;
@@ -125,6 +126,7 @@ export interface AppBackupFolders {
 
 /** What a save changes in one device group. A part left out did not change. */
 export interface GroupChange<F extends string> {
+  membership?: string;
   /** Another device's group goes. The current device's group goes row by row. */
   remove?: true;
   /** Every row of the group, in order; `next_number` comes with it. */

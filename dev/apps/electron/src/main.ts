@@ -761,7 +761,7 @@ function canAccessFile(file: string, mode: number): boolean {
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
-// Single-instance is the concurrency guard for vault-root mutations (setup / alias write).
+// Single-instance is the concurrency guard for data folder mutations (setup / alias write).
 // A second process only focuses the existing window — it does not run another daemon setup.
 if (!gotSingleInstanceLock) {
   app.quit();

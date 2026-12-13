@@ -44,7 +44,7 @@ export function VaultChangeStorageFields({
   const destination = useUnlockedDestination(
     rpcVaultUnlockedDestination,
     vaultId,
-    "upriv_plain",
+    "plain_text",
     !blocked,
   );
   const unchanged =

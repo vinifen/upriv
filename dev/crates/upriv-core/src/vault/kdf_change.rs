@@ -34,7 +34,7 @@ use serde::Serialize;
 
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind, JobStep};
 use crate::store::{probe_kdf_cost, HeaderKdf, KdfCost};
 
@@ -55,7 +55,7 @@ pub struct KdfChangeResult {
 /// Change the unlock effort of the closed vault `vault_id` to `cost`, as the
 /// job `job_id`. The password stays `password`.
 pub fn change_vault_kdf(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     cost: KdfCost,
@@ -127,7 +127,7 @@ mod tests {
     use super::*;
     use crate::store::{open_store, read_key_copy, read_prefix, KeyId, ARGON2_LANES};
     use crate::test_support::{
-        dir_bytes, quiet_config, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF,
+        data_folder_with, dir_bytes, quiet_config, test_job_id, FAST_KDF, OTHER_KDF,
     };
     use crate::vault::closed_store::{steady, unlock_counted};
     use crate::vault::{
@@ -136,8 +136,8 @@ mod tests {
 
     const PW: &[u8] = b"pass-word-ok";
 
-    fn notes() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"first").unwrap();
@@ -146,7 +146,7 @@ mod tests {
         (tmp, root)
     }
 
-    fn blobs(root: &VaultRoot) -> Vec<std::path::PathBuf> {
+    fn blobs(root: &DataFolder) -> Vec<std::path::PathBuf> {
         crate::store::list_blobs(&root.vault_store_dir("notes").unwrap())
             .unwrap()
             .into_iter()

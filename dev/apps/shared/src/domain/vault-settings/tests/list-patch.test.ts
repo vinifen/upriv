@@ -13,7 +13,7 @@ import { vaultSettingsFixture } from "./fixtures";
 describe("vaultSettingsToListPatch", () => {
   it("maps list fields from config, never the storage mode a save cannot change", () => {
     const config = vaultSettingsFixture({
-      storageMode: "upriv_plain",
+      storageMode: "plain_text",
       vault: {
         display_name: "Work Docs",
         order: 5,
@@ -28,17 +28,17 @@ describe("vaultSettingsToListPatch", () => {
       hidden: true,
       overwrite: "all",
     });
-    const row = vaultListItemFixture({ id: config.vault.id, storageMode: "encrypted_dir" });
+    const row = vaultListItemFixture({ id: config.vault.id, storageMode: "encrypted" });
     const patched = applyVaultSettingsListPatch(row, vaultSettingsToListPatch(config));
-    expect(patched.storageMode).toBe("encrypted_dir");
+    expect(patched.storageMode).toBe("encrypted");
     // Delete vault starts on it, and the Backups window names it, with no reload.
     expect(patched.overwrite).toBe("all");
   });
 
   it("moves the row's mode only through a Storage change", () => {
-    const row = vaultListItemFixture({ id: "notes", storageMode: "encrypted_dir" });
-    expect(applyVaultStorageMode(row, "upriv_plain").storageMode).toBe("upriv_plain");
-    expect(applyVaultStorageMode(row, "encrypted_dir")).toBe(row);
+    const row = vaultListItemFixture({ id: "notes", storageMode: "encrypted" });
+    expect(applyVaultStorageMode(row, "plain_text").storageMode).toBe("plain_text");
+    expect(applyVaultStorageMode(row, "encrypted")).toBe(row);
   });
 
   it("carries the effective id after rename without extra flags", () => {

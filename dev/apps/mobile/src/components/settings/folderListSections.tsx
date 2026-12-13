@@ -26,7 +26,7 @@ import { FolderList, StatusLine, shownPath } from "@/components/folder-list";
 import { PolicyRadioOption } from "@/components/settings/PolicyRadioOption";
 import { FieldHint, FieldLabel, RadioGroup, SwitchRow } from "@/components/settings/settingsFields";
 import { useTranslation } from "@/i18n";
-import { useFolderListService, useVaultRootService } from "@/platform/services";
+import { useFolderListService, useDataFolderService } from "@/platform/services";
 import { spacing } from "@/theme/tokens";
 
 /**
@@ -67,10 +67,10 @@ function useRowStatuses<F extends string>(
 /** A folder of this phone: a storage-access grant from the system picker. */
 function usePickFolder() {
   const { t } = useTranslation();
-  const vaultRoot = useVaultRootService();
+  const dataFolder = useDataFolderService();
   return useCallback(
-    () => vaultRoot.pickFolder(null, t("modal.app_settings.action.choose_folder")),
-    [t, vaultRoot],
+    () => dataFolder.pickFolder(null, t("modal.app_settings.action.choose_folder")),
+    [t, dataFolder],
   );
 }
 
@@ -79,11 +79,11 @@ function usePickFolder() {
  * app names them; `null` until the data folder in use answers.
  */
 function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
-  const dataFolder = useDataFolderPath(useVaultRootService(), useTranslation().locale);
-  if (!here || !dataFolder) return { beside: null, dataFolderBackups: null };
+  const dataFolderPath = useDataFolderPath(useDataFolderService(), useTranslation().locale);
+  if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null };
   return {
-    beside: besideFolder(here.system, dataFolder),
-    dataFolderBackups: dataFolderBackupsFolder(here.system, dataFolder, vaultId),
+    beside: besideFolder(here.system, dataFolderPath),
+    dataFolderBackups: dataFolderBackupsFolder(here.system, dataFolderPath, vaultId),
   };
 }
 

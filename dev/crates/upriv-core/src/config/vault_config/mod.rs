@@ -197,18 +197,21 @@ pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
 pub(crate) fn marks_in_text(
     text: &str,
 ) -> (Option<VaultDeletingSection>, Option<VaultImportingSection>) {
-    let has = |mark: &str| {
-        text.lines()
-            .any(|line| line.trim().starts_with(&format!("[{mark}]")))
-    };
-    (
-        has(MARKS[0]).then(VaultDeletingSection::default),
-        has(MARKS[1]).then(VaultImportingSection::default),
-    )
+    let mut deleting = None;
+    let mut importing = None;
+    for line in crate::config::tolerant::structural_lines(text) {
+        let line = line.trim_start();
+        if line.starts_with("[deleting]") {
+            deleting = Some(VaultDeletingSection::default());
+        } else if line.starts_with("[importing]") {
+            importing = Some(VaultImportingSection::default());
+        }
+    }
+    (deleting, importing)
 }
 
 /// The `config.toml` written for a vault folder whose own is missing or does
-/// not parse: `encrypted_dir`, its unlocked folder off, every other setting
+/// not parse: `encrypted`, its unlocked folder off, every other setting
 /// at its default.
 pub(crate) fn default_recovered_config(id: String, display_name: String) -> VaultConfig {
     let unlocked_folder = crate::folder_list::unlocked::VaultUnlockedFolder {
@@ -317,6 +320,8 @@ pub fn serialize_vault_config_toml(config: &VaultConfig) -> Result<String> {
     config.auto_close.idle_minutes = types::clamp_idle_minutes(config.auto_close.idle_minutes);
     config.clipboard.clear_minutes =
         types::clamp_clipboard_clear_minutes(config.clipboard.clear_minutes);
+    config.unlocked_folder.devices.store_paths()?;
+    config.backup.devices.store_paths()?;
     let body = toml::to_string_pretty(&config).map_err(|error| UprivError::VaultConfigInvalid {
         path: PathBuf::from("config.toml"),
         detail: format!("serialize config.toml: {error}"),
@@ -362,28 +367,28 @@ mod tests {
     }
 
     #[test]
-    fn loads_encrypted_dir_vault_config() {
+    fn loads_encrypted_vault_config() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = write_vault_dir(
             tmp.path(),
             &VaultSpec::encrypted("my-encrypted-notes", "My Encrypted Notes", 4),
         );
-        let cfg = load_vault_config(&dir).expect("encrypted_dir config");
+        let cfg = load_vault_config(&dir).expect("encrypted config");
         assert_eq!(cfg.id(), "my-encrypted-notes");
         assert_eq!(cfg.display_name(), "My Encrypted Notes");
-        assert_eq!(cfg.storage_mode(), VaultStorageMode::EncryptedDir);
+        assert_eq!(cfg.storage_mode(), VaultStorageMode::Encrypted);
         assert_eq!(cfg.vault.order, 4);
     }
 
     #[test]
-    fn loads_upriv_plain_vault_config() {
+    fn loads_plain_text_vault_config() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = write_vault_dir(
             tmp.path(),
-            &VaultSpec::upriv_plain("plain-folder-demo", "Plain Folder Demo", 3),
+            &VaultSpec::plain_text("plain-folder-demo", "Plain Folder Demo", 3),
         );
-        let cfg = load_vault_config(&dir).expect("upriv_plain config");
-        assert_eq!(cfg.storage_mode(), VaultStorageMode::UprivPlain);
+        let cfg = load_vault_config(&dir).expect("plain_text config");
+        assert_eq!(cfg.storage_mode(), VaultStorageMode::PlainText);
     }
 
     #[test]
@@ -460,7 +465,7 @@ display_name = "X"
         )
         .unwrap();
         let cfg = load_vault_config(&dir).expect("the vault still loads");
-        assert_eq!(cfg.storage.mode, VaultStorageMode::EncryptedDir);
+        assert_eq!(cfg.storage.mode, VaultStorageMode::Encrypted);
         assert_eq!(cfg.storage.plain_files, VaultPlainFiles::Whole);
     }
 

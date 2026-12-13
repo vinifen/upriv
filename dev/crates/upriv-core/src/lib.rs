@@ -1,7 +1,7 @@
 //! Upriv shared Rust core for desktop (`upriv-daemon`) and mobile (JNI/FFI).
 //!
 //! Current surface: `logging`, `time`, `app_version()`, `error`, `device`,
-//! `os_name` (the name each device's OS gives itself), `folder_list` (the
+//! `folder_list` (the
 //! per-device folder lists), `paths` (layout, launch
 //! resolution, initialize), `config` (app `settings.toml` + vault
 //! `config.toml`), `store` (header + index + chunk I/O), `vault` (list /
@@ -18,7 +18,7 @@ pub mod host_fs;
 pub mod lockfile;
 pub mod logging;
 pub mod mount;
-pub mod os_name;
+
 pub mod password;
 pub mod paths;
 pub mod runtime_state;
@@ -47,20 +47,20 @@ pub use config::{
 };
 pub use device::{set_platform_identity, this_device, DeviceId, DeviceSystem, ThisDevice};
 pub use error::{ImportBlockReason, ImportBlockedItem, Result, UprivError};
-pub use os_name::{this_os_name, OsNames};
+
 pub use password::{
     generate_password, PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH,
     VAULT_PASSWORD_LENGTH,
 };
 pub use paths::{
-    app_home_dir, data_folder_lost, default_vault_root_anchor, detect_app_distribution,
-    discover_vault_root_upward, display_name_to_vault_id, distribution_str,
-    env_default_root_anchor, explicit_data_folder, init_app_distribution, initialize_vault_root,
-    initialize_vault_root_with_bootstrap, inspect_vault_root_at, is_vault_root_marker,
-    open_or_initialize_vault_root, resolve_vault_root, setup_default_root_anchor,
-    suggested_vault_root, validate_existing_vault_root, AppDistribution, DataFolderContent,
-    OpenedVaultRoot, ResolveVaultRoot, ResolveVaultRootOptions, UprivDirRelocate, VaultRoot,
-    VaultRootBootstrapPrefs, VaultRootSource, VAULT_ROOT_SETTINGS_REL,
+    app_home_dir, data_folder_lost, default_data_folder_anchor, detect_app_distribution,
+    discover_data_folder_upward, display_name_to_vault_id, distribution_str,
+    env_default_data_folder_anchor, explicit_data_folder, init_app_distribution,
+    initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
+    is_data_folder_marker, open_or_initialize_data_folder, resolve_data_folder,
+    setup_default_data_folder_anchor, suggested_data_folder, validate_data_folder, AppDistribution,
+    DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource, OpenedDataFolder,
+    ResolveDataFolder, ResolveDataFolderOptions, UprivDirRelocate, DATA_FOLDER_SETTINGS_REL,
 };
 pub use runtime_state::{sweep_stale_mount_leaves, vault_held_elsewhere};
 pub use session::{
@@ -77,7 +77,7 @@ pub use vault::{
     abort_import_vault, apply_data_folder, attach_unlocked_folder,
     attach_unlocked_folder_with_decision, backup_listing, change_vault_kdf, change_vault_password,
     change_vault_storage, close_all_vaults, close_all_vaults_now, close_state, close_vault,
-    close_vault_auto, close_vault_now, create_vault, create_vault_as_job,
+    close_vault_auto, close_vault_now, confirm_backup_folder, create_vault, create_vault_as_job,
     data_folder_quarantined_files, data_folder_size, data_folder_status, data_folder_view,
     delete_backups, delete_vault, device_trees, end_lost_sessions, export_backups,
     export_data_folder, export_logical_seven_zip, export_plain_zip, export_store_zip,

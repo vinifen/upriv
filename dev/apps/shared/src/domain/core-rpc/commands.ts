@@ -6,8 +6,10 @@
  */
 export const CORE_RPC_COMMANDS = {
   APP_VERSION: "app_version",
-  /** This device's ID when it has one, its system, and the name its OS gives itself. */
+  /** This device's ID when it has one, its system. */
   DEVICE_INFO: "device_info",
+  DEVICE_RENAME: "device_rename",
+  FOLDER_PATH_PREVIEW: "folder_path_preview",
   /**
    * The status of one row of a folder list: whether it answers and takes a
    * write, then what it holds. Each row is its own call, with its own limit.
@@ -30,9 +32,9 @@ export const CORE_RPC_COMMANDS = {
    * does). Finding the one in use lost ends the vaults still open there,
    * and both answers name them (`ended`).
    */
-  VAULT_ROOT_RESOLVE: "vault_root_resolve",
+  DATA_FOLDER_RESOLVE: "data_folder_resolve",
   /** The starting folder of Add folder's picker on desktop. */
-  VAULT_ROOT_SUGGESTED_CUSTOM_PATH: "vault_root_suggested_custom_path",
+  DATA_FOLDER_SUGGESTED_PATH: "data_folder_suggested_path",
   /** The data folder list: every device's group, and where Default is. */
   DATA_FOLDER_LIST: "data_folder_list",
   /**
@@ -203,6 +205,7 @@ export const CORE_RPC_COMMANDS = {
   /** Name a backup, which pins it, or take its name away. */
   BACKUP_RENAME: "backup_rename",
   /** Stop listing a folder of backups that cannot be reached; its files stay. */
+  BACKUP_FOLDER_CONFIRM: "backup_folder_confirm",
   BACKUP_FOLDER_FORGET: "backup_folder_forget",
   /**
    * A job on the delete lane: backups of a closed vault go with the chosen

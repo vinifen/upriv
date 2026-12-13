@@ -52,7 +52,7 @@ use zeroize::Zeroizing;
 use crate::config::VaultConfig;
 use crate::error::{Result, UprivError};
 use crate::host_fs::{File, Metadata};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{Job, JobKind, ProgressReader};
 use crate::store::{is_skipped_on_import, KdfCost, META_DIR};
 use crate::sys_memory::mem_available_bytes;
@@ -774,7 +774,7 @@ impl Drop for HaltOnPanic<'_> {
 
 /// One import's decoding, shared by its workers.
 struct Decode<'a> {
-    root: &'a VaultRoot,
+    root: &'a DataFolder,
     vault_id: &'a str,
     archive: &'a Archive,
     password: &'a Password,
@@ -904,7 +904,7 @@ fn run_workers<'h, S: Read + Seek + Send>(
 }
 
 /// Make the plan's folders, before any file.
-fn make_folders(root: &VaultRoot, vault_id: &str, folders: &[String], job: &Job) -> Result<()> {
+fn make_folders(root: &DataFolder, vault_id: &str, folders: &[String], job: &Job) -> Result<()> {
     let mut known = HashSet::new();
     for folder in folders {
         job.ensure_running()?;
@@ -916,7 +916,7 @@ fn make_folders(root: &VaultRoot, vault_id: &str, folders: &[String], job: &Job)
 
 /// Make the plan's empty files. They come after every block, so an import
 /// whose data fails first holds no file, and goes.
-fn make_empty_files(root: &VaultRoot, vault_id: &str, parts: &[Part], job: &Job) -> Result<()> {
+fn make_empty_files(root: &DataFolder, vault_id: &str, parts: &[Part], job: &Job) -> Result<()> {
     for part in parts {
         if let Part::Empty(logical) = part {
             job.ensure_running()?;
@@ -943,7 +943,7 @@ struct SevenZipInput<'p, S, M> {
 /// vault exists. Data that fails, with the header in the clear, is told from
 /// a wrong password by the member the password test reads, read again.
 fn import_archive<S, M>(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -1193,7 +1193,7 @@ fn password_opens<S: Read + Seek>(
 /// take on the data folder's drive; nothing is made. The member that proves
 /// the password is read first, then the settings.
 fn probe_archive<S: Read + Seek>(
-    root: &VaultRoot,
+    root: &DataFolder,
     source: S,
     archive_password: &[u8],
 ) -> Result<SevenZipProbe> {
@@ -1277,7 +1277,7 @@ fn buffered(file: File, job: &Job) -> ProgressReader<'_, BufReader<File>> {
 /// vault's name, as the job `job_id`. Its files must fit in the data folder
 /// `root`.
 pub fn probe_logical_seven_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     archive_bytes: &[u8],
     archive_password: &[u8],
     job_id: &str,
@@ -1296,7 +1296,7 @@ pub fn probe_logical_seven_zip(
 /// name, as the job `job_id`. Its files must fit in the data folder `root`.
 /// The compressed bytes stay on disk.
 pub fn probe_logical_seven_zip_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     path: &Path,
     archive_password: &[u8],
     job_id: &str,
@@ -1312,7 +1312,7 @@ pub fn probe_logical_seven_zip_path(
 /// `store/`, as the job `job_id`. Each worker reads the bytes on its own.
 #[allow(clippy::too_many_arguments)]
 pub fn import_logical_seven_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -1339,7 +1339,7 @@ pub fn import_logical_seven_zip(
 /// not loaded into a `Vec`: each worker opens the file on its own.
 #[allow(clippy::too_many_arguments)]
 pub fn import_logical_seven_zip_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     new_password: &[u8],
     cost: KdfCost,
@@ -1365,7 +1365,7 @@ pub fn import_logical_seven_zip_path(
 #[cfg(test)]
 mod import_mem_tests {
     use super::*;
-    use crate::test_support::{test_job_id, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, test_job_id, FAST_KDF};
     use crate::{close_vault, create_vault, open_vault};
 
     const MIB: u64 = 1024 * 1024;
@@ -1570,7 +1570,7 @@ mod import_mem_tests {
 
     #[test]
     fn file_node_is_not_treated_as_a_parent_directory() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(&root, config("notes"), b"pass-word-ok", FAST_KDF).unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs::fs_create_named_file(&root, "notes", "/", "docs").unwrap();
@@ -1587,7 +1587,7 @@ mod import_mem_tests {
 
     #[test]
     fn probe_rejects_empty_password() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let err =
             probe_logical_seven_zip(&root, b"7z\xbc\xaf'\x1c", b"", &test_job_id()).unwrap_err();
         assert!(matches!(err, UprivError::WrongPassword));
@@ -1626,7 +1626,7 @@ id = "{id}"
 display_name = "{id}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -1741,7 +1741,7 @@ mode = "encrypted_dir"
     /// first worker reads `first`, and each other one a source `more` gives,
     /// up to `slots` workers.
     fn import_through<S, M>(
-        root: &VaultRoot,
+        root: &DataFolder,
         id: &str,
         job_id: &str,
         slots: usize,
@@ -1757,7 +1757,7 @@ mode = "encrypted_dir"
 
     /// [`import_through`] with the archive password `password`.
     fn import_with<S, M>(
-        root: &VaultRoot,
+        root: &DataFolder,
         id: &str,
         job_id: &str,
         password: &str,
@@ -1788,7 +1788,7 @@ mode = "encrypted_dir"
         })
     }
 
-    fn read_back(root: &VaultRoot, id: &str, files: &[(&str, &[u8])]) {
+    fn read_back(root: &DataFolder, id: &str, files: &[(&str, &[u8])]) {
         open_vault(root, id, NEW_PW).unwrap();
         for (path, data) in files {
             assert_eq!(
@@ -1802,7 +1802,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn one_worker_or_several_import_the_same_vault() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let large = vec![7u8; 5000];
         let archive = seven_zip(
             &[
@@ -1849,7 +1849,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn the_password_test_and_the_import_leave_no_key_behind() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let archive = seven_zip(
             &[("notes/a.txt", b"alpha"), ("notes/b.txt", b"beta")],
             false,
@@ -1876,7 +1876,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_path_import_opens_the_file_again_for_each_worker() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let files: [(&str, &[u8]); 3] = [
             ("notes/a.txt", b"alpha"),
             ("notes/b.txt", b"beta"),
@@ -1921,7 +1921,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_stop_between_blocks_keeps_the_files_before_it() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let archive = seven_zip(&[("a.txt", b"alpha"), ("b.txt", b"beta")], false, true);
         let id = test_job_id();
         let stop = FencedArchive {
@@ -1941,7 +1941,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_source_that_fails_ends_the_import_on_every_worker() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let names: Vec<String> = (0..12).map(|at| format!("f{at}.txt")).collect();
         let files: Vec<(&str, &[u8])> = names
             .iter()
@@ -1960,7 +1960,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_member_with_upriv_s_name_takes_a_number() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let archive = seven_zip(
             &[(".upriv-workspace.json", b"{}"), ("b.txt", b"beta")],
             false,
@@ -1985,7 +1985,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn the_password_test_reads_only_the_block_it_checks() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let files: [(&str, &[u8]); 2] = [("a.txt", b"alpha"), ("b.txt", b"be")];
         // With the header in the clear, `b.txt` costs less to reach.
         let clear = seven_zip(&files, false, false);
@@ -2015,7 +2015,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_wrong_password_answers_as_one_whatever_the_archive_holds() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n";
         let files: [(&str, &[u8]); 3] = [
             (".upriv-meta/config.toml", settings),
@@ -2074,7 +2074,7 @@ mode = "encrypted_dir"
     fn a_member_past_the_settings_cap_still_proves_the_password() {
         // AES alone, the header in the clear, and one member past the cap: a
         // wrong key decodes it to bytes only its checksum refuses.
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let big = vec![0x5a_u8; (SETTINGS_PROBE_CAP + 4096) as usize];
         let archive = archive_of(&[("notes/big.bin", &big)], false, false, false);
         let probe =
@@ -2129,7 +2129,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn damaged_data_answers_the_same_with_one_worker_or_several() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         for encrypt_header in [false, true] {
             let archive = seven_zip(&FOUR_BLOCKS, false, encrypt_header);
             let late = damaged(&archive, 2);
@@ -2167,7 +2167,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn the_password_test_reads_past_empty_members() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let files: [(&str, &[u8]); 2] = [("empty.txt", b""), ("a.txt", b"alpha")];
         for solid in [true, false] {
             let archive = seven_zip(&files, solid, false);
@@ -2184,7 +2184,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_cut_short_archive_fails_and_leaves_no_vault() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let whole = seven_zip(&[("a.txt", b"alpha"), ("b.txt", b"beta")], false, true);
         for len in [whole.len() - 1, whole.len() / 2, 40, 32, 31, 6, 0] {
             let cut = &whole[..len];
@@ -2241,7 +2241,7 @@ mode = "encrypted_dir"
         archive.extend_from_slice(&crc32(&start).to_le_bytes());
         archive.extend_from_slice(&start);
         archive.extend_from_slice(&header);
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let error = probe_logical_seven_zip(&root, &archive, ARCHIVE_PW.as_bytes(), &test_job_id())
             .unwrap_err();
         assert!(
@@ -2397,7 +2397,7 @@ mode = "encrypted_dir"
     #[test]
     fn files_the_drive_cannot_hold_refuse_the_archive_before_a_vault_is_made() {
         use crate::vault::os_import::{with_file_limit, with_free_bytes};
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let files: [(&str, &[u8]); 2] = [("notes/a.txt", b"alpha"), ("notes/b.txt", b"beta")];
         let archive = seven_zip(&files, false, true);
         let bytes = archive.as_slice();
@@ -2601,7 +2601,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_member_in_the_clear_proves_no_password() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let settings: &[u8] = b"[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\norder = 1\n";
         // The settings and `a.txt` in the clear, `b.txt` under the password.
         let archive = mixed_archive(&[
@@ -2658,7 +2658,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn an_archive_with_nothing_encrypted_opens_with_any_password() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let archive = mixed_archive(&[
             ("notes/a.txt", b"al", false),
             ("notes/b.txt", b"beta beta", false),

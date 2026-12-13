@@ -1,5 +1,6 @@
 //! This device's identity: what the UI shows of it, and the identity a phone
-//! passes from its platform module when that module starts.
+//! passes from its platform module when that module starts. Also the device
+//! nicknames of the data folder in use, and how a path of this device is kept.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -13,16 +14,12 @@ struct DeviceIdentityParams {
     machine_id: String,
 }
 
-/// `device_info`: this device's ID when it has one, so the lists can tell
-/// its group from the others, its system, and the name its OS gives itself
-/// (`null` when it gives none). Only the derived ID leaves core, never the
-/// OS machine ID, and no name of the computer or phone.
+/// Only the derived identifier and system family leave core.
 pub(super) fn info() -> RpcResponse {
     let device = upriv_core::this_device();
     ok(json!({
         "id": device.id,
         "system": device.system,
-        "os": upriv_core::this_os_name(),
     }))
 }
 
@@ -42,6 +39,36 @@ pub(super) fn identity_set(params: Value) -> RpcResponse {
     ok(json!(null))
 }
 
+/// `device_rename`: a nickname in the registry of the data folder in use.
+/// Answers the registry as saved.
+pub(super) fn rename(params: Value) -> RpcResponse {
+    let edit = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(_) => return err("invalid_request", "invalid device edit".into()),
+    };
+    let root = match super::require_data_folder() {
+        Ok(r) => r,
+        Err(e) => return e,
+    };
+    match upriv_core::config::app_settings::rename_device(&root, edit) {
+        Ok(devices) => ok(json!(devices)),
+        Err(e) => super::map_core_err(e),
+    }
+}
+
+/// `folder_path_preview`: a path of this device as it resolves here and as a
+/// file would keep it, each null when unknown. Nothing on disk is touched.
+pub(super) fn preview(params: Value) -> RpcResponse {
+    use upriv_core::paths::stored::{expand_here, stored_here};
+    let Some(path) = params.get("path").and_then(Value::as_str).map(str::trim) else {
+        return err("invalid_request", "path required".into());
+    };
+    let resolved = expand_here(path)
+        .filter(|p| std::path::Path::new(p).is_absolute() || upriv_core::paths::is_content_uri(p));
+    let stored = resolved.as_deref().and_then(|s| stored_here(s).ok());
+    ok(json!({"resolved":resolved,"stored":stored}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,12 +86,8 @@ mod tests {
             result.get("system").and_then(Value::as_str),
             Some(upriv_core::DeviceSystem::current().as_str())
         );
-        assert_eq!(
-            result.get("os").and_then(Value::as_str),
-            upriv_core::this_os_name()
-        );
         // No name of the computer leaves core.
-        assert_eq!(result.as_object().map(|body| body.len()), Some(3));
+        assert_eq!(result.as_object().map(|body| body.len()), Some(2));
     }
 
     #[test]

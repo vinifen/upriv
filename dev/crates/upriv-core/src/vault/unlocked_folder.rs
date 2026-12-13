@@ -30,7 +30,7 @@ use crate::folder_probe::{
 };
 use crate::logging::{log_event, LogLevel};
 use crate::mount::MountedVault;
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::runtime_state::mark_session_open;
 use crate::session::{
     is_vault_closing_at, open_session_ids, with_open_session, with_vault_dir_lock, AttachState,
@@ -108,7 +108,7 @@ enum Stop {
 /// folder, as the job `job_id`. Each folder check has its own limit; the job
 /// has none. Refused when the vault is not open or a close has begun.
 pub fn attach_unlocked_folder(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     job_id: &str,
 ) -> Result<AttachAnswer> {
@@ -119,7 +119,7 @@ pub fn attach_unlocked_folder(
 /// confirmation prompt. Also activates a plain-text vault whose open deferred
 /// extraction pending confirmation.
 pub fn attach_unlocked_folder_with_decision(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     job_id: &str,
     decision: Option<AttachDecision>,
@@ -165,7 +165,7 @@ fn begin(vault_dir: &Path, job: &Job) -> Result<Option<String>> {
 }
 
 fn attach(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     decision: Option<AttachDecision>,
@@ -180,10 +180,10 @@ fn attach(
         return Ok(AttachAnswer::Off);
     }
     let config = load_vault_config(vault_dir)?;
-    if config.storage_mode() == VaultStorageMode::UprivPlain {
+    if config.storage_mode() == VaultStorageMode::PlainText {
         return attach_plain(root, vault_id, vault_dir, &config, decision, job);
     }
-    if config.storage_mode() != VaultStorageMode::EncryptedDir
+    if config.storage_mode() != VaultStorageMode::Encrypted
         || !DeviceSystem::current().mounts_folders()
     {
         return Ok(AttachAnswer::Off);
@@ -330,11 +330,11 @@ fn attach(
     }
 }
 
-/// Complete or decline activation of an open `upriv_plain` vault whose open
+/// Complete or decline activation of an open `plain_text` vault whose open
 /// deferred extraction because its destination path was not yet sealed in the
 /// encrypted index.
 fn attach_plain(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     config: &VaultConfig,
@@ -415,7 +415,7 @@ fn attach_plain(
 /// the attach would mount, each place of the chain checked the way the
 /// attach checks it, with nothing made.
 pub(crate) fn mount_destination(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     config: &VaultConfig,
 ) -> Result<UnlockedDestination> {
@@ -472,7 +472,7 @@ pub(crate) fn mount_destination(
 /// takes a write. With `make`, `upriv-unlocked` is made there with its folder
 /// ID file. Within `limit`; the folder of the row is never made.
 pub(crate) fn check_place(
-    root: &VaultRoot,
+    root: &DataFolder,
     place: &UnlockedPlace,
     limit: std::time::Duration,
     make: bool,
@@ -510,7 +510,7 @@ pub(crate) fn check_place(
 }
 
 fn try_mount(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     place: &UnlockedPlace,
@@ -525,7 +525,17 @@ fn try_mount(
         return Try::Fails(state);
     }
     let mount_point = place.vault_folder(root.root(), display_name);
-    match crate::mount::mount_encrypted_dir(root.clone(), vault_id.to_string(), mount_point) {
+    let Some(raw) = mount_point.to_str() else {
+        return Try::Fails(FolderState::Refused);
+    };
+    if mark_session_open(root, vault_id, Some(raw.into())).is_err() {
+        return Try::Stop(Stop::Failed);
+    }
+    let result = crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point);
+    if result.is_err() {
+        crate::runtime_state::release_recorded_mount(root, vault_id);
+    }
+    match result {
         Ok(mounted) => Try::Works(mounted),
         Err(UprivError::MountDriverMissing) => Try::Stop(Stop::Driver),
         Err(UprivError::MountUnsupported(_)) => {
@@ -536,7 +546,10 @@ fn try_mount(
             log_event(
                 LogLevel::Warn,
                 "vault_mount_failed",
-                &[("id", vault_id), ("detail", error.to_string().as_str())],
+                &[
+                    ("id", vault_id),
+                    ("reason", FolderState::of_failure(&error).as_str()),
+                ],
             );
             Try::Stop(Stop::Failed)
         }
@@ -546,7 +559,7 @@ fn try_mount(
 /// Put the mount in the session and record it, unless a close began or the
 /// job was stopped meanwhile: then it is let go.
 fn install(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     vault_dir: &Path,
     mounted: MountedVault,
@@ -558,12 +571,12 @@ fn install(
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
             return Err(UprivError::JobStopped);
         }
-        mark_session_open(root, vault_id, Some(path.clone()))?;
         session.mount = pending.take();
         Ok(())
     });
     if let Err(error) = installed {
         drop(pending);
+        crate::runtime_state::release_recorded_mount(root, vault_id);
         return Err(error);
     }
     log_event(LogLevel::Info, "vault_mounted", &[("id", vault_id)]);
@@ -582,7 +595,7 @@ pub(crate) fn stop_attach(vault_dir: &Path) {
 }
 
 /// The folders open vaults use now: mounts and plain-text folders.
-fn folders_in_use(root: &VaultRoot) -> Vec<PathBuf> {
+fn folders_in_use(root: &DataFolder) -> Vec<PathBuf> {
     let mut folders = Vec::new();
     for id in open_session_ids() {
         let Ok(dir) = root.vault_dir(&id) else {
@@ -602,7 +615,7 @@ fn folders_in_use(root: &VaultRoot) -> Vec<PathBuf> {
 }
 
 /// The names of the vaults open now in `container`.
-pub(crate) fn open_vault_names_under(root: &VaultRoot, container: &Path) -> Vec<String> {
+pub(crate) fn open_vault_names_under(root: &DataFolder, container: &Path) -> Vec<String> {
     let mut names = Vec::new();
     for id in open_session_ids() {
         let Ok(dir) = root.vault_dir(&id) else {
@@ -630,7 +643,7 @@ pub(crate) fn open_vault_names_under(root: &VaultRoot, container: &Path) -> Vec<
 }
 
 /// Refuse to let rows go while an open vault uses their `upriv-unlocked`.
-pub(crate) fn refuse_folders_in_use(root: &VaultRoot, leaving: &[UnlockedPlace]) -> Result<()> {
+pub(crate) fn refuse_folders_in_use(root: &DataFolder, leaving: &[UnlockedPlace]) -> Result<()> {
     if leaving.is_empty() {
         return Ok(());
     }
@@ -648,21 +661,34 @@ pub(crate) fn refuse_folders_in_use(root: &VaultRoot, leaving: &[UnlockedPlace])
 
 /// Every `upriv-unlocked` this device's lists name: Beside the data folder,
 /// the app's rows, and each vault's rows.
-pub(crate) fn unlocked_containers_named(root: &VaultRoot) -> HashSet<PathBuf> {
+pub(crate) fn unlocked_containers_named(root: &DataFolder) -> HashSet<PathBuf> {
     let device = this_device();
     let mut named = HashSet::new();
     named.insert(UnlockedPlace::Beside.container(root.root()));
     if let Ok(loaded) = load_app_settings_at(root.root()) {
-        for row in loaded.settings.unlocked_folders.devices.rows_here(device) {
-            named.insert(UnlockedPlace::AppRow(row.clone()).container(root.root()));
+        for row in loaded
+            .settings
+            .unlocked_folders
+            .devices
+            .rows_here(device)
+            .iter()
+            .filter(|row| row.usable(device, crate::folder_list::ListKind::Unlocked))
+        {
+            named.insert(UnlockedPlace::AppRow(row.clone(), None).container(root.root()));
         }
     }
     for id in crate::config::known_vault_ids(root).unwrap_or_default() {
         let Ok(config) = root.vault_dir(&id).and_then(load_vault_config) else {
             continue;
         };
-        for row in config.unlocked_folder.devices.rows_here(device) {
-            named.insert(UnlockedPlace::VaultRow(row.clone()).container(root.root()));
+        for row in config
+            .unlocked_folder
+            .devices
+            .rows_here(device)
+            .iter()
+            .filter(|row| row.usable(device, crate::folder_list::ListKind::Unlocked))
+        {
+            named.insert(UnlockedPlace::VaultRow(row.clone(), None).container(root.root()));
         }
     }
     named
@@ -671,7 +697,7 @@ pub(crate) fn unlocked_containers_named(root: &VaultRoot) -> HashSet<PathBuf> {
 /// Remove `container` when it holds nothing but its folder ID file. This
 /// device's records of plain-text folders under it that are gone are dropped
 /// first, while that is still provable. True when it is gone.
-pub(crate) fn release_unlocked_container(root: &VaultRoot, container: &Path) -> bool {
+pub(crate) fn release_unlocked_container(root: &DataFolder, container: &Path) -> bool {
     let root = root.clone();
     let target = container.to_path_buf();
     within_limit(container, "release", FOLDER_STATUS_CHECK_LIMIT, move || {
@@ -693,7 +719,7 @@ pub struct UnlockedFolderInfo {
 }
 
 /// [`UnlockedFolderInfo`] of `vault_id`.
-pub fn unlocked_folder_info(root: &VaultRoot, vault_id: &str) -> Result<UnlockedFolderInfo> {
+pub fn unlocked_folder_info(root: &DataFolder, vault_id: &str) -> Result<UnlockedFolderInfo> {
     let vault_dir = root.vault_dir(vault_id)?;
     let config = load_vault_config(&vault_dir)?;
     let app = load_app_settings_at(root.root())?.settings.unlocked_folders;
@@ -720,19 +746,22 @@ mod tests {
     use super::*;
     use crate::folder_list::unlocked::UNLOCKED_ID_FILE;
     use crate::folder_list::Row;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::data_folder_with;
 
     fn row(path: &Path) -> UnlockedPlace {
-        UnlockedPlace::AppRow(Row {
-            number: 1,
-            name: String::new(),
-            path: path.display().to_string(),
-        })
+        UnlockedPlace::AppRow(
+            Row {
+                number: 1,
+                name: String::new(),
+                path: path.display().to_string(),
+            },
+            None,
+        )
     }
 
     #[test]
     fn a_folder_that_answers_gets_upriv_unlocked_with_its_id() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         assert_eq!(
@@ -747,7 +776,7 @@ mod tests {
 
     #[test]
     fn an_unplugged_drive_is_missing_and_never_made() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("unplugged");
         assert_eq!(
             check_place(&root, &row(&drive), FOLDER_STATUS_CHECK_LIMIT, true),
@@ -758,7 +787,7 @@ mod tests {
 
     #[test]
     fn a_row_the_rules_refuse_is_refused_before_any_check() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let inside = tmp.path().join("x").join("upriv-backups").join("notes");
         assert_eq!(
             check_place(&root, &row(&inside), FOLDER_STATUS_CHECK_LIMIT, true),
@@ -768,7 +797,7 @@ mod tests {
 
     #[test]
     fn an_empty_container_goes_and_the_row_folder_stays() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = row(&drive);

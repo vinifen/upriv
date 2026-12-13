@@ -1,7 +1,7 @@
 import { getParentPath, type FileTreeNode, type VaultWorkspaceState } from "@upriv/shared";
 
 /**
- * Folder under the pointer, else the selected folder, else vault root.
+ * Folder under the pointer, else the selected folder, else the vault's top folder.
  * `nodeAt` finds a path among what the explorer shows (`FileManagerApi.nodeAt`).
  */
 export function osFileImportParentPath(

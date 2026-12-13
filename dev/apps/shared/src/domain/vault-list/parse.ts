@@ -23,7 +23,7 @@ function asRecord(raw: unknown, label: string): Record<string, unknown> {
 }
 
 function parseStorageMode(raw: unknown): StorageMode {
-  if (raw == null || raw === "") return "encrypted_dir";
+  if (raw == null || raw === "") return "encrypted";
   if (typeof raw === "string" && (STORAGE_MODES as readonly string[]).includes(raw)) {
     return raw as StorageMode;
   }

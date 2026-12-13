@@ -1,0 +1,108 @@
+import type { FileNotice } from "../file-notices";
+import type { TooNewFile } from "../too-new";
+import type {
+  ChoiceName,
+  DataFolderChoice,
+  DeviceGroups,
+  FolderState,
+  FolderSwitch,
+} from "../folder-lists";
+
+/** How resolve found the data folder this launch (wire `source`). */
+export type DataFolderResolveSource =
+  /** `UPRIV_DATA_FOLDER`: it wins over the list, and nothing is written for it. */
+  | "explicit"
+  /** Default: beside the app, the per-user app folder, or Documents/Upriv on a phone. */
+  | "default"
+  /** A row of this device's data folder list. */
+  | "row";
+
+export type DataFolderRelocateNotice = "left_behind" | "move_failed";
+
+export type DataFolderPrivateRoot = "none" | "moved" | "left_behind";
+
+/** How the desktop app was distributed (packaging). */
+export type AppDistribution = "portable" | "installed" | "dev";
+
+/** What every answer of `data_folder_resolve` carries. */
+interface ResolveAnswerFields {
+  /** Set when a Windows install directory still holds `.upriv`, or the move failed. */
+  relocateNotice?: DataFolderRelocateNotice;
+  relocatePath?: string;
+  /** What core did on its own to a file it could not read, carried once. */
+  fileNotices: FileNotice[];
+  /** Core's set of files a newer Upriv wrote, whole, in every answer. */
+  tooNew: TooNewFile[];
+}
+
+export type DataFolderResolveResult =
+  | ({ status: "found"; rootPath: string; source: DataFolderResolveSource } & ResolveAnswerFields)
+  | ({
+      /**
+       * The first run: Default is selected, holds no data folder, and this
+       * device has no row to try. Continue makes one there.
+       */
+      status: "needs_setup";
+      /** Default's folder on a computer (app home); the phone's logical data folder. */
+      defaultDataFolderAnchor: string;
+      distribution: AppDistribution;
+      /** The vaults that ended with the data folder in use, when it was lost. */
+      ended: string[];
+    } & ResolveAnswerFields)
+  | ({
+      /**
+       * The selected choice did not answer as a data folder, at launch or
+       * once the one in use was lost: a search looks for one that does.
+       */
+      status: "selected_failed";
+      choice: ChoiceName;
+      reason: FolderState;
+      /** The vaults that ended with the data folder in use, when it was lost. */
+      ended: string[];
+    } & ResolveAnswerFields);
+
+/** `data_folder_list`: every device's group, and where Default is. */
+export interface DataFolderListView {
+  groups: DeviceGroups<DataFolderChoice>;
+  /** Default's folder on a computer. `null` on a phone, where Default is Documents/Upriv. */
+  defaultFolder: string | null;
+  /** The data folder the environment sets (`UPRIV_DATA_FOLDER`): it wins over the list. */
+  explicit: string | null;
+}
+
+/** What `data_folder_apply` did. */
+export interface DataFolderApplied {
+  rootPath: string;
+  source: DataFolderResolveSource;
+  /** False when only the list changed and the data folder in use stayed. */
+  switched: boolean;
+  /** A phone's copy of its private data folder, when it asked for one. */
+  privateRoot?: DataFolderPrivateRoot;
+  /** The vaults that ended with the lost data folder it replaced. */
+  ended: string[];
+}
+
+/** What `data_folder_search` found. */
+export interface DataFolderSearchResult {
+  /** A data folder answers: the selection, kept or switched to it. */
+  found: boolean;
+  /** The switch, when the selection changed. */
+  switch: FolderSwitch | null;
+  /** The vaults that ended with the lost data folder. */
+  ended: string[];
+}
+
+/**
+ * Bootstrap UI prefs that seed a data folder's `settings.toml` **only when
+ * it is written new**: a data folder an apply makes, or one whose
+ * `settings.toml` is missing. Settings that read are never rewritten from it
+ * — see AGENT.md § "Selecting an existing `.upriv`". Today the only pre-root
+ * pref is the UI locale. Nested under `bootstrap` on the wire, sent by every
+ * resolve and apply.
+ */
+export type DataFolderBootstrapPrefs = {
+  locale: string;
+};
+
+/** The data folder list in the app home. */
+export const DATA_FOLDER_LIST_FILE = ".upriv-data-folders.toml";

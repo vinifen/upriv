@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useAppSettingsService, useDeviceService, useServices } from "@/platform/services";
+import { useAppSettingsService, useServices } from "@/platform/services";
 import { I18nProvider, useTranslation } from "@/i18n";
 import { applyDocumentTheme } from "@/theme";
 import {
@@ -20,19 +20,19 @@ import {
   isEmptyAppListChanges,
   normalizeAppSettings,
   RpcError,
-  isVaultRootGoneError,
-  shouldBumpVaultRootEpoch,
-  vaultRootGoneRpcError,
+  isDataFolderGoneError,
+  shouldBumpDataFolderEpoch,
+  dataFolderGoneRpcError,
 } from "@upriv/shared";
 import type {
   AppListChanges,
   AppSettingsConfig,
   AppSettingsPatch,
   ListsSaved,
-  OsNames,
+  DeviceRegistry,
   PasswordSettingsConfig,
 } from "@upriv/shared";
-import { DeviceNamesProvider, useDeviceInfo, useToast } from "@upriv/shared/react";
+import { DeviceNamesProvider, useToast } from "@upriv/shared/react";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { Toast } from "@/components/ui";
 import type { I18nKey } from "@/i18n";
@@ -63,9 +63,9 @@ interface AppSettingsContextValue {
   settingsOnDisk: boolean;
   /**
    * Bumped after a data folder is set up or switched, **or** when a call finds
-   * the data folder gone — `VaultRootGate` re-resolves on this.
+   * the data folder gone — `DataFolderGate` re-resolves on this.
    */
-  vaultRootEpoch: number;
+  dataFolderEpoch: number;
   /** Save `next`; resolves with what a list change left beyond `settings.toml`. */
   replaceSettings: (next: AppSettingsConfig, options?: PersistOptions) => Promise<ListsSaved>;
   /** Persists a partial update. Returns `false` when save failed (toast already shown). */
@@ -82,7 +82,7 @@ interface AppSettingsContextValue {
    * A data folder found gone or unreachable outside Settings save (e.g. Logs
    * list): bump Gate epoch, reload settings, toast. Caller closes its own modal.
    */
-  reportVaultRootIntegrityFailure: (error: unknown) => Promise<void>;
+  reportDataFolderIntegrityFailure: (error: unknown) => Promise<void>;
   /** Latest settings including in-flight patch results (sync; bypasses React render lag). */
   getSettingsSnapshot: () => AppSettingsConfig;
   /** Session-only — not saved to settings.toml; resets when the app restarts. */
@@ -123,14 +123,15 @@ function SettingsPersistErrorToast({ signal, error }: { signal: number; error: u
 export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const appSettingsService = useAppSettingsService();
   const tooNewStore = useServices().tooNew;
-  const device = useDeviceInfo(useDeviceService());
   const [settings, setSettings] = useState<AppSettingsConfig>(() => createDefaultAppSettings());
-  /** The data folder's `[os_names]`: every window names devices by them. */
-  const [osNames, setOsNames] = useState<OsNames>({});
+  /** The data folder's `[devices]`: every window names devices by them. */
+  const [activation, setActivation] = useState<string | null>(null);
+  const generation = useRef(0);
+  const [deviceRegistry, setDeviceRegistry] = useState<DeviceRegistry>({});
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
   const [settingsOnDisk, setSettingsOnDisk] = useState(false);
-  const [vaultRootEpoch, setVaultRootEpoch] = useState(0);
+  const [dataFolderEpoch, setDataFolderEpoch] = useState(0);
   const [showHiddenVaultsSession, setShowHiddenVaultsSession] = useState(false);
   const [persistErrorSignal, setPersistErrorSignal] = useState(0);
   const [persistError, setPersistError] = useState<unknown>(null);
@@ -147,15 +148,18 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   }, [settingsOnDisk]);
 
   useEffect(() => {
+    const ticket = ++generation.current;
     let cancelled = false;
     void appSettingsService
       .load()
       .then((loaded) => {
+        if (ticket !== generation.current) return;
         if (!cancelled) {
           const normalized = normalizeAppSettings(loaded.settings);
           settingsRef.current = normalized;
           setSettings(normalized);
-          setOsNames(loaded.osNames);
+          setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
+          setActivation(loaded.activation ?? null);
           setSettingsOnDisk(loaded.onDisk);
           setSettingsLoadFailed(false);
           setSettingsReady(true);
@@ -165,7 +169,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
         if (import.meta.env.DEV) {
           console.error("app_settings load failed", loadError);
         }
-        if (cancelled) return;
+        if (cancelled || ticket !== generation.current) return;
         // Hard RPC/I/O: keep in-memory defaults; do not mark ready as bootstrap.
         setSettingsOnDisk(false);
         setSettingsLoadFailed(true);
@@ -177,14 +181,17 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const reloadSettings = useCallback(async () => {
     setSettingsLoadFailed(false);
+    const ticket = ++generation.current;
     try {
       const loaded = await appSettingsService.load();
+      if (ticket !== generation.current) return;
       const normalized = normalizeAppSettings(loaded.settings);
       setSettingsOnDisk(loaded.onDisk);
-      setOsNames(loaded.osNames);
+      setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
+      setActivation(loaded.activation ?? null);
       if (!loaded.onDisk) {
         // First run: keep RAM so the Gate locale picker still works.
-        // A missing `.upriv` (case B) resets via `forgetVaultRootSession` instead.
+        // A missing `.upriv` (case B) resets via `forgetDataFolderSession` instead.
         setSettingsReady(true);
         return;
       }
@@ -192,6 +199,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setSettings(normalized);
       setSettingsReady(true);
     } catch (error) {
+      if (ticket !== generation.current) return;
       setSettingsLoadFailed(true);
       throw error;
     }
@@ -202,41 +210,43 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     setPersistErrorSignal((count) => count + 1);
   }, []);
 
-  const forgetVaultRootSession = useCallback(() => {
+  const forgetDataFolderSession = useCallback(() => {
     const defaults = createDefaultAppSettings();
     settingsRef.current = defaults;
     setSettings(defaults);
-    setOsNames({});
+    generation.current++;
+    setActivation(null);
+    setDeviceRegistry({});
     setSettingsOnDisk(false);
     setSettingsLoadFailed(false);
     setSettingsReady(true);
   }, []);
 
-  const applyVaultRootIntegrityFailure = useCallback(
+  const applyDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
-      if (isVaultRootGoneError(error)) {
-        forgetVaultRootSession();
+      if (isDataFolderGoneError(error)) {
+        forgetDataFolderSession();
       }
-      if (shouldBumpVaultRootEpoch(error)) {
-        setVaultRootEpoch((n) => n + 1);
+      if (shouldBumpDataFolderEpoch(error)) {
+        setDataFolderEpoch((n) => n + 1);
       }
-      if (!isVaultRootGoneError(error)) {
+      if (!isDataFolderGoneError(error)) {
         try {
           await reloadSettings();
         } catch {
           // Keep previous memory if reload also fails; still toast the original error.
         }
       }
-      notifyPersistFailed(isVaultRootGoneError(error) ? vaultRootGoneRpcError() : error);
+      notifyPersistFailed(isDataFolderGoneError(error) ? dataFolderGoneRpcError() : error);
     },
-    [forgetVaultRootSession, notifyPersistFailed, reloadSettings],
+    [forgetDataFolderSession, notifyPersistFailed, reloadSettings],
   );
 
-  const reportVaultRootIntegrityFailure = useCallback(
+  const reportDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
-      await applyVaultRootIntegrityFailure(error);
+      await applyDataFolderIntegrityFailure(error);
     },
-    [applyVaultRootIntegrityFailure],
+    [applyDataFolderIntegrityFailure],
   );
 
   const enqueuePersist = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
@@ -275,7 +285,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           // onDisk it is an integrity failure.
           if (settingsOnDiskRef.current) {
             throw new RpcError(
-              "vault_root_not_found",
+              "data_folder_not_found",
               "settings save did not write: data folder missing",
             );
           }
@@ -291,14 +301,14 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           setSettings(normalized);
         }
         setSettingsOnDisk(true);
-        return { unchangedVaults: saved.unchangedVaults, keptFolders: saved.keptFolders };
+        return saved;
       } catch (error) {
-        await applyVaultRootIntegrityFailure(error);
+        await applyDataFolderIntegrityFailure(error);
         // Preserve RpcError codes for UI mapping (do not collapse to settings_save_failed).
         throw error;
       }
     },
-    [appSettingsService, applyVaultRootIntegrityFailure, reloadSettings, tooNewStore],
+    [appSettingsService, applyDataFolderIntegrityFailure, reloadSettings, tooNewStore],
   );
 
   const replaceSettings = useCallback(
@@ -341,7 +351,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           // The apply took place: the toast says the settings did not load.
           notifyPersistFailed(error);
         } finally {
-          setVaultRootEpoch((n) => n + 1);
+          setDataFolderEpoch((n) => n + 1);
         }
       }),
     [enqueuePersist, notifyPersistFailed, reloadSettings],
@@ -355,12 +365,12 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       settingsReady,
       settingsLoadFailed,
       settingsOnDisk,
-      vaultRootEpoch,
+      dataFolderEpoch,
       replaceSettings,
       patchSettings,
       reloadSettings,
       adoptDataFolder,
-      reportVaultRootIntegrityFailure,
+      reportDataFolderIntegrityFailure,
       getSettingsSnapshot,
       showHiddenVaultsSession,
       setShowHiddenVaultsSession,
@@ -370,12 +380,12 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       settingsReady,
       settingsLoadFailed,
       settingsOnDisk,
-      vaultRootEpoch,
+      dataFolderEpoch,
       replaceSettings,
       patchSettings,
       reloadSettings,
       adoptDataFolder,
-      reportVaultRootIntegrityFailure,
+      reportDataFolderIntegrityFailure,
       getSettingsSnapshot,
       showHiddenVaultsSession,
     ],
@@ -388,7 +398,12 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   return (
     <AppSettingsContext.Provider value={value}>
       <I18nProvider locale={settings.ui.locale}>
-        <DeviceNamesProvider names={osNames} here={device}>
+        <DeviceNamesProvider
+          names={deviceRegistry}
+          service={appSettingsService}
+          activation={activation}
+          onChange={setDeviceRegistry}
+        >
           {children}
         </DeviceNamesProvider>
         <SettingsPersistErrorToast signal={persistErrorSignal} error={persistError} />

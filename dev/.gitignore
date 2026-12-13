@@ -22,7 +22,7 @@ apps/electron/dist/
 # Official WinFsp MSI fetched by apps/electron/scripts/fetch-winfsp.cjs
 apps/electron/build/winfsp/*.msi
 
-# Local vault-root created by `electron:dev` (app home = this `dev/` folder)
+# Local data folder created by `electron:dev` (app home = this `dev/` folder)
 .upriv/
 # Unlocked folder beside the data folder (Beside the data folder choice)
 /upriv-unlocked/

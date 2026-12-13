@@ -1,4 +1,4 @@
-import { safReleaseImportTree } from "@/platform/native/safVaultRoot";
+import { safReleaseImportTree } from "@/platform/native/safDataFolder";
 import {
   contentTreeFromFolderPick,
   contentTreeFromPickedFile,

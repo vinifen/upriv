@@ -20,12 +20,12 @@ import {
   holdsTooNew,
   isRpcError,
   listDraftBlocks,
-  shouldBumpVaultRootEpoch,
+  listsSavedNotice,
+  shouldBumpDataFolderEpoch,
   logFileCountForKeepLast,
   normalizeAppSettings,
-  vaultRootGoneRpcError,
+  dataFolderGoneRpcError,
   type AppSettingsConfig,
-  type ListsSaved,
   type LocaleId,
   type UiTheme,
 } from "@upriv/shared";
@@ -58,9 +58,9 @@ import {
   useDeviceInfo,
   useOperationLimit,
   useToast,
-  useVaultRootIntegrityClose,
+  useDataFolderIntegrityClose,
 } from "@upriv/shared/react";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 
 const SAVED_INDICATOR_MS = 1500;
 const THEMES: UiTheme[] = ["dark", "neutral", "light"];
@@ -114,7 +114,7 @@ export function AppSettingsModal({
     },
     [show],
   );
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const settingsTooNew = holdsTooNew(useTooNew(), "settings");
   const {
@@ -123,7 +123,7 @@ export function AppSettingsModal({
     showHiddenVaultsSession,
     setShowHiddenVaultsSession,
     settingsOnDisk,
-    reportVaultRootIntegrityFailure,
+    reportDataFolderIntegrityFailure,
     getSettingsSnapshot,
   } = useAppSettingsContext();
 
@@ -190,11 +190,11 @@ export function AppSettingsModal({
     let cancelled = false;
     void (async () => {
       try {
-        const resolved = await vaultRootService.resolve({
+        const resolved = await dataFolderService.resolve({
           bootstrap: { locale: getSettingsSnapshot().ui.locale },
         });
         if (cancelled) return;
-        setResolveFailure(resolved.status === "found" ? null : vaultRootGoneRpcError());
+        setResolveFailure(resolved.status === "found" ? null : dataFolderGoneRpcError());
       } catch (error) {
         if (!cancelled) setResolveFailure(error);
       }
@@ -202,7 +202,7 @@ export function AppSettingsModal({
     return () => {
       cancelled = true;
     };
-  }, [getSettingsSnapshot, open, vaultRootService]);
+  }, [getSettingsSnapshot, open, dataFolderService]);
 
   useEffect(() => {
     if (!open) {
@@ -269,7 +269,7 @@ export function AppSettingsModal({
     onClose();
   };
 
-  useVaultRootIntegrityClose(open, resolveFailure, reportVaultRootIntegrityFailure, handleClose);
+  useDataFolderIntegrityClose(open, resolveFailure, reportDataFolderIntegrityFailure, handleClose);
 
   const hadOnDiskRef = useRef(false);
   useEffect(() => {
@@ -340,12 +340,16 @@ export function AppSettingsModal({
     setSaveBusy(true);
     setPendingSave({ config: normalized, showHidden, failure: null });
     let failure: string | null = null;
+    let left: string | null = null;
     void (async () => {
       try {
         if (!appSettingsEqual(normalized, listBase)) {
           const saved = await replaceSettings(normalized, { lists });
-          reportListsSaved(saved);
-          if (generation !== saveBusyGen.current) return;
+          left = listsSavedNotice(saved, t, vaultName);
+          if (generation !== saveBusyGen.current) {
+            if (left) notice(left);
+            return;
+          }
           if (openRef.current) {
             setDraft(normalized);
             setBaseline(normalized);
@@ -354,9 +358,10 @@ export function AppSettingsModal({
         if (generation !== saveBusyGen.current) return;
         setShowHiddenVaultsSession(showHidden);
         if (!openRef.current) {
-          notice(t("modal.app_settings.saved_closed"));
+          notice([t("modal.app_settings.saved_closed"), left].filter(Boolean).join(" "));
           return;
         }
+        if (left) notice(left);
         setSavedVisible(true);
         clearTimeout(savedHideRef.current);
         savedHideRef.current = setTimeout(() => setSavedVisible(false), SAVED_INDICATOR_MS);
@@ -364,7 +369,7 @@ export function AppSettingsModal({
       } catch (error) {
         if (generation !== saveBusyGen.current) return;
         setSaveConfirmOpen(false);
-        if (shouldBumpVaultRootEpoch(error)) {
+        if (shouldBumpDataFolderEpoch(error)) {
           // Context already toasted + bumped Gate epoch; dismiss so the Gate's list is usable.
           setDraft(settings);
           if (openRef.current) handleClose();
@@ -385,20 +390,6 @@ export function AppSettingsModal({
       }
     })();
   };
-
-  /** What a save left beyond `settings.toml`: folders that stayed, vaults that kept a device name. */
-  function reportListsSaved(saved: ListsSaved) {
-    for (const folder of saved.keptFolders) {
-      notice(t("folder_list.toast.folder_kept", { path: folder }));
-    }
-    if (saved.unchangedVaults.length > 0) {
-      notice(
-        t("folder_list.toast.vaults_unchanged", {
-          names: saved.unchangedVaults.map(vaultName).join(", "),
-        }),
-      );
-    }
-  }
 
   const saveBlocked = !isDirty || saveBusy || saveConfirmOpen || listsBlocked;
 

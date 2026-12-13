@@ -14,19 +14,19 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::runtime_state::UnfinishedWork;
 use crate::session::Job;
 
 use super::partial::discard_partial;
-use super::unfinished::{forget_file, partial_work, record_file};
+use super::unfinished::{forget_file, partial_work, reserve_file};
 
 /// Suffix of an export file that is still being written.
 pub(super) const PART_SUFFIX: &str = ".upriv-part";
 
 /// Refuse a folder inside a `.upriv`, including a picked Android tree whose
 /// address is, and a path that is not a folder.
-pub(super) fn check_export_folder(root: &VaultRoot, dest_dir: &Path) -> Result<()> {
+pub(super) fn check_export_folder(root: &DataFolder, dest_dir: &Path) -> Result<()> {
     // A picked Android folder is reached at its tree's root. Its tree address
     // says whether it sits inside a `.upriv`.
     let picked_tree = crate::host_fs::tree_uri_of(dest_dir);
@@ -192,13 +192,13 @@ impl NumberedExportTarget {
     /// stop reads as the stop.
     pub(super) fn write(
         &self,
-        root: &VaultRoot,
+        root: &DataFolder,
         job: &Job,
         work: UnfinishedWork,
-        write: impl FnOnce(&Path) -> Result<u64>,
+        write: impl FnOnce(&Path, crate::host_fs::File) -> Result<u64>,
     ) -> Result<ExportedFile> {
         let removal = partial_work(work);
-        self.write_clearing(root, job, work, write, |partial| {
+        self.write_clearing(root, job, work, write, |partial, _| {
             discard_partial(partial, removal)
         })
     }
@@ -209,15 +209,18 @@ impl NumberedExportTarget {
     /// goes on up to the job, which logs it.
     pub(super) fn write_clearing(
         &self,
-        root: &VaultRoot,
+        root: &DataFolder,
         job: &Job,
         work: UnfinishedWork,
-        write: impl FnOnce(&Path) -> Result<u64>,
-        clear: impl FnOnce(&Path) -> bool,
+        write: impl FnOnce(&Path, crate::host_fs::File) -> Result<u64>,
+        clear: impl FnOnce(&Path, &crate::runtime_state::UnfinishedFileRecord) -> bool,
     ) -> Result<ExportedFile> {
-        record_file(root, work, &self.partial, job)?;
+        let (file, record) = reserve_file(root, work, &self.partial, job)?;
         let installed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            let size = job.settle(write(&self.partial))?;
+            let size = job.settle(write(&self.partial, file))?;
+            if !record.owns(&self.partial) {
+                return Err(std::io::Error::from(ErrorKind::InvalidData).into());
+            }
             // Every byte is in: the flush and the rename finish, and a stop
             // from here on is refused rather than taken and then ignored.
             job.final_step()?;
@@ -232,15 +235,16 @@ impl NumberedExportTarget {
         let installed = match installed {
             Ok(installed) => installed,
             Err(panic) => {
-                if clear(&self.partial) {
-                    forget_file(root, &self.partial);
+                if record.owns(&self.partial) && clear(&self.partial, &record) {
+                    forget_file(root, &record);
                 }
                 std::panic::resume_unwind(panic)
             }
         };
-        let partial_gone = installed.is_ok() || clear(&self.partial);
+        let partial_gone =
+            installed.is_ok() || (record.owns(&self.partial) && clear(&self.partial, &record));
         if partial_gone {
-            forget_file(root, &self.partial);
+            forget_file(root, &record);
         }
         installed.map_err(|error| unreachable_folder_as_io(error, root))
     }
@@ -258,7 +262,7 @@ pub(super) fn name_taken_as(error: UprivError, taken: impl FnOnce() -> UprivErro
 /// A picked Android folder whose drive stops answering fails the export like
 /// any write error. Only a data folder that stops answering stays unreachable,
 /// which asks the person to reconnect it.
-pub(super) fn unreachable_folder_as_io(error: UprivError, root: &VaultRoot) -> UprivError {
+pub(super) fn unreachable_folder_as_io(error: UprivError, root: &DataFolder) -> UprivError {
     match error {
         UprivError::Io(io) if crate::host_fs::is_unreachable(&io) && root.root().host_is_dir() => {
             UprivError::Io(std::io::Error::new(io.kind(), io.to_string()))
@@ -270,11 +274,11 @@ pub(super) fn unreachable_folder_as_io(error: UprivError, root: &VaultRoot) -> U
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::vault_root_with;
+    use crate::test_support::data_folder_with;
 
     #[test]
     fn a_folder_inside_a_upriv_is_refused() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
         assert!(matches!(
@@ -293,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_missing_folder_is_refused() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let gone = tempfile::tempdir().unwrap().path().join("gone");
         assert!(matches!(
             check_export_folder(&root, &gone),
@@ -374,7 +378,7 @@ mod tests {
         use crate::session::stop_job;
         use crate::test_support::test_job_id;
 
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let dir = tempfile::tempdir().unwrap();
         let target = |dir: &Path| {
             NumberedExportTarget::new(dir, NumberedExportName::new("Notes-upriv", "zip")).unwrap()
@@ -382,8 +386,8 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let written = target(dir.path())
-            .write(&root, &job, UnfinishedWork::VaultExport, |partial| {
-                crate::host_fs::write(partial, b"export")?;
+            .write(&root, &job, UnfinishedWork::VaultExport, |_, mut file| {
+                std::io::Write::write_all(&mut file, b"export")?;
                 Ok(6)
             })
             .unwrap();
@@ -394,8 +398,8 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let stopped =
-            target(dir.path()).write(&root, &job, UnfinishedWork::VaultExport, |partial| {
-                crate::host_fs::write(partial, b"half")?;
+            target(dir.path()).write(&root, &job, UnfinishedWork::VaultExport, |_, mut file| {
+                std::io::Write::write_all(&mut file, b"half")?;
                 stop_job(&id)?;
                 Ok(4)
             });
@@ -409,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_panic_in_the_write_still_clears_the_partial_and_its_record() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let dir = tempfile::tempdir().unwrap();
         let target = NumberedExportTarget::new(
             dir.path(),
@@ -422,8 +426,8 @@ mod tests {
                 &root,
                 &job,
                 UnfinishedWork::PlainExport,
-                |partial: &Path| -> Result<u64> {
-                    crate::host_fs::write(partial, b"readable")?;
+                |_, mut file| -> Result<u64> {
+                    std::io::Write::write_all(&mut file, b"readable")?;
                     panic!("the export went wrong")
                 },
             )

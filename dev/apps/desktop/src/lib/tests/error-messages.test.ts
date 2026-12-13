@@ -15,13 +15,13 @@ describe("desktopErrorI18nKey", () => {
     );
   });
 
-  it("uses vault-root timeout copy when fallback is a setup key", () => {
+  it("uses data folder timeout copy when fallback is a setup key", () => {
     expect(
       desktopErrorI18nKey(
         new RpcError(BRIDGE_ERROR_CODES.RPC_TIMEOUT, "slow"),
-        "modal.vault_root_setup.error_init",
+        "modal.data_folder_setup.error_init",
       ),
-    ).toBe("modal.vault_root_setup.error_timeout");
+    ).toBe("modal.data_folder_setup.error_timeout");
   });
 
   it("returns fallback for unknown errors", () => {
@@ -31,12 +31,12 @@ describe("desktopErrorI18nKey", () => {
     expect(desktopErrorI18nKey("string")).toBe("error.unexpected");
   });
 
-  it("maps vault-root setup timeouts for any setup fallback key", () => {
+  it("maps data folder setup timeouts for any setup fallback key", () => {
     expect(
       desktopErrorI18nKey(
         new RpcError(BRIDGE_ERROR_CODES.RPC_TIMEOUT, "slow"),
-        "modal.vault_root_setup.error_pick",
+        "modal.data_folder_setup.error_pick",
       ),
-    ).toBe("modal.vault_root_setup.error_timeout");
+    ).toBe("modal.data_folder_setup.error_timeout");
   });
 });

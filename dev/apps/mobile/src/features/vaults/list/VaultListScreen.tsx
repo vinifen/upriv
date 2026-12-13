@@ -68,7 +68,7 @@ import {
   vaultRowBoxShadow,
 } from "@/theme/tokens";
 import { AppSettingsModal } from "@/features/system/settings/AppSettingsModal";
-import { VaultRootDataFolderModal } from "@/features/system/settings/VaultRootDataFolderModal";
+import { DataFolderModal } from "@/features/system/settings/DataFolderModal";
 import { LogsModal } from "@/features/system/logs/LogsModal";
 import { HelpModal } from "@/features/system/help/HelpModal";
 import { SystemInfoModal } from "@/features/system/info/SystemInfoModal";
@@ -353,7 +353,7 @@ export function VaultListScreen() {
     applyListedIfCurrent,
     runWithGroupBusy,
     persistRootOrders,
-    persistVaultRootOrders,
+    persistDataFolderOrders,
     assignVaultToGroupByDrag,
     ungroupVaultFromGroup,
     handleCreateGroup,
@@ -517,7 +517,7 @@ export function VaultListScreen() {
       });
       setVaults(nextVaults);
       setGroups(nextGroups);
-      persistVaultRootOrders(nextVaults, previousVaults);
+      persistDataFolderOrders(nextVaults, previousVaults);
       persistRootOrders(nextGroups, previous);
       clearDrag();
       return;
@@ -1726,7 +1726,7 @@ export function VaultListScreen() {
         onClose={() => setGroupsOpen(false)}
         onDirtyChange={setGroupsDirty}
       />
-      <VaultRootDataFolderModal
+      <DataFolderModal
         open={dataFolderOpen}
         onClose={() => setDataFolderOpen(false)}
         onDirtyChange={setDataFolderDirty}

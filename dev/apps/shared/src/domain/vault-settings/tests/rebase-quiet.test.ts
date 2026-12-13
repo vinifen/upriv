@@ -44,7 +44,7 @@ describe("rebaseQuietLockedVaultSettings", () => {
     const open = vaultRowFixture({ id: "notes", session: "open" });
     const draft = {
       ...baseline,
-      storage: { mode: "upriv_plain" as const, plain_files: "whole" as const },
+      storage: { mode: "plain_text" as const, plain_files: "whole" as const },
     };
     expect(rebaseQuietLockedVaultSettings(draft, baseline, open).storage).toEqual(draft.storage);
   });

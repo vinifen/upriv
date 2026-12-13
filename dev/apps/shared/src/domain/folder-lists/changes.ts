@@ -24,7 +24,10 @@ export function listChanges<F extends string>(
   const groups: Record<DeviceId, GroupChange<F>> = {};
   for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const change = groupChange(before[id], after[id], policy);
-    if (change) groups[id] = change;
+    if (change)
+      groups[id] = before[id]?.membership
+        ? { ...change, membership: before[id].membership }
+        : change;
   }
   return { groups };
 }

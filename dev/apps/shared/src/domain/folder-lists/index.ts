@@ -32,6 +32,7 @@ export {
   VAULT_UNLOCKED_LIST,
 } from "./types";
 export {
+  accountMarker,
   folderPathIssue,
   folderShownName,
   isAbsoluteAddress,
@@ -99,6 +100,7 @@ export {
   appListChanges,
   isEmptyAppListChanges,
   isEmptyVaultListChanges,
+  listsSavedNotice,
   parseListsSaved,
   vaultListChanges,
 } from "./saves";

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  shouldBumpVaultRootEpoch,
-  vaultRootContentorPath,
-  vaultRootGoneRpcError,
-  vaultRootUprivOpenPath,
+  shouldBumpDataFolderEpoch,
+  dataFolderPathOf,
+  dataFolderGoneRpcError,
+  dataFolderUprivOpenPath,
   vaultStoreDisplayPaths,
-  type OsNames,
+  type DeviceRegistry,
   type TooNewFile,
   type UnlockedFolderInfo,
   type VaultBackupSection,
@@ -20,7 +20,7 @@ import {
 import type {
   BackupService,
   FolderListService,
-  VaultRootService,
+  DataFolderService,
   VaultSecurityService,
   VaultService,
 } from "../services";
@@ -32,18 +32,18 @@ export interface UseVaultInfoDataOptions {
   locale: string;
   vaultService: VaultService;
   backupService: BackupService;
-  vaultRootService: VaultRootService;
+  dataFolderService: DataFolderService;
   folderListService: FolderListService;
   securityService: VaultSecurityService;
-  /** The OS names the backup folders' devices are named by (`useOsNames`). */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  deviceRegistry: DeviceRegistry;
   /** The files a newer Upriv wrote, as core's latest answer carried them (`useTooNewFiles`). */
   tooNew: readonly TooNewFile[];
   /**
-   * Last-resort prefix when `vault_root_resolve` is not `found`
+   * Last-resort prefix when `data_folder_resolve` is not `found`
    * (pre-setup). Do not use this as the happy path.
    */
-  fallbackVaultRootBase: string;
+  fallbackDataFolderBase: string;
 }
 
 /** What core answers for one vault, each part on its own as it lands. */
@@ -102,12 +102,12 @@ export function useVaultInfoData({
   locale,
   vaultService,
   backupService,
-  vaultRootService,
+  dataFolderService,
   folderListService,
   securityService,
-  osNames,
+  deviceRegistry,
   tooNew,
-  fallbackVaultRootBase,
+  fallbackDataFolderBase,
 }: UseVaultInfoDataOptions) {
   const [read, setRead] = useState<ReadParts | null>(null);
   const [loadFailure, setLoadFailure] = useState<unknown>(null);
@@ -170,7 +170,7 @@ export function useVaultInfoData({
           erasing: usage?.erasing ?? null,
         }),
       );
-    void vaultRootService
+    void dataFolderService
       .quarantinedFiles(current.id)
       .catch(() => null)
       .then((quarantinedFiles) => land({ quarantinedFiles }));
@@ -181,19 +181,19 @@ export function useVaultInfoData({
         fail(error);
       },
     );
-    void vaultRootService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
+    void dataFolderService.resolve({ bootstrap: { locale: localeRef.current } }).then((root) => {
       if (root.status !== "found") {
-        fail(vaultRootGoneRpcError());
+        fail(dataFolderGoneRpcError());
         return;
       }
-      const base = vaultRootContentorPath(root, fallbackVaultRootBase);
+      const base = dataFolderPathOf(root, fallbackDataFolderBase);
       const shown = vaultStoreDisplayPaths(base, current.id);
       land({
         paths: {
           storePath: shown.storePath,
           backupsPath: shown.backupsPath,
-          storeOpenPath: vaultRootUprivOpenPath(base, `vaults/${current.id}/store`),
-          backupsOpenPath: vaultRootUprivOpenPath(base, `vaults/${current.id}/backups`),
+          storeOpenPath: dataFolderUprivOpenPath(base, `vaults/${current.id}/store`),
+          backupsOpenPath: dataFolderUprivOpenPath(base, `vaults/${current.id}/backups`),
         },
       });
     }, fail);
@@ -218,15 +218,15 @@ export function useVaultInfoData({
     vault?.passwordChange,
     vaultService,
     backupService,
-    vaultRootService,
+    dataFolderService,
     folderListService,
     securityService,
-    fallbackVaultRootBase,
+    fallbackDataFolderBase,
     loadAttempt,
   ]);
 
   // A data folder gone shows nothing of it: the window reports and closes.
-  const gone = loadFailure !== null && shouldBumpVaultRootEpoch(loadFailure);
+  const gone = loadFailure !== null && shouldBumpDataFolderEpoch(loadFailure);
   const snapshot = useMemo<VaultInfoSnapshot | null>(() => {
     if (!open || !vault || gone) return null;
     const landed = read?.vaultId === vault.id ? read : nothingRead(vault.id);
@@ -250,9 +250,9 @@ export function useVaultInfoData({
       quarantinedFiles: landed.quarantinedFiles,
       tooNew,
       locale,
-      osNames,
+      deviceRegistry,
     };
-  }, [open, vault, gone, read, groupName, groupHidden, locale, osNames, tooNew]);
+  }, [open, vault, gone, read, groupName, groupHidden, locale, deviceRegistry, tooNew]);
 
   return {
     snapshot,

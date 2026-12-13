@@ -67,7 +67,7 @@ export type UprivCoreNativeModule = {
   checkTree(treeUri: string): void;
   /**
    * Open an existing OS path in the system Files app (Android).
-   * Encrypted vaults have no OS folder — only a live mount / `upriv_plain` path.
+   * Encrypted vaults have no OS folder — only a live mount / `plain_text` path.
    */
   revealInFileManager(osPath: string): void;
   /** The third-party notices the APK carries, from its assets. */

@@ -4,12 +4,12 @@
 //! The app renders both files in the UI language; core only seals them.
 
 use crate::error::{Result, UprivError};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::store::INTERNAL_WORKSPACE_FILE;
 
 use super::fs::{fs_list, fs_seal_staged_imports, fs_write_file};
 
-/// Logical path of the welcome note at the vault root.
+/// Logical path of the welcome note in the vault's top folder.
 pub const WELCOME_README_LOGICAL_PATH: &str = "README.md";
 
 /// Cap per welcome file — both are short UI-generated text.
@@ -46,7 +46,7 @@ impl<'a> VaultWelcome<'a> {
 /// note and its layout unless the root already has a `README.md` (any case).
 /// An exported vault that is imported again keeps its one README.
 pub(crate) fn seal_welcome_if_absent(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     welcome: VaultWelcome<'_>,
 ) -> Result<bool> {

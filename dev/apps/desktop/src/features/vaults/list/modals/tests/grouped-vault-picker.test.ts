@@ -12,7 +12,7 @@ function vaults(count: number): VaultListItem[] {
     id: `v${i}`,
     displayName: `Vault ${i}`,
     session: null,
-    storageMode: "encrypted_dir",
+    storageMode: "encrypted",
     lastAccessedWhen: "",
     lastAccessedAt: "",
   }));

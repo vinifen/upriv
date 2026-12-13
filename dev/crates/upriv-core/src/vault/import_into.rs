@@ -43,7 +43,7 @@ use std::path::Path;
 use crate::config::load_vault_config;
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{is_quitting, with_open_session, CloseBackup, Job, JobKind};
 use crate::store::{unique_file_name, unique_folder_name};
 
@@ -99,7 +99,7 @@ pub struct ChosenItem<'a> {
 /// see the module documentation. `blocked_items` says what to do with items
 /// that cannot be imported, and `backup` whether the close writes a backup.
 pub fn import_into_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     chosen: ChosenItem<'_>,
@@ -182,7 +182,7 @@ struct Landed {
 /// a failure (module documentation, step 5). A stop that the copy answered
 /// carries the files it had already failed to read.
 fn end_import(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     landed: Landed,
     ended: Result<Ingested>,
@@ -266,7 +266,7 @@ fn end_import(
 /// is this import's, and the vault is left as it was. A file, or nothing
 /// made yet, leaves nothing to take out; a delete that fails leaves the
 /// empty folders, and the log says `vault_import_folder_kept`.
-fn drop_landed(root: &VaultRoot, vault_id: &str, name: &str) {
+fn drop_landed(root: &DataFolder, vault_id: &str, name: &str) {
     if name.is_empty() {
         return;
     }
@@ -321,7 +321,7 @@ fn files_under(vault_dir: &Path, name: &str) -> usize {
 
 /// Seal what the import staged and close the vault, with the backup its
 /// session says. A seal that fails lets the session go as a crash would.
-fn seal_and_close(root: &VaultRoot, vault_id: &str) -> Result<CloseVaultOutcome> {
+fn seal_and_close(root: &DataFolder, vault_id: &str) -> Result<CloseVaultOutcome> {
     if let Err(error) = fs_seal_staged_imports(root, vault_id) {
         leave_for_recovery(root, vault_id);
         return Err(error);
@@ -342,7 +342,7 @@ mod tests {
     use crate::folder_list::UNLOCKED_CONTAINER;
     use crate::store::{is_reserved_logical, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{quiet_config, test_job_id, unlocked_rows, vault_root_with};
+    use crate::test_support::{data_folder_with, quiet_config, test_job_id, unlocked_rows};
     use crate::vault::create::{create_vault_with_welcome, NewVault};
     use crate::vault::fs::{fs_ensure_folder_path_staged, fs_read_file, fs_write_staged};
     use crate::vault::{
@@ -362,8 +362,8 @@ mod tests {
     }
 
     /// A closed vault `notes` made with `config`, holding no file.
-    fn closed_vault(config: VaultConfig) -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn closed_vault(config: VaultConfig) -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault_with_welcome(&root, config, PW, FAST_KDF, None, NewVault::Complete).unwrap();
         (tmp, root)
     }
@@ -378,7 +378,7 @@ mod tests {
     }
 
     fn import(
-        root: &VaultRoot,
+        root: &DataFolder,
         source: &Path,
         blocked_items: BlockedItems,
         backup: bool,
@@ -388,7 +388,7 @@ mod tests {
 
     /// [`import`] of `source` under the name a picker gave.
     fn import_named(
-        root: &VaultRoot,
+        root: &DataFolder,
         source: &Path,
         name: Option<&str>,
         blocked_items: BlockedItems,
@@ -405,12 +405,12 @@ mod tests {
         )
     }
 
-    fn session(root: &VaultRoot) -> Option<&'static str> {
+    fn session(root: &DataFolder) -> Option<&'static str> {
         list_vaults(root).unwrap().remove(0).session
     }
 
     /// Every path the vault holds, folders and files, as an unlock finds it.
-    fn held_paths(root: &VaultRoot) -> Vec<String> {
+    fn held_paths(root: &DataFolder) -> Vec<String> {
         open_vault(root, "notes", PW).unwrap();
         let mut paths = with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             Ok(session
@@ -429,7 +429,7 @@ mod tests {
 
     /// The import's session on `notes`, with `files` staged under `Album/`
     /// the way its copy stages them.
-    fn staged(root: &VaultRoot, files: &[&str]) {
+    fn staged(root: &DataFolder, files: &[&str]) {
         open_vault_for_ingest(root, "notes", PW).unwrap();
         fs_ensure_folder_path_staged(root, "notes", "Album", &mut HashSet::new()).unwrap();
         for file in files {
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn a_vault_an_import_made_and_left_unfinished_takes_no_other_import() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault_with_welcome(
             &root,
             quiet_config("notes", "Notes"),
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn the_import_s_session_reads_as_importing_and_refuses_the_person_s_unlock() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         fs::create_dir_all(&places).unwrap();
         let mut config = quiet_config("notes", "Notes");
@@ -925,12 +925,12 @@ mod tests {
 
     #[test]
     fn a_plain_text_vault_fills_no_folder_while_files_go_in() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let places = tmp.path().join("places");
         fs::create_dir_all(&places).unwrap();
         let mut config = quiet_config("notes", "Notes");
         config.storage = VaultStorage {
-            mode: VaultStorageMode::UprivPlain,
+            mode: VaultStorageMode::PlainText,
             plain_files: VaultPlainFiles::Whole,
         };
         unlocked_rows(&mut config, &[&places]);

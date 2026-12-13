@@ -37,12 +37,12 @@ describe("mobile rpc parser guards", () => {
     native.invoke.mockResolvedValueOnce(
       JSON.stringify({
         ok: false,
-        error: { code: "vault_root_not_found", message: "missing" },
+        error: { code: "data_folder_not_found", message: "missing" },
       }),
     );
     const { nativeInvokeRaw } = await import("../rpc");
-    await expect(nativeInvokeRaw("vault_root_resolve")).rejects.toMatchObject({
-      code: "vault_root_not_found",
+    await expect(nativeInvokeRaw("data_folder_resolve")).rejects.toMatchObject({
+      code: "data_folder_not_found",
       message: "missing",
     });
   });
@@ -338,20 +338,20 @@ describe("storage rpc", () => {
       .mockResolvedValueOnce(JSON.stringify({ ok: true, result: {} }));
     const { rpcVaultUnlockedDestination } = await import("../rpc");
 
-    await expect(rpcVaultUnlockedDestination("notes", "upriv_plain")).resolves.toMatchObject({
+    await expect(rpcVaultUnlockedDestination("notes", "plain_text")).resolves.toMatchObject({
       outcome: "folder",
       path: "/upriv-saf-tree/k/upriv-unlocked/Notes",
     });
     const [method, params] = native.invoke.mock.calls[0];
     expect(method).toBe("vault_unlocked_destination");
-    expect(JSON.parse(params)).toEqual({ id: "notes", mode: "upriv_plain" });
-    await expect(rpcVaultUnlockedDestination("notes", "upriv_plain")).rejects.toBeInstanceOf(
+    expect(JSON.parse(params)).toEqual({ id: "notes", mode: "plain_text" });
+    await expect(rpcVaultUnlockedDestination("notes", "plain_text")).rejects.toBeInstanceOf(
       RpcError,
     );
   });
 
   it("sends the password, both storage fields, and the job with a Storage change", async () => {
-    const storage = { mode: "upriv_plain" as const, plain_files: "whole" as const };
+    const storage = { mode: "plain_text" as const, plain_files: "whole" as const };
     native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { storage } }));
     const { rpcVaultChangeStorage } = await import("../rpc");
 
@@ -363,7 +363,7 @@ describe("storage rpc", () => {
     expect(JSON.parse(params)).toEqual({
       id: "notes",
       password: "pw",
-      mode: "upriv_plain",
+      mode: "plain_text",
       plainFiles: "whole",
       job: "job-3",
     });
@@ -375,12 +375,7 @@ describe("storage rpc", () => {
     );
     const { rpcVaultChangeStorage } = await import("../rpc");
     await expect(
-      rpcVaultChangeStorage(
-        "notes",
-        "pw",
-        { mode: "encrypted_dir", plain_files: "chosen" },
-        "job-4",
-      ),
+      rpcVaultChangeStorage("notes", "pw", { mode: "encrypted", plain_files: "chosen" }, "job-4"),
     ).rejects.toThrow("vault_change_storage: expected the stored value");
   });
 });

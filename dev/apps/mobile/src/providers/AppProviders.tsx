@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 import {
   AppSettingsProvider,
   SettingsPersistErrorToast,
-  VaultRootGate,
+  DataFolderGate,
 } from "@/features/system/settings";
 import { FileManagerProvider } from "@/features/vaults/file-manager";
 import { DropdownOverlayProvider } from "@/components/ui/DropdownOverlayHost";
@@ -71,7 +71,7 @@ function ClipboardExpiryWatcher() {
  * 2. AppSettingsProvider (+ i18n)
  * 3. ThemeProvider (reads settings.ui.theme)
  * 4. DropdownOverlayProvider (anchored menus; same window as triggers)
- * 5. VaultRootGate + persist toast (must be under ThemeProvider)
+ * 5. DataFolderGate + persist toast (must be under ThemeProvider)
  * 6. FileManagerProvider — under gate so session state survives the Gate's screens
  */
 export function AppProviders({ children }: AppProvidersProps) {
@@ -81,9 +81,9 @@ export function AppProviders({ children }: AppProvidersProps) {
       <AppSettingsProvider>
         <ThemeProvider>
           <DropdownOverlayProvider>
-            <VaultRootGate>
+            <DataFolderGate>
               <FileManagerProvider>{children}</FileManagerProvider>
-            </VaultRootGate>
+            </DataFolderGate>
           </DropdownOverlayProvider>
           <SettingsPersistErrorToast />
         </ThemeProvider>

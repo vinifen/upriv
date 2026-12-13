@@ -1,6 +1,6 @@
 //! Public vault settings carried inside a store `.zip`, a backup zip, or the
 //! `.upriv-meta/` of a `.7z` or a plain-text `.zip`: the vault's `config.toml`
-//! as it is on disk. The unlock effort travels apart from it: a store zip's
+//! in its stored form. The unlock effort travels apart from it: a store zip's
 //! header names it in the clear, and a `.7z` or a plain-text `.zip` carries
 //! `export.json` beside it (`super::meta_folder`). One missing or
 //! unreadable names no effort, and the create shows the default. In a store
@@ -29,10 +29,20 @@ pub struct EmbeddedVaultSettings {
     pub kdf: Option<KdfCost>,
 }
 
-/// Settings bytes an export or a backup carries: `config.toml` as it is on
-/// disk.
+/// Serialize a read-only snapshot of the vault's settings, with the standard TOML header.
+/// The folder lists belong to each device and data folder, so a copy carries
+/// none and a vault made from it starts on the app's lists. The marks and the
+/// password date belong to this vault, so a copy carries none of them either.
 pub(crate) fn snapshot_settings_bytes(vault_dir: &Path) -> Result<Vec<u8>> {
-    Ok(crate::host_fs::read(vault_config_path(vault_dir))?)
+    let path = vault_config_path(vault_dir);
+    let mut config =
+        crate::config::vault_config::parse_carried_config(&crate::host_fs::read(&path)?, &path)?;
+    config.unlocked_folder.devices = Default::default();
+    config.backup.devices = Default::default();
+    config.security.password_changed_at = None;
+    config.deleting = None;
+    config.importing = None;
+    Ok(crate::config::serialize_vault_config_toml(&config)?.into_bytes())
 }
 
 /// `README.md` for a store zip or a backup. `created_stamp` is UTC `YYYYMMDDHHmmss`.
@@ -138,6 +148,50 @@ idle_minutes = 30
             crate::config::vault_config::VaultAutoCloseSection::default().idle_minutes
         );
         assert!(parse_embedded_settings(b"[vault\n").is_err());
+    }
+
+    #[test]
+    fn a_copy_carries_the_settings_without_folder_lists_marks_or_password_date() {
+        use crate::config::vault_config::{VaultDeletingSection, VaultImportingSection};
+        use crate::device::this_device;
+        use crate::folder_list::DeviceGroup;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("notes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let here = this_device();
+        let id = here.id.clone().unwrap();
+        let mut config = crate::test_support::quiet_config("notes", "Notes");
+        config.backup.enabled = false;
+        config.backup.keep_last = 7;
+        config.security.hide_sizes = false;
+        config
+            .backup
+            .devices
+            .0
+            .insert(id.clone(), DeviceGroup::for_device(here));
+        config
+            .unlocked_folder
+            .devices
+            .0
+            .insert(id, DeviceGroup::for_device(here));
+        config.security.password_changed_at = Some("2026-01-02T00:00:00.000Z".into());
+        config.deleting = Some(VaultDeletingSection::default());
+        config.importing = Some(VaultImportingSection::begun_now());
+        crate::config::save_vault_config(&dir, &config).unwrap();
+
+        let carried = snapshot_settings_bytes(&dir).unwrap();
+        let text = String::from_utf8(carried.clone()).unwrap();
+        assert!(!text.contains("devices"), "{text}");
+        let parsed = parse_embedded_settings(&carried).unwrap().config;
+        assert!(parsed.backup.devices.is_empty());
+        assert!(parsed.unlocked_folder.devices.is_empty());
+        assert_eq!(parsed.security.password_changed_at, None);
+        assert_eq!(parsed.deleting, None);
+        assert_eq!(parsed.importing, None);
+        assert_eq!(parsed.vault.display_name, "Notes");
+        assert!(!parsed.backup.enabled);
+        assert_eq!(parsed.backup.keep_last, 7);
+        assert!(!parsed.security.hide_sizes);
     }
 
     #[test]

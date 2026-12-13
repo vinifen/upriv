@@ -7,7 +7,7 @@
 //!
 //! - **Automatic prune (shrink only):** paths removed from this device's lists
 //!   and a `when_encrypted` switch turned off are pruned from this device's
-//!   sealed entry on open/attach. Other devices' entries are never touched.
+//!   sealed entry on open/attach. Remote bindings are pruned only by group identity.
 //! - **Explicit approval (grow only):** turning `when_encrypted` on or trusting a
 //!   new destination path requires either vault creation, an authenticated
 //!   Storage change to plain text, or explicit confirmation after unlock.
@@ -22,7 +22,7 @@ use crate::device::{this_device, ThisDevice};
 use crate::folder_list::unlocked::{
     self, encrypted_folder_on, AppUnlockedFolders, UnlockedPlace, VaultUnlockedFolder,
 };
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::store::{TrustedUnlockedFolders, VaultIndex};
 
 use super::plain::PlainFolderClass;
@@ -36,25 +36,42 @@ pub struct UnlockedFolderConfirm {
     pub class: PlainFolderClass,
 }
 
-/// Canonical trust key for `place` stored inside [`TrustedUnlockedFolders::paths`].
-///
-/// `Beside` is keyed as `"beside_data_folder"` so moving a portable data
-/// folder across mount points or drive letters keeps its approval. Explicit
-/// rows are keyed by their resolved `upriv-unlocked` container path so
-/// app-list and vault-list entries pointing at the same directory share one
-/// key.
-pub(crate) fn place_trust_key(data_folder: &Path, place: &UnlockedPlace) -> String {
-    match place {
-        UnlockedPlace::Beside => "beside_data_folder".to_string(),
-        UnlockedPlace::AppRow(_) | UnlockedPlace::VaultRow(_) => {
-            place.container(data_folder).to_string_lossy().into_owned()
-        }
-    }
+/// Moving the data folder preserves Beside. Explicit destinations bind the
+/// effective container to a particular list and lifetime of that group.
+fn place_trust_key(
+    entry: &TrustedUnlockedFolders,
+    data_folder: &Path,
+    place: &UnlockedPlace,
+) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let (scope, membership) = match place {
+        UnlockedPlace::Beside => return "beside_data_folder".into(),
+        UnlockedPlace::AppRow(_, id) => (b'A', id),
+        UnlockedPlace::VaultRow(_, id) => (b'V', id),
+    };
+    let mut mac =
+        Hmac::<sha2::Sha256>::new_from_slice(&entry.key).expect("HMAC accepts any key length");
+    mac.update(b"upriv/unlocked-folder/v1");
+    mac.update(&[scope]);
+    mac.update(membership.unwrap_or_default().as_bytes());
+    mac.update(place.container(data_folder).as_os_str().as_encoded_bytes());
+    let tag: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!(
+        "{}:{}:{tag}",
+        char::from(scope),
+        membership.unwrap_or_default()
+    )
 }
 
 /// Every unlocked-folder trust key currently configured for `device` across
 /// `app` and `vault` (selected place plus failover chain).
-pub(crate) fn configured_trust_keys(
+fn configured_trust_keys(
+    entry: &TrustedUnlockedFolders,
     data_folder: &Path,
     app: &AppUnlockedFolders,
     vault: &VaultUnlockedFolder,
@@ -62,17 +79,17 @@ pub(crate) fn configured_trust_keys(
 ) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     if let Some(selected) = unlocked::selected_place(app, vault, device) {
-        keys.insert(place_trust_key(data_folder, &selected));
+        keys.insert(place_trust_key(entry, data_folder, &selected));
     }
     for place in unlocked::chain(app, vault, device) {
-        keys.insert(place_trust_key(data_folder, &place));
+        keys.insert(place_trust_key(entry, data_folder, &place));
     }
     keys
 }
 
 /// Initial sealed trust map for a brand-new vault created on this device.
 pub(crate) fn initial_trust_on_create(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: &VaultConfig,
 ) -> BTreeMap<String, TrustedUnlockedFolders> {
     let app = load_app_settings_at(root.root())
@@ -80,8 +97,9 @@ pub(crate) fn initial_trust_on_create(
         .unwrap_or_default();
     let device = this_device();
     let encrypted = encrypted_folder_on(&app, &config.unlocked_folder);
-    let paths = configured_trust_keys(root.root(), &app, &config.unlocked_folder, device);
-    let entry = TrustedUnlockedFolders { encrypted, paths };
+    let mut entry = TrustedUnlockedFolders::default();
+    entry.encrypted = encrypted;
+    entry.paths = configured_trust_keys(&entry, root.root(), &app, &config.unlocked_folder, device);
     let mut map = BTreeMap::new();
     if !entry.is_empty() {
         map.insert(device.record_key(), entry);
@@ -90,10 +108,10 @@ pub(crate) fn initial_trust_on_create(
 }
 
 /// Approve this device's currently configured destination paths when the user
-/// switches a closed vault to `upriv_plain` with their password (the Storage
+/// switches a closed vault to `plain_text` with their password (the Storage
 /// screen already displayed the destination folder before the password).
 pub(crate) fn approve_current_plain(
-    root: &VaultRoot,
+    root: &DataFolder,
     index: &mut VaultIndex,
     config: &VaultConfig,
 ) {
@@ -101,33 +119,64 @@ pub(crate) fn approve_current_plain(
         .map(|loaded| loaded.settings.unlocked_folders)
         .unwrap_or_default();
     let device = this_device();
-    let paths = configured_trust_keys(root.root(), &app, &config.unlocked_folder, device);
-    if paths.is_empty() {
-        return;
-    }
     let entry = index
         .unlocked_folders
         .entry(device.record_key())
         .or_default();
+    let paths = configured_trust_keys(entry, root.root(), &app, &config.unlocked_folder, device);
     entry.paths.extend(paths);
 }
 
-/// Shrink this device's sealed trust entry to match removals in `app`/`vault`:
-/// drop any path no longer configured on this device, and clear `encrypted`
-/// when the effective switch is off. Never adds trust and never touches other
-/// devices' entries. Returns `true` when `index.unlocked_folders` changed.
+/// The group UUID is safe to compare without expanding another account's
+/// path. A public group can only invalidate a sealed binding.
+fn prune_removed_groups(
+    index: &mut VaultIndex,
+    app: &AppUnlockedFolders,
+    vault: &VaultUnlockedFolder,
+    here: &str,
+) -> bool {
+    let mut changed = false;
+    index.unlocked_folders.retain(|device, entry| {
+        if device == here {
+            return true;
+        }
+        let Some(id) = crate::device::DeviceId::parse(device) else {
+            return true;
+        };
+        let before = entry.paths.len();
+        entry.paths.retain(|binding| {
+            if binding == "beside_data_folder" {
+                return true;
+            }
+            let mut parts = binding.split(':');
+            let expected = match parts.next() {
+                Some("A") => app.devices.group(&id).and_then(|g| g.membership),
+                Some("V") => vault.devices.group(&id).and_then(|g| g.membership),
+                _ => None,
+            };
+            expected.is_some()
+                && parts.next().and_then(|s| uuid::Uuid::parse_str(s).ok()) == expected
+        });
+        changed |= before != entry.paths.len();
+        before == 0 || !entry.paths.is_empty()
+    });
+    changed
+}
+
+/// Only explicit approval adds trust. Return whether the index needs sealing.
 pub(crate) fn prune_for_this_device(
-    root: &VaultRoot,
+    root: &DataFolder,
     index: &mut VaultIndex,
     app: &AppUnlockedFolders,
     vault: &VaultUnlockedFolder,
 ) -> bool {
     let device = this_device();
     let device_key = device.record_key();
+    let remote_changed = prune_removed_groups(index, app, vault, &device_key);
     let Some(entry) = index.unlocked_folders.get_mut(&device_key) else {
-        return false;
+        return remote_changed;
     };
-    let configured = configured_trust_keys(root.root(), app, vault, device);
+    let configured = configured_trust_keys(entry, root.root(), app, vault, device);
     let before = entry.clone();
     entry.paths.retain(|key| configured.contains(key));
     if !encrypted_folder_on(app, vault) {
@@ -139,43 +188,50 @@ pub(crate) fn prune_for_this_device(
         index.unlocked_folders.remove(&device_key);
         return true;
     }
-    changed
+    changed || remote_changed
 }
 
 /// True when `place` AND the encrypted-folder mount switch are approved in
 /// `index` for this device, or when the vault does not ask for new or changed
 /// folders on any device (`VaultIndex::confirm_changes` off).
 pub(crate) fn is_encrypted_place_trusted(
-    root: &VaultRoot,
+    root: &DataFolder,
     index: &VaultIndex,
     place: &UnlockedPlace,
 ) -> bool {
     if !index.confirm_changes {
         return true;
     }
-    let key = place_trust_key(root.root(), place);
     index
         .unlocked_folders
         .get(&this_device().record_key())
-        .is_some_and(|entry| entry.encrypted && entry.paths.contains(&key))
+        .is_some_and(|entry| {
+            entry.encrypted
+                && entry
+                    .paths
+                    .contains(&place_trust_key(entry, root.root(), place))
+        })
 }
 
 /// True when `place` is approved in `index` for plain-text extraction on this
 /// device, or when the vault does not ask for new or changed folders on any
 /// device (`VaultIndex::confirm_changes` off).
 pub(crate) fn is_plain_place_trusted(
-    root: &VaultRoot,
+    root: &DataFolder,
     index: &VaultIndex,
     place: &UnlockedPlace,
 ) -> bool {
     if !index.confirm_changes {
         return true;
     }
-    let key = place_trust_key(root.root(), place);
     index
         .unlocked_folders
         .get(&this_device().record_key())
-        .is_some_and(|entry| entry.paths.contains(&key))
+        .is_some_and(|entry| {
+            entry
+                .paths
+                .contains(&place_trust_key(entry, root.root(), place))
+        })
 }
 
 /// Keep `config.toml`'s `[unlocked_folder] confirm_changes` copy aligned with
@@ -191,7 +247,7 @@ pub(crate) fn sync_confirm_copy(vault_dir: &Path, config: &mut VaultConfig, inde
 /// Record explicit user approval of `place` (and optionally `encrypted = true`
 /// and/or vault-wide `trust_always = true`) inside `index`.
 pub(crate) fn approve_place(
-    root: &VaultRoot,
+    root: &DataFolder,
     index: &mut VaultIndex,
     place: &UnlockedPlace,
     encrypted: bool,
@@ -204,7 +260,9 @@ pub(crate) fn approve_place(
     if encrypted {
         entry.encrypted = true;
     }
-    entry.paths.insert(place_trust_key(root.root(), place));
+    entry
+        .paths
+        .insert(place_trust_key(entry, root.root(), place));
     if trust_always {
         index.confirm_changes = false;
     }
@@ -239,7 +297,7 @@ mod tests {
     use crate::host_fs::HostFsQuery;
     use crate::store::{open_store, VaultPlainFiles, VaultStorage, VaultStorageMode};
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{test_job_id, vault_root_with};
+    use crate::test_support::{data_folder_with, test_job_id};
     use crate::vault::{
         attach_unlocked_folder, attach_unlocked_folder_with_decision, close_vault, create_vault,
         open_vault, AttachAnswer, AttachDecision,
@@ -253,7 +311,7 @@ id = "{id}"
 display_name = "Notes"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config");
@@ -264,7 +322,7 @@ mode = "encrypted_dir"
         config
     }
 
-    fn set_app_beside(root: &VaultRoot, when_encrypted: bool) {
+    fn set_app_beside(root: &DataFolder, when_encrypted: bool) {
         let mut app = load_app_settings_at(root.root()).unwrap();
         app.settings.unlocked_folders.when_encrypted = when_encrypted;
         app.settings.unlocked_folders.devices.select_here(
@@ -275,7 +333,7 @@ mode = "encrypted_dir"
         crate::host_fs::write(root.settings_path(), raw.as_bytes()).unwrap();
     }
 
-    fn set_app_row(root: &VaultRoot, path: &Path, when_encrypted: bool) {
+    fn set_app_row(root: &DataFolder, path: &Path, when_encrypted: bool) {
         let mut app = load_app_settings_at(root.root()).unwrap();
         app.settings.unlocked_folders.when_encrypted = when_encrypted;
         let device = this_device();
@@ -299,12 +357,12 @@ mode = "encrypted_dir"
 
     #[test]
     fn encrypted_vault_flipped_on_externally_asks_confirmation_and_reject_turns_off() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let target = tmp.path().join("Dropbox");
         crate::host_fs::create_dir_all(&target).unwrap();
         create_vault(
             &root,
-            sample_config("notes", VaultStorageMode::EncryptedDir),
+            sample_config("notes", VaultStorageMode::Encrypted),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -347,11 +405,11 @@ mode = "encrypted_dir"
 
     #[test]
     fn plain_vault_redirected_externally_defers_extraction_until_confirmed() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         set_app_beside(&root, false);
         create_vault(
             &root,
-            sample_config("notes", VaultStorageMode::UprivPlain),
+            sample_config("notes", VaultStorageMode::PlainText),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -391,11 +449,11 @@ mode = "encrypted_dir"
 
     #[test]
     fn plain_vault_reject_closes_session_without_touching_config_or_disk() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         set_app_beside(&root, false);
         create_vault(
             &root,
-            sample_config("notes", VaultStorageMode::UprivPlain),
+            sample_config("notes", VaultStorageMode::PlainText),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -448,7 +506,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn prune_removes_deleted_paths_for_this_device_and_keeps_other_devices() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let keep = tmp.path().join("Keep");
         let drop_path = tmp.path().join("Drop");
         crate::host_fs::create_dir_all(&keep).unwrap();
@@ -456,25 +514,12 @@ mode = "encrypted_dir"
 
         let mut index = VaultIndex::empty();
         let here_key = this_device().record_key();
-        let mut here_paths = BTreeSet::new();
-        here_paths.insert(keep.join("upriv-unlocked").display().to_string());
-        here_paths.insert(drop_path.join("upriv-unlocked").display().to_string());
-        index.unlocked_folders.insert(
-            here_key.clone(),
-            TrustedUnlockedFolders {
-                encrypted: true,
-                paths: here_paths,
-            },
-        );
         let mut other_paths = BTreeSet::new();
         other_paths.insert("beside_data_folder".into());
-        index.unlocked_folders.insert(
-            "other-device".into(),
-            TrustedUnlockedFolders {
-                encrypted: true,
-                paths: other_paths.clone(),
-            },
-        );
+        let mut other = TrustedUnlockedFolders::default();
+        other.encrypted = true;
+        other.paths = other_paths.clone();
+        index.unlocked_folders.insert("other-device".into(), other);
 
         // Config now has only `keep`, with `when_encrypted` turned off.
         set_app_row(&root, &keep, false);
@@ -483,14 +528,22 @@ mode = "encrypted_dir"
             .settings
             .unlocked_folders;
         let vault = VaultUnlockedFolder::default();
+        let here = index.unlocked_folders.entry(here_key.clone()).or_default();
+        here.encrypted = true;
+        let place = unlocked::selected_place(&app, &vault, this_device()).unwrap();
+        let key = place_trust_key(here, root.root(), &place);
+        assert!(!key.contains("Keep"));
+        let mut recreated = place.clone();
+        if let UnlockedPlace::AppRow(_, id) = &mut recreated {
+            *id = Some(uuid::Uuid::new_v4());
+        }
+        assert_ne!(key, place_trust_key(here, root.root(), &recreated));
+        here.paths = BTreeSet::from([key.clone(), "removed".into()]);
         assert!(prune_for_this_device(&root, &mut index, &app, &vault));
 
         let here_after = index.unlocked_folders.get(&here_key).unwrap();
         assert!(!here_after.encrypted);
-        assert_eq!(
-            here_after.paths,
-            BTreeSet::from([keep.join("upriv-unlocked").display().to_string()])
-        );
+        assert_eq!(here_after.paths, BTreeSet::from([key]));
         // Other device untouched.
         assert_eq!(
             index.unlocked_folders.get("other-device").unwrap().paths,
@@ -505,12 +558,35 @@ mode = "encrypted_dir"
     }
 
     #[test]
+    fn a_remote_group_replacement_invalidates_only_that_groups_bindings() {
+        let mut index = VaultIndex::empty();
+        let mut app = AppUnlockedFolders::default();
+        let vault = VaultUnlockedFolder::default();
+        let id = crate::device::DeviceId::parse("0123456789abcdef0123456789abcdef").unwrap();
+        let group = crate::folder_list::DeviceGroup::for_device(this_device());
+        let binding = format!("A:{}:tag", group.membership.unwrap());
+        app.devices.0.insert(id.clone(), group);
+        let entry = index
+            .unlocked_folders
+            .entry(id.as_str().into())
+            .or_default();
+        entry.paths.insert(binding);
+        assert!(!prune_removed_groups(&mut index, &app, &vault, "here"));
+        app.devices.0.insert(
+            id,
+            crate::folder_list::DeviceGroup::for_device(this_device()),
+        );
+        assert!(prune_removed_groups(&mut index, &app, &vault, "here"));
+        assert!(index.unlocked_folders.is_empty());
+    }
+
+    #[test]
     fn vault_without_sealed_trust_prompts_and_seals_after_approval() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         set_app_beside(&root, false);
         create_vault(
             &root,
-            sample_config("notes", VaultStorageMode::UprivPlain),
+            sample_config("notes", VaultStorageMode::PlainText),
             b"pass-word-ok",
             FAST_KDF,
         )
@@ -550,11 +626,11 @@ mode = "encrypted_dir"
 
     #[test]
     fn approve_always_seals_trust_skips_future_prompts_and_toggles_only_while_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         set_app_beside(&root, false);
         create_vault(
             &root,
-            sample_config("notes", VaultStorageMode::UprivPlain),
+            sample_config("notes", VaultStorageMode::PlainText),
             b"pass-word-ok",
             FAST_KDF,
         )

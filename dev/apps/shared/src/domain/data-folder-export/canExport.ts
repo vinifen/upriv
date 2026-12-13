@@ -14,7 +14,7 @@ export const DATA_FOLDER_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 /**
  * Export data folder copies every vault, so each one must be closed or in
  * recovery with no work running on it, and no open, close, create, or import
- * may be on its way. Core refuses the rest (`data_folder_busy`).
+ * may be on its way. Core refuses the rest (`data_folder_export_busy`).
  */
 export function dataFolderCanExport(
   vaults: readonly VaultRow[],

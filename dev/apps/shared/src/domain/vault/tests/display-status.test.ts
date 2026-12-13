@@ -38,26 +38,22 @@ describe("resolveVaultDisplayStatus", () => {
 
   it("prioritizes session over persistence", () => {
     expect(
-      resolveVaultDisplayStatus(
-        vaultRowFixture({ session: "recovery", storageMode: "encrypted_dir" }),
-      ),
+      resolveVaultDisplayStatus(vaultRowFixture({ session: "recovery", storageMode: "encrypted" })),
     ).toBe("recovery");
     expect(
-      resolveVaultDisplayStatus(
-        vaultRowFixture({ session: "closing", storageMode: "encrypted_dir" }),
-      ),
+      resolveVaultDisplayStatus(vaultRowFixture({ session: "closing", storageMode: "encrypted" })),
     ).toBe("closing");
     expect(
-      resolveVaultDisplayStatus(vaultRowFixture({ session: "open", storageMode: "encrypted_dir" })),
+      resolveVaultDisplayStatus(vaultRowFixture({ session: "open", storageMode: "encrypted" })),
     ).toBe("open");
   });
 
   it("not-open is always closed", () => {
     expect(
-      resolveVaultDisplayStatus(vaultRowFixture({ storageMode: "encrypted_dir", session: null })),
+      resolveVaultDisplayStatus(vaultRowFixture({ storageMode: "encrypted", session: null })),
     ).toBe("closed");
     expect(
-      resolveVaultDisplayStatus(vaultRowFixture({ storageMode: "upriv_plain", session: null })),
+      resolveVaultDisplayStatus(vaultRowFixture({ storageMode: "plain_text", session: null })),
     ).toBe("closed");
   });
 });

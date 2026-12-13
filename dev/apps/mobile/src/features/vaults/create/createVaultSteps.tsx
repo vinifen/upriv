@@ -754,7 +754,7 @@ function CreateVaultGeneralStep({
         <SettingsLockedFields draft={draft}>
           <VaultSettingsOverwritingSection
             config={draft.security}
-            plaintext={draft.storage.mode === "upriv_plain"}
+            plaintext={draft.storage.mode === "plain_text"}
             onChange={(patch) => onChange({ security: { ...draft.security, ...patch } })}
           />
         </SettingsLockedFields>
@@ -876,7 +876,7 @@ function CreateVaultAdvancedStep({
               here={lists.here}
               vaultId={null}
               appUnlocked={lists.app.unlocked_folders}
-              plaintext={draft.storage.mode === "upriv_plain"}
+              plaintext={draft.storage.mode === "plain_text"}
               onChange={(patch) =>
                 onChange({ unlocked_folder: { ...draft.unlocked_folder, ...patch } })
               }

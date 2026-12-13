@@ -135,7 +135,7 @@ export {
   type SystemInfoAppVersion,
   type UseSystemInfoDataOptions,
 } from "./useSystemInfoData";
-export { useVaultRootIntegrityClose } from "./useVaultRootIntegrityClose";
+export { useDataFolderIntegrityClose } from "./useDataFolderIntegrityClose";
 export { useClosingDisplayHold } from "./useClosingDisplayHold";
 export {
   useIdleAutoClose,
@@ -179,5 +179,12 @@ export {
   useFileManagerShell,
   type FileManagerController,
 } from "./FileManagerContext";
-export { DeviceNamesProvider, useOsNames } from "./DeviceNames";
+export {
+  DeviceNamesProvider,
+  useDeviceRegistry,
+  useDeviceEditor,
+  usePathPreview,
+  useCopyPreview,
+  type DeviceEditorProps,
+} from "./DeviceNames";
 export { hereDevice, useDeviceInfo } from "./useDeviceInfo";

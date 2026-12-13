@@ -1,7 +1,7 @@
 import type { FileNotice } from "../../domain/file-notices";
 
 /**
- * The file notices core carried in its answers (`vault_root_resolve`,
+ * The file notices core carried in its answers (`data_folder_resolve`,
  * `vault_list`), on their way to the one place that shows them. Core hands
  * each notice to one answer only, so the services that read those answers
  * push every notice here, whoever asked: an answer read for its path (Info,

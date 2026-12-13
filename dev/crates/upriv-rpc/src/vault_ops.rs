@@ -18,14 +18,14 @@ use upriv_core::{
     parse_backup_import_path, probe_import_zip_bytes, probe_import_zip_path,
     probe_logical_seven_zip, probe_logical_seven_zip_path, read_import_zip_bytes_settings,
     read_import_zip_settings, save_backup, save_backup_now, seven_zip_export_available,
-    sweep_unfinished, vault_list_item, BlockedItems, ChosenItem, DeleteMode, ExportInclude,
-    FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost, OsFolder, PreviewKind,
-    VaultConfig, VaultRoot, ZipImportClass,
+    sweep_unfinished, vault_list_item, BlockedItems, ChosenItem, DataFolder, DeleteMode,
+    ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost, OsFolder,
+    PreviewKind, VaultConfig, ZipImportClass,
 };
 
 use super::secret::{secret_bytes, SecretString};
 use super::{
-    err, map_core_err, ok, optional_vault_root, path_utf8, require_vault_root, RpcResponse,
+    err, map_core_err, ok, optional_data_folder, path_utf8, require_data_folder, RpcResponse,
 };
 #[cfg(unix)]
 use upriv_core::ingest_import_reader;
@@ -396,7 +396,7 @@ struct AppShutdownParams {
 pub fn hurry_shutdown() {
     stop_jobs_for_quit();
     upriv_core::hurry_partial_wipes();
-    if let Ok(Some(root)) = optional_vault_root() {
+    if let Ok(Some(root)) = optional_data_folder() {
         upriv_core::hurry_quit(&root);
     }
 }
@@ -426,7 +426,7 @@ pub fn shutdown_is_now(params: &Value) -> bool {
 pub(super) fn app_shutdown(params: Value) -> RpcResponse {
     let now = shutdown_is_now(&params);
     stop_jobs_for_quit();
-    let response = match optional_vault_root() {
+    let response = match optional_data_folder() {
         Ok(Some(root)) => {
             let closed = if now {
                 close_all_vaults_now(&root)
@@ -462,7 +462,7 @@ pub(super) fn vault_fs_list(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -475,7 +475,7 @@ pub(super) fn vault_fs_search(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -488,7 +488,7 @@ pub(super) fn vault_fs_problems(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -501,7 +501,7 @@ pub(super) fn vault_fs_stat(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -525,7 +525,7 @@ pub(super) fn vault_fs_unclaimed_list(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -564,7 +564,7 @@ pub(super) fn vault_fs_unclaimed_put_back(params: Value) -> RpcResponse {
     if parsed.names.is_empty() {
         return err("invalid_request", "names is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -584,7 +584,7 @@ pub(super) fn vault_fs_unclaimed_delete(params: Value) -> RpcResponse {
     if parsed.names.is_empty() {
         return err("invalid_request", "names is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -609,7 +609,7 @@ pub(super) fn vault_fs_revision(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -624,7 +624,7 @@ pub(super) fn vault_fs_preview_fits(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -639,7 +639,7 @@ pub(super) fn vault_fs_read(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -657,7 +657,7 @@ pub(super) fn vault_fs_read_range(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -685,7 +685,7 @@ pub(super) fn vault_fs_write(params: Value) -> RpcResponse {
         Ok(bytes) => bytes,
         Err(response) => return response,
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -704,7 +704,7 @@ pub(super) fn vault_fs_write_range(params: Value) -> RpcResponse {
         Ok(bytes) => bytes,
         Err(response) => return response,
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -726,7 +726,7 @@ pub(super) fn vault_fs_import_os_file(params: Value) -> RpcResponse {
             "sourceFolder must be an absolute path".into(),
         );
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -749,7 +749,7 @@ pub(super) fn vault_fs_truncate(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -764,7 +764,7 @@ pub(super) fn vault_fs_create_file(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -779,7 +779,7 @@ pub(super) fn vault_fs_create_folder(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -794,7 +794,7 @@ pub(super) fn vault_fs_ensure_folder(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -810,7 +810,7 @@ pub(super) fn vault_fs_delete(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -830,7 +830,7 @@ pub(super) fn vault_fs_rename(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -845,7 +845,7 @@ pub(super) fn vault_fs_os_path(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -868,7 +868,7 @@ pub(super) fn vault_fs_move(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -891,7 +891,7 @@ pub(super) fn vault_fs_clipboard_write(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -973,7 +973,7 @@ pub(super) fn vault_delete(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1000,7 +1000,7 @@ pub(super) fn vault_discard_import(params: Value) -> RpcResponse {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1032,7 +1032,7 @@ pub fn ingest_content_fd(
         use std::os::unix::io::FromRawFd;
         // SAFETY: the caller moved this descriptor in and will not close it.
         let mut file = unsafe { File::from_raw_fd(fd) };
-        let root = match require_vault_root() {
+        let root = match require_data_folder() {
             Ok(root) => root,
             Err(response) => return response,
         };
@@ -1070,7 +1070,7 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
     if !dest_dir.is_absolute() {
         return err("invalid_request", "destDir must be an absolute path".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1131,7 +1131,7 @@ pub(super) fn vault_import_zip(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1165,7 +1165,7 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1221,7 +1221,7 @@ pub(super) fn vault_import_7z(params: Value) -> RpcResponse {
 /// (files the copy had already failed to read), and `stopped` (the person
 /// stopped it). `removed` is true when that stop deleted the vault because
 /// no file got in: the answer then has no vault.
-fn imported_vault_answer(root: &VaultRoot, imported: ImportedVault) -> RpcResponse {
+fn imported_vault_answer(root: &DataFolder, imported: ImportedVault) -> RpcResponse {
     match vault_list_item(root, &imported.id) {
         Ok(item) => ok(json!({
             "vault": super::vault_list_item_json(&item),
@@ -1245,7 +1245,7 @@ fn imported_vault_answer(root: &VaultRoot, imported: ImportedVault) -> RpcRespon
 
 /// The vault folder is gone. A stop that imported nothing deletes it, and the
 /// answer says `removed` only then.
-fn vault_folder_missing(root: &VaultRoot, id: &str) -> bool {
+fn vault_folder_missing(root: &DataFolder, id: &str) -> bool {
     match root.vault_dir(id) {
         Ok(dir) => !dir.host_exists(),
         Err(_) => false,
@@ -1260,7 +1260,7 @@ pub(super) fn vault_import_files_zip(params: Value) -> RpcResponse {
     if parsed.password.is_empty() {
         return err("invalid_request", "password is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1320,7 +1320,7 @@ pub(super) fn vault_import_os_path(params: Value) -> RpcResponse {
     if path.is_empty() {
         return err("invalid_request", "source path is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1367,7 +1367,7 @@ pub(super) fn import_room_rpc(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1414,7 +1414,7 @@ pub(super) fn vault_import_into(params: Value) -> RpcResponse {
     if source.is_empty() {
         return err("invalid_request", "source path is required".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1462,7 +1462,7 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1565,17 +1565,15 @@ fn probe_ok_body(
 }
 
 /// Clear what a crash left from a job: the vaults whose create or store copy
-/// never finished and the unfinished export files. `folders` are the
-/// storage-access folders holding such a file that are not mounted now;
-/// `removedVaults` the vaults it deleted.
+/// never finished and identifiable partial exports. Report unverifiable files without paths.
 pub(super) fn vault_unfinished_sweep(_params: Value) -> RpcResponse {
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
     match sweep_unfinished(&root) {
         Ok(swept) => ok(json!({
-            "folders": swept.folders,
+            "needsReview": swept.needs_review,
             "removedVaults": swept.removed_vaults,
         })),
         Err(error) => map_core_err(error),
@@ -1587,7 +1585,7 @@ pub(super) fn backup_list(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1605,7 +1603,7 @@ pub(super) fn backup_write(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1627,7 +1625,7 @@ pub(super) fn backup_delete(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1656,7 +1654,7 @@ pub(super) fn backup_save(params: Value) -> RpcResponse {
         Ok(v) => v,
         Err(error) => return err("invalid_request", error.to_string()),
     };
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };
@@ -1680,7 +1678,7 @@ pub(super) fn backup_export(params: Value) -> RpcResponse {
     if !dest_dir.is_absolute() {
         return err("invalid_request", "destDir must be an absolute path".into());
     }
-    let root = match require_vault_root() {
+    let root = match require_data_folder() {
         Ok(root) => root,
         Err(response) => return response,
     };

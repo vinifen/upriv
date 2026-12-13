@@ -24,7 +24,7 @@ export function unlockFolderLine(
   answer: UnlockedDestination,
   mode: StorageMode,
 ): UnlockedFolderLine | null {
-  const plain = mode === "upriv_plain";
+  const plain = mode === "plain_text";
   switch (answer.outcome) {
     case "off":
       return null;

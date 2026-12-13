@@ -47,7 +47,7 @@ use serde::Serialize;
 
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::{with_unlock_lock, Job, JobKind};
 use crate::store::{
     flush_index_parts, index_file_hash, key_copy_opens, newest_key_copy, open_index_under,
@@ -90,7 +90,7 @@ pub struct VaultRebuild {
 
 /// Rebuild the closed vault `vault_id` from its blobs, as the job `job_id`.
 pub fn rebuild_vault(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_id: &str,
     password: &[u8],
     job_id: &str,
@@ -278,7 +278,7 @@ fn finish_header_only(mut store: ClosedStore) -> Result<VaultRebuild> {
 /// backups; then the seal, with the header's four writes when it was
 /// rewritten.
 fn tree_step(
-    root: &VaultRoot,
+    root: &DataFolder,
     vault_dir: &Path,
     vault_id: &str,
     tree: TreeStart,
@@ -462,7 +462,7 @@ mod tests {
         open_store, VaultHeader, ARGON2_LANES, CHUNK_SIZE, DATA_DIR_NAME, INDEX_COPY_FILE_NAME,
         INDEX_DIR_NAME, INDEX_FILE_NAME, KEY_COPY_LEN,
     };
-    use crate::test_support::{backup_rows, test_job_id, vault_root_with, FAST_KDF, OTHER_KDF};
+    use crate::test_support::{backup_rows, data_folder_with, test_job_id, FAST_KDF, OTHER_KDF};
     use crate::vault::fs::fs_full_tree;
     use crate::vault::{
         change_vault_kdf, change_vault_password, close_vault, create_vault, fs_delete, fs_mkdir,
@@ -481,20 +481,20 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
     }
 
-    fn notes() -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes() -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(&root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         (tmp, root)
     }
 
     /// `notes` holding `a.txt`, closed.
-    fn notes_with_a_file() -> (tempfile::TempDir, VaultRoot) {
+    fn notes_with_a_file() -> (tempfile::TempDir, DataFolder) {
         let (tmp, root) = notes();
         open_vault(&root, "notes", PW).unwrap();
         fs_write_file(&root, "notes", "/a.txt", b"kept").unwrap();
@@ -502,44 +502,44 @@ mode = "encrypted_dir"
         (tmp, root)
     }
 
-    fn store(root: &VaultRoot) -> PathBuf {
+    fn store(root: &DataFolder) -> PathBuf {
         root.vault_dir("notes")
             .unwrap()
             .join(crate::paths::STORE_DIR_NAME)
     }
 
     /// Both index files replaced by bytes that do not open.
-    fn lose_index(root: &VaultRoot) {
+    fn lose_index(root: &DataFolder) {
         let index = store(root).join(INDEX_DIR_NAME);
         crate::host_fs::write(index.join(INDEX_FILE_NAME), b"torn primary").unwrap();
         crate::host_fs::write(index.join(INDEX_COPY_FILE_NAME), b"torn copy").unwrap();
     }
 
     /// Both header files gone.
-    fn lose_header(root: &VaultRoot) {
+    fn lose_header(root: &DataFolder) {
         crate::host_fs::remove_file(VaultHeader::path(store(root))).unwrap();
         crate::host_fs::remove_file(VaultHeader::copy_path(store(root))).unwrap();
     }
 
     /// The bytes of both header files.
-    fn header_files(root: &VaultRoot) -> [Vec<u8>; 2] {
+    fn header_files(root: &DataFolder) -> [Vec<u8>; 2] {
         [
             crate::host_fs::read(VaultHeader::path(store(root))).unwrap(),
             crate::host_fs::read(VaultHeader::copy_path(store(root))).unwrap(),
         ]
     }
 
-    fn blob_of(root: &VaultRoot, path: &str) -> PathBuf {
+    fn blob_of(root: &DataFolder, path: &str) -> PathBuf {
         let opened = open_store(store(root), PW).unwrap();
         let (file_id, _, _) = opened.index.find(path).unwrap().as_file().unwrap();
         crate::store::blob_path(store(root), file_id).unwrap()
     }
 
-    fn rebuild_now(root: &VaultRoot, password: &[u8]) -> Result<VaultRebuild> {
+    fn rebuild_now(root: &DataFolder, password: &[u8]) -> Result<VaultRebuild> {
         rebuild_vault(root, "notes", password, &test_job_id())
     }
 
-    fn saves(root: &VaultRoot) -> usize {
+    fn saves(root: &DataFolder) -> usize {
         list_backups(root, "notes")
             .unwrap()
             .iter()
@@ -547,7 +547,7 @@ mode = "encrypted_dir"
             .count()
     }
 
-    fn reads(root: &VaultRoot, password: &[u8], path: &str, body: &[u8]) {
+    fn reads(root: &DataFolder, password: &[u8], path: &str, body: &[u8]) {
         open_vault(root, "notes", password).unwrap();
         assert_eq!(fs_read_file(root, "notes", path).unwrap(), body);
         close_vault(root, "notes").unwrap();
@@ -602,7 +602,7 @@ mode = "encrypted_dir"
     }
 
     /// The names of the top folder of `notes`, opened with `PW`.
-    fn top_names(root: &VaultRoot) -> Vec<String> {
+    fn top_names(root: &DataFolder) -> Vec<String> {
         open_vault(root, "notes", PW).unwrap();
         let tree = fs_full_tree(root, "notes").unwrap();
         close_vault(root, "notes").unwrap();
@@ -615,8 +615,8 @@ mode = "encrypted_dir"
 
     /// `notes` with an empty folder, an empty file, and `a.txt`, closed, and
     /// its index lost. Its close writes a backup when `backups` is true.
-    fn empties_then_lost_index(backups: bool) -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn empties_then_lost_index(backups: bool) -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.backup.enabled = backups;
         create_vault(&root, config, PW, FAST_KDF).unwrap();
@@ -676,10 +676,10 @@ mode = "encrypted_dir"
     #[test]
     fn a_rebuilt_tree_of_a_plain_text_vault_is_encrypted_and_its_copy_follows() {
         use crate::store::{VaultPlainFiles, VaultStorageMode};
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.storage = VaultStorage {
-            mode: VaultStorageMode::UprivPlain,
+            mode: VaultStorageMode::PlainText,
             plain_files: VaultPlainFiles::Whole,
         };
         create_vault(&root, config, PW, FAST_KDF).unwrap();
@@ -736,7 +736,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_lost_index_lists_as_recovery_until_it_is_rebuilt() {
-        let session = |root: &VaultRoot| {
+        let session = |root: &DataFolder| {
             crate::vault::list_vaults(root)
                 .unwrap()
                 .into_iter()
@@ -850,7 +850,7 @@ mode = "encrypted_dir"
 
     /// Cut the records off the blob of the one-chunk file `path`, as a blob
     /// no record was ever written for.
-    fn strip_records(root: &VaultRoot, path: &str) {
+    fn strip_records(root: &DataFolder, path: &str) {
         let opened = open_store(store(root), PW).unwrap();
         let node = opened.index.find(path).unwrap();
         let (file_id, size, _) = node.as_file().unwrap();
@@ -981,8 +981,8 @@ mode = "encrypted_dir"
     }
 
     /// A vault `notes` whose backups go to its own row in `drive`.
-    fn notes_backing_up_to(drive: &std::path::Path) -> (tempfile::TempDir, VaultRoot) {
-        let (tmp, root) = vault_root_with(&[]);
+    fn notes_backing_up_to(drive: &std::path::Path) -> (tempfile::TempDir, DataFolder) {
+        let (tmp, root) = data_folder_with(&[]);
         let mut config = sample_config("notes", "Notes");
         backup_rows(&mut config, &[drive]);
         create_vault(&root, config, PW, FAST_KDF).unwrap();

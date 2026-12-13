@@ -66,7 +66,7 @@ The **subject is the entire first line**, including `type`, optional `(scope):`,
 | Overflow | Put extra detail in the **body**, do not wrap the subject onto a second line |
 
 ```text
-feat(desktop): show remaining time on vault-root busy overlay
+feat(desktop): show remaining time on data folder busy overlay
 ```
 
 That whole line is the subject. `type(scope):` counts toward the 120.
@@ -110,11 +110,11 @@ Omit the scope when the change is repo-wide or the type is enough (`docs: descri
 ### Examples
 
 ```text
-feat(core): persist vault list from vault-root
+feat(core): persist vault list from the data folder
 fix(desktop): clear gate applying after resolve timeout
 docs: add contributing guide and github templates
 refactor(shared): share info-modal field builders
-test(core): cover vault-root incomplete error path
+test(core): cover data folder not found error path
 chore: ignore local vscode workspace junk
 infra(ci): run check on pull requests
 release: v0.1.0

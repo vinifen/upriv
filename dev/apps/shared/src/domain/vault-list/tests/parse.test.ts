@@ -8,7 +8,7 @@ describe("parseVaultListItemWire", () => {
       id: "notes",
       displayName: "Notes",
       session: "open",
-      storageMode: "encrypted_dir",
+      storageMode: "encrypted",
       order: 2,
       hidden: true,
       lastAccessedAt: "2026-09-11T12:00:00.000Z",
@@ -18,7 +18,7 @@ describe("parseVaultListItemWire", () => {
       id: "notes",
       displayName: "Notes",
       session: "open",
-      storageMode: "encrypted_dir",
+      storageMode: "encrypted",
       order: 2,
       hidden: true,
       lastAccessedAt: "2026-09-11T12:00:00.000Z",
@@ -32,7 +32,7 @@ describe("parseVaultListItemWire", () => {
       parseVaultListItemWire({
         id: "notes",
         displayName: "Notes",
-        storageMode: "encrypted_dir",
+        storageMode: "encrypted",
         order: 1,
         ...wire,
       });

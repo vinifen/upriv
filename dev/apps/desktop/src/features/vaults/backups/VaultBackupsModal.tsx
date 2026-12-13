@@ -24,6 +24,7 @@ import {
   backupNameMaxChars,
   deleteModeOverwrites,
   deviceName,
+  accountMarker,
   backupSectionSelection,
   formatBytes,
   fileNameOfPath,
@@ -53,7 +54,7 @@ import { useRevealWhen } from "@/hooks/useRevealWhen";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { VaultSettingsSection, settingsControlClass } from "@/components/settings";
 import {
-  useOsNames,
+  useDeviceRegistry,
   useBackupExportStep,
   useVaultBackups,
   type BackupExportJob,
@@ -152,6 +153,7 @@ export function VaultBackupsModal({
     sections: folders,
     save,
     renameBackup,
+    confirmFolder,
     forgetFolder,
     resetBackups,
     isLoading,
@@ -615,6 +617,11 @@ export function VaultBackupsModal({
                   onRenameCancel={() => setRenaming(null)}
                   onRename={handleRename}
                   onRetry={() => void resetBackups().catch(() => undefined)}
+                  onConfirmFolder={(path, activation) =>
+                    void confirmFolder(path, activation).catch((error: unknown) =>
+                      showError(error, "error.unexpected"),
+                    )
+                  }
                   onForget={handleForget}
                 />
               );
@@ -777,6 +784,7 @@ interface BackupSectionProps {
   /** Check every folder again. */
   onRetry: () => void;
   /** Stop listing a folder that cannot be reached. */
+  onConfirmFolder: (folder: string, activation: string) => void;
   onForget: (folder: string) => void;
 }
 
@@ -816,9 +824,10 @@ function BackupSection({
   onRename,
   onRetry,
   onForget,
+  onConfirmFolder,
 }: BackupSectionProps) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const title = t(SECTION_TITLE_KEYS[section.kind]);
   const reachable = section.status === "ok";
   const selectLabel = t("modal.backup.select_section", { section: title });
@@ -862,9 +871,27 @@ function BackupSection({
       {section.device ? (
         <p className="mt-0.5 text-xs text-on-surface-variant">
           {t("modal.backup.folder.written_by", {
-            device: deviceName(section.device.id, section.device.system, osNames, t),
+            device: deviceName(section.device.id, section.device.system, deviceRegistry, t),
           })}
         </p>
+      ) : null}
+      {section.confirmFolder && section.folder ? (
+        <div className="my-2 grid gap-2 rounded-lg border border-outline-variant p-3 text-sm">
+          <p className="break-all">
+            {t("modal.backup.folder.confirm_hint", { path: section.folder })}
+          </p>
+          <Button
+            disabled={busy}
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              if (section.folder && section.confirmFolder)
+                onConfirmFolder(section.folder, section.confirmFolder);
+            }}
+          >
+            {t("modal.backup.folder.confirm")}
+          </Button>
+        </div>
       ) : null}
       {section.kind === "other" ? (
         <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
@@ -882,6 +909,18 @@ function BackupSection({
         <div className="mt-2 rounded-lg border border-outline-variant/30 px-3 py-2">
           <p className="text-sm text-on-error-container" role="alert">
             {t(`folder_list.status.${section.status}`)}
+            {section.device &&
+            section.folder &&
+            accountMarker(section.device.system, section.folder)
+              ? " " +
+                t(
+                  accountMarker(section.device.system, section.folder) === "media"
+                    ? "folder_list.media_hint"
+                    : "folder_list.home_hint",
+                ) +
+                " " +
+                t("folder_list.retry_original")
+              : null}
           </p>
           <p className="mt-0.5 text-xs text-on-surface-variant">
             {t("modal.backup.folder.forget_hint")}

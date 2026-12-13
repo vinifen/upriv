@@ -4,9 +4,13 @@ import { Button, ContentSkeleton, Modal } from "@/components/ui";
 import { useAppSettingsContext } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
 import { APP_VERSION, getAppVersion, getSessionAppVersion } from "@/lib";
-import { useDeviceService, useTooNew, useVaultRootService } from "@/platform/services";
+import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 import { buildSystemInfoSections, type VaultGroup, type VaultListItem } from "@upriv/shared";
-import { useOsNames, useSystemInfoData, useVaultRootIntegrityClose } from "@upriv/shared/react";
+import {
+  useDeviceRegistry,
+  useSystemInfoData,
+  useDataFolderIntegrityClose,
+} from "@upriv/shared/react";
 import { InfoFieldList } from "./InfoFieldList";
 
 interface SystemInfoModalProps {
@@ -18,10 +22,10 @@ interface SystemInfoModalProps {
 
 export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoModalProps) {
   const { t } = useTranslation();
-  const { settings, showHiddenVaultsSession, reportVaultRootIntegrityFailure } =
+  const { settings, showHiddenVaultsSession, reportDataFolderIntegrityFailure } =
     useAppSettingsContext();
   const showHiddenVaults = settings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
-  const vaultRootService = useVaultRootService();
+  const dataFolderService = useDataFolderService();
   const deviceService = useDeviceService();
 
   const getVersion = useCallback(async () => {
@@ -38,15 +42,15 @@ export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoMod
     vaults,
     groups,
     settings,
-    vaultRootService,
+    dataFolderService,
     deviceService,
-    osNames: useOsNames(),
+    deviceRegistry: useDeviceRegistry(),
     tooNew: useTooNew(),
     getVersion,
     showHiddenVaults,
   });
 
-  useVaultRootIntegrityClose(open, loadFailure, reportVaultRootIntegrityFailure, onClose);
+  useDataFolderIntegrityClose(open, loadFailure, reportDataFolderIntegrityFailure, onClose);
 
   const sections = useMemo(() => {
     if (!snapshot) return [];

@@ -54,19 +54,45 @@ pub struct DeadBlobSpan {
 /// Sealed inside the encrypted index so an edit to unauthenticated
 /// `config.toml` or `settings.toml` cannot turn on the unlocked folder or
 /// redirect it to an unapproved path without the user confirming after unlock.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustedUnlockedFolders {
+    /// Independent per vault and device. Never exported with public settings.
+    pub(crate) key: [u8; 32],
     /// Whether the user approved mounting an unlocked folder for an encrypted
     /// vault on this device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub encrypted: bool,
     /// Approved unlocked-folder destination keys on this device
     /// (`"beside_data_folder"` for `{data_folder}/upriv-unlocked`, or the
-    /// container path of a row).
+    /// keyed binding of a row to its group and effective container).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub paths: BTreeSet<String>,
 }
 
+impl std::fmt::Debug for TrustedUnlockedFolders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrustedUnlockedFolders")
+            .field("encrypted", &self.encrypted)
+            .field("paths", &self.paths)
+            .finish_non_exhaustive()
+    }
+}
+impl Default for TrustedUnlockedFolders {
+    fn default() -> Self {
+        let mut key = [0; 32];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut key);
+        Self {
+            key,
+            encrypted: false,
+            paths: BTreeSet::new(),
+        }
+    }
+}
+impl Drop for TrustedUnlockedFolders {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
+    }
+}
 impl TrustedUnlockedFolders {
     pub fn is_empty(&self) -> bool {
         !self.encrypted && self.paths.is_empty()
@@ -2211,10 +2237,10 @@ mod tests {
         use super::super::{VaultPlainFiles, VaultStorageMode};
         let file = concat!(
             r#"{"saves":3,"#,
-            r#""storage":{"mode":"upriv_plain","plain_files":"whole"},"nodes":[]}"#,
+            r#""storage":{"mode":"plain_text","plain_files":"whole"},"nodes":[]}"#,
         );
         let mut index = decode_index(file.as_bytes()).unwrap();
-        assert_eq!(index.storage.mode, VaultStorageMode::UprivPlain);
+        assert_eq!(index.storage.mode, VaultStorageMode::PlainText);
         assert_eq!(index.storage.plain_files, VaultPlainFiles::Whole);
         assert_eq!(encode_index(&index).unwrap(), file.as_bytes());
 
@@ -2252,7 +2278,7 @@ mod tests {
         super::super::create_empty_store(&dir, b"storage-ok", crate::test_support::FAST_KDF)
             .unwrap();
         let mut opened = super::super::open_store(&dir, b"storage-ok").unwrap();
-        opened.index.storage.mode = super::super::VaultStorageMode::UprivPlain;
+        opened.index.storage.mode = super::super::VaultStorageMode::PlainText;
         save_sealed_index(&dir, &opened.keys, &mut opened.index, PreviousCopies::Keep).unwrap();
         let again = super::super::open_store(&dir, b"storage-ok").unwrap();
         assert!(again.index.storage.is_plain());

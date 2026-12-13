@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
 import { exportFolderIssue } from "@upriv/shared";
-import { useVaultRootService } from "@/platform/services";
+import { useDataFolderService } from "@/platform/services";
 
 /**
  * A folder an export writes into. Desktop folders hold no grant, so this is a
@@ -35,7 +35,7 @@ export interface ExportFolder {
  * picker. A pick that answers after `cancelPick` is dropped.
  */
 export function useExportFolder(pickerTitle: string): ExportFolder {
-  const vaultRoot = useVaultRootService();
+  const dataFolder = useDataFolderService();
   const [path, setPathState] = useState("");
   const [picking, setPicking] = useState(false);
   const [pickFailed, setPickFailed] = useState(false);
@@ -59,7 +59,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
       const gen = pickGen.current;
       setPicking(true);
       setPickFailed(false);
-      void vaultRoot
+      void dataFolder
         .pickFolder(pathRef.current.trim() || null, pickerTitle)
         .then((picked) => {
           const folder = picked?.trim();
@@ -75,7 +75,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
           setPicking(false);
         });
     },
-    [pickerTitle, vaultRoot],
+    [pickerTitle, dataFolder],
   );
 
   const chooseIfMissing = useCallback(

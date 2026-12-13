@@ -11,7 +11,7 @@ export function vaultSettingsFixture(
     clipboard?: Partial<VaultSettingsConfig["clipboard"]>;
   } = {},
 ): VaultSettingsConfig {
-  const storageMode = overrides.storageMode ?? "encrypted_dir";
+  const storageMode = overrides.storageMode ?? "encrypted";
   return {
     vault: {
       id: "demo",

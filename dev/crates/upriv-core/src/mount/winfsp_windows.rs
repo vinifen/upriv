@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use crate::error::{Result, UprivError};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::with_open_session;
 use crate::store::{
     file_name, is_reserved_logical, parent_logical, to_ui_path, VAULT_FS_MAX_INLINE_BYTES,
@@ -596,7 +596,7 @@ struct Opened {
 }
 
 struct EncryptedFs {
-    root: VaultRoot,
+    root: DataFolder,
     vault_id: String,
     /// The descriptor every file and folder answers ([`owner_only_descriptor`]).
     security: Vec<u8>,
@@ -1632,7 +1632,7 @@ fn owner_only_descriptor() -> std::io::Result<Vec<u8>> {
 }
 
 pub(super) fn spawn(
-    root: VaultRoot,
+    root: DataFolder,
     vault_id: String,
     mount_point: PathBuf,
 ) -> Result<MountedVault> {

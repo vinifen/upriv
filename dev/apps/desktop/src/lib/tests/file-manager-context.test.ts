@@ -13,7 +13,7 @@ import {
 
 /** The fields the file manager reads from a list row. */
 function openVault(id: string, displayName: string): VaultListItem {
-  return { id, displayName, session: "open", storageMode: "encrypted_dir" } as VaultListItem;
+  return { id, displayName, session: "open", storageMode: "encrypted" } as VaultListItem;
 }
 
 const notes = openVault("notes", "Notes");

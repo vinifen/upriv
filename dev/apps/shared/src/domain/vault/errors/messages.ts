@@ -54,6 +54,8 @@ export const VAULT_ERROR_I18N_KEYS = {
   password_unchanged: "vault.change_password.same_as_current",
   kdf_unchanged: "vault.change_kdf.same_as_current",
   storage_unchanged: "vault.change_storage.same_as_current",
+  plain_export_recovery_unavailable: "error.plain_export_recovery_unavailable",
+  account_folder_unknown: "error.account_folder_unknown",
   export_destination_reserved: "error.export_destination_reserved",
   backup_in_use: "error.backup_in_use",
   folder_list_invalid: "error.folder_list_invalid",

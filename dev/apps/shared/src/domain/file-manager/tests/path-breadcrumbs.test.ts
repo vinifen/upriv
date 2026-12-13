@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { breadcrumbShrink, pathBreadcrumbs } from "../pathBreadcrumbs";
 
 describe("pathBreadcrumbs", () => {
-  it("starts with the vault name and follows the path from the vault root", () => {
+  it("starts with the vault name and follows the path from the vault's top folder", () => {
     expect(pathBreadcrumbs("Personal", "/notes/bank/pins.md")).toEqual([
       "Personal",
       "notes",

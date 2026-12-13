@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { exportFolderIssue } from "@upriv/shared";
 import { createPickedFolderHold } from "@/lib/pickedFolderHold";
-import { usePickedFolderGrants, useVaultRootService } from "@/platform/services";
+import { usePickedFolderGrants, useDataFolderService } from "@/platform/services";
 
 /**
  * A folder an export writes into. A phone folder comes from the picker only:
@@ -34,7 +34,7 @@ export interface ExportFolder {
  * the picker.
  */
 export function useExportFolder(pickerTitle: string): ExportFolder {
-  const vaultRoot = useVaultRootService();
+  const dataFolder = useDataFolderService();
   const grants = usePickedFolderGrants();
   const [hold] = useState(() => createPickedFolderHold(grants));
   const [path, setPath] = useState("");
@@ -56,7 +56,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
       const gen = pickGen.current;
       setPicking(true);
       setPickFailed(false);
-      void vaultRoot
+      void dataFolder
         .pickFolder(hold.held(), pickerTitle)
         .then((picked) => {
           const folder = picked?.trim();
@@ -77,7 +77,7 @@ export function useExportFolder(pickerTitle: string): ExportFolder {
           setPicking(false);
         });
     },
-    [hold, pickerTitle, vaultRoot],
+    [hold, pickerTitle, dataFolder],
   );
 
   const chooseIfMissing = useCallback(

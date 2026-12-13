@@ -16,7 +16,7 @@ import { VaultRow } from "../VaultRow";
 const VAULT: VaultListItem = {
   id: "notes",
   displayName: "Notes",
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   session: null,
   lastAccessedWhen: "never",
   lastAccessedAt: "",

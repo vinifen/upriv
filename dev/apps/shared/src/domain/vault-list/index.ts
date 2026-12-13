@@ -64,6 +64,7 @@ export {
   vaultCanExport,
   vaultExportFilename,
   vaultExportMenuShown,
+  plainZipDestinationAvailable,
   vaultExportPending,
   vaultExportToast,
 } from "./export";

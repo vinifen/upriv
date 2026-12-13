@@ -53,7 +53,7 @@ pub struct OpenSession {
     /// Where the attach of `mount` stands.
     #[zeroize(skip)]
     pub attach: AttachState,
-    /// The plain-file folder of an open `upriv_plain` vault.
+    /// The plain-file folder of an open `plain_text` vault.
     #[zeroize(skip)]
     pub(crate) plain: Option<crate::vault::PlainSession>,
     /// Process lockfile; released when the session is dropped.
@@ -226,7 +226,7 @@ static VAULT_DIR_GATES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes vault folder create + deep rename (slug alloc / `fs::rename`).
 static VAULT_REGISTRY_GATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-/// Data folders being copied into a zip, keyed by vault-root. One export per
+/// Data folders being copied into a zip, keyed by data folder. One export per
 /// folder at a time.
 static DATA_FOLDER_EXPORTS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -438,7 +438,7 @@ pub fn ensure_vault_session_closed(vault_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Refuse vault-root switch while any vault is open, mid-close, held for
+/// Refuse data folder switch while any vault is open, mid-close, held for
 /// export / a password or Unlock effort change / open / create, Argon2 is in
 /// flight, or the data folder is being exported.
 ///
@@ -567,7 +567,7 @@ pub fn is_data_folder_export_running() -> bool {
 /// data folder at `root` may still copy: a new vault folder, or a backup delete or pin.
 pub(crate) fn ensure_data_folder_export_idle(root: &Path) -> Result<()> {
     if lock_table(&DATA_FOLDER_EXPORTS).contains(root) {
-        return Err(UprivError::DataFolderExportBusy);
+        return Err(UprivError::DataFolderExporting);
     }
     Ok(())
 }
@@ -580,7 +580,7 @@ pub(crate) struct DataFolderExportGuard {
 impl DataFolderExportGuard {
     pub(crate) fn enter(root: &Path) -> Result<Self> {
         if !lock_table(&DATA_FOLDER_EXPORTS).insert(root.to_path_buf()) {
-            return Err(UprivError::DataFolderExportBusy);
+            return Err(UprivError::DataFolderExporting);
         }
         Ok(Self {
             root: root.to_path_buf(),

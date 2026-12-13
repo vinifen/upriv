@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::config::{known_vault_ids, save_vault_config, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::{display_name_to_vault_id, VaultRoot};
+use crate::paths::{display_name_to_vault_id, DataFolder};
 use crate::session::{with_vault_dir_lock, Job, JobKind};
 use crate::store::{content_hash_hex, load_header, VaultStorage, INDEX_DIR_NAME};
 
@@ -42,7 +42,7 @@ pub(crate) fn map_archive_open_error(path: &Path, error: std::io::Error) -> Upri
 }
 
 /// Missing, denied, or `O_NOFOLLOW` rejected by Android FUSE (Downloads).
-/// Those are the chosen archive, not the vault-root data folder (`io_error`).
+/// Those are the chosen archive, not the data folder (`io_error`).
 fn archive_open_unreadable(error: &std::io::Error) -> bool {
     if matches!(
         error.kind(),
@@ -64,7 +64,7 @@ fn archive_open_unreadable(error: &std::io::Error) -> bool {
     }
 }
 
-fn prepare_imported_id(root: &VaultRoot, config: &mut VaultConfig) -> Result<String> {
+fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<String> {
     config.vault.display_name = crate::config::vault_config::normalize_and_validate_display_name(
         &config.vault.display_name,
     )?;
@@ -88,7 +88,7 @@ fn prepare_imported_id(root: &VaultRoot, config: &mut VaultConfig) -> Result<Str
 /// copy the source carried beside it, whatever `config` says. A copy that
 /// disagrees with the sealed value meets a reset at the first open.
 fn materialize_imported_store(
-    root: &VaultRoot,
+    root: &DataFolder,
     mut config: VaultConfig,
     carried: VaultStorage,
     job: &Job,
@@ -135,6 +135,7 @@ fn materialize_imported_store(
         }
         created
     })?;
+    crate::config::app_settings::reconcile_devices(root);
     log_event(LogLevel::Info, "vault_imported", &[("id", id.as_str())]);
     Ok(id)
 }
@@ -142,7 +143,7 @@ fn materialize_imported_store(
 /// Create a new vault whose `store/` is a ciphertext copy of the zip payload,
 /// as the job `job_id`.
 pub fn import_store_zip(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     zip_bytes: &[u8],
     job_id: &str,
@@ -158,7 +159,7 @@ pub fn import_store_zip(
 
 /// Same as [`import_store_zip`], reading the archive from disk one entry at a time.
 fn import_store_zip_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     zip_path: &Path,
     job: &Job,
@@ -177,7 +178,7 @@ fn import_store_zip_path(
 /// tree. A folder carries no settings Upriv reads, so its copy of the storage
 /// value is the default.
 fn import_store_tree(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     src: &Path,
     job: &Job,
@@ -262,7 +263,7 @@ fn store_zip_settings<R: Read + Seek>(reader: R) -> Result<StoreZipSettings> {
 /// locator. A missing `config.toml`, or one that does not read, is no
 /// settings. `FileTooNew` when a header file of its store is a newer
 /// Upriv's: no vault is made from it.
-pub fn read_import_zip_settings(root: &VaultRoot, archive_path: &str) -> Result<StoreZipSettings> {
+pub fn read_import_zip_settings(root: &DataFolder, archive_path: &str) -> Result<StoreZipSettings> {
     // A backup is held while its settings are read, as for a create from it.
     let (_reading, zip_path) = if let Some((id, key)) = parse_backup_import_path(archive_path) {
         let (reading, zip) = hold_backup_zip(root, &id, &key)?;
@@ -286,7 +287,7 @@ pub fn read_import_zip_bytes_settings(zip_bytes: &[u8]) -> Result<StoreZipSettin
 /// Unpack the backup `key` of `source_vault_id` into a new vault. The zip is
 /// held for the whole copy, so no delete overwrites it while it is read.
 fn import_from_backup(
-    root: &VaultRoot,
+    root: &DataFolder,
     source_vault_id: &str,
     key: &str,
     config: VaultConfig,
@@ -299,7 +300,7 @@ fn import_from_backup(
 /// Zip file, ciphertext directory, or in-root backup locator
 /// (`vaults/<id>/backups/<key>`, the backup's key), as the job `job_id`.
 pub fn import_store_from_archive_path(
-    root: &VaultRoot,
+    root: &DataFolder,
     config: VaultConfig,
     archive_path: &str,
     job_id: &str,
@@ -331,7 +332,7 @@ mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
     use crate::test_support::FAST_KDF;
-    use crate::test_support::{test_job_id, vault_root_with};
+    use crate::test_support::{data_folder_with, test_job_id};
     use crate::vault::{close_vault, create_vault, list_backups, open_vault};
 
     fn sample_config(id: &str, name: &str) -> VaultConfig {
@@ -342,7 +343,7 @@ id = "{id}"
 display_name = "{name}"
 order = 1
 [storage]
-mode = "encrypted_dir"
+mode = "encrypted"
 "#
         ))
         .expect("config")
@@ -394,7 +395,7 @@ mode = "encrypted_dir"
         use std::cell::RefCell;
         use std::rc::Rc;
 
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -457,7 +458,7 @@ mode = "encrypted_dir"
     #[test]
     fn a_vault_made_from_a_store_copy_keeps_a_positions_list_for_its_index() {
         const PW: &[u8] = b"pass-word-ok";
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(&root, sample_config("notes", "Notes"), PW, FAST_KDF).unwrap();
         open_vault(&root, "notes", PW).unwrap();
         crate::vault::fs_write_file(&root, "notes", "/a.txt", b"listed").unwrap();
@@ -498,7 +499,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_from_backup_copies_ciphertext_into_new_vault() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -533,7 +534,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_damaged_blob_restores_the_rest_of_the_vault() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -599,7 +600,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_zip_rejects_relative_filename() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let err = import_store_from_archive_path(
             &root,
             sample_config("x", "X"),
@@ -612,7 +613,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_zip_rejects_missing_absolute_file() {
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         let missing = tmp.path().join("no-such.zip");
         let err = import_store_from_archive_path(
             &root,
@@ -626,7 +627,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_zip_allows_while_another_vault_is_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -654,7 +655,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_stopped_import_leaves_no_vault_and_no_record() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -688,7 +689,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_from_backup_copies_frozen_tree_while_source_is_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -714,7 +715,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn import_from_backup_allows_while_another_vault_is_open() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -746,12 +747,12 @@ mode = "encrypted_dir"
     }
 
     const PLAIN_WHOLE: VaultStorage = VaultStorage {
-        mode: crate::store::VaultStorageMode::UprivPlain,
+        mode: crate::store::VaultStorageMode::PlainText,
         plain_files: crate::store::VaultPlainFiles::Whole,
     };
 
     /// A closed plain-text vault `notes` of every file, and the store zip of it.
-    fn plain_vault_zip(root: &VaultRoot) -> Vec<u8> {
+    fn plain_vault_zip(root: &DataFolder) -> Vec<u8> {
         let mut config = sample_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
         create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
@@ -761,7 +762,7 @@ mode = "encrypted_dir"
         crate::host_fs::read(&exported.path).unwrap()
     }
 
-    fn sealed_storage(root: &VaultRoot, vault_id: &str) -> VaultStorage {
+    fn sealed_storage(root: &DataFolder, vault_id: &str) -> VaultStorage {
         crate::store::open_store(root.vault_store_dir(vault_id).unwrap(), b"pass-word-ok")
             .unwrap()
             .index
@@ -770,7 +771,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_store_zip_copy_keeps_its_sealed_value_and_takes_the_copy_it_carries() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let zip = plain_vault_zip(&root);
         let asked = sample_config("copy", "Copy");
         assert_eq!(asked.storage, VaultStorage::default());
@@ -782,7 +783,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_backup_copy_takes_the_copy_its_zip_carries() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
         config.backup.enabled = true;
@@ -847,7 +848,7 @@ mode = "encrypted_dir"
     /// the copy is made all the same.
     #[test]
     fn a_store_zip_whose_settings_do_not_read_carries_none() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -887,7 +888,7 @@ mode = "encrypted_dir"
     /// wrote are not used, and the copy is made with the wizard's.
     #[test]
     fn a_store_zip_a_newer_upriv_wrote_makes_nothing_and_its_newer_settings_are_not_used() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         create_vault(
             &root,
             sample_config("notes", "Notes"),
@@ -946,7 +947,7 @@ mode = "encrypted_dir"
 
     #[test]
     fn a_ciphertext_folder_copy_holds_the_default_copy() {
-        let (_tmp, root) = vault_root_with(&[]);
+        let (_tmp, root) = data_folder_with(&[]);
         let mut config = sample_config("notes", "Notes");
         config.storage = PLAIN_WHOLE;
         create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();

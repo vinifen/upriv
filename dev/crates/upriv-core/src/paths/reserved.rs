@@ -41,9 +41,9 @@ pub fn path_is_under_reserved_upriv_tree(candidate: &Path) -> bool {
         .any(|c| matches!(c, Component::Normal(n) if os_str_eq_ignore_ascii_case(n, ".upriv")))
 }
 
-pub(crate) fn is_content_uri(text: &str) -> bool {
-    text.len() >= "content://".len()
-        && text[.."content://".len()].eq_ignore_ascii_case("content://")
+pub fn is_content_uri(text: &str) -> bool {
+    text.get(.."content://".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("content://"))
 }
 
 /// Decoded tree and document ids. `primary:Upriv` is the data folder.

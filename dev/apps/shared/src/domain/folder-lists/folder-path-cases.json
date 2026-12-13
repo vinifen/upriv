@@ -1,5 +1,17 @@
 {
   "valid": [
+    { "system": "linux", "list": "backup", "path": "/home/usuário/Dados", "issue": null },
+    { "system": "linux", "list": "backup", "path": "~/pessoal/🔐", "issue": null },
+    { "system": "linux", "list": "backup", "path": "~", "issue": null },
+    { "system": "windows", "list": "backup", "path": "~\\Docs", "issue": null },
+    { "system": "macos", "list": "backup", "path": "~/Docs", "issue": null },
+    { "system": "android", "list": "backup", "path": "~/Docs", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup", "path": "~/../Docs", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup", "path": "~bob/a", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup", "path": "/media/~/X", "issue": null },
+    { "system": "linux", "list": "backup", "path": "/run/media/~/../X", "issue": "not_absolute" },
+    { "system": "linux", "list": "backup", "path": "~/x/.upriv/y", "issue": "reserved" },
+    { "system": "linux", "list": "backup", "path": "~/upriv-unlocked/a", "issue": "overlap" },
     { "system": "linux", "list": "unlocked", "path": "/mnt/ssd", "issue": null },
     { "system": "linux", "list": "unlocked", "path": "  /mnt/ssd/  ", "issue": null },
     { "system": "linux", "list": "unlocked", "path": "", "issue": "empty" },

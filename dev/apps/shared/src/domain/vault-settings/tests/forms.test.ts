@@ -12,8 +12,8 @@ import {
 } from "../forms";
 import { kdfChoiceFromCost } from "../kdfInput";
 
-const ENCRYPTED = { mode: "encrypted_dir", plain_files: "chosen" } as const;
-const PLAIN = { mode: "upriv_plain", plain_files: "chosen" } as const;
+const ENCRYPTED = { mode: "encrypted", plain_files: "chosen" } as const;
+const PLAIN = { mode: "plain_text", plain_files: "chosen" } as const;
 
 describe("the Storage form", () => {
   it("is dirty once the password is typed or the choice differs from the copy", () => {

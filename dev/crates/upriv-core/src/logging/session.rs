@@ -1,11 +1,11 @@
 //! Process-wide logging session (daemon / mobile FFI host).
 //!
-//! Re-opens the writer when vault-root `logs_dir` or `[logging]` settings change.
+//! Re-opens the writer when data folder `logs_dir` or `[logging]` settings change.
 //!
-//! [`log_event`] / [`ensure_logging_session`] are **no-ops** until a vault-root
+//! [`log_event`] / [`ensure_logging_session`] are **no-ops** until a data folder
 //! exists (`load_app_settings().root_path`). When the root disappears (a
 //! deleted `.upriv`, the first run), the session logger is **cleared** so a
-//! stale writer cannot `mkdir` a partial `.upriv/logs` and fake a vault-root.
+//! stale writer cannot `mkdir` a partial `.upriv/logs` and fake a data folder.
 //! Finding the data folder writes nothing, so a line logged by a read made
 //! under the settings lock never waits on that lock.
 //! Early WARN/ERROR paths may therefore only reach `eprintln` until setup —
@@ -21,7 +21,7 @@ use super::store::{self, LogFileInfo};
 use super::writer::Logger;
 use crate::config::{discover_bootstrap_root, load_app_settings, LoggingSettings};
 use crate::error::Result as CoreResult;
-use crate::paths::{data_folder_lost, VaultRoot};
+use crate::paths::{data_folder_lost, DataFolder};
 
 static SESSION: OnceLock<Mutex<SessionState>> = OnceLock::new();
 static APP_STARTED_EMITTED: AtomicBool = AtomicBool::new(false);
@@ -52,9 +52,9 @@ pub fn clear_logging_session() {
     guard.logs_dir = None;
 }
 
-/// Ensure a logger is open for the current vault-root (idempotent unless config/dir changed).
+/// Ensure a logger is open for the current data folder (idempotent unless config/dir changed).
 ///
-/// Uses on-disk `[logging]` settings. If no vault-root is available yet (or the
+/// Uses on-disk `[logging]` settings. If no data folder is available yet (or the
 /// marker vanished), clears any stale session logger and returns `Ok(None)`.
 pub fn ensure_logging_session() -> io::Result<Option<Arc<Logger>>> {
     // Tests never find a data folder to log into: `cargo test` runs inside
@@ -66,8 +66,8 @@ pub fn ensure_logging_session() -> io::Result<Option<Arc<Logger>>> {
     }
     let loaded = match load_app_settings() {
         Ok(loaded) => loaded,
-        Err(error) => {
-            eprintln!("upriv-core: load_app_settings for logging failed: {error}");
+        Err(_) => {
+            eprintln!("upriv-core: logging_settings_unavailable");
             clear_logging_session();
             return Ok(None);
         }
@@ -77,12 +77,12 @@ pub fn ensure_logging_session() -> io::Result<Option<Arc<Logger>>> {
         return Ok(None);
     };
     // Race: root may have been deleted after load — do not keep/install a writer.
-    if let Err(error) = crate::paths::validate_existing_vault_root(&root_path) {
-        eprintln!("upriv-core: vault-root no longer valid for logging: {error}");
+    if crate::paths::validate_data_folder(&root_path).is_err() {
+        eprintln!("upriv-core: logging_folder_unavailable");
         clear_logging_session();
         return Ok(None);
     }
-    let logs_dir = VaultRoot::new(root_path).logs_dir();
+    let logs_dir = DataFolder::new(root_path).logs_dir();
     install_logging_at(&logs_dir, &loaded.settings.logging)
 }
 
@@ -178,7 +178,7 @@ pub fn log_event(level: super::LogLevel, event: &str, fields: &[(&str, &str)]) {
     match ensure_logging_session() {
         Ok(Some(logger)) => logger.log(level, event, fields),
         Ok(None) => {}
-        Err(error) => eprintln!("upriv-core: ensure_logging_session failed: {error}"),
+        Err(error) => eprintln!("upriv-core: logging_session_failed {:?}", error.kind()),
     }
 }
 
@@ -192,7 +192,7 @@ fn log_with_device(event: &str, fields: &[(&str, &str)]) {
     log_event(super::LogLevel::Info, event, &all);
 }
 
-/// Emit `app_started` once per process (after a vault-root is available).
+/// Emit `app_started` once per process (after a data folder is available).
 pub fn log_app_started(source: &str) {
     if APP_STARTED_EMITTED.swap(true, Ordering::Relaxed) {
         return;
@@ -211,7 +211,10 @@ pub fn log_data_folder_ready(source: &str, path: &str) {
     if DATA_FOLDER_READY_EMITTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    log_with_device("data_folder_ready", &[("source", source), ("path", path)]);
+    let path = crate::paths::stored::stored_here(path).ok();
+    let mut fields = vec![("source", source)];
+    fields.extend(path.as_deref().map(|p| ("path", p)));
+    log_with_device("data_folder_ready", &fields);
 }
 
 /// Allow a subsequent [`log_data_folder_ready`] after a data-folder switch.
@@ -231,24 +234,28 @@ pub fn data_folder_was_ready() -> bool {
 /// captured before the switch. Do **not** route through [`log_event`] —
 /// that re-resolves the root and can open the new folder first.
 pub fn log_data_folder_leaving_on(logger: &Logger, from: &str, to: &str, source: &str) {
-    logger.info(
-        "data_folder_leaving",
-        &[("from", from), ("to", to), ("source", source)],
-    );
+    let from = crate::paths::stored::stored_here(from).ok();
+    let to = crate::paths::stored::stored_here(to).ok();
+    let mut fields = vec![("source", source)];
+    fields.extend(from.as_deref().map(|p| ("from", p)));
+    fields.extend(to.as_deref().map(|p| ("to", p)));
+    logger.info("data_folder_leaving", &fields);
     logger.flush();
 }
 
 /// Write on the **new** root after switch (also re-arms + emits `data_folder_ready`).
 pub fn log_data_folder_entered(from: &str, to: &str, source: &str) {
     reset_data_folder_ready();
-    log_with_device(
-        "data_folder_entered",
-        &[("from", from), ("to", to), ("source", source)],
-    );
+    let a = crate::paths::stored::stored_here(from).ok();
+    let b = crate::paths::stored::stored_here(to).ok();
+    let mut fields = vec![("source", source)];
+    fields.extend(a.as_deref().map(|p| ("from", p)));
+    fields.extend(b.as_deref().map(|p| ("to", p)));
+    log_with_device("data_folder_entered", &fields);
     log_data_folder_ready(source, to);
 }
 
-/// List log files for the active vault-root.
+/// List log files for the active data folder.
 ///
 /// Empty only when the root is valid but has no files, or true pre-ready bootstrap.
 /// Mid-session missing/corrupt root → [`crate::error::UprivError`] A/B (not `Ok([])`).
@@ -296,7 +303,7 @@ pub fn delete_session_log_files(filenames: &[String]) -> CoreResult<()> {
 mod tests {
     use super::*;
     use crate::error::UprivError;
-    use crate::paths::{initialize_vault_root, ENV_LOCK};
+    use crate::paths::{initialize_data_folder, ENV_LOCK};
 
     #[test]
     fn list_bootstrap_without_ready_is_empty() {
@@ -305,12 +312,12 @@ mod tests {
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
 
         let files = list_session_log_files().unwrap();
         assert!(files.is_empty());
 
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
 
     #[test]
@@ -320,8 +327,8 @@ mod tests {
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
-        initialize_vault_root(home.path()).unwrap();
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
+        initialize_data_folder(home.path()).unwrap();
 
         assert!(list_session_log_files().unwrap().is_empty());
         log_data_folder_ready("test", home.path().to_str().unwrap_or(""));
@@ -330,13 +337,13 @@ mod tests {
 
         let err = list_session_log_files().unwrap_err();
         assert!(
-            matches!(err, UprivError::VaultRootNotFound(_)),
-            "expected VaultRootNotFound after deleting .upriv, got {err:?}"
+            matches!(err, UprivError::DataFolderNotFound(_)),
+            "expected DataFolderNotFound after deleting .upriv, got {err:?}"
         );
 
         reset_data_folder_ready();
         clear_logging_session();
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
 
     #[test]
@@ -346,7 +353,7 @@ mod tests {
             DataFolderPlace,
         };
         use crate::folder_list::{DeviceGroup, Row, Selection};
-        use crate::paths::{resolve_vault_root, ResolveVaultRoot, ResolveVaultRootOptions};
+        use crate::paths::{resolve_data_folder, ResolveDataFolder, ResolveDataFolderOptions};
 
         let _guard = ENV_LOCK.lock().unwrap();
         reset_data_folder_ready();
@@ -354,8 +361,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let usb = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
-        initialize_vault_root(usb.path()).unwrap();
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
+        initialize_data_folder(usb.path()).unwrap();
         let device = crate::device::this_device();
         let mut list = DataFolderList::default();
         list.devices.0.insert(
@@ -378,21 +385,21 @@ mod tests {
 
         let err = list_session_log_files().unwrap_err();
         assert!(
-            matches!(err, UprivError::VaultRootNotFound(_)),
-            "expected VaultRootNotFound after deleting .upriv, got {err:?}"
+            matches!(err, UprivError::DataFolderNotFound(_)),
+            "expected DataFolderNotFound after deleting .upriv, got {err:?}"
         );
         let kept = load_data_folder_list(home.path()).unwrap();
         assert!(
             matches!(selected_place(&kept, device), DataFolderPlace::Row(row) if row.number == 1)
         );
         assert!(matches!(
-            resolve_vault_root(ResolveVaultRootOptions::default()).unwrap(),
-            ResolveVaultRoot::SelectedFailed { .. }
+            resolve_data_folder(ResolveDataFolderOptions::default()).unwrap(),
+            ResolveDataFolder::SelectedFailed { .. }
         ));
 
         reset_data_folder_ready();
         clear_logging_session();
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
 
     #[test]
@@ -402,8 +409,8 @@ mod tests {
         clear_logging_session();
         let home = tempfile::tempdir().unwrap();
         std::env::remove_var("APPIMAGE");
-        std::env::set_var("UPRIV_DEFAULT_ROOT_ANCHOR", home.path());
-        initialize_vault_root(home.path()).unwrap();
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
+        initialize_data_folder(home.path()).unwrap();
         let logs = home.path().join(".upriv").join("logs");
         let settings = crate::config::AppSettings::default().logging;
         install_logging_at(&logs, &settings).unwrap();
@@ -428,6 +435,6 @@ mod tests {
 
         reset_data_folder_ready();
         clear_logging_session();
-        std::env::remove_var("UPRIV_DEFAULT_ROOT_ANCHOR");
+        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
     }
 }

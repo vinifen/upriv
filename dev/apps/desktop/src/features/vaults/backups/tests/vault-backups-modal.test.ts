@@ -62,7 +62,7 @@ const ON_DRIVE = backupEntry("20260103000000", {
 
 // The same service objects on every render, as the app's context gives them.
 const services = vi.hoisted(() => ({
-  vaultRoot: {} as { pickFolder?: unknown },
+  dataFolder: {} as { pickFolder?: unknown },
   backups: {
     listBackups: async (): Promise<unknown> => ({ sections: [] }),
     renameBackup: async (..._args: unknown[]): Promise<unknown> => null,
@@ -76,7 +76,7 @@ const services = vi.hoisted(() => ({
     errorText: () => "",
   },
 }));
-services.vaultRoot.pickFolder = pickFolder;
+services.dataFolder.pickFolder = pickFolder;
 services.backups.listBackups = async () => BOTH;
 
 /** What the window lists from now on. */
@@ -99,14 +99,14 @@ vi.mock("@/i18n", () => ({
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));
 vi.mock("@/platform/services", () => ({
   useBackupService: () => services.backups,
-  useVaultRootService: () => services.vaultRoot,
+  useDataFolderService: () => services.dataFolder,
 }));
 
 const vault: VaultListItem = {
   id: "notes",
   displayName: "Notes",
   session: null,
-  storageMode: "encrypted_dir",
+  storageMode: "encrypted",
   lastAccessedWhen: "just now",
   lastAccessedAt: "2026-06-01T12:00:00.000Z",
 };

@@ -37,7 +37,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use crate::config::{load_vault_config, VaultClipboardSection};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
-use crate::paths::VaultRoot;
+use crate::paths::DataFolder;
 use crate::session::with_open_session;
 
 /// Default time before a password copy is cleared from the clipboard (120 s).
@@ -565,7 +565,7 @@ fn clear_mark_bounded(
 ///
 /// The text is neither kept nor logged. Answers `vault_not_open` for a vault
 /// that is not open, and `clipboard_unavailable` where no bridge is set.
-pub fn write_for_vault(root: &VaultRoot, vault_id: &str, text: &str) -> Result<()> {
+pub fn write_for_vault(root: &DataFolder, vault_id: &str, text: &str) -> Result<()> {
     let vault_dir = root.vault_dir(vault_id)?;
     with_open_session(&vault_dir, |session| {
         let cfg = load_vault_config(&vault_dir)
@@ -766,7 +766,7 @@ pub(crate) static CLIPBOARD_TEST_LOCK: Mutex<()> = Mutex::new(());
 mod tests {
     use super::*;
     use crate::config::{load_vault_config, save_vault_config};
-    use crate::test_support::{quiet_config, vault_root_with, FAST_KDF};
+    use crate::test_support::{data_folder_with, quiet_config, FAST_KDF};
     use crate::vault::{close_vault, close_vault_now, create_vault, open_vault};
     use std::sync::MutexGuard;
 
@@ -860,7 +860,7 @@ mod tests {
 
     /// A data folder with the open vaults `ids`, and a fake clipboard set as
     /// the bridge until the returned [`BridgeSet`] drops.
-    fn open_vaults(ids: &[&str]) -> (BridgeSet, Arc<FakeClipboard>, tempfile::TempDir, VaultRoot) {
+    fn open_vaults(ids: &[&str]) -> (BridgeSet, Arc<FakeClipboard>, tempfile::TempDir, DataFolder) {
         let set = BridgeSet(
             CLIPBOARD_TEST_LOCK
                 .lock()
@@ -869,7 +869,7 @@ mod tests {
         reset_clipboard_for_test();
         let clipboard = Arc::new(FakeClipboard::default());
         set_bridge(clipboard.clone());
-        let (tmp, root) = vault_root_with(&[]);
+        let (tmp, root) = data_folder_with(&[]);
         for id in ids {
             create_vault(&root, quiet_config(id, id), PW, FAST_KDF).unwrap();
             open_vault(&root, id, PW).unwrap();
@@ -1018,7 +1018,7 @@ mod tests {
         let (_set, clipboard) = setup_bridge_only();
         write_sensitive_password("pw-1", 30).unwrap();
         let dir = tempfile::tempdir().unwrap();
-        crate::paths::initialize_vault_root(dir.path()).unwrap();
+        crate::paths::initialize_data_folder(dir.path()).unwrap();
         let mut settings = crate::config::AppSettings::default();
         settings.passwords.clipboard_clear_seconds = 300;
         crate::config::save_app_settings_at(

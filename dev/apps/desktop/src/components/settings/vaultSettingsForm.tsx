@@ -46,7 +46,7 @@ import { useDataFolderPath, useFolderStatuses } from "@upriv/shared/react";
 import { FolderList, StatusLine } from "@/components/folder-list";
 import { useOptionalPasswordSettings } from "@/features/system/settings";
 import { useTranslation } from "@/i18n";
-import { useFolderListService, useVaultRootService } from "@/platform/services";
+import { useFolderListService, useDataFolderService } from "@/platform/services";
 import { IntegerInput } from "./IntegerInput";
 import { UnlockedFolderDriverNotice, useUnlockedFolderDriver } from "./unlockedFolderDriver";
 
@@ -293,21 +293,21 @@ export function VaultSettingsStorageSection({
         <div role="radiogroup" aria-label={t("modal.storage.field.mode")} className="grid gap-2">
           <PolicyRadioOption
             groupName={storageModeGroup}
-            value="encrypted_dir"
-            checked={config.mode === "encrypted_dir"}
+            value="encrypted"
+            checked={config.mode === "encrypted"}
             disabled={disabled}
-            title={t("modal.storage.option.encrypted_dir")}
-            description={t("modal.storage.option.encrypted_dir_desc")}
+            title={t("modal.storage.option.encrypted")}
+            description={t("modal.storage.option.encrypted_desc")}
             badge="recommended"
-            onSelect={() => onChange({ mode: "encrypted_dir" })}
+            onSelect={() => onChange({ mode: "encrypted" })}
           />
           <PolicyRadioOption
             groupName={storageModeGroup}
-            value="upriv_plain"
-            checked={config.mode === "upriv_plain"}
+            value="plain_text"
+            checked={config.mode === "plain_text"}
             disabled={disabled}
-            title={t("modal.storage.option.upriv_plain")}
-            description={t("modal.storage.option.upriv_plain_desc")}
+            title={t("modal.storage.option.plain_text")}
+            description={t("modal.storage.option.plain_text_desc")}
             badge="not-recommended"
             tone="less-secure"
             footer={
@@ -322,19 +322,17 @@ export function VaultSettingsStorageSection({
                 {plainNote}
               </div>
             }
-            onSelect={() => onChange({ mode: "upriv_plain" })}
+            onSelect={() => onChange({ mode: "plain_text" })}
           />
         </div>
       </SettingsField>
-      {config.mode === "encrypted_dir" ? (
+      {config.mode === "encrypted" ? (
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("warning.encrypted_dir_ram")}
+          {t("warning.encrypted_ram")}
         </p>
       ) : null}
-      {config.mode === "upriv_plain" ? (
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          {t("warning.upriv_plain")}
-        </p>
+      {config.mode === "plain_text" ? (
+        <p className="text-xs leading-relaxed text-on-surface-variant">{t("warning.plain_text")}</p>
       ) : null}
     </SettingsFormGrid>
   );
@@ -378,10 +376,10 @@ export function useRowStatuses<F extends string>(
 /** Where the folder picker of a list starts on this computer. */
 export function usePickFolder() {
   const { t } = useTranslation();
-  const vaultRoot = useVaultRootService();
+  const dataFolder = useDataFolderService();
   return useCallback(
-    (start: string | null) => vaultRoot.pickFolder(start, t("folder_list.action.browse")),
-    [t, vaultRoot],
+    (start: string | null) => dataFolder.pickFolder(start, t("folder_list.action.browse")),
+    [t, dataFolder],
   );
 }
 
@@ -391,11 +389,11 @@ export function usePickFolder() {
  * vault's, for `null`). `null` until the data folder in use answers.
  */
 export function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
-  const dataFolder = useDataFolderPath(useVaultRootService(), useTranslation().locale);
-  if (!here || !dataFolder) return { beside: null, dataFolderBackups: null };
+  const dataFolderPath = useDataFolderPath(useDataFolderService(), useTranslation().locale);
+  if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null };
   return {
-    beside: besideFolder(here.system, dataFolder),
-    dataFolderBackups: dataFolderBackupsFolder(here.system, dataFolder, vaultId),
+    beside: besideFolder(here.system, dataFolderPath),
+    dataFolderBackups: dataFolderBackupsFolder(here.system, dataFolderPath, vaultId),
   };
 }
 

@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::config::{serialize_settings_toml_str, AppSettings};
 use crate::error::{Result, UprivError};
-use crate::paths::{VaultRoot, VAULT_ROOT_SETTINGS_REL};
+use crate::paths::{DataFolder, DATA_FOLDER_SETTINGS_REL};
 
 /// Preferences a new data folder's `settings.toml` starts with. Applied only
 /// when a data folder is made, or its missing settings are written again;
@@ -24,7 +24,7 @@ use crate::paths::{VaultRoot, VAULT_ROOT_SETTINGS_REL};
 /// (theme selector on Gate, high-contrast, etc.) without renaming the setup
 /// APIs: the wire and API shape stay the same.
 #[derive(Debug, Clone, Default)]
-pub struct VaultRootBootstrapPrefs {
+pub struct DataFolderBootstrapPrefs {
     /// UI locale (`en` | `pt-BR` | `es`). `None` / empty / whitespace-only →
     /// keep the built-in `"en"` default.
     pub locale: Option<String>,
@@ -100,19 +100,19 @@ fn content_of(dir: &Path) -> Result<DataFolderContent> {
 
 /// Check that `dir` is a data folder: its `.upriv` is a folder. Reads no
 /// file and writes nothing. Missing, or an entry that is not a folder, is
-/// [`UprivError::VaultRootNotFound`].
-pub fn validate_existing_vault_root(dir: impl AsRef<Path>) -> Result<()> {
+/// [`UprivError::DataFolderNotFound`].
+pub fn validate_data_folder(dir: impl AsRef<Path>) -> Result<()> {
     let dir = dir.as_ref();
     match content_of(dir)? {
         DataFolderContent::Valid => Ok(()),
-        _ => Err(UprivError::VaultRootNotFound(
-            dir.join(VAULT_ROOT_SETTINGS_REL),
+        _ => Err(UprivError::DataFolderNotFound(
+            dir.join(DATA_FOLDER_SETTINGS_REL),
         )),
     }
 }
 
 /// What `dir` holds, as a folder list row shows it.
-pub fn inspect_vault_root_at(dir: impl AsRef<Path>) -> DataFolderContent {
+pub fn inspect_data_folder_at(dir: impl AsRef<Path>) -> DataFolderContent {
     content_of(dir.as_ref()).unwrap_or(DataFolderContent::Unreadable)
 }
 
@@ -125,10 +125,10 @@ fn ensure_standard_dirs(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Result of [`open_or_initialize_vault_root`].
+/// Result of [`open_or_initialize_data_folder`].
 #[derive(Debug)]
-pub struct OpenedVaultRoot {
-    pub root: VaultRoot,
+pub struct OpenedDataFolder {
+    pub root: DataFolder,
     /// True when this call made `.upriv`.
     pub created: bool,
 }
@@ -137,81 +137,81 @@ pub struct OpenedVaultRoot {
 /// `.upriv`. A data folder whose `settings.toml` is missing or quarantined
 /// gets its defaults, from `prefs`; one whose settings read is not written.
 /// An entry named `.upriv` that is not a folder is
-/// [`UprivError::VaultRootUnrecognized`], and nothing is written.
-pub fn open_or_initialize_vault_root(
+/// [`UprivError::DataFolderUnrecognized`], and nothing is written.
+pub fn open_or_initialize_data_folder(
     dir: impl AsRef<Path>,
-    prefs: Option<&VaultRootBootstrapPrefs>,
-) -> Result<OpenedVaultRoot> {
+    prefs: Option<&DataFolderBootstrapPrefs>,
+) -> Result<OpenedDataFolder> {
     let dir = dir.as_ref();
     match entry_kind_or_absent(&dir.join(".upriv"))? {
         Some(crate::host_fs::EntryKind::Dir) => {
             ensure_standard_dirs(dir)?;
-            let root = VaultRoot::discover(dir)?;
+            let root = DataFolder::discover(dir)?;
             crate::config::write_missing_settings(root.root(), prefs)?;
-            Ok(OpenedVaultRoot {
+            Ok(OpenedDataFolder {
                 root,
                 created: false,
             })
         }
-        None => Ok(OpenedVaultRoot {
-            root: initialize_vault_root_with_bootstrap(dir, prefs)?,
+        None => Ok(OpenedDataFolder {
+            root: initialize_data_folder_with_bootstrap(dir, prefs)?,
             created: true,
         }),
-        Some(_) => Err(UprivError::VaultRootUnrecognized(dir.join(".upriv"))),
+        Some(_) => Err(UprivError::DataFolderUnrecognized(dir.join(".upriv"))),
     }
 }
 
 /// Create the standard Upriv layout in `dir` and return the opened
-/// [`VaultRoot`], with the built-in `"en"` locale.
-pub fn initialize_vault_root(dir: impl AsRef<Path>) -> Result<VaultRoot> {
-    initialize_vault_root_with_bootstrap(dir, None)
+/// [`DataFolder`], with the built-in `"en"` locale.
+pub fn initialize_data_folder(dir: impl AsRef<Path>) -> Result<DataFolder> {
+    initialize_data_folder_with_bootstrap(dir, None)
 }
 
 /// Create the standard Upriv layout in `dir` and return the opened
-/// [`VaultRoot`]. A `settings.toml` that is not there yet is written from
+/// [`DataFolder`]. A `settings.toml` that is not there yet is written from
 /// `prefs`; one already there is not touched. An entry named `.upriv` that is
-/// not a folder is [`UprivError::VaultRootUnrecognized`], before anything is
+/// not a folder is [`UprivError::DataFolderUnrecognized`], before anything is
 /// written.
-pub fn initialize_vault_root_with_bootstrap(
+pub fn initialize_data_folder_with_bootstrap(
     dir: impl AsRef<Path>,
-    prefs: Option<&VaultRootBootstrapPrefs>,
-) -> Result<VaultRoot> {
+    prefs: Option<&DataFolderBootstrapPrefs>,
+) -> Result<DataFolder> {
     let dir = dir.as_ref();
     if content_of(dir)? == DataFolderContent::Unrecognized {
-        return Err(UprivError::VaultRootUnrecognized(dir.join(".upriv")));
+        return Err(UprivError::DataFolderUnrecognized(dir.join(".upriv")));
     }
     crate::host_fs::create_dir_all(dir)?;
     // Only its owner may enter a new `.upriv`; one already there keeps its mode.
     crate::host_fs::create_dir_all_private(dir.join(".upriv"))?;
 
-    let settings_path = dir.join(VAULT_ROOT_SETTINGS_REL);
+    let settings_path = dir.join(DATA_FOLDER_SETTINGS_REL);
     if !settings_path.host_is_file() {
         let text = serialize_settings_toml_str(&AppSettings::seeded(prefs))?;
         crate::paths::write_bytes_atomic(&settings_path, text.as_bytes())?;
     }
 
     ensure_standard_dirs(dir)?;
-    VaultRoot::discover(dir)
+    DataFolder::discover(dir)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::host_fs::HostFsQuery;
-    use crate::paths::{is_vault_root_marker, VaultRoot};
+    use crate::paths::{is_data_folder_marker, DataFolder};
 
     fn settings_text(dir: &Path) -> String {
-        crate::host_fs::read_to_string(dir.join(VAULT_ROOT_SETTINGS_REL)).unwrap()
+        crate::host_fs::read_to_string(dir.join(DATA_FOLDER_SETTINGS_REL)).unwrap()
     }
 
     fn write_settings(dir: &Path, text: &str) {
-        let path = dir.join(VAULT_ROOT_SETTINGS_REL);
+        let path = dir.join(DATA_FOLDER_SETTINGS_REL);
         crate::host_fs::create_dir_all(path.parent().unwrap()).unwrap();
         crate::host_fs::write(&path, text).unwrap();
     }
 
-    fn bootstrap_locale(locale: &str) -> VaultRootBootstrapPrefs {
-        VaultRootBootstrapPrefs {
+    fn bootstrap_locale(locale: &str) -> DataFolderBootstrapPrefs {
+        DataFolderBootstrapPrefs {
             locale: Some(locale.to_string()),
         }
     }
@@ -219,8 +219,8 @@ mod tests {
     #[test]
     fn initialize_creates_marker_and_dirs() {
         let dir = tempfile::tempdir().unwrap();
-        let root = initialize_vault_root(dir.path()).unwrap();
-        assert!(is_vault_root_marker(root.root()));
+        let root = initialize_data_folder(dir.path()).unwrap();
+        assert!(is_data_folder_marker(root.root()));
         assert!(root.vaults_dir().host_is_dir());
         assert!(!root.root().join("upriv-unlocked").host_exists());
         assert!(root.logs_dir().host_is_dir());
@@ -235,7 +235,7 @@ mod tests {
     fn initialize_does_not_overwrite_settings() {
         let dir = tempfile::tempdir().unwrap();
         write_settings(dir.path(), "[ui]\nlocale = \"es\"\n");
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         assert_eq!(settings_text(dir.path()), "[ui]\nlocale = \"es\"\n");
     }
 
@@ -246,26 +246,26 @@ mod tests {
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
 
         let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         assert_eq!(mode(&dir.path().join(".upriv")), 0o700);
 
         let shared = tempfile::tempdir().unwrap();
         let upriv = shared.path().join(".upriv");
         std::fs::create_dir(&upriv).unwrap();
         std::fs::set_permissions(&upriv, std::fs::Permissions::from_mode(0o755)).unwrap();
-        initialize_vault_root(shared.path()).unwrap();
+        initialize_data_folder(shared.path()).unwrap();
         assert_eq!(mode(&upriv), 0o755);
     }
 
     #[test]
     fn a_data_folder_whose_settings_read_is_opened_as_it_is() {
         let dir = tempfile::tempdir().unwrap();
-        initialize_vault_root(dir.path()).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
         let kept = format!("{}\n# kept\n", settings_text(dir.path()));
         write_settings(dir.path(), &kept);
 
         let opened =
-            open_or_initialize_vault_root(dir.path(), Some(&bootstrap_locale("pt-BR"))).unwrap();
+            open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("pt-BR"))).unwrap();
         assert!(!opened.created);
         assert_eq!(settings_text(dir.path()), kept);
     }
@@ -274,9 +274,9 @@ mod tests {
     fn a_folder_with_no_upriv_gets_one_seeded_from_the_prefs() {
         let dir = tempfile::tempdir().unwrap();
         let opened =
-            open_or_initialize_vault_root(dir.path(), Some(&bootstrap_locale("pt-BR"))).unwrap();
+            open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("pt-BR"))).unwrap();
         assert!(opened.created);
-        assert!(is_vault_root_marker(opened.root.root()));
+        assert!(is_data_folder_marker(opened.root.root()));
         assert!(settings_text(dir.path()).contains("locale = \"pt-BR\""));
     }
 
@@ -284,9 +284,9 @@ mod tests {
     fn an_upriv_folder_is_a_data_folder_whatever_it_holds() {
         let dir = tempfile::tempdir().unwrap();
         crate::host_fs::create_dir_all(dir.path().join(".upriv")).unwrap();
-        validate_existing_vault_root(dir.path()).unwrap();
-        assert_eq!(inspect_vault_root_at(dir.path()), DataFolderContent::Valid);
-        assert!(VaultRoot::discover(dir.path()).is_ok());
+        validate_data_folder(dir.path()).unwrap();
+        assert_eq!(inspect_data_folder_at(dir.path()), DataFolderContent::Valid);
+        assert!(DataFolder::discover(dir.path()).is_ok());
     }
 
     #[test]
@@ -298,7 +298,7 @@ mod tests {
                 None => crate::host_fs::create_dir_all(dir.path().join(".upriv")).unwrap(),
             }
             let opened =
-                open_or_initialize_vault_root(dir.path(), Some(&bootstrap_locale("es"))).unwrap();
+                open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("es"))).unwrap();
             assert!(!opened.created);
             assert!(settings_text(dir.path()).contains("locale = \"es\""));
             assert!(dir.path().join(".upriv/vaults").host_is_dir());
@@ -311,7 +311,7 @@ mod tests {
         crate::host_fs::create_dir_all(dir.path().join(".upriv/vaults/kept")).unwrap();
         write_settings(dir.path(), "[ui\nlocale = broken\n");
 
-        open_or_initialize_vault_root(dir.path(), Some(&bootstrap_locale("es"))).unwrap();
+        open_or_initialize_data_folder(dir.path(), Some(&bootstrap_locale("es"))).unwrap();
         assert!(settings_text(dir.path()).contains("locale = \"es\""));
         assert!(
             dir.path().join(".upriv/vaults/kept").host_is_dir(),
@@ -336,7 +336,7 @@ mod tests {
     fn settings_a_newer_upriv_wrote_are_left_as_they_are() {
         let dir = tempfile::tempdir().unwrap();
         write_settings(dir.path(), "format_version = 7\n");
-        let opened = open_or_initialize_vault_root(dir.path(), None).unwrap();
+        let opened = open_or_initialize_data_folder(dir.path(), None).unwrap();
         assert!(!opened.created);
         assert_eq!(settings_text(dir.path()), "format_version = 7\n");
     }
@@ -348,20 +348,20 @@ mod tests {
         crate::host_fs::write(&entry, b"someone else's").unwrap();
 
         assert_eq!(
-            inspect_vault_root_at(dir.path()),
+            inspect_data_folder_at(dir.path()),
             DataFolderContent::Unrecognized
         );
         assert!(matches!(
-            validate_existing_vault_root(dir.path()),
-            Err(UprivError::VaultRootNotFound(_))
+            validate_data_folder(dir.path()),
+            Err(UprivError::DataFolderNotFound(_))
         ));
         assert!(matches!(
-            open_or_initialize_vault_root(dir.path(), None),
-            Err(UprivError::VaultRootUnrecognized(_))
+            open_or_initialize_data_folder(dir.path(), None),
+            Err(UprivError::DataFolderUnrecognized(_))
         ));
         assert!(matches!(
-            initialize_vault_root(dir.path()),
-            Err(UprivError::VaultRootUnrecognized(_))
+            initialize_data_folder(dir.path()),
+            Err(UprivError::DataFolderUnrecognized(_))
         ));
         assert_eq!(crate::host_fs::read(&entry).unwrap(), b"someone else's");
     }
@@ -369,16 +369,16 @@ mod tests {
     #[test]
     fn inspect_tells_empty_from_valid() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(inspect_vault_root_at(dir.path()), DataFolderContent::Empty);
-        initialize_vault_root(dir.path()).unwrap();
-        assert_eq!(inspect_vault_root_at(dir.path()), DataFolderContent::Valid);
+        assert_eq!(inspect_data_folder_at(dir.path()), DataFolderContent::Empty);
+        initialize_data_folder(dir.path()).unwrap();
+        assert_eq!(inspect_data_folder_at(dir.path()), DataFolderContent::Valid);
     }
 
     #[test]
     fn initialize_with_bootstrap_writes_ui_locale() {
         let dir = tempfile::tempdir().unwrap();
         let prefs = bootstrap_locale("pt-BR");
-        let root = initialize_vault_root_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
+        let root = initialize_data_folder_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
         let raw = settings_text(root.root());
         assert!(
             raw.contains("locale = \"pt-BR\""),
@@ -392,10 +392,10 @@ mod tests {
         for prefs in [
             None,
             Some(bootstrap_locale("   ")),
-            Some(VaultRootBootstrapPrefs::default()),
+            Some(DataFolderBootstrapPrefs::default()),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let root = initialize_vault_root_with_bootstrap(dir.path(), prefs.as_ref()).unwrap();
+            let root = initialize_data_folder_with_bootstrap(dir.path(), prefs.as_ref()).unwrap();
             assert!(settings_text(root.root()).contains("locale = \"en\""));
         }
     }
@@ -404,7 +404,7 @@ mod tests {
     fn initialize_with_bootstrap_serializes_escaped_locale() {
         let dir = tempfile::tempdir().unwrap();
         let prefs = bootstrap_locale("en\"; rogue = \"x");
-        initialize_vault_root_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
+        initialize_data_folder_with_bootstrap(dir.path(), Some(&prefs)).unwrap();
         let loaded = crate::config::load_app_settings_at(dir.path()).unwrap();
         assert_eq!(loaded.settings.ui.locale, "en\"; rogue = \"x");
     }
@@ -415,7 +415,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink("gone", dir.path().join(".upriv")).unwrap();
         assert_eq!(
-            inspect_vault_root_at(dir.path()),
+            inspect_data_folder_at(dir.path()),
             DataFolderContent::Unrecognized
         );
     }
@@ -424,10 +424,10 @@ mod tests {
     #[test]
     fn symlinked_upriv_folder_still_validates() {
         let target = tempfile::tempdir().unwrap();
-        initialize_vault_root(target.path()).unwrap();
+        initialize_data_folder(target.path()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(target.path().join(".upriv"), dir.path().join(".upriv"))
             .unwrap();
-        assert_eq!(inspect_vault_root_at(dir.path()), DataFolderContent::Valid);
+        assert_eq!(inspect_data_folder_at(dir.path()), DataFolderContent::Valid);
     }
 }
