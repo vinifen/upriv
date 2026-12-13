@@ -114,11 +114,6 @@ pub fn unmount_tree(tree_uri: &str) {
     tree_mounts().remove(&tree_key(tree_uri));
 }
 
-/// Whether `tree_uri` is mounted now.
-pub fn is_tree_mounted(tree_uri: &str) -> bool {
-    tree_mounts().contains_key(&tree_key(tree_uri))
-}
-
 /// The URIs of the trees mounted now.
 pub fn mounted_trees() -> Vec<String> {
     tree_mounts()

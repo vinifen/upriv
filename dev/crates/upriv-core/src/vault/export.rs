@@ -382,6 +382,7 @@ pub fn export_plain_zip(
     let mut unreadable = Vec::new();
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
         let plan = export_target(root, vault_id, dest_dir, PackageKind::PlainText)?;
+        super::unfinished::require_plain_export_recovery(dest_dir)?;
         with_logical_store(root, vault_id, password, |vault_dir, source, index| {
             plan.target.write_clearing(
                 root,

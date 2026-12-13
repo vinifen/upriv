@@ -598,18 +598,19 @@ fn persistence_text(persistence: &VaultPersistence) -> Result<String> {
     record_file_text(PERSISTENCE_FORMAT_VERSION, &stored)
 }
 
-/// The vault's record as a copy of the whole data folder holds it, or `None`
-/// to copy the file as it is: there is no record, or a newer Upriv wrote it.
-/// The copy keeps the zips the vault wrote in the data folder and leaves out
-/// those it wrote outside it, with the folders only they named, so a vault
-/// in the copy never rotates or deletes a zip the original still counts.
-/// Unfinished deletes stay, like every record of pending work.
+/// Read without quarantine. Only unfinished deletes may still reference
+/// outside folders in a copy of the data folder.
 pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
-    let mut saved = match load_vault_persistence(vault_dir) {
-        Ok(Some(saved)) => saved,
-        Ok(None) | Err(crate::error::UprivError::FileTooNew { .. }) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    use crate::config::tolerant::FileRead;
+    let path = persistence_path(vault_dir);
+    let mut saved =
+        match read_json_file::<VaultPersistence>(&path, folder_id(vault_dir).as_deref())? {
+            FileRead::Read(saved) => saved,
+            FileRead::Missing => return Ok(None),
+            FileRead::Unparsed(_) => {
+                return Err(crate::error::UprivError::DataFolderExportInvalidRecord)
+            }
+        };
     saved
         .backups_written
         .retain(|written| written.folder == DATA_FOLDER_REF);

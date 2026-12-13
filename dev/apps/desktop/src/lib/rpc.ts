@@ -881,11 +881,17 @@ export async function rpcVaultExportToFolder(
  * never finished and the unfinished export files. `removedVaults` are the
  * vaults it deleted.
  */
-export async function rpcVaultUnfinishedSweep(): Promise<{ removedVaults: string[] }> {
+export async function rpcVaultUnfinishedSweep(): Promise<{
+  needsReview: boolean;
+  removedVaults: string[];
+}> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNFINISHED_SWEEP, {});
   const record = requireRecord(raw, "vault_unfinished_sweep");
   const removed = Array.isArray(record.removedVaults) ? record.removedVaults : [];
-  return { removedVaults: removed.filter((id): id is string => typeof id === "string") };
+  return {
+    needsReview: record.needsReview === true,
+    removedVaults: removed.filter((id): id is string => typeof id === "string"),
+  };
 }
 
 /** Each import runs as the job `job`; a stop removes the vault it was making. */

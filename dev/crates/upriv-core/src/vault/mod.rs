@@ -308,7 +308,6 @@ pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry
 
     let mut entries = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
-    let mut skipped = 0usize;
     for vault_dir in dirs {
         match load_vault_config(&vault_dir) {
             Ok(config) => {
@@ -323,7 +322,7 @@ pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry
                     }
                 }
             }
-            Err(error) => {
+            Err(_) => {
                 if let Some((recovered_dir, config)) =
                     recover_dir::recover_vault_dir(root, &vault_dir)
                 {
@@ -332,15 +331,10 @@ pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry
                     }
                     continue;
                 }
-                skipped += 1;
                 let id = vault_dir
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("?");
-                eprintln!(
-                    "upriv-core: skipping vault dir {}: {error}",
-                    vault_dir.display()
-                );
                 crate::logging::log_event(
                     crate::logging::LogLevel::Warn,
                     "vault_skipped",
@@ -348,13 +342,6 @@ pub(crate) fn list_vault_entries(root: &DataFolder) -> Result<Vec<VaultListEntry
                 );
             }
         }
-    }
-
-    if skipped > 0 {
-        eprintln!(
-            "upriv-core: skipped {skipped} invalid vault dir(s) under {}",
-            vaults_dir.display()
-        );
     }
 
     entries.sort_by(|a, b| {

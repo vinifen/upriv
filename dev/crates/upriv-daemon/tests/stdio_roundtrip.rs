@@ -28,6 +28,23 @@ fn read_line(reader: &mut impl BufRead) -> String {
 }
 
 #[test]
+fn startup_diagnostics_keep_account_paths_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("account-sentinel");
+    std::fs::create_dir(&home).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_upriv-daemon"))
+        .env("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &home)
+        .env("UPRIV_DATA_FOLDER", home.join("missing"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("account-sentinel"));
+    assert!(!stderr.contains("app_home="));
+}
+
+#[test]
 fn stdio_ready_and_daemon_ready_event() {
     let mut child = spawn_daemon();
     let mut stdout = std::io::BufReader::new(child.stdout.take().expect("stdout"));

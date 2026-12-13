@@ -423,6 +423,42 @@ describe("OtherDevices", () => {
     expect(screen.getByRole("button", { name: /device\.system\.android.*ccccc/ })).toBeDefined();
   });
 
+  it("waits for the selected marker before copying a mixed list", async () => {
+    let finish!: (value: { stored: string; resolved: string }) => void;
+    const pending = new Promise<{ stored: string; resolved: string }>((resolve) => {
+      finish = resolve;
+    });
+    const initial: DeviceGroups<AppBackupChoice> = {
+      ...HERE_ONLY,
+      [DESK]: {
+        system: "linux",
+        selected: 2,
+        next_number: 3,
+        rows: [
+          { number: 1, name: "Shared", path: "/mnt/shared" },
+          { number: 2, name: "Docs", path: "~/Docs" },
+        ],
+      },
+    };
+    render(
+      createElement(DeviceNamesProvider, {
+        names: {},
+        service: { load: vi.fn(), save: vi.fn(), previewPath: () => pending },
+        children: createElement(Harness, { initial }),
+      }),
+    );
+    expand(/bbbbb/);
+    const button = screen.getByRole<HTMLButtonElement>("button", {
+      name: /folder_list.action.copy_all/,
+    });
+    expect(button.disabled).toBe(true);
+    finish({ stored: "~/Docs", resolved: "/home/local/Docs" });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    expect(radio("Docs").checked).toBe(true);
+    expect(radio("Shared").checked).toBe(false);
+  });
+
   it("copies a row into this device, selected, keeping its name", () => {
     const linuxDesk: DeviceGroups<AppBackupChoice> = {
       ...HERE_ONLY,

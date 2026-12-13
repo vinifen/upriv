@@ -99,11 +99,19 @@ export function useCopyPreview<F extends string>(
     result?.group === group && result.activation === activation && result.target === target
       ? result.paths
       : null;
+  const pending =
+    !!target &&
+    !!service?.previewPath &&
+    !paths &&
+    group.rows.some((row) => accountMarker(group.system, row.path));
   return {
-    ...group,
-    rows: group.rows.map((row, i) =>
-      accountMarker(group.system, row.path) ? { ...row, path: paths?.[i] ?? "" } : row,
-    ),
+    pending,
+    local: {
+      ...group,
+      rows: group.rows.map((row, i) =>
+        accountMarker(group.system, row.path) ? { ...row, path: paths?.[i] ?? "" } : row,
+      ),
+    },
   };
 }
 

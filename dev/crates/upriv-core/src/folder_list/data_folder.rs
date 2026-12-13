@@ -159,8 +159,13 @@ pub fn data_folder_list_in_use(home: &Path) -> Result<DataFolderList> {
 /// Write the list atomically; an empty list
 /// removes the file. Upriv runs one instance per machine, so it is the only
 /// writer.
-pub fn save_data_folder_list(home: &Path, list: &DataFolderList) -> Result<()> {
-    write_list(home, list, None)
+pub(crate) fn save_data_folder_list(home: &Path, list: &DataFolderList) -> Result<()> {
+    let bytes = crate::config::tolerant::toml_before_save(
+        &list_path(home),
+        FileKind::DataFolderList,
+        DATA_FOLDER_LIST_FORMAT_VERSION,
+    )?;
+    write_list(home, list, bytes.as_deref())
 }
 
 fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Result<()> {
@@ -171,10 +176,7 @@ fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Re
         if let Some(bytes) = original {
             return crate::paths::remove_corrected(&path, bytes);
         }
-        return match crate::host_fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        };
+        return Ok(());
     }
     let body = toml::to_string_pretty(&list).map_err(|error| {
         UprivError::Io(std::io::Error::other(format!(
@@ -182,10 +184,7 @@ fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Re
         )))
     })?;
     let text = settings_file_text(TITLE, DATA_FOLDER_LIST_FORMAT_VERSION, &body);
-    match original {
-        Some(bytes) => crate::paths::write_corrected(&path, bytes, &text),
-        None => crate::paths::write_bytes_atomic(&path, text.as_bytes()),
-    }
+    crate::paths::write_if_unchanged(&path, original, &text)
 }
 
 pub(crate) fn clean_list(home: &Path) {
@@ -323,6 +322,10 @@ mod tests {
             data_folder_list_in_use(home.path()).unwrap(),
             DataFolderList::default()
         );
+        assert!(matches!(
+            save_data_folder_list(home.path(), &DataFolderList::default()),
+            Err(UprivError::FileTooNew { .. })
+        ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 

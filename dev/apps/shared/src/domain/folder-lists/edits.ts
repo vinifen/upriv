@@ -322,6 +322,9 @@ export function copyAll<F extends string>(
     next = added.groups;
     if (from.selected === row.number) selected = added.number;
   }
-  if (selected === null || (selected === "none" && !policy.allowsNothing)) return next;
+  if (selected === null || (selected === "none" && !policy.allowsNothing)) {
+    if (next === groups) return groups;
+    selected = groupHere(groups, here, policy).selected;
+  }
   return selectHere(next, here, policy, selected);
 }

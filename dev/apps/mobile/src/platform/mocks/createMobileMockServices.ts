@@ -449,7 +449,7 @@ export function createMobileMockServices(): AppServices {
         return { sevenZip: true };
       },
       async sweepUnfinished() {
-        return { removedVaults: [] };
+        return { needsReview: false, removedVaults: [] };
       },
     },
 

@@ -197,14 +197,17 @@ pub(crate) fn read_vault_config_file(vault_dir: &Path) -> ConfigFile {
 pub(crate) fn marks_in_text(
     text: &str,
 ) -> (Option<VaultDeletingSection>, Option<VaultImportingSection>) {
-    let has = |mark: &str| {
-        text.lines()
-            .any(|line| line.trim().starts_with(&format!("[{mark}]")))
-    };
-    (
-        has(MARKS[0]).then(VaultDeletingSection::default),
-        has(MARKS[1]).then(VaultImportingSection::default),
-    )
+    let mut deleting = None;
+    let mut importing = None;
+    for line in crate::config::tolerant::structural_lines(text) {
+        let line = line.trim_start();
+        if line.starts_with("[deleting]") {
+            deleting = Some(VaultDeletingSection::default());
+        } else if line.starts_with("[importing]") {
+            importing = Some(VaultImportingSection::default());
+        }
+    }
+    (deleting, importing)
 }
 
 /// The `config.toml` written for a vault folder whose own is missing or does

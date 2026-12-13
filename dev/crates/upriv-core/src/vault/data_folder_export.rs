@@ -44,7 +44,7 @@ use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
 };
 use super::partial::{discard_partial, PartialWork};
-use super::persistence::{export_copy, persistence_path};
+use super::persistence::{export_copy, persistence_path, PERSISTENCE_FILE_NAME};
 use super::unfinished::{forget_file, reserve_file};
 use super::zip_io::{
     buffered_zip_file, open_regular_nofollow, zip_entry_overhead, zip_err, PacedFile, ZIP_SLACK,
@@ -348,11 +348,12 @@ fn log_exported(export: &DataFolderExport, vaults: usize) {
     );
 }
 
-/// Left behind by work that did not finish: an atomic replace, a backup or
-/// export zip still being written, a backup set aside for a delete
-/// ([`SET_ASIDE_SUFFIX`]). None of them is part of the data folder.
+/// Exclude unfinished writes, pending backup erasures and unfiltered
+/// recovery records set aside by quarantine.
 fn is_transient_file(name: &str) -> bool {
-    name.ends_with(PART_SUFFIX)
+    name.starts_with("persistence.json.corrupt.")
+        || name.starts_with("state.json.corrupt.")
+        || name.ends_with(PART_SUFFIX)
         || name.ends_with(".partial")
         || name.ends_with(SET_ASIDE_SUFFIX)
         || crate::paths::is_temp_file_name(name)
@@ -468,8 +469,16 @@ impl DataFolderTree<'_> {
                     let snapshot = if dir == self.upriv && leaf == "state.json" {
                         let Some(bytes) = self.snapshot else { continue };
                         Some(bytes)
+                    } else if dir.parent() == Some(self.vaults_dir.as_path())
+                        && leaf == PERSISTENCE_FILE_NAME
+                    {
+                        // Never fall back to raw bytes, including for a late arrival.
+                        let Some(bytes) = self.records.get(&path) else {
+                            continue;
+                        };
+                        Some(bytes.as_slice())
                     } else {
-                        self.records.get(&path).map(Vec::as_slice)
+                        None
                     };
                     sink.file(&path, &format!("{name}{leaf}"), &meta, snapshot)?;
                 }
@@ -742,18 +751,44 @@ mod tests {
     }
 
     #[test]
-    fn invalid_and_newer_state_are_not_quarantined_by_export() {
-        let (_tmp, root) = data_folder_with(&[]);
+    fn recovery_files_are_checked_without_repair_before_reserving_the_zip() {
+        let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
-        for content in ["{", r#"{"format_version":2}"#] {
-            crate::host_fs::write(root.state_path(), content).unwrap();
-            assert!(export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).is_err());
-            assert_eq!(
-                crate::host_fs::read_to_string(root.state_path()).unwrap(),
-                content
-            );
-            assert_eq!(entry_count(dest.path()), 0);
+        let dir = root.vault_dir("notes").unwrap();
+        for path in [persistence_path(&dir), root.state_path()] {
+            let original = crate::host_fs::read(&path).unwrap();
+            for (text, newer) in [("{", false), (r#"{"format_version":2}"#, true)] {
+                crate::host_fs::write(&path, text).unwrap();
+                for backups in [true, false] {
+                    let error =
+                        export_data_folder(&root, dest.path(), NAME, backups, &test_job_id())
+                            .unwrap_err();
+                    if newer {
+                        assert!(matches!(error, UprivError::FileTooNew { .. }));
+                    } else {
+                        assert!(matches!(error, UprivError::DataFolderExportInvalidRecord));
+                    }
+                    assert_eq!(entry_count(dest.path()), 0);
+                    assert_eq!(crate::host_fs::read_to_string(&path).unwrap(), text);
+                }
+            }
+            crate::host_fs::write(path, original).unwrap();
         }
+        crate::host_fs::write(root.state_path(), r#"{"extra":true}"#).unwrap();
+        assert!(matches!(
+            export_data_folder(&root, dest.path(), NAME, true, &test_job_id()),
+            Err(UprivError::DataFolderExportInvalidRecord)
+        ));
+        crate::host_fs::write(root.state_path(), "").unwrap();
+        crate::host_fs::write(
+            dir.join("persistence.json.corrupt.20261213120000"),
+            "private",
+        )
+        .unwrap();
+        let export = export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).unwrap();
+        assert!(!zip_names(&export.path)
+            .iter()
+            .any(|n| n.contains(".corrupt.") || n.ends_with("/state.json")));
     }
 
     #[test]
@@ -1066,6 +1101,20 @@ mod tests {
             Err(UprivError::ExportDestinationReserved(_))
         ));
         assert_eq!(entry_count(&inside), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_destination_leaves_no_reservation() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let dest = tempfile::tempdir().unwrap();
+        let real = dest.path().join("real");
+        let alias = dest.path().join("alias");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        assert!(export_data_folder(&root, &alias, NAME, true, &test_job_id()).is_err());
+        assert_eq!(entry_count(&real), 0);
+        export_data_folder(&root, &real, NAME, true, &test_job_id()).unwrap();
     }
 
     #[cfg(unix)]

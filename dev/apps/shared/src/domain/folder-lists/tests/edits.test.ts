@@ -173,6 +173,17 @@ describe("copy between devices", () => {
     expect(again[here.id].selected).toBe(2);
   });
 
+  it("keeps the local selection when the selected source path cannot be resolved", () => {
+    const source = groups[laptop];
+    const partial = {
+      ...groups,
+      [laptop]: { ...source, rows: [source.rows[0], { ...source.rows[1], path: "" }] },
+    };
+    const copied = copyAll(partial, laptop, here, DATA_FOLDER_LIST);
+    expect(copied[here.id].selected).toBe("default");
+    expect(copied[here.id].rows).toHaveLength(1);
+  });
+
   it("refuses what this device cannot hold", () => {
     const fromPhone = groups[phone];
     expect(copyRefusal(groups, fromPhone, fromPhone.rows[0], here, DATA_FOLDER_LIST)).toBe(

@@ -508,7 +508,7 @@ pub(super) fn read_small_zip_entry<R: Read + Seek>(
 /// The byte ranges of the backup zip at `path` that open its data, for a
 /// delete that holds no key, as `(offset, len)` sorted by offset: every entry
 /// under `store/header/` and `store/index/` of its envelope, its positions
-/// list, and `config.toml` (it holds the vault name and folder lists), whole; and each
+/// list, and `config.toml` (it holds the vault name and preferences), whole; and each
 /// entry under `store/data/` by the slot rule with the zip's own positions list
 /// (`store::slot_ranges`): its key copy, the block at the start of every
 /// slot, every record its footers chain, and every byte outside the slots.

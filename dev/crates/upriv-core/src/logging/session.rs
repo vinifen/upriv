@@ -66,8 +66,8 @@ pub fn ensure_logging_session() -> io::Result<Option<Arc<Logger>>> {
     }
     let loaded = match load_app_settings() {
         Ok(loaded) => loaded,
-        Err(error) => {
-            eprintln!("upriv-core: load_app_settings for logging failed: {error}");
+        Err(_) => {
+            eprintln!("upriv-core: logging_settings_unavailable");
             clear_logging_session();
             return Ok(None);
         }
@@ -77,8 +77,8 @@ pub fn ensure_logging_session() -> io::Result<Option<Arc<Logger>>> {
         return Ok(None);
     };
     // Race: root may have been deleted after load — do not keep/install a writer.
-    if let Err(error) = crate::paths::validate_data_folder(&root_path) {
-        eprintln!("upriv-core: data folder no longer valid for logging: {error}");
+    if crate::paths::validate_data_folder(&root_path).is_err() {
+        eprintln!("upriv-core: logging_folder_unavailable");
         clear_logging_session();
         return Ok(None);
     }
@@ -178,7 +178,7 @@ pub fn log_event(level: super::LogLevel, event: &str, fields: &[(&str, &str)]) {
     match ensure_logging_session() {
         Ok(Some(logger)) => logger.log(level, event, fields),
         Ok(None) => {}
-        Err(error) => eprintln!("upriv-core: ensure_logging_session failed: {error}"),
+        Err(error) => eprintln!("upriv-core: logging_session_failed {:?}", error.kind()),
     }
 }
 

@@ -513,13 +513,21 @@ export function useVaultListScreen() {
   // The vaults whose create or store copy a crash cut off go, and the toast
   // names them. Core runs inside this app, so no import outlives the screen
   // that started it.
-  useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, (removed) => {
-    const names = removed.map(
-      (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
-    );
-    show(unfinishedVaultsRemovedText(names, t), 8000);
-    void reload();
-  });
+  useUnfinishedSweep(
+    vaultService,
+    settingsOnDisk,
+    dataFolderEpoch,
+    (removed) => {
+      const names = removed.map(
+        (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
+      );
+      show(unfinishedVaultsRemovedText(names, t), 8000);
+      void reload();
+    },
+    () => {
+      show(t("toast.export_review"), 8000);
+    },
+  );
 
   /**
    * Refresh from the menu or a pull: sync open vaults' unlocked folders and

@@ -1,7 +1,6 @@
 import {
   createLiveVaultService,
   isContentUri,
-  newJobId,
   RpcError,
   type CreateVaultInput,
 } from "@upriv/shared";
@@ -138,19 +137,7 @@ export const nativeVaultService = createLiveVaultService({
   async exportCapabilities() {
     return rpcVaultExportCapabilities();
   },
-  // Rust reaches a picked folder only while it is mounted, so each one that
-  // holds a leftover is mounted for a second sweep. Its access stays after a
-  // kill, because nothing ran to release it. A folder that no longer answers
-  // keeps its record for the next launch.
-  async sweepUnfinished() {
-    const { folders, removedVaults } = await rpcVaultUnfinishedSweep();
-    for (const folder of folders) {
-      await nativePickedTrees
-        .withPickedFolder(folder, newJobId(), () => rpcVaultUnfinishedSweep())
-        .catch(() => undefined);
-    }
-    return { removedVaults };
-  },
+  sweepUnfinished: () => rpcVaultUnfinishedSweep(),
   importZip: (input, job) =>
     finishImport(input.importPackage?.archivePath ?? "", () => rpcVaultImportZip(input, job)),
   import7z: (input, job) =>

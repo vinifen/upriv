@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => {
     canImportInto: true,
     listVaults: vi.fn<() => Promise<VaultListItem[]>>(),
     getSettings: vi.fn(),
-    sweepUnfinished: vi.fn(async () => ({ removedVaults: [] as string[] })),
+    sweepUnfinished: vi.fn(async () => ({ needsReview: false, removedVaults: [] as string[] })),
     createVault: vi.fn(async (_input: unknown, _job: string) => ({})),
     importInto:
       vi.fn<

@@ -66,10 +66,8 @@ pub fn env_app_distribution() -> Option<AppDistribution> {
             "portable" => Some(AppDistribution::Portable),
             "installed" => Some(AppDistribution::Installed),
             "dev" => Some(AppDistribution::Dev),
-            other => {
-                eprintln!(
-                    "upriv-core: unknown {ENV_DISTRIBUTION}={other:?}; ignoring (will infer)"
-                );
+            _ => {
+                eprintln!("upriv-core: unknown {ENV_DISTRIBUTION}, inferring distribution");
                 None
             }
         }

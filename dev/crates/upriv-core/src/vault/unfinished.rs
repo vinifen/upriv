@@ -6,7 +6,7 @@
 //! first byte. A create, and an import that copies a store, records its new
 //! vault before the vault's folder exists. A job that ends forgets its record.
 //! [`sweep_unfinished`] clears what is still recorded: it removes each
-//! unfinished file, overwriting a plain-text one first on a thread of its own,
+//! proven unfinished file, overwriting a plain-text one first on a thread of its own,
 //! and deletes each vault whose create or copy never finished, which holds
 //! nothing to keep.
 //!
@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::config::{load_vault_config, save_vault_config};
 use crate::error::Result;
 use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
-use crate::host_fs::{is_tree_mounted, tree_uri_of, HostFsQuery};
+use crate::host_fs::{tree_uri_of, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::runtime_state::{
@@ -55,6 +55,13 @@ pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
     creating_marker_path(vault_dir).host_exists()
 }
 
+pub(super) fn require_plain_export_recovery(path: &Path) -> Result<()> {
+    if crate::host_fs::is_bridge_path(path) || crate::device::this_device().id.is_none() {
+        return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
+    }
+    Ok(())
+}
+
 /// Reserve once, then write recovery evidence before handing out the handle.
 pub(super) fn reserve_file(
     root: &DataFolder,
@@ -70,9 +77,10 @@ pub(super) fn reserve_file(
     let stored = crate::paths::stored::stored_here(raw)?;
     let tree = tree_uri_of(partial);
     let plain = work == UnfinishedWork::PlainExport;
-    if plain && (tree.is_some() || crate::device::this_device().id.is_none()) {
-        return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
+    if plain {
+        require_plain_export_recovery(partial)?;
     }
+    let parent = PartialIdentity::parent_of(partial)?;
     let mut options = crate::host_fs::OpenOptions::new();
     options.write(true).create_new(true);
     if !plain {
@@ -80,19 +88,22 @@ pub(super) fn reserve_file(
     }
     let file = options.open(partial)?;
     let mut record = UnfinishedFileRecord::written_here(work, stored, tree, job.id().to_string());
-    let proof = PartialIdentity::capture(partial, &file)?;
-    let supported = proof.recoverable();
-    record.identity = Some(proof);
-    if !record.owns(partial) {
-        return Err(Error::from(ErrorKind::InvalidData).into());
-    }
-    let saved = if plain && !supported {
-        Err(crate::error::UprivError::PlainExportRecoveryUnavailable)
-    } else {
+    let saved = (|| {
+        let proof = PartialIdentity::in_parent(parent, &file)?;
+        let supported = proof.recoverable();
+        record.identity = Some(proof);
+        if !record.owns(partial) {
+            return Err(Error::from(ErrorKind::InvalidData).into());
+        }
+        if plain && !supported {
+            return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
+        }
         add_unfinished_file(root, record.clone())
-    };
+    })();
     if let Err(error) = saved {
-        if record.owns(partial) {
+        // A transient metadata error may clear. Only roll back the empty
+        // reservation if the open handle and the path still agree.
+        if PartialIdentity::in_parent(parent, &file).is_ok_and(|proof| proof.matches(partial)) {
             let _ = crate::host_fs::remove_file(partial);
         }
         return Err(error);
@@ -217,9 +228,8 @@ pub(super) fn partial_work(work: UnfinishedWork) -> PartialWork {
 /// What [`sweep_unfinished`] did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SweepOutcome {
-    /// The storage-access trees that hold an unfinished file and are not
-    /// mounted: mount each and sweep again.
-    pub folders: Vec<String>,
+    /// A partial cannot be identified safely after a restart.
+    pub needs_review: bool,
     /// The vaults whose create or store copy never finished that it deleted,
     /// by id.
     pub removed_vaults: Vec<String>,
@@ -231,7 +241,7 @@ pub struct SweepOutcome {
 pub fn sweep_unfinished(root: &DataFolder) -> Result<SweepOutcome> {
     let removed_vaults = sweep_unfinished_vaults(root)?;
     Ok(SweepOutcome {
-        folders: sweep_files(root)?,
+        needs_review: sweep_files(root)?,
         removed_vaults,
     })
 }
@@ -284,8 +294,8 @@ fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
     Ok(removed)
 }
 
-fn sweep_files(root: &DataFolder) -> Result<Vec<String>> {
-    let mut folders = Vec::new();
+fn sweep_files(root: &DataFolder) -> Result<bool> {
+    let mut needs_review = false;
     for record in unfinished_files_here(root)? {
         if job_status(&record.job).is_some() {
             continue;
@@ -295,17 +305,13 @@ fn sweep_files(root: &DataFolder) -> Result<Vec<String>> {
             remove_unfinished_file(root, &record)?;
             continue;
         }
-        if let Some(tree) = &record.tree {
-            if !is_tree_mounted(tree) {
-                if !folders.contains(tree) {
-                    folders.push(tree.clone());
-                }
-                continue;
-            }
-        }
-        // A live handle can identify a reservation during export. After a
-        // restart, inode numbers alone may have been recycled.
-        let Some(proof) = record.identity.as_ref().filter(|id| id.recoverable()) else {
+        // Storage-access providers cannot prove the parent identity after restart.
+        let Some(proof) = record
+            .identity
+            .as_ref()
+            .filter(|id| record.tree.is_none() && id.recoverable())
+        else {
+            needs_review = true;
             continue;
         };
         let Some(expanded) = crate::paths::stored::expand_here(&record.path) else {
@@ -331,9 +337,7 @@ fn sweep_files(root: &DataFolder) -> Result<Vec<String>> {
             remove_unfinished_file(root, &record)?;
         }
     }
-    folders.sort();
-    folders.dedup();
-    Ok(folders)
+    Ok(needs_review)
 }
 
 #[cfg(test)]
@@ -526,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_that_is_not_mounted_is_named_once_and_keeps_its_records() {
+    fn an_unverifiable_tree_needs_manual_review_and_keeps_its_records() {
         let (_tmp, root) = data_folder_with(&[]);
         let tree = "content://tree/primary%3ADownload";
         let first = crate::host_fs::tree_root(tree).join("A.zip.upriv-part");
@@ -542,10 +546,9 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(
-            sweep_unfinished(&root).unwrap().folders,
-            vec![tree.to_string()]
-        );
+        for _ in 0..2 {
+            assert!(sweep_unfinished(&root).unwrap().needs_review);
+        }
         assert_eq!(load_runtime_state(&root).unwrap().unfinished_files.len(), 2);
     }
 

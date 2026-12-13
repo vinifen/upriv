@@ -1813,6 +1813,9 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::JobStopped => ("job_stopped", None),
         upriv_core::UprivError::JobIdInvalid => ("invalid_request", None),
         upriv_core::UprivError::JobNotStoppable => ("job_not_stoppable", None),
+        upriv_core::UprivError::DataFolderExportInvalidRecord => {
+            ("data_folder_export_invalid_record", None)
+        }
         upriv_core::UprivError::DataFolderExportBusy => ("data_folder_export_busy", None),
         upriv_core::UprivError::DataFolderExporting => ("data_folder_exporting", None),
         upriv_core::UprivError::BackupInUse => ("backup_in_use", None),

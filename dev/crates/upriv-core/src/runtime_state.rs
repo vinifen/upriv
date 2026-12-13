@@ -171,7 +171,7 @@ impl PartialIdentity {
         use std::os::unix::fs::MetadataExt;
         [meta.dev(), meta.ino(), Self::created(meta)]
     }
-    fn parent_of(path: &Path) -> std::io::Result<[u64; 3]> {
+    pub(crate) fn parent_of(path: &Path) -> std::io::Result<[u64; 3]> {
         use std::io::ErrorKind;
         let parent = path.parent().ok_or(ErrorKind::InvalidInput)?;
         if crate::host_fs::is_bridge_path(path) {
@@ -198,6 +198,13 @@ impl PartialIdentity {
     }
 
     pub(crate) fn capture(path: &Path, file: &crate::host_fs::File) -> std::io::Result<Self> {
+        Self::in_parent(Self::parent_of(path)?, file)
+    }
+
+    pub(crate) fn in_parent(
+        parent: [u64; 3],
+        file: &crate::host_fs::File,
+    ) -> std::io::Result<Self> {
         let meta = file.metadata()?;
         if file.has_other_links()? || !meta.is_file() {
             return Err(std::io::ErrorKind::InvalidData.into());
@@ -211,7 +218,7 @@ impl PartialIdentity {
         };
         Ok(Self {
             file: identity,
-            parent: Self::parent_of(path)?,
+            parent,
         })
     }
 
@@ -520,30 +527,24 @@ impl UnfinishedFileRecord {
 /// Read without invoking quarantine or repair. A malformed source must
 /// stop a copy before reservation would change the live recovery records.
 pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
-    use std::io::{Error, ErrorKind, Read};
+    use crate::config::tolerant::{parse_json_object, read_bytes};
     with_state_lock(|| {
-        let mut file = match paths::open_nofollow(&root.state_path(), paths::NofollowMode::Read) {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
+        let path = root.state_path();
+        let Some(bytes) = read_bytes(&path)? else {
+            return Ok(None);
         };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        let invalid = || Error::from(ErrorKind::InvalidData);
-        let mut object: serde_json::Map<String, Value> =
-            serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if object
-            .remove("format_version")
-            .is_some_and(|v| v != STATE_FORMAT_VERSION)
-        {
-            return Err(invalid().into());
-        }
         let mut fixes = Fixes::default();
-        state_from(object, &mut fixes).ok_or_else(invalid)?;
-        if !fixes.is_empty() {
-            return Err(invalid().into());
+        let parsed = parse_json_object(&bytes, FileKind::State, STATE_FORMAT_VERSION, &mut fixes);
+        match crate::config::too_new::note(&path, FileKind::State, STATE_FORMAT_VERSION, parsed)? {
+            FileRead::Missing => Ok(None),
+            FileRead::Read(object) => {
+                if state_from(object, &mut fixes).is_none() || !fixes.is_empty() {
+                    return Err(UprivError::DataFolderExportInvalidRecord);
+                }
+                Ok(Some(bytes))
+            }
+            FileRead::Unparsed(_) => Err(UprivError::DataFolderExportInvalidRecord),
         }
-        Ok(Some(bytes))
     })
 }
 
@@ -570,7 +571,7 @@ fn load_runtime_state_locked(root: &DataFolder) -> Result<RuntimeState> {
     Ok(settle(read()?, &path, FileKind::State, None, read)?.unwrap_or_default())
 }
 
-pub fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Result<()> {
+pub(crate) fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Result<()> {
     let path = root.state_path();
     if let Some(parent) = path.parent() {
         crate::host_fs::create_dir_all(parent)?;
@@ -598,7 +599,22 @@ pub fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Result<()>
         }
     }
     let body = record_file_text(STATE_FORMAT_VERSION, &stored)?;
-    paths::write_bytes_atomic(&path, body.as_bytes())
+    let original = crate::config::tolerant::read_bytes(&path)?;
+    if let Some(bytes) = &original {
+        let parsed = crate::config::tolerant::parse_json_object(
+            bytes,
+            FileKind::State,
+            STATE_FORMAT_VERSION,
+            &mut Fixes::default(),
+        );
+        if matches!(
+            crate::config::too_new::note(&path, FileKind::State, STATE_FORMAT_VERSION, parsed)?,
+            FileRead::Unparsed(_)
+        ) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+        }
+    }
+    paths::write_if_unchanged(&path, original.as_deref(), &body)
 }
 
 /// One read-modify-write of `state.json` at a time in this process. The file
@@ -1194,6 +1210,10 @@ mode = "encrypted"
                 file: FileKind::State,
                 format_version: 2
             })
+        ));
+        assert!(matches!(
+            save_runtime_state(&root, &RuntimeState::default()),
+            Err(UprivError::FileTooNew { .. })
         ));
         assert_eq!(crate::host_fs::read(root.state_path()).unwrap(), newer);
 

@@ -356,13 +356,12 @@ describe("the phone's exports", () => {
     expect(written?.path).toBe(`${bridge.mountTree.mock.results[0]?.value}/copy.zip`);
   });
 
-  it("reaches each folder a crash left an unfinished file in, for a second sweep", async () => {
-    rpc.rpcVaultUnfinishedSweep
-      .mockResolvedValueOnce({ folders: [PICKED], removedVaults: ["notes"] })
-      .mockResolvedValueOnce({ folders: [], removedVaults: [] });
+  it("reports unverified partials without mounting a picked tree", async () => {
+    const result = { needsReview: true, removedVaults: ["notes"] };
+    rpc.rpcVaultUnfinishedSweep.mockResolvedValueOnce(result);
     const { vault } = await services();
-    await expect(vault.sweepUnfinished()).resolves.toEqual({ removedVaults: ["notes"] });
-    expect(bridge.mountTree).toHaveBeenCalledWith(PICKED);
-    expect(rpc.rpcVaultUnfinishedSweep).toHaveBeenCalledTimes(2);
+    await expect(vault.sweepUnfinished()).resolves.toEqual(result);
+    expect(bridge.mountTree).not.toHaveBeenCalled();
+    expect(rpc.rpcVaultUnfinishedSweep).toHaveBeenCalledTimes(1);
   });
 });

@@ -29,7 +29,7 @@ pub struct EmbeddedVaultSettings {
     pub kdf: Option<KdfCost>,
 }
 
-/// Serialize a read-only snapshot of the vault's settings, with no comments.
+/// Serialize a read-only snapshot of the vault's settings, with the standard TOML header.
 /// The folder lists belong to each device and data folder, so a copy carries
 /// none and a vault made from it starts on the app's lists. The marks and the
 /// password date belong to this vault, so a copy carries none of them either.

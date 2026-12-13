@@ -29,17 +29,13 @@ static WIPING: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
 /// its record in `state.json`, on a thread of its own: the stop or the sweep
 /// that found it answers at once. The record stays until the file is gone, so
 /// a crash or Close now before then leaves it to the next launch; a normal
-/// quit waits ([`wait_for_partial_wipes`]). A file in a
-/// picked storage-access folder is wiped here, while that folder is mounted.
+/// quit waits ([`wait_for_partial_wipes`]).
 pub(super) fn wipe_partial_behind(
     root: &DataFolder,
     path: &Path,
     work: PartialWork,
     record: &UnfinishedFileRecord,
 ) {
-    if crate::host_fs::tree_uri_of(path).is_some() {
-        return wipe_and_forget(root, path, work, record);
-    }
     let Some(mark) = WipingMark::enter(path) else {
         // Already on its way out.
         return;

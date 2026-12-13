@@ -580,7 +580,7 @@ fn check_original(path: &Path, original: &[u8]) -> std::io::Result<()> {
         || !meta.host_is_file()
         || crate::host_fs::read(path)? != original
     {
-        return Err(std::io::Error::other("settings changed during cleanup"));
+        return Err(std::io::Error::other("file changed before replacement"));
     }
     Ok(())
 }
@@ -592,10 +592,22 @@ pub(crate) fn remove_corrected(path: &Path, original: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn write_corrected(path: &Path, original: &[u8], text: &str) -> Result<()> {
+    write_if_unchanged(path, Some(original), text)
+}
+
+/// A missing destination must still be absent when the staged file is installed.
+pub(crate) fn write_if_unchanged(path: &Path, original: Option<&[u8]>, text: &str) -> Result<()> {
+    for left in temps_left(path) {
+        let _ = crate::host_fs::remove_file(&left);
+    }
     write_bytes_atomic_placing(path, text.as_bytes(), false, |tmp, path| {
         let _guard = crate::session::lock_table(&FILE_COMMIT);
-        check_original(path, original)?;
-        crate::host_fs::rename(tmp, path)
+        if let Some(bytes) = original {
+            check_original(path, bytes)?;
+            crate::host_fs::rename(tmp, path)
+        } else {
+            crate::host_fs::rename_no_replace(tmp, path)
+        }
     })
     .map_err(UprivError::from)
 }
@@ -1207,6 +1219,23 @@ mod tests {
         observe_atomic_writes(None);
         assert!(result.is_err());
         assert_eq!(std::fs::read_to_string(path).unwrap(), "format_version = 2");
+    }
+
+    #[test]
+    fn a_new_file_during_staging_survives_a_first_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        let edited = path.clone();
+        observe_atomic_writes(Some(Box::new(move || {
+            std::fs::write(&edited, r#"{"format_version":2}"#).unwrap();
+        })));
+        let result = write_if_unchanged(&path, None, "{}");
+        observe_atomic_writes(None);
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            r#"{"format_version":2}"#
+        );
     }
 
     #[test]

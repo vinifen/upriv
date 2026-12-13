@@ -945,19 +945,17 @@ export async function rpcVaultExportToFolder(
 
 /**
  * Clear what a crash left from a job: the vaults whose create or store copy
- * never finished and the unfinished export files. `folders` are the picked
- * folders that hold one and are not mounted now; `removedVaults` the vaults
- * it deleted.
+ * never finished and the partial exports with proof of ownership.
  */
 export async function rpcVaultUnfinishedSweep(): Promise<{
-  folders: string[];
+  needsReview: boolean;
   removedVaults: string[];
 }> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNFINISHED_SWEEP, {});
   const record = requireRecord(raw, "vault_unfinished_sweep");
   const strings = (value: unknown) =>
     (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string");
-  return { folders: strings(record.folders), removedVaults: strings(record.removedVaults) };
+  return { needsReview: record.needsReview === true, removedVaults: strings(record.removedVaults) };
 }
 
 /** Each import runs as the job `job`; a stop removes the vault it was making. */

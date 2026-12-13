@@ -4,6 +4,7 @@ import type { I18nKey } from "../../i18n/catalog";
 export const DATA_FOLDER_EXPORT_ERROR_CODES = {
   /** A vault is open, closing, or held by other work, so the export cannot start. */
   BUSY: "data_folder_export_busy",
+  INVALID_RECORD: "data_folder_export_invalid_record",
   /** An export is running. A new vault, an import, and a backup delete or pin wait for it. */
   EXPORTING: "data_folder_exporting",
   /** The chosen drive is short of space. `details` carries `needed` and `available`. */
@@ -18,6 +19,7 @@ export type DataFolderExportErrorCode =
   (typeof DATA_FOLDER_EXPORT_ERROR_CODES)[keyof typeof DATA_FOLDER_EXPORT_ERROR_CODES];
 
 const DATA_FOLDER_EXPORT_ERROR_I18N_KEYS = {
+  [DATA_FOLDER_EXPORT_ERROR_CODES.INVALID_RECORD]: "error.data_folder_export_invalid_record",
   [DATA_FOLDER_EXPORT_ERROR_CODES.BUSY]: "error.data_folder_export_busy",
   [DATA_FOLDER_EXPORT_ERROR_CODES.EXPORTING]: "error.data_folder_exporting",
   [DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT]: "error.data_folder_export_space_short",

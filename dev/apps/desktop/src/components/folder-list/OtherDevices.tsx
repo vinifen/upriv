@@ -124,7 +124,7 @@ function OtherDevice<F extends string>({
   const problems = rowProblems(saved[id], group, policy);
   // A phone's folder is a grant picked there: none copies into or out of a phone.
   const copies = here !== null && !isPhoneSystem(here.system) && !isPhoneSystem(group.system);
-  const local = useCopyPreview(group, open && copies ? here.system : null);
+  const { local, pending } = useCopyPreview(group, open && copies ? here.system : null);
   // Retain the source group exactly as it was after copying the local draft.
   const forCopy = { ...groups, [id]: local };
   const applyCopy = (next: DeviceGroups<F>) => onChange({ ...next, [id]: group });
@@ -134,6 +134,7 @@ function OtherDevice<F extends string>({
   // Copy all also takes a fixed choice that device selects.
   const canCopyAll =
     copies &&
+    !pending &&
     (refusals.some(
       (refusal, i) =>
         refusal === null ||
@@ -141,7 +142,7 @@ function OtherDevice<F extends string>({
     ) ||
       typeof group.selected !== "number");
   const copyAllWaits =
-    copies && !canCopyAll
+    copies && !pending
       ? refusals.find((refusal) => refusal !== null && refusal !== "already_here")
       : undefined;
 
@@ -313,6 +314,7 @@ function OtherDevice<F extends string>({
                   size="sm"
                   variant="secondary"
                   className="gap-1.5"
+                  aria-busy={pending}
                   disabled={!canCopyAll}
                   onClick={() => applyCopy(copyAll(forCopy, id, here, policy))}
                 >

@@ -71,6 +71,9 @@ describe("rows during a data-folder export", () => {
 describe("data-folder export errors", () => {
   it("map to their own messages", () => {
     expect(
+      errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.INVALID_RECORD, "invalid")),
+    ).toBe("error.data_folder_export_invalid_record");
+    expect(
       errorDisplayI18nKey(new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.EXPORTING, "busy")),
     ).toBe("error.data_folder_exporting");
     expect(

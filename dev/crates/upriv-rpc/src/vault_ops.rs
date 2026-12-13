@@ -1565,9 +1565,7 @@ fn probe_ok_body(
 }
 
 /// Clear what a crash left from a job: the vaults whose create or store copy
-/// never finished and the unfinished export files. `folders` are the
-/// storage-access folders holding such a file that are not mounted now;
-/// `removedVaults` the vaults it deleted.
+/// never finished and identifiable partial exports. Report unverifiable files without paths.
 pub(super) fn vault_unfinished_sweep(_params: Value) -> RpcResponse {
     let root = match require_data_folder() {
         Ok(root) => root,
@@ -1575,7 +1573,7 @@ pub(super) fn vault_unfinished_sweep(_params: Value) -> RpcResponse {
     };
     match sweep_unfinished(&root) {
         Ok(swept) => ok(json!({
-            "folders": swept.folders,
+            "needsReview": swept.needs_review,
             "removedVaults": swept.removed_vaults,
         })),
         Err(error) => map_core_err(error),

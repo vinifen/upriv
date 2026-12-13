@@ -331,6 +331,9 @@ pub enum UprivError {
     #[error("the data folder is being exported")]
     DataFolderExporting,
 
+    #[error("a recovery record cannot be copied safely")]
+    DataFolderExportInvalidRecord,
+
     /// A copy is reading this backup (a backup export, a create from a
     /// backup). Delete and pin wait until it ends.
     #[error("this backup is being copied")]
