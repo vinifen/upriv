@@ -576,51 +576,35 @@ pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
     Some(ranges)
 }
 
-/// What the lost-data check reads of a backup zip (`super::lost_data`).
-pub(crate) struct BackupZipSums {
-    /// When it was written, from its `backup.json`.
-    pub(crate) written: String,
-    /// The length and CRC-32 of each blob it holds, by its file id.
-    pub(crate) blobs: HashMap<String, (u64, u32)>,
-}
+/// Blob length and CRC-32 by file id, from the central directory.
+type BlobSums = HashMap<String, (u64, u32)>;
 
-/// [`BackupZipSums`] of the backup zip at `path`, from its central directory
-/// and its `backup.json` ([`open_backup`]).
-pub(crate) fn backup_zip_blob_sums(path: &Path) -> BackupRead<BackupZipSums> {
-    let Some(OpenedBackup {
-        mut archive,
-        envelope,
-        written,
-    }) = open_backup(path)?
-    else {
-        return Ok(None);
-    };
-    let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
-    let mut blobs = HashMap::new();
-    for at in 0..archive.len() {
-        let entry = match archive.by_index_raw(at) {
-            Ok(entry) => entry,
-            Err(error) => return zip_holds_no_backup(error),
-        };
-        let member = entry.name().replace('\\', "/");
-        let file_id = envelope
-            .inside(&member)
-            .and_then(|name| name.strip_prefix(&data))
-            .and_then(|blob| blob_file_id(Path::new(blob)));
-        if let Some(file_id) = file_id.filter(|_| !entry.is_dir()) {
-            blobs.insert(file_id.to_string(), (entry.size(), entry.crc32()));
+impl OpenedBackup {
+    pub(super) fn blob_sums(&mut self) -> BackupRead<BlobSums> {
+        let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
+        let mut blobs = HashMap::new();
+        for at in 0..self.archive.len() {
+            let entry = match self.archive.by_index_raw(at) {
+                Ok(entry) => entry,
+                Err(error) => return zip_holds_no_backup(error),
+            };
+            let member = entry.name().replace('\\', "/");
+            let file_id = self
+                .envelope
+                .inside(&member)
+                .and_then(|name| name.strip_prefix(&data))
+                .and_then(|blob| blob_file_id(Path::new(blob)));
+            if let Some(file_id) = file_id.filter(|_| !entry.is_dir()) {
+                blobs.insert(file_id.to_string(), (entry.size(), entry.crc32()));
+            }
         }
+        Ok(Some(blobs))
     }
-    Ok(Some(BackupZipSums { written, blobs }))
-}
 
-/// The positions list of the backup zip at `path`, when it counts for the
-/// index file the zip holds beside it.
-pub(crate) fn backup_zip_positions(path: &Path) -> Option<PositionsList> {
-    let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
-    let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
-    let envelope = StoreEnvelope::find(&archive)?;
-    zip_positions(&mut archive, &envelope)
+    /// Use the same open archive for the comparison and its positions list.
+    pub(super) fn positions(&mut self) -> Option<PositionsList> {
+        zip_positions(&mut self.archive, &self.envelope)
+    }
 }
 
 /// The positions list of a backup zip, in `envelope`, when it counts for the
@@ -670,12 +654,13 @@ pub(crate) fn verify_store_zip_entries(path: &Path, job: &Job) -> Result<ZipInde
         .ok_or_else(|| zip_err(path, "zip holds no store/header/vault.header"))?;
     let mut primary = None;
     let mut copy = None;
+    let mut buf = [0u8; 64 * 1024];
     for i in 0..archive.len() {
         job.ensure_running()?;
         let mut entry = archive.by_index(i).map_err(|e| zip_err(path, e))?;
         let name = entry.name().replace('\\', "/");
         let keep = envelope.inside(&name).and_then(index_zip_role);
-        let bytes = read_zip_entry_checked(path, &mut entry, keep.is_some())?;
+        let bytes = read_zip_entry_checked(path, &mut entry, keep.is_some(), &mut buf, job)?;
         match keep {
             Some(IndexZipRole::Primary) if primary.is_some() => {
                 return Err(zip_err(path, "backup zip has two primary index files"));
@@ -716,11 +701,13 @@ fn read_zip_entry_checked(
     path: &Path,
     entry: &mut impl Read,
     keep: bool,
+    buf: &mut [u8],
+    job: &Job,
 ) -> Result<Option<Vec<u8>>> {
     let mut kept = Vec::new();
-    let mut buf = [0u8; 64 * 1024];
     loop {
-        let n = entry.read(&mut buf).map_err(|e| zip_err(path, e))?;
+        job.ensure_running()?;
+        let n = entry.read(buf).map_err(|e| zip_err(path, e))?;
         if n == 0 {
             break;
         }
@@ -816,26 +803,51 @@ pub(super) const ZIP_SLACK: u64 = 1024 * 1024;
 /// What one entry adds around its bytes: the local header and the central
 /// record, each with the name and a zip64 field.
 pub(super) fn zip_entry_overhead(name: &str) -> u64 {
-    30 + 46 + 2 * 28 + 2 * name.len() as u64
+    zip_overhead_for_len(name.len())
+}
+
+fn zip_overhead_for_len(len: usize) -> u64 {
+    30 + 46 + 2 * 28 + 2 * len as u64
 }
 
 /// At most how many bytes [`zip_store_with_config_to_path`] writes for a
 /// backup of `store` in `envelope`: its files, what each entry adds, and
 /// [`ZIP_SLACK`].
 pub(super) fn store_zip_bytes(store: &Path, envelope: &StoreEnvelope) -> Result<u64> {
-    let prefix = PathBuf::from(envelope.member(STORE_DIR_NAME));
-    let tree = ZipTree::list(store, &prefix, &HashSet::new())?;
-    let overhead: u64 = tree
-        .entries
-        .iter()
-        .map(|entry| match entry {
-            TreeEntry::Dir(rel) | TreeEntry::File(rel) => zip_entry_overhead(&tree.zip_name(rel)),
-        })
-        .sum();
-    Ok(tree
-        .bytes
-        .saturating_add(overhead)
-        .saturating_add(ZIP_SLACK))
+    // Destination checks can block or fail over. Count without retaining a
+    // sorted snapshot that could go stale before the actual write.
+    fn count(dir: &Path, prefix_len: usize) -> Result<u64> {
+        let mut bytes = 0u64;
+        for entry in crate::host_fs::read_dir(dir)? {
+            let entry = entry?;
+            let len = prefix_len + 1 + entry.file_name().to_string_lossy().len();
+            let kind = entry.file_type()?;
+            let payload = if kind.host_is_dir() && !kind.is_symlink() {
+                count(&entry.path(), len)?
+            } else if kind.host_is_file() && !kind.is_symlink() {
+                listed_file_len(&entry)?
+            } else {
+                return Err(UprivError::VaultStoreInvalid {
+                    path: entry.path(),
+                    detail: "refusing to count a symlink or special file in a zip".into(),
+                });
+            };
+            bytes = bytes
+                .saturating_add(payload)
+                .saturating_add(zip_overhead_for_len(len));
+        }
+        Ok(bytes)
+    }
+    Ok(count(store, envelope.member(STORE_DIR_NAME).len())?.saturating_add(ZIP_SLACK))
+}
+
+/// Storage providers can supply the size in the listing. Local entries
+/// read metadata without following the final link.
+fn listed_file_len(entry: &crate::host_fs::DirEntry) -> Result<u64> {
+    match entry.known_len() {
+        Some(len) => Ok(len),
+        None => Ok(entry.metadata()?.len()),
+    }
 }
 
 /// Length of the file `out` wrote to `dest`, from the position on the fd we
@@ -990,12 +1002,8 @@ impl<'a> ZipTree<'a> {
         } else {
             self.root.join(rel)
         };
-        let mut entries: Vec<_> = crate::host_fs::read_dir(&dir)?
-            .filter_map(|e| e.ok())
-            .collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let child = rel.join(entry.file_name());
+        for (name, entry) in sorted_zip_entries(&dir)? {
+            let child = rel.join(name);
             let ft = entry.file_type()?;
             if ft.is_symlink() {
                 return Err(UprivError::VaultStoreInvalid {
@@ -1009,13 +1017,7 @@ impl<'a> ZipTree<'a> {
             } else if leave_out.contains(&child) {
                 continue;
             } else if ft.host_is_file() {
-                // A storage-access listing carries the length; a local entry
-                // reads it without following a link.
-                let len = match entry.known_len() {
-                    Some(len) => len,
-                    None => entry.metadata()?.len(),
-                };
-                self.bytes = self.bytes.saturating_add(len);
+                self.bytes = self.bytes.saturating_add(listed_file_len(&entry)?);
                 self.entries.push(TreeEntry::File(child));
             } else {
                 return Err(UprivError::VaultStoreInvalid {
@@ -1065,8 +1067,8 @@ impl<'a> ZipTree<'a> {
                 }
                 TreeEntry::File(rel) => {
                     let path = self.source_of(rel);
-                    let input = open_regular_nofollow(&path)?;
-                    let large = entry_uses_large_file(input.metadata()?.len());
+                    let (input, metadata) = open_regular_nofollow(&path)?;
+                    let large = entry_uses_large_file(metadata.len());
                     zip.start_file(self.zip_name(rel), options.large_file(large))
                         .map_err(|e| zip_err(&path, e))?;
                     let mut file = job.progress_reader(input);
@@ -1082,8 +1084,8 @@ fn entry_uses_large_file(len: u64) -> bool {
     len >= u64::from(u32::MAX)
 }
 
-pub(super) fn open_regular_nofollow(src: &Path) -> Result<File> {
-    match crate::paths::open_nofollow(src, crate::paths::NofollowMode::Read) {
+pub(super) fn open_regular_nofollow(src: &Path) -> Result<(File, std::fs::Metadata)> {
+    match crate::paths::open_nofollow_with_metadata(src, crate::paths::NofollowMode::Read) {
         Ok(file) => Ok(file),
         Err(error) => match crate::paths::nofollow_reject(&error) {
             Some(crate::paths::NofollowReject::NonFile) => Err(UprivError::VaultStoreInvalid {
@@ -1097,6 +1099,27 @@ pub(super) fn open_regular_nofollow(src: &Path) -> Result<File> {
             None => Err(error.into()),
         },
     }
+}
+
+/// Never silently rename an entry through UTF-8 replacement or ZIP separator
+/// normalization. The resulting archive could collide with a different path.
+pub(super) fn sorted_zip_entries(dir: &Path) -> Result<Vec<(String, crate::host_fs::DirEntry)>> {
+    let mut entries = Vec::new();
+    for entry in crate::host_fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .ok()
+            .filter(|name| is_single_zip_segment(name))
+            .ok_or_else(|| UprivError::VaultStoreInvalid {
+                path: entry.path(),
+                detail: "file name cannot be represented as a single ZIP path component".into(),
+            })?;
+        entries.push((name, entry));
+    }
+    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(entries)
 }
 
 fn is_single_zip_segment(name: &str) -> bool {
@@ -1209,7 +1232,7 @@ struct RepackPlan {
 }
 
 fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan> {
-    let file = open_regular_nofollow(src)?;
+    let (file, _) = open_regular_nofollow(src)?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
     let source_envelope = StoreEnvelope::find(&archive)
         .ok_or_else(|| zip_err(src, "zip holds no store/header/vault.header"))?;
@@ -1334,7 +1357,7 @@ fn write_repackaged_store_zip<W: Write>(
     out: &mut W,
     job: &Job,
 ) -> Result<u64> {
-    let file = open_regular_nofollow(src)?;
+    let (file, _) = open_regular_nofollow(src)?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     let mut written = 0u64;
@@ -1546,6 +1569,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut seen_dirs: HashSet<String> = HashSet::new();
+    let mut last_dir = dest.to_path_buf();
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| zip_err(dest, e))?;
         let name = file.name().replace('\\', "/");
@@ -1586,6 +1610,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
             }
             seen_dirs.insert(norm_key);
             crate::host_fs::create_dir_all(&out)?;
+            last_dir = out;
             continue;
         }
         if seen_dirs.contains(&norm_key) || !seen_files.insert(norm_key) {
@@ -1601,10 +1626,14 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
                 detail: "zip expands beyond the archive".into(),
             });
         }
-        if let Some(parent) = out.parent() {
+        if let Some(parent) = out.parent().filter(|parent| *parent != last_dir) {
             crate::host_fs::create_dir_all(parent)?;
+            last_dir = parent.to_path_buf();
         }
-        let mut dest_file = File::create(&out)?;
+        let mut dest_file = crate::host_fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&out)?;
         // Stated size only, and no zip checksum gate: a damaged blob is
         // copied as it is, so the rest of the vault still comes back. Its own
         // AEAD tag fails that one file when it is read (recovery B).
@@ -2051,6 +2080,139 @@ mod tests {
     }
 
     #[test]
+    fn store_estimate_counts_nested_names_and_empty_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path();
+        let envelope = StoreEnvelope::backup("notes");
+        let prefix = envelope.member(STORE_DIR_NAME);
+        crate::host_fs::create_dir_all(store.join("data/ab")).unwrap();
+        crate::host_fs::create_dir_all(store.join("index")).unwrap();
+        crate::host_fs::write(store.join("data/ab/é.blob"), [1; 17]).unwrap();
+        let overhead: u64 = ["data", "data/ab", "data/ab/é.blob", "index"]
+            .iter()
+            .map(|name| zip_entry_overhead(&format!("{prefix}/{name}")))
+            .sum();
+        assert_eq!(
+            store_zip_bytes(store, &envelope).unwrap(),
+            ZIP_SLACK + 17 + overhead
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn store_estimate_refuses_a_directory_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("store");
+        std::fs::create_dir(&store).unwrap();
+        std::os::unix::fs::symlink(tmp.path(), store.join("data")).unwrap();
+        assert!(matches!(
+            store_zip_bytes(&store, &StoreEnvelope::backup("notes")),
+            Err(UprivError::VaultStoreInvalid { .. })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zip_listing_refuses_names_that_would_change_on_restore() {
+        use std::os::unix::ffi::OsStrExt;
+        for bytes in [br"a\b".as_slice(), b"invalid-\xff"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let name = std::ffi::OsStr::from_bytes(bytes);
+            std::fs::write(tmp.path().join(name), []).unwrap();
+            assert!(matches!(
+                sorted_zip_entries(tmp.path()),
+                Err(UprivError::VaultStoreInvalid { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn unpack_never_truncates_an_existing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("store.zip");
+        write_zip(
+            &zip,
+            &[("notes/store/header/vault.header".to_owned(), vec![1])],
+        );
+        let dest = tmp.path().join("unpacked");
+        let header = dest.join("header/vault.header");
+        crate::host_fs::create_dir_all(dest.join("header")).unwrap();
+        crate::host_fs::write(&header, [2]).unwrap();
+        assert!(unzip_store_path(&zip, &dest, &Job::untracked()).is_err());
+        assert_eq!(crate::host_fs::read(header).unwrap(), [2]);
+    }
+
+    #[test]
+    fn import_handles_siblings_and_revisited_directories_without_directory_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("store.zip");
+        let dest = tmp.path().join("unpacked");
+        let entries = [
+            ("notes/store/header/vault.header".to_owned(), vec![1]),
+            ("notes/store/data/aa/a.blob".to_owned(), vec![2; 65537]),
+            ("notes/store/data/aa/b.blob".to_owned(), vec![3]),
+            ("notes/store/data/bb/c.blob".to_owned(), vec![4]),
+            ("notes/store/data/aa/d.blob".to_owned(), vec![5]),
+        ];
+        write_zip(&zip, &entries);
+        verify_store_zip_entries(&zip, &Job::untracked()).unwrap();
+        unzip_store_path(&zip, &dest, &Job::untracked()).unwrap();
+        for (name, expected) in entries {
+            let path = dest.join(name.strip_prefix("notes/store/").unwrap());
+            assert_eq!(crate::host_fs::read(path).unwrap(), expected);
+        }
+    }
+
+    /// Run with cargo test --release -p upriv-core --lib store_transfer_cost_report -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn store_transfer_cost_report() {
+        use crate::test_support::{data_folder_with, quiet_config, test_job_id, FAST_KDF};
+        use crate::vault::{
+            close_vault, create_vault, export_store_zip, fs_read_file, fs_write_file,
+            import_store_from_archive_path, open_vault, save_backup_now,
+        };
+        use std::time::Instant;
+
+        const PW: &[u8] = b"pass-word-ok";
+        for (files, size) in [(1000, 4096), (16, 4 * 1024 * 1024)] {
+            let (_tmp, root) = data_folder_with(&[]);
+            let out = tempfile::tempdir().unwrap();
+            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+            open_vault(&root, "notes", PW).unwrap();
+            let data = vec![42; size];
+            for i in 0..files {
+                fs_write_file(&root, "notes", &format!("/f{i}.bin"), &data).unwrap();
+            }
+            close_vault(&root, "notes").unwrap();
+            for i in 0..3 {
+                let start = Instant::now();
+                save_backup_now(&root, "notes", &test_job_id()).unwrap();
+                let backup = start.elapsed();
+                let start = Instant::now();
+                let zip = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+                let export = start.elapsed();
+                let config = quiet_config(&format!("copy{i}"), &format!("Copy {i}"));
+                let start = Instant::now();
+                let id = import_store_from_archive_path(
+                    &root,
+                    config,
+                    zip.path.to_str().unwrap(),
+                    &test_job_id(),
+                )
+                .unwrap();
+                eprintln!(
+                    "{files} x {size} bytes: backup {backup:?}, export {export:?}, import {:?}",
+                    start.elapsed()
+                );
+                open_vault(&root, &id, PW).unwrap();
+                assert_eq!(fs_read_file(&root, &id, "/f0.bin").unwrap(), data);
+                close_vault(&root, &id).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn store_zip_progress_counts_the_store_bytes() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join(crate::paths::STORE_DIR_NAME);
@@ -2473,6 +2635,28 @@ mod tests {
         let err =
             unzip_store_bytes(&bytes, &tmp.path().join("out"), &Job::untracked()).unwrap_err();
         assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+    }
+
+    #[test]
+    fn verification_checks_the_tail_of_a_blob_after_reusing_the_buffer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zip = tmp.path().join("store.zip");
+        write_zip(
+            &zip,
+            &[
+                ("notes/store/header/vault.header".to_owned(), vec![1]),
+                ("notes/store/data/aa/a.blob".to_owned(), vec![2; 65537]),
+            ],
+        );
+        let mut bytes = crate::host_fs::read(&zip).unwrap();
+        let last = {
+            let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            let blob = archive.by_index(1).unwrap();
+            blob.data_start() + blob.size() - 1
+        };
+        bytes[last as usize] ^= 1;
+        crate::host_fs::write(&zip, bytes).unwrap();
+        assert!(verify_store_zip_entries(&zip, &Job::untracked()).is_err());
     }
 
     #[test]

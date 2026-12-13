@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 use crate::store::blob_path;
 use crate::time::filename_stamp_to_time;
 
-use super::zip_io::{backup_zip_blob_sums, backup_zip_positions, BackupRead};
+use super::zip_io::{open_backup, BackupRead};
 
 /// How long before an older zip was written a blob must have last changed to
 /// count as not written since.
@@ -55,22 +55,29 @@ impl LostData {
 /// What the backup `older` holds that the vault lost outside Upriv by the
 /// time `newest` was written from the store at `store_dir`, from one open of
 /// each. `Ok(None)` when `older` reads and holds no backup
-/// ([`backup_zip_blob_sums`]), `Err` when reading `older` failed; a `newest`
-/// that does not read finds nothing.
+/// ([`open_backup`]). A failed comparison must keep the older copy
+/// and its record for the next rotation.
 pub(super) fn lost_since(older: &Path, newest: &Path, store_dir: &Path) -> BackupRead<LostData> {
-    let Some(before) = backup_zip_blob_sums(older)? else {
+    let Some(mut old) = open_backup(older)? else {
         return Ok(None);
     };
-    let Ok(Some(after)) = backup_zip_blob_sums(newest) else {
-        return Ok(Some(LostData::default()));
+    let Some(before) = old.blob_sums()? else {
+        return Ok(None);
     };
-    let settled = filename_stamp_to_time(&before.written)
-        .and_then(|written| written.checked_sub(SETTLED_FOR));
+    let incomplete = || crate::error::UprivError::VaultStoreInvalid {
+        path: newest.to_path_buf(),
+        detail: "cannot compare the newest backup during rotation".into(),
+    };
+    let settled =
+        filename_stamp_to_time(&old.written).and_then(|written| written.checked_sub(SETTLED_FOR));
+    drop(old);
+    let mut latest = open_backup(newest)?.ok_or_else(incomplete)?;
+    let after = latest.blob_sums()?.ok_or_else(incomplete)?;
     let mut lost = LostData::default();
     let mut missing = Vec::new();
     let mut changed_at = ShardTimes::default();
-    for (file_id, sums) in &before.blobs {
-        match after.blobs.get(file_id) {
+    for (file_id, sums) in &before {
+        match after.get(file_id) {
             Some(now) if now == sums => {}
             Some(_) => {
                 let untouched = settled.is_some_and(|settled| {
@@ -88,13 +95,12 @@ pub(super) fn lost_since(older: &Path, newest: &Path, store_dir: &Path) -> Backu
     // The newest zip's tree is read only when a blob of the older one is
     // not in it.
     if !missing.is_empty() {
-        if let Some(tree) = backup_zip_positions(newest) {
-            lost.gone = missing
-                .into_iter()
-                .filter(|file_id| tree.names(file_id))
-                .cloned()
-                .collect();
-        }
+        let tree = latest.positions().ok_or_else(incomplete)?;
+        lost.gone = missing
+            .into_iter()
+            .filter(|file_id| tree.names(file_id))
+            .cloned()
+            .collect();
     }
     lost.changed.sort();
     lost.gone.sort();

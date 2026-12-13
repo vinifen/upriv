@@ -4654,6 +4654,42 @@ mode = "encrypted"
     }
 
     #[test]
+    fn rotation_keeps_the_older_copy_when_the_newest_stops_reading() {
+        let (_tmp, root, oldest, newest) = vault_with_two_backups();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let old = locate_backup_zip(&root, "notes", &oldest).unwrap();
+        let latest = locate_backup_zip(&root, "notes", &newest).unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        config.backup.retention = VaultBackupRetention::KeepLast;
+        config.backup.keep_last = 1;
+        let original = crate::host_fs::read(&latest).unwrap();
+        corrupt_backup_meta_crc(&latest);
+        for contents in [
+            crate::host_fs::read(&latest).unwrap(),
+            b"not a zip".to_vec(),
+        ] {
+            crate::host_fs::write(&latest, contents).unwrap();
+            apply_retention(
+                &vault_dir,
+                "notes",
+                DATA_FOLDER_REF,
+                &latest,
+                &config,
+                &Job::untracked(),
+            )
+            .1
+            .unwrap();
+            assert!(old.host_is_file());
+            let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+            assert_eq!(saved.backups_written.len(), 2);
+            assert!(saved.backups_deleting.is_empty());
+        }
+        crate::host_fs::write(&latest, original).unwrap();
+        keep_last_one(&vault_dir).unwrap();
+        assert!(!old.host_exists());
+    }
+
+    #[test]
     fn retention_leaves_a_backup_being_exported_for_a_later_close() {
         let (_tmp, root, oldest, newest) = vault_with_two_backups();
         let vault_dir = root.vault_dir("notes").unwrap();
@@ -6952,6 +6988,17 @@ mode = "encrypted"
                 crate::vault::lost_data::lost_since(&junk, &newest.path, &store).unwrap(),
                 None
             );
+        }
+
+        #[test]
+        fn missing_blobs_without_a_valid_positions_list_defer_rotation() {
+            let (_tmp, root) = notes_with_a_backup();
+            let (_, blob) = blob_of(&root, "a.txt");
+            std::fs::remove_file(&blob).unwrap();
+            let store = root.vault_store_dir("notes").unwrap();
+            std::fs::remove_file(store.join(crate::paths::POSITIONS_FILE_NAME)).unwrap();
+            close_backup(&root);
+            assert_eq!(standard_and_saves(&root), (2, 0));
         }
 
         #[test]
