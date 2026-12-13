@@ -1,3 +1,4 @@
+import { DeviceEditor } from "./DeviceEditor";
 import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
@@ -18,7 +19,7 @@ import {
   type RowProblem,
   type Selection,
 } from "@upriv/shared";
-import { useOsNames } from "@upriv/shared/react";
+import { useDeviceRegistry } from "@upriv/shared/react";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, MenuActionItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -130,7 +131,7 @@ export function FolderList<F extends string>({
   onChange,
 }: FolderListProps<F>) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const { colors, typography } = useTheme();
   const reveal = useRevealFolder();
   const [pickError, setPickError] = useState<unknown>(null);
@@ -196,8 +197,11 @@ export function FolderList<F extends string>({
       {showDevices && here ? (
         <DeviceHeading
           heading={t("folder_list.this_device")}
-          name={deviceName(here.id, here.system, osNames, t)}
+          name={deviceName(here.id, here.system, deviceRegistry, t)}
         />
+      ) : null}
+      {here && !locked ? (
+        <DeviceEditor id={here.id} system={here.system} local kind={policy.kind} />
       ) : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choices}>
         {fixed.map((option) => {

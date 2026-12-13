@@ -1,4 +1,3 @@
-import type { OsNames } from "../device";
 import type { FileNotice } from "../file-notices";
 import type { TooNewFile } from "../too-new";
 import type {
@@ -65,8 +64,6 @@ export type DataFolderResolveResult =
 /** `data_folder_list`: every device's group, and where Default is. */
 export interface DataFolderListView {
   groups: DeviceGroups<DataFolderChoice>;
-  /** The OS name of each device with a group in the list. */
-  osNames: OsNames;
   /** Default's folder on a computer. `null` on a phone, where Default is Documents/Upriv. */
   defaultFolder: string | null;
   /** The data folder the environment sets (`UPRIV_DATA_FOLDER`): it wins over the list. */

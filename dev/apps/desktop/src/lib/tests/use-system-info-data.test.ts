@@ -37,7 +37,6 @@ function foundRoot(rootPath = "/data"): DataFolderResolveResult {
 
 const DATA_FOLDER_LIST: DataFolderListView = {
   groups: {},
-  osNames: {},
   defaultFolder: "/home",
   explicit: null,
 };
@@ -75,7 +74,7 @@ describe("useSystemInfoData", () => {
     versionOffline: true,
   });
   const deviceService: DeviceService = {
-    info: async () => ({ id: "a".repeat(32), system: "linux", os: "Ubuntu 24.04.5 LTS" }),
+    info: async () => ({ id: "a".repeat(32), system: "linux" }),
   };
 
   it("does not refetch when vaults is a new array with the same inventory counts", async () => {
@@ -94,7 +93,7 @@ describe("useSystemInfoData", () => {
           settings,
           dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),
@@ -127,7 +126,7 @@ describe("useSystemInfoData", () => {
         settings,
         dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -160,7 +159,7 @@ describe("useSystemInfoData", () => {
           settings,
           dataFolderService: service,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),
@@ -287,7 +286,7 @@ describe("useSystemInfoData", () => {
           settings,
           dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),
@@ -323,7 +322,7 @@ describe("useSystemInfoData", () => {
           settings: settingsWithLast,
           dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
           showHiddenVaults,
@@ -363,7 +362,7 @@ describe("useSystemInfoData", () => {
         settings,
         dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -394,7 +393,7 @@ describe("useSystemInfoData", () => {
         settings,
         dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -425,7 +424,7 @@ describe("useSystemInfoData", () => {
         settings,
         dataFolderService,
         deviceService,
-        osNames: {},
+        deviceRegistry: {},
         tooNew: [],
         getVersion,
       }),
@@ -454,7 +453,7 @@ describe("useSystemInfoData", () => {
           settings: nextSettings,
           dataFolderService,
           deviceService,
-          osNames: {},
+          deviceRegistry: {},
           tooNew: [],
           getVersion,
         }),

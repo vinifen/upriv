@@ -56,14 +56,22 @@ export function hasOtherDevices<F extends string>(
   return Object.keys(groups).some((id) => id !== hereId);
 }
 
-/** The other devices' groups, by system and then ID, the order their names read in. */
+/** The other devices' groups, by system, reserved number, then ID. */
 export function otherGroups<F extends string>(
   groups: DeviceGroups<F>,
   hereId: DeviceId | null,
+  labels: import("../device").DeviceRegistry = {},
 ): Array<[DeviceId, DeviceGroup<F>]> {
+  const order = (id: string, system: DeviceSystem) =>
+    labels[id]?.system === system ? labels[id].number : Infinity;
   return Object.entries(groups)
     .filter(([id]) => id !== hereId)
-    .sort(([aId, a], [bId, b]) => a.system.localeCompare(b.system) || aId.localeCompare(bId));
+    .sort(
+      ([aId, a], [bId, b]) =>
+        a.system.localeCompare(b.system) ||
+        order(aId, a.system) - order(bId, b.system) ||
+        aId.localeCompare(bId),
+    );
 }
 
 /** Rows, or a selection other than the list's default: what a group is made for. */

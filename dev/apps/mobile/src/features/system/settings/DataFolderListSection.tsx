@@ -9,13 +9,13 @@ import {
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
-import { DeviceNamesProvider, useDeviceInfo, type DataFolderListDraft } from "@upriv/shared/react";
+import { type DataFolderListDraft } from "@upriv/shared/react";
 import { FolderList, StatusLine } from "@/components/folder-list";
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { isAndroidDocumentsDefaultGrant } from "@/platform/native/documentsGrant";
-import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
+import { useTooNew, useDataFolderService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 
@@ -56,7 +56,6 @@ export function DataFolderListSection({
   const { colors, typography } = useTheme();
   const dataFolder = useDataFolderService();
   const listTooNew = holdsTooNew(useTooNew(), "data_folder_list");
-  const device = useDeviceInfo(useDeviceService());
   const { view, loadError, gate } = list;
 
   const pickFolder = useCallback(
@@ -128,40 +127,35 @@ export function DataFolderListSection({
           {t("modal.data_folder_setup.env_override", { path: view.explicit })}
         </Text>
       ) : null}
-      {/* The list file names its own devices. */}
-      <DeviceNamesProvider names={view.osNames} here={device}>
-        <FolderList
-          label={t("modal.data_folder.list_label")}
-          policy={DATA_FOLDER_LIST}
-          groups={list.draft}
-          saved={list.saved}
-          here={here}
-          fixed={[
-            {
-              choice: "default",
-              title: t("folder_list.choice.default"),
-              description: t("folder_list.choice.default_desc_android"),
-              status: defaultStatus,
-            },
-          ]}
-          lockedHint={listTooNew ? tooNewLine : null}
-          disabled={disabled}
-          noneChecked={noneChecked}
-          renderStatus={(path) => (
-            <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
-          )}
-          selectionAttention={gate.attention}
-          selectedFooter={selectedFooter}
-          inUse={inUse}
-          confirmDelete={confirmDelete}
-          pickFolder={pickFolder}
-          pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
-          onChange={(groups) => {
-            list.setDraft(groups);
-            onEdit?.();
-          }}
-        />
-      </DeviceNamesProvider>
+      <FolderList
+        label={t("modal.data_folder.list_label")}
+        policy={DATA_FOLDER_LIST}
+        groups={list.draft}
+        saved={list.saved}
+        here={here}
+        fixed={[
+          {
+            choice: "default",
+            title: t("folder_list.choice.default"),
+            description: t("folder_list.choice.default_desc_android"),
+            status: defaultStatus,
+          },
+        ]}
+        lockedHint={listTooNew ? tooNewLine : null}
+        disabled={disabled}
+        noneChecked={noneChecked}
+        renderStatus={(path) => <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />}
+        selectionAttention={gate.attention}
+        selectedFooter={selectedFooter}
+        inUse={inUse}
+        confirmDelete={confirmDelete}
+        pickFolder={pickFolder}
+        pickedChoice={(picked) => (isAndroidDocumentsDefaultGrant(picked) ? "default" : null)}
+        onChange={(groups) => {
+          list.setDraft(groups);
+          onEdit?.();
+        }}
+      />
       {volumeWarning ? <Text style={typography.caption}>{t(volumeWarning)}</Text> : null}
       {!noneChecked && list.selection === "default" && list.defaultStatus?.content === "empty" ? (
         <Text style={typography.caption}>{t("modal.data_folder.android_documents_note")}</Text>

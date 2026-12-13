@@ -240,6 +240,7 @@ fn delete_as(
                 ("now", if job.hurried() { "true" } else { "false" }),
             ],
         );
+        crate::config::app_settings::reconcile_devices(root);
         Ok(outcome)
     })
 }
@@ -301,16 +302,7 @@ fn deleting_config(config: &VaultConfig, choice: VaultDeletingSection) -> VaultC
 
 /// Release what this process still holds of the vault: a recorded mount.
 fn release_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
-    if let Some(mount) = crate::runtime_state::load_runtime_state(root)
-        .ok()
-        .and_then(|state| state.vaults.get(vault_id).cloned())
-        .and_then(|entry| entry.mount_point)
-    {
-        let path = std::path::PathBuf::from(mount);
-        if crate::mount::force_unmount(&path).is_ok() {
-            let _ = crate::host_fs::remove_dir(&path);
-        }
-    }
+    crate::runtime_state::release_recorded_mount(root, vault_id);
     Ok(())
 }
 
@@ -905,6 +897,7 @@ mod tests {
             config.backup.devices.0.insert(
                 crate::device::DeviceId::parse("3e301fc022fc5185e12822bc2a251f64").unwrap(),
                 crate::folder_list::DeviceGroup {
+                    membership: None,
                     system: crate::device::DeviceSystem::Linux,
                     selected: crate::folder_list::Selection::Row(1),
                     next_number: 2,

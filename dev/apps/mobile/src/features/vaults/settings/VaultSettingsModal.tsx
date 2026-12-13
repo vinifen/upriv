@@ -25,6 +25,7 @@ import {
   VAULT_UNLOCKED_LIST,
   isEmptyVaultListChanges,
   listDraftBlocks,
+  listsSavedNotice,
   requireVaultConfigEditLockedI18nKey,
   vaultListChanges,
   vaultConfigEditHold,
@@ -168,7 +169,11 @@ export function VaultSettingsModal({
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const hereIdRef = useRef(here?.id ?? null);
   hereIdRef.current = here?.id ?? null;
-  const { settings: appSettings, showHiddenVaultsSession } = useAppSettingsContext();
+  const {
+    settings: appSettings,
+    showHiddenVaultsSession,
+    reloadSettings,
+  } = useAppSettingsContext();
   const vaultId = vault?.id ?? null;
   const vaultListStatus = vault ? resolveVaultListStatus(vault, pipelineListStatus) : "closed";
   const settingsSaveBlocked = Boolean(
@@ -612,26 +617,31 @@ export function VaultSettingsModal({
         setSaveConfirmOpen(false);
         return;
       }
+      let left: string | null = null;
       if (otherDirty) {
         // This device's unlocked folder group keeps its rows while the vault is not quiet.
         const lists = vaultListChanges(baseline, toSave, hereIdRef.current, {
           unlockedHere: unlockedLocked,
         });
         const saved = await vaultService.registerSettings(toSave.vault.id, toSave, lists);
-        for (const folder of saved.keptFolders) {
-          showToast(t("folder_list.toast.folder_kept", { path: folder }));
-        }
+        left = listsSavedNotice(saved, t, (id) => id);
         if (!isEmptyVaultListChanges(lists)) {
+          await reloadSettings();
           // Core applied the change to the lists as the file held them: read them back.
           toSave = (await vaultService.getSettings(toSave.vault.id)) ?? toSave;
         }
       }
       onSaved(fromId, vaultSettingsToListPatch(toSave));
-      if (generation !== busyGenRef.current) return;
-      if (!showing()) {
-        showToast(t("toast.settings_saved_for", { name: toSave.vault.display_name }));
+      if (generation !== busyGenRef.current) {
+        if (left) showToast(left);
         return;
       }
+      if (!showing()) {
+        const saved = t("toast.settings_saved_for", { name: toSave.vault.display_name });
+        showToast([saved, left].filter(Boolean).join(" "));
+        return;
+      }
+      if (left) showToast(left);
       setBaseline(toSave);
       setDraft(toSave);
       flashSaved();
@@ -659,6 +669,7 @@ export function VaultSettingsModal({
       }
     }
   }, [
+    reloadSettings,
     vault,
     draft,
     busy,

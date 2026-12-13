@@ -85,7 +85,7 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
     quarantinedFiles: [],
     tooNew: [],
     locale: "en",
-    osNames: {},
+    deviceRegistry: {},
     ...overrides,
   };
 }
@@ -511,14 +511,13 @@ describe("buildVaultInfoSections", () => {
     const sections = buildVaultInfoSections(
       snapshot({
         backupSections: [dataFolder([]), usb],
-        osNames: { "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d": "Fedora Linux 41" },
+        deviceRegistry: {
+          "3f9c2a7d4e1b8c6f0a2d4e6f8a1b3c5d": { system: "linux", number: 2, name: "Office" },
+        },
       }),
       t,
     );
-    const device = t("device.os_and_system", {
-      os: "Fedora Linux 41",
-      system: "device.system.linux",
-    });
+    const device = "Office";
     const named = `/mnt/usb/upriv-notes-backups · ${t("device.name", { device, tag: "3f9c2" })}`;
     expect(field(sections, "backup_folder_in_use")).toBe(named);
     expect(field(sections, "backup_folder_f1")).toBe(named);

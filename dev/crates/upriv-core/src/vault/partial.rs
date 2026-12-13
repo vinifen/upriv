@@ -15,10 +15,10 @@ use std::sync::{Condvar, LazyLock, Mutex};
 use crate::error::UprivError;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
+use crate::runtime_state::UnfinishedFileRecord;
 use crate::session::lock_table;
 
 use super::unfinished::forget_file;
-use super::wipe::wipe_file_then_unlink;
 use crate::failure::classify_write_failure;
 
 /// Plaintext partials being overwritten off the thread that left them.
@@ -31,9 +31,14 @@ static WIPING: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
 /// a crash or Close now before then leaves it to the next launch; a normal
 /// quit waits ([`wait_for_partial_wipes`]). A file in a
 /// picked storage-access folder is wiped here, while that folder is mounted.
-pub(super) fn wipe_partial_behind(root: &DataFolder, path: &Path, work: PartialWork) {
+pub(super) fn wipe_partial_behind(
+    root: &DataFolder,
+    path: &Path,
+    work: PartialWork,
+    record: &UnfinishedFileRecord,
+) {
     if crate::host_fs::tree_uri_of(path).is_some() {
-        return wipe_and_forget(root, path, work);
+        return wipe_and_forget(root, path, work, record);
     }
     let Some(mark) = WipingMark::enter(path) else {
         // Already on its way out.
@@ -41,9 +46,10 @@ pub(super) fn wipe_partial_behind(root: &DataFolder, path: &Path, work: PartialW
     };
     let behind = {
         let root = root.clone();
+        let record = record.clone();
         let path = path.to_path_buf();
         move || {
-            wipe_and_forget(&root, &path, work);
+            wipe_and_forget(&root, &path, work, &record);
             drop(mark);
         }
     };
@@ -54,14 +60,35 @@ pub(super) fn wipe_partial_behind(root: &DataFolder, path: &Path, work: PartialW
     {
         // No thread to spare: the wipe runs here.
         if let Some(_mark) = WipingMark::enter(path) {
-            wipe_and_forget(root, path, work);
+            wipe_and_forget(root, path, work, record);
         }
     }
 }
 
-fn wipe_and_forget(root: &DataFolder, path: &Path, work: PartialWork) {
-    if wipe_partial(path, work) {
-        forget_file(root, path);
+fn wipe_and_forget(
+    root: &DataFolder,
+    path: &Path,
+    work: PartialWork,
+    record: &UnfinishedFileRecord,
+) {
+    let result = (|| -> std::io::Result<()> {
+        let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::ReadWrite)?;
+        if !record.matches_file(path, &file) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let len = file.metadata()?.len();
+        super::wipe::overwrite_contents(&mut file, len, &AtomicBool::new(false))?;
+        if !record.owns(path) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        crate::host_fs::remove_file(path)
+    })();
+    match result {
+        Ok(()) => {
+            log_event(LogLevel::Info, "partial_wiped", &[("work", work.as_str())]);
+            forget_file(root, record)
+        }
+        Err(error) => log_partial_failure("partial_wipe_failed", work, error),
     }
 }
 
@@ -177,30 +204,6 @@ pub fn discard_partial(path: &Path, work: PartialWork) -> bool {
     }
 }
 
-/// Overwrite the unfinished plaintext file at `path`, remove it, and log the
-/// outcome. A file the overwrite could not reach still loses its name. Returns
-/// false while the file is still there, so a later launch can try again.
-pub fn wipe_partial(path: &Path, work: PartialWork) -> bool {
-    match wipe_file_then_unlink(path) {
-        Ok(()) => {
-            log_event(LogLevel::Info, "partial_wiped", &[("work", work.as_str())]);
-            true
-        }
-        Err(error) if error.kind() == ErrorKind::NotFound => true,
-        Err(error) => {
-            log_partial_failure("partial_wipe_failed", work, error);
-            match crate::host_fs::remove_file(path) {
-                Ok(()) => true,
-                Err(error) if error.kind() == ErrorKind::NotFound => true,
-                Err(error) => {
-                    log_partial_failure("partial_remove_failed", work, error);
-                    false
-                }
-            }
-        }
-    }
-}
-
 fn log_partial_failure(event: &str, work: PartialWork, error: std::io::Error) {
     let class = classify_write_failure(&UprivError::Io(error));
     let os = class.os.map(|code| code.to_string());
@@ -229,23 +232,6 @@ mod tests {
         assert!(!partial.host_exists());
         discard_partial(&partial, PartialWork::VaultExport);
         assert!(!partial.host_exists());
-    }
-
-    #[test]
-    fn a_wipe_overwrites_the_file_before_its_name_goes() {
-        crate::vault::wipe::overwrite_with_zeros();
-        let dir = tempfile::tempdir().unwrap();
-        let partial = dir.path().join("Notes plain text.zip.upriv-part");
-        crate::host_fs::write(&partial, b"readable vault file").unwrap();
-        // On Unix an open handle keeps the inode readable after unlink without
-        // bumping `nlink` (the wipe guard refuses to overwrite hard links).
-        #[cfg(unix)]
-        let kept = crate::test_support::keep_file(&partial);
-        assert!(wipe_partial(&partial, PartialWork::VaultExport));
-        assert!(!partial.host_exists());
-        #[cfg(unix)]
-        assert_eq!(kept.read(), vec![0u8; 19]);
-        assert!(wipe_partial(&partial, PartialWork::VaultExport));
     }
 
     #[test]

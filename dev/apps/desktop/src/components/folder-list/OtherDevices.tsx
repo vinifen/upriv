@@ -1,5 +1,7 @@
+import { DeviceEditor } from "./DeviceEditor";
 import { useId, useState } from "react";
 import {
+  accountMarker,
   appendRow,
   copyAll,
   copyRefusal,
@@ -25,7 +27,7 @@ import {
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
-import { useOsNames } from "@upriv/shared/react";
+import { useCopyPreview, useDeviceRegistry } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
 import { Button, Collapse, DisclosureChevron, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
@@ -67,7 +69,7 @@ export function OtherDevices<F extends string>({
   onChange: (groups: DeviceGroups<F>) => void;
 }) {
   const { t } = useTranslation();
-  const others = otherGroups(groups, here?.id ?? null);
+  const others = otherGroups(groups, here?.id ?? null, useDeviceRegistry());
   if (others.length === 0) return null;
   return (
     <section className="space-y-2 pt-2" aria-label={t("folder_list.other_devices")}>
@@ -111,23 +113,33 @@ function OtherDevice<F extends string>({
   onChange: (groups: DeviceGroups<F>) => void;
 }) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [removing, setRemoving] = useState(false);
   const nameId = useId();
   const summaryId = useId();
   const bodyId = useId();
-  const name = deviceName(id, group.system, osNames, t);
+  const name = deviceName(id, group.system, deviceRegistry, t);
   const problems = rowProblems(saved[id], group, policy);
   // A phone's folder is a grant picked there: none copies into or out of a phone.
   const copies = here !== null && !isPhoneSystem(here.system) && !isPhoneSystem(group.system);
-  const refusals = group.rows.map((row) =>
-    here ? copyRefusal(groups, group, row, here, policy) : ("phone_here" as const),
+  const local = useCopyPreview(group, open && copies ? here.system : null);
+  // Retain the source group exactly as it was after copying the local draft.
+  const forCopy = { ...groups, [id]: local };
+  const applyCopy = (next: DeviceGroups<F>) => onChange({ ...next, [id]: group });
+  const refusals = local.rows.map((row) =>
+    here ? copyRefusal(groups, local, row, here, policy) : ("phone_here" as const),
   );
   // Copy all also takes a fixed choice that device selects.
   const canCopyAll =
-    copies && (refusals.some((refusal) => refusal === null) || typeof group.selected !== "number");
+    copies &&
+    (refusals.some(
+      (refusal, i) =>
+        refusal === null ||
+        (refusal === "already_here" && group.selected === group.rows[i]?.number),
+    ) ||
+      typeof group.selected !== "number");
   const copyAllWaits =
     copies && !canCopyAll
       ? refusals.find((refusal) => refusal !== null && refusal !== "already_here")
@@ -144,7 +156,7 @@ function OtherDevice<F extends string>({
               icon: <Icon name="copy" size={16} />,
               disabled: refusal !== null,
               description: refusal ? t(REFUSAL_KEYS[refusal]) : undefined,
-              onSelect: () => onChange(copyRow(groups, id, row.number, here, policy)),
+              onSelect: () => applyCopy(copyRow(forCopy, id, row.number, here, policy)),
             },
           ]
         : []),
@@ -216,6 +228,7 @@ function OtherDevice<F extends string>({
       </button>
       <Collapse open={open}>
         <div id={bodyId} className="border-t border-outline-variant px-3 pb-3 pt-3 sm:px-3.5">
+          <DeviceEditor id={id} system={group.system} kind={policy.kind} />
           {group.rows.length === 0 ? (
             <p className="text-xs leading-relaxed text-on-surface-variant">
               {t("folder_list.device_no_folders")}
@@ -249,6 +262,18 @@ function OtherDevice<F extends string>({
                       folder={shown || t("folder_list.row.no_path")}
                       fullFolder={row.path.trim()}
                     >
+                      {accountMarker(group.system, row.path) ? (
+                        <span className="block text-xs">
+                          {t(
+                            accountMarker(group.system, row.path) === "media"
+                              ? "folder_list.media_hint"
+                              : "folder_list.home_hint",
+                          )}
+                          {local.rows[index]?.path
+                            ? " " + t("folder_list.copy_preview", { path: local.rows[index].path })
+                            : null}
+                        </span>
+                      ) : null}
                       {problem ? (
                         <span className="mt-1 block text-xs text-on-error-container" role="alert">
                           {t(problemKey(problem))}
@@ -289,7 +314,7 @@ function OtherDevice<F extends string>({
                   variant="secondary"
                   className="gap-1.5"
                   disabled={!canCopyAll}
-                  onClick={() => onChange(copyAll(groups, id, here, policy))}
+                  onClick={() => applyCopy(copyAll(forCopy, id, here, policy))}
                 >
                   <Icon name="copy" size={16} />
                   {t("folder_list.action.copy_all")}

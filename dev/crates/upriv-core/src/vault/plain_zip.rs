@@ -23,7 +23,7 @@ use zip::write::FileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::error::Result;
-use crate::host_fs::{File, OpenOptions};
+use crate::host_fs::File;
 use crate::session::Job;
 use crate::store::{is_reserved_logical, VaultIndex, VaultNode, CHUNK_SIZE};
 
@@ -36,12 +36,6 @@ use super::seven_zip_pack::{
 };
 use super::zip_io::{finish_zip_file, job_zip_file, zip_err, PacedFile};
 
-/// A new file only its owner can read on Unix, unlike the other exports: it
-/// holds the vault's files readable.
-fn create_owner_only(dest: &Path) -> std::io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(dest)
-}
-
 /// Stored zip of the vault's logical files in `package` at `dest`. Each
 /// write fails once `job` is asked to stop; its progress counts the logical
 /// bytes written. A file whose data is missing or damaged goes in with zeros
@@ -52,6 +46,7 @@ pub(super) fn write_plain_zip(
     package: &Package,
     meta_files: &[MetaFile],
     dest: &Path,
+    file: File,
     job: &Job,
 ) -> Result<ReadableExport> {
     job.ensure_running()?;
@@ -59,7 +54,7 @@ pub(super) fn write_plain_zip(
     let files = export_file_nodes(index, &is_reserved_logical);
     job.set_total(files.iter().map(|node| file_size(node)).sum());
 
-    let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(create_owner_only(dest)?)));
+    let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(file)));
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
     zip.set_comment(PLAIN_ZIP_COMMENT);
     // The package folders go in first, so even an empty vault is its package.

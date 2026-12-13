@@ -809,7 +809,7 @@ mod tests {
         let notes = root.vault_config_path("notes").unwrap();
         let groups = vault_groups_path(&root);
         let settings = root.root().join(".upriv/settings.toml");
-        let edited = "format_version = 1\njunk\n[ui]\ntheme = 'dark'\n[os_names]\njunk";
+        let edited = "format_version = 1\njunk\n[ui]\ntheme = 'dark'\n[devices]\njunk";
         std::fs::write(&settings, edited).unwrap();
         std::fs::write(&notes, "[vault]\nid = 'notes'\n[deleting]x\njunk").unwrap();
         std::fs::write(&groups, "format_version = 0\ngroups = []\njunk").unwrap();

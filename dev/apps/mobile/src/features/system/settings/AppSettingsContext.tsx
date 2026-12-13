@@ -23,11 +23,11 @@ import {
   type AppSettingsConfig,
   type AppSettingsPatch,
   type ListsSaved,
-  type OsNames,
+  type DeviceRegistry,
   type PasswordSettingsConfig,
 } from "@upriv/shared";
-import { DeviceNamesProvider, useDeviceInfo } from "@upriv/shared/react";
-import { useAppSettingsService, useDeviceService, useServices } from "@/platform/services";
+import { DeviceNamesProvider } from "@upriv/shared/react";
+import { useAppSettingsService, useServices } from "@/platform/services";
 import { I18nProvider } from "@/i18n";
 
 interface PersistOptions {
@@ -79,10 +79,11 @@ const AppSettingsContext = createContext<AppSettingsContextValue | null>(null);
 export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const appSettingsService = useAppSettingsService();
   const tooNewStore = useServices().tooNew;
-  const device = useDeviceInfo(useDeviceService());
   const [settings, setSettings] = useState<AppSettingsConfig>(() => createDefaultAppSettings());
-  /** The data folder's `[os_names]`: every window names devices by them. */
-  const [osNames, setOsNames] = useState<OsNames>({});
+  /** The data folder's `[devices]`: every window names devices by them. */
+  const [activation, setActivation] = useState<string | null>(null);
+  const generation = useRef(0);
+  const [deviceRegistry, setDeviceRegistry] = useState<DeviceRegistry>({});
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsLoadFailed, setSettingsLoadFailed] = useState(false);
   const [settingsOnDisk, setSettingsOnDisk] = useState(false);
@@ -102,21 +103,24 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   }, [settingsOnDisk]);
 
   useEffect(() => {
+    const ticket = ++generation.current;
     let cancelled = false;
     void appSettingsService
       .load()
       .then((loaded) => {
+        if (ticket !== generation.current) return;
         if (cancelled) return;
         const normalized = normalizeAppSettings(loaded.settings);
         settingsRef.current = normalized;
         setSettings(normalized);
-        setOsNames(loaded.osNames);
+        setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
+        setActivation(loaded.activation ?? null);
         setSettingsOnDisk(loaded.onDisk);
         setSettingsLoadFailed(false);
         setSettingsReady(true);
       })
       .catch(() => {
-        if (cancelled) return;
+        if (cancelled || ticket !== generation.current) return;
         // Hard RPC/I/O: keep in-memory defaults; do not mark ready as bootstrap.
         setSettingsOnDisk(false);
         setSettingsLoadFailed(true);
@@ -128,11 +132,14 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const reloadSettings = useCallback(async () => {
     setSettingsLoadFailed(false);
+    const ticket = ++generation.current;
     try {
       const loaded = await appSettingsService.load();
+      if (ticket !== generation.current) return;
       const normalized = normalizeAppSettings(loaded.settings);
       setSettingsOnDisk(loaded.onDisk);
-      setOsNames(loaded.osNames);
+      setDeviceRegistry(loaded.activation ? loaded.deviceRegistry : {});
+      setActivation(loaded.activation ?? null);
       if (!loaded.onDisk) {
         // No data folder yet: keep RAM so the Gate locale picker still works.
         // A missing `.upriv` (case B) resets via `forgetDataFolderSession` instead.
@@ -143,6 +150,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       setSettings(normalized);
       setSettingsReady(true);
     } catch (error) {
+      if (ticket !== generation.current) return;
       setSettingsLoadFailed(true);
       throw error;
     }
@@ -157,7 +165,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
     const defaults = createDefaultAppSettings();
     settingsRef.current = defaults;
     setSettings(defaults);
-    setOsNames({});
+    generation.current++;
+    setActivation(null);
+    setDeviceRegistry({});
     setSettingsOnDisk(false);
     setSettingsLoadFailed(false);
     setSettingsReady(true);
@@ -236,7 +246,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           setSettings(normalized);
         }
         setSettingsOnDisk(true);
-        return { unchangedVaults: saved.unchangedVaults, keptFolders: saved.keptFolders };
+        return saved;
       } catch (error) {
         await applyDataFolderIntegrityFailure(error);
         throw error;
@@ -332,7 +342,12 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   return (
     <AppSettingsContext.Provider value={value}>
       <I18nProvider locale={settings.ui.locale}>
-        <DeviceNamesProvider names={osNames} here={device}>
+        <DeviceNamesProvider
+          names={deviceRegistry}
+          service={appSettingsService}
+          activation={activation}
+          onChange={setDeviceRegistry}
+        >
           {children}
         </DeviceNamesProvider>
       </I18nProvider>

@@ -135,6 +135,7 @@ fn materialize_imported_store(
         }
         created
     })?;
+    crate::config::app_settings::reconcile_devices(root);
     log_event(LogLevel::Info, "vault_imported", &[("id", id.as_str())]);
     Ok(id)
 }

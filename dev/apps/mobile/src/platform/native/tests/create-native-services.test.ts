@@ -20,7 +20,7 @@ const state = {
   documentsGrant: DOCUMENTS as string | null,
   /** Trees that are away: mounting one at the root throws. */
   away: new Set<string>(),
-  list: { groups: {}, osNames: {}, defaultFolder: null, explicit: null } as DataFolderListView,
+  list: { groups: {}, defaultFolder: null, explicit: null } as DataFolderListView,
 };
 
 /** This phone's group selecting `selected`, with the one row `ROW`. */
@@ -37,6 +37,8 @@ function phoneGroups(selected: 1 | "default"): DeviceGroups<DataFolderChoice> {
 
 const rpc = vi.hoisted(() => ({
   rpcAppSettingsGet: vi.fn(),
+  rpcDeviceRename: vi.fn(),
+  rpcFolderPathPreview: vi.fn(),
   rpcAppSettingsSave: vi.fn(),
   rpcDataFolderApply: vi.fn(),
   rpcDataFolderList: vi.fn(),
@@ -100,8 +102,8 @@ beforeEach(() => {
   state.root = null;
   state.documentsGrant = DOCUMENTS;
   state.away = new Set();
-  state.list = { groups: phoneGroups(1), osNames: {}, defaultFolder: null, explicit: null };
-  rpc.rpcDeviceInfo.mockResolvedValue({ id: HERE, system: "android", os: "Android 15" });
+  state.list = { groups: phoneGroups(1), defaultFolder: null, explicit: null };
+  rpc.rpcDeviceInfo.mockResolvedValue({ id: HERE, system: "android" });
   rpc.rpcDeviceTrees.mockResolvedValue([ROW]);
   rpc.rpcDataFolderList.mockImplementation(async () => state.list);
   rpc.rpcDataFolderResolve.mockResolvedValue({
@@ -121,7 +123,7 @@ beforeEach(() => {
     settings: createDefaultAppSettings(),
     rootPath: "/upriv-saf-root",
     onDisk: true,
-    osNames: {},
+    deviceRegistry: {},
   });
   rpc.rpcAppSettingsSave.mockResolvedValue({ wrote: true, unchangedVaults: [], keptFolders: [] });
   rpc.rpcDataFolderStatus.mockResolvedValue({ state: "ok", content: "valid", details: null });
@@ -190,6 +192,30 @@ describe("the phone's data folder", () => {
     const { dataFolder } = await services();
     await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({ status: "selected_failed" });
     expect(state.root).toBeNull();
+  });
+
+  it("passes the active root and the label it read back on rename", async () => {
+    const label = { system: "android" as const, number: 2 };
+    const changed = { [HERE]: { ...label, name: "Work" } };
+    rpc.rpcAppSettingsGet.mockResolvedValueOnce({
+      settings: createDefaultAppSettings(),
+      rootPath: ROW,
+      onDisk: true,
+      activation: "A",
+      deviceRegistry: { [HERE]: label },
+    });
+    rpc.rpcDeviceRename.mockResolvedValueOnce(changed);
+    const { appSettings } = await services();
+    const loaded = await appSettings.load();
+    const edit = {
+      activation: loaded.activation!,
+      id: HERE,
+      expected: loaded.deviceRegistry[HERE],
+      name: "Work",
+      feature: null,
+    };
+    await expect(appSettings.renameDevice!(edit)).resolves.toEqual(changed);
+    expect(rpc.rpcDeviceRename).toHaveBeenCalledWith({ ...edit, activation: "A", expected: label });
   });
 
   it("reads the settings of the data folder the list selects", async () => {

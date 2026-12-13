@@ -135,6 +135,8 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         })),
         "app_shutdown" => vault_ops::app_shutdown(req.params),
         "device_info" => device_ops::info(),
+        "device_rename" => device_ops::rename(req.params),
+        "folder_path_preview" => device_ops::preview(req.params),
         "device_identity_set" => device_ops::identity_set(req.params),
         "device_trees" => folder_ops::device_trees_rpc(),
         "folder_status" => folder_ops::folder_status_rpc(req.params),
@@ -227,6 +229,7 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "password_generate" => vault_ops::password_generate(req.params),
         "backup_list" => vault_ops::backup_list(req.params),
         "backup_rename" => folder_ops::backup_rename(req.params),
+        "backup_folder_confirm" => folder_ops::backup_folder_confirm(req.params),
         "backup_folder_forget" => folder_ops::backup_folder_forget(req.params),
         "backup_delete" => vault_ops::backup_delete(req.params),
         "backup_save" => vault_ops::backup_save(req.params),
@@ -475,7 +478,8 @@ fn app_settings_get() -> RpcResponse {
                 "settings": loaded.settings,
                 "rootPath": root_path,
                 "onDisk": loaded.on_disk,
-                "osNames": loaded.settings.os_names,
+                "devices": loaded.settings.devices,
+                "activation":loaded.root_path.as_deref().and_then(upriv_core::vault::activation),
             }))
         }
         Err(error) => map_core_err(error),
@@ -1544,7 +1548,9 @@ fn vault_config_save(params: Value) -> RpcResponse {
         return map_core_err(upriv_core::UprivError::VaultNotFound(dir));
     }
     match upriv_core::save_vault_config_checked(&root, id, &parsed.settings, &parsed.lists) {
-        Ok(saved) => ok(json!({ "id": id, "keptFolders": saved.kept_folders })),
+        Ok(saved) => ok(
+            json!({ "id": id, "deviceRegistryPending": saved.device_registry_pending, "keptFolders": saved.kept_folders }),
+        ),
         Err(error) => map_core_err(error),
     }
 }
@@ -1618,6 +1624,7 @@ fn app_settings_save(params: Value) -> RpcResponse {
             let saved = saved.unwrap_or_default();
             ok(json!({
                 "wrote": wrote,
+                "deviceRegistryPending": saved.device_registry_pending,
                 "unchangedVaults": saved.unchanged_vaults,
                 "keptFolders": saved.kept_folders,
             }))
@@ -1681,16 +1688,14 @@ fn log_data_folder_applied(
     } else {
         log_data_folder_ready(source, root_path);
     }
-    log_event(
-        LogLevel::Info,
-        "data_folder_applied",
-        &[
-            ("source", source),
-            ("created", if created { "true" } else { "false" }),
-            ("prior", prior.as_str()),
-            ("path", root_path),
-        ],
-    );
+    let path = upriv_core::paths::stored::stored_here(root_path).ok();
+    let mut fields = vec![
+        ("source", source),
+        ("created", if created { "true" } else { "false" }),
+        ("prior", prior.as_str()),
+    ];
+    fields.extend(path.as_deref().map(|p| ("path", p)));
+    log_event(LogLevel::Info, "data_folder_applied", &fields);
 }
 
 fn map_core_err(error: upriv_core::UprivError) -> RpcResponse {
@@ -1814,6 +1819,10 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DataFolderExportSpaceShort { .. } => {
             ("data_folder_export_space_short", None)
         }
+        upriv_core::UprivError::PlainExportRecoveryUnavailable => {
+            ("plain_export_recovery_unavailable", None)
+        }
+        upriv_core::UprivError::AccountFolderUnknown => ("account_folder_unknown", None),
         upriv_core::UprivError::ExportDestinationReserved(p) => {
             ("export_destination_reserved", Some(p.as_path()))
         }
@@ -2234,6 +2243,8 @@ mod contract_tests {
         "app_version",
         "app_shutdown",
         "device_info",
+        "device_rename",
+        "folder_path_preview",
         "device_identity_set",
         "device_trees",
         "folder_status",
@@ -2326,6 +2337,7 @@ mod contract_tests {
         "password_generate",
         "backup_list",
         "backup_rename",
+        "backup_folder_confirm",
         "backup_folder_forget",
         "backup_delete",
         "backup_save",

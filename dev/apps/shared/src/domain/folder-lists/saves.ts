@@ -1,3 +1,5 @@
+import type { I18nKey } from "../../i18n/catalog";
+import type { I18nParams } from "../../i18n/types";
 import { listChanges } from "./changes";
 import {
   APP_BACKUP_LIST,
@@ -30,9 +32,10 @@ export interface VaultListChanges {
 
 /** What a save did beyond its own file. */
 export interface ListsSaved {
+  deviceRegistryPending?: boolean;
   /**
    * Ids of vaults whose `config.toml` kept its previous content: a device
-   * group renamed or removed in System settings did not change there, and
+   * group removed in System settings did not change there, and
    * that vault's own settings can make the change.
    */
   unchangedVaults: string[];
@@ -123,10 +126,37 @@ export function isEmptyVaultListChanges(changes: VaultListChanges): boolean {
   );
 }
 
+type Translate = (key: I18nKey, params?: I18nParams) => string;
+
+/**
+ * Everything a save left beyond its own file, as one message, or null. A
+ * toast replaces the one before it, so one save's notices share one toast.
+ */
+export function listsSavedNotice(
+  saved: ListsSaved,
+  t: Translate,
+  vaultName: (id: string) => string,
+): string | null {
+  const parts = saved.keptFolders.map((path) => t("folder_list.toast.folder_kept", { path }));
+  if (saved.deviceRegistryPending) parts.push(t("folder_list.toast.registry_pending"));
+  if (saved.unchangedVaults.length > 0) {
+    parts.push(
+      t("folder_list.toast.vaults_unchanged", {
+        names: saved.unchangedVaults.map(vaultName).join(", "),
+      }),
+    );
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 /** Read `unchangedVaults` / `keptFolders` of a save reply. */
 export function parseListsSaved(raw: unknown): ListsSaved {
   const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
   const strings = (value: unknown) =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-  return { unchangedVaults: strings(body.unchangedVaults), keptFolders: strings(body.keptFolders) };
+  return {
+    ...(body.deviceRegistryPending === true ? { deviceRegistryPending: true } : {}),
+    unchangedVaults: strings(body.unchangedVaults),
+    keptFolders: strings(body.keptFolders),
+  };
 }

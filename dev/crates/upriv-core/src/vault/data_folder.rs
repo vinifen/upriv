@@ -122,6 +122,8 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
     let (folder, may_make) = match row_path {
         None => (default_data_folder()?, true),
         Some(path) => {
+            let resolved = crate::paths::stored::expand_here(path.trim());
+            let path = resolved.as_deref().unwrap_or_default();
             if path_issue(DeviceSystem::current(), ListKind::DataFolder, path).is_some() {
                 return Ok(DataFolderStatus {
                     state: FolderState::Refused,
@@ -301,7 +303,12 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
     let place = selected_place(&list, device);
     let (folder, source) = match &place {
         DataFolderPlace::Default => (default, DataFolderSource::Default),
-        DataFolderPlace::Row(row) => (data_folder_in_use(row), DataFolderSource::Row),
+        DataFolderPlace::Row(row) => {
+            if !row.usable(device, ListKind::DataFolder) {
+                return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
+            }
+            (data_folder_in_use(row), DataFolderSource::Row)
+        }
     };
     let stays = crate::logging::data_folder_was_ready() && selected_place(&before, device) == place;
     if stays {
@@ -438,7 +445,13 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
     for (index, place) in links.iter().enumerate() {
         let folder = match place {
             DataFolderPlace::Default => default.clone(),
-            DataFolderPlace::Row(row) => row_folder(&row.path),
+            DataFolderPlace::Row(row) => {
+                if !row.usable(device, ListKind::DataFolder) {
+                    let _ = sender.send((index, Err(FolderState::Refused)));
+                    continue;
+                }
+                row_folder(&row.path)
+            }
         };
         let sender = sender.clone();
         std::thread::spawn(move || {
@@ -617,6 +630,7 @@ mod tests {
                 .clone()
                 .expect("tests need this device's ID"),
             GroupChange {
+                membership: None,
                 remove: false,
                 next_number: Some(rows.len() as u32 + 1),
                 rows: Some(rows),

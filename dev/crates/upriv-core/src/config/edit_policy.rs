@@ -154,10 +154,13 @@ pub fn save_vault_config_checked(
         crate::clipboard::reconfigure_for_vault(vault_dir, &stored.clipboard);
         Ok(leaving)
     })?;
+    let device_registry_pending = (!lists.backup.is_empty() || !lists.unlocked_folder.is_empty())
+        && !super::app_settings::reconcile_devices(root);
     if selects_here(&lists.backup) {
         reuse_selected_backup_folders(root, [&vault_id.to_string()]);
     }
     Ok(ListsSaved {
+        device_registry_pending,
         unchanged_vaults: Vec::new(),
         kept_folders: release_unlocked_rows(root, &leaving),
     })
@@ -327,6 +330,7 @@ mode = "encrypted"
             lists.backup.groups.insert(
                 id,
                 crate::folder_list::GroupChange {
+                    membership: None,
                     remove: false,
                     rows: Some(rows),
                     next_number: None,

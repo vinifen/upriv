@@ -83,6 +83,10 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         if (gen !== resolveGen.current) return;
         switch (result.status) {
           case "found":
+            // Bootstrap reads preferences before core activates this folder.
+            // Read its reconciled registry before exposing any device editor.
+            await reloadSettings();
+            if (gen !== resolveGen.current) return;
             setScreen(null);
             setResolveError(null);
             setApplying(false);
@@ -105,7 +109,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
         block(null, tRef.current(mobileErrorI18nKey(error, "error.service_unavailable")));
       }
     })();
-  }, [block, settingsReady, dataFolder]);
+  }, [block, settingsReady, dataFolder, reloadSettings]);
 
   const runResolveRef = useRef(runResolve);
   runResolveRef.current = runResolve;

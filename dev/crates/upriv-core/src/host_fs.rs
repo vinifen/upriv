@@ -1031,7 +1031,7 @@ pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::
             bridge_call(
                 bridge.as_ref(),
                 "rename",
-                serde_json::json!({ "from": from_rel, "to": to_rel }),
+                serde_json::json!({ "from": from_rel, "to": to_rel, "no_replace": true }),
             )
             .map(|_| ())
         }
@@ -1105,19 +1105,11 @@ fn unix_cstring(path: &Path) -> io::Result<std::ffi::CString> {
 }
 
 /// A new hard link fails when the name is taken, so it is the exclusive
-/// step. A filesystem with no hard links (FAT, exFAT) checks, then renames.
+/// step. Fail closed if neither an exclusive rename nor linking works.
 #[cfg(unix)]
 fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
-    match std::fs::hard_link(from, to) {
-        Ok(()) => std::fs::remove_file(from),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
-        Err(_) => {
-            if std::fs::symlink_metadata(to).is_ok() {
-                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-            }
-            std::fs::rename(from, to)
-        }
-    }
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from)
 }
 
 #[cfg(windows)]
@@ -1739,15 +1731,9 @@ impl File {
             .open(path)
     }
 
-    /// [`File::create`] for a file the person takes out of Upriv, such as an
-    /// export: made with the mode the system gives a new file.
-    pub fn create_shared<P: AsRef<Path>>(path: P) -> io::Result<Self> {
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .shared()
-            .open(path)
+    #[cfg(windows)]
+    pub(crate) fn windows_info(&self) -> io::Result<WindowsFileInfo> {
+        windows_file_info(&self.inner)
     }
 
     pub fn metadata(&self) -> io::Result<Metadata> {
@@ -2361,6 +2347,7 @@ mod tests {
         list.devices.0.insert(
             device.id.clone().expect("tests need this device's ID"),
             DeviceGroup {
+                membership: None,
                 rows: vec![Row {
                     number: 1,
                     name: String::new(),

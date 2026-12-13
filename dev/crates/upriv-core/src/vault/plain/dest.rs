@@ -401,11 +401,14 @@ mod tests {
         let drive = tmp.path().join("drive");
         std::fs::create_dir(&drive).unwrap();
         let place = |path: &Path| {
-            UnlockedPlace::AppRow(Row {
-                number: 1,
-                name: String::new(),
-                path: path.display().to_string(),
-            })
+            UnlockedPlace::AppRow(
+                Row {
+                    number: 1,
+                    name: String::new(),
+                    path: path.display().to_string(),
+                },
+                None,
+            )
         };
         assert!(matches!(
             try_place(&root, "notes", &place(&gone), "Notes", false),

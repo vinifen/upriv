@@ -106,6 +106,7 @@ const mocks = vi.hoisted(() => {
     settings: {
       settings: null as unknown,
       patchSettings: vi.fn(async () => undefined),
+      reloadSettings: vi.fn(async () => undefined),
       showHiddenVaultsSession: false,
       reportDataFolderIntegrityFailure: vi.fn(),
       settingsOnDisk: true,
@@ -253,6 +254,7 @@ describe("useVaultListScreen: a create that did not complete", () => {
         removed: true,
       }),
     );
+    expect(mocks.settings.reloadSettings).toHaveBeenCalledTimes(1);
     expect(hook.result.current.list.vaults).toEqual([]);
     expect(hook.result.current.importBlocked.report).toMatchObject({
       vaultName: "Trip",

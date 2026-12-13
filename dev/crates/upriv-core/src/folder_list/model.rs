@@ -133,6 +133,13 @@ pub struct Row {
     pub path: String,
 }
 
+impl Row {
+    pub(crate) fn usable(&self, device: &ThisDevice, kind: ListKind) -> bool {
+        crate::paths::stored::marker(device.system, self.path.trim()).is_none()
+            && path_issue(device.system, kind, &self.path).is_none()
+    }
+}
+
 /// What one list keeps for one device. A group read from a file without its
 /// `next_number` takes one above its rows ([`DeviceGroups::sanitize`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +148,9 @@ pub struct Row {
     bound(serialize = "F: FixedChoice", deserialize = "F: FixedChoice")
 )]
 pub struct DeviceGroup<F: FixedChoice> {
+    /// Public invalidator. Only the sealed index can grant trust.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership: Option<uuid::Uuid>,
     pub system: DeviceSystem,
     #[serde(default, skip_serializing_if = "Selection::is_default")]
     pub selected: Selection<F>,
@@ -154,6 +164,7 @@ impl<F: FixedChoice> DeviceGroup<F> {
     /// A group of this device with nothing in it yet.
     pub fn for_device(device: &ThisDevice) -> Self {
         Self {
+            membership: (F::LIST != ListKind::DataFolder).then(uuid::Uuid::new_v4),
             system: device.system,
             selected: F::DEFAULT,
             next_number: 1,
@@ -263,13 +274,62 @@ impl<F: FixedChoice> DeviceGroups<F> {
             .filter(move |(id, _)| device.id.as_ref() != Some(*id))
     }
 
+    pub(crate) fn store_paths(&mut self) -> Result<()> {
+        let device = crate::device::this_device();
+        if let Some(group) = device
+            .id
+            .as_ref()
+            .and_then(|id| self.0.get_mut(id))
+            .filter(|g| g.system == device.system)
+        {
+            for row in &mut group.rows {
+                row.path = crate::paths::stored::stored_here(row.path.trim())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Fix a list read from a file, whose table is `field` there: a row
     /// number that is zero or used again takes the next free number, a name
     /// past [`ROW_NAME_MAX_CHARS`] is cut, a selection that names no row
     /// reads as the list's default, and the next number rises above every
     /// row. A path the rules refuse stays: its row shows the problem.
     pub fn sanitize(&mut self, field: &str, fixes: &mut Fixes) {
-        for group in self.0.values_mut() {
+        let device = crate::device::this_device();
+        for (id, group) in &mut self.0 {
+            if F::LIST != ListKind::DataFolder && group.membership.is_none() {
+                group.membership = Some(uuid::Uuid::new_v4());
+                fixes.fixed(&format!("{field}.*.membership"));
+            }
+            if Some(id) == device.id.as_ref() && group.system == device.system {
+                for row in &mut group.rows {
+                    let text = row.path.trim();
+                    if crate::paths::stored::stored_here(text).is_ok_and(|s| s != text) {
+                        fixes.fixed(&format!("{field}.*.rows.*.path"));
+                    }
+                    if let Some(expanded) = crate::paths::stored::expand_here(text) {
+                        row.path = expanded;
+                    }
+                }
+            }
+            // A manually edited counter can leave no space even to repair
+            // duplicates. Compact that group only, retaining the selected row.
+            let highest = highest_number(&group.rows);
+            let remaining = u32::MAX - highest.max(group.next_number);
+            if remaining as usize <= group.rows.len().saturating_add(1) {
+                if let Selection::Row(number) = group.selected {
+                    group.selected = group
+                        .rows
+                        .iter()
+                        .position(|row| row.number == number)
+                        .map_or(F::DEFAULT, |index| Selection::Row(index as u32 + 1));
+                }
+                for (index, row) in group.rows.iter_mut().enumerate() {
+                    row.number = index as u32 + 1;
+                }
+                group.next_number = group.rows.len() as u32 + 1;
+                fixes.fixed(&format!("{field}.*.next_number"));
+            }
             let mut used = std::collections::BTreeSet::new();
             let mut next = group.next_number.max(highest_number(&group.rows) + 1);
             for row in &mut group.rows {
@@ -372,6 +432,9 @@ fn check_selection<F: FixedChoice>(group: &DeviceGroup<F>) -> std::result::Resul
     bound(serialize = "F: FixedChoice", deserialize = "F: FixedChoice")
 )]
 pub struct GroupChange<F: FixedChoice> {
+    /// Compare a saved draft with the lifetime of the group it came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub membership: Option<uuid::Uuid>,
     /// Remove another device's group. The current device's group is never
     /// removed from the current device.
     #[serde(default)]
@@ -443,6 +506,11 @@ pub fn apply_changes<F: FixedChoice>(
     }
     for (id, change) in &changes.groups {
         let here = device.id.as_ref() == Some(id);
+        if let Some(expected) = change.membership {
+            if groups.group(id).and_then(|g| g.membership) != Some(expected) {
+                return Err(invalid("device group changed"));
+            }
+        }
         if change.remove {
             if here {
                 return Err(invalid(
@@ -462,7 +530,19 @@ pub fn apply_changes<F: FixedChoice>(
             None => return Err(invalid("no such device group")),
         };
         let fixed: &[String] = if here { fixed_here } else { &[] };
-        apply_group_change(group, change, fixed)?;
+        if here && group.system != device.system {
+            return Err(invalid("device system mismatch"));
+        }
+        let mut change = change.clone();
+        if here {
+            if let Some(rows) = change.rows.as_mut() {
+                for row in rows {
+                    row.path = crate::paths::stored::expand_here(row.path.trim())
+                        .ok_or_else(|| invalid("account folder unavailable"))?;
+                }
+            }
+        }
+        apply_group_change(group, &change, fixed)?;
         if made && !group.holds_something() {
             groups.0.remove(id);
         }
@@ -503,6 +583,9 @@ fn apply_group_change<F: FixedChoice>(
         group.rows = rows;
     }
     let asked = change.next_number.unwrap_or(group.next_number);
+    if asked == u32::MAX || highest_number(&group.rows) >= u32::MAX - 1 {
+        return Err(invalid("row number exhausted"));
+    }
     group.next_number = asked
         .max(group.next_number)
         .max(highest_number(&group.rows) + 1);
@@ -568,6 +651,7 @@ pub(crate) mod tests {
 
     fn rows_change(rows: Vec<Row>, selected: Option<Selection<Spot>>) -> GroupChange<Spot> {
         GroupChange {
+            membership: None,
             remove: false,
             rows: Some(rows),
             next_number: None,
@@ -598,6 +682,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_corrupt_counter_cannot_wrap_or_redirect_a_selection() {
+        let here = device(b"desk");
+        let mut groups = DeviceGroups::<Spot>::default();
+        groups.0.insert(
+            here.id.clone().unwrap(),
+            DeviceGroup {
+                rows: vec![row(2, "/mnt/a"), row(u32::MAX, "/mnt/b")],
+                selected: Selection::Row(u32::MAX),
+                next_number: u32::MAX,
+                ..DeviceGroup::for_device(&here)
+            },
+        );
+        groups.sanitize("devices", &mut Fixes::default());
+        let group = groups.here(&here).unwrap();
+        assert_eq!(group.next_number, 3);
+        assert_eq!(group.selected, Selection::Row(2));
+        assert_eq!(group.row(2).unwrap().path, "/mnt/b");
+    }
+
+    #[test]
     fn the_default_selection_is_not_written() {
         let group = DeviceGroup::<Spot>::for_device(&device(b"desk"));
         let text = toml::to_string(&group).unwrap();
@@ -608,10 +712,10 @@ pub(crate) mod tests {
     #[test]
     fn a_group_keeps_its_devices_system_and_no_name() {
         let group = DeviceGroup::<Spot>::for_device(&device(b"desk"));
-        assert_eq!(
-            toml::to_string(&group).unwrap(),
-            "system = \"linux\"\nnext_number = 1\n"
-        );
+        let text = toml::to_string(&group).unwrap();
+        assert!(text.contains("system = \"linux\""));
+        assert!(!text.contains("name"));
+        assert_eq!(toml::from_str::<DeviceGroup<Spot>>(&text).unwrap(), group);
     }
 
     #[test]
@@ -648,6 +752,18 @@ pub(crate) mod tests {
         let group = groups.here(&here).unwrap();
         assert_eq!(group.selected, Selection::Fixed(Spot::Beside));
         assert_eq!(group.next_number, 3);
+    }
+
+    #[test]
+    fn an_old_draft_cannot_change_a_recreated_group() {
+        let here = device(b"desk");
+        let id = here.id.clone().unwrap();
+        let mut groups = DeviceGroups::<Spot>::default();
+        let mut edit = rows_change(vec![row(1, "/old")], None);
+        edit.membership = DeviceGroup::<Spot>::for_device(&here).membership;
+        groups.0.insert(id, DeviceGroup::for_device(&here));
+        assert!(apply_changes(&mut groups, &changes_for(&here, edit), &here, &[]).is_err());
+        assert!(groups.rows_here(&here).is_empty());
     }
 
     #[test]
@@ -759,6 +875,7 @@ pub(crate) mod tests {
             );
         }
         let remove = GroupChange {
+            membership: None,
             remove: true,
             rows: None,
             next_number: None,

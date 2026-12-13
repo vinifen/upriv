@@ -83,7 +83,7 @@ function renderInfo(shown: VaultListItem = vault) {
       dataFolderService,
       folderListService,
       securityService,
-      osNames: {},
+      deviceRegistry: {},
       tooNew: [],
       fallbackDataFolderBase: "/data",
     }),

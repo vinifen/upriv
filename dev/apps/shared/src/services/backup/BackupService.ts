@@ -36,6 +36,7 @@ export interface BackupService {
   /** Name a backup, which pins it, or take its name away (`""`). Returns it as it is now. */
   renameBackup(vaultId: string, key: string, name: string): Promise<VaultBackupEntry>;
   /** Stop listing a folder that cannot be reached; its files stay where they are. */
+  confirmFolder?(vaultId: string, folder: string, activation: string): Promise<void>;
   forgetFolder(vaultId: string, folder: string): Promise<void>;
   /**
    * Zip the closed vault straight into Saves where its backups go, as the job

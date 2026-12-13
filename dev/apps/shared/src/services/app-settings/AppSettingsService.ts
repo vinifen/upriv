@@ -1,5 +1,5 @@
 import type { AppSettingsConfig } from "../../domain/app-settings";
-import type { OsNames } from "../../domain/device";
+import type { DeviceRegistry } from "../../domain/device";
 import type { AppListChanges, ListsSaved } from "../../domain/folder-lists";
 
 /** Result of `AppSettingsService.load()` — includes disk awareness from the daemon. */
@@ -13,8 +13,9 @@ export interface AppSettingsLoadResult {
   onDisk: boolean;
   /** Data folder used when loading; null when there is none yet. */
   rootPath: string | null;
-  /** The OS name each device wrote into this data folder (`[os_names]`). */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  activation?: string | null;
+  deviceRegistry: DeviceRegistry;
 }
 
 /** What a save did. */
@@ -24,6 +25,8 @@ export interface AppSettingsSaved extends ListsSaved {
 }
 
 export interface AppSettingsService {
+  renameDevice?(edit: import("../../domain/device").DeviceEdit): Promise<DeviceRegistry>;
+  previewPath?(path: string): Promise<{ resolved: string | null; stored: string | null }>;
   load(): Promise<AppSettingsLoadResult>;
   /**
    * Save `config`. Its lists are not read: `lists` carries what changed in

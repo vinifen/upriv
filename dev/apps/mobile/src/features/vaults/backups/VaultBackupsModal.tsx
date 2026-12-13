@@ -12,6 +12,7 @@ import {
   backupNameMaxChars,
   deleteModeOverwrites,
   deviceName,
+  accountMarker,
   backupSectionSelection,
   fitBackupName,
   formatBackupDate,
@@ -57,7 +58,7 @@ import { Icon } from "@/components/icons";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
 import {
-  useOsNames,
+  useDeviceRegistry,
   useBackupExportStep,
   useToast,
   type BackupExportJob,
@@ -810,7 +811,7 @@ function BackupSection({
   onForget,
 }: BackupSectionProps) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const { colors, typography } = useTheme();
   const title = t(SECTION_TITLE_KEYS[section.kind]);
   const reachable = section.status === "ok";
@@ -850,7 +851,7 @@ function BackupSection({
       {section.device ? (
         <Text style={typography.caption}>
           {t("modal.backup.folder.written_by", {
-            device: deviceName(section.device.id, section.device.system, osNames, t),
+            device: deviceName(section.device.id, section.device.system, deviceRegistry, t),
           })}
         </Text>
       ) : null}
@@ -871,6 +872,18 @@ function BackupSection({
             style={[typography.body, { color: colors.onErrorContainer }]}
           >
             {t(`folder_list.status.${section.status}`)}
+            {section.device &&
+            section.folder &&
+            accountMarker(section.device.system, section.folder)
+              ? " " +
+                t(
+                  accountMarker(section.device.system, section.folder) === "media"
+                    ? "folder_list.media_hint"
+                    : "folder_list.home_hint",
+                ) +
+                " " +
+                t("folder_list.retry_original")
+              : null}
           </Text>
           <Text style={typography.caption}>{t("modal.backup.folder.forget_hint")}</Text>
           <ModalFooterActions layout="dialog">

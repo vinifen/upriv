@@ -96,9 +96,11 @@ pub(super) fn recover_vault_dir(
 }
 
 pub(crate) fn idle_store(vault_dir: &Path) -> bool {
-    holds_store(vault_dir)
-        && !super::unfinished::has_creating_marker(vault_dir)
-        && !in_use(vault_dir)
+    readable_store(vault_dir) && !in_use(vault_dir)
+}
+
+pub(crate) fn readable_store(vault_dir: &Path) -> bool {
+    holds_store(vault_dir) && !super::unfinished::has_creating_marker(vault_dir)
 }
 
 fn holds_store(vault_dir: &Path) -> bool {

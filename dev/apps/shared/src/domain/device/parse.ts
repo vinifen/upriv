@@ -1,5 +1,6 @@
+import { ROW_NAME_MAX_CHARS } from "../folder-lists/types";
 import { DEVICE_ID } from "./labels";
-import type { DeviceInfo, DeviceRef, DeviceSystem, OsNames } from "./types";
+import type { DeviceInfo, DeviceLabel, DeviceRef, DeviceSystem, DeviceRegistry } from "./types";
 
 const DEVICE_SYSTEMS = new Set<DeviceSystem>(["linux", "windows", "macos", "android", "ios"]);
 
@@ -20,31 +21,42 @@ export function parseDeviceRef(id: unknown, system: unknown): DeviceRef | null {
   return typeof id === "string" && id && parsed ? { id, system: parsed } : null;
 }
 
-/** An OS name as the screen shows it: trimmed, `null` when nothing is left. */
-function osName(value: unknown): string | null {
-  return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-/** `device_info` result, or `null` when it is not one. A missing OS name reads as none. */
+/** `device_info` result, or `null` when it is not one. */
 export function parseDeviceInfo(raw: unknown): DeviceInfo | null {
   if (typeof raw !== "object" || raw === null) return null;
   const body = raw as Record<string, unknown>;
   const system = parseDeviceSystem(body.system);
   const id = body.id === null || typeof body.id === "string" ? body.id : undefined;
   if (id === undefined || !system) return null;
-  return { id, system, os: osName(body.os) };
+  return { id, system };
 }
 
 /**
- * An `[os_names]` table. A line that is not a device ID with a name reads as
- * no line: a name only labels a device.
+ * The `devices` registry of the data folder in use. A row that does not read
+ * is left out; a nickname that does not read leaves the default name.
  */
-export function parseOsNames(raw: unknown): OsNames {
+export function parseDeviceRegistry(raw: unknown): DeviceRegistry {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
-  const names: Record<string, string> = {};
+  const names: Record<string, DeviceLabel> = {};
   for (const [id, value] of Object.entries(raw)) {
-    const name = osName(value);
-    if (DEVICE_ID.test(id) && name) names[id] = name;
+    if (!DEVICE_ID.test(id) || !value || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    const system = parseDeviceSystem(row.system);
+    const number = row.number;
+    if (
+      !system ||
+      typeof number !== "number" ||
+      !Number.isInteger(number) ||
+      number < 1 ||
+      number > 0xffffffff
+    )
+      continue;
+    const name = typeof row.name === "string" && !/\p{Cc}/u.test(row.name) ? row.name.trim() : "";
+    names[id] = {
+      system,
+      number,
+      ...(name && Array.from(name).length <= ROW_NAME_MAX_CHARS ? { name } : {}),
+    };
   }
   return names;
 }

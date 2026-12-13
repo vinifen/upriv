@@ -2,6 +2,8 @@
   "core": [
     "app_version",
     "device_info",
+    "device_rename",
+    "folder_path_preview",
     "folder_status",
     "app_settings_get",
     "app_settings_save",
@@ -90,6 +92,7 @@
     "vault_fs_os_path",
     "backup_list",
     "backup_rename",
+    "backup_folder_confirm",
     "backup_folder_forget",
     "backup_delete",
     "backup_save",

@@ -408,7 +408,7 @@ fn salvage_toml(bytes: &[u8]) -> Option<Salvaged> {
     None
 }
 
-fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T>, Fixes)> {
+pub(crate) fn parse_toml_fixes<T: FileShape>(bytes: &[u8]) -> Result<(FileRead<T>, Fixes)> {
     let Some(Salvaged { mut table, lines }) = salvage_toml(bytes) else {
         return Ok((FileRead::Unparsed(bytes.to_vec()), Fixes::default()));
     };

@@ -5,7 +5,7 @@ import {
   dataFolderGoneRpcError,
   dataFolderUprivOpenPath,
   vaultStoreDisplayPaths,
-  type OsNames,
+  type DeviceRegistry,
   type TooNewFile,
   type UnlockedFolderInfo,
   type VaultBackupSection,
@@ -35,8 +35,8 @@ export interface UseVaultInfoDataOptions {
   dataFolderService: DataFolderService;
   folderListService: FolderListService;
   securityService: VaultSecurityService;
-  /** The OS names the backup folders' devices are named by (`useOsNames`). */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  deviceRegistry: DeviceRegistry;
   /** The files a newer Upriv wrote, as core's latest answer carried them (`useTooNewFiles`). */
   tooNew: readonly TooNewFile[];
   /**
@@ -105,7 +105,7 @@ export function useVaultInfoData({
   dataFolderService,
   folderListService,
   securityService,
-  osNames,
+  deviceRegistry,
   tooNew,
   fallbackDataFolderBase,
 }: UseVaultInfoDataOptions) {
@@ -250,9 +250,9 @@ export function useVaultInfoData({
       quarantinedFiles: landed.quarantinedFiles,
       tooNew,
       locale,
-      osNames,
+      deviceRegistry,
     };
-  }, [open, vault, gone, read, groupName, groupHidden, locale, osNames, tooNew]);
+  }, [open, vault, gone, read, groupName, groupHidden, locale, deviceRegistry, tooNew]);
 
   return {
     snapshot,

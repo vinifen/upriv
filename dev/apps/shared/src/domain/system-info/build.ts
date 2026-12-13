@@ -171,17 +171,12 @@ export function buildSystemInfoSections(
         {
           id: "device_name",
           label: t("modal.info.field.device_name"),
-          value: deviceName(device.id, device.system, snapshot.osNames, t),
+          value: deviceName(device.id, device.system, snapshot.deviceRegistry, t),
         },
         {
           id: "device_system",
           label: t("modal.info.field.device_system"),
           value: t(deviceSystemI18nKey(device.system)),
-        },
-        {
-          id: "device_os",
-          label: t("modal.info.field.device_os"),
-          value: device.os ?? t("modal.info.value.device_os.none"),
         },
         {
           id: "device_id",
@@ -193,7 +188,6 @@ export function buildSystemInfoSections(
     : [
         loadingField("device_name", t("modal.info.field.device_name")),
         loadingField("device_system", t("modal.info.field.device_system")),
-        loadingField("device_os", t("modal.info.field.device_os")),
         loadingField("device_id", t("modal.info.field.device_id")),
       ];
 

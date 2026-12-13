@@ -1,6 +1,11 @@
 import type { AppSettingsLoadResult, AppSettingsService } from "@upriv/shared";
 import { normalizeAppSettings } from "@upriv/shared";
-import { rpcAppSettingsGet, rpcAppSettingsSave } from "@/lib/rpc";
+import {
+  rpcDeviceRename,
+  rpcFolderPathPreview,
+  rpcAppSettingsGet,
+  rpcAppSettingsSave,
+} from "@/lib/rpc";
 
 /**
  * Desktop → daemon `app_settings_get` / `app_settings_save`: `.upriv/settings.toml`
@@ -12,13 +17,16 @@ import { rpcAppSettingsGet, rpcAppSettingsSave } from "@/lib/rpc";
  * `wrote: false`.
  */
 export const desktopAppSettingsService: AppSettingsService = {
+  renameDevice: rpcDeviceRename,
+  previewPath: rpcFolderPathPreview,
   async load(): Promise<AppSettingsLoadResult> {
     const result = await rpcAppSettingsGet();
     return {
       settings: normalizeAppSettings(result.settings),
       onDisk: result.onDisk,
       rootPath: result.rootPath,
-      osNames: result.osNames,
+      deviceRegistry: result.deviceRegistry,
+      activation: result.activation,
     };
   },
 

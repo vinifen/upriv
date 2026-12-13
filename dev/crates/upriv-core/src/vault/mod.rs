@@ -29,6 +29,7 @@ mod kdf_change;
 mod key_pass;
 mod lost_data;
 mod lost_sessions;
+pub use lost_sessions::activation;
 mod meta_folder;
 mod open_close;
 mod os_import;
@@ -41,7 +42,7 @@ mod plain_zip;
 mod positions;
 mod rebuild;
 mod recover_dir;
-pub(crate) use recover_dir::idle_store;
+pub(crate) use recover_dir::{idle_store, readable_store};
 mod release;
 mod rename;
 mod seven_zip;
@@ -70,9 +71,10 @@ use crate::store::{
 
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
-    backup_listing, export_backups, forget_backup_folder, list_backups, rename_backup, save_backup,
-    save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing, BackupNameRoom,
-    BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
+    backup_listing, confirm_backup_folder, export_backups, forget_backup_folder, list_backups,
+    rename_backup, save_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing,
+    BackupNameRoom, BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind,
+    BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub(crate) use create::vault_folder_is_free;
@@ -1476,6 +1478,7 @@ mode = "encrypted"
         persistence::update_vault_persistence(&vault_dir, "notes", |saved| {
             saved.backup_folder_id = Some("notes".into());
             saved.backup_folders.push(persistence::BackupFolderRef {
+                marker: None,
                 reference: "row".into(),
                 device: "desk".into(),
                 system: crate::device::DeviceSystem::Linux,
@@ -1483,6 +1486,7 @@ mode = "encrypted"
                 recreate_folder: false,
             });
             saved.backups_written.push(persistence::WrittenZip {
+                pending: None,
                 name: "20261201101500-notes.zip".into(),
                 folder: "row".into(),
             });

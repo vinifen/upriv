@@ -167,6 +167,7 @@ export function useVaultListScreen() {
   const {
     settings,
     patchSettings,
+    reloadSettings,
     showHiddenVaultsSession,
     reportDataFolderIntegrityFailure,
     settingsOnDisk,
@@ -1618,6 +1619,9 @@ export function useVaultListScreen() {
 
   /** The vault's folder is gone: drop its row, its place in a group, and its windows. */
   function forgetDeletedVault(vaultId: string) {
+    void reloadSettings().catch((error: unknown) =>
+      show(t(mobileErrorI18nKey(error, "toast.refresh_failed"))),
+    );
     groupBusyGenRef.current += 1;
     lifecycleService.clearPasswordInSession(vaultId);
     sessionWritesRef.current.delete(vaultId);
@@ -1859,6 +1863,9 @@ export function useVaultListScreen() {
       },
       {
         onComplete: (ending) => {
+          void reloadSettings().catch((error: unknown) =>
+            show(t(mobileErrorI18nKey(error, "toast.refresh_failed"))),
+          );
           const leftOut = leftOutReport(result.displayName, ending);
           if (leftOut) setLeftOutImport(leftOut);
           if (ending.removed) {

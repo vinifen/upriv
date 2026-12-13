@@ -1,4 +1,4 @@
-import { isAbsoluteOsFilesystemPath, isContentUri } from "../folder-lists";
+import { accountMarker, isAbsoluteOsFilesystemPath, isContentUri } from "../folder-lists";
 import type { InfoField } from "./types";
 
 function hasControlChar(value: string): boolean {
@@ -18,7 +18,7 @@ export function revealableLocation(value: string | null | undefined): string | u
     return undefined;
   }
   if (isContentUri(trimmed)) return trimmed;
-  if (!isAbsoluteOsFilesystemPath(trimmed)) return undefined;
+  if (accountMarker("linux", trimmed) || !isAbsoluteOsFilesystemPath(trimmed)) return undefined;
   return trimmed;
 }
 

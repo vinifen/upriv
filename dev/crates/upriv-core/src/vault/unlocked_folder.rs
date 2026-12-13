@@ -525,7 +525,17 @@ fn try_mount(
         return Try::Fails(state);
     }
     let mount_point = place.vault_folder(root.root(), display_name);
-    match crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point) {
+    let Some(raw) = mount_point.to_str() else {
+        return Try::Fails(FolderState::Refused);
+    };
+    if mark_session_open(root, vault_id, Some(raw.into())).is_err() {
+        return Try::Stop(Stop::Failed);
+    }
+    let result = crate::mount::mount_encrypted(root.clone(), vault_id.to_string(), mount_point);
+    if result.is_err() {
+        crate::runtime_state::release_recorded_mount(root, vault_id);
+    }
+    match result {
         Ok(mounted) => Try::Works(mounted),
         Err(UprivError::MountDriverMissing) => Try::Stop(Stop::Driver),
         Err(UprivError::MountUnsupported(_)) => {
@@ -536,7 +546,10 @@ fn try_mount(
             log_event(
                 LogLevel::Warn,
                 "vault_mount_failed",
-                &[("id", vault_id), ("detail", error.to_string().as_str())],
+                &[
+                    ("id", vault_id),
+                    ("reason", FolderState::of_failure(&error).as_str()),
+                ],
             );
             Try::Stop(Stop::Failed)
         }
@@ -558,12 +571,12 @@ fn install(
         if job.is_stopped() || is_vault_closing_at(vault_dir) {
             return Err(UprivError::JobStopped);
         }
-        mark_session_open(root, vault_id, Some(path.clone()))?;
         session.mount = pending.take();
         Ok(())
     });
     if let Err(error) = installed {
         drop(pending);
+        crate::runtime_state::release_recorded_mount(root, vault_id);
         return Err(error);
     }
     log_event(LogLevel::Info, "vault_mounted", &[("id", vault_id)]);
@@ -653,16 +666,29 @@ pub(crate) fn unlocked_containers_named(root: &DataFolder) -> HashSet<PathBuf> {
     let mut named = HashSet::new();
     named.insert(UnlockedPlace::Beside.container(root.root()));
     if let Ok(loaded) = load_app_settings_at(root.root()) {
-        for row in loaded.settings.unlocked_folders.devices.rows_here(device) {
-            named.insert(UnlockedPlace::AppRow(row.clone()).container(root.root()));
+        for row in loaded
+            .settings
+            .unlocked_folders
+            .devices
+            .rows_here(device)
+            .iter()
+            .filter(|row| row.usable(device, crate::folder_list::ListKind::Unlocked))
+        {
+            named.insert(UnlockedPlace::AppRow(row.clone(), None).container(root.root()));
         }
     }
     for id in crate::config::known_vault_ids(root).unwrap_or_default() {
         let Ok(config) = root.vault_dir(&id).and_then(load_vault_config) else {
             continue;
         };
-        for row in config.unlocked_folder.devices.rows_here(device) {
-            named.insert(UnlockedPlace::VaultRow(row.clone()).container(root.root()));
+        for row in config
+            .unlocked_folder
+            .devices
+            .rows_here(device)
+            .iter()
+            .filter(|row| row.usable(device, crate::folder_list::ListKind::Unlocked))
+        {
+            named.insert(UnlockedPlace::VaultRow(row.clone(), None).container(root.root()));
         }
     }
     named
@@ -723,11 +749,14 @@ mod tests {
     use crate::test_support::data_folder_with;
 
     fn row(path: &Path) -> UnlockedPlace {
-        UnlockedPlace::AppRow(Row {
-            number: 1,
-            name: String::new(),
-            path: path.display().to_string(),
-        })
+        UnlockedPlace::AppRow(
+            Row {
+                number: 1,
+                name: String::new(),
+                path: path.display().to_string(),
+            },
+            None,
+        )
     }
 
     #[test]

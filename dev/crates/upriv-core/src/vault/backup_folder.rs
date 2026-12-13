@@ -102,15 +102,16 @@ pub(super) fn targets(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Ta
 /// is away, and none is made in its place.
 fn wrote_here(vault_dir: &Path, dir: &Path) -> bool {
     let key = this_device().record_key();
-    let dir = dir.to_string_lossy();
+
     load_vault_persistence(vault_dir)
         .ok()
         .flatten()
         .is_some_and(|saved| {
-            saved
-                .backup_folders
-                .iter()
-                .any(|folder| folder.path == dir && folder.device == key && !folder.recreate_folder)
+            saved.backup_folders.iter().any(|folder| {
+                folder.candidate().as_deref() == Some(dir)
+                    && folder.device == key
+                    && !folder.recreate_folder
+            })
         })
 }
 
@@ -136,8 +137,20 @@ pub(super) fn check_target(
         .row_folder()
         .unwrap_or_else(|| vault_dir.to_path_buf());
     let away_if_missing = !target.is_data_folder() && wrote_here(vault_dir, &dir);
+    let recorded = load_vault_persistence(vault_dir)
+        .ok()
+        .flatten()
+        .map(|s| s.backup_folders)
+        .unwrap_or_default();
     let key = base.clone();
     within_limit(&key, "backup_target", limit, move || {
+        if recorded.iter().any(|f| {
+            f.device == this_device().record_key()
+                && f.candidate().as_ref() == Some(&dir)
+                && f.verified().is_none()
+        }) {
+            return FolderState::Missing;
+        }
         if !base.host_is_dir() {
             return FolderState::Missing;
         }

@@ -1,5 +1,4 @@
 import { RpcError } from "../core-rpc/errors";
-import { parseOsNames } from "../device";
 import { parseFileNotices, type FileNotice } from "../file-notices";
 import { parseTooNewFiles, type TooNewFile } from "../too-new";
 import {
@@ -118,7 +117,6 @@ export function parseDataFolderList(raw: unknown): DataFolderListView {
   const list = asRecord(record.list ?? {}, "data_folder_list list");
   return {
     groups: parseDeviceGroups(list.devices, DATA_FOLDER_LIST),
-    osNames: parseOsNames(list.os_names),
     defaultFolder: typeof record.defaultFolder === "string" ? record.defaultFolder : null,
     explicit: typeof record.explicit === "string" ? record.explicit : null,
   };

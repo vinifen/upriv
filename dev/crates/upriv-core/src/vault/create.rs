@@ -182,6 +182,7 @@ pub(super) fn create_vault_with_welcome(
         }
         created
     })?;
+    crate::config::app_settings::reconcile_devices(root);
     log_event(LogLevel::Info, "vault_created", &[("id", id.as_str())]);
     if config.vault.hidden {
         log_event(LogLevel::Info, "vault_hidden", &[]);
@@ -228,6 +229,25 @@ mod tests {
     use crate::vault::{close_vault, list_vaults, open_vault};
 
     const PW: &[u8] = b"pass-word-ok";
+
+    #[test]
+    fn creation_registers_a_vault_only_group_before_returning() {
+        let (_tmp, root) = data_folder_with(&[]);
+        // data_folder_with creates only a discovery stub. Registering a
+        // label requires a clean, writable settings file.
+        crate::config::save_app_settings_at(root.root(), &Default::default(), &Default::default())
+            .unwrap();
+        let mut config = quiet_config("notes", "Notes");
+        let here = crate::device::this_device();
+        let id = here.id.clone().unwrap();
+        config.backup.devices.0.insert(
+            id.clone(),
+            crate::folder_list::DeviceGroup::for_device(here),
+        );
+        create_vault(&root, config, PW, FAST_KDF).unwrap();
+        let loaded = crate::config::load_app_settings_at(root.root()).unwrap();
+        assert_eq!(loaded.settings.devices[&id].number, 1);
+    }
 
     /// The key the create derived, with a bit flipped as faulty RAM would,
     /// does not open the new vault from the disk: the create says so and

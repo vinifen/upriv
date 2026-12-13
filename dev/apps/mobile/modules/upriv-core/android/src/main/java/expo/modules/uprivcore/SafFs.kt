@@ -230,7 +230,7 @@ internal abstract class SafTreeFs(
         "remove_file" -> remove(context, tree, json.optString("rel"), recursive = false, directory = false)
         "remove_dir" -> remove(context, tree, json.optString("rel"), recursive = false, directory = true)
         "remove_dir_all" -> remove(context, tree, json.optString("rel"), recursive = true, directory = true)
-        "rename" -> rename(context, tree, json.optString("from"), json.optString("to"))
+        "rename" -> rename(context, tree, json.optString("from"), json.optString("to"), json.optBoolean("no_replace"))
         "list" -> list(context, tree, json.optString("rel"))
         "open" -> open(context, tree, json)
         "space" -> space(context, tree)
@@ -334,7 +334,7 @@ internal abstract class SafTreeFs(
     return deleteDocument(context, node.uri)
   }
 
-  private fun rename(context: Context, tree: String, fromRel: String, toRel: String): String {
+  private fun rename(context: Context, tree: String, fromRel: String, toRel: String, noReplace: Boolean): String {
     val from = resolve(context, tree, fromRel, createParents = false)
       ?: return err("not_found", "no such file or directory")
     val toParentRel = parentRel(toRel) ?: return err("invalid_input", "invalid path")
@@ -343,6 +343,12 @@ internal abstract class SafTreeFs(
       ?: return err("not_found", "destination parent is missing")
     if (!toParent.dir) return err("not_a_directory", "destination parent is a file")
     val fromParentRel = parentRel(fromRel) ?: return err("invalid_input", "invalid path")
+    if (noReplace) {
+      dropChildIndex(toParent)
+      if (findChild(context, tree, toParent, toName, toRel) != null) {
+        return err("already_exists", "already exists")
+      }
+    }
     val sameParent = fromParentRel == toParentRel
     if (!sameParent) {
       return moveAcross(context, tree, from, fromRel, fromParentRel, toParent, toRel, toName)
@@ -363,6 +369,7 @@ internal abstract class SafTreeFs(
       var backupRel: String? = null
       var backupUri: Uri? = null
       if (existing != null && !sameDocument(existing.uri, from.uri)) {
+        if (noReplace) return err("already_exists", "already exists")
         if (existing.dir) return err("is_a_directory", "destination is a directory")
         val backupName = asideName(toName)
         val asideRel = childRel(toParentRel, backupName)
@@ -374,6 +381,11 @@ internal abstract class SafTreeFs(
         backupUri = aside
       }
       val renamed = renameOrFind(context, tree, toParent, toRel, from.uri, toName)
+      if (noReplace && renamed != null && displayName(context, renamed) != toName) {
+        forget(fromRel)
+        dropChildIndex(toParent)
+        return err("other", "unexpected destination name")
+      }
       if (renamed == null) {
         val asideRel = backupRel
         val asideUri = backupUri
@@ -554,9 +566,14 @@ internal abstract class SafTreeFs(
     if (createNew && existing != null) return err("already_exists", "already exists")
     var createdUri: Uri? = null
     if (existing == null && (create || createNew)) {
-      createdUri = createDocument(context, parent.uri, MIME_FILE, name)
+      createdUri = createDocument(context, parent.uri, MIME_FILE, name, exclusive = createNew)
+      if (createNew && createdUri != null && displayName(context, createdUri) != name) {
+        dropChildIndex(parent)
+        return err("other", "unexpected document name")
+      }
       if (createdUri == null) {
         dropChildIndex(parent)
+        if (createNew) return err("other", "exclusive creation failed")
         existing = findChild(context, tree, parent, name, rel)
         if (existing == null) return err("other", "cannot create file")
       }
@@ -566,6 +583,10 @@ internal abstract class SafTreeFs(
       ?: return err("not_found", "no such file")
     if (node.dir) return err("is_a_directory", "is a directory")
     if (createdUri != null) remember(rel, node)
+    if (createNew) {
+      // Never truncate, replace or adopt a second document on a failed reservation.
+      return openFd(context, node.uri, "rw") ?: err("other", "cannot open reserved file")
+    }
     val mode = when {
       truncate && read -> "rwt"
       truncate || (!read && write) -> "wt"
@@ -925,14 +946,14 @@ internal abstract class SafTreeFs(
     return if (size < 0) -1L else size
   }
 
-  private fun createDocument(context: Context, parent: Uri, mime: String, name: String): Uri? {
+  private fun createDocument(context: Context, parent: Uri, mime: String, name: String, exclusive: Boolean = false): Uri? {
     val created = try {
       DocumentsContract.createDocument(context.contentResolver, parent, mime, name)
     } catch (error: Throwable) {
       Log.w(TAG, "createDocument failed: ${error.javaClass.simpleName}")
       null
     }
-    if (created != null) return created
+    if (created != null || exclusive) return created
     // Some providers create a leading-dot name and still return null, and
     // directory listings skip that name. The document id is parent + "/" + name.
     val tree = treeUri.get()

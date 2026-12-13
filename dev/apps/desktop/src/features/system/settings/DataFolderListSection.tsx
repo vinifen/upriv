@@ -9,13 +9,13 @@ import {
   type FolderRow,
   type HereDevice,
 } from "@upriv/shared";
-import { DeviceNamesProvider, useDeviceInfo, type DataFolderListDraft } from "@upriv/shared/react";
+import { type DataFolderListDraft } from "@upriv/shared/react";
 import { FolderList, StatusLine } from "@/components/folder-list";
 import { Button } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { getAppVersion, getSessionAppVersion } from "@/lib/appVersion";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
-import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
+import { useTooNew, useDataFolderService } from "@/platform/services";
 
 const DEFAULT_DESC_KEYS: Record<AppDistribution, I18nKey> = {
   portable: "folder_list.choice.default_desc_portable",
@@ -58,7 +58,6 @@ export function DataFolderListSection({
   const { t } = useTranslation();
   const dataFolder = useDataFolderService();
   const listTooNew = holdsTooNew(useTooNew(), "data_folder_list");
-  const device = useDeviceInfo(useDeviceService());
   const [pickStart, setPickStart] = useState<string | null>(null);
   const [distribution, setDistribution] = useState<AppDistribution>(
     () => getSessionAppVersion()?.distribution ?? "portable",
@@ -170,42 +169,37 @@ export function DataFolderListSection({
           {t("modal.data_folder_setup.env_override", { path: view.explicit })}
         </p>
       ) : null}
-      {/* The list file names its own devices. */}
-      <DeviceNamesProvider names={view.osNames} here={device}>
-        <FolderList
-          label={t("modal.data_folder.list_label")}
-          policy={DATA_FOLDER_LIST}
-          groups={list.draft}
-          saved={list.saved}
-          here={here}
-          fixed={[
-            {
-              choice: "default",
-              title: t("folder_list.choice.default"),
-              description: t(DEFAULT_DESC_KEYS[distribution]),
-              folder: view.defaultFolder,
-              status: <StatusLine line={dataFolderStatusLine(list.defaultStatus, t)} />,
-            },
-          ]}
-          fixedFolders={list.fixedHere}
-          lockedHint={listTooNew ? tooNewLine : null}
-          disabled={disabled}
-          noneChecked={noneChecked}
-          renderStatus={(path) => (
-            <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
-          )}
-          selectionAttention={gate.attention}
-          selectedFooter={selectedFooter}
-          inUse={inUse}
-          confirmDelete={confirmDelete}
-          pickStart={pickStart}
-          pickFolder={pickFolder}
-          onChange={(groups) => {
-            list.setDraft(groups);
-            onEdit?.();
-          }}
-        />
-      </DeviceNamesProvider>
+      <FolderList
+        label={t("modal.data_folder.list_label")}
+        policy={DATA_FOLDER_LIST}
+        groups={list.draft}
+        saved={list.saved}
+        here={here}
+        fixed={[
+          {
+            choice: "default",
+            title: t("folder_list.choice.default"),
+            description: t(DEFAULT_DESC_KEYS[distribution]),
+            folder: view.defaultFolder,
+            status: <StatusLine line={dataFolderStatusLine(list.defaultStatus, t)} />,
+          },
+        ]}
+        fixedFolders={list.fixedHere}
+        lockedHint={listTooNew ? tooNewLine : null}
+        disabled={disabled}
+        noneChecked={noneChecked}
+        renderStatus={(path) => <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />}
+        selectionAttention={gate.attention}
+        selectedFooter={selectedFooter}
+        inUse={inUse}
+        confirmDelete={confirmDelete}
+        pickStart={pickStart}
+        pickFolder={pickFolder}
+        onChange={(groups) => {
+          list.setDraft(groups);
+          onEdit?.();
+        }}
+      />
       {volumeWarning ? (
         <p
           className="rounded-md bg-tertiary-container/15 px-3 py-2 text-xs leading-relaxed text-on-surface"

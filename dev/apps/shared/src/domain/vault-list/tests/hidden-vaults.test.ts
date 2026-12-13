@@ -119,8 +119,8 @@ describe("hidden vaults", () => {
     const sections = buildSystemInfoSections(
       {
         app: { version: "0.1.0-beta", distribution: "dev", versionOffline: true },
-        device: { id: null, system: "linux", os: null },
-        osNames: {},
+        device: { id: null, system: "linux" },
+        deviceRegistry: {},
         root: {
           status: "found",
           rootPath: "/data",
@@ -130,7 +130,7 @@ describe("hidden vaults", () => {
         },
         quarantinedFiles: [],
         tooNew: [],
-        dataFolderList: { groups: {}, osNames: {}, defaultFolder: "/data", explicit: null },
+        dataFolderList: { groups: {}, defaultFolder: "/data", explicit: null },
         dataFolderBytes: "measuring",
         inventory: { vaultsTotal: 1, vaultsOpen: 0, groupsTotal: 0 },
         ui: settings.ui,

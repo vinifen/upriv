@@ -1,6 +1,6 @@
 //! Public vault settings carried inside a store `.zip`, a backup zip, or the
 //! `.upriv-meta/` of a `.7z` or a plain-text `.zip`: the vault's `config.toml`
-//! as it is on disk. The unlock effort travels apart from it: a store zip's
+//! in its stored form. The unlock effort travels apart from it: a store zip's
 //! header names it in the clear, and a `.7z` or a plain-text `.zip` carries
 //! `export.json` beside it (`super::meta_folder`). One missing or
 //! unreadable names no effort, and the create shows the default. In a store
@@ -29,10 +29,12 @@ pub struct EmbeddedVaultSettings {
     pub kdf: Option<KdfCost>,
 }
 
-/// Settings bytes an export or a backup carries: `config.toml` as it is on
-/// disk.
+/// Serialize a read-only snapshot without copying comments or raw local paths.
 pub(crate) fn snapshot_settings_bytes(vault_dir: &Path) -> Result<Vec<u8>> {
-    Ok(crate::host_fs::read(vault_config_path(vault_dir))?)
+    let path = vault_config_path(vault_dir);
+    let config =
+        crate::config::vault_config::parse_carried_config(&crate::host_fs::read(&path)?, &path)?;
+    Ok(crate::config::serialize_vault_config_toml(&config)?.into_bytes())
 }
 
 /// `README.md` for a store zip or a backup. `created_stamp` is UTC `YYYYMMDDHHmmss`.

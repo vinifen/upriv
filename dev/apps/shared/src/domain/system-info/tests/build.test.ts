@@ -13,11 +13,10 @@ function snapshot(overrides: Partial<SystemInfoSnapshot> = {}): SystemInfoSnapsh
   const settings = createDefaultAppSettings();
   return {
     app: { version: "0.1.0-beta", distribution: "dev", versionOffline: true },
-    device: { id: HERE, system: "linux", os: "Ubuntu 24.04.5 LTS" },
-    osNames: { [HERE]: "Ubuntu 24.04.5 LTS" },
+    device: { id: HERE, system: "linux" },
+    deviceRegistry: { [HERE]: { system: "linux", number: 1, name: "Notebook" } },
     root: { status: "found", rootPath: "/data", source: "row", fileNotices: [], tooNew: [] },
     dataFolderList: {
-      osNames: {},
       groups: {
         [HERE]: {
           system: "linux",
@@ -68,35 +67,22 @@ describe("buildSystemInfoSections", () => {
       [
         "device_name",
         t("device.name", {
-          device: t("device.os_and_system", {
-            os: "Ubuntu 24.04.5 LTS",
-            system: "device.system.linux",
-          }),
+          device: "Notebook",
           tag: "aaaaa",
         }),
       ],
       ["device_system", "device.system.linux"],
-      ["device_os", "Ubuntu 24.04.5 LTS"],
       ["device_id", HERE],
     ]);
     const unknown = buildSystemInfoSections(
-      snapshot({ device: { id: null, system: "android", os: null } }),
+      snapshot({ device: { id: null, system: "android" } }),
       t,
     ).find((section) => section.id === "this_device");
     expect(unknown?.fields.map((field) => field.value)).toEqual([
       'device.name_unknown {"device":"device.system.android"}',
       "device.system.android",
-      "modal.info.value.device_os.none",
       "modal.info.value.device_id.unknown",
     ]);
-  });
-
-  it("keeps the name this device wrote before through a run that could not read its OS", () => {
-    const fieldsById = fields(
-      buildSystemInfoSections(snapshot({ device: { id: HERE, system: "linux", os: null } }), t),
-    );
-    expect(fieldsById.device_name.value).toContain("Ubuntu 24.04.5 LTS");
-    expect(fieldsById.device_os.value).toBe("modal.info.value.device_os.none");
   });
 
   it("lists its sections in order", () => {
@@ -150,12 +136,12 @@ describe("buildSystemInfoSections", () => {
 
   it("leaves out the encrypted vaults switch and the WinFsp notice where they do not apply", () => {
     const phone = fields(
-      buildSystemInfoSections(snapshot({ device: { id: HERE, system: "android", os: null } }), t),
+      buildSystemInfoSections(snapshot({ device: { id: HERE, system: "android" } }), t),
     );
     expect(phone.unlocked_folders_when_encrypted).toBeUndefined();
     expect(phone.winfsp).toBeUndefined();
     const windows = fields(
-      buildSystemInfoSections(snapshot({ device: { id: HERE, system: "windows", os: null } }), t),
+      buildSystemInfoSections(snapshot({ device: { id: HERE, system: "windows" } }), t),
     );
     expect(windows.winfsp).toMatchObject({
       href: "https://github.com/winfsp/winfsp",
@@ -164,10 +150,9 @@ describe("buildSystemInfoSections", () => {
 
   it("opens the third-party notices from the app section on every system", () => {
     for (const system of ["linux", "windows", "android"] as const) {
-      const app = buildSystemInfoSections(
-        snapshot({ device: { id: HERE, system, os: null } }),
-        t,
-      ).find((section) => section.id === "app");
+      const app = buildSystemInfoSections(snapshot({ device: { id: HERE, system } }), t).find(
+        (section) => section.id === "app",
+      );
       expect(app?.fields.find((field) => field.id === "third_party_notices")).toEqual({
         id: "third_party_notices",
         label: "modal.info.field.third_party_notices",

@@ -18,7 +18,11 @@ import {
   type VaultListItem,
   type VaultPipelineListStatus,
 } from "@upriv/shared";
-import { useOsNames, useVaultInfoData, useDataFolderIntegrityClose } from "@upriv/shared/react";
+import {
+  useDeviceRegistry,
+  useVaultInfoData,
+  useDataFolderIntegrityClose,
+} from "@upriv/shared/react";
 
 interface VaultInfoModalProps {
   vault: VaultListItem | null;
@@ -52,7 +56,7 @@ export function VaultInfoModal({
     dataFolderService,
     folderListService,
     securityService,
-    osNames: useOsNames(),
+    deviceRegistry: useDeviceRegistry(),
     tooNew: useTooNew(),
     fallbackDataFolderBase: "",
   });

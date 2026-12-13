@@ -8,7 +8,7 @@ import type {
   AppSettingsConfig,
   DataFolderListView,
   DeviceInfo,
-  OsNames,
+  DeviceRegistry,
   SystemInfoSnapshot,
   TooNewFile,
   VaultGroup,
@@ -26,8 +26,8 @@ export interface UseSystemInfoDataOptions {
   settings: AppSettingsConfig;
   dataFolderService: DataFolderService;
   deviceService: DeviceService;
-  /** The OS names devices are named by (`useOsNames`). */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  deviceRegistry: DeviceRegistry;
   /** The files a newer Upriv wrote, as core's latest answer carried them (`useTooNewFiles`). */
   tooNew: readonly TooNewFile[];
   getVersion: () => Promise<SystemInfoAppVersion> | SystemInfoAppVersion;
@@ -84,7 +84,7 @@ export function useSystemInfoData({
   settings,
   dataFolderService,
   deviceService,
-  osNames,
+  deviceRegistry,
   tooNew,
   getVersion,
   showHiddenVaults = false,
@@ -157,7 +157,7 @@ export function useSystemInfoData({
       open && !gone
         ? {
             ...read,
-            osNames,
+            deviceRegistry,
             tooNew,
             inventory: { vaultsTotal, vaultsOpen, groupsTotal },
             ui: settings.ui,
@@ -172,7 +172,7 @@ export function useSystemInfoData({
       open,
       gone,
       read,
-      osNames,
+      deviceRegistry,
       tooNew,
       vaultsTotal,
       vaultsOpen,

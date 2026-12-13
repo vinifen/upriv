@@ -16,6 +16,7 @@ use crate::session::{abandon_session, busy_vault_dirs, lock_table, open_session_
 
 /// The data folder in use, as its sessions name it.
 struct InUse {
+    activation: String,
     vaults: PathBuf,
     /// Stable tree root for a phone grant mounted at the shared data path.
     tree: Option<PathBuf>,
@@ -51,11 +52,19 @@ pub(crate) fn mark_data_folder_entered(root: &Path, switched: bool) -> bool {
         crate::runtime_state::clear_logged();
     }
     *in_use = Some(InUse {
+        activation: uuid::Uuid::new_v4().to_string(),
         vaults,
         tree,
         lost: None,
     });
     true
+}
+
+pub fn activation(root: &Path) -> Option<String> {
+    let active = lock_table(&IN_USE);
+    let current = active.as_ref()?;
+    (current.lost.is_none() && current.vaults == DataFolder::new(root).vaults_dir())
+        .then(|| current.activation.clone())
 }
 
 /// Key for in-memory records only. Never use this path for I/O.
@@ -210,6 +219,7 @@ mod tests {
         let dir = root.vault_dir("notes").unwrap();
         let mount = |uri: &str| {
             *lock_table(&IN_USE) = Some(InUse {
+                activation: String::new(),
                 vaults: root.vaults_dir(),
                 tree: Some(crate::host_fs::tree_root(uri)),
                 lost: None,

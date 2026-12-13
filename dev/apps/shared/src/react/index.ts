@@ -179,5 +179,12 @@ export {
   useFileManagerShell,
   type FileManagerController,
 } from "./FileManagerContext";
-export { DeviceNamesProvider, useOsNames } from "./DeviceNames";
+export {
+  DeviceNamesProvider,
+  useDeviceRegistry,
+  useDeviceEditor,
+  usePathPreview,
+  useCopyPreview,
+  type DeviceEditorProps,
+} from "./DeviceNames";
 export { hereDevice, useDeviceInfo } from "./useDeviceInfo";

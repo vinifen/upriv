@@ -16,6 +16,7 @@ mod relocate;
 pub(crate) mod reserved;
 mod resolve;
 mod slug_alloc;
+pub mod stored;
 
 pub use distribution::{
     default_data_folder_anchor, default_data_folder_anchor_for, detect_app_distribution,
@@ -29,7 +30,7 @@ pub use init::{
     DataFolderContent, OpenedDataFolder,
 };
 pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
-pub(crate) use reserved::is_content_uri;
+pub use reserved::is_content_uri;
 pub use reserved::{is_absolute_address, is_inside_upriv_of, path_is_under_reserved_upriv_tree};
 pub use resolve::{
     app_home_dir, data_folder_lost, discover_data_folder_upward, explicit_data_folder,

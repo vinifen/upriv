@@ -33,6 +33,7 @@ export interface BackupListSection {
   /** The zips whose delete started there and did not finish. */
   deleting: VaultBackupDeleting[];
   /** The zips there a newer Upriv wrote, which the section only counts. */
+  confirmFolder?: string;
   tooNewCount: number;
 }
 
@@ -71,6 +72,7 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
         groups,
         keys: groups.flatMap((group) => group.keys),
         deleting: section.deleting,
+        ...(section.confirmFolder ? { confirmFolder: section.confirmFolder } : {}),
         tooNewCount: section.tooNewCount,
       };
     });

@@ -1,6 +1,6 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { I18nParams } from "../../i18n/types";
-import type { DeviceInfo, DeviceSystem, OsNames } from "./types";
+import type { DeviceSystem, DeviceRegistry } from "./types";
 
 const DEVICE_SYSTEM_KEYS = {
   linux: "device.system.linux",
@@ -21,49 +21,36 @@ export function deviceSystemI18nKey(system: DeviceSystem): I18nKey {
   return DEVICE_SYSTEM_KEYS[system];
 }
 
-/**
- * The names a window names devices by: a file's `[os_names]`, with this
- * device's own name as its OS gives it now.
- */
-export function withHereOsName(names: OsNames, here: DeviceInfo | null): OsNames {
-  return here?.id && here.os ? { ...names, [here.id]: here.os } : names;
+type Translate = (key: I18nKey, params?: I18nParams) => string;
+
+/** The name a device has without a nickname: its system, numbered from 2 on ("Windows 2"). */
+export function defaultDeviceName(system: DeviceSystem, number: number, t: Translate): string {
+  const base = t(deviceSystemI18nKey(system));
+  return number > 1 ? `${base} ${number}` : base;
 }
 
 /**
- * What a device runs, as the screen says it: the name its OS gave itself
- * when that names the system ("Windows 11 Pro"), that name with the system
- * when it does not ("Ubuntu 24.04.5 LTS (Linux)"), or the system alone when
- * the device left no name.
- */
-function deviceSystemLabel(
-  system: DeviceSystem,
-  os: string | undefined,
-  t: (key: I18nKey, params?: I18nParams) => string,
-): string {
-  const systemName = t(deviceSystemI18nKey(system));
-  if (!os) return systemName;
-  return os.toLowerCase().includes(systemName.toLowerCase())
-    ? os
-    : t("device.os_and_system", { os, system: systemName });
-}
-
-/**
- * A device as the screen names it: what it runs and the start of its ID, as
- * "Windows 11 Pro · 3f2a1". The same in every window, from the one name
- * each device wrote for itself. A device with no ID (a record a run without
- * one made) is named by its system alone.
+ * A device as the screen names it, from the registry of the data folder in
+ * use: its nickname or default name, then the start of its ID ("Notebook ·
+ * 7de42"). A label of another system is not this device's, so the system
+ * alone names it. A device with no ID is named by its system alone.
  */
 export function deviceName(
   id: string | null,
   system: DeviceSystem,
-  osNames: OsNames,
-  t: (key: I18nKey, params?: I18nParams) => string,
+  deviceRegistry: DeviceRegistry,
+  t: Translate,
 ): string {
   if (!id || !DEVICE_ID.test(id)) {
-    return t("device.name_unknown", { device: deviceSystemLabel(system, undefined, t) });
+    return t("device.name_unknown", { device: t(deviceSystemI18nKey(system)) });
   }
+  const label = deviceRegistry[id];
+  const device =
+    label?.system === system
+      ? (label.name ?? defaultDeviceName(system, label.number, t))
+      : t(deviceSystemI18nKey(system));
   return t("device.name", {
-    device: deviceSystemLabel(system, osNames[id], t),
+    device,
     tag: id.slice(0, DEVICE_TAG_CHARS),
   });
 }

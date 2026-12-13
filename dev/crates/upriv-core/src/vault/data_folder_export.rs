@@ -28,7 +28,7 @@ use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
-use crate::host_fs::{File, Metadata, OpenOptions};
+use crate::host_fs::{File, Metadata};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{DataFolder, ERASING_DIR_NAME};
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
@@ -44,7 +44,7 @@ use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
 };
 use super::partial::{discard_partial, PartialWork};
-use super::unfinished::{forget_file, record_file};
+use super::unfinished::{forget_file, reserve_file};
 use super::zip_io::{
     buffered_zip_file, open_regular_nofollow, zip_entry_overhead, zip_err, PacedFile, ZIP_SLACK,
 };
@@ -159,6 +159,16 @@ impl ZipTarget {
 /// data folder is a storage-access tree with no path, and is `Upriv`, as is a
 /// folder whose name some system cannot hold.
 fn data_folder_name(root: &DataFolder) -> String {
+    let stored = root
+        .root()
+        .to_str()
+        .and_then(|s| crate::paths::stored::stored_here(s).ok());
+    if stored
+        .as_deref()
+        .is_none_or(|s| matches!(s, "~" | "/media/~" | "/run/media/~"))
+    {
+        return PHONE_DATA_FOLDER_NAME.into();
+    }
     let own = (root.root() != Path::new(crate::host_fs::SAF_DATA_FOLDER))
         .then(|| root.root().file_name()?.to_str())
         .flatten()
@@ -233,7 +243,11 @@ fn write_data_folder_zip(
         file: target,
     } = target;
     let upriv = root.root().join(UPRIV_DIR_NAME);
+    // Capture the exact state before recording this job. Both walks use the
+    // same image. No other pending operation is removed or reinterpreted.
+    let snapshot = crate::runtime_state::export_snapshot(root)?;
     let tree = DataFolderTree {
+        snapshot: snapshot.as_deref(),
         upriv: &upriv,
         runtime: upriv.join(RUNTIME_DIR_NAME),
         vaults_dir: root.vaults_dir(),
@@ -253,23 +267,14 @@ fn write_data_folder_zip(
     }
     // Another export may have taken this name since it was checked.
     let taken = || UprivError::DataFolderExportNameTaken(target.dest.clone());
-    record_file(root, UnfinishedWork::DataFolderExport, &target.partial, job)?;
-    let file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .shared()
-        .open(&target.partial)
-    {
-        Ok(file) => file,
-        Err(error) => {
-            // Not this export's file: leave it, and its name, alone.
-            forget_file(root, &target.partial);
-            return Err(name_taken_as(error.into(), taken));
-        }
-    };
+    let (file, record) = reserve_file(root, UnfinishedWork::DataFolderExport, &target.partial, job)
+        .map_err(|e| name_taken_as(e, taken))?;
     let installed = (|| {
         let entries = write_zip(&tree, package, file, job)?;
         verify_zip(&target.partial, package, entries)?;
+        if !record.owns(&target.partial) {
+            return Err(std::io::Error::from(ErrorKind::InvalidData).into());
+        }
         // Every byte is in: the flush and the rename finish, and a stop from
         // here on is refused rather than taken and then ignored.
         job.final_step()?;
@@ -277,10 +282,11 @@ fn write_data_folder_zip(
             .install()
             .map_err(|error| name_taken_as(error, taken))
     })();
-    let partial_gone =
-        installed.is_ok() || discard_partial(&target.partial, PartialWork::DataFolderExport);
+    let partial_gone = installed.is_ok()
+        || (record.owns(&target.partial)
+            && discard_partial(&target.partial, PartialWork::DataFolderExport));
     if partial_gone {
-        forget_file(root, &target.partial);
+        forget_file(root, &record);
     }
     installed?;
     let size = crate::host_fs::metadata(&target.dest)?.len();
@@ -355,10 +361,17 @@ fn is_transient_file(name: &str) -> bool {
 trait Sink {
     /// `name` is the zip path, ending in `/`.
     fn dir(&mut self, name: &str, meta: &Metadata) -> Result<()>;
-    fn file(&mut self, path: &Path, name: &str, meta: &Metadata) -> Result<()>;
+    fn file(
+        &mut self,
+        path: &Path,
+        name: &str,
+        meta: &Metadata,
+        snapshot: Option<&[u8]>,
+    ) -> Result<()>;
 }
 
 struct DataFolderTree<'a> {
+    snapshot: Option<&'a [u8]>,
     upriv: &'a Path,
     runtime: PathBuf,
     vaults_dir: PathBuf,
@@ -368,7 +381,7 @@ struct DataFolderTree<'a> {
 impl DataFolderTree<'_> {
     /// `dir` goes into the zip with nothing in it.
     fn keeps_only_the_folder(&self, dir: &Path) -> bool {
-        if dir == self.runtime {
+        if dir == self.runtime || dir == self.upriv.join("logs") {
             return true;
         }
         !self.include_backups && self.is_vault_folder(dir, BACKUPS_DIR)
@@ -435,7 +448,13 @@ impl DataFolderTree<'_> {
                 }
             } else if file_type.host_is_file() {
                 if !is_transient_file(leaf) {
-                    sink.file(&path, &format!("{name}{leaf}"), &meta)?;
+                    let snapshot = if dir == self.upriv && leaf == "state.json" {
+                        let Some(bytes) = self.snapshot else { continue };
+                        Some(bytes)
+                    } else {
+                        None
+                    };
+                    sink.file(&path, &format!("{name}{leaf}"), &meta, snapshot)?;
                 }
             } else {
                 return Err(refused(&path, "refusing to copy a special file into a zip"));
@@ -484,8 +503,16 @@ impl Sink for SizeSink {
         Ok(())
     }
 
-    fn file(&mut self, _path: &Path, name: &str, meta: &Metadata) -> Result<()> {
-        self.bytes = self.bytes.saturating_add(meta.len());
+    fn file(
+        &mut self,
+        _path: &Path,
+        name: &str,
+        meta: &Metadata,
+        snapshot: Option<&[u8]>,
+    ) -> Result<()> {
+        self.bytes = self
+            .bytes
+            .saturating_add(snapshot.map_or_else(|| meta.len(), |s| s.len() as u64));
         self.overhead += zip_entry_overhead(name);
         Ok(())
     }
@@ -508,8 +535,23 @@ impl<W: Write + Seek> Sink for ZipSink<'_, W> {
         Ok(())
     }
 
-    fn file(&mut self, path: &Path, name: &str, _listed: &Metadata) -> Result<()> {
+    fn file(
+        &mut self,
+        path: &Path,
+        name: &str,
+        listed: &Metadata,
+        snapshot: Option<&[u8]>,
+    ) -> Result<()> {
         self.job.ensure_running()?;
+        if let Some(bytes) = snapshot {
+            self.zip
+                .start_file(name, entry_options(listed))
+                .map_err(|e| zip_err(path, e))?;
+            self.zip.write_all(bytes)?;
+            self.job.advance(bytes.len() as u64);
+            self.entries += 1;
+            return Ok(());
+        }
         // A file replaced whole since the listing is copied as it is now.
         let mut file = match open_regular_nofollow(path) {
             Ok(file) => file,
@@ -683,15 +725,36 @@ mod tests {
     }
 
     #[test]
+    fn invalid_and_newer_state_are_not_quarantined_by_export() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let dest = tempfile::tempdir().unwrap();
+        for content in ["{", r#"{"format_version":2}"#] {
+            crate::host_fs::write(root.state_path(), content).unwrap();
+            assert!(export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).is_err());
+            assert_eq!(
+                crate::host_fs::read_to_string(root.state_path()).unwrap(),
+                content
+            );
+            assert_eq!(entry_count(dest.path()), 0);
+        }
+    }
+
+    #[test]
     fn the_copy_leaves_out_locks_and_unfinished_writes() {
         let (_tmp, root) = data_folder_with(&[]);
         let upriv = root.root().join(UPRIV_DIR_NAME);
         let backups = upriv.join("vaults/notes/backups");
-        for dir in [upriv.join("runtime"), upriv.join("other"), backups.clone()] {
+        for dir in [
+            upriv.join("logs"),
+            upriv.join("runtime"),
+            upriv.join("other"),
+            backups.clone(),
+        ] {
             crate::host_fs::create_dir_all(dir).unwrap();
         }
         for (path, body) in [
             (upriv.join("runtime/notes.lock"), "lock"),
+            (upriv.join("logs/session.log"), "private"),
             (upriv.join("state.json"), "{\"format_version\":1}"),
             (upriv.join("settings.toml.tmp.41.7"), "half"),
             (upriv.join("vault_groups.toml.tmp.41.8"), "half"),
@@ -709,10 +772,19 @@ mod tests {
         let export = export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).unwrap();
         let top = format!("{NAME}/{}", data_folder_name(&root));
         let names = zip_names(&export.path);
+        let mut archive = ZipArchive::new(File::open(&export.path).unwrap()).unwrap();
+        let mut state = String::new();
+        archive
+            .by_name(&format!("{top}/.upriv/state.json"))
+            .unwrap()
+            .read_to_string(&mut state)
+            .unwrap();
+        assert_eq!(state, r#"{"format_version":1}"#);
         for kept in [
             format!("{NAME}/"),
             format!("{top}/"),
             format!("{top}/.upriv/runtime/"),
+            format!("{top}/.upriv/logs/"),
             format!("{top}/.upriv/state.json"),
             format!("{top}/.upriv/other/kept.txt"),
             format!("{top}/.upriv/vaults/notes/backups/20260101000000-notes.zip"),
@@ -720,6 +792,7 @@ mod tests {
             assert!(names.contains(&kept), "{kept} missing from {names:?}");
         }
         for name in &names {
+            assert!(!name.ends_with(".log"));
             assert!(!name.ends_with(".lock"), "{name}");
             assert!(!name.contains(".tmp"), "{name}");
             assert!(!name.ends_with(".partial"), "{name}");

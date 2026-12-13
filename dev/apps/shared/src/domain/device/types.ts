@@ -11,16 +11,32 @@ export interface DeviceInfo {
    */
   id: string | null;
   system: DeviceSystem;
-  /** The name this device's OS gives itself; `null` when it gives none. */
-  os: string | null;
 }
 
 /**
- * The name each device's OS gave itself, by device ID: `[os_names]` of the
- * data folder's `settings.toml`, or of the data folder list. Each device
- * writes only its own line.
+ * One `[devices.<id>]` of the data folder's `settings.toml`: the number its
+ * system reserves for it while it has a saved group, and its nickname.
  */
-export type OsNames = Readonly<Record<string, string>>;
+export interface DeviceLabel {
+  system: DeviceSystem;
+  number: number;
+  name?: string;
+}
+
+/** Every label of the data folder in use, by full device ID. */
+export type DeviceRegistry = Readonly<Record<string, DeviceLabel>>;
+
+/**
+ * `device_rename`: a nickname for one device of the data folder in use. A
+ * device with no saved group anywhere gets one empty group in `feature`.
+ */
+export interface DeviceEdit {
+  activation: string;
+  id: string;
+  expected: DeviceLabel | null;
+  name: string;
+  feature: "backups" | "unlocked" | null;
+}
 
 /**
  * A device a record names: its ID (or the run that wrote it, while it had

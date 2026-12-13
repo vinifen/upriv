@@ -1,5 +1,5 @@
 import type { AppSettingsConfig } from "../app-settings";
-import type { DeviceInfo, OsNames } from "../device";
+import type { DeviceInfo, DeviceRegistry } from "../device";
 import type { TooNewFile } from "../too-new";
 import type { DataFolderListView, AppDistribution, DataFolderResolveResult } from "../data-folder";
 
@@ -15,8 +15,8 @@ export interface SystemInfoSnapshot {
   } | null;
   /** This device as core knows it. */
   device: DeviceInfo | null;
-  /** The OS names devices are named by, this device's own among them (`useOsNames`). */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  deviceRegistry: DeviceRegistry;
   root: DataFolderResolveResult | null;
   /** The data folder list: this device's group names the folder in use. */
   dataFolderList: DataFolderListView | null;

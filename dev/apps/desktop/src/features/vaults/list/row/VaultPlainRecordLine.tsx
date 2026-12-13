@@ -6,7 +6,7 @@ import {
   type PlainRecordForget,
   type VaultListItem,
 } from "@upriv/shared";
-import { useOsNames } from "@upriv/shared/react";
+import { useDeviceRegistry } from "@upriv/shared/react";
 import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 
@@ -26,7 +26,7 @@ interface VaultPlainRecordLineProps {
  */
 export function VaultPlainRecordLine({ vault, onRetry, onForget }: VaultPlainRecordLineProps) {
   const { t } = useTranslation();
-  const osNames = useOsNames();
+  const deviceRegistry = useDeviceRegistry();
   const [asking, setAsking] = useState(false);
   const record = vault.plainRecordUnreadable
     ? null
@@ -36,7 +36,7 @@ export function VaultPlainRecordLine({ vault, onRetry, onForget }: VaultPlainRec
   const message = !record
     ? t("plain.record.unreadable")
     : t(unreachablePlainRecordI18nKey(record), {
-        device: deviceName(record.device.id, record.device.system, osNames, t),
+        device: deviceName(record.device.id, record.device.system, deviceRegistry, t),
         path: record.path,
       });
   return (

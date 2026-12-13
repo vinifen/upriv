@@ -19,7 +19,7 @@ use crate::runtime_state::UnfinishedWork;
 use crate::session::Job;
 
 use super::partial::discard_partial;
-use super::unfinished::{forget_file, partial_work, record_file};
+use super::unfinished::{forget_file, partial_work, reserve_file};
 
 /// Suffix of an export file that is still being written.
 pub(super) const PART_SUFFIX: &str = ".upriv-part";
@@ -195,10 +195,10 @@ impl NumberedExportTarget {
         root: &DataFolder,
         job: &Job,
         work: UnfinishedWork,
-        write: impl FnOnce(&Path) -> Result<u64>,
+        write: impl FnOnce(&Path, crate::host_fs::File) -> Result<u64>,
     ) -> Result<ExportedFile> {
         let removal = partial_work(work);
-        self.write_clearing(root, job, work, write, |partial| {
+        self.write_clearing(root, job, work, write, |partial, _| {
             discard_partial(partial, removal)
         })
     }
@@ -212,12 +212,15 @@ impl NumberedExportTarget {
         root: &DataFolder,
         job: &Job,
         work: UnfinishedWork,
-        write: impl FnOnce(&Path) -> Result<u64>,
-        clear: impl FnOnce(&Path) -> bool,
+        write: impl FnOnce(&Path, crate::host_fs::File) -> Result<u64>,
+        clear: impl FnOnce(&Path, &crate::runtime_state::UnfinishedFileRecord) -> bool,
     ) -> Result<ExportedFile> {
-        record_file(root, work, &self.partial, job)?;
+        let (file, record) = reserve_file(root, work, &self.partial, job)?;
         let installed = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            let size = job.settle(write(&self.partial))?;
+            let size = job.settle(write(&self.partial, file))?;
+            if !record.owns(&self.partial) {
+                return Err(std::io::Error::from(ErrorKind::InvalidData).into());
+            }
             // Every byte is in: the flush and the rename finish, and a stop
             // from here on is refused rather than taken and then ignored.
             job.final_step()?;
@@ -232,15 +235,16 @@ impl NumberedExportTarget {
         let installed = match installed {
             Ok(installed) => installed,
             Err(panic) => {
-                if clear(&self.partial) {
-                    forget_file(root, &self.partial);
+                if record.owns(&self.partial) && clear(&self.partial, &record) {
+                    forget_file(root, &record);
                 }
                 std::panic::resume_unwind(panic)
             }
         };
-        let partial_gone = installed.is_ok() || clear(&self.partial);
+        let partial_gone =
+            installed.is_ok() || (record.owns(&self.partial) && clear(&self.partial, &record));
         if partial_gone {
-            forget_file(root, &self.partial);
+            forget_file(root, &record);
         }
         installed.map_err(|error| unreachable_folder_as_io(error, root))
     }
@@ -382,8 +386,8 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let written = target(dir.path())
-            .write(&root, &job, UnfinishedWork::VaultExport, |partial| {
-                crate::host_fs::write(partial, b"export")?;
+            .write(&root, &job, UnfinishedWork::VaultExport, |_, mut file| {
+                std::io::Write::write_all(&mut file, b"export")?;
                 Ok(6)
             })
             .unwrap();
@@ -394,8 +398,8 @@ mod tests {
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         let stopped =
-            target(dir.path()).write(&root, &job, UnfinishedWork::VaultExport, |partial| {
-                crate::host_fs::write(partial, b"half")?;
+            target(dir.path()).write(&root, &job, UnfinishedWork::VaultExport, |_, mut file| {
+                std::io::Write::write_all(&mut file, b"half")?;
                 stop_job(&id)?;
                 Ok(4)
             });
@@ -422,8 +426,8 @@ mod tests {
                 &root,
                 &job,
                 UnfinishedWork::PlainExport,
-                |partial: &Path| -> Result<u64> {
-                    crate::host_fs::write(partial, b"readable")?;
+                |_, mut file| -> Result<u64> {
+                    std::io::Write::write_all(&mut file, b"readable")?;
                     panic!("the export went wrong")
                 },
             )

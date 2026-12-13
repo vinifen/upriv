@@ -211,7 +211,10 @@ pub fn log_data_folder_ready(source: &str, path: &str) {
     if DATA_FOLDER_READY_EMITTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    log_with_device("data_folder_ready", &[("source", source), ("path", path)]);
+    let path = crate::paths::stored::stored_here(path).ok();
+    let mut fields = vec![("source", source)];
+    fields.extend(path.as_deref().map(|p| ("path", p)));
+    log_with_device("data_folder_ready", &fields);
 }
 
 /// Allow a subsequent [`log_data_folder_ready`] after a data-folder switch.
@@ -231,20 +234,24 @@ pub fn data_folder_was_ready() -> bool {
 /// captured before the switch. Do **not** route through [`log_event`] —
 /// that re-resolves the root and can open the new folder first.
 pub fn log_data_folder_leaving_on(logger: &Logger, from: &str, to: &str, source: &str) {
-    logger.info(
-        "data_folder_leaving",
-        &[("from", from), ("to", to), ("source", source)],
-    );
+    let from = crate::paths::stored::stored_here(from).ok();
+    let to = crate::paths::stored::stored_here(to).ok();
+    let mut fields = vec![("source", source)];
+    fields.extend(from.as_deref().map(|p| ("from", p)));
+    fields.extend(to.as_deref().map(|p| ("to", p)));
+    logger.info("data_folder_leaving", &fields);
     logger.flush();
 }
 
 /// Write on the **new** root after switch (also re-arms + emits `data_folder_ready`).
 pub fn log_data_folder_entered(from: &str, to: &str, source: &str) {
     reset_data_folder_ready();
-    log_with_device(
-        "data_folder_entered",
-        &[("from", from), ("to", to), ("source", source)],
-    );
+    let a = crate::paths::stored::stored_here(from).ok();
+    let b = crate::paths::stored::stored_here(to).ok();
+    let mut fields = vec![("source", source)];
+    fields.extend(a.as_deref().map(|p| ("from", p)));
+    fields.extend(b.as_deref().map(|p| ("to", p)));
+    log_with_device("data_folder_entered", &fields);
     log_data_folder_ready(source, to);
 }
 

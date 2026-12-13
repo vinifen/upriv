@@ -68,6 +68,8 @@ pub fn folder_status(
         StatusList::Unlocked => ListKind::Unlocked,
         StatusList::Backup => ListKind::Backup,
     };
+    let expanded = crate::paths::stored::expand_here(path.trim());
+    let path = expanded.as_deref().unwrap_or_default();
     if path_issue(DeviceSystem::current(), kind, path).is_some() {
         return FolderStatus {
             state: FolderState::Refused,
@@ -99,7 +101,7 @@ pub fn folder_status(
 }
 
 fn unlocked_details(root: &DataFolder, row: &Row) -> Option<FolderDetails> {
-    let container = UnlockedPlace::AppRow(row.clone()).container(root.root());
+    let container = UnlockedPlace::AppRow(row.clone(), None).container(root.root());
     let base = row_folder(&row.path);
     let open_vaults = super::unlocked_folder::open_vault_names_under(root, &container);
     let plain_left = super::plain::records_left_under(root, &container);

@@ -1,5 +1,5 @@
 import type { VaultBackupSection } from "../backups";
-import type { OsNames } from "../device";
+import type { DeviceRegistry } from "../device";
 import type { UnlockedFolderInfo } from "../folder-lists";
 import type { TooNewFile } from "../too-new";
 import type { VaultKeyStatus } from "../vault/keyChanges";
@@ -66,6 +66,6 @@ export interface VaultInfoSnapshot {
   /** The files a newer Upriv wrote, as core's latest answer carried them. */
   tooNew: readonly TooNewFile[];
   locale: string;
-  /** The OS names the backup folders' devices are named by. */
-  osNames: OsNames;
+  /** Display metadata of the active data folder. */
+  deviceRegistry: DeviceRegistry;
 }

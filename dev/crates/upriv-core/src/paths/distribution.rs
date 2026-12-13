@@ -164,14 +164,11 @@ pub fn default_data_folder_anchor_for(binary_dir: Option<&std::path::Path>) -> R
 /// Does not implement Windows Known Folder / OneDrive redirects — callers that
 /// need that should wire OS APIs separately.
 pub fn suggested_data_folder() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            crate::error::UprivError::Io(std::io::Error::other(
-                "cannot resolve suggested data folder (HOME / USERPROFILE unset)",
-            ))
-        })?;
+    let home = super::stored::account_home().ok_or_else(|| {
+        crate::error::UprivError::Io(std::io::Error::other(
+            "cannot resolve suggested data folder (HOME / USERPROFILE unset)",
+        ))
+    })?;
 
     // Windows / macOS: ~/Documents. Linux: XDG_DOCUMENTS_DIR when absolute, else Documents.
     let documents = if cfg!(windows) || cfg!(target_os = "macos") {
@@ -220,12 +217,13 @@ mod tests {
     fn suggested_data_folder_under_documents_when_present() {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
+        let _vars = crate::paths::EnvGuard::capture(&["HOME", "USERPROFILE", "XDG_DOCUMENTS_DIR"]);
+        std::env::set_var("USERPROFILE", home.path());
         let docs = home.path().join("Documents");
         crate::host_fs::create_dir_all(&docs).unwrap();
         std::env::set_var("HOME", home.path());
         std::env::remove_var("XDG_DOCUMENTS_DIR");
         assert_eq!(suggested_data_folder().unwrap(), docs.join("Upriv"));
-        std::env::remove_var("HOME");
     }
 
     #[test]
@@ -252,6 +250,7 @@ mod tests {
         std::env::remove_var("UPRIV_DEV");
         std::env::remove_var("APPIMAGE");
         let home = tempfile::tempdir().unwrap();
+        let _vars = crate::paths::EnvGuard::capture(&["HOME", "XDG_DATA_HOME", "LOCALAPPDATA"]);
         // Match `user_data_app_home()` shape for this host OS.
         let support = if cfg!(windows) {
             let local = home.path().join("Local");
@@ -277,7 +276,7 @@ mod tests {
         std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &support);
         assert_eq!(detect_app_distribution(), AppDistribution::Installed);
         std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
-        std::env::remove_var("HOME");
+
         std::env::remove_var("XDG_DATA_HOME");
         std::env::remove_var("LOCALAPPDATA");
     }

@@ -154,6 +154,7 @@ fn app_selected(app: &AppBackupFolders, device: &ThisDevice) -> BackupPlace {
         Selection::Row(number) => app
             .devices
             .row_here(device, number)
+            .filter(|r| r.usable(device, ListKind::Backup))
             .cloned()
             .map_or(BackupPlace::DataFolder, BackupPlace::AppRow),
         Selection::Fixed(AppBackupChoice::DataFolder) | Selection::Nothing => {
@@ -171,6 +172,7 @@ pub fn selected_place(
     match vault.selection_here(device) {
         Selection::Row(number) => vault
             .row_here(device, number)
+            .filter(|r| r.usable(device, ListKind::Backup))
             .cloned()
             .map_or(BackupPlace::DataFolder, BackupPlace::VaultRow),
         Selection::Fixed(VaultBackupChoice::DataFolder) => BackupPlace::DataFolder,
@@ -190,6 +192,7 @@ pub fn chain(
     let mut chain: Vec<BackupPlace> = vault
         .rows_here(device)
         .iter()
+        .filter(|r| r.usable(device, ListKind::Backup))
         .cloned()
         .map(BackupPlace::VaultRow)
         .collect();
@@ -199,7 +202,12 @@ pub fn chain(
         }
     };
     push(app_selected(app, device));
-    for row in app.devices.rows_here(device) {
+    for row in app
+        .devices
+        .rows_here(device)
+        .iter()
+        .filter(|r| r.usable(device, ListKind::Backup))
+    {
         push(BackupPlace::AppRow(row.clone()));
     }
     push(BackupPlace::DataFolder);

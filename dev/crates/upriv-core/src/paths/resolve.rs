@@ -301,7 +301,9 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 .devices
                 .here(device)
                 .map_or(DeviceSystem::current(), |group| group.system);
-            if path_issue(system, ListKind::DataFolder, &row.path).is_some() {
+            if path_issue(system, ListKind::DataFolder, &row.path).is_some()
+                || crate::paths::stored::marker(system, &row.path).is_some()
+            {
                 return Ok(ResolveDataFolder::SelectedFailed {
                     place: DataFolderPlace::Row(row),
                     reason: FolderState::Refused,
@@ -860,7 +862,6 @@ mod tests {
 
         std::env::remove_var(ENV_DISTRIBUTION);
         std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
-        std::env::remove_var("HOME");
     }
 
     #[test]

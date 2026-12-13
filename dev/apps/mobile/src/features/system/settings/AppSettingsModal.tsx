@@ -20,12 +20,12 @@ import {
   holdsTooNew,
   isRpcError,
   listDraftBlocks,
+  listsSavedNotice,
   shouldBumpDataFolderEpoch,
   logFileCountForKeepLast,
   normalizeAppSettings,
   dataFolderGoneRpcError,
   type AppSettingsConfig,
-  type ListsSaved,
   type LocaleId,
   type UiTheme,
 } from "@upriv/shared";
@@ -340,12 +340,16 @@ export function AppSettingsModal({
     setSaveBusy(true);
     setPendingSave({ config: normalized, showHidden, failure: null });
     let failure: string | null = null;
+    let left: string | null = null;
     void (async () => {
       try {
         if (!appSettingsEqual(normalized, listBase)) {
           const saved = await replaceSettings(normalized, { lists });
-          reportListsSaved(saved);
-          if (generation !== saveBusyGen.current) return;
+          left = listsSavedNotice(saved, t, vaultName);
+          if (generation !== saveBusyGen.current) {
+            if (left) notice(left);
+            return;
+          }
           if (openRef.current) {
             setDraft(normalized);
             setBaseline(normalized);
@@ -354,9 +358,10 @@ export function AppSettingsModal({
         if (generation !== saveBusyGen.current) return;
         setShowHiddenVaultsSession(showHidden);
         if (!openRef.current) {
-          notice(t("modal.app_settings.saved_closed"));
+          notice([t("modal.app_settings.saved_closed"), left].filter(Boolean).join(" "));
           return;
         }
+        if (left) notice(left);
         setSavedVisible(true);
         clearTimeout(savedHideRef.current);
         savedHideRef.current = setTimeout(() => setSavedVisible(false), SAVED_INDICATOR_MS);
@@ -385,20 +390,6 @@ export function AppSettingsModal({
       }
     })();
   };
-
-  /** What a save left beyond `settings.toml`: folders that stayed, vaults that kept a device name. */
-  function reportListsSaved(saved: ListsSaved) {
-    for (const folder of saved.keptFolders) {
-      notice(t("folder_list.toast.folder_kept", { path: folder }));
-    }
-    if (saved.unchangedVaults.length > 0) {
-      notice(
-        t("folder_list.toast.vaults_unchanged", {
-          names: saved.unchangedVaults.map(vaultName).join(", "),
-        }),
-      );
-    }
-  }
 
   const saveBlocked = !isDirty || saveBusy || saveConfirmOpen || listsBlocked;
 

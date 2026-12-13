@@ -6,7 +6,7 @@
 //! person's change and a switch touched the same part, the person's change
 //! wins.
 //!
-//! A rename or a removal of another device's group in an app list applies to
+//! A removal of another device's group in an app list applies to
 //! that device's group of the same feature in every vault too. Each file is
 //! written on its own, atomically: one that fails keeps its previous
 //! content, which is valid on its own, and the save names it.
@@ -22,6 +22,7 @@ use crate::folder_list::unlocked::{
     app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedSelections, VaultUnlockedChoice,
 };
 use crate::folder_list::{apply_changes, DeviceGroups, FixedChoice, ListChanges, Row};
+use crate::host_fs::{self, HostFsQuery};
 use crate::paths::DataFolder;
 
 use super::app_settings::AppSettings;
@@ -51,8 +52,10 @@ pub struct VaultListChanges {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListsSaved {
+    /// A later full scan must verify the names and number reservations.
+    pub device_registry_pending: bool,
     /// Vaults whose `config.toml` kept its previous content: a device group
-    /// renamed or removed in System settings did not change there.
+    /// removed in System settings did not change there.
     pub unchanged_vaults: Vec<String>,
     /// `upriv-unlocked` folders of deleted rows that stayed, because they hold
     /// files or could not be reached. The row is gone either way.
@@ -79,9 +82,11 @@ fn rows_leaving<F: FixedChoice>(
         .rows_here(device)
         .iter()
         .filter(|before| {
-            !after
-                .iter()
-                .any(|row| row.number == before.number && row.path.trim() == before.path)
+            !after.iter().any(|row| {
+                row.number == before.number
+                    && crate::paths::stored::expand_here(row.path.trim()).as_ref()
+                        == Some(&before.path)
+            })
         })
         .cloned()
         .collect()
@@ -112,7 +117,7 @@ pub(crate) fn apply_app_lists(
         device,
     )
     .into_iter()
-    .map(UnlockedPlace::AppRow)
+    .map(|row| UnlockedPlace::AppRow(row, None))
     .collect();
     crate::vault::refuse_folders_in_use(root, &leaving)?;
     apply_changes(
@@ -143,7 +148,7 @@ pub(crate) fn apply_vault_lists(
         device,
     )
     .into_iter()
-    .map(UnlockedPlace::VaultRow)
+    .map(|row| UnlockedPlace::VaultRow(row, None))
     .collect();
     crate::vault::refuse_folders_in_use(root, &leaving)?;
     apply_changes(
@@ -175,40 +180,112 @@ fn remove_groups<F: FixedChoice>(groups: &mut DeviceGroups<F>, removed: &[Device
     changed
 }
 
-/// Carry the app lists' removals of other devices' groups to every vault.
-/// Returns the vaults whose files kept their previous content.
-pub(crate) fn carry_device_removals(root: &DataFolder, changes: &AppListChanges) -> Vec<String> {
-    let device = this_device();
-    let unlocked = removed_devices(&changes.unlocked_folders, device);
-    let backups = removed_devices(&changes.backups, device);
-    if unlocked.is_empty() && backups.is_empty() {
-        return Vec::new();
+/// All candidate vaults, including hidden ones. A partial inventory cannot
+/// authorize releasing names or carrying removals.
+pub(super) fn device_vaults(root: &DataFolder) -> Result<Vec<(String, PathBuf)>> {
+    let mut vaults = Vec::new();
+    let dir = root.vaults_dir();
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let meta = host_fs::symlink_metadata(&dir)?;
+    if meta.file_type().is_symlink() || !meta.host_is_dir() {
+        return Err(invalid().into());
     }
-    let Ok(ids) = super::known_vault_ids(root) else {
-        return Vec::new();
-    };
-    let mut unchanged = Vec::new();
-    for id in ids {
-        let Ok(vault_dir) = root.vault_dir(&id) else {
-            continue;
-        };
-        let carried = crate::session::with_vault_dir_lock(&vault_dir, || {
-            let mut config = super::load_vault_config(&vault_dir)?;
-            let lists_changed = remove_groups(&mut config.unlocked_folder.devices, &unlocked)
-                | remove_groups(&mut config.backup.devices, &backups);
-            if lists_changed {
-                super::save_vault_config(&vault_dir, &config)?;
+    for item in host_fs::read_dir(dir)? {
+        let item = item?;
+        let kind = item.file_type()?;
+        if kind.is_symlink() {
+            return Err(invalid().into());
+        }
+        if kind.host_is_dir() {
+            let path = item.path();
+            let id = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(invalid)?;
+            if root.vault_dir(id)? != path {
+                return Err(invalid().into());
             }
-            if !backups.is_empty() {
-                crate::vault::forget_last_backups(&vault_dir, &id, &backups)?;
-            }
-            Ok(())
-        });
-        if carried.is_err() {
-            unchanged.push(id);
+            vaults.push((id.to_owned(), path));
         }
     }
-    unchanged
+
+    Ok(vaults)
+}
+
+/// A membership decision must never use salvaged or incomplete groups. A
+/// vault being created holds its marker; an open, an export, or a change
+/// replaces `config.toml` atomically, so its groups read whole.
+pub(super) fn device_config(dir: &Path, id: &str) -> Option<VaultConfig> {
+    use super::tolerant::{parse_toml_fixes, FileRead};
+    let meta = host_fs::symlink_metadata(dir).ok()?;
+    if meta.file_type().is_symlink() || !meta.host_is_dir() || !crate::vault::readable_store(dir) {
+        return None;
+    }
+    let path = super::vault_config_path(dir);
+    let meta = host_fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.host_is_file() {
+        return None;
+    }
+    let bytes = host_fs::read(&path).ok()?;
+    let (FileRead::Read(config), fixes) = parse_toml_fixes::<VaultConfig>(&bytes).ok()? else {
+        return None;
+    };
+    (fixes.is_empty() && config.vault.id == id).then_some(config)
+}
+
+/// Enumerate before committing the app edit. An inaccessible vault tree
+/// cannot stand in for an empty tree. Use directory names, never IDs
+/// supplied by a different vault's configuration.
+pub(crate) struct DeviceRemovals {
+    unlocked: Vec<DeviceId>,
+    backups: Vec<DeviceId>,
+    vaults: Vec<(String, PathBuf)>,
+}
+
+impl DeviceRemovals {
+    pub(crate) fn prepare(root: &DataFolder, changes: &AppListChanges) -> Result<Self> {
+        let device = this_device();
+        let unlocked = removed_devices(&changes.unlocked_folders, device);
+        let backups = removed_devices(&changes.backups, device);
+        let vaults = if unlocked.is_empty() && backups.is_empty() {
+            Vec::new()
+        } else {
+            device_vaults(root)?
+        };
+        Ok(Self {
+            unlocked,
+            backups,
+            vaults,
+        })
+    }
+
+    pub(crate) fn carry(self) -> Vec<String> {
+        let Self {
+            unlocked,
+            backups,
+            vaults,
+        } = self;
+        let mut unchanged = Vec::new();
+        for (id, vault_dir) in vaults {
+            let carried = crate::session::with_vault_dir_lock(&vault_dir, || {
+                let mut config = device_config(&vault_dir, &id)
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+                let lists_changed = remove_groups(&mut config.unlocked_folder.devices, &unlocked)
+                    | remove_groups(&mut config.backup.devices, &backups);
+                if lists_changed {
+                    super::save_vault_config(&vault_dir, &config)?;
+                }
+                if !backups.is_empty() {
+                    crate::vault::forget_last_backups(&vault_dir, &id, &backups)?;
+                }
+                Ok(())
+            });
+            if carried.is_err() {
+                unchanged.push(id);
+            }
+        }
+        unchanged
+    }
 }
 
 /// Update a vault's `config.toml` from a fresh read. The caller holds the
@@ -245,6 +322,9 @@ pub(crate) fn save_unlocked_switch(
         })
         .is_ok();
     }
+    if taking.vault.is_some() || taking.app.is_some() {
+        super::app_settings::reconcile_devices(root);
+    }
     saved
 }
 
@@ -268,6 +348,9 @@ pub(crate) fn save_backup_switch(
             settings.backups.devices.select_here(device, to);
         })
         .is_ok();
+    }
+    if taking.vault.is_some() || taking.app.is_some() {
+        super::app_settings::reconcile_devices(root);
     }
     saved
 }
@@ -324,10 +407,35 @@ mod tests {
     use crate::folder_list::{DeviceGroup, GroupChange};
 
     #[test]
+    fn a_missing_vault_tree_blocks_only_removals() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = DataFolder::new(temp.path());
+        let mut changes = AppListChanges::default();
+        assert!(DeviceRemovals::prepare(&root, &changes).is_ok());
+        changes.backups.groups.insert(
+            device(b"laptop").id.unwrap(),
+            GroupChange {
+                membership: None,
+                remove: true,
+                rows: None,
+                next_number: None,
+                selected: None,
+            },
+        );
+        assert!(DeviceRemovals::prepare(&root, &changes).is_err());
+        std::fs::create_dir_all(root.vaults_dir()).unwrap();
+        assert!(DeviceRemovals::prepare(&root, &changes)
+            .unwrap()
+            .carry()
+            .is_empty());
+    }
+
+    #[test]
     fn a_removal_of_another_device_is_carried() {
         let here = device(b"desk");
         let other = device(b"laptop");
         let remove = GroupChange {
+            membership: None,
             remove: true,
             rows: None,
             next_number: None,
@@ -380,6 +488,7 @@ mod tests {
         changes.groups.insert(
             here.id.clone().unwrap(),
             GroupChange {
+                membership: None,
                 remove: false,
                 rows: Some(vec![row(1, "/a"), row(3, "/elsewhere")]),
                 next_number: None,

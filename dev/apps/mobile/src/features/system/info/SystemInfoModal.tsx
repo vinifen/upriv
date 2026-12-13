@@ -7,7 +7,11 @@ import { useTranslation } from "@/i18n";
 import { getMobileAppVersion } from "@/lib/appVersion";
 import { useDeviceService, useTooNew, useDataFolderService } from "@/platform/services";
 import { buildSystemInfoSections, type VaultGroup, type VaultListItem } from "@upriv/shared";
-import { useOsNames, useSystemInfoData, useDataFolderIntegrityClose } from "@upriv/shared/react";
+import {
+  useDeviceRegistry,
+  useSystemInfoData,
+  useDataFolderIntegrityClose,
+} from "@upriv/shared/react";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { InfoFieldList } from "./InfoFieldList";
@@ -44,7 +48,7 @@ export function SystemInfoModal({ open, onClose, vaults, groups }: SystemInfoMod
     settings,
     dataFolderService,
     deviceService,
-    osNames: useOsNames(),
+    deviceRegistry: useDeviceRegistry(),
     tooNew: useTooNew(),
     getVersion,
     showHiddenVaults,

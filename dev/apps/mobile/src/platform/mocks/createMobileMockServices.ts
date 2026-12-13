@@ -30,6 +30,7 @@ import {
   type DataFolderChoice,
   type DeviceGroups,
   type DeviceInfo,
+  type DeviceRegistry,
   type VaultBackupEntry,
   type VaultBackupListing,
   type VaultListItem,
@@ -71,7 +72,7 @@ import {
 } from "./stores/vaultSettings";
 
 /** Expo Go's stand-in for this phone. */
-const MOCK_DEVICE: DeviceInfo = { id: "e".repeat(32), system: "android", os: "Android 15" };
+const MOCK_DEVICE: DeviceInfo = { id: "e".repeat(32), system: "android" };
 
 /** Stands in for the upriv-core header probe round-trip. */
 const MOCK_IMPORT_PASSWORD_TEST_MS = 400;
@@ -86,6 +87,33 @@ runtimeSettings = {
   app: { ...runtimeSettings.app, last_opened_vault: "my-encrypted-notes" },
 };
 let settingsOnDisk = true;
+let mockDevices: DeviceRegistry = {};
+const mockActivation = "mock-data-folder";
+
+/** External data-folder rows and operational records never reserve numbers. */
+function reconcileMockDevices() {
+  const groups = {
+    ...runtimeSettings.backups.devices,
+    ...runtimeSettings.unlocked_folders.devices,
+  };
+  for (const id of knownMockVaultIds()) {
+    const vault = getMockVaultSettings(id);
+    Object.assign(groups, vault.backup.devices, vault.unlocked_folder.devices);
+  }
+  const next: Record<string, DeviceRegistry[string]> = {};
+  for (const [id, label] of Object.entries(mockDevices)) {
+    if (groups[id]?.system === label.system) next[id] = label;
+  }
+  for (const id of Object.keys(groups).sort()) {
+    if (next[id]) continue;
+    const system = groups[id].system;
+    let number = 1;
+    while (Object.values(next).some((label) => label.system === system && label.number === number))
+      number++;
+    next[id] = { system, number };
+  }
+  mockDevices = next;
+}
 
 const vaultPasswordInRam = new Map<string, string>();
 
@@ -475,7 +503,6 @@ export function createMobileMockServices(): AppServices {
       async list() {
         return {
           groups: cloneJson(dataFolderGroups),
-          osNames: {},
           defaultFolder: null,
           explicit: null,
         };
@@ -540,12 +567,57 @@ export function createMobileMockServices(): AppServices {
     },
 
     appSettings: {
+      async previewPath(path) {
+        return { stored: path, resolved: path };
+      },
+      async renameDevice({ id, activation, expected, feature, name }) {
+        reconcileMockDevices();
+        const current = mockDevices[id];
+        if (
+          !settingsOnDisk ||
+          activation !== mockActivation ||
+          current?.number !== expected?.number ||
+          current?.system !== expected?.system ||
+          current?.name !== expected?.name
+        )
+          throw new Error("stale device");
+        if (!current) {
+          if (id !== MOCK_DEVICE.id || !feature) throw new Error("unknown device");
+          if (!name.trim()) return mockDevices;
+          if (feature === "backups")
+            runtimeSettings.backups.devices[id] ??= {
+              system: "android",
+              selected: "data_folder",
+              next_number: 1,
+              rows: [],
+            };
+          else
+            runtimeSettings.unlocked_folders.devices[id] ??= {
+              system: "android",
+              selected: "beside_data_folder",
+              next_number: 1,
+              rows: [],
+            };
+        }
+        reconcileMockDevices();
+        mockDevices = {
+          ...mockDevices,
+          [id]: {
+            system: mockDevices[id].system,
+            number: mockDevices[id].number,
+            ...(name.trim() ? { name: name.trim() } : {}),
+          },
+        };
+        return cloneJson(mockDevices);
+      },
       async load(): Promise<AppSettingsLoadResult> {
+        reconcileMockDevices();
         return {
           settings: cloneJson(runtimeSettings),
           onDisk: settingsOnDisk,
           rootPath: settingsOnDisk ? MOCK_DATA_FOLDER_URI : null,
-          osNames: {},
+          deviceRegistry: cloneJson(mockDevices),
+          activation: settingsOnDisk ? mockActivation : null,
         };
       },
       async save(config, lists) {

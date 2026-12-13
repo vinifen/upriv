@@ -1,3 +1,4 @@
+import { usePathPreview } from "@upriv/shared/react";
 import { StyleSheet, Text, View } from "react-native";
 import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
@@ -39,6 +40,7 @@ export function RowEditor({
   folder: RowFolderEdit;
 }) {
   const { t } = useTranslation();
+  const preview = usePathPreview(folder.path, folder.kind === "picked");
   const { colors, typography } = useTheme();
   const label = [typography.caption, styles.label, { color: colors.onSurfaceVariant }];
 
@@ -93,6 +95,10 @@ export function RowEditor({
           </>
         )}
       </View>
+      <Text style={label}>
+        {t("folder_list.privacy")}{" "}
+        {preview?.stored ? t("folder_list.stored", { path: preview.stored }) : null}
+      </Text>
     </View>
   );
 }

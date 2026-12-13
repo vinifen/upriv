@@ -28,7 +28,12 @@ export function isAbsoluteOsPath(
 ): boolean {
   const trimmed = target.trim();
   if (!trimmed || hasControlChar(trimmed) || /^content:/i.test(trimmed)) return false;
-  if (platform === "win32") return path.win32.isAbsolute(trimmed);
+  if (platform === "win32") {
+    // A single leading slash is relative to the process drive on Windows.
+    return path.win32.isAbsolute(trimmed) && path.win32.parse(trimmed).root.length > 1;
+  }
+  if (platform === "linux" && /^\/(?:run\/)?media\/~(?:\/|$)/.test(path.posix.normalize(trimmed)))
+    return false;
   return path.posix.isAbsolute(trimmed);
 }
 

@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::registry::DeviceRegistry;
 use crate::clipboard::{
     PASSWORD_CLEAR_SECONDS_DEFAULT, PASSWORD_CLEAR_SECONDS_MAX, PASSWORD_CLEAR_SECONDS_MIN,
 };
 use crate::folder_list::backup::AppBackupFolders;
 use crate::folder_list::unlocked::AppUnlockedFolders;
-use crate::os_name::OsNames;
 use crate::password::{
     PASSWORD_LENGTH_MAX, PASSWORD_LENGTH_MIN, SEVEN_ZIP_PASSWORD_LENGTH, VAULT_PASSWORD_LENGTH,
 };
@@ -41,10 +41,9 @@ pub struct AppSettings {
     /// `[backups]`: the app's backup folder list, per device.
     #[serde(default)]
     pub backups: AppBackupFolders,
-    /// `[os_names]`: the name each device's OS gave itself. Core's own: the
-    /// wire carries it apart (`osNames`), and a save never sets it.
+    /// Display metadata belongs to the active data folder.
     #[serde(skip)]
-    pub os_names: OsNames,
+    pub devices: DeviceRegistry,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -235,7 +234,7 @@ impl Default for AppSettings {
             },
             unlocked_folders: AppUnlockedFolders::default(),
             backups: AppBackupFolders::default(),
-            os_names: OsNames::default(),
+            devices: DeviceRegistry::default(),
         }
     }
 }

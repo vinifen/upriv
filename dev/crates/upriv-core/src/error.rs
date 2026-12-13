@@ -345,6 +345,15 @@ pub enum UprivError {
     #[error("an export cannot write inside .upriv: {0}")]
     ExportDestinationReserved(PathBuf),
 
+    #[error("plaintext recovery unavailable for this destination")]
+    PlainExportRecoveryUnavailable,
+
+    /// A path of this device could fall under its account folder, which
+    /// cannot be determined (no home, no account) or matches only ignoring
+    /// case: its portable spelling is unknown, so nothing that keeps it is written.
+    #[error("the account folder of this path cannot be determined")]
+    AccountFolderUnknown,
+
     /// The zip name breaks a rule of some system the copy may unzip on.
     #[error("the data folder zip name is not a portable file name")]
     DataFolderExportNameInvalid,

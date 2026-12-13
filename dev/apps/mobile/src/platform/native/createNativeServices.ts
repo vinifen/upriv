@@ -8,6 +8,8 @@ import type {
 } from "@upriv/shared";
 import { isSafContentUri, newJobId, normalizeAppSettings } from "@upriv/shared";
 import {
+  rpcDeviceRename,
+  rpcFolderPathPreview,
   rpcAppSettingsGet,
   rpcAppSettingsSave,
   rpcDataFolderApply,
@@ -85,6 +87,8 @@ const nativeLogService: LogService = {
  * trees of this phone's rows.
  */
 const nativeAppSettingsService: AppSettingsService = {
+  renameDevice: rpcDeviceRename,
+  previewPath: rpcFolderPathPreview,
   async load(): Promise<AppSettingsLoadResult> {
     await mountSelectedDataFolder();
     const result = await rpcAppSettingsGet();
@@ -92,7 +96,8 @@ const nativeAppSettingsService: AppSettingsService = {
       settings: normalizeAppSettings(result.settings),
       onDisk: result.onDisk,
       rootPath: result.rootPath,
-      osNames: result.osNames,
+      deviceRegistry: result.deviceRegistry,
+      activation: result.activation,
     };
   },
 

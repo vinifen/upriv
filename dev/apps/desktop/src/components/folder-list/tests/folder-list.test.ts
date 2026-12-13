@@ -16,6 +16,8 @@ import {
 } from "@upriv/shared";
 import { DeviceNamesProvider } from "@upriv/shared/react";
 import { FolderList, type FolderListProps } from "../FolderList";
+import { DeviceEditor } from "../DeviceEditor";
+import { RowEditor } from "../RowEditor";
 
 vi.mock("@/i18n", () => ({
   useTranslation: () => ({
@@ -404,16 +406,18 @@ describe("OtherDevices", () => {
     fireEvent.click(screen.getByRole("button", { name: label }));
   }
 
-  it("names each device by the OS name it wrote, and this one by its OS now", () => {
+  it("names each device by its data folder label", () => {
     render(
       createElement(DeviceNamesProvider, {
-        names: { [DESK]: "Windows 11 Pro", [HERE.id]: "Ubuntu 22.04.4 LTS" },
-        here: { ...HERE, os: "Ubuntu 24.04.5 LTS" },
+        names: {
+          [DESK]: { system: "windows", number: 2, name: "Work" },
+          [HERE.id]: { system: "linux", number: 1, name: "Home" },
+        },
         children: createElement(Harness, { initial: WITH_OTHERS }),
       }),
     );
-    expect(screen.getByRole("button", { name: /Windows 11 Pro.*bbbbb/ })).toBeDefined();
-    expect(screen.getByText(/Ubuntu 24\.04\.5 LTS.*aaaaa/)).toBeDefined();
+    expect(screen.getByRole("button", { name: /Work.*bbbbb/ })).toBeDefined();
+    expect(screen.getByText(/Home.*aaaaa/)).toBeDefined();
     expect(screen.queryByText(/Ubuntu 22\.04/)).toBeNull();
     // A device that wrote no name is named by its system.
     expect(screen.getByRole("button", { name: /device\.system\.android.*ccccc/ })).toBeDefined();
@@ -490,5 +494,87 @@ describe("OtherDevices", () => {
       within(strip).getByRole("button", { name: "folder_list.action.remove_device" }),
     );
     expect(screen.queryByRole("button", { name: /bbbbb/ })).toBeNull();
+  });
+});
+
+describe("DeviceEditor", () => {
+  it("discards drafts and late replies when the label changes", async () => {
+    const onChange = vi.fn();
+    const label = { system: "windows" as const, name: "Desk" };
+    let finish!: () => void;
+    const reply = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const renameDevice = vi.fn(async () => {
+      await reply;
+      return { [DESK]: { ...label, number: 2, name: "Late" } };
+    });
+    const editor = (number: number, activation = "A") =>
+      createElement(DeviceNamesProvider, {
+        names: { [DESK]: { ...label, number } },
+        activation,
+        onChange,
+        service: { load: vi.fn(), save: vi.fn(), renameDevice },
+        children: createElement(DeviceEditor, { id: DESK, system: "windows", kind: "backup" }),
+      });
+    const { rerender } = render(editor(2));
+    fireEvent.click(screen.getByText("folder_list.rename"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Late" } });
+    fireEvent.click(screen.getByText("modal.settings.save"));
+    expect(renameDevice).toHaveBeenCalledTimes(1);
+    rerender(editor(3));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    finish();
+    await renameDevice.mock.results[0]!.value;
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("folder_list.rename"));
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Desk");
+    rerender(editor(3, "B"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("RowEditor privacy", () => {
+  it("never opens another device's media marker", () => {
+    render(
+      createElement(RowEditor, {
+        name: "",
+        path: "/media/~/Drive",
+        onPath: vi.fn(),
+        onName: vi.fn(),
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "action.open_folder" })).toBeNull();
+  });
+
+  it("uses the resolved picker start and refuses a literal media marker", async () => {
+    const pickFolder = vi.fn(async () => "/run/media/~/Drive");
+    const onPath = vi.fn();
+    const path = "/media/~/Drive";
+    const resolved = "/media/local/Drive";
+    render(
+      createElement(DeviceNamesProvider, {
+        names: {},
+        service: {
+          load: vi.fn(),
+          save: vi.fn(),
+          previewPath: async () => ({ stored: path, resolved }),
+        },
+        children: createElement(RowEditor, {
+          name: "",
+          path,
+          system: "linux",
+          pickStart: path,
+          pickFolder,
+          onPath,
+          onName: vi.fn(),
+        }),
+      }),
+    );
+    await screen.findByText(/folder_list.resolved/);
+    fireEvent.click(screen.getByText("folder_list.action.browse"));
+    await screen.findByText("folder_list.literal_marker");
+    expect(pickFolder).toHaveBeenCalledWith(resolved);
+    expect(onPath).not.toHaveBeenCalled();
   });
 });

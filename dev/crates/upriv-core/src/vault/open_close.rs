@@ -1213,6 +1213,7 @@ fn close_vault_inner(
             return Err(error);
         }
     };
+    release_recorded_mount(root, vault_id);
     match mark_session_closed(root, vault_id) {
         // A `state.json` a newer Upriv wrote while the vault was open stays
         // as it is: the lock goes on and writes nothing to it.

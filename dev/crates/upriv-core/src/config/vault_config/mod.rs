@@ -317,6 +317,8 @@ pub fn serialize_vault_config_toml(config: &VaultConfig) -> Result<String> {
     config.auto_close.idle_minutes = types::clamp_idle_minutes(config.auto_close.idle_minutes);
     config.clipboard.clear_minutes =
         types::clamp_clipboard_clear_minutes(config.clipboard.clear_minutes);
+    config.unlocked_folder.devices.store_paths()?;
+    config.backup.devices.store_paths()?;
     let body = toml::to_string_pretty(&config).map_err(|error| UprivError::VaultConfigInvalid {
         path: PathBuf::from("config.toml"),
         detail: format!("serialize config.toml: {error}"),

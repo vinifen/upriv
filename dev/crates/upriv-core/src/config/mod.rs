@@ -29,7 +29,7 @@ pub fn enter_data_folder(root: &crate::paths::DataFolder, switched: bool) {
         crate::folder_list::data_folder::clean_list(&home);
     }
     clean_folder_settings(root);
-    crate::os_name::note_os_name(root.root());
+    app_settings::reconcile_devices(root);
 }
 
 fn clean_folder_settings(root: &crate::paths::DataFolder) {
@@ -84,8 +84,7 @@ pub use app_settings::{
     LoadedAppSettings, LoggingSettings, PasswordSettings, UiSettings,
 };
 pub(crate) use app_settings::{
-    note_os_name_in_settings, serialize_settings_toml_str, update_app_settings,
-    write_missing_settings,
+    serialize_settings_toml_str, update_app_settings, write_missing_settings,
 };
 pub use edit_policy::{
     quiet_targets_changed, refuse_config_save_if_busy, save_vault_config_checked,

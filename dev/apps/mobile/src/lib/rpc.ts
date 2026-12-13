@@ -22,7 +22,7 @@ import {
   parseDataFolderSearch,
   parseDataFolderStatus,
   parseDeviceInfo,
-  parseOsNames,
+  parseDeviceRegistry,
   parseEmbeddedVaultSettings,
   parseFolderStatus,
   parseListsSaved,
@@ -256,8 +256,7 @@ async function settleInvocation(
 }
 
 /**
- * This device as core knows it: its ID when it has one, its system, and the
- * name its OS gives itself.
+ * Core reports the system family and the device ID when available.
  */
 export async function rpcDeviceInfo(): Promise<DeviceInfo> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.DEVICE_INFO);
@@ -278,7 +277,8 @@ export async function rpcAppSettingsGet(): Promise<AppSettingsLoadResult> {
     settings: normalizeAppSettings(record.settings as AppSettingsConfig),
     rootPath: typeof record.rootPath === "string" ? record.rootPath : null,
     onDisk: record.onDisk === true,
-    osNames: parseOsNames(record.osNames),
+    deviceRegistry: parseDeviceRegistry(record.devices),
+    activation: typeof record.activation === "string" ? record.activation : null,
   };
 }
 
@@ -1504,4 +1504,18 @@ export async function rpcBackupExport(
     throw new RpcError(BRIDGE.INVALID_RESPONSE, "backup_export: expected path+size", raw);
   }
   return written;
+}
+
+export async function rpcDeviceRename(edit: import("@upriv/shared").DeviceEdit) {
+  return parseDeviceRegistry(await nativeInvokeRaw(CORE_RPC_COMMANDS.DEVICE_RENAME, { ...edit }));
+}
+export async function rpcFolderPathPreview(path: string) {
+  const result = (await nativeInvokeRaw(CORE_RPC_COMMANDS.FOLDER_PATH_PREVIEW, { path })) as {
+    stored?: unknown;
+    resolved?: unknown;
+  };
+  return {
+    stored: typeof result.stored === "string" ? result.stored : null,
+    resolved: typeof result.resolved === "string" ? result.resolved : null,
+  };
 }

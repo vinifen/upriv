@@ -109,3 +109,7 @@ Research snapshot Tauri tree under `temp/upriv/` (gitignored). FUSE session path
 - [ ] Random passwords are generated in `upriv-core` (`password_generate`, OS CSPRNG), never in UI JavaScript
 
 If unsure: **plaintext on disk only when the user chose `plain_text` or a plain-text `.zip` export.** Do not invent a “temporary plaintext is fine” shortcut for `encrypted`.
+
+### Recovery ownership
+
+Keep unresolved account-relative records pending. Check the device, container and folder token before cleanup. A plaintext ZIP must have an exclusive reservation and durable recovery evidence before writing readable bytes. Refuse destinations without that support, including storage-access trees. Verify the open handle before overwriting and the name again before unlinking.

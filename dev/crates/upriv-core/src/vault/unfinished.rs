@@ -55,29 +55,53 @@ pub(super) fn has_creating_marker(vault_dir: &Path) -> bool {
     creating_marker_path(vault_dir).host_exists()
 }
 
-/// Record the unfinished file `partial` that `job` is about to write, so a
-/// crash cannot leave it unknown. Without the record the job does not start.
-pub(super) fn record_file(
+/// Reserve once, then write recovery evidence before handing out the handle.
+pub(super) fn reserve_file(
     root: &DataFolder,
     work: UnfinishedWork,
     partial: &Path,
     job: &Job,
-) -> Result<()> {
-    add_unfinished_file(
-        root,
-        UnfinishedFileRecord::written_here(
-            work,
-            partial.to_string_lossy().into_owned(),
-            tree_uri_of(partial),
-            job.id().to_string(),
-        ),
-    )
+) -> Result<(crate::host_fs::File, UnfinishedFileRecord)> {
+    use crate::runtime_state::PartialIdentity;
+    use std::io::{Error, ErrorKind};
+    let raw = partial
+        .to_str()
+        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
+    let stored = crate::paths::stored::stored_here(raw)?;
+    let tree = tree_uri_of(partial);
+    let plain = work == UnfinishedWork::PlainExport;
+    if plain && (tree.is_some() || crate::device::this_device().id.is_none()) {
+        return Err(crate::error::UprivError::PlainExportRecoveryUnavailable);
+    }
+    let mut options = crate::host_fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    if !plain {
+        options.shared();
+    }
+    let file = options.open(partial)?;
+    let mut record = UnfinishedFileRecord::written_here(work, stored, tree, job.id().to_string());
+    let proof = PartialIdentity::capture(partial, &file)?;
+    let supported = proof.recoverable();
+    record.identity = Some(proof);
+    if !record.owns(partial) {
+        return Err(Error::from(ErrorKind::InvalidData).into());
+    }
+    let saved = if plain && !supported {
+        Err(crate::error::UprivError::PlainExportRecoveryUnavailable)
+    } else {
+        add_unfinished_file(root, record.clone())
+    };
+    if let Err(error) = saved {
+        if record.owns(partial) {
+            let _ = crate::host_fs::remove_file(partial);
+        }
+        return Err(error);
+    }
+    Ok((file, record))
 }
 
-/// The file is gone or complete. A record that stays only means a later launch
-/// finds nothing at its path.
-pub(super) fn forget_file(root: &DataFolder, partial: &Path) {
-    let _ = remove_unfinished_file(root, &partial.to_string_lossy());
+pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
+    let _ = remove_unfinished_file(root, record);
 }
 
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
@@ -263,12 +287,12 @@ fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
 fn sweep_files(root: &DataFolder) -> Result<Vec<String>> {
     let mut folders = Vec::new();
     for record in unfinished_files_here(root)? {
-        if job_status(&record.job).is_some() || is_wiping(Path::new(&record.path)) {
+        if job_status(&record.job).is_some() {
             continue;
         }
         // `state.json` is only trusted to name a file this app wrote.
         if !record.path.ends_with(PART_SUFFIX) {
-            remove_unfinished_file(root, &record.path)?;
+            remove_unfinished_file(root, &record)?;
             continue;
         }
         if let Some(tree) = &record.tree {
@@ -279,15 +303,32 @@ fn sweep_files(root: &DataFolder) -> Result<Vec<String>> {
                 continue;
             }
         }
-        let path = Path::new(&record.path);
+        // A live handle can identify a reservation during export. After a
+        // restart, inode numbers alone may have been recycled.
+        let Some(proof) = record.identity.as_ref().filter(|id| id.recoverable()) else {
+            continue;
+        };
+        let Some(expanded) = crate::paths::stored::expand_here(&record.path) else {
+            continue;
+        };
+        let path = Path::new(&expanded);
+        if !path.is_absolute() || is_wiping(path) || record.tree != tree_uri_of(path) {
+            continue;
+        }
+        if !record.owns(path) {
+            if proof.absent(path) {
+                remove_unfinished_file(root, &record)?;
+            }
+            continue;
+        }
         let work = partial_work(record.work);
         if record.work == UnfinishedWork::PlainExport {
             // The wipe forgets the record once the file is gone.
-            wipe_partial_behind(root, path, work);
+            wipe_partial_behind(root, path, work, &record);
             continue;
         }
         if discard_partial(path, work) {
-            remove_unfinished_file(root, &record.path)?;
+            remove_unfinished_file(root, &record)?;
         }
     }
     folders.sort();
@@ -308,12 +349,65 @@ mod tests {
         tree: Option<&str>,
         job: &str,
     ) -> UnfinishedFileRecord {
-        UnfinishedFileRecord::written_here(
+        let mut record = UnfinishedFileRecord::written_here(
             work,
             path.to_string_lossy().into_owned(),
             tree.map(str::to_string),
             job.into(),
-        )
+        );
+        record.identity = crate::host_fs::File::open(path)
+            .ok()
+            .and_then(|file| crate::runtime_state::PartialIdentity::capture(path, &file).ok());
+        record
+    }
+
+    #[test]
+    fn a_partial_without_durable_proof_stays_pending() {
+        let (tmp, root) = data_folder_with(&[]);
+        let path = tmp.path().join("copy.zip.upriv-part");
+        std::fs::write(&path, b"zip").unwrap();
+        let mut pending = record(&path, UnfinishedWork::VaultExport, None, "ended");
+        pending.identity = None;
+        add_unfinished_file(&root, pending).unwrap();
+        sweep_unfinished(&root).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"zip");
+        assert_eq!(unfinished_files_here(&root).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_missing_file_is_only_settled_in_its_original_directory() {
+        let (tmp, root) = data_folder_with(&[]);
+        let dir = tmp.path().join("drive");
+        let away = tmp.path().join("away");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("copy.zip.upriv-part");
+        std::fs::write(&path, b"zip").unwrap();
+        let original = record(&path, UnfinishedWork::VaultExport, None, "ended");
+        add_unfinished_file(&root, original).unwrap();
+        std::fs::rename(&dir, &away).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        sweep_unfinished(&root).unwrap();
+        assert_eq!(unfinished_files_here(&root).unwrap().len(), 1);
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::rename(&away, &dir).unwrap();
+        std::fs::rename(&path, dir.join("copy.zip")).unwrap();
+        sweep_unfinished(&root).unwrap();
+        assert!(unfinished_files_here(&root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_replacement_is_never_wiped_or_forgotten() {
+        let (tmp, root) = data_folder_with(&[]);
+        let path = tmp.path().join("Notes.zip.upriv-part");
+        crate::host_fs::write(&path, b"original").unwrap();
+        let original = record(&path, UnfinishedWork::PlainExport, None, "stopped");
+        add_unfinished_file(&root, original.clone()).unwrap();
+        std::fs::rename(&path, tmp.path().join("moved")).unwrap();
+        crate::host_fs::write(&path, b"replacement").unwrap();
+        sweep_unfinished(&root).unwrap();
+        crate::vault::wait_for_partial_wipes();
+        assert_eq!(crate::host_fs::read(&path).unwrap(), b"replacement");
+        assert_eq!(unfinished_files_here(&root).unwrap(), vec![original]);
     }
 
     #[test]
@@ -321,6 +415,8 @@ mod tests {
         let (tmp, root) = data_folder_with(&[]);
         let partial = tmp.path().join("Notes.zip.upriv-part");
         crate::host_fs::write(&partial, b"readable").unwrap();
+        #[cfg(unix)]
+        let kept = crate::test_support::keep_file(&partial);
         add_unfinished_file(
             &root,
             record(&partial, UnfinishedWork::PlainExport, None, "ended-job"),
@@ -331,6 +427,8 @@ mod tests {
         // The sweep answers at once; the wipe forgets the record when done.
         crate::vault::wait_for_partial_wipes();
         assert!(!partial.host_exists());
+        #[cfg(unix)]
+        assert_ne!(kept.read(), b"readable");
         assert!(load_runtime_state(&root)
             .unwrap()
             .unfinished_files

@@ -1,6 +1,6 @@
 import type { VaultBackupEntry, VaultBackupSection } from "../backups";
 import { DELETE_MODE_I18N } from "../delete-mode";
-import { deviceName, type OsNames } from "../device";
+import { deviceName, type DeviceRegistry } from "../device";
 import { choiceNameLabel, fixedChoiceLabel } from "../folder-lists";
 import { formatBytes } from "../format/bytes";
 import { formatIsoDate } from "../format/datetime";
@@ -87,9 +87,13 @@ function sizeField(id: string, label: string, value: number | null | "measuring"
 }
 
 /** A folder holding zips, with the device that wrote there. */
-function sectionValue(section: VaultBackupSection, osNames: OsNames, t: InfoTranslate): string {
+function sectionValue(
+  section: VaultBackupSection,
+  deviceRegistry: DeviceRegistry,
+  t: InfoTranslate,
+): string {
   return section.device
-    ? `${section.path} · ${deviceName(section.device.id, section.device.system, osNames, t)}`
+    ? `${section.path} · ${deviceName(section.device.id, section.device.system, deviceRegistry, t)}`
     : section.path;
 }
 
@@ -112,7 +116,7 @@ export function buildVaultInfoSections(
     quarantinedFiles,
     tooNew,
     locale,
-    osNames,
+    deviceRegistry,
   } = snapshot;
   const config = settings === "reading" ? null : settings;
 
@@ -486,7 +490,9 @@ export function buildVaultInfoSections(
       ? {
           id: "backup_folder_in_use",
           label: t("modal.info.field.backup_folder_in_use"),
-          value: inUse ? sectionValue(inUse, osNames, t) : fixedChoiceLabel("data_folder", t),
+          value: inUse
+            ? sectionValue(inUse, deviceRegistry, t)
+            : fixedChoiceLabel("data_folder", t),
           ...(inUse ? { openPath: inUse.path } : {}),
         }
       : loadingField("backup_folder_in_use", t("modal.info.field.backup_folder_in_use")),
@@ -499,7 +505,7 @@ export function buildVaultInfoSections(
             label: t("modal.info.field.backup_folder_holding", {
               count: section.entries.length,
             }),
-            value: sectionValue(section, osNames, t),
+            value: sectionValue(section, deviceRegistry, t),
           },
           section.path,
         ),

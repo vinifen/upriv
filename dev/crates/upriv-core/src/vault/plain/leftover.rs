@@ -90,7 +90,9 @@ fn record_state(root: &DataFolder, vault_id: &str, record: &PlainRecord) -> Plai
     if !record.reachable_here() {
         return PlainRecordState::Elsewhere;
     }
-    let folder = record.folder(root);
+    let Some(folder) = record.folder(root) else {
+        return PlainRecordState::Away;
+    };
     let Some(container) = folder.parent().map(Path::to_path_buf) else {
         return PlainRecordState::Away;
     };
@@ -136,7 +138,7 @@ fn unreachable(root: &DataFolder, record: &PlainRecord, state: PlainRecordState)
     UprivError::PlainFolderUnreachable {
         device: record.device.clone(),
         system: record.system,
-        path: record.folder(root).display().to_string(),
+        path: record.shown(root),
         too_new: state == PlainRecordState::TooNew,
     }
 }
@@ -146,7 +148,9 @@ pub fn plain_leftover(root: &DataFolder, vault_id: &str) -> Result<Option<PlainL
     let Some(record) = runtime_state::reachable_plain_record(root, vault_id)? else {
         return Ok(None);
     };
-    let folder = record.folder(root);
+    let folder = record
+        .folder(root)
+        .ok_or_else(|| unreachable(root, &record, PlainRecordState::Away))?;
     let mut leftover = PlainLeftover {
         path: folder.display().to_string(),
         created_at: record.created_at.clone(),
@@ -233,7 +237,7 @@ pub(crate) fn plain_record_views(
             (state != PlainRecordState::Gone).then(|| PlainRecordView {
                 device: record.device.clone(),
                 system: record.system,
-                path: record.folder(root).display().to_string(),
+                path: record.shown(root),
                 token: record.token.clone(),
                 state,
             })
@@ -398,7 +402,9 @@ pub(crate) fn follow_records(root: &DataFolder, vaults: &[crate::vault::VaultLis
             .into_iter()
             .filter(|record| !record.reachable_here())
         {
-            let folder = record.folder(root);
+            let Some(folder) = record.folder(root) else {
+                continue;
+            };
             let vault_id = id.to_string();
             let token = record.token.clone();
             let probe = folder.clone();
@@ -430,7 +436,7 @@ pub(crate) fn records_left_under(root: &DataFolder, container: &Path) -> u32 {
         .values()
         .flat_map(|entry| entry.plain.iter())
         .filter(|record| record.reachable_here())
-        .filter(|record| record.folder(root).parent() == Some(container))
+        .filter(|record| record.folder(root).as_deref().and_then(Path::parent) == Some(container))
         .count() as u32
 }
 
@@ -442,7 +448,9 @@ pub(crate) fn forget_gone_records_under(root: &DataFolder, container: &Path) {
     };
     for (vault_id, entry) in state.vaults {
         for record in entry.plain.iter().filter(|record| record.reachable_here()) {
-            let folder = record.folder(root);
+            let Some(folder) = record.folder(root) else {
+                continue;
+            };
             if folder.parent() != Some(container) {
                 continue;
             }
@@ -461,7 +469,7 @@ pub(crate) fn forget_gone_records_under(root: &DataFolder, container: &Path) {
 /// separators when it is inside it, so a moved data folder still finds it.
 pub(super) fn record_path(root: &DataFolder, dest: &dest::Destination) -> Option<String> {
     if !dest.in_data_folder() {
-        return Some(dest.folder.display().to_string());
+        return crate::paths::stored::stored_here(dest.folder.to_str()?).ok();
     }
     let relative = dest.folder.strip_prefix(root.root()).ok()?;
     let parts: Option<Vec<&str>> = relative
@@ -483,10 +491,15 @@ fn wipe_recorded(
     record: &PlainRecord,
     job: &Job,
 ) -> Result<PlainWipe> {
-    let folder = record.folder(root);
+    let folder = record
+        .folder(root)
+        .ok_or_else(|| unreachable(root, record, PlainRecordState::Away))?;
     let wipe = match check_marker(&folder, vault_id, &record.token) {
         MarkerCheck::Ours(marker) => wipe_folder(root, &folder, &marker, job)?,
-        MarkerCheck::Absent => PlainWipe::default(),
+        MarkerCheck::Absent if folder.parent().is_some_and(|p| container_proves(p, record)) => {
+            PlainWipe::default()
+        }
+        MarkerCheck::Absent => return Err(unreachable(root, record, PlainRecordState::Away)),
         // Read again here, the marker no longer answers: the record stays.
         MarkerCheck::Unknown => return Err(unreachable(root, record, PlainRecordState::Away)),
         MarkerCheck::TooNew => return Err(unreachable(root, record, PlainRecordState::TooNew)),

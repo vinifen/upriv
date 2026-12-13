@@ -159,7 +159,7 @@ pub fn export_store_zip(
         let plan = export_target(root, vault_id, dest_dir, PackageKind::Store)?;
         let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
         plan.target
-            .write(root, job, UnfinishedWork::VaultExport, |partial| {
+            .write(root, job, UnfinishedWork::VaultExport, |partial, file| {
                 with_held_vault(&hold, || {
                     crate::store::ensure_danger_notice(&hold.store)?;
                     let settings = snapshot_settings_bytes(&hold.vault_dir)?;
@@ -170,6 +170,7 @@ pub fn export_store_zip(
                         &utc_filename_stamp(),
                         false,
                         partial,
+                        file,
                         &HashSet::new(),
                         job,
                     )
@@ -228,13 +229,13 @@ fn log_export_numbered(vault_id: &str, format: &str, written: &Result<ExportedFi
     log_event(LogLevel::Info, "vault_export_numbered", &fields);
 }
 
-fn pack_logical_seven_zip_to_path(
+fn pack_logical_seven_zip(
     source: LogicalSource<'_>,
     index: &VaultIndex,
     archive_password: &[u8],
     opts: &VaultSevenZipSection,
     layout: ArchiveLayout<'_>,
-    dest: &Path,
+    file: crate::host_fs::File,
     job: &Job,
 ) -> Result<ReadableExport> {
     job.ensure_running()?;
@@ -245,7 +246,7 @@ fn pack_logical_seven_zip_to_path(
         is_reserved_logical,
         PackLimits::current(),
     )?;
-    let file = PacedFile::new(crate::host_fs::File::create_shared(dest)?);
+    let file = PacedFile::new(file);
     let (file, unreadable) =
         pack_logical_seven_zip_to_writer(file, source, archive_password, opts, layout, &plan, job)?;
     Ok(ReadableExport {
@@ -326,7 +327,7 @@ pub fn export_logical_seven_zip(
         let package_folder = plan.package.outer().unwrap_or(&plan.package.vault);
         let vault_folder = plan.package.root();
         plan.target
-            .write(root, job, UnfinishedWork::VaultExport, |partial| {
+            .write(root, job, UnfinishedWork::VaultExport, |_, file| {
                 with_logical_store(
                     root,
                     vault_id,
@@ -338,13 +339,13 @@ pub fn export_logical_seven_zip(
                             vault_folder: &vault_folder,
                             meta_files: &meta_files,
                         };
-                        let packed = pack_logical_seven_zip_to_path(
+                        let packed = pack_logical_seven_zip(
                             source,
                             index,
                             archive_password,
                             &opts,
                             layout,
-                            partial,
+                            file,
                             job,
                         )?;
                         unreadable = packed.unreadable;
@@ -381,29 +382,31 @@ pub fn export_plain_zip(
     let mut unreadable = Vec::new();
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
         let plan = export_target(root, vault_id, dest_dir, PackageKind::PlainText)?;
-        plan.target.write_clearing(
-            root,
-            job,
-            UnfinishedWork::PlainExport,
-            |partial| {
-                with_logical_store(root, vault_id, password, |vault_dir, source, index| {
+        with_logical_store(root, vault_id, password, |vault_dir, source, index| {
+            plan.target.write_clearing(
+                root,
+                job,
+                UnfinishedWork::PlainExport,
+                |partial, file| {
                     let meta_files = meta_folder_files(vault_dir, source, index, include)?;
-                    let written =
-                        write_plain_zip(source, index, &plan.package, &meta_files, partial, job)?;
+                    let written = write_plain_zip(
+                        source,
+                        index,
+                        &plan.package,
+                        &meta_files,
+                        partial,
+                        file,
+                        job,
+                    )?;
                     unreadable = written.unreadable;
                     Ok(written.size)
-                })
-            },
-            // The stop answers now; the record goes once the wipe is done. A
-            // file never made, such as after a wrong password, needs none.
-            |partial| {
-                if !partial.host_exists() {
-                    return true;
-                }
-                wipe_partial_behind(root, partial, PartialWork::VaultExport);
-                false
-            },
-        )
+                },
+                |partial, record| {
+                    wipe_partial_behind(root, partial, PartialWork::VaultExport, record);
+                    false
+                },
+            )
+        })
     });
     let written = written.map(|file| ExportedFile { unreadable, ..file });
     log_export_numbered(vault_id, "plain_zip", &written);
@@ -1507,6 +1510,7 @@ mode = "encrypted"
             &Package::new("Notes-plain-text", "notes"),
             &[],
             &dest,
+            crate::host_fs::File::create(&dest).unwrap(),
             &job,
         );
         assert!(matches!(job.settle(written), Err(UprivError::JobStopped)));
@@ -2161,7 +2165,7 @@ mode = "encrypted"
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         stop_job(&id).unwrap();
-        let packed = pack_logical_seven_zip_to_path(
+        let packed = pack_logical_seven_zip(
             LogicalSource {
                 store_dir: &store,
                 keys: &opened.keys,
@@ -2174,7 +2178,7 @@ mode = "encrypted"
                 vault_folder: "Notes-sevenzip/notes",
                 meta_files: &[],
             },
-            &dest,
+            crate::host_fs::File::create(&dest).unwrap(),
             &job,
         );
         assert!(matches!(job.settle(packed), Err(UprivError::JobStopped)));
@@ -2338,6 +2342,7 @@ mode = "encrypted"
             "20261202190000",
             false,
             &single_store_path,
+            crate::host_fs::File::create(&single_store_path).unwrap(),
             &HashSet::new(),
             &Job::untracked(),
         )

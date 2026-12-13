@@ -1,5 +1,6 @@
+import { usePathPreview } from "@upriv/shared/react";
 import { useEffect, useId, useRef, useState } from "react";
-import { ROW_NAME_MAX_CHARS } from "@upriv/shared";
+import { accountMarker, type DeviceSystem, ROW_NAME_MAX_CHARS } from "@upriv/shared";
 import { PathField } from "@/components/PathField";
 import { settingsControlClass } from "@/components/settings";
 import { Button } from "@/components/ui";
@@ -18,6 +19,7 @@ import { desktopErrorI18nKey } from "@/lib/errorMessages";
 export function RowEditor({
   name,
   path,
+  system,
   pickStart = null,
   pickFolder,
   pathHeld = null,
@@ -26,6 +28,7 @@ export function RowEditor({
 }: {
   name: string;
   path: string;
+  system?: DeviceSystem;
   pickStart?: string | null;
   pickFolder?: (start: string | null) => Promise<string | null>;
   /** Why the path cannot change now; `null` when it can. */
@@ -34,6 +37,7 @@ export function RowEditor({
   onPath: (path: string) => void;
 }) {
   const { t } = useTranslation();
+  const preview = usePathPreview(path, !!pickFolder);
   /** Why the last pick failed; `null` once a pick answers. */
   const [pickError, setPickError] = useState<I18nKey | null>(null);
   const nameId = useId();
@@ -50,9 +54,18 @@ export function RowEditor({
   const choose = () => {
     if (!pickFolder) return;
     setPickError(null);
-    void pickFolder(pickStart).then(
+    const start =
+      system && pickStart && accountMarker(system, pickStart.trim())
+        ? (preview?.resolved ?? null)
+        : pickStart;
+    void pickFolder(start).then(
       (picked) => {
-        if (picked?.trim()) onPath(picked.trim());
+        if (!picked?.trim()) return;
+        if (system && accountMarker(system, picked.trim()) === "media") {
+          setPickError("folder_list.literal_marker");
+          return;
+        }
+        onPath(picked.trim());
       },
       (error: unknown) => setPickError(desktopErrorI18nKey(error, "error.unexpected")),
     );
@@ -84,6 +97,7 @@ export function RowEditor({
             id={pathId}
             className="min-w-0 sm:flex-1"
             value={path}
+            openPath={preview?.resolved ?? ""}
             readOnly={pathHeld !== null}
             placeholder={t("modal.folder_field.placeholder")}
             onChange={onPath}
@@ -103,6 +117,14 @@ export function RowEditor({
           <p className="text-xs leading-relaxed text-on-surface-variant">{pathHeld}</p>
         ) : null}
       </div>
+      <p className="text-xs text-on-surface-variant">
+        {t("folder_list.privacy")}{" "}
+        {preview?.stored ? t("folder_list.stored", { path: preview.stored }) : null}{" "}
+        {preview?.resolved && preview.resolved !== path.trim()
+          ? t("folder_list.resolved", { path: preview.resolved })
+          : null}
+        {preview && !preview.stored ? t("folder_list.preview_unavailable") : null}
+      </p>
     </div>
   );
 }

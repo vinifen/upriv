@@ -15,7 +15,7 @@ See `dev/docs/ARCHITECTURE.md` and `dev/docs/sdd.md` §4.
 |--------|------|
 | `config/` | App `.upriv/settings.toml`, per-vault `vaults/<id>/config.toml`, vault groups, edit policy, list saves |
 | `device` | This device's ID and system; it reads no name of the computer or phone |
-| `os_name` | The name this device's OS gives itself, and the `[os_names]` table each device writes its own line into |
+| `paths/stored` | Account-relative paths and owner-side expansion |
 | `folder_list/` | Per-device folder lists: model, path rules, chains, the data folder list file, unlocked folder and backup layouts |
 | `folder_probe` | Time-limited folder checks, one thread per stuck folder |
 | `vault/` | List / create / open / close / rename / delete, in-app file manager (`fs`), export / import, backups, password and Unlock effort rewrap, `plain/` (`plain_text` folders and their records), unlocked folder attach, data folder apply and search, in-RAM `.7z`, data-folder export |
@@ -68,7 +68,7 @@ Order (see `paths/resolve.rs`):
 
 ### `.upriv-data-folders.toml` (app home)
 
-The data folder list: one TOML table per device (`[devices.<id>]`: `system`, `selected`, `next_number`, `rows`), and `[os_names]`, the OS name of each device with a group. It exists only while it holds a group, and holds no secrets. `data_folder_list` reads it, and `data_folder_apply` saves a change to it under its lock and opens the folder it selects. It reads through the tolerant reader (`config/tolerant.rs`) like every settings file.
+The data folder list: one TOML table per device (`[devices.<id>]`: `system`, `selected`, `next_number`, `rows`). It exists only while it holds a group, and holds no secrets. `data_folder_list` reads it, and `data_folder_apply` saves a change to it under its lock and opens the folder it selects. It reads through the tolerant reader (`config/tolerant.rs`) like every settings file.
 
 ## Logging
 
