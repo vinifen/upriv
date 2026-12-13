@@ -1,11 +1,5 @@
 import { parseDeleteMode } from "../delete-mode";
-import {
-  ENCRYPTED_FOLDER_SWITCHES,
-  VAULT_BACKUP_LIST,
-  VAULT_UNLOCKED_LIST,
-  parseDeviceGroups,
-  type EncryptedFolderSwitch,
-} from "../folder-lists";
+import { ENCRYPTED_FOLDER_SWITCHES, type EncryptedFolderSwitch } from "../folder-lists";
 import { uniqueDisplayName } from "../vault/displayName";
 import {
   AUTO_CLOSE_WHEN_BUSY,
@@ -18,9 +12,18 @@ import type { KdfCost, VaultSettingsConfig } from "../vault-settings";
 import { createVaultChoosesStoreSettings } from "../vault-settings/kdf";
 import type { CreateVaultDraft } from "./types";
 
+/**
+ * The settings a file carries: every section but the folder lists, which
+ * belong to each device and data folder, so a new vault keeps the draft's.
+ */
+export type CarriedVaultSettings = Omit<VaultSettingsConfig, "unlocked_folder" | "backup"> & {
+  unlocked_folder: Omit<VaultSettingsConfig["unlocked_folder"], "devices">;
+  backup: Omit<VaultSettingsConfig["backup"], "devices">;
+};
+
 /** Settings read from a store zip, a backup zip, a `.7z`, or a plain-text `.zip`. */
 export interface EmbeddedVaultSettings {
-  settings: VaultSettingsConfig;
+  settings: CarriedVaultSettings;
   /** The unlock effort the file names; `null` when it names none. */
   kdf: KdfCost | null;
 }
@@ -80,8 +83,12 @@ export function applyEmbeddedVaultSettings(
     storage: unchanged(draft.storage, snapshot.storage, { ...source.storage }),
     unlocked_folder: unchanged(draft.unlocked_folder, snapshot.unlocked_folder, {
       ...source.unlocked_folder,
+      devices: draft.unlocked_folder.devices,
     }),
-    backup: unchanged(draft.backup, snapshot.backup, { ...source.backup }),
+    backup: unchanged(draft.backup, snapshot.backup, {
+      ...source.backup,
+      devices: draft.backup.devices,
+    }),
     auto_close: unchanged(draft.auto_close, snapshot.auto_close, { ...source.auto_close }),
     clipboard: unchanged(draft.clipboard, snapshot.clipboard, { ...source.clipboard }),
     security: unchanged(draft.security, snapshot.security, security),
@@ -216,7 +223,6 @@ export function parseEmbeddedVaultSettings(
             ENCRYPTED_FOLDER_SWITCHES,
           ) ?? "inherit",
         confirm_changes: bool(unlocked.confirm_changes) ?? true,
-        devices: parseDeviceGroups(unlocked.devices, VAULT_UNLOCKED_LIST),
       },
       backup: {
         enabled,
@@ -224,7 +230,6 @@ export function parseEmbeddedVaultSettings(
         keep_last: keepLast,
         skip_unchanged: skipUnchanged,
         keep_current: keepCurrent,
-        devices: parseDeviceGroups(settings.backup.devices, VAULT_BACKUP_LIST),
       },
       // A value Upriv does not know, or none, reads as the default, as core reads a stored one.
       security: {

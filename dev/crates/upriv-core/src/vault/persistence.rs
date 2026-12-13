@@ -584,14 +584,37 @@ pub fn save_vault_persistence(
 /// Write the record to `path`, for a caller that read the file's number in
 /// the same step.
 fn write_vault_persistence(path: &Path, persistence: &VaultPersistence) -> Result<()> {
+    paths::write_bytes_atomic(path, persistence_text(persistence)?.as_bytes())
+}
+
+/// The file's text, with this device's folders under their stored markers.
+fn persistence_text(persistence: &VaultPersistence) -> Result<String> {
     let mut stored = persistence.clone();
     for folder in &mut stored.backup_folders {
         if folder.device == this_device().record_key() && folder.system == DeviceSystem::current() {
             folder.path = paths::stored::stored_here(&folder.path)?;
         }
     }
-    let body = record_file_text(PERSISTENCE_FORMAT_VERSION, &stored)?;
-    paths::write_bytes_atomic(path, body.as_bytes())
+    record_file_text(PERSISTENCE_FORMAT_VERSION, &stored)
+}
+
+/// The vault's record as a copy of the whole data folder holds it, or `None`
+/// to copy the file as it is: there is no record, or a newer Upriv wrote it.
+/// The copy keeps the zips the vault wrote in the data folder and leaves out
+/// those it wrote outside it, with the folders only they named, so a vault
+/// in the copy never rotates or deletes a zip the original still counts.
+/// Unfinished deletes stay, like every record of pending work.
+pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
+    let mut saved = match load_vault_persistence(vault_dir) {
+        Ok(Some(saved)) => saved,
+        Ok(None) | Err(crate::error::UprivError::FileTooNew { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    saved
+        .backups_written
+        .retain(|written| written.folder == DATA_FOLDER_REF);
+    saved.drop_empty_folders();
+    Ok(Some(persistence_text(&saved)?.into_bytes()))
 }
 
 /// Read this vault's record, change it, and write it back. A vault with no

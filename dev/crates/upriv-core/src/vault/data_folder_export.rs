@@ -44,6 +44,7 @@ use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
 };
 use super::partial::{discard_partial, PartialWork};
+use super::persistence::{export_copy, persistence_path};
 use super::unfinished::{forget_file, reserve_file};
 use super::zip_io::{
     buffered_zip_file, open_regular_nofollow, zip_entry_overhead, zip_err, PacedFile, ZIP_SLACK,
@@ -246,8 +247,10 @@ fn write_data_folder_zip(
     // Capture the exact state before recording this job. Both walks use the
     // same image. No other pending operation is removed or reinterpreted.
     let snapshot = crate::runtime_state::export_snapshot(root)?;
+    let records = persistence_copies(&root.vaults_dir())?;
     let tree = DataFolderTree {
         snapshot: snapshot.as_deref(),
+        records: &records,
         upriv: &upriv,
         runtime: upriv.join(RUNTIME_DIR_NAME),
         vaults_dir: root.vaults_dir(),
@@ -370,8 +373,22 @@ trait Sink {
     ) -> Result<()>;
 }
 
+/// Each vault's `persistence.json` as the copy holds it ([`export_copy`]), by
+/// its path. Every vault is held until the zip is written, so no record
+/// changes between this read and the walks.
+fn persistence_copies(vaults_dir: &Path) -> Result<std::collections::BTreeMap<PathBuf, Vec<u8>>> {
+    let mut copies = std::collections::BTreeMap::new();
+    for dir in vault_dirs(vaults_dir)? {
+        if let Some(bytes) = export_copy(&dir)? {
+            copies.insert(persistence_path(&dir), bytes);
+        }
+    }
+    Ok(copies)
+}
+
 struct DataFolderTree<'a> {
     snapshot: Option<&'a [u8]>,
+    records: &'a std::collections::BTreeMap<PathBuf, Vec<u8>>,
     upriv: &'a Path,
     runtime: PathBuf,
     vaults_dir: PathBuf,
@@ -452,7 +469,7 @@ impl DataFolderTree<'_> {
                         let Some(bytes) = self.snapshot else { continue };
                         Some(bytes)
                     } else {
-                        None
+                        self.records.get(&path).map(Vec::as_slice)
                     };
                     sink.file(&path, &format!("{name}{leaf}"), &meta, snapshot)?;
                 }
@@ -798,6 +815,76 @@ mod tests {
             assert!(!name.ends_with(".partial"), "{name}");
             assert!(!name.ends_with(".deleting"), "{name}");
         }
+    }
+
+    #[test]
+    fn the_copy_owns_no_zip_its_vault_wrote_outside_the_data_folder() {
+        use crate::device::DeviceSystem;
+        use crate::vault::erase::DeleteMode;
+        use crate::vault::persistence::{
+            save_vault_persistence, BackupFolderRef, DeletingZip, VaultPersistence, WrittenZip,
+            DATA_FOLDER_REF,
+        };
+        let (_tmp, root) = notes_root();
+        let dir = root.vault_dir("notes").unwrap();
+        let folder = |reference: &str, path: &str| BackupFolderRef {
+            marker: None,
+            reference: reference.into(),
+            device: "desk".into(),
+            system: DeviceSystem::Linux,
+            path: path.into(),
+            recreate_folder: false,
+        };
+        let written = |name: &str, folder: &str| WrittenZip {
+            pending: None,
+            name: name.into(),
+            folder: folder.into(),
+        };
+        let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
+        saved.backup_folders = vec![
+            folder("f1", "/mnt/b/upriv-notes-backups"),
+            folder("f2", "/mnt/c/upriv-notes-backups"),
+        ];
+        saved.backups_written = vec![
+            written("20260101000000-notes.zip", DATA_FOLDER_REF),
+            written("20260102000000-notes.zip", "f1"),
+            written("20260103000000-notes.zip", "f2"),
+        ];
+        saved.backups_deleting = vec![DeletingZip {
+            name: "20260100000000-notes.zip".into(),
+            folder: "f2".into(),
+            saved: false,
+            overwrite: DeleteMode::Keys,
+        }];
+        save_vault_persistence(&dir, &saved).unwrap();
+        let before = crate::host_fs::read(persistence_path(&dir)).unwrap();
+
+        let dest = tempfile::tempdir().unwrap();
+        let export = export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).unwrap();
+        let top = format!("{NAME}/{}", data_folder_name(&root));
+        let mut archive = ZipArchive::new(File::open(&export.path).unwrap()).unwrap();
+        let mut copied = Vec::new();
+        archive
+            .by_name(&format!("{top}/.upriv/vaults/notes/persistence.json"))
+            .unwrap()
+            .read_to_end(&mut copied)
+            .unwrap();
+        let copy: serde_json::Value = serde_json::from_slice(&copied).unwrap();
+        let field = |list: &str, key: &str| -> Vec<String> {
+            copy[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item[key].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(field("backups_written", "folder"), [DATA_FOLDER_REF]);
+        assert_eq!(field("backups_deleting", "folder"), ["f2"]);
+        assert_eq!(field("backup_folders", "ref"), ["f2"]);
+        assert_eq!(
+            crate::host_fs::read(persistence_path(&dir)).unwrap(),
+            before
+        );
     }
 
     #[test]
