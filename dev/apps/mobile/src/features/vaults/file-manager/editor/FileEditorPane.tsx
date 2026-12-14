@@ -162,7 +162,13 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
     [canSearch, searchQuery, shownContent],
   );
   const totalMatches = showPreview ? previewMatchCount : codeMatches.length;
-  const outlineSource = useSettledValue(content, MARKDOWN_OUTLINE_SETTLE_MS, activeTabPath);
+  // The text a file loads with is a new key, so its headings show with it;
+  // only edits wait for the text to hold still.
+  const outlineSource = useSettledValue(
+    content,
+    MARKDOWN_OUTLINE_SETTLE_MS,
+    activeTabPath && isFileContentReady(activeTabPath) ? activeTabPath : null,
+  );
   const outlineModel = useMemo(
     () => (markdownFile ? markdownParser.note(outlineSource).outline : null),
     [markdownFile, markdownParser, outlineSource],

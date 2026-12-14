@@ -12,6 +12,7 @@ import {
   type PageViewport,
   type RenderTask,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { markdownLinkHref } from "../domain/file-manager/markdownLink";
 import { PDF_RANGE_BYTES, readCoveringRange } from "../domain/file-manager/pdfRanges";
 import { clampPdfPage, clampPdfZoom, type PdfZoom } from "../domain/file-manager/pdfView";
 import { wheelZoomFactor } from "../domain/file-manager/zoom";
@@ -54,6 +55,16 @@ export interface PdfViewerOptions {
   /** The PDF asks for its own password; `wrong` when the last one did not open it. */
   onPassword: (wrong: boolean) => void;
   onFailed: (failure: PdfViewerFailure) => void;
+  /** A link of the PDF to a web page or an email address was chosen; `url` passed `markdownLinkHref`. */
+  onLink: (url: string) => void;
+}
+
+/** What the viewer reads of a link annotation (pdf.js types annotations as `any`). */
+interface PdfLinkAnnotation {
+  subtype?: unknown;
+  rect?: unknown;
+  url?: unknown;
+  dest?: unknown;
 }
 
 export interface PdfViewer {
@@ -91,6 +102,7 @@ interface PageSlot {
   render: RenderTask | null;
   textDiv: HTMLDivElement | null;
   text: TextLayer | null;
+  linkDiv: HTMLDivElement | null;
   near: boolean;
   kept: boolean;
   busy: boolean;
@@ -293,6 +305,7 @@ class PdfViewerCore implements PdfViewer {
         render: null,
         textDiv: null,
         text: null,
+        linkDiv: null,
         near: false,
         kept: false,
         busy: false,
@@ -461,6 +474,7 @@ class PdfViewerCore implements PdfViewer {
       slot.canvas = canvas;
       slot.drawnScale = scale;
       if (!slot.textDiv) await this.#drawText(slot, page, viewport);
+      if (!slot.linkDiv) await this.#drawLinks(slot, page);
     } finally {
       slot.busy = false;
     }
@@ -551,6 +565,79 @@ class PdfViewerCore implements PdfViewer {
     div.append(end);
   }
 
+  /**
+   * The page's links, above its text: one to a web page or an email address
+   * goes to {@link PdfViewerOptions.onLink}, one to a page of this PDF scrolls
+   * there. Placed in shares of the page, so a zoom keeps them in place.
+   */
+  async #drawLinks(slot: PageSlot, page: PDFPageProxy): Promise<void> {
+    let annotations: PdfLinkAnnotation[];
+    try {
+      annotations = (await page.getAnnotations({ intent: "display" })) as PdfLinkAnnotation[];
+    } catch {
+      return;
+    }
+    if (this.#ended || slot.linkDiv || !slot.canvas) return;
+    const viewport = page.getViewport({ scale: 1 });
+    const div = document.createElement("div");
+    div.className = "upriv-pdf-links";
+    for (const annotation of annotations) {
+      if (annotation.subtype !== "Link" || !Array.isArray(annotation.rect)) continue;
+      const url = typeof annotation.url === "string" ? markdownLinkHref(annotation.url) : null;
+      const target = url ? null : await this.#destinationPage(annotation.dest);
+      if (this.#ended) return;
+      if (!url && target === null) continue;
+      const [left, bottom, right, top] = annotation.rect as number[];
+      const [x1, y1] = viewport.convertToViewportPoint(left, bottom) as number[];
+      const [x2, y2] = viewport.convertToViewportPoint(right, top) as number[];
+      const link = document.createElement("a");
+      link.style.left = `${(Math.min(x1, x2) / viewport.width) * 100}%`;
+      link.style.top = `${(Math.min(y1, y2) / viewport.height) * 100}%`;
+      link.style.width = `${(Math.abs(x2 - x1) / viewport.width) * 100}%`;
+      link.style.height = `${(Math.abs(y2 - y1) / viewport.height) * 100}%`;
+      if (url) {
+        link.href = url;
+        link.title = url;
+        link.rel = "noopener noreferrer";
+        link.setAttribute("aria-label", url);
+      } else {
+        link.href = `#page=${target}`;
+        link.setAttribute("aria-label", this.#options.pageLabel(target as number));
+      }
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        if (url) this.#options.onLink(url);
+        else this.goToPage(target as number);
+      });
+      div.append(link);
+    }
+    if (this.#ended || slot.linkDiv || !slot.canvas) return;
+    slot.div.append(div);
+    slot.linkDiv = div;
+  }
+
+  /** The 1-based page a link's destination names in this PDF, or null. */
+  async #destinationPage(dest: unknown): Promise<number | null> {
+    const doc = this.#doc;
+    if (!doc || dest === null || dest === undefined) return null;
+    try {
+      const explicit = typeof dest === "string" ? await doc.getDestination(dest) : dest;
+      if (!Array.isArray(explicit) || explicit.length === 0) return null;
+      const ref: unknown = explicit[0];
+      const index =
+        typeof ref === "number"
+          ? ref
+          : ref && typeof ref === "object"
+            ? await doc.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0])
+            : null;
+      return index !== null && Number.isInteger(index) && index >= 0 && index < doc.numPages
+        ? index + 1
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   #release(slot: PageSlot): void {
     slot.render?.cancel();
     slot.render = null;
@@ -561,6 +648,8 @@ class PdfViewerCore implements PdfViewer {
     slot.drawnScale = 0;
     slot.textDiv?.remove();
     slot.textDiv = null;
+    slot.linkDiv?.remove();
+    slot.linkDiv = null;
     slot.proxy?.cleanup();
   }
 
@@ -659,8 +748,10 @@ class PdfViewerCore implements PdfViewer {
 /**
  * Shows a PDF read by range through `readRange`, so no byte of it reaches a
  * file: pages in one scroll, drawn near the view and let go far from it, with
- * their text for selection and copy. pdf.js runs without its WebAssembly
- * decoders, XFA forms, scripts, or annotation layer.
+ * their text for selection and copy, and their links. pdf.js runs without its
+ * WebAssembly decoders, XFA forms, scripts, or annotation layer: the viewer
+ * draws only the links, and one to a web page or an email address passes
+ * `markdownLinkHref` before it reaches {@link PdfViewerOptions.onLink}.
  */
 export function createPdfViewer(options: PdfViewerOptions): PdfViewer {
   return new PdfViewerCore(options);
