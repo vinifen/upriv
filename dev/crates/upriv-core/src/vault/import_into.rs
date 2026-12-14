@@ -434,7 +434,14 @@ mod tests {
         fs_ensure_folder_path_staged(root, "notes", "Album", &mut HashSet::new()).unwrap();
         for file in files {
             let path = format!("/Album/{file}");
-            fs_write_staged(root, "notes", &path, &mut file.as_bytes()).unwrap();
+            fs_write_staged(
+                root,
+                "notes",
+                &path,
+                &mut file.as_bytes(),
+                file.len() as u64,
+            )
+            .unwrap();
         }
     }
 

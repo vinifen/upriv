@@ -1129,7 +1129,7 @@ fn import_file(pass: &mut Pass<'_>, import: &Import) -> Result<bool> {
         inner: &mut file,
         cancel: pass.cancel,
     };
-    let sealed = match seal_reader(pass.dir, &mut reader, |_| {
+    let sealed = match seal_reader(pass.dir, &mut reader, opened.len, |_| {
         UprivError::ImportSourceUnreadable {
             path: PathBuf::new(),
             reason: ImportBlockReason::Unreadable,

@@ -155,6 +155,14 @@ pub(crate) fn open_nofollow(
     path: &Path,
     mode: NofollowMode,
 ) -> std::io::Result<crate::host_fs::File> {
+    open_nofollow_with_metadata(path, mode).map(|(file, _)| file)
+}
+
+/// Return the same handle metadata used to enforce the regular-file check.
+pub(crate) fn open_nofollow_with_metadata(
+    path: &Path,
+    mode: NofollowMode,
+) -> std::io::Result<(crate::host_fs::File, std::fs::Metadata)> {
     use std::io::{Error, ErrorKind};
 
     if let Ok(kind) = crate::host_fs::entry_kind(path) {
@@ -197,18 +205,19 @@ pub(crate) fn open_nofollow(
             error
         }
     })?;
+    let metadata = file.metadata()?;
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(Error::new(ErrorKind::InvalidInput, "refusing a symlink"));
         }
     }
-    if !file.metadata()?.host_is_file() {
+    if !metadata.host_is_file() {
         return Err(Error::new(ErrorKind::InvalidInput, "refusing a non-file"));
     }
-    Ok(file)
+    Ok((file, metadata))
 }
 
 /// Why [`open_nofollow`] refused a path.
@@ -640,7 +649,7 @@ fn write_bytes_atomic_placing(
     use std::io::Write;
     if let Some(parent) = path.parent() {
         if create_parents {
-            crate::host_fs::create_dir_all(parent)
+            crate::host_fs::create_dir_all_private(parent)
                 .map_err(|error| AtomicWriteError::NotWritten(error.into()))?;
         } else if !parent.host_is_dir() {
             return Err(AtomicWriteError::NotWritten(

@@ -234,8 +234,8 @@ pub struct VaultPersistence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spans_overwritten_save: Option<u64>,
     /// The vault id at its first backup outside the data folder, which names
-    /// this vault's folder there. A rename keeps it, so the backups stay
-    /// connected.
+    /// this vault's folder there while any outside folder reference remains.
+    /// A rename keeps it until those folders are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_folder_id: Option<String>,
     /// The folders outside the data folder that hold zips Upriv wrote.
@@ -312,12 +312,12 @@ impl VaultPersistence {
         }
     }
 
-    /// True while zips this vault wrote are recorded outside the data folder.
-    /// A zip whose delete did not finish is not one.
+    /// True while finished zips this vault wrote are recorded outside the data
+    /// folder. Unfinished writes and deletes are excluded.
     pub fn has_outside_backups(&self) -> bool {
         self.backups_written
             .iter()
-            .any(|written| written.folder != DATA_FOLDER_REF)
+            .any(|written| written.folder != DATA_FOLDER_REF && written.pending.is_none())
     }
 
     /// The folder `reference` names, outside the data folder.
@@ -379,7 +379,8 @@ impl VaultPersistence {
     }
 
     /// Drop the references that no written zip and no unfinished delete
-    /// names, and each device's last backup in them.
+    /// names, each device's last backup in them, and `backup_folder_id` once
+    /// no outside folder reference remains.
     pub(super) fn drop_empty_folders(&mut self) {
         let named: std::collections::HashSet<&str> = self
             .backups_written
@@ -399,6 +400,9 @@ impl VaultPersistence {
             .collect();
         self.backup_folders
             .retain(|folder| !gone.contains(&folder.reference));
+        if self.backup_folders.is_empty() {
+            self.backup_folder_id = None;
+        }
         self.last_backups.retain(|_, record| {
             if record
                 .folder
@@ -1045,6 +1049,7 @@ mod tests {
             saved.folder_ref_for("/mnt/c/upriv-notes-backups", None),
             "f2"
         );
+        saved.backup_folder_id = Some("notes".into());
         saved.backups_written = vec![written("20260101000000-notes.zip", "f2")];
         let stale = DeviceId::parse(&"1".repeat(32)).unwrap();
         let active = DeviceId::parse(&"2".repeat(32)).unwrap();
@@ -1070,10 +1075,15 @@ mod tests {
         assert!(saved.last_backups[&active].name.is_none());
         assert!(saved.folder("f1").is_none());
         assert!(saved.folder("f2").is_some());
+        assert_eq!(saved.backup_folder_id.as_deref(), Some("notes"));
         assert_eq!(
             saved.folder_ref_for("/mnt/b/upriv-backups/notes", None),
             "f3"
         );
+        saved.backups_written.clear();
+        saved.drop_empty_folders();
+        assert!(saved.backup_folders.is_empty());
+        assert!(saved.backup_folder_id.is_none());
     }
 
     #[test]
@@ -1091,6 +1101,17 @@ mod tests {
         assert!(!saved.has_outside_backups(), "a record is no backup");
         assert_eq!(saved.deleting_in(&reference).count(), 1);
 
+        let partial_dir = tempfile::tempdir().unwrap();
+        let partial_path = partial_dir.path().join("pending.partial");
+        let partial_file = crate::host_fs::File::create(&partial_path).unwrap();
+        let pending =
+            crate::runtime_state::PartialIdentity::capture(&partial_path, &partial_file).unwrap();
+        saved.backups_written = vec![WrittenZip {
+            pending: Some(pending),
+            name: "20260102000000-notes.zip".into(),
+            folder: reference.clone(),
+        }];
+        assert!(!saved.has_outside_backups(), "a pending write is no backup");
         saved.backups_written = vec![written("20260102000000-notes.zip", &reference)];
         assert!(saved.has_outside_backups());
         saved.backups_written = vec![written("20260102000000-notes.zip", DATA_FOLDER_REF)];

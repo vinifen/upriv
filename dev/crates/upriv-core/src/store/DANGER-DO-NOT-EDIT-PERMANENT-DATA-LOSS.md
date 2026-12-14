@@ -32,6 +32,7 @@ This layout does not change when a file is added.
 - **`header/vault.header.copy`** — an exact second copy of `header/vault.header`.
 - **`index/root.idx.enc` and `index/root.idx.enc.copy`** — names and folders, encrypted, the same bytes. If one file is lost or unreadable, the app restores it from the other. If both are lost, the app can rebuild the names from the files themselves.
 - **`data/*.blob`** — one encrypted file per document: a copy of the sealed keys, the document's contents, then a sealed copy of its name. The filename is not the document's name. Damaging one file destroys that document.
+- **`positions.json`** — chunk slot positions used when overwriting while closed. It holds no secrets, names, or sizes; Upriv removes it while open and writes it again on close.
 
 There are no plaintext documents here. A text editor will not show the vault's files. Saving any of these files from an editor can corrupt them and cause the same permanent loss.
 
@@ -59,6 +60,7 @@ Esta estructura no cambia cuando se añade un archivo.
 - **`header/vault.header.copy`** — una segunda copia exacta de `header/vault.header`.
 - **`index/root.idx.enc` y `index/root.idx.enc.copy`** — nombres y carpetas, cifrados, los mismos bytes. Si uno se pierde o no se puede leer, la aplicación lo restaura desde el otro. Si se pierden los dos, la aplicación puede reconstruir los nombres a partir de los propios archivos.
 - **`data/*.blob`** — un archivo cifrado por documento: una copia de las claves selladas, el contenido del documento y luego una copia sellada de su nombre. El nombre del archivo no es el del documento. Dañar un archivo destruye ese documento.
+- **`positions.json`** — posiciones de los bloques usadas para sobrescribir con el cofre cerrado. No guarda secretos, nombres ni tamaños; Upriv lo elimina al abrir y lo vuelve a escribir al cerrar.
 
 Aquí no hay documentos en claro. Un editor de texto no muestra los archivos del cofre. Guardar cualquiera de estos archivos desde un editor puede corromperlos y provocar la misma pérdida permanente.
 
@@ -86,6 +88,7 @@ Aquí no hay documentos en claro. Un editor de texto no muestra los archivos del
 - **`header/vault.header.copy`** — `header/vault.header` 的精确第二份副本。
 - **`index/root.idx.enc` 与 `index/root.idx.enc.copy`** — 加密的名称与文件夹，字节完全相同。若其中一份丢失或无法读取，应用会用另一份恢复。若两份都丢失，应用可以从文件本身重建名称。
 - **`data/*.blob`** — 每个文档对应一个加密文件：一份密封密钥的副本、文档内容，然后是其名称的一份密封副本。文件名不是文档的真实名称。损坏一个文件会永久毁掉该文档。
+- **`positions.json`** — 保险库关闭时用于覆写的分块位置。不包含密钥、文件名或文件大小；Upriv 在打开时移除它，关闭时重新写入。
 
 此处没有明文文档。文本编辑器不会显示保险库中的文件。从编辑器保存这些文件可能导致损坏，并造成同样的永久损失。
 
@@ -113,5 +116,6 @@ Aquí no hay documentos en claro. Un editor de texto no muestra los archivos del
 - **`header/vault.header.copy`** — `header/vault.header` की सटीक दूसरी प्रति।
 - **`index/root.idx.enc` और `index/root.idx.enc.copy`** — एन्क्रिप्टेड नाम और फ़ोल्डर, एक जैसे बाइट। एक फ़ाइल खो जाए या पढ़ी न जा सके तो ऐप उसे दूसरी से बहाल करता है। दोनों खो जाएँ तो ऐप फ़ाइलों से ही नाम दोबारा बना सकता है।
 - **`data/*.blob`** — हर दस्तावेज़ के लिए एक एन्क्रिप्टेड फ़ाइल: सीलबंद कुंजियों की एक प्रति, दस्तावेज़ की सामग्री, फिर उसके नाम की एक सीलबंद प्रति। फ़ाइलनाम दस्तावेज़ का असली नाम नहीं है। एक फ़ाइल बिगड़ने से वह दस्तावेज़ नष्ट हो जाता है।
+- **`positions.json`** — वॉल्ट बंद होने पर ओवरराइट के लिए खंडों की स्थिति। इसमें कोई गुप्त जानकारी, नाम या आकार नहीं होता; Upriv खोलते समय इसे हटाता है और बंद करने पर फिर से लिखता है।
 
 यहाँ कोई सादा पाठ दस्तावेज़ नहीं है। टेक्स्ट एडिटर वॉल्ट की फ़ाइलें नहीं दिखाएगा। एडिटर से इनमें से किसी फ़ाइल को सहेजना उन्हें बिगाड़ सकता है और वही स्थायी हानि कर सकता है।

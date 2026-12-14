@@ -1865,6 +1865,9 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path) {
                         !removed.contains(&&*zip)
                     }
                 });
+                if !removed.is_empty() {
+                    current.drop_empty_folders();
+                }
             });
         }
     }
@@ -1901,6 +1904,23 @@ fn list_written_zip(
     })
 }
 
+/// Drop the pending reservation for a `.partial` that was already removed.
+fn unrecord_pending_zip(
+    vault_dir: &Path,
+    vault_id: &str,
+    proof: &crate::runtime_state::PartialIdentity,
+) {
+    let _ = update_vault_persistence(vault_dir, vault_id, |persistence| {
+        let before = persistence.backups_written.len();
+        persistence
+            .backups_written
+            .retain(|written| written.pending.as_ref() != Some(proof));
+        if persistence.backups_written.len() != before {
+            persistence.drop_empty_folders();
+        }
+    });
+}
+
 /// Write the zip as `<name>.partial`, with no file of `leave_out`, check it,
 /// then rename it into `backups`, the place it belongs in. A stop from `job`
 /// is honored until that rename. A save is the whole of its job, so from
@@ -1935,8 +1955,10 @@ fn write_backup_zip(
     let settings = snapshot_settings_bytes(vault_dir)?;
     let file = crate::paths::open_nofollow(&partial, crate::paths::NofollowMode::CreateNew)?;
     let proof = crate::runtime_state::PartialIdentity::capture(&partial, &file)?;
+    let mut recorded_pending = false;
     let checked = (|| {
         list_written_zip(vault_dir, vault_id, backups, &name, &proof)?;
+        recorded_pending = true;
         super::zip_io::zip_store_with_config_to_path(
             &store,
             &super::zip_io::StoreEnvelope::backup(vault_id),
@@ -1966,8 +1988,8 @@ fn write_backup_zip(
         PartialWork::Backup
     };
     if let Err(error) = checked {
-        if proof.matches(&partial) {
-            discard_partial(&partial, work);
+        if proof.matches(&partial) && discard_partial(&partial, work) && recorded_pending {
+            unrecord_pending_zip(vault_dir, vault_id, &proof);
         }
         return Err(error);
     }
@@ -1983,8 +2005,8 @@ fn write_backup_zip(
     let dest = match install_zip(&target, &partial, &stamp) {
         Ok(dest) => dest,
         Err(error) => {
-            if proof.matches(&partial) {
-                discard_partial(&partial, work);
+            if proof.matches(&partial) && discard_partial(&partial, work) {
+                unrecord_pending_zip(vault_dir, vault_id, &proof);
             }
             return Err(error);
         }
@@ -3310,7 +3332,7 @@ fn unused_backup_stamp(
 }
 
 pub(crate) fn copy_ciphertext_tree(src: &Path, dst: &Path, job: &Job) -> Result<()> {
-    crate::host_fs::create_dir_all(dst)?;
+    crate::host_fs::create_dir_all_private(dst)?;
     for entry in crate::host_fs::read_dir(src)? {
         job.ensure_running()?;
         let entry = entry?;
@@ -4651,6 +4673,42 @@ mode = "encrypted"
             &Job::untracked(),
         );
         rotated
+    }
+
+    #[test]
+    fn rotation_keeps_the_older_copy_when_the_newest_stops_reading() {
+        let (_tmp, root, oldest, newest) = vault_with_two_backups();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let old = locate_backup_zip(&root, "notes", &oldest).unwrap();
+        let latest = locate_backup_zip(&root, "notes", &newest).unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        config.backup.retention = VaultBackupRetention::KeepLast;
+        config.backup.keep_last = 1;
+        let original = crate::host_fs::read(&latest).unwrap();
+        corrupt_backup_meta_crc(&latest);
+        for contents in [
+            crate::host_fs::read(&latest).unwrap(),
+            b"not a zip".to_vec(),
+        ] {
+            crate::host_fs::write(&latest, contents).unwrap();
+            apply_retention(
+                &vault_dir,
+                "notes",
+                DATA_FOLDER_REF,
+                &latest,
+                &config,
+                &Job::untracked(),
+            )
+            .1
+            .unwrap();
+            assert!(old.host_is_file());
+            let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+            assert_eq!(saved.backups_written.len(), 2);
+            assert!(saved.backups_deleting.is_empty());
+        }
+        crate::host_fs::write(&latest, original).unwrap();
+        keep_last_one(&vault_dir).unwrap();
+        assert!(!old.host_exists());
     }
 
     #[test]
@@ -6067,9 +6125,49 @@ mode = "encrypted"
             .unwrap()
             .unwrap();
         assert!(saved.backup_folders.is_empty());
+        assert!(saved.backup_folder_id.is_none());
         assert!(saved.backups_written.is_empty());
         assert!(written.path.host_is_file());
         assert!(forget_backup_folder(&root, "notes", DATA_FOLDER_REF).is_err());
+
+        crate::vault::rename_vault(&root, "notes", "Work").unwrap();
+        let after_rename = close_backup_zip(&root, "work", &Job::untracked()).unwrap();
+        assert_eq!(
+            after_rename.path.parent().unwrap(),
+            first.join("upriv-work-backups")
+        );
+        let saved = load_vault_persistence(root.vault_dir("work").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.backup_folder_id.as_deref(), Some("work"));
+    }
+
+    #[test]
+    fn a_stopped_outside_backup_drops_its_pending_folder_reference_and_id() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_keep, root) = vault_with_rows(&[drive.path()], 1);
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let backups = drive.path().join("upriv-notes-backups");
+        let id = test_job_id();
+        let job = Job::start(&id).unwrap();
+        crate::session::stop_job(&id).unwrap();
+        let err = job
+            .settle(write_backup_zip(
+                &vault_dir,
+                "notes",
+                &backups,
+                BackupDir::Standard,
+                &HashSet::new(),
+                &job,
+            ))
+            .unwrap_err();
+        assert!(matches!(err, UprivError::JobStopped), "{err:?}");
+
+        let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert!(saved.backups_written.is_empty());
+        assert!(saved.backup_folders.is_empty());
+        assert!(saved.backup_folder_id.is_none());
+        assert!(!saved.has_outside_backups());
     }
 
     #[test]
@@ -6952,6 +7050,17 @@ mode = "encrypted"
                 crate::vault::lost_data::lost_since(&junk, &newest.path, &store).unwrap(),
                 None
             );
+        }
+
+        #[test]
+        fn missing_blobs_without_a_valid_positions_list_defer_rotation() {
+            let (_tmp, root) = notes_with_a_backup();
+            let (_, blob) = blob_of(&root, "a.txt");
+            std::fs::remove_file(&blob).unwrap();
+            let store = root.vault_store_dir("notes").unwrap();
+            std::fs::remove_file(store.join(crate::paths::POSITIONS_FILE_NAME)).unwrap();
+            close_backup(&root);
+            assert_eq!(standard_and_saves(&root), (2, 0));
         }
 
         #[test]

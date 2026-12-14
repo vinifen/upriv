@@ -70,11 +70,11 @@ export interface ImportLogicalOptions<T extends ImportLogicalFile> {
     content: string,
   ) => string | null | Promise<string | null>;
   /** Called after each successful store, before the next file. */
-  onImported?: (path: string, relativePath: string) => void | Promise<void>;
+  onImported?: (path: string, relativePath: string, index: number) => void | Promise<void>;
   /** Called once the destination is known, immediately before the write. */
-  onImportStart?: (path: string, relativePath: string) => void;
+  onImportStart?: (path: string, relativePath: string, index: number) => void;
   /** A started file that is dropped: left out, or its folder deleted meanwhile. */
-  onImportDropped?: (path: string, relativePath: string) => void;
+  onImportDropped?: (path: string, relativePath: string, index: number) => void;
   /** Preferred: stream bytes (any type). Skips `readContent`. */
   importBinaryFile?: (
     vaultId: string,
@@ -181,7 +181,7 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
       cursor += 1;
       const file = files[index];
       if (!file) return;
-      const outcome = await importOne(file, batch, resolve, halted);
+      const outcome = await importOne(file, index, batch, resolve, halted);
       outcomes[index] = outcome;
       if (endsBatch(outcome)) stop = true;
     }
@@ -195,7 +195,7 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
     if (halted()) break;
     const file = files[index];
     if (outcome.kind !== "left-out" || !file) continue;
-    const again = await importOne(file, batch, resolve, halted);
+    const again = await importOne(file, index, batch, resolve, halted);
     outcomes[index] = again;
     if (endsBatch(again)) stop = true;
   }
@@ -208,6 +208,7 @@ export async function importLogicalFiles<T extends ImportLogicalFile>(
  */
 async function importOne<T extends ImportLogicalFile>(
   file: T,
+  index: number,
   options: ImportLogicalOptions<T>,
   resolve: (file: T) => Promise<{ parentPath: string; fileName: string } | null>,
   halted: () => boolean,
@@ -224,9 +225,9 @@ async function importOne<T extends ImportLogicalFile>(
   if (halted()) return { kind: "not-reached" };
   if (!destination) return { kind: "folder-gone" };
   const target = joinPath(destination.parentPath, destination.fileName);
-  options.onImportStart?.(target, file.relativePath);
+  options.onImportStart?.(target, file.relativePath, index);
   const dropped = (outcome: FileOutcome): FileOutcome => {
-    options.onImportDropped?.(target, file.relativePath);
+    options.onImportDropped?.(target, file.relativePath, index);
     return outcome;
   };
   let path: string | null;
@@ -262,7 +263,7 @@ async function importOne<T extends ImportLogicalFile>(
     return options.signal?.aborted ? { kind: "not-reached" } : { kind: "write-fail" };
   }
   if (!path) return dropped({ kind: "folder-gone" });
-  await options.onImported?.(path, file.relativePath);
+  await options.onImported?.(path, file.relativePath, index);
   return { kind: "imported", path };
 }
 

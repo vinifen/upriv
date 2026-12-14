@@ -1,0 +1,9 @@
+name = "upriv"
+description = "Upriv vault manager — Rust upriv-core, Electron desktop, Expo mobile. Use for any work in this repo; follow PRD/SDD and .agent/AGENT.md."
+developer_instructions = """
+# Upriv agent
+
+All agent context lives in **`.agent/`** — edit there, not here.
+
+- Read **[`.agent/AGENT.md`](../../.agent/AGENT.md)** first — product rules, layout, guardrails, current phase, `temp/` local scratch policy (gitignored, never link into tracked code).
+- Rules: [`.agent/rules/`](../../.agent/rules/) · Git: [`.agent/GIT.md`](../../.agent/GIT.md) · Index: [`.agent/README.md`](../../.agent/README.md)"""

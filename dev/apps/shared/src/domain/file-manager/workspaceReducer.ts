@@ -75,7 +75,11 @@ export type VaultWorkspaceAction =
   | { type: "discard_all_dirty" };
 
 function mergeUniquePaths(existing: readonly string[], added: readonly string[]): string[] {
-  if (added.length === 0) return existing.slice();
+  if (added.length > 8) {
+    const paths = new Set(existing);
+    for (const path of added) if (path) paths.add(path);
+    return [...paths];
+  }
   const next = existing.slice();
   for (const path of added) {
     if (path && !next.includes(path)) next.push(path);
@@ -492,13 +496,22 @@ export function vaultWorkspaceReducer(
           : mergeUniquePaths(state.sessionModifiedPaths, [action.path]),
       };
     }
-    case "mark_session_created":
-      return {
-        ...state,
-        sessionCreatedPaths: mergeUniquePaths(state.sessionCreatedPaths, action.paths),
-        /* Drop from modified if somehow present — created wins. */
-        sessionModifiedPaths: state.sessionModifiedPaths.filter((p) => !action.paths.includes(p)),
-      };
+    case "mark_session_created": {
+      // Individual completions mark one or two names. At the end of the
+      // import the same action can carry the whole batch again.
+      const created = mergeUniquePaths(state.sessionCreatedPaths, action.paths);
+      const batch =
+        state.sessionModifiedPaths.length && action.paths.length > 8 ? new Set(action.paths) : null;
+      const modified = state.sessionModifiedPaths.filter(
+        (path) => !(batch ? batch.has(path) : action.paths.includes(path)),
+      );
+      if (
+        created.length === state.sessionCreatedPaths.length &&
+        modified.length === state.sessionModifiedPaths.length
+      )
+        return state;
+      return { ...state, sessionCreatedPaths: created, sessionModifiedPaths: modified };
+    }
     case "start_rename": {
       /* Rename happens in the explorer row, so the row must be visible (e.g. rename from a tab). */
       const ancestors = ancestorFolderPaths(action.path);

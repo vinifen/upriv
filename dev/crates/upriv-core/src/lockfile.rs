@@ -65,7 +65,7 @@ const BUSY_PAUSE: Duration = Duration::from_millis(5);
 /// keeps it far longer.
 pub fn acquire_vault_lock(path: PathBuf) -> Result<VaultLock> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all_private(parent)?;
     }
     let mut busy = 0;
     let mut replaced = 0;

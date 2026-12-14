@@ -435,15 +435,8 @@ impl DataFolderTree<'_> {
         if self.keeps_only_the_folder(dir) {
             return Ok(());
         }
-        let mut entries = crate::host_fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
+        for (leaf, entry) in super::zip_io::sorted_zip_entries(dir)? {
             let path = entry.path();
-            let file_name = entry.file_name();
-            // A lossy name would unzip as a different file than the one copied.
-            let Some(leaf) = file_name.to_str() else {
-                return Err(refused(&path, "refusing a file name that is not UTF-8"));
-            };
             let file_type = entry.file_type()?;
             if file_type.is_symlink() {
                 return Err(refused(&path, "refusing to copy a symlink into a zip"));
@@ -465,7 +458,7 @@ impl DataFolderTree<'_> {
                     self.walk_dir(&path, &child, &meta, sink)?;
                 }
             } else if file_type.host_is_file() {
-                if !is_transient_file(leaf) {
+                if !is_transient_file(&leaf) {
                     let snapshot = if dir == self.upriv && leaf == "state.json" {
                         let Some(bytes) = self.snapshot else { continue };
                         Some(bytes)
@@ -579,12 +572,11 @@ impl<W: Write + Seek> Sink for ZipSink<'_, W> {
             return Ok(());
         }
         // A file replaced whole since the listing is copied as it is now.
-        let mut file = match open_regular_nofollow(path) {
+        let (mut file, meta) = match open_regular_nofollow(path) {
             Ok(file) => file,
             Err(UprivError::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
-        let meta = file.metadata()?;
         let options = entry_options(&meta).large_file(meta.len() >= u64::from(u32::MAX));
         self.zip
             .start_file(name, options)

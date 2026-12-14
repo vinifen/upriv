@@ -1296,11 +1296,22 @@ fn seal_deferred_batch(dir: &Path, batch: u64, log_failure: bool) -> DeferredTim
     step.unwrap_or(DeferredTimer::Done)
 }
 
-/// Fill one store chunk. A pipe or content file often returns a short read;
-/// those bytes still belong to the same chunk.
-fn read_full_chunk(reader: &mut (impl Read + ?Sized), buf: &mut [u8]) -> std::io::Result<usize> {
+/// Start small for short files and empty streams. A full first read still
+/// belongs to the same encrypted chunk, regardless of the source's stated size.
+const INITIAL_IMPORT_BUFFER: usize = 8 * 1024;
+
+fn read_full_chunk(
+    reader: &mut (impl Read + ?Sized),
+    buf: &mut Zeroizing<Vec<u8>>,
+) -> std::io::Result<usize> {
     let mut filled = 0;
-    while filled < buf.len() {
+    while filled < CHUNK_SIZE as usize {
+        if filled == buf.len() {
+            // Growing a Vec could release plaintext without wiping the old allocation.
+            let mut full = Zeroizing::new(vec![0; CHUNK_SIZE as usize]);
+            full[..filled].copy_from_slice(buf);
+            *buf = full;
+        }
         match reader.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(n) => filled += n,
@@ -1352,9 +1363,17 @@ fn seal_into_new_blob(
     reader: &mut (impl Read + ?Sized),
     map_read: impl FnOnce(std::io::Error) -> UprivError,
     ahead: Ahead<'_>,
+    size_hint: u64,
 ) -> Result<Option<PreparedImport>> {
     use sha2::Digest;
-    let mut buf = vec![0u8; CHUNK_SIZE as usize];
+    // A listing may be stale or omit the size. It only selects the first
+    // allocation, never the number of bytes read or authenticated.
+    let capacity = if size_hint >= INITIAL_IMPORT_BUFFER as u64 {
+        CHUNK_SIZE as usize
+    } else {
+        INITIAL_IMPORT_BUFFER
+    };
+    let mut buf = Zeroizing::new(vec![0u8; capacity]);
     let mut blob: Option<ImportBlob> = None;
     let mut chunks = ChunkList::default();
     let mut size = 0u64;
@@ -1371,13 +1390,9 @@ fn seal_into_new_blob(
         }
         let piece = match seal_import_chunk(&keys.keys, file_id, index, &buf[..n]) {
             Ok(piece) => piece,
-            Err(error) => {
-                buf.as_mut_slice().zeroize();
-                break Err(error);
-            }
+            Err(error) => break Err(error),
         };
-        // `Vec::zeroize` also clears the length. The next read needs the buffer.
-        buf.as_mut_slice().zeroize();
+        buf[..n].zeroize();
         if blob.is_none() {
             match ImportBlob::create(store, file_id, &keys.keys) {
                 Ok(created) => blob = Some(created),
@@ -1399,7 +1414,7 @@ fn seal_into_new_blob(
         }
         index = index.saturating_add(1);
     };
-    buf.zeroize();
+    drop(buf);
     if let Err(error) = outcome {
         if let Some(blob) = blob.as_ref() {
             blob.mutation().discard_created();
@@ -1711,19 +1726,18 @@ pub(crate) fn fs_ensure_folder_path_staged(
 
 /// Stream one file into the vault, staged for the next seal (see
 /// [`stage_import`]). It is encrypted without holding the session lock, so
-/// other imports can encrypt at the same time.
+/// other imports can encrypt at the same time. `size_hint` only selects the
+/// first read buffer; `0` starts at [`INITIAL_IMPORT_BUFFER`].
 pub(crate) fn fs_write_staged(
     root: &DataFolder,
     vault_id: &str,
     ui_path: &str,
     reader: &mut (impl Read + ?Sized),
+    size_hint: u64,
 ) -> Result<u64> {
     let dir = require_open(root, vault_id)?;
     let path = logical(ui_path)?;
-    write_reader_ahead(&dir, &path, reader)
-}
-
-fn write_reader_ahead(dir: &Path, path: &str, reader: &mut (impl Read + ?Sized)) -> Result<u64> {
+    let (dir, path) = (dir.as_path(), path.as_str());
     // A folder deleted before the stream starts refuses it before any byte is
     // encrypted; one deleted during it is refused when the file is named.
     with_open_session(dir, |session| {
@@ -1740,6 +1754,7 @@ fn write_reader_ahead(dir: &Path, path: &str, reader: &mut (impl Read + ?Sized))
         reader,
         |error| error.into(),
         Ahead::Durable { path },
+        size_hint,
     )?;
     match prepared {
         Some(prepared) => publish_prepared(dir, path, &file_id, prepared),
@@ -1783,6 +1798,7 @@ fn import_file_ahead(
     parent: &str,
     name: &str,
     source: &Path,
+    size_hint: u64,
     mut file: impl Read,
 ) -> Result<(String, u64)> {
     // The record names the file where it is asked to go; a free name picked
@@ -1806,6 +1822,7 @@ fn import_file_ahead(
             reason: super::os_import::read_reason(&error),
         },
         Ahead::Durable { path: &planned },
+        size_hint,
     )?;
     let Some(mut prepared) = prepared else {
         return with_open_session(dir, |session| {
@@ -1852,13 +1869,14 @@ pub(crate) fn fs_import_reader(
     vault_id: &str,
     parent_ui: &str,
     name: &str,
+    size_hint: u64,
     reader: impl Read,
 ) -> Result<(String, u64)> {
     let dir = require_open(root, vault_id)?;
     let parent = logical(parent_ui)?;
     let name = portable_name(name);
     let source = PathBuf::from(join_name(&parent, &name));
-    import_file_ahead(&dir, &parent, &name, &source, reader)
+    import_file_ahead(&dir, &parent, &name, &source, size_hint, reader)
 }
 
 /// Stream plaintext into the open session without the NDJSON inline size cap.
@@ -1964,12 +1982,19 @@ pub fn fs_import_from_os_path(
 ) -> Result<(String, u64)> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
         let imported = (|| {
-            let source = validate_import_os_path(root, vault_id, os_path)?;
+            let (source, size_hint) = validate_import_os_path(root, vault_id, os_path)?;
             let file = open_import_source(&source)?;
             let dir = require_open(root, vault_id)?;
             let parent = logical(parent_ui)?;
             let name = portable_name(base_name);
-            import_file_ahead(&dir, &parent, &name, &source, job.progress_reader(file))
+            import_file_ahead(
+                &dir,
+                &parent,
+                &name,
+                &source,
+                size_hint,
+                job.progress_reader(file),
+            )
         })();
         match imported {
             Err(UprivError::ImportSourceUnreadable { reason, .. })
@@ -2002,7 +2027,11 @@ fn canonical_file(path: &Path) -> Result<PathBuf> {
         .map_err(|error| reject_unreadable(path, super::os_import::read_reason(&error)))
 }
 
-fn validate_import_os_path(root: &DataFolder, vault_id: &str, os_path: &Path) -> Result<PathBuf> {
+fn validate_import_os_path(
+    root: &DataFolder,
+    vault_id: &str,
+    os_path: &Path,
+) -> Result<(PathBuf, u64)> {
     if !os_path.is_absolute() {
         return Err(reject_unreadable(os_path, ImportBlockReason::Unreadable));
     }
@@ -2029,7 +2058,7 @@ fn validate_import_os_path(root: &DataFolder, vault_id: &str, os_path: &Path) ->
             }
         }
     }
-    Ok(canonical)
+    Ok((canonical, meta.len()))
 }
 
 /// Resize the file at `ui_path` and seal the index. The file manager ends a
@@ -2540,12 +2569,21 @@ pub(super) struct SealedFile {
 pub(super) fn seal_reader(
     dir: &Path,
     reader: &mut (impl Read + ?Sized),
+    size_hint: u64,
     map_read: impl FnOnce(std::io::Error) -> UprivError,
 ) -> Result<SealedFile> {
     let keys = session_secrets(dir)?;
     let file_id = uuid::Uuid::new_v4().to_string();
     let store = dir.join(crate::paths::STORE_DIR_NAME);
-    let prepared = seal_into_new_blob(&store, &keys, &file_id, reader, map_read, Ahead::Staged)?;
+    let prepared = seal_into_new_blob(
+        &store,
+        &keys,
+        &file_id,
+        reader,
+        map_read,
+        Ahead::Staged,
+        size_hint,
+    )?;
     Ok(SealedFile { file_id, prepared })
 }
 
@@ -3893,6 +3931,7 @@ mode = "encrypted"
                 "notes",
                 &format!("/s{index}.txt"),
                 &mut body.as_bytes(),
+                body.len() as u64,
             )
             .unwrap();
         }
@@ -4269,7 +4308,14 @@ mode = "encrypted"
                 if !paced {
                     pace_seals(&root, None);
                 }
-                fs_write_staged(&root, "notes", &format!("/{name}"), &mut name.as_bytes()).unwrap();
+                fs_write_staged(
+                    &root,
+                    "notes",
+                    &format!("/{name}"),
+                    &mut name.as_bytes(),
+                    name.len() as u64,
+                )
+                .unwrap();
                 if !paced {
                     pace_seals(&root, None);
                 }
@@ -4426,6 +4472,191 @@ mode = "encrypted"
     }
 
     #[test]
+    fn import_buffer_boundaries_round_trip_after_reopening() {
+        let (_tmp, root) = open_notes();
+        let small = INITIAL_IMPORT_BUFFER;
+        let chunk = CHUNK_SIZE as usize;
+        let sizes = [
+            0,
+            1,
+            small - 1,
+            small,
+            small + 1,
+            chunk - 1,
+            chunk,
+            chunk + 1,
+            2 * chunk + 17,
+        ];
+        let bytes = crate::test_support::patterned((2 * chunk + 17) as u64, 5);
+        for size in sizes {
+            let name = format!("file-{size}.bin");
+            let mut source = &bytes[..size];
+            fs_import_reader(&root, "notes", "/", &name, 0, source).unwrap();
+            let stale_size = if size < small { u64::MAX } else { 1 };
+            fs_write_staged(
+                &root,
+                "notes",
+                &format!("/batch-{name}"),
+                &mut source,
+                stale_size,
+            )
+            .unwrap();
+        }
+        fs_seal_staged_imports(&root, "notes").unwrap();
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        for size in sizes {
+            for prefix in ["", "batch-"] {
+                let path = format!("/{prefix}file-{size}.bin");
+                let got = fs_read_file(&root, "notes", &path).unwrap();
+                assert_eq!(got, bytes[..size], "{path}");
+            }
+        }
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn import_read_failure_never_publishes_a_partial_replacement() {
+        struct FailedRead;
+        impl Read for FailedRead {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("source no longer available"))
+            }
+        }
+
+        let (_tmp, root) = open_notes();
+        let path = "/original.bin";
+        fs_write_file(&root, "notes", path, b"original").unwrap();
+        for size in [
+            INITIAL_IMPORT_BUFFER - 1,
+            INITIAL_IMPORT_BUFFER,
+            CHUNK_SIZE as usize + 1,
+        ] {
+            let mut reader = std::io::repeat(7).take(size as u64).chain(FailedRead);
+            assert!(matches!(
+                fs_write_staged(&root, "notes", path, &mut reader, 0),
+                Err(UprivError::Io(_))
+            ));
+            assert_eq!(fs_read_file(&root, "notes", path).unwrap(), b"original");
+        }
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(fs_read_file(&root, "notes", path).unwrap(), b"original");
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn size_hint_selects_the_initial_read_buffer_without_changing_content() {
+        struct RecordReads<'a> {
+            rest: &'a [u8],
+            requests: Vec<usize>,
+        }
+        impl Read for RecordReads<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.requests.push(buf.len());
+                let n = buf.len().min(self.rest.len());
+                buf[..n].copy_from_slice(&self.rest[..n]);
+                self.rest = &self.rest[n..];
+                Ok(n)
+            }
+        }
+
+        let (_tmp, root) = open_notes();
+        let data = crate::test_support::patterned((INITIAL_IMPORT_BUFFER + 1024) as u64, 11);
+
+        let mut large_staged = RecordReads {
+            rest: &data,
+            requests: Vec::new(),
+        };
+        fs_write_staged(
+            &root,
+            "notes",
+            "/hinted-staged.bin",
+            &mut large_staged,
+            data.len() as u64,
+        )
+        .unwrap();
+        assert_eq!(large_staged.requests[0], CHUNK_SIZE as usize);
+
+        let mut large_reader = RecordReads {
+            rest: &data,
+            requests: Vec::new(),
+        };
+        fs_import_reader(
+            &root,
+            "notes",
+            "/",
+            "hinted-reader.bin",
+            data.len() as u64,
+            &mut large_reader,
+        )
+        .unwrap();
+        assert_eq!(large_reader.requests[0], CHUNK_SIZE as usize);
+
+        let dir = root.vault_dir("notes").unwrap();
+        let mut large_sealed = RecordReads {
+            rest: &data,
+            requests: Vec::new(),
+        };
+        let sealed =
+            seal_reader(&dir, &mut large_sealed, data.len() as u64, UprivError::Io).unwrap();
+        assert_eq!(large_sealed.requests[0], CHUNK_SIZE as usize);
+        drop(sealed);
+
+        let small_data = &data[..INITIAL_IMPORT_BUFFER - 1];
+        let mut small_staged = RecordReads {
+            rest: small_data,
+            requests: Vec::new(),
+        };
+        fs_write_staged(
+            &root,
+            "notes",
+            "/small-staged.bin",
+            &mut small_staged,
+            small_data.len() as u64,
+        )
+        .unwrap();
+        assert_eq!(small_staged.requests[0], INITIAL_IMPORT_BUFFER);
+
+        assert_eq!(
+            fs_read_file(&root, "notes", "/hinted-staged.bin").unwrap(),
+            data
+        );
+        assert_eq!(
+            fs_read_file(&root, "notes", "/hinted-reader.bin").unwrap(),
+            data
+        );
+        assert_eq!(
+            fs_read_file(&root, "notes", "/small-staged.bin").unwrap(),
+            small_data
+        );
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn interrupted_reads_resume_at_the_buffer_boundary() {
+        struct InterruptedOnce(bool);
+        impl Read for InterruptedOnce {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.0 {
+                    self.0 = true;
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                buf[0] = 9;
+                Ok(1)
+            }
+        }
+        let mut buf = Zeroizing::new(vec![0; INITIAL_IMPORT_BUFFER]);
+        let mut reader = std::io::repeat(3)
+            .take(INITIAL_IMPORT_BUFFER as u64)
+            .chain(InterruptedOnce(false).take(1));
+        let n = read_full_chunk(&mut reader, &mut buf).unwrap();
+        assert_eq!(n, INITIAL_IMPORT_BUFFER + 1);
+        assert!(buf[..INITIAL_IMPORT_BUFFER].iter().all(|&byte| byte == 3));
+        assert_eq!(buf[INITIAL_IMPORT_BUFFER], 9);
+    }
+
+    #[test]
     fn short_reads_still_land_as_full_chunks() {
         let (_tmp, root) = data_folder_with(&[]);
         create_vault(
@@ -4442,7 +4673,7 @@ mode = "encrypted"
             *byte = (index % 251) as u8;
         }
         let mut reader = ByteAtATime { rest: &data };
-        fs_write_staged(&root, "notes", "/short.bin", &mut reader).unwrap();
+        fs_write_staged(&root, "notes", "/short.bin", &mut reader, data.len() as u64).unwrap();
         let store = root.vault_store_dir("notes").unwrap();
         crate::session::with_open_session(&root.vault_dir("notes").unwrap(), |session| {
             let node = session
@@ -4575,7 +4806,7 @@ mode = "encrypted"
                     entered: Arc::clone(&entered),
                     overlapped: Arc::clone(&overlapped),
                 };
-                fs_write_staged(&root, "notes", "/left.txt", &mut reader)
+                fs_write_staged(&root, "notes", "/left.txt", &mut reader, 14)
             });
             let right = scope.spawn(|| {
                 let mut reader = Hold {
@@ -4584,7 +4815,7 @@ mode = "encrypted"
                     entered: Arc::clone(&entered),
                     overlapped: Arc::clone(&overlapped),
                 };
-                fs_write_staged(&root, "notes", "/right.txt", &mut reader)
+                fs_write_staged(&root, "notes", "/right.txt", &mut reader, 14)
             });
             (left.join().unwrap(), right.join().unwrap())
         });
@@ -4759,7 +4990,14 @@ mode = "encrypted"
     fn import_files(root: &DataFolder, names: &[String]) {
         for name in names {
             let mut body = name.as_bytes();
-            fs_write_staged(root, "notes", &format!("/{name}"), &mut body).unwrap();
+            fs_write_staged(
+                root,
+                "notes",
+                &format!("/{name}"),
+                &mut body,
+                name.len() as u64,
+            )
+            .unwrap();
             fs_seal_staged_wave(root, "notes").unwrap();
         }
     }
@@ -4916,7 +5154,7 @@ mode = "encrypted"
     fn an_empty_imported_file_is_staged_and_one_replacing_a_file_seals_at_once() {
         let (tmp, root) = open_notes();
         let blobs = blob_count(&root);
-        fs_write_staged(&root, "notes", "/empty.txt", &mut &b""[..]).unwrap();
+        fs_write_staged(&root, "notes", "/empty.txt", &mut &b""[..], 0).unwrap();
         let src = os_source(tmp.path(), "e.txt", b"");
         let (picked, _) = fs_import_from_os_path(
             &root,
@@ -4940,7 +5178,7 @@ mode = "encrypted"
         assert!(sealed_index_names(&root, "picked.txt"));
 
         fs_write_file(&root, "notes", "/full.txt", b"bytes").unwrap();
-        fs_write_staged(&root, "notes", "/full.txt", &mut &b""[..]).unwrap();
+        fs_write_staged(&root, "notes", "/full.txt", &mut &b""[..], 0).unwrap();
         assert_eq!(sealed_bytes(&root, "full.txt"), b"");
         close_vault(&root, "notes").unwrap();
     }
@@ -4974,6 +5212,7 @@ mode = "encrypted"
                 &docs,
                 "b.txt",
                 &mut &body[..],
+                body.len() as u64,
                 &test_job_id(),
             )
             .unwrap_err();
@@ -5018,6 +5257,7 @@ mode = "encrypted"
             "/",
             ".upriv-plain-marker",
             &mut MustNotRead,
+            0,
             &test_job_id(),
         )
         .unwrap_err();
@@ -5110,12 +5350,14 @@ mode = "encrypted"
         assert!(sealed_index_names(&root, "a.txt"));
 
         let mut body = b"streamed".as_slice();
+        let len = body.len() as u64;
         crate::vault::ingest_import_reader(
             &root,
             "notes",
             "/docs",
             "b.txt",
             &mut body,
+            len,
             &test_job_id(),
         )
         .unwrap();
@@ -5144,7 +5386,14 @@ mode = "encrypted"
         for index in 0..3 {
             let path = format!("/d{index}.txt");
             let body = format!("body-{index}");
-            fs_write_staged(&root, "notes", &path, &mut body.as_bytes()).unwrap();
+            fs_write_staged(
+                &root,
+                "notes",
+                &path,
+                &mut body.as_bytes(),
+                body.len() as u64,
+            )
+            .unwrap();
             assert_eq!(
                 fs_read_file(&root, "notes", &path).unwrap(),
                 format!("body-{index}").into_bytes()
@@ -5191,7 +5440,8 @@ mode = "encrypted"
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         for index in 0..STAGED_IMPORT_WAVE {
             let mut body = b"wave".as_slice();
-            fs_write_staged(&root, "notes", &format!("/w{index}.txt"), &mut body).unwrap();
+            let len = body.len() as u64;
+            fs_write_staged(&root, "notes", &format!("/w{index}.txt"), &mut body, len).unwrap();
             fs_seal_staged_wave(&root, "notes").unwrap();
         }
         let dir = root.vault_dir("notes").unwrap();
@@ -5203,7 +5453,8 @@ mode = "encrypted"
         })
         .unwrap();
         let mut tail = b"tail".as_slice();
-        fs_write_staged(&root, "notes", "/tail.txt", &mut tail).unwrap();
+        let len = tail.len() as u64;
+        fs_write_staged(&root, "notes", "/tail.txt", &mut tail, len).unwrap();
         crate::session::with_open_session(&dir, |session| {
             let store = store_dir(session);
             assert!(

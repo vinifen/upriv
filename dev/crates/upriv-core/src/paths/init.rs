@@ -120,7 +120,7 @@ fn ensure_standard_dirs(dir: &Path) -> Result<()> {
     // `upriv-unlocked/` is made only when a vault opens into it: it must not
     // appear as an unexplained folder.
     for relative in [".upriv/vaults", ".upriv/logs", ".upriv/runtime"] {
-        crate::host_fs::create_dir_all(dir.join(relative))?;
+        crate::host_fs::create_dir_all_private(dir.join(relative))?;
     }
     Ok(())
 }
@@ -247,7 +247,9 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         initialize_data_folder(dir.path()).unwrap();
-        assert_eq!(mode(&dir.path().join(".upriv")), 0o700);
+        for relative in [".upriv", ".upriv/vaults", ".upriv/logs", ".upriv/runtime"] {
+            assert_eq!(mode(&dir.path().join(relative)), 0o700, "{relative}");
+        }
 
         let shared = tempfile::tempdir().unwrap();
         let upriv = shared.path().join(".upriv");

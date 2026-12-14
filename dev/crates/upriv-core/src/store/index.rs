@@ -1573,7 +1573,7 @@ pub(crate) fn save_sealed_index(
     let store_dir = store_dir.as_ref();
     let path = index_path(store_dir);
     if let Some(parent) = path.parent() {
-        crate::host_fs::create_dir_all(parent)?;
+        crate::host_fs::create_dir_all_private(parent)?;
     }
     index.next_save();
     let sealed = sealed_index_bytes(keys, index)?;

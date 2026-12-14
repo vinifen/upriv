@@ -153,7 +153,7 @@ pub(crate) fn move_into_waiting(
 ) -> io::Result<PathBuf> {
     let dir = erasing_dir(store_dir);
     if !*made {
-        crate::host_fs::create_dir_all(&dir)?;
+        crate::host_fs::create_dir_all_private(&dir)?;
         *made = true;
     }
     for n in 1..=MAX_ITEM_NUMBER {

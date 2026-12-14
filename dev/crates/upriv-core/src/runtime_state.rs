@@ -574,7 +574,7 @@ fn load_runtime_state_locked(root: &DataFolder) -> Result<RuntimeState> {
 pub(crate) fn save_runtime_state(root: &DataFolder, state: &RuntimeState) -> Result<()> {
     let path = root.state_path();
     if let Some(parent) = path.parent() {
-        crate::host_fs::create_dir_all(parent)?;
+        crate::host_fs::create_dir_all_private(parent)?;
     }
     let mut stored = state.clone();
     let device = this_device().record_key();

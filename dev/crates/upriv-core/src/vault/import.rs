@@ -100,7 +100,7 @@ fn materialize_imported_store(
     fresh_marks(&mut config, NewVault::Complete);
     let id = prepare_imported_id(root, &mut config)?;
     let dest = root.vault_dir(&id)?;
-    crate::host_fs::create_dir_all(root.vaults_dir())?;
+    crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let _preparing = claim_new_vault_dir(root, &dest)?;
     with_vault_dir_lock(&dest, || {
         let created: Result<()> = (|| {
@@ -117,7 +117,7 @@ fn materialize_imported_store(
                 });
             }
             job.final_step()?;
-            crate::host_fs::create_dir_all(dest.join("backups"))?;
+            crate::host_fs::create_dir_all_private(dest.join("backups"))?;
             let hash = content_hash_hex(&store)?;
             save_vault_persistence(
                 &dest,

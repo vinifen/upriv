@@ -297,7 +297,7 @@ mod tests {
         std::env::remove_var("UPRIV_DATA_FOLDER");
         std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", home.path());
         initialize_data_folder(home.path()).unwrap();
-        crate::logging::log_data_folder_ready("default", &home.path().display().to_string());
+        crate::logging::log_data_folder_ready("default");
 
         crate::host_fs::remove_dir_all(home.path().join(".upriv")).unwrap();
         let err = save_app_settings_session(&AppSettings::default(), &AppListChanges::default())
