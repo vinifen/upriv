@@ -13,7 +13,8 @@ use upriv_core::folder_list::ListChanges;
 use upriv_core::host_fs::HostFsQuery;
 use upriv_core::logging::session_logger;
 use upriv_core::{
-    apply_data_folder, data_folder_view, export_data_folder, search_data_folder, DataFolderApply,
+    apply_data_folder, data_folder_backup_trees, data_folder_delete_probe, data_folder_view,
+    delete_data_folder, export_data_folder, search_data_folder, DataFolderApply, DeleteMode,
     UprivDirRelocate,
 };
 
@@ -203,6 +204,75 @@ pub(super) fn export(params: Value) -> RpcResponse {
             Ok(path) => ok(json!({ "path": path, "size": export.size })),
             Err(response) => response,
         },
+        Err(error) => map_core_err(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DataFolderTargetParams {
+    /// Row number of this device's data folder list, or `null` / omitted for Default.
+    #[serde(default)]
+    row: Option<u32>,
+}
+
+/// Strictly read-only probe of a data folder (or Default) for the Delete data
+/// folder window. Runs without requiring an active data folder (works at Gate).
+pub(super) fn delete_probe(params: Value) -> RpcResponse {
+    let parsed: DataFolderTargetParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    match data_folder_delete_probe(parsed.row) {
+        Ok(probe) => ok(serde_json::to_value(probe).unwrap_or(json!(null))),
+        Err(error) => map_core_err(error),
+    }
+}
+
+/// Read-only list of SAF backup tree URIs recorded inside a target data folder
+/// (for Android to mount outside backup trees before deleting with
+/// `outsideBackups: true`).
+pub(super) fn backup_trees(params: Value) -> RpcResponse {
+    let parsed: DataFolderTargetParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    match data_folder_backup_trees(parsed.row) {
+        Ok(trees) => ok(json!({ "trees": trees })),
+        Err(error) => map_core_err(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DataFolderDeleteParams {
+    confirmation: String,
+    #[serde(default)]
+    row: Option<u32>,
+    mode: DeleteMode,
+    #[serde(default)]
+    outside_backups: bool,
+    #[serde(default)]
+    now: bool,
+    job: String,
+}
+
+/// Delete the whole `.upriv` of a data folder (or Default) as a job on the
+/// Delete lane. Runs without requiring an active data folder (works at Gate).
+pub(super) fn delete(params: Value) -> RpcResponse {
+    let parsed: DataFolderDeleteParams = match serde_json::from_value(params) {
+        Ok(value) => value,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    match delete_data_folder(
+        parsed.row,
+        &parsed.confirmation,
+        parsed.mode,
+        parsed.outside_backups,
+        parsed.now,
+        &parsed.job,
+    ) {
+        Ok(outcome) => ok(serde_json::to_value(outcome).unwrap_or(json!(null))),
         Err(error) => map_core_err(error),
     }
 }

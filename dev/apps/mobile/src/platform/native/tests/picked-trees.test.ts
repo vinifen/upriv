@@ -48,6 +48,18 @@ describe("picked trees", () => {
     ]);
   });
 
+  it("forgets a deleted row only when the last reference is gone", () => {
+    let listed = true;
+    const { bridge, calls } = io({ isListed: () => listed });
+    const trees = createPickedTrees(bridge);
+    trees.forget(PICKED);
+    listed = false;
+    trees.forget("/local");
+    expect(calls).toEqual([]);
+    trees.forget(PICKED);
+    expect(calls).toEqual([`unmount ${PICKED}`, `release ${PICKED}`]);
+  });
+
   it("keeps a folder an owner holds until the owner lets it go", async () => {
     const { bridge, calls } = io();
     const trees = createPickedTrees(bridge);

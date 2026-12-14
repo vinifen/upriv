@@ -153,6 +153,60 @@ describe("fileManagerReducer", () => {
       }),
     ).toBe("dismiss");
   });
+
+  it("resets workspace state while preserving surface, treeRevision, and session path marks, and bumps layoutGeneration", () => {
+    let state = fileManagerReducer(createEmptyFileManagerState(), {
+      type: "open_from_vault",
+      vault: openNotes,
+    });
+    state = fileManagerReducer(state, {
+      type: "workspace",
+      vaultId: "notes",
+      action: { type: "open_file", path: "/a.md" },
+    });
+    state = fileManagerReducer(state, {
+      type: "workspace",
+      vaultId: "notes",
+      action: { type: "set_editor_draft", path: "/a.md", content: "edited" },
+    });
+    state = fileManagerReducer(state, {
+      type: "workspace",
+      vaultId: "notes",
+      action: { type: "tree_mutated", revision: 7 },
+    });
+    state = fileManagerReducer(state, {
+      type: "workspace",
+      vaultId: "notes",
+      action: { type: "mark_session_created", paths: ["/new.md"] },
+    });
+    state = fileManagerReducer(state, {
+      type: "workspace",
+      vaultId: "notes",
+      action: { type: "mark_saved", path: "/b.md", content: "saved" },
+    });
+    state = fileManagerReducer(state, { type: "minimize", vaultId: "notes" });
+
+    const beforeReset = state.entries.notes!;
+    expect(beforeReset.layoutGeneration).toBe(0);
+    expect(beforeReset.surface).toBe("minimized");
+    expect(beforeReset.workspace.openTabs).toEqual(["/a.md"]);
+    expect(beforeReset.workspace.dirtyPaths).toEqual(["/a.md"]);
+
+    state = fileManagerReducer(state, { type: "reset_workspace", vaultId: "notes" });
+    const afterReset = state.entries.notes!;
+    expect(afterReset.surface).toBe("minimized");
+    expect(afterReset.layoutGeneration).toBe(1);
+    expect(afterReset.workspace.openTabs).toEqual([]);
+    expect(afterReset.workspace.dirtyPaths).toEqual([]);
+    expect(afterReset.workspace.activeTabPath).toBeNull();
+    expect(afterReset.workspace.treeRevision).toBe(7);
+    expect(afterReset.workspace.sessionCreatedPaths).toEqual(["/new.md"]);
+    expect(afterReset.workspace.sessionModifiedPaths).toEqual(["/b.md"]);
+
+    // Resetting an unmounted vault is a no-op.
+    const unchanged = fileManagerReducer(state, { type: "reset_workspace", vaultId: "other" });
+    expect(unchanged).toBe(state);
+  });
 });
 
 describe("persistWorkspaceSnapshot", () => {

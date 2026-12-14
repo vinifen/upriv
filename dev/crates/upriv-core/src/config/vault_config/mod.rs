@@ -6,8 +6,8 @@ mod types;
 use std::path::{Path, PathBuf};
 
 use crate::config::tolerant::{
-    parse_carried_toml, read_json_object, read_toml_file, refuse_newer_toml, settings_file_text,
-    FileKind, FileRead, FileShape, Fixes,
+    parse_carried_toml, read_json_object, read_toml_file, read_toml_readonly, refuse_newer_toml,
+    settings_file_text, FileKind, FileRead, FileShape, Fixes,
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::model::prepare_groups;
@@ -131,6 +131,35 @@ pub fn load_vault_config(vault_dir: impl AsRef<Path>) -> Result<VaultConfig> {
             recorded_display_name(vault_dir).unwrap_or_else(|| config.vault.id.clone());
     }
     Ok(config)
+}
+
+/// Strictly read-only read of `vaults/<id>/config.toml`. Never quarantines,
+/// logs, or updates `too_new`. Returns `Ok(None)` when missing or unparsed and
+/// `Err(FileTooNew)` when a newer Upriv wrote it.
+pub(crate) fn load_vault_config_readonly(vault_dir: &Path) -> Result<Option<VaultConfig>> {
+    let path = vault_config_path(vault_dir);
+    if !path.host_is_file() {
+        return Ok(None);
+    }
+    let dir_name = vault_dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut config = match read_toml_readonly::<VaultConfig>(&path)? {
+        FileRead::Read(config) => config,
+        FileRead::Missing | FileRead::Unparsed(_) => return Ok(None),
+    };
+    if config.vault.id.trim().is_empty() {
+        config.vault.id = dir_name.clone();
+    } else if !vault_id_matches_dir(&config.vault.id, &dir_name) {
+        return Ok(None);
+    }
+    config.vault.display_name = crate::paths::normalize_stored_name(&config.vault.display_name);
+    if config.vault.display_name.is_empty() {
+        config.vault.display_name =
+            recorded_display_name(vault_dir).unwrap_or_else(|| config.vault.id.clone());
+    }
+    Ok(Some(config))
 }
 
 /// The name the vault's last close recorded in `persistence.json`, read as

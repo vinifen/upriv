@@ -1,6 +1,8 @@
 import type { DataFolderService } from "@upriv/shared";
 import {
   rpcDataFolderApply,
+  rpcDataFolderDelete,
+  rpcDataFolderDeleteProbe,
   rpcDataFolderList,
   rpcDataFolderSearch,
   rpcDataFolderSize,
@@ -27,6 +29,8 @@ export const desktopDataFolderService: DataFolderService = {
   status: (path) => rpcDataFolderStatus(path),
   apply: (request) => rpcDataFolderApply(request),
   search: (job) => rpcDataFolderSearch(job),
+  deleteProbe: (row) => rpcDataFolderDeleteProbe(row),
+  deleteDataFolder: (request) => rpcDataFolderDelete(request),
   suggestedPath: () => rpcDataFolderSuggestedPath(),
   pickFolder: (defaultPath, title) => rpcPickDirectory(defaultPath, title),
 };

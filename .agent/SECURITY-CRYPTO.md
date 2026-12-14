@@ -449,6 +449,12 @@ A backup or export made before the change opens with the password of its time an
 
 **Without the password** (Delete vault, a backup's delete, rotation), the positions list places the chunks: in `keys`, a blob it lists with `runs` loses `[0, 4096)`, the block at the start of every slot of every run, every record reached by walking the footers back from the blob's end, and every byte outside the runs' slots (`slot_ranges`); a blob it marks `old`, one it does not list, a blob whose last bytes are not a footer that reads, and every blob when the list's `index` does not match, get the whole overwrite. Inside a backup zip this is `Reach::ZipPieces` (`store_zip_ranges`), by the zip's own list; in the live store `Reach::Pieces`. `all` first overwrites `keys`'s ranges in every file of the erase, made durable, then every other byte, so a stop or a crash after the first pass leaves only dead bits.
 
+### Delete data folder
+
+The delete engine applies one choice across `.upriv`, including vaults and backups with unfinished deletes. `none` removes names. `keys` uses the vault and backup key ranges and overwrites metadata, logs and stray files in full. A vault with a newer format gets a full overwrite in either overwrite mode. `all` reaches the keys across all vaults before the second pass. Delete now skips the remaining overwrites. Reachable, verified plain-text leftovers are wiped in every mode. The confirmation warns about readable copies that may remain elsewhere.
+
+Only the person’s explicit whole-folder delete may remove newer files inside that folder. External backups with newer metadata stay protected. The job binds confirmation to the chosen directory and its vault list, acquires every vault lock and rechecks the target before writing `.upriv/deleting.json`. Mount cleanup follows the mark. If erasure leaves files behind, the mark stays. A failed final directory removal triggers restoration of the mark.
+
 ### Delete vault
 
 Delete vault is a job (`vault_delete`, delete lane, no time limit), opened from the row's Settings menu in a window of its own, in the mode the person chooses there (`DeleteMode`), which starts on the vault's Overwriting setting, marked In use:

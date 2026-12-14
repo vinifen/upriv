@@ -15,7 +15,12 @@ import {
   type FolderSwitch,
   type LocaleId,
 } from "@upriv/shared";
-import { hereDevice, useDataFolderList, useDeviceInfo } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useDataFolderDelete,
+  useDataFolderList,
+  useDeviceInfo,
+} from "@upriv/shared/react";
 import { useDeviceService, useJobService, useDataFolderService } from "@/platform/services";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useAppSettingsContext } from "./AppSettingsContext";
@@ -72,7 +77,11 @@ export function DataFolderSetupModal({
   const jobs = useJobService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const { settings, patchSettings, adoptDataFolder } = useAppSettingsContext();
+  const { running: deleteRunning, subscribeFinished: subscribeDeleteFinished } =
+    useDataFolderDelete();
+  const dataFolderDeleting = deleteRunning !== null;
   const kind = screen?.kind ?? null;
+  const failedReason = screen?.kind === "selected_failed" ? screen.reason : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -96,6 +105,15 @@ export function DataFolderSetupModal({
     primaryAction: "continue",
   });
 
+  const { retryStatuses } = list;
+
+  useEffect(() => {
+    if (!open) return;
+    return subscribeDeleteFinished((event) => {
+      if (event.kind === "failed") retryStatuses();
+    });
+  }, [open, retryStatuses, subscribeDeleteFinished]);
+
   const stopSearch = useCallback(() => {
     const current = searchRef.current;
     if (current?.state !== "running") return;
@@ -112,7 +130,7 @@ export function DataFolderSetupModal({
     setConfirmOpen(false);
     setSearch(null);
     setSearchEnded(null);
-    if (!open || kind !== "selected_failed") return;
+    if (!open || kind !== "selected_failed" || failedReason === "deleting") return;
     const gen = busyGen.current;
     const job = newJobId();
     setSearch({ state: "running", job, startedAt: Date.now() });
@@ -137,7 +155,7 @@ export function DataFolderSetupModal({
       const current = searchRef.current;
       if (current?.state === "running") void jobs.stop(current.job, "user").catch(() => undefined);
     };
-  }, [adoptDataFolder, jobs, kind, open, dataFolder]);
+  }, [adoptDataFolder, failedReason, jobs, kind, open, dataFolder]);
 
   const handleLocaleChange = useCallback(
     (locale: LocaleId) => {
@@ -155,12 +173,12 @@ export function DataFolderSetupModal({
   }, [stopSearch]);
 
   const requestContinue = () => {
-    if (busy || list.blocksPrimary || confirmOpen) return;
+    if (busy || dataFolderDeleting || list.blocksPrimary || confirmOpen) return;
     setConfirmOpen(true);
   };
 
   const commitContinue = () => {
-    if (busy || list.blocksPrimary || submitLock.current) return;
+    if (busy || dataFolderDeleting || list.blocksPrimary || submitLock.current) return;
     stopSearch();
     const gen = ++busyGen.current;
     submitLock.current = true;
@@ -201,7 +219,7 @@ export function DataFolderSetupModal({
       footer={
         <DataFolderConfirmFooter
           busy={busy}
-          blocked={list.blocksPrimary}
+          blocked={list.blocksPrimary || dataFolderDeleting}
           confirmOpen={confirmOpen}
           noteKeys={list.gate.confirmNotes}
           onRequestPrimary={requestContinue}
@@ -252,13 +270,26 @@ export function DataFolderSetupModal({
           <p role="status">{t("modal.data_folder_setup.search_found_none")}</p>
         ) : null}
         {ended.length > 0 ? <p role="status">{dataFolderChangeMessage(null, ended, t)}</p> : null}
+        {dataFolderDeleting ? (
+          <p
+            className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant"
+            role="status"
+          >
+            {t("modal.data_folder.waits_delete")}
+          </p>
+        ) : null}
         <DataFolderListSection
           list={list}
           here={here}
           showInUse={false}
           disabled={busy}
+          applyBusy={busy}
+          fromGate
+          canDeleteInUse
+          dataFolderExporting={false}
           tooNewLine={t("modal.data_folder_setup.list_too_new")}
           onEdit={onEdit}
+          onStartDelete={stopSearch}
         />
         {error ? (
           <p
@@ -284,6 +315,15 @@ function SetupBody({ screen }: { screen: SetupScreen }) {
     case "first_run":
       return <p>{t(FIRST_RUN_BODY[screen.distribution])}</p>;
     case "selected_failed":
+      if (screen.reason === "deleting") {
+        return (
+          <p>
+            {t("modal.data_folder_setup.body_selected_deleting", {
+              choice: choiceNameLabel(screen.choice, t),
+            })}
+          </p>
+        );
+      }
       return (
         <p>
           {t("modal.data_folder_setup.body_selected_failed", {

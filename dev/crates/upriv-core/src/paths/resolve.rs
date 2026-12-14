@@ -40,7 +40,7 @@ use crate::paths::fs_env::{
     cleanup_stale_write_probes, dir_is_writable, env_appimage_dir, env_default_data_folder_anchor,
     is_inside_macos_app_bundle, same_dir,
 };
-use crate::paths::{is_data_folder_marker, DataFolder};
+use crate::paths::{content_of, is_data_folder_marker, DataFolder, DataFolderContent};
 
 /// Max parent levels walked upward by [`discover_data_folder_upward`].
 /// Caps the walk so a misplaced install under `$HOME` does not scan the whole tree
@@ -212,9 +212,21 @@ pub fn discover_data_folder_upward(start: impl AsRef<Path>) -> Option<PathBuf> {
     None
 }
 
-/// Open a `default_root` candidate: absence → `Ok(None)`; an I/O error that
-/// is not absence (a permission, a drive that does not answer) stays one.
+/// Open a `default_root` candidate: absence → `Ok(None)`; a marked folder is
+/// [`UprivError::DataFolderDeleting`]; an I/O error that is not absence (a
+/// permission, a drive that does not answer) stays one.
 fn open_default_root_candidate(path: &Path) -> Result<Option<DataFolder>> {
+    match content_of(path) {
+        Ok(DataFolderContent::Deleting) => {
+            return Err(UprivError::DataFolderDeleting(path.join(".upriv")));
+        }
+        Ok(DataFolderContent::Valid) => {}
+        Ok(_) => return Ok(None),
+        Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    }
     match DataFolder::discover(path) {
         Ok(root) => Ok(Some(root)),
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -223,9 +235,21 @@ fn open_default_root_candidate(path: &Path) -> Result<Option<DataFolder>> {
     }
 }
 
-/// Open `path` as a data folder: absence → `DataFolderNotFound`; an I/O error
-/// that is not absence stays one.
+/// Open `path` as a data folder: marked → `DataFolderDeleting`; absence →
+/// `DataFolderNotFound`; an I/O error that is not absence stays one.
 fn open_or_classify(path: &Path) -> Result<DataFolder> {
+    match content_of(path) {
+        Ok(DataFolderContent::Deleting) => {
+            return Err(UprivError::DataFolderDeleting(path.join(".upriv")));
+        }
+        Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(UprivError::DataFolderNotFound(
+                path.join(crate::paths::DATA_FOLDER_SETTINGS_REL),
+            ));
+        }
+        Err(error) => return Err(error),
+        Ok(_) => {}
+    }
     match DataFolder::discover(path) {
         Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => Err(
             UprivError::DataFolderNotFound(path.join(crate::paths::DATA_FOLDER_SETTINGS_REL)),
@@ -278,19 +302,24 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
     let device = this_device();
     match selected_place(&list, device) {
         DataFolderPlace::Default => {
-            match find_default_root(options, &default_data_folder_anchor)? {
-                Some(root) => Ok(ResolveDataFolder::Found {
+            match find_default_root(options, &default_data_folder_anchor) {
+                Ok(Some(root)) => Ok(ResolveDataFolder::Found {
                     root,
                     source: DataFolderSource::Default,
                 }),
+                Err(UprivError::DataFolderDeleting(_)) => Ok(ResolveDataFolder::SelectedFailed {
+                    place: DataFolderPlace::Default,
+                    reason: FolderState::Deleting,
+                }),
+                Err(error) => Err(error),
                 // A row may hold the data folder Default lost: search before Setup.
-                None if !list.devices.rows_here(device).is_empty() => {
+                Ok(None) if !list.devices.rows_here(device).is_empty() => {
                     Ok(ResolveDataFolder::SelectedFailed {
                         place: DataFolderPlace::Default,
                         reason: FolderState::Missing,
                     })
                 }
-                None => Ok(ResolveDataFolder::NeedsSetup {
+                Ok(None) => Ok(ResolveDataFolder::NeedsSetup {
                     default_data_folder_anchor,
                     distribution,
                 }),
@@ -326,6 +355,10 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                 Ok(None) => Ok(ResolveDataFolder::SelectedFailed {
                     place: DataFolderPlace::Row(row),
                     reason: FolderState::Missing,
+                }),
+                Err(UprivError::DataFolderDeleting(_)) => Ok(ResolveDataFolder::SelectedFailed {
+                    place: DataFolderPlace::Row(row),
+                    reason: FolderState::Deleting,
                 }),
                 Err(UprivError::Io(error)) => Ok(ResolveDataFolder::SelectedFailed {
                     place: DataFolderPlace::Row(row),

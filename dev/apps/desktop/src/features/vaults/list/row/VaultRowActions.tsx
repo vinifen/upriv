@@ -37,6 +37,8 @@ interface VaultRowActionsProps {
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   /** The Delete vault window, the last entry of the Settings menu. */
   onOpenDelete: (vaultId: string) => void;
+  /** The Reset workspace window, offered while the vault is open. */
+  onOpenResetWorkspace: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
   /** The Import into vault window, opened again while that vault's import runs. */
   onOpenImportInto: (vaultId: string) => void;
@@ -62,6 +64,7 @@ export function VaultRowActions({
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
+  onOpenResetWorkspace,
   onExportVault,
   onOpenImportInto,
   onOpenFileManager,
@@ -135,11 +138,20 @@ export function VaultRowActions({
           if (controls.settingsGearBlocked) return;
           window.requestAnimationFrame(() => {
             if (entry === "delete") onOpenDelete(vault.id);
+            else if (entry === "reset_workspace") onOpenResetWorkspace(vault.id);
             else onOpenSettings(vault.id, entry);
           });
         },
       })),
-    [controls.settingsGearBlocked, onOpenDelete, onOpenSettings, pipelineListStatus, t, vault],
+    [
+      controls.settingsGearBlocked,
+      onOpenDelete,
+      onOpenResetWorkspace,
+      onOpenSettings,
+      pipelineListStatus,
+      t,
+      vault,
+    ],
   );
 
   const vaultInfoItem = useMemo(

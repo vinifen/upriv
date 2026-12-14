@@ -35,6 +35,7 @@ import {
   vaultIdsInHiddenGroups,
   vaultIdsUnhiddenByGroups,
   vaultGroupsUnavailable,
+  dataFolderCanDeleteInUse,
   dataFolderCanExport,
   fileNameOfPath,
   isVaultDeleteUnfinished,
@@ -117,6 +118,7 @@ import {
   useToast,
   useUnfinishedSweep,
   useVaultBackupJob,
+  useDataFolderDelete,
   useDeleteQueue,
   useVaultExportJob,
   useVaultRebuildJob,
@@ -209,6 +211,8 @@ export function useVaultListScreen() {
     setSettingsVault,
     setSettingsArea,
     vaultInfoVaultId,
+    resetWorkspaceVaultId,
+    setResetWorkspaceVaultId,
     deleteVaultId,
     setDeleteVaultId,
     exportVault,
@@ -731,6 +735,7 @@ export function useVaultListScreen() {
   };
   // No quit window on a phone: waiting deletes go with the app, having
   // touched nothing, so the queue never pauses.
+  const dataFolderDelete = useDataFolderDelete();
   const deletes = useDeleteQueue(
     vaultService,
     backupService,
@@ -785,7 +790,7 @@ export function useVaultListScreen() {
         }
       },
     },
-    { paused: false, dataFolderEpoch: dataFolderEpoch },
+    { paused: false, dataFolderEpoch, blocked: dataFolderDelete.running !== null },
   );
   const deletePipeline = deletes.pipeline;
   const runningDelete = deletes.running;
@@ -1176,6 +1181,13 @@ export function useVaultListScreen() {
     "upriv-vault-work",
   );
 
+  const canDeleteDataFolder = dataFolderCanDeleteInUse(vaults, pipelineStatus, {
+    backupExporting: backupExport.job !== null,
+    dataFolderExporting: dataFolderExportJob !== null,
+    dataFolderDeleting: dataFolderDelete.running !== null,
+    fileManagerImporting: importingFiles,
+    deleteQueueBusy: deletes.running !== null || deletes.waiting.length > 0,
+  });
   const dataFolderExportCanStart = dataFolderCanExport(vaults, pipelineStatus);
   const outsideBackupVaults = vaults.filter((vault) => vault.outsideBackups).length;
   const dataFolderExportControls = useMemo<DataFolderExportControls | undefined>(
@@ -1643,6 +1655,7 @@ export function useVaultListScreen() {
       setSettingsArea(null);
     }
     setBackupsVault((current) => (current?.id === vaultId ? null : current));
+    setResetWorkspaceVaultId((current) => (current === vaultId ? null : current));
     setDeleteVaultId((current) => (current === vaultId ? null : current));
     modals.setVaultInfoVaultId((current) => (current === vaultId ? null : current));
     purgeForVaultClose(vaultId);
@@ -2076,6 +2089,8 @@ export function useVaultListScreen() {
     storageOutcome,
     changeStorage: storageChange.changeStorage,
     stopStorageChange: storageChange.stop,
+    canDeleteDataFolder,
+    resetWorkspaceVault: vaults.find((vault) => vault.id === resetWorkspaceVaultId) ?? null,
     deleteVault,
     deleteQueue: deletes,
     enqueueVaultDelete,

@@ -92,18 +92,38 @@ function events() {
   };
 }
 
-function render(options: { paused?: boolean; dataFolderEpoch?: number; started?: boolean } = {}) {
+function render(
+  options: {
+    paused?: boolean;
+    blocked?: boolean;
+    dataFolderEpoch?: number;
+    started?: boolean;
+  } = {},
+) {
   const svc = services();
   const runner = jobs(options.started ?? true);
   const on = events();
   const hook = renderHook(
-    ({ paused, dataFolderEpoch }) =>
-      useDeleteQueue(svc.vaultService, svc.backupService, runner, on, { paused, dataFolderEpoch }),
+    ({
+      paused,
+      blocked,
+      dataFolderEpoch,
+    }: {
+      paused: boolean;
+      blocked?: boolean;
+      dataFolderEpoch: number;
+    }) =>
+      useDeleteQueue(svc.vaultService, svc.backupService, runner, on, {
+        paused,
+        blocked,
+        dataFolderEpoch,
+      }),
     {
       initialProps: {
         paused: options.paused ?? false,
+        blocked: options.blocked ?? false,
         dataFolderEpoch: options.dataFolderEpoch ?? 0,
-      },
+      } as { paused: boolean; blocked?: boolean; dataFolderEpoch: number },
     },
   );
   return { ...svc, runner, on, ...hook };
@@ -308,5 +328,19 @@ describe("useDeleteQueue", () => {
     await waitFor(() => expect(result.current.running).toBeNull());
     expect(on.onStopped).toHaveBeenCalledWith(backups("work", ["data/a.zip"]));
     expect(on.onDone).not.toHaveBeenCalled();
+  });
+
+  it("holds queued deletes in waiting while blocked by a data folder delete, and starts them once unblocked", async () => {
+    const { result, vaultService, rerender } = render({ blocked: true });
+    act(() => {
+      expect(result.current.enqueue(vault("notes"))).toBe(true);
+    });
+    expect(result.current.running).toBeNull();
+    expect(result.current.waiting).toHaveLength(1);
+    expect(vaultService.deleteVault).not.toHaveBeenCalled();
+
+    rerender({ paused: false, blocked: false, dataFolderEpoch: 0 });
+    await waitFor(() => expect(vaultService.deleteVault).toHaveBeenCalledOnce());
+    expect(result.current.waiting).toEqual([]);
   });
 });

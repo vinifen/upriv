@@ -87,6 +87,8 @@ export function dataFolderStatusLine(
                 size: formatBytes(status.details.sizeBytes),
               }),
       };
+    case "deleting":
+      return { tone: "problem", text: t("folder_list.data_folder.deleting") };
     case "empty":
       return { tone: "ok", text: t("folder_list.data_folder.empty") };
     case "unrecognized":

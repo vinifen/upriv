@@ -66,6 +66,7 @@
 |---------|---------|------|
 | `expo` | **52.0.49** | SDK (mature line; last 52.x patch) |
 | `react` | **18.3.1** | Same major as desktop |
+| `react-test-renderer` / `@types/react-test-renderer` | **18.3.1** | Mobile component tests in Vitest |
 | `react-native` | **0.76.9** | Default RN for Expo SDK 52 |
 | `expo-dev-client` | **5.0.20** | Custom native module / `libupriv_ffi.so` (not Expo Go) |
 | `upriv-core` (local Expo module) | `file:./modules/upriv-core` | UniFFI Kotlin → `invoke` / `appVersion` |

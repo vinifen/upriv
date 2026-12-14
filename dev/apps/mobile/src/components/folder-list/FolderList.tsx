@@ -20,6 +20,7 @@ import {
   type Selection,
 } from "@upriv/shared";
 import { useDeviceRegistry } from "@upriv/shared/react";
+import type { IconName } from "@/components/icons";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, MenuActionItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -40,6 +41,17 @@ import {
 import { problemKey } from "./problems";
 import { RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
+
+/** One extra action shown in a choice's ⋯ menu on this device. */
+export interface FolderChoiceAction {
+  id: string;
+  label: string;
+  icon?: IconName;
+  description?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}
 
 /** A choice a list always has, above its rows. */
 export interface FixedChoiceOption<F extends string> {
@@ -68,7 +80,7 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** Another option of the window is chosen: no choice of the list shows chosen. */
   noneChecked?: boolean;
-  renderStatus?: (path: string) => ReactNode;
+  renderStatus?: (path: string, row: FolderRow) => ReactNode;
   /** The selected choice misses a step the caller checks. */
   selectionAttention?: boolean;
   /**
@@ -91,6 +103,8 @@ export interface FolderListProps<F extends string> {
    * yet (a vault being created).
    */
   markUnsaved?: boolean;
+  /** Extra ⋯ menu items for this device's choices (shown after Delete from the list on rows, or in a ⋯ menu on fixed choices). */
+  choiceActions?: (choice: Selection<F>) => FolderChoiceAction[];
   /** Pick a folder on this phone: a storage-access grant, or `null` when cancelled. */
   pickFolder: () => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder selects that choice. */
@@ -126,6 +140,7 @@ export function FolderList<F extends string>({
   confirmDelete,
   rowInUse,
   markUnsaved = true,
+  choiceActions,
   pickFolder,
   pickedChoice,
   onChange,
@@ -206,34 +221,57 @@ export function FolderList<F extends string>({
       <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choices}>
         {fixed.map((option) => {
           const checked = selected === option.choice;
+          const fixedActions = choiceActions?.(option.choice) ?? [];
+          const radio = (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked, disabled: locked }}
+              accessibilityLabel={option.title}
+              disabled={locked}
+              onPress={() => select(option.choice)}
+              style={fixedActions.length > 0 ? styles.choice : styles.fixedChoice}
+            >
+              <RadioMark checked={checked} />
+              <RowText
+                title={option.title}
+                badges={
+                  <>
+                    {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
+                    {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
+                  </>
+                }
+                description={option.description}
+                folder={option.folder}
+              >
+                {option.status}
+              </RowText>
+            </Pressable>
+          );
           return (
             <View
               key={option.choice}
               style={rowCardStyle(colors, checked, checked && selectionAttention, locked)}
             >
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityState={{ checked, disabled: locked }}
-                accessibilityLabel={option.title}
-                disabled={locked}
-                onPress={() => select(option.choice)}
-                style={styles.fixedChoice}
-              >
-                <RadioMark checked={checked} />
-                <RowText
-                  title={option.title}
-                  badges={
-                    <>
-                      {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
-                      {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
-                    </>
-                  }
-                  description={option.description}
-                  folder={option.folder}
-                >
-                  {option.status}
-                </RowText>
-              </Pressable>
+              {fixedActions.length > 0 ? (
+                <View style={styles.top}>
+                  {radio}
+                  <RowMenu name={option.title}>
+                    {fixedActions.map((item) => (
+                      <MenuActionItem
+                        key={item.id}
+                        icon={item.icon}
+                        label={item.label}
+                        description={item.description}
+                        danger={item.danger}
+                        disabled={item.disabled}
+                        onPress={item.onPress}
+                      />
+                    ))}
+                  </RowMenu>
+                </View>
+              ) : (
+                radio
+              )}
               {checked && selectedFooter ? (
                 <View style={[styles.inset, styles.selectedFooter]}>{selectedFooter}</View>
               ) : null}
@@ -288,7 +326,7 @@ export function FolderList<F extends string>({
                         {t(problemKey(problem))}
                       </Text>
                     ) : shown ? (
-                      renderStatus?.(row.path)
+                      renderStatus?.(row.path, row)
                     ) : null}
                   </RowText>
                 </Pressable>
@@ -327,6 +365,17 @@ export function FolderList<F extends string>({
                     disabled={locked || held}
                     onPress={() => (question ? setAsking(row.number) : remove(row))}
                   />
+                  {(choiceActions?.(row.number) ?? []).map((item) => (
+                    <MenuActionItem
+                      key={item.id}
+                      icon={item.icon}
+                      label={item.label}
+                      description={item.description}
+                      danger={item.danger}
+                      disabled={item.disabled}
+                      onPress={item.onPress}
+                    />
+                  ))}
                 </RowMenu>
               </View>
               {checked && selectedFooter && !problem ? (

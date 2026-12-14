@@ -42,6 +42,11 @@ export interface PickedTrees extends PickedFolderGrants {
    * leave core still at work there, such as removing an export's partial file.
    */
   withPickedFolder<T>(folder: string, job: string, reach: (dir: string) => Promise<T>): Promise<T>;
+  /**
+   * Unmount and release `folder`'s SAF grant when no hold, active job, or
+   * listed device row references it (called after a row data folder is deleted).
+   */
+  forget(folder: string): void;
 }
 
 function timer(ms: number): Promise<void> {
@@ -94,6 +99,11 @@ export function createPickedTrees(io: PickedTreeIo): PickedTrees {
       const uri = folder.trim();
       if (!isSafContentUri(uri)) return;
       count(holds, uri, -1);
+      letGoIfUnused(uri);
+    },
+    forget(folder) {
+      const uri = folder.trim();
+      if (!isSafContentUri(uri)) return;
       letGoIfUnused(uri);
     },
     async withPickedFolder(folder, job, reach) {

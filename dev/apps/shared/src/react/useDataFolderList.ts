@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DATA_FOLDER_LIST,
   dataFolderFixedFolders,
   dataFolderGate,
+  deleteRow,
   isEmptyListChanges,
   listChanges,
   listDraftBlocks,
@@ -58,6 +59,12 @@ export interface DataFolderListDraft {
   defaultStatus: DataFolderStatus | null;
   /** Check every folder again. */
   retryStatuses: () => void;
+  /**
+   * Reload `view` and remove `rowNumber` from `draft` after another data folder
+   * finishes deleting, keeping any other unsaved draft edits intact. Pass `null`
+   * when Default was deleted to refresh statuses without touching rows.
+   */
+  syncAfterRowDeleted: (rowNumber: number | null) => void;
   /** What the selected folder still needs before the primary action. */
   gate: DataFolderChoiceGate;
   /** The primary action would open a folder other than the one in use. */
@@ -103,9 +110,13 @@ export function useDataFolderList({
   const [loadError, setLoadError] = useState<unknown>(null);
   const [draft, setDraft] = useState<DeviceGroups<DataFolderChoice>>(EMPTY);
   const [loadRound, setLoadRound] = useState(0);
+  const loadTicketRef = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const hereId = here?.id ?? null;
 
   useEffect(() => {
+    const ticket = ++loadTicketRef.current;
     if (!active) {
       setView(null);
       setLoadError(null);
@@ -116,12 +127,12 @@ export function useDataFolderList({
     setLoadError(null);
     service.list().then(
       (loaded) => {
-        if (!current) return;
+        if (!current || loadTicketRef.current !== ticket) return;
         setView(loaded);
         setDraft(loaded.groups);
       },
       (error: unknown) => {
-        if (current) setLoadError(error);
+        if (current && loadTicketRef.current === ticket) setLoadError(error);
       },
     );
     return () => {
@@ -162,6 +173,31 @@ export function useDataFolderList({
   const gate = dataFolderGate({ switching, status: selectedStatus, primaryAction });
   const dirty = !isEmptyListChanges(changes);
 
+  const syncAfterRowDeleted = useCallback(
+    (rowNumber: number | null) => {
+      if (!activeRef.current) return;
+      if (rowNumber === null) {
+        retry();
+        return;
+      }
+      const ticket = ++loadTicketRef.current;
+      void service.list().then(
+        (loaded) => {
+          if (!activeRef.current || loadTicketRef.current !== ticket) return;
+          setView(loaded);
+          if (hereId) {
+            setDraft((current) => deleteRow(current, hereId, rowNumber, DATA_FOLDER_LIST));
+          }
+          retry();
+        },
+        () => {
+          if (activeRef.current && loadTicketRef.current === ticket) retry();
+        },
+      );
+    },
+    [hereId, retry, service],
+  );
+
   return {
     view,
     loadError,
@@ -175,6 +211,7 @@ export function useDataFolderList({
     rowStatus: (path) => statuses.get(path.trim()) ?? null,
     defaultStatus: statuses.get(DEFAULT_KEY) ?? null,
     retryStatuses: retry,
+    syncAfterRowDeleted,
     gate,
     switching,
     dirty,

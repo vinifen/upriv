@@ -225,7 +225,7 @@ internal abstract class SafTreeFs(
     return try {
       val json = if (payload.isBlank()) JSONObject() else JSONObject(payload)
       when (op) {
-        "stat" -> stat(context, tree, json.optString("rel"))
+        "stat" -> stat(context, tree, json.optString("rel"), json.optBoolean("identity"))
         "mkdir" -> mkdir(context, tree, json.optString("rel"))
         "remove_file" -> remove(context, tree, json.optString("rel"), recursive = false, directory = false)
         "remove_dir" -> remove(context, tree, json.optString("rel"), recursive = false, directory = true)
@@ -268,11 +268,13 @@ internal abstract class SafTreeFs(
     return ok()
   }
 
-  private fun stat(context: Context, tree: String, rel: String): String {
+  private fun stat(context: Context, tree: String, rel: String, identity: Boolean): String {
     val node = resolve(context, tree, rel, createParents = false)
     if (node == null) return ok(JSONObject().put("kind", "missing").put("len", 0))
     val kind = if (node.dir) "dir" else "file"
-    return ok(JSONObject().put("kind", kind).put("len", node.len))
+    val result = JSONObject().put("kind", kind).put("len", node.len)
+    if (identity) result.put("identity", node.uri.toString())
+    return ok(result)
   }
 
   private fun mkdir(context: Context, tree: String, rel: String): String {

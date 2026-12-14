@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, type TextInput, View } from "react-native";
 import { JOB_ERROR_CODES, dataFolderExportPending, isRpcError } from "@upriv/shared";
-import { hereDevice, useDataFolderList, useDeviceInfo } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useDataFolderDelete,
+  useDataFolderList,
+  useDeviceInfo,
+} from "@upriv/shared/react";
 import { useDeviceService, useDataFolderService } from "@/platform/services";
 import {
   DataFolderExportFooter,
@@ -34,6 +39,7 @@ interface DataFolderModalProps {
    */
   vaultActivityBlocksChange?: boolean;
   /** Export data folder. Absent when this build has no data folder service. */
+  canDeleteDataFolder?: boolean;
   exportControls?: DataFolderExportControls;
   /** List toast. An Apply keeps running after the window closes and reports here. */
   onNotice?: (message: string) => void;
@@ -55,7 +61,8 @@ export function DataFolderModal({
   onClose,
   onDirtyChange,
   vaultActivityBlocksChange = false,
-  exportControls,
+  exportControls: controls,
+  canDeleteDataFolder = !vaultActivityBlocksChange,
   onNotice,
 }: DataFolderModalProps) {
   const { t } = useTranslation();
@@ -65,6 +72,8 @@ export function DataFolderModal({
   const { settings, adoptDataFolder } = useAppSettingsContext();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
+  const { running, subscribeFinished } = useDataFolderDelete();
+  const dataFolderDeleting = running !== null;
   const [busy, setBusy] = useState(false);
   const [appliedVisible, setAppliedVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +85,8 @@ export function DataFolderModal({
   const exportDestination = useDataFolderExportDestination();
   const { resetZipName: resetExportZipName } = exportDestination;
   const { cancelPick: cancelExportPick } = exportDestination.folder;
+  const exportControls =
+    controls && dataFolderDeleting ? { ...controls, canStart: false } : controls;
   const exportSelected = exportControls != null && (exportChosen || exportControls.job != null);
   const exportWritten = exportControls?.written ?? null;
   const clearExportWritten = exportControls?.clearWritten;
@@ -91,7 +102,15 @@ export function DataFolderModal({
     opening: false,
     primaryAction: "apply",
   });
-  const { reset: resetList } = list;
+  const { reset: resetList, syncAfterRowDeleted, retryStatuses } = list;
+  useEffect(() => {
+    if (!open) return;
+    return subscribeFinished((event) => {
+      if (event.target.inUse) return;
+      if (event.kind === "done") syncAfterRowDeleted(event.target.row);
+      if (event.kind === "failed") retryStatuses();
+    });
+  }, [open, subscribeFinished, syncAfterRowDeleted, retryStatuses]);
   const submitLock = useRef(false);
   /** Bumped only when Apply runs past `OPERATION_LIMIT_MS`; closing never drops a result. */
   const busyGen = useRef(0);
@@ -194,7 +213,8 @@ export function DataFolderModal({
     onClose();
   }, [dismissFooterConfirm, onClose, resetList]);
 
-  const applyBlocked = vaultActivityBlocksChange || !draftDirty || list.blocksPrimary;
+  const applyBlocked =
+    dataFolderDeleting || vaultActivityBlocksChange || !draftDirty || list.blocksPrimary;
 
   const requestApply = () => {
     if (busy || appliedVisible || applyBlocked || confirmOpen) return;
@@ -319,7 +339,9 @@ export function DataFolderModal({
     >
       <View style={styles.body}>
         <Text style={typography.bodyMuted}>{t("modal.data_folder.body")}</Text>
-        {showActivityNotice ? (
+        {dataFolderDeleting ? (
+          <Text style={typography.bodyMuted}>{t("modal.data_folder.waits_delete")}</Text>
+        ) : showActivityNotice ? (
           <Text
             style={[typography.body, { color: colors.onErrorContainer }]}
             accessibilityRole="text"
@@ -332,6 +354,10 @@ export function DataFolderModal({
           here={here}
           showInUse
           disabled={listLocked}
+          applyBusy={busy || appliedVisible}
+          canDelete={canDeleteDataFolder}
+          dataFolderExporting={controls?.job != null}
+          onStartInUseDelete={onClose}
           noneChecked={exportSelected}
           tooNewLine={t("modal.data_folder.list_too_new")}
           onEdit={onListEdit}

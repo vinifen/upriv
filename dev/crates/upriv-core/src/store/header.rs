@@ -403,9 +403,21 @@ impl HeaderRead {
 /// overwriting the unreadable slot. What each file holds of the store's
 /// number is noted ([`crate::config::too_new`]).
 pub(crate) fn read_header_files(store_dir: &Path) -> [HeaderRead; 2] {
+    read_header_pair(store_dir, true)
+}
+
+/// A confirmation preview must not update the active folder's version notices.
+pub(crate) fn inspect_header_versions(store_dir: &Path) -> Result<()> {
+    refuse_newer_header(&read_header_pair(store_dir, false))
+}
+
+fn read_header_pair(store_dir: &Path, report: bool) -> [HeaderRead; 2] {
     let read = |slot: HeaderSlot| -> HeaderRead {
         let path = slot.path(store_dir);
         let note = |found: Option<u64>| {
+            if !report {
+                return;
+            }
             crate::config::too_new::note_found(
                 FileKind::Header,
                 &path,

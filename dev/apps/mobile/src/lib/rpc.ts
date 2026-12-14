@@ -17,6 +17,8 @@ import {
   parseAttachAnswer,
   parseBackupEntry,
   parseDataFolderApplied,
+  parseDataFolderDeleteOutcome,
+  parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSize,
   parseDataFolderSearch,
@@ -99,6 +101,9 @@ import {
   type CreatedVault,
   type DataFolderApplied,
   type DataFolderApplyRequest,
+  type DataFolderDeleteOutcome,
+  type DataFolderDeleteProbe,
+  type DataFolderDeleteRequest,
   type DataFolderListView,
   type DataFolderSearchResult,
   type DataFolderStatus,
@@ -353,6 +358,38 @@ export async function rpcDataFolderSearch(job: string): Promise<DataFolderSearch
   return parseDataFolderSearch(
     await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH, { job }),
   );
+}
+
+export async function rpcDataFolderDeleteProbe(row: number | null): Promise<DataFolderDeleteProbe> {
+  return parseDataFolderDeleteProbe(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_DELETE_PROBE, row === null ? {} : { row }),
+  );
+}
+
+export async function rpcDataFolderDelete(
+  request: DataFolderDeleteRequest,
+): Promise<DataFolderDeleteOutcome> {
+  return parseDataFolderDeleteOutcome(
+    await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_DELETE, {
+      ...(request.row === null ? {} : { row: request.row }),
+      mode: request.mode,
+      confirmation: request.confirmation,
+      outsideBackups: request.outsideBackups,
+      now: request.now === true,
+      job: request.job,
+    }),
+  );
+}
+
+export async function rpcDataFolderBackupTrees(row: number | null): Promise<string[]> {
+  const raw = await nativeInvokeRaw(
+    MOBILE_ONLY_RPC_COMMANDS.DATA_FOLDER_BACKUP_TREES,
+    row === null ? {} : { row },
+  );
+  const trees = (raw as { trees?: unknown } | null)?.trees;
+  return Array.isArray(trees)
+    ? trees.filter((tree): tree is string => typeof tree === "string")
+    : [];
 }
 
 /** A folder of the data folder list: `null` is Default. */

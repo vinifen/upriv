@@ -54,6 +54,7 @@ function makeHandlers() {
     onOpenVaultInfo: vi.fn(),
     onOpenSettings: vi.fn(),
     onOpenDelete: vi.fn(),
+    onOpenResetWorkspace: vi.fn(),
     onExportVault: vi.fn(),
     onOpenDataFolder: vi.fn(),
     onOpenImportInto: vi.fn(),

@@ -1,6 +1,9 @@
 import type { DataFolderChoice, DataFolderStatus, ListChanges } from "../../domain/folder-lists";
 import type {
   DataFolderApplied,
+  DataFolderDeleteOutcome,
+  DataFolderDeleteProbe,
+  DataFolderDeleteRequest,
   DataFolderListView,
   DataFolderSearchResult,
   DataFolderBootstrapPrefs,
@@ -81,4 +84,10 @@ export interface DataFolderService {
    * `title` is best-effort: desktop usually honors it; Android may ignore it.
    */
   pickFolder(defaultPath?: string | null, title?: string | null): Promise<string | null>;
+
+  /** Strictly read-only summary for the Delete data folder modal (`row: null` is Default). */
+  deleteProbe(row: number | null, rowPath?: string | null): Promise<DataFolderDeleteProbe>;
+
+  /** Delete `.upriv` of `request.row` (`null` is Default) as a job on the Delete lane. */
+  deleteDataFolder(request: DataFolderDeleteRequest): Promise<DataFolderDeleteOutcome>;
 }

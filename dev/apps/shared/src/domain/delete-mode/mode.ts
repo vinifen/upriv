@@ -37,24 +37,27 @@ export const DELETE_MODE_I18N = {
   keys: {
     title: "modal.delete_mode.keys.title",
     description: "modal.delete_mode.keys.description",
+    dataFolder: "modal.delete_mode.keys.data_folder",
     setting: "modal.settings.field.overwrite.keys.description",
     step: "job.step.overwriting_keys",
   },
   none: {
     title: "modal.delete_mode.none.title",
     description: "modal.delete_mode.none.description",
+    dataFolder: "modal.delete_mode.none.data_folder",
     setting: "modal.settings.field.overwrite.none.description",
     step: "job.step.removing",
   },
   all: {
     title: "modal.delete_mode.all.title",
     description: "modal.delete_mode.all.description",
+    dataFolder: "modal.delete_mode.all.data_folder",
     setting: "modal.settings.field.overwrite.all.description",
     step: "job.step.overwriting_all",
   },
 } as const satisfies Record<
   DeleteMode,
-  { title: I18nKey; description: I18nKey; setting: I18nKey; step: I18nKey }
+  { title: I18nKey; description: I18nKey; dataFolder: I18nKey; setting: I18nKey; step: I18nKey }
 >;
 
 /**

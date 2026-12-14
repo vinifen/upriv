@@ -394,7 +394,7 @@ internal object CoreLanes {
     "vault_plain_deletions", "vault_plain_send", "vault_plain_unsend" -> lifecycle
     "vault_change_password", "vault_change_password_finish", "vault_change_kdf",
     "vault_change_storage", "vault_rebuild" -> keys
-    "vault_delete", "backup_delete" -> delete
+    "vault_delete", "backup_delete", "data_folder_delete" -> delete
     "vault_blobs_update" -> blobsUpdate
     "vault_fs_import_os_file", "vault_import_probe",
     "vault_fs_delete", "vault_fs_unclaimed_delete" -> importFiles
@@ -413,7 +413,7 @@ internal object CoreLanes {
     "vault_unlocked_folder_attach", "backup_list",
     "backup_save", "backup_rename", "backup_folder_forget",
     "vault_disk_usage", "data_folder_size", "quarantined_file_list", "import_room",
-    "clipboard_check_expired" -> folder
+    "clipboard_check_expired", "data_folder_delete_probe", "data_folder_backup_trees" -> folder
     "vault_fs_read_range", "vault_fs_read", "vault_fs_list", "vault_fs_stat",
     "vault_fs_search", "vault_fs_problems", "vault_fs_preview_fits",
     "vault_fs_revision", "vault_fs_unclaimed_list", "vault_fs_os_path" -> read

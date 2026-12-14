@@ -61,6 +61,8 @@ function rootService(
     status: unused,
     apply: unused,
     search: unused,
+    deleteProbe: unused,
+    deleteDataFolder: unused,
     suggestedPath: unused,
     pickFolder: unused,
   };

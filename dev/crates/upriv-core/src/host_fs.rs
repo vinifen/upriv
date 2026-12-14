@@ -636,6 +636,40 @@ pub fn is_unreachable(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<DataFolderUnreachable>())
 }
 
+/// Identity of the directory being confirmed. A SAF directory has a document
+/// URI, while its local metadata would describe the app's stand-in directory.
+pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
+    if let Route::Bridge { bridge, rel, .. } = route(path)? {
+        let value = bridge_call(
+            &bridge,
+            "stat",
+            serde_json::json!({"rel":rel, "identity":true}),
+        )?;
+        return value
+            .get("identity")
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+            .map(|id| id.as_bytes().to_vec())
+            .ok_or_else(|| io::Error::other("missing directory identity"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        Ok([meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat())
+    }
+    #[cfg(windows)]
+    {
+        let file = windows_open_attributes(&std::fs::canonicalize(path)?)?;
+        let info = windows_file_info(&file)?;
+        Ok([
+            u64::from(info.volume_serial).to_le_bytes(),
+            info.index.to_le_bytes(),
+        ]
+        .concat())
+    }
+}
+
 fn stat_bridge(bridge: &Bridged, rel: &str) -> io::Result<NodeStat> {
     let value = bridge_call(bridge, "stat", serde_json::json!({ "rel": rel }))?;
     let kind = match value
@@ -2048,11 +2082,20 @@ mod tests {
             match op {
                 "stat" => {
                     self.stats.fetch_add(1, Ordering::Relaxed);
+                    // As the phone's bridge: the document's URI, only when asked.
+                    let with_identity = |mut body: serde_json::Value| {
+                        if value["identity"] == true {
+                            body["identity"] = serde_json::json!(format!("content://test/{rel}"));
+                        }
+                        ok(body)
+                    };
                     match std::fs::symlink_metadata(&path) {
                         Ok(meta) if meta.is_dir() => {
-                            ok(serde_json::json!({ "kind": "dir", "len": 0 }))
+                            with_identity(serde_json::json!({ "kind": "dir", "len": 0 }))
                         }
-                        Ok(meta) => ok(serde_json::json!({ "kind": "file", "len": meta.len() })),
+                        Ok(meta) => {
+                            with_identity(serde_json::json!({ "kind": "file", "len": meta.len() }))
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                             ok(serde_json::json!({ "kind": "missing", "len": 0 }))
                         }
@@ -2269,6 +2312,19 @@ mod tests {
         let error = super::probe_mounted().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(!Path::new(SAF_DATA_FOLDER).exists());
+    }
+
+    #[test]
+    fn a_storage_access_folder_is_known_by_its_document() {
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let data = Mounted::new();
+        std::fs::create_dir(data.root().join(".upriv")).unwrap();
+        let upriv = Path::new(SAF_DATA_FOLDER).join(".upriv");
+        assert_eq!(
+            super::directory_identity(&upriv).unwrap(),
+            b"content://test/.upriv".to_vec()
+        );
+        assert!(super::directory_identity(&Path::new(SAF_DATA_FOLDER).join("gone")).is_err());
     }
 
     #[cfg(unix)]
@@ -2823,6 +2879,7 @@ mode = "encrypted"
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let data = Mounted::new();
         let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
@@ -2851,6 +2908,7 @@ mode = "encrypted"
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let _data = Mounted::new();
         let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
@@ -2874,6 +2932,7 @@ mode = "encrypted"
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let _data = Mounted::new();
         let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();
@@ -2895,6 +2954,7 @@ mode = "encrypted"
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _guard = TEST_MOUNT.lock().unwrap();
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let _data = Mounted::new();
         let root = crate::paths::initialize_data_folder(Path::new(SAF_DATA_FOLDER)).unwrap();
         let job = crate::test_support::test_job_id();

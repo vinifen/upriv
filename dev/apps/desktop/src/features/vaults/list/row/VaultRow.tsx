@@ -57,6 +57,7 @@ interface VaultRowProps {
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
+  onOpenResetWorkspace: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
   onOpenDataFolder: () => void;
   onOpenImportInto: (vaultId: string) => void;
@@ -98,6 +99,7 @@ export function VaultRow({
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
+  onOpenResetWorkspace,
   onExportVault,
   onOpenDataFolder,
   onOpenImportInto,
@@ -268,6 +270,7 @@ export function VaultRow({
           onOpenVaultInfo={onOpenVaultInfo}
           onOpenSettings={onOpenSettings}
           onOpenDelete={onOpenDelete}
+          onOpenResetWorkspace={onOpenResetWorkspace}
           onExportVault={onExportVault}
           onOpenImportInto={onOpenImportInto}
           onOpenFileManager={onOpenFileManager}

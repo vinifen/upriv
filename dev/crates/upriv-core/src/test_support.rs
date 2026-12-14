@@ -8,6 +8,13 @@ use tempfile::TempDir;
 use crate::paths::DataFolder;
 use crate::store::{KdfCost, VaultStorageMode};
 
+/// Export and delete share one process-wide slot. Independent fixtures must
+/// reserve it for the whole test, including assertions about concurrent work.
+pub(crate) fn data_folder_job_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    crate::session::lock_table(&LOCK)
+}
+
 /// 32 MiB and 1 pass: the cheapest unlock effort, for every test that only
 /// needs a vault.
 pub const FAST_KDF: KdfCost = KdfCost::new(32, 1).unwrap();

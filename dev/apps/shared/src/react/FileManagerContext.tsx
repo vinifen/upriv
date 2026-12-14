@@ -8,11 +8,15 @@ import {
   type ReactNode,
 } from "react";
 import {
+  createDefaultWorkspaceState,
   createFileManagerStore,
   fileManagerShell,
   isVaultFileManagerRetained,
-  persistWorkspaceSnapshot,
+  serializedLayoutSnapshot,
+  serializeWorkspaceSnapshot,
   sameFileManagerShell,
+  UPRIV_WORKSPACE_PATH,
+  workspaceSnapshotFromState,
   type FileManagerEntry,
   type FileManagerShell,
   type FileManagerState,
@@ -22,6 +26,20 @@ import {
   type VaultWorkspaceAction,
   type VaultWorkspaceState,
 } from "@upriv/shared";
+
+/** Serialized JSON of a default workspace layout, written directly by Reset workspace. */
+export const DEFAULT_WORKSPACE_SNAPSHOT_RAW = serializeWorkspaceSnapshot(
+  workspaceSnapshotFromState(createDefaultWorkspaceState()),
+);
+
+export interface WriteLayoutOptions {
+  /** Skip the write when this vault's `layoutGeneration` changed after scheduling. */
+  expectedGeneration?: number;
+  /** Skip the write when the serialized bytes match `current`, and update `current` on success. */
+  lastWrittenRef?: { current: string | null };
+  /** Optional filesystem adapter override (used by isolated hook tests). */
+  fs?: Pick<VaultFileSystemService, "statPaths" | "setFileContent">;
+}
 
 /**
  * File-manager sessions and their actions. The object never changes, so
@@ -40,9 +58,26 @@ export interface FileManagerController {
   dismiss: (vaultId: string) => void;
   /**
    * Flush layout into the open session: the file manager's own, or the write
-   * a dismiss started. Await this before `vault_close`.
+   * a dismiss or reset started. Await this before `vault_close`.
    */
   flushWorkspaceSnapshot: (vaultId: string) => Promise<void>;
+  /**
+   * Serialize and write `workspace` into `/.upriv-workspace.json` on `vaultId`'s
+   * per-vault write chain, skipping when layout writes are held or superseded
+   * by a reset.
+   */
+  writeLayoutSnapshot: (
+    vaultId: string,
+    workspace: VaultWorkspaceState,
+    options?: WriteLayoutOptions,
+  ) => Promise<void>;
+  /**
+   * Write the default workspace layout into `vaultId`'s open session on its
+   * serialized write chain, then reset the in-memory workspace entry (keeping
+   * its surface, `treeRevision`, and session path marks) and bump
+   * `layoutGeneration`.
+   */
+  resetWorkspace: (vaultId: string) => Promise<boolean>;
   /**
    * The file manager of `vaultId` puts what its workspace does not hold yet
    * (where a player is) into it with `flush`, run right before a dismiss or a
@@ -55,6 +90,8 @@ export interface FileManagerController {
    * file manager says so once.
    */
   holdLayout: (vaultId: string) => boolean;
+  /** True when a newer Upriv wrote `vaultId`'s layout file in this open session. */
+  isLayoutHeld: (vaultId: string) => boolean;
   /** A completed read permits writes unless this session already found a newer layout. */
   allowLayout: (vaultId: string) => boolean;
   /**
@@ -89,8 +126,10 @@ export function FileManagerProvider({
   children: ReactNode;
 }) {
   const [store] = useState(() => createFileManagerStore());
-  /** Layout writes by vault, so a close right after a dismiss waits for its write. */
-  const [layoutWrites] = useState(() => new Map<string, Promise<void>>());
+  /** Serialized layout write chain per vault (`dismiss`, `flush`, debounced writes, and `resetWorkspace`). */
+  const [layoutChains] = useState(() => new Map<string, Promise<void>>());
+  /** Monotonic per-vault reset counter so writes queued before a reset never overwrite it. */
+  const [resetCounts] = useState(() => new Map<string, number>());
   const [layoutFlushes] = useState(() => new Map<string, () => void>());
   /** A dismiss or close can arrive before the first layout read finishes. */
   const [layoutAccess] = useState(() => new Map<string, "writable" | "held">());
@@ -99,20 +138,62 @@ export function FileManagerProvider({
 
   const controller = useMemo<FileManagerController>(() => {
     const getEntry = (vaultId: string) => store.getState().entries[vaultId] ?? null;
-    const writeLayout = (vaultId: string, workspace: VaultWorkspaceState): Promise<void> => {
-      if (layoutAccess.get(vaultId) !== "writable") return Promise.resolve();
-      const write = persistWorkspaceSnapshot(fs, vaultId, workspace).then(
+
+    const enqueueLayoutWrite = <T,>(vaultId: string, task: () => Promise<T>): Promise<T> => {
+      const previous = layoutChains.get(vaultId) ?? Promise.resolve();
+      const run = previous.then(task, task);
+      const tail = run.then(
         () => undefined,
-        () => {
-          // Close must still run. Layout is also written while open, once edits pause.
-        },
+        () => undefined,
       );
-      layoutWrites.set(vaultId, write);
-      void write.finally(() => {
-        if (layoutWrites.get(vaultId) === write) layoutWrites.delete(vaultId);
+      layoutChains.set(vaultId, tail);
+      void tail.finally(() => {
+        if (layoutChains.get(vaultId) === tail) layoutChains.delete(vaultId);
       });
-      return write;
+      return run;
     };
+
+    const writeLayout = (
+      vaultId: string,
+      workspace: VaultWorkspaceState,
+      options?: WriteLayoutOptions & { bypassWritableCheck?: boolean; swallowErrors?: boolean },
+    ): Promise<void> => {
+      if (!options?.bypassWritableCheck && layoutAccess.get(vaultId) !== "writable") {
+        return Promise.resolve();
+      }
+      const startResetCount = resetCounts.get(vaultId) ?? 0;
+      const expectedGeneration = options?.expectedGeneration;
+      const targetFs = options?.fs ?? fs;
+      const queued = enqueueLayoutWrite(vaultId, async () => {
+        if (layoutAccess.get(vaultId) === "held") return;
+        if (!options?.bypassWritableCheck && layoutAccess.get(vaultId) !== "writable") return;
+        if ((resetCounts.get(vaultId) ?? 0) !== startResetCount) return;
+        if (expectedGeneration !== undefined) {
+          const current = getEntry(vaultId);
+          if (current && current.layoutGeneration !== expectedGeneration) return;
+        }
+        const raw = await serializedLayoutSnapshot(targetFs, vaultId, workspace);
+        if (layoutAccess.get(vaultId) === "held") return;
+        if ((resetCounts.get(vaultId) ?? 0) !== startResetCount) return;
+        if (expectedGeneration !== undefined) {
+          const current = getEntry(vaultId);
+          if (current && current.layoutGeneration !== expectedGeneration) return;
+        }
+        if (options?.lastWrittenRef && options.lastWrittenRef.current === raw) return;
+        await targetFs.setFileContent(vaultId, UPRIV_WORKSPACE_PATH, raw);
+        if (options?.lastWrittenRef) options.lastWrittenRef.current = raw;
+      });
+      if (options?.swallowErrors) {
+        return queued.then(
+          () => undefined,
+          () => {
+            // Close must still run. Layout is also written while open, once edits pause.
+          },
+        );
+      }
+      return queued;
+    };
+
     return {
       getState: store.getState,
       getEntry,
@@ -124,14 +205,44 @@ export function FileManagerProvider({
       dismiss(vaultId) {
         layoutFlushes.get(vaultId)?.();
         const entry = getEntry(vaultId);
-        if (entry) void writeLayout(vaultId, entry.workspace);
-        if (layoutAccess.get(vaultId) === "writable") layoutAccess.delete(vaultId);
+        const writable = layoutAccess.get(vaultId) === "writable";
+        if (writable) layoutAccess.delete(vaultId);
+        if (entry && writable) {
+          void writeLayout(vaultId, entry.workspace, {
+            bypassWritableCheck: true,
+            expectedGeneration: entry.layoutGeneration,
+            swallowErrors: true,
+          });
+        }
         store.dispatch({ type: "dismiss", vaultId });
       },
       async flushWorkspaceSnapshot(vaultId) {
         layoutFlushes.get(vaultId)?.();
         const entry = getEntry(vaultId);
-        await (entry ? writeLayout(vaultId, entry.workspace) : layoutWrites.get(vaultId));
+        if (entry && layoutAccess.get(vaultId) === "writable") {
+          await writeLayout(vaultId, entry.workspace, {
+            expectedGeneration: entry.layoutGeneration,
+            swallowErrors: true,
+          });
+          return;
+        }
+        await (layoutChains.get(vaultId) ?? Promise.resolve());
+      },
+      writeLayoutSnapshot(vaultId, workspace, options) {
+        return writeLayout(vaultId, workspace, options);
+      },
+      async resetWorkspace(vaultId) {
+        return enqueueLayoutWrite(vaultId, async () => {
+          if (layoutAccess.get(vaultId) === "held" || getEntry(vaultId)?.importInFlight)
+            return false;
+          await fs.setFileContent(vaultId, UPRIV_WORKSPACE_PATH, DEFAULT_WORKSPACE_SNAPSHOT_RAW);
+          resetCounts.set(vaultId, (resetCounts.get(vaultId) ?? 0) + 1);
+          if (getEntry(vaultId)) {
+            layoutAccess.set(vaultId, "writable");
+            store.dispatch({ type: "reset_workspace", vaultId });
+          }
+          return true;
+        });
       },
       handleLayoutFlush(vaultId, flush) {
         layoutFlushes.set(vaultId, flush);
@@ -143,6 +254,9 @@ export function FileManagerProvider({
         if (layoutAccess.get(vaultId) === "held") return false;
         layoutAccess.set(vaultId, "held");
         return true;
+      },
+      isLayoutHeld(vaultId) {
+        return layoutAccess.get(vaultId) === "held";
       },
       allowLayout(vaultId) {
         if (layoutAccess.get(vaultId) === "held") return false;
@@ -176,6 +290,7 @@ export function FileManagerProvider({
       purgeForVaultClose(vaultId) {
         fs.resetSession(vaultId);
         layoutAccess.delete(vaultId);
+        resetCounts.delete(vaultId);
         store.dispatch({ type: "purge_for_vault_close", vaultId });
       },
       syncWithVaultList(vaults) {
@@ -184,6 +299,9 @@ export function FileManagerProvider({
         );
         for (const vaultId of layoutAccess.keys()) {
           if (!openIds.has(vaultId)) layoutAccess.delete(vaultId);
+        }
+        for (const vaultId of resetCounts.keys()) {
+          if (!openIds.has(vaultId)) resetCounts.delete(vaultId);
         }
         for (const vaultId of store.getState().order) {
           if (!openIds.has(vaultId)) {

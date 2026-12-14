@@ -330,9 +330,15 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         }
     }
     // Checked again before anything is written: an entry named `.upriv` that
-    // is not a folder is not Upriv's, and nothing is made beside it.
-    if inspect_data_folder_at(&folder) == DataFolderContent::Unrecognized {
-        return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
+    // is not a folder is not Upriv's, and a marked folder is mid-delete.
+    match inspect_data_folder_at(&folder) {
+        DataFolderContent::Unrecognized => {
+            return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
+        }
+        DataFolderContent::Deleting => {
+            return Err(UprivError::DataFolderDeleting(folder.join(".upriv")));
+        }
+        _ => {}
     }
     let private_root = match &request.adopt_private {
         Some(job) => Some(adopt_private_root(&home, &folder, job)?),
@@ -519,7 +525,7 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
 fn wait_until_root_idle(job: &Job, ended: &mut Vec<String>) -> Result<()> {
     loop {
         *ended = end_lost_sessions();
-        if !lost_work_runs() {
+        if !lost_work_runs() && !crate::session::is_data_folder_delete_running() {
             return Ok(());
         }
         if job.is_stopped() {

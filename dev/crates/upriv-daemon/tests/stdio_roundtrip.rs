@@ -965,3 +965,53 @@ fn stdio_an_open_waiting_for_another_process_leaves_other_vaults_free() {
     child.kill().expect("kill daemon");
     child.wait().expect("wait on daemon");
 }
+
+/// Deleting the active folder requires the entire process to be idle.
+#[test]
+fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
+    use serde_json::{json, Value};
+    let home = tempfile::tempdir().unwrap();
+    let root = upriv_core::initialize_data_folder(home.path()).unwrap();
+    let anchor = home.path().to_str().unwrap();
+    let mut child = spawn_daemon_with_env(&[
+        ("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", anchor),
+        ("UPRIV_DISTRIBUTION", "portable"),
+        ("UPRIV_DATA_FOLDER", ""),
+    ]);
+    let lines = stdout_lines(child.stdout.take().unwrap());
+    let mut stdin = child.stdin.take().unwrap();
+    let _ready = next_answer(&lines);
+    let _event = next_answer(&lines);
+    let mut call = |id: u32, method: &str, params: Value| {
+        let request = json!({"type":"request","id":id,"method":method,"params":params});
+        writeln!(stdin, "{request}").unwrap();
+        stdin.flush().unwrap();
+        let answer = next_answer(&lines);
+        assert_eq!(answer["id"], id, "{answer}");
+        assert_eq!(answer["ok"], true, "{answer}");
+        answer["result"].clone()
+    };
+    let bootstrap = json!({"bootstrap":{"locale":"en"}});
+    let found = call(1, "data_folder_resolve", bootstrap.clone());
+    assert_eq!(found["source"], "default");
+    assert_eq!(found["rootPath"], root.root().to_str().unwrap());
+    let probe = call(2, "data_folder_delete_probe", json!({}));
+    assert_eq!(probe["inUse"], true);
+    assert_eq!(probe["vaults"], 0);
+    let deleted = call(
+        3,
+        "data_folder_delete",
+        json!({"confirmation":probe["confirmation"],"mode":"keys","outsideBackups":false,"job":"delete-default"}),
+    );
+    assert_eq!(deleted["inUse"], true);
+    assert!(!home.path().join(".upriv").exists());
+    assert_eq!(
+        call(4, "data_folder_resolve", bootstrap.clone())["status"],
+        "needs_setup"
+    );
+    assert!(!home.path().join(".upriv").exists());
+    call(5, "data_folder_apply", bootstrap);
+    assert!(home.path().join(".upriv/settings.toml").is_file());
+    child.kill().unwrap();
+    child.wait().unwrap();
+}

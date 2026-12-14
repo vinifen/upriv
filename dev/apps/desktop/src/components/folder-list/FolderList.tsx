@@ -67,8 +67,8 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** Another option of the window is chosen: no radio of the list shows checked. */
   noneChecked?: boolean;
-  /** A row's status line, by its path. */
-  renderStatus?: (path: string) => ReactNode;
+  /** A row's status line, by its path and row. */
+  renderStatus?: (path: string, row: FolderRow) => ReactNode;
   /** The selected choice misses a step the caller checks (a data folder that does not answer). */
   selectionAttention?: boolean;
   /**
@@ -97,6 +97,8 @@ export interface FolderListProps<F extends string> {
    * yet (a vault being created).
    */
   markUnsaved?: boolean;
+  /** Extra ⋯ menu items for this device's choices (shown after Delete from the list on rows, or in a ⋯ menu on fixed choices). */
+  choiceActions?: (choice: Selection<F>) => DropdownMenuItem[];
   /** Where the folder picker starts. */
   pickStart?: string | null;
   pickFolder: (start: string | null) => Promise<string | null>;
@@ -144,6 +146,7 @@ export function FolderList<F extends string>({
   confirmDelete,
   rowInUse,
   markUnsaved = true,
+  choiceActions,
   pickStart = null,
   pickFolder,
   onChange,
@@ -245,6 +248,7 @@ export function FolderList<F extends string>({
         description: held ? t("folder_list.row.in_use") : undefined,
         onSelect: () => (question ? setAsking(row.number) : remove(row)),
       },
+      ...(choiceActions?.(row.number) ?? []),
     ];
   };
 
@@ -272,31 +276,50 @@ export function FolderList<F extends string>({
       <div role="radiogroup" aria-label={label} className="grid gap-2">
         {fixed.map((option) => {
           const checked = selected === option.choice;
+          const fixedItems = choiceActions?.(option.choice) ?? [];
+          const radioLabel = (
+            <label
+              className={[
+                "flex gap-2.5 sm:gap-3",
+                fixedItems.length > 0 ? "min-w-0 flex-1" : "",
+                cursor,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <input
+                type="radio"
+                name={radioName}
+                checked={checked}
+                disabled={locked}
+                onChange={() => select(option.choice)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+              />
+              <RowText
+                title={option.title}
+                badges={
+                  <>
+                    {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
+                    {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
+                  </>
+                }
+                description={option.description}
+                folder={option.folder}
+              >
+                {option.status}
+              </RowText>
+            </label>
+          );
           return (
             <div key={option.choice} className={rowCardClass(checked, attention(checked, false))}>
-              <label className={["flex gap-2.5 sm:gap-3", cursor].join(" ")}>
-                <input
-                  type="radio"
-                  name={radioName}
-                  checked={checked}
-                  disabled={locked}
-                  onChange={() => select(option.choice)}
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
-                />
-                <RowText
-                  title={option.title}
-                  badges={
-                    <>
-                      {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
-                      {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
-                    </>
-                  }
-                  description={option.description}
-                  folder={option.folder}
-                >
-                  {option.status}
-                </RowText>
-              </label>
+              {fixedItems.length > 0 ? (
+                <div className="flex items-center gap-2">
+                  {radioLabel}
+                  <RowMenu name={option.title} items={fixedItems} />
+                </div>
+              ) : (
+                radioLabel
+              )}
               {checked && selectedFooter ? (
                 <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{selectedFooter}</div>
               ) : null}
@@ -340,7 +363,7 @@ export function FolderList<F extends string>({
                         {t(problemKey(problem))}
                       </span>
                     ) : shown ? (
-                      renderStatus?.(row.path)
+                      renderStatus?.(row.path, row)
                     ) : null}
                   </RowText>
                 </label>

@@ -37,11 +37,16 @@ function secondsIn(seconds: number): number {
 export function useMediaPositions(
   workspace: Pick<VaultWorkspaceState, "openTabs" | "fileStates">,
   dispatch: (action: VaultWorkspaceAction) => void,
+  layoutGeneration = 0,
 ) {
   const kept = useRef(new Map<string, KeptPosition>());
   // Read during render, so a player mounted by this render starts where the workspace has it.
   const latest = useRef({ workspace, dispatch });
   latest.current = { workspace, dispatch };
+
+  useEffect(() => {
+    kept.current.clear();
+  }, [layoutGeneration]);
 
   useEffect(() => {
     const open = new Set(workspace.openTabs);
@@ -66,10 +71,9 @@ export function useMediaPositions(
 
   const keepMediaPosition = useCallback(
     (path: string, stamp: string, seconds: number) => {
-      const saved =
-        kept.current.get(path)?.saved ??
-        latest.current.workspace.fileStates[path]?.mediaPosition ??
-        0;
+      const { workspace: now } = latest.current;
+      if (!now.openTabs.includes(path) && now.fileStates[path] === undefined) return;
+      const saved = kept.current.get(path)?.saved ?? now.fileStates[path]?.mediaPosition ?? 0;
       const position = { stamp, seconds: secondsIn(seconds), saved };
       kept.current.set(path, position);
       const whole = Math.floor(position.seconds);

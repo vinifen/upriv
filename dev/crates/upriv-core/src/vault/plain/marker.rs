@@ -27,7 +27,7 @@ fn first_format_version() -> u32 {
 /// ([`is_too_new`]).
 #[derive(Debug, thiserror::Error)]
 #[error("marker written by a newer Upriv")]
-struct MarkerTooNew;
+struct MarkerTooNew(u64);
 
 /// True when `error`, from [`read`], is a marker a newer Upriv wrote.
 pub(super) fn is_too_new(error: &io::Error) -> bool {
@@ -88,6 +88,23 @@ impl Marker {
 /// [`is_too_new`] tells when a newer Upriv wrote it. Its `format_version`
 /// reads first: missing is 1, any other value but 1 is no marker.
 pub(super) fn read(folder: &Path) -> io::Result<Option<Marker>> {
+    let result = read_quiet(folder);
+    if let Err(error) = &result {
+        if let Some(newer) = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<MarkerTooNew>())
+        {
+            crate::config::too_new::log_met(
+                FileKind::Marker,
+                Some(&folder.join(MARKER_NAME)),
+                newer.0,
+            );
+        }
+    }
+    result
+}
+
+pub(super) fn read_quiet(folder: &Path) -> io::Result<Option<Marker>> {
     let path = folder.join(MARKER_NAME);
     let mut file = match disk::open_for_import(&path) {
         Ok(file) => file,
@@ -109,8 +126,10 @@ pub(super) fn read(folder: &Path) -> io::Result<Option<Marker>> {
     match Version::of_json(&value, MARKER_FORMAT_VERSION) {
         Version::Readable => {}
         Version::TooNew(format_version) => {
-            crate::config::too_new::log_met(FileKind::Marker, Some(&path), format_version);
-            return Err(io::Error::new(io::ErrorKind::InvalidData, MarkerTooNew));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                MarkerTooNew(format_version),
+            ));
         }
         Version::Unreadable => {
             return Err(io::Error::new(

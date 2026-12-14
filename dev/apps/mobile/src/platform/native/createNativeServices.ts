@@ -6,13 +6,22 @@ import type {
   LogService,
   DataFolderService,
 } from "@upriv/shared";
-import { isSafContentUri, newJobId, normalizeAppSettings } from "@upriv/shared";
+import {
+  DATA_FOLDER_ERROR_CODES,
+  RpcError,
+  isSafContentUri,
+  newJobId,
+  normalizeAppSettings,
+} from "@upriv/shared";
 import {
   rpcDeviceRename,
   rpcFolderPathPreview,
   rpcAppSettingsGet,
   rpcAppSettingsSave,
   rpcDataFolderApply,
+  rpcDataFolderBackupTrees,
+  rpcDataFolderDelete,
+  rpcDataFolderDeleteProbe,
   rpcDataFolderList,
   rpcDataFolderSize,
   rpcDataFolderSearch,
@@ -124,6 +133,54 @@ function createNativeDataFolderService(): DataFolderService {
   /** The tree the data folder root serves, for a found data folder's path. */
   const shownRoot = (rootPath: string) => mountedDataFolder()?.tree ?? rootPath;
 
+  const resolveRowUri = async (row: number, rowPath?: string | null): Promise<string | null> => {
+    const trimmed = rowPath?.trim() ?? "";
+    if (isSafContentUri(trimmed)) return trimmed;
+    const view = await rpcDataFolderList();
+    const deviceId = await phoneDeviceId();
+    const path = deviceId
+      ? (view.groups[deviceId]?.rows.find((candidate) => candidate.number === row)?.path.trim() ??
+        "")
+      : "";
+    return isSafContentUri(path) ? path : null;
+  };
+
+  /** Default uses the shared root only when it is free or already serves Documents. */
+  async function withDeleteTarget<T>(
+    row: number | null,
+    rowPath: string | null | undefined,
+    run: (uri: string | null) => Promise<T>,
+  ): Promise<T> {
+    if (row !== null) {
+      const uri = await resolveRowUri(row, rowPath);
+      if (uri) mountForDelete(uri);
+      return run(uri);
+    }
+    const previous = mountedDataFolder();
+    if (previous?.kind === "row") {
+      throw new RpcError(DATA_FOLDER_ERROR_CODES.UNAVAILABLE, "A row uses the data folder root");
+    }
+    const grant = safDocumentsGrant();
+    if (!grant) {
+      throw new RpcError(DATA_FOLDER_ERROR_CODES.NOT_FOUND, "Default data folder grant is missing");
+    }
+    if (previous?.tree === grant) return run(null);
+    mountSafRoot(grant);
+    try {
+      return await run(null);
+    } finally {
+      restoreDataFolder(previous);
+    }
+  }
+
+  function mountForDelete(uri: string) {
+    try {
+      mountTree(uri);
+    } catch {
+      // Core reports unreachable data folders and counts skipped backups.
+    }
+  }
+
   return {
     async resolve(options) {
       await mountSelectedDataFolder();
@@ -182,6 +239,33 @@ function createNativeDataFolderService(): DataFolderService {
       await mountDeviceTrees();
       mountDefaultForSearch();
       return rpcDataFolderSearch(job);
+    },
+
+    deleteProbe(row, rowPath) {
+      return withDeleteTarget(row, rowPath, () => rpcDataFolderDeleteProbe(row));
+    },
+
+    deleteDataFolder(request) {
+      return withDeleteTarget(request.row, request.rowPath, async (uri) => {
+        if (request.outsideBackups) {
+          const trees = await rpcDataFolderBackupTrees(request.row).catch(() => []);
+          for (const tree of trees) {
+            if (isSafContentUri(tree)) mountForDelete(tree);
+          }
+        }
+        const outcome = await rpcDataFolderDelete(request);
+        if (outcome.inUse || (uri !== null && mountedDataFolder()?.tree === uri)) {
+          unmountDataFolder();
+        }
+        // Release a grant only after confirming no remaining row needs it.
+        try {
+          await mountDeviceTrees();
+          if (uri) nativePickedTrees.forget(uri);
+        } catch {
+          // A failed grant refresh cannot undo a completed delete.
+        }
+        return outcome;
+      });
     },
 
     async suggestedPath() {

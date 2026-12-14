@@ -97,6 +97,7 @@ interface VaultListProps {
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
+  onOpenResetWorkspace: (vaultId: string) => void;
   onOpenGroupSettings: (groupId: string) => void;
   onOpenGroupDelete: (groupId: string) => void;
   onToggleGroupCollapsed: (groupId: string) => void;
@@ -139,6 +140,7 @@ export function VaultList({
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
+  onOpenResetWorkspace,
   onOpenGroupSettings,
   onOpenGroupDelete,
   onToggleGroupCollapsed,
@@ -294,6 +296,7 @@ export function VaultList({
         onOpenVaultInfo={onOpenVaultInfo}
         onOpenSettings={onOpenSettings}
         onOpenDelete={onOpenDelete}
+        onOpenResetWorkspace={onOpenResetWorkspace}
         onExportVault={onExportVault}
         onOpenDataFolder={onOpenDataFolder}
         onOpenImportInto={onOpenImportInto}
@@ -418,6 +421,7 @@ export function VaultList({
               onOpenVaultInfo={onOpenVaultInfo}
               onOpenSettings={onOpenSettings}
               onOpenDelete={onOpenDelete}
+              onOpenResetWorkspace={onOpenResetWorkspace}
               onExportVault={onExportVault}
               onOpenDataFolder={onOpenDataFolder}
               onOpenImportInto={onOpenImportInto}
@@ -489,6 +493,7 @@ export function VaultList({
                       onOpenVaultInfo={onOpenVaultInfo}
                       onOpenSettings={onOpenSettings}
                       onOpenDelete={onOpenDelete}
+                      onOpenResetWorkspace={onOpenResetWorkspace}
                       onExportVault={onExportVault}
                       onOpenDataFolder={onOpenDataFolder}
                       onOpenImportInto={onOpenImportInto}

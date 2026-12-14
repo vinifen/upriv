@@ -367,7 +367,7 @@ export function DataFolderGate({ children }: DataFolderGateProps) {
           </p>
         </Modal>
       ) : null}
-      <Toast toast={toast} onDismiss={dismissToast} className="z-[220]" />
+      <Toast toast={toast} onDismiss={dismissToast} className="z-[230]" />
     </>
   );
 }

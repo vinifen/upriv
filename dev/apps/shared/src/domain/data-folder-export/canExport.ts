@@ -32,6 +32,51 @@ export function dataFolderCanExport(
   return !listHasVaultBlockingDataFolderChange(vaults, pipeline);
 }
 
+/** Extra process-wide work that blocks deleting the data folder in use (or any folder on a phone). */
+export interface DataFolderDeleteBusyState {
+  backupExporting?: boolean;
+  dataFolderExporting?: boolean;
+  dataFolderDeleting?: boolean;
+  fileManagerImporting?: boolean;
+  deleteQueueBusy?: boolean;
+}
+
+/**
+ * Deleting the active data folder (or any data folder on Android) requires
+ * every vault closed or in recovery, no pipeline/row work, no backup or data
+ * folder export, no file manager import, and an empty delete queue.
+ */
+export function dataFolderCanDeleteInUse(
+  vaults: readonly VaultRow[],
+  pipeline: VaultPipelineListStatus = {},
+  busy: DataFolderDeleteBusyState = {},
+): boolean {
+  if (
+    busy.backupExporting ||
+    busy.dataFolderExporting ||
+    busy.dataFolderDeleting ||
+    busy.fileManagerImporting ||
+    busy.deleteQueueBusy
+  ) {
+    return false;
+  }
+  const extraWork = [
+    pipeline.exportingVaultIds,
+    pipeline.backingUpVaultIds,
+    pipeline.backupJobVaultIds,
+    pipeline.backupExportVaultIds,
+    pipeline.importIntoVaultIds,
+    pipeline.recoveringVaultIds,
+    pipeline.passwordChangeVaultIds,
+    pipeline.kdfChangeVaultIds,
+    pipeline.storageChangeVaultIds,
+    pipeline.deletingVaultIds,
+    pipeline.deletingBackupsVaultIds,
+  ];
+  if (extraWork.some((ids) => (ids?.length ?? 0) > 0)) return false;
+  return dataFolderCanExport(vaults, pipeline);
+}
+
 /** The step Export a copy still needs, first one first. */
 export type DataFolderExportPending = ExportFolderIssue | "name";
 

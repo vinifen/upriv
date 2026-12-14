@@ -236,6 +236,9 @@ pub fn handle_rpc(req: RpcRequest) -> RpcResponse {
         "backup_write" => vault_ops::backup_write(req.params),
         "backup_export" => vault_ops::backup_export(req.params),
         "data_folder_export" => data_folder_ops::export(req.params),
+        "data_folder_delete_probe" => data_folder_ops::delete_probe(req.params),
+        "data_folder_delete" => data_folder_ops::delete(req.params),
+        "data_folder_backup_trees" => data_folder_ops::backup_trees(req.params),
         "job_status" => job_ops::status(req.params),
         "job_stop" => job_ops::stop(req.params),
         "job_skip_backup" => job_ops::skip_backup(req.params),
@@ -411,7 +414,11 @@ fn leave_lost_data_folder() -> Vec<String> {
 }
 
 fn fail_loud_data_folder_resolve(error: upriv_core::UprivError) -> RpcResponse {
-    if matches!(error, upriv_core::UprivError::DataFolderNotFound(_)) {
+    if matches!(
+        error,
+        upriv_core::UprivError::DataFolderNotFound(_)
+            | upriv_core::UprivError::DataFolderDeleting(_)
+    ) {
         leave_no_data_folder();
     }
     map_core_err(error)
@@ -1735,6 +1742,18 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::DataFolderUnrecognized(p) => {
             ("data_folder_unrecognized", Some(p.as_path()))
         }
+        upriv_core::UprivError::DataFolderDeleting(p) => {
+            ("data_folder_deleting", Some(p.as_path()))
+        }
+        upriv_core::UprivError::DataFolderExplicit => ("data_folder_explicit", None),
+        upriv_core::UprivError::DataFolderDeleteChanged => ("data_folder_delete_changed", None),
+        upriv_core::UprivError::DataFolderDeleteBusy => ("data_folder_delete_busy", None),
+        upriv_core::UprivError::DataFolderDeleteRefused { .. } => {
+            ("data_folder_delete_refused", None)
+        }
+        upriv_core::UprivError::DataFolderDeleteIncomplete { .. } => {
+            ("data_folder_delete_incomplete", None)
+        }
         upriv_core::UprivError::FileTooNew { .. } => ("file_too_new", None),
         upriv_core::UprivError::DataFolderUnavailable(_) => ("data_folder_unavailable", None),
         upriv_core::UprivError::DataFolderSwitchBusy => ("data_folder_switch_busy", None),
@@ -1956,6 +1975,12 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
         upriv_core::UprivError::BackupUnavailable(reason)
         | upriv_core::UprivError::DataFolderUnavailable(reason) => {
             Some(json!({ "reason": reason.as_str() }))
+        }
+        upriv_core::UprivError::DataFolderDeleteRefused { vault, reason } => {
+            Some(json!({ "vault": vault, "reason": reason.as_str() }))
+        }
+        upriv_core::UprivError::DataFolderDeleteIncomplete { left } => {
+            Some(json!({ "left": left }))
         }
         _ => path.and_then(|p| p.to_str().map(|s| json!({ "path": s }))),
     };
@@ -2361,6 +2386,9 @@ mod contract_tests {
         "backup_write",
         "backup_export",
         "data_folder_export",
+        "data_folder_delete_probe",
+        "data_folder_delete",
+        "data_folder_backup_trees",
         "job_status",
         "job_stop",
         "job_skip_backup",
@@ -2512,6 +2540,7 @@ mod contract_tests {
                 "data_folder_export",
                 json!({ "destDir": "/media/usb", "name": "copy" }),
             ),
+            ("data_folder_delete", json!({ "mode": "keys" })),
             ("data_folder_search", json!({})),
         ] {
             assert_eq!(

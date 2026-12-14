@@ -16,7 +16,7 @@ pub use load_save::{
     current_password_settings, discover_bootstrap_root, load_app_settings, load_app_settings_at,
     save_app_settings_at, save_app_settings_session,
 };
-pub(crate) use toml::serialize_settings_toml_str;
+pub(crate) use toml::{read_settings_readonly, serialize_settings_toml_str};
 pub use types::{
     AppSectionSettings, AppSettings, LoadedAppSettings, LoggingSettings, PasswordSettings,
     UiSettings,

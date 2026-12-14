@@ -4,6 +4,7 @@ import {
   AppSettingsProvider,
   SettingsPersistErrorToast,
   DataFolderGate,
+  MobileDataFolderDeleteProvider,
 } from "@/features/system/settings";
 import { FileManagerProvider } from "@/features/vaults/file-manager";
 import { DropdownOverlayProvider } from "@/components/ui/DropdownOverlayHost";
@@ -81,9 +82,11 @@ export function AppProviders({ children }: AppProvidersProps) {
       <AppSettingsProvider>
         <ThemeProvider>
           <DropdownOverlayProvider>
-            <DataFolderGate>
-              <FileManagerProvider>{children}</FileManagerProvider>
-            </DataFolderGate>
+            <MobileDataFolderDeleteProvider>
+              <DataFolderGate>
+                <FileManagerProvider>{children}</FileManagerProvider>
+              </DataFolderGate>
+            </MobileDataFolderDeleteProvider>
           </DropdownOverlayProvider>
           <SettingsPersistErrorToast />
         </ThemeProvider>

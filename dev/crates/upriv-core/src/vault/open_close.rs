@@ -1501,6 +1501,7 @@ mode = "encrypted"
     /// still holds it, and goes through once it lets go.
     #[test]
     fn closed_vault_work_refuses_while_the_previous_core_holds_the_vault() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         fn locked<T>(result: Result<T>) -> bool {
             matches!(result, Err(UprivError::VaultOpenElsewhere(_)))
         }

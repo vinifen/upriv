@@ -16,6 +16,8 @@ export interface FileManagerEntry {
   workspace: VaultWorkspaceState;
   /** True while an OS/in-app import session is still writing. RAM-only. */
   importInFlight: boolean;
+  /** Bumped by `reset_workspace` so stale hydration or debounced writes are dropped. */
+  layoutGeneration: number;
 }
 
 export interface FileManagerState {
@@ -34,7 +36,8 @@ export type FileManagerAction =
   | { type: "purge_for_vault_close"; vaultId: string }
   | { type: "sync_with_vault_list"; vaults: readonly VaultRow[] }
   | { type: "workspace"; vaultId: string; action: VaultWorkspaceAction }
-  | { type: "set_import_in_flight"; vaultId: string; inFlight: boolean };
+  | { type: "set_import_in_flight"; vaultId: string; inFlight: boolean }
+  | { type: "reset_workspace"; vaultId: string };
 
 export type FileManagerDismissIntent = "import_in_progress" | "unsaved" | "dismiss";
 
@@ -112,6 +115,7 @@ export function fileManagerReducer(
         surface: "maximized",
         workspace: existing?.workspace ?? createDefaultWorkspaceState(),
         importInFlight: existing?.importInFlight ?? false,
+        layoutGeneration: existing?.layoutGeneration ?? 0,
       };
 
       return {
@@ -179,6 +183,27 @@ export function fileManagerReducer(
         entries: {
           ...state.entries,
           [action.vaultId]: { ...existing, importInFlight: action.inFlight },
+        },
+      };
+    }
+    case "reset_workspace": {
+      const existing = state.entries[action.vaultId];
+      if (!existing) return state;
+      const defaults = createDefaultWorkspaceState();
+      return {
+        ...state,
+        entries: {
+          ...state.entries,
+          [action.vaultId]: {
+            ...existing,
+            layoutGeneration: existing.layoutGeneration + 1,
+            workspace: {
+              ...defaults,
+              treeRevision: existing.workspace.treeRevision,
+              sessionCreatedPaths: existing.workspace.sessionCreatedPaths,
+              sessionModifiedPaths: existing.workspace.sessionModifiedPaths,
+            },
+          },
         },
       };
     }

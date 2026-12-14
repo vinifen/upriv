@@ -144,15 +144,42 @@ pub(super) fn backup_marker(dir: &Path) -> Result<Option<String>> {
 }
 
 pub(super) fn create_backup_marker(dir: &Path) -> Result<String> {
-    use std::io::Write;
     let marker = uuid::Uuid::new_v4().simple().to_string();
+    write_marker(dir, &marker)?;
+    Ok(marker)
+}
+
+fn write_marker(dir: &Path, marker: &str) -> std::io::Result<()> {
+    use std::io::Write;
     let mut f = crate::host_fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(dir.join(MARKER))?;
     f.write_all(marker.as_bytes())?;
-    f.sync_all()?;
-    Ok(marker)
+    f.sync_all()
+}
+
+/// Remove a backup folder that holds nothing but its ID file, with that
+/// file. A folder that holds anything else, or is a link, stays as it is; when
+/// the folder itself cannot go, its ID goes back in.
+pub(super) fn remove_backup_folder_if_empty(dir: &Path) {
+    use crate::host_fs as fs;
+    if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
+    let Ok(mut entries) = fs::read_dir(dir) else {
+        return;
+    };
+    if entries.any(|entry| !entry.is_ok_and(|entry| entry.file_name() == MARKER)) {
+        return;
+    }
+    let marker = read_marker(dir).ok().flatten();
+    let _ = fs::remove_file(dir.join(MARKER));
+    if fs::remove_dir(dir).is_err() {
+        if let Some(marker) = marker {
+            let _ = write_marker(dir, &marker);
+        }
+    }
 }
 
 /// A zip Upriv wrote, and the folder it is in.
@@ -548,6 +575,19 @@ pub fn persistence_path(vault_dir: impl AsRef<Path>) -> PathBuf {
 /// one; the read logs what it left out (`file_read_corrected`), and the next
 /// write drops it from the disk. A file a newer Upriv wrote is
 /// [`crate::error::UprivError::FileTooNew`], and stays as it is.
+/// Strictly read-only read of `persistence.json`. Never quarantines, logs, or
+/// updates `too_new`. Returns `Err(FileTooNew)` when a newer Upriv wrote it.
+pub(crate) fn load_vault_persistence_readonly(
+    vault_dir: &Path,
+) -> Result<Option<VaultPersistence>> {
+    let path = persistence_path(vault_dir);
+    match crate::config::tolerant::read_json_readonly::<VaultPersistence>(&path)? {
+        crate::config::tolerant::FileRead::Read(saved) => Ok(Some(saved)),
+        crate::config::tolerant::FileRead::Missing
+        | crate::config::tolerant::FileRead::Unparsed(_) => Ok(None),
+    }
+}
+
 pub fn load_vault_persistence(vault_dir: impl AsRef<Path>) -> Result<Option<VaultPersistence>> {
     let vault_dir = vault_dir.as_ref();
     let path = persistence_path(vault_dir);
@@ -1034,6 +1074,21 @@ mod tests {
         std::fs::write(dir.join(MARKER), b"invalid").unwrap();
         assert!(read_marker(&dir).is_err());
         assert!(create_backup_marker(&dir).is_err());
+    }
+
+    #[test]
+    fn a_backup_folder_left_with_only_its_id_goes_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("upriv-notes-backups");
+        std::fs::create_dir(&dir).unwrap();
+        let marker = create_backup_marker(&dir).unwrap();
+        std::fs::write(dir.join("other.txt"), b"not ours").unwrap();
+        remove_backup_folder_if_empty(&dir);
+        assert_eq!(read_marker(&dir).unwrap(), Some(marker));
+        std::fs::remove_file(dir.join("other.txt")).unwrap();
+        remove_backup_folder_if_empty(&dir);
+        assert!(!dir.exists());
+        assert!(tmp.path().exists());
     }
 
     #[test]

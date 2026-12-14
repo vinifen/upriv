@@ -13,7 +13,13 @@ import {
   type FolderSwitch,
   type LocaleId,
 } from "@upriv/shared";
-import { hereDevice, useDataFolderList, useDeviceInfo, useToast } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useDataFolderDelete,
+  useDataFolderList,
+  useDeviceInfo,
+  useToast,
+} from "@upriv/shared/react";
 import { useDeviceService, useJobService, useDataFolderService } from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
 import { useTranslation } from "@/i18n";
@@ -93,6 +99,8 @@ export function DataFolderSetupScreen({
   const onConfiguredRef = useRef(onConfigured);
   onConfiguredRef.current = onConfigured;
 
+  const { running, subscribeFinished } = useDataFolderDelete();
+  const dataFolderDeleting = running !== null;
   const list = useDataFolderList({
     service: dataFolder,
     here,
@@ -101,6 +109,14 @@ export function DataFolderSetupScreen({
     primaryAction: "continue",
   });
 
+  const { retryStatuses } = list;
+  useEffect(() => {
+    if (!open) return;
+    return subscribeFinished((event) => {
+      if (event.kind === "failed") retryStatuses();
+    });
+  }, [open, subscribeFinished, retryStatuses]);
+  const deletingSelection = screen?.kind === "selected_failed" && screen.reason === "deleting";
   const stopSearch = useCallback(() => {
     const current = searchRef.current;
     if (current?.state !== "running") return;
@@ -117,7 +133,7 @@ export function DataFolderSetupScreen({
     setConfirmOpen(false);
     setSearch(null);
     setSearchEnded(null);
-    if (!open || kind !== "selected_failed") return;
+    if (!open || deletingSelection || kind !== "selected_failed") return;
     const gen = busyGen.current;
     const job = newJobId();
     setSearch({ state: "running", job, startedAt: Date.now() });
@@ -142,7 +158,7 @@ export function DataFolderSetupScreen({
       const current = searchRef.current;
       if (current?.state === "running") void jobs.stop(current.job, "user").catch(() => undefined);
     };
-  }, [adoptDataFolder, jobs, kind, open, dataFolder]);
+  }, [adoptDataFolder, deletingSelection, jobs, kind, open, dataFolder]);
 
   const handleLocaleChange = useCallback(
     (locale: LocaleId) => {
@@ -160,12 +176,12 @@ export function DataFolderSetupScreen({
   }, [stopSearch]);
 
   const requestContinue = () => {
-    if (busy || list.blocksPrimary || confirmOpen) return;
+    if (busy || dataFolderDeleting || list.blocksPrimary || confirmOpen) return;
     setConfirmOpen(true);
   };
 
   const commitContinue = () => {
-    if (busy || list.blocksPrimary || submitLock.current) return;
+    if (busy || dataFolderDeleting || list.blocksPrimary || submitLock.current) return;
     stopSearch();
     const gen = ++busyGen.current;
     submitLock.current = true;
@@ -235,7 +251,7 @@ export function DataFolderSetupScreen({
       footer={
         <DataFolderConfirmFooter
           busy={busy}
-          blocked={list.blocksPrimary}
+          blocked={list.blocksPrimary || dataFolderDeleting}
           confirmOpen={confirmOpen}
           noteKeys={list.gate.confirmNotes}
           onRequestPrimary={requestContinue}
@@ -271,7 +287,14 @@ export function DataFolderSetupScreen({
         {ended.length > 0 ? (
           <Text style={typography.bodyMuted}>{dataFolderChangeMessage(null, ended, t)}</Text>
         ) : null}
+        {dataFolderDeleting ? (
+          <Text style={typography.bodyMuted}>{t("modal.data_folder.waits_delete")}</Text>
+        ) : null}
         <DataFolderListSection
+          fromGate
+          canDelete
+          applyBusy={busy}
+          onStartDelete={stopSearch}
           list={list}
           here={here}
           showInUse={false}
@@ -299,6 +322,14 @@ function SetupBody({ screen }: { screen: SetupScreen }) {
     case "first_run":
       return <Text style={typography.bodyMuted}>{t("modal.data_folder_setup.body_android")}</Text>;
     case "selected_failed":
+      if (screen.reason === "deleting")
+        return (
+          <Text style={typography.bodyMuted}>
+            {t("modal.data_folder_setup.body_selected_deleting", {
+              choice: choiceNameLabel(screen.choice, t),
+            })}
+          </Text>
+        );
       return (
         <Text style={typography.bodyMuted}>
           {t("modal.data_folder_setup.body_selected_failed", {

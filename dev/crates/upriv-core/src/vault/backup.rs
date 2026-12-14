@@ -64,8 +64,8 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::{DataFolder, STORE_DIR_NAME};
 use crate::runtime_state::{refuse_if_held_elsewhere, UnfinishedWork};
 use crate::session::{
-    ensure_backups_not_read, ensure_data_folder_export_idle, try_with_vault_dir_lock,
-    with_vault_dir_lock, BackupReadGuard, Job, JobKind,
+    ensure_backups_not_read, ensure_data_folder_idle, try_with_vault_dir_lock, with_vault_dir_lock,
+    BackupReadGuard, Job, JobKind,
 };
 use crate::store::{load_header, portable_name, KdfCost, KeyId, VaultHeader};
 use crate::time::{filename_stamp_at, filename_stamp_to_time, utc_filename_stamp};
@@ -2373,9 +2373,9 @@ pub(super) fn with_backups_settled<T>(
     f: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     let vault_dir = root.vault_dir(vault_id)?;
-    ensure_data_folder_export_idle(root.root())?;
+    ensure_data_folder_idle(root.root())?;
     with_vault_dir_lock(&vault_dir, || {
-        ensure_data_folder_export_idle(root.root())?;
+        ensure_data_folder_idle(root.root())?;
         refuse_if_held_elsewhere(root, vault_id)?;
         f(&vault_dir)
     })
@@ -2862,6 +2862,95 @@ struct OutsideFolder {
     answers: bool,
 }
 
+/// True when `vault_dir`'s `persistence.json` records any written backup zip
+/// outside the data folder. Strictly read-only inside `.upriv`, with zero I/O
+/// on external drives.
+pub(crate) fn has_written_outside_backups(vault_dir: &Path) -> bool {
+    let Ok(Some(saved)) = super::persistence::load_vault_persistence_readonly(vault_dir) else {
+        return false;
+    };
+    saved
+        .backup_folders
+        .iter()
+        .any(|folder| saved.written_in(&folder.reference).next().is_some())
+}
+
+/// Outside zips for Delete data folder: strictly read-only on `persistence.json`
+/// and tolerant of `FileTooNew` (a newer `persistence.json` yields no outside
+/// targets; a newer individual outside zip is skipped and counted in the
+/// returned `skipped_too_new` flag so it is reported as `outsideKept` without
+/// blocking the data folder delete).
+pub(crate) fn outside_zips_for_data_folder_delete(
+    vault_dir: &Path,
+    with_written: bool,
+) -> (OutsideZips, bool) {
+    let saved = match super::persistence::load_vault_persistence_readonly(vault_dir) {
+        Ok(Some(saved)) => saved,
+        Err(UprivError::FileTooNew { .. }) => {
+            return (
+                OutsideZips {
+                    folders: Vec::new(),
+                },
+                with_written,
+            );
+        }
+        Ok(None) | Err(_) => {
+            return (
+                OutsideZips {
+                    folders: Vec::new(),
+                },
+                false,
+            );
+        }
+    };
+    let mut skipped_too_new = false;
+    let mut folders = Vec::new();
+    for folder in &saved.backup_folders {
+        let verified = folder.verified();
+        let dir = verified
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&folder.path));
+        let written: Vec<String> = saved
+            .written_in(&folder.reference)
+            .map(|written| written.name.clone())
+            .collect();
+        let mut targets: Vec<PathBuf> = saved
+            .deleting_in(&folder.reference)
+            .flat_map(|deleting| record_places(&dir, deleting))
+            .collect();
+        if with_written {
+            targets.extend(written.iter().flat_map(|name| zip_places(&dir, name)));
+        }
+        if written.is_empty() && targets.is_empty() {
+            continue;
+        }
+        let answers = verified.is_some()
+            && !targets.is_empty()
+            && check_readable(&dir, FOLDER_STATUS_CHECK_LIMIT) == FolderState::Ok;
+        if answers {
+            let mut kept = Vec::with_capacity(targets.len());
+            for target in targets {
+                match is_other_file(&target) {
+                    Ok(true) => {}
+                    Ok(false) => kept.push(target),
+                    Err(UprivError::FileTooNew { .. }) => {
+                        skipped_too_new = true;
+                    }
+                    Err(_) => kept.push(target),
+                }
+            }
+            targets = kept;
+        }
+        folders.push(OutsideFolder {
+            dir,
+            written,
+            targets,
+            answers,
+        });
+    }
+    (OutsideZips { folders }, skipped_too_new)
+}
+
 /// Read the backups `vault_dir`'s vault keeps outside the data folder, and
 /// ask each folder that holds something to erase whether it answers.
 /// `with_written` takes the zips it wrote too. Nothing is read from a folder
@@ -3015,7 +3104,7 @@ impl OutsideZips {
             }
             // A folder that still holds anything refuses, and stays.
             let _ = crate::host_fs::remove_dir(folder.dir.join(SAVES_DIR));
-            let _ = crate::host_fs::remove_dir(&folder.dir);
+            super::persistence::remove_backup_folder_if_empty(&folder.dir);
             if let Some(shared) = folder.dir.parent() {
                 if crate::folder_list::names_folder(
                     shared,

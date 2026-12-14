@@ -80,6 +80,7 @@ import { VaultGroupsModal } from "@/features/vaults/list/VaultGroupsModal";
 import { GroupedVaultPicker } from "@/features/vaults/list/GroupedVaultPicker";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
 import { ImportBlockedModal } from "@/components/ImportBlockedModal";
+import { ResetWorkspaceModal } from "./ResetWorkspaceModal";
 import { VaultDeleteModal } from "@/features/vaults/list/VaultDeleteModal";
 import {
   VaultClosePromptModal,
@@ -233,6 +234,9 @@ export function VaultListScreen() {
     setSystemInfoOpen,
     vaultInfoVaultId,
     setVaultInfoVaultId,
+    canDeleteDataFolder,
+    resetWorkspaceVault,
+    setResetWorkspaceVaultId,
     setDeleteVaultId,
     createOpen,
     createDraft,
@@ -680,6 +684,7 @@ export function VaultListScreen() {
         onDragCancel={clearDrag}
         onOpenFileManager={openFromVault}
         onOpenSettings={openSettings}
+        onOpenResetWorkspace={(rowVault) => setResetWorkspaceVaultId(rowVault.id)}
         onOpenDelete={(rowVault) => setDeleteVaultId(rowVault.id)}
         onUnlock={(rowVault) => lifecycle.requestLifecycle(rowVault.id, "unlock")}
         onLock={(rowVault) => lifecycle.requestLifecycle(rowVault.id, "close")}
@@ -1436,6 +1441,15 @@ export function VaultListScreen() {
         onSaved={handleVaultSettingsSaved}
       />
 
+      <ResetWorkspaceModal
+        vault={resetWorkspaceVault}
+        pipelineListStatus={pipelineStatus}
+        onClose={() => setResetWorkspaceVaultId(null)}
+        onReset={() => {
+          setResetWorkspaceVaultId(null);
+          show(t("toast.workspace_reset"));
+        }}
+      />
       <VaultDeleteModal
         vault={deleteVault}
         pipelineListStatus={pipelineStatus}
@@ -1727,6 +1741,7 @@ export function VaultListScreen() {
         onDirtyChange={setGroupsDirty}
       />
       <DataFolderModal
+        canDeleteDataFolder={canDeleteDataFolder}
         open={dataFolderOpen}
         onClose={() => setDataFolderOpen(false)}
         onDirtyChange={setDataFolderDirty}

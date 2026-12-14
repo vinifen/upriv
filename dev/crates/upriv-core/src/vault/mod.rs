@@ -10,6 +10,7 @@ mod backup_meta;
 mod closed_store;
 mod create;
 mod data_folder;
+mod data_folder_delete;
 mod data_folder_export;
 mod delete;
 mod embedded_settings;
@@ -83,6 +84,11 @@ pub use data_folder::{
     apply_data_folder, data_folder_status, data_folder_view, search_data_folder, DataFolderApplied,
     DataFolderApply, DataFolderDetails, DataFolderSearch, DataFolderStatus, DataFolderView,
 };
+pub(crate) use data_folder_delete::mark::DELETING_MARK_FILE;
+pub use data_folder_delete::{
+    data_folder_backup_trees, data_folder_delete_probe, delete_data_folder,
+    DataFolderDeleteOutcome, DataFolderDeleteProbe,
+};
 pub use data_folder_export::{export_data_folder, DataFolderExport};
 pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
 pub use embedded_settings::EmbeddedVaultSettings;
@@ -138,8 +144,9 @@ pub(crate) use plain::{ensure_no_leftover, purge_recent_async, PlainSession};
 pub use plain::{
     plain_deletions, plain_leftover, plain_record_forget, plain_send, plain_status, plain_sync,
     plain_unsend, remove_plain_leftover, set_plain_observer, PlainCloseSummary, PlainFolderClass,
-    PlainLeftover, PlainObserver, PlainRecordState, PlainRecordTarget, PlainRecordView,
-    PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend, PlainWipe,
+    PlainKeptReason, PlainKeptWarning, PlainLeftover, PlainObserver, PlainRecordState,
+    PlainRecordTarget, PlainRecordView, PlainStatus, PlainSyncReport, PlainTotals, PlainUnsend,
+    PlainWipe,
 };
 pub use rebuild::{rebuild_vault, VaultRebuild};
 pub use rename::{rename_vault, VaultRenameResult};

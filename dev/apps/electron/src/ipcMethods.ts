@@ -116,6 +116,8 @@ export const ELECTRON_IPC_METHODS = [
   "backup_write",
   "backup_export",
   "data_folder_export",
+  "data_folder_delete_probe",
+  "data_folder_delete",
   "job_status",
   "job_stop",
   "job_skip_backup",

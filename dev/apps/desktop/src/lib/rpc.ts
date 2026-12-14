@@ -12,6 +12,9 @@ import type {
   CreateVaultInput,
   CreatedVault,
   DataFolderApplied,
+  DataFolderDeleteOutcome,
+  DataFolderDeleteProbe,
+  DataFolderDeleteRequest,
   DataFolderListView,
   DataFolderSearchResult,
   DataFolderStatus,
@@ -55,6 +58,8 @@ import {
   parseBackupEntry,
   parseBackupListing,
   parseDataFolderApplied,
+  parseDataFolderDeleteOutcome,
+  parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSize,
   parseDataFolderSearch,
@@ -317,6 +322,27 @@ export async function rpcDataFolderApply(
 export async function rpcDataFolderSearch(job: string): Promise<DataFolderSearchResult> {
   return parseDataFolderSearch(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH, { job }),
+  );
+}
+
+export async function rpcDataFolderDeleteProbe(row: number | null): Promise<DataFolderDeleteProbe> {
+  return parseDataFolderDeleteProbe(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_DELETE_PROBE, row === null ? {} : { row }),
+  );
+}
+
+export async function rpcDataFolderDelete(
+  request: DataFolderDeleteRequest,
+): Promise<DataFolderDeleteOutcome> {
+  return parseDataFolderDeleteOutcome(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_DELETE, {
+      ...(request.row === null ? {} : { row: request.row }),
+      mode: request.mode,
+      confirmation: request.confirmation,
+      outsideBackups: request.outsideBackups,
+      now: request.now === true,
+      job: request.job,
+    }),
   );
 }
 

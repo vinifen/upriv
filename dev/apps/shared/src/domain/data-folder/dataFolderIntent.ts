@@ -48,6 +48,8 @@ export function dataFolderGate(args: {
   if (!status) return { blocksPrimary: true, attention: false };
   if (status.state !== "ok") return blocked(`folder_list.status.${status.state}`);
   switch (status.content) {
+    case "deleting":
+      return blocked("modal.data_folder_setup.error_deleting");
     case "unrecognized":
       return blocked("modal.data_folder_setup.error_unrecognized");
     case "unreadable":

@@ -50,6 +50,7 @@ interface VaultBlockCardProps {
   onOpenVaultInfo: (vaultId: string) => void;
   onOpenSettings: (vaultId: string, area: VaultSettingsAreaId) => void;
   onOpenDelete: (vaultId: string) => void;
+  onOpenResetWorkspace: (vaultId: string) => void;
   onExportVault: (vault: VaultListItem) => void;
   onOpenDataFolder: () => void;
   onOpenImportInto: (vaultId: string) => void;
@@ -85,6 +86,7 @@ export function VaultBlockCard({
   onOpenVaultInfo,
   onOpenSettings,
   onOpenDelete,
+  onOpenResetWorkspace,
   onExportVault,
   onOpenDataFolder,
   onOpenImportInto,
@@ -219,6 +221,7 @@ export function VaultBlockCard({
             onOpenVaultInfo={onOpenVaultInfo}
             onOpenSettings={onOpenSettings}
             onOpenDelete={onOpenDelete}
+            onOpenResetWorkspace={onOpenResetWorkspace}
             onExportVault={onExportVault}
             onOpenImportInto={onOpenImportInto}
             onOpenFileManager={onOpenFileManager}

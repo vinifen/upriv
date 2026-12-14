@@ -3,7 +3,12 @@ import { Button, Modal } from "@/components/ui";
 import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
 import { dataFolderExportPending } from "@upriv/shared";
-import { hereDevice, useDataFolderList, useDeviceInfo } from "@upriv/shared/react";
+import {
+  hereDevice,
+  useDataFolderDelete,
+  useDataFolderList,
+  useDeviceInfo,
+} from "@upriv/shared/react";
 import { useDeviceService, useDataFolderService } from "@/platform/services";
 import {
   DataFolderExportFooter,
@@ -28,6 +33,8 @@ interface DataFolderModalProps {
    * Modal stays openable; the list and Apply stay locked (closed + recovery OK).
    */
   vaultActivityBlocksChange?: boolean;
+  /** False while vault/row/export/queue work blocks deleting the active data folder. */
+  canDeleteInUse?: boolean;
   /** Export data folder. Absent when this build has no data folder service. */
   exportControls?: DataFolderExportControls;
   /** List toast. An Apply keeps running after the window closes and reports here. */
@@ -48,6 +55,7 @@ export function DataFolderModal({
   onClose,
   onDirtyChange,
   vaultActivityBlocksChange = false,
+  canDeleteInUse = !vaultActivityBlocksChange,
   exportControls,
   onNotice,
 }: DataFolderModalProps) {
@@ -55,6 +63,9 @@ export function DataFolderModal({
   const dataFolder = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const { settings, adoptDataFolder } = useAppSettingsContext();
+  const { running: deleteRunning, subscribeFinished: subscribeDeleteFinished } =
+    useDataFolderDelete();
+  const dataFolderDeleting = deleteRunning !== null;
   const exportGroup = useId();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
@@ -81,7 +92,19 @@ export function DataFolderModal({
     opening: false,
     primaryAction: "apply",
   });
-  const { reset: resetList } = list;
+  const { reset: resetList, syncAfterRowDeleted, retryStatuses } = list;
+
+  useEffect(() => {
+    if (!open) return;
+    return subscribeDeleteFinished((event) => {
+      if (event.target.inUse) return;
+      if (event.kind === "done") {
+        syncAfterRowDeleted(event.target.row);
+      } else if (event.kind === "failed") {
+        retryStatuses();
+      }
+    });
+  }, [open, retryStatuses, subscribeDeleteFinished, syncAfterRowDeleted]);
   const submitLock = useRef(false);
   /** Bumped only when Apply runs past `OPERATION_LIMIT_MS`; closing never drops a result. */
   const busyGen = useRef(0);
@@ -183,7 +206,11 @@ export function DataFolderModal({
     onClose();
   }, [dismissFooterConfirm, onClose, resetList]);
 
-  const applyBlocked = vaultActivityBlocksChange || !draftDirty || list.blocksPrimary;
+  const applyBlocked =
+    vaultActivityBlocksChange || dataFolderDeleting || !draftDirty || list.blocksPrimary;
+  const effectiveExportControls = exportControls
+    ? { ...exportControls, canStart: exportControls.canStart && !dataFolderDeleting }
+    : undefined;
 
   const requestApply = () => {
     if (busy || appliedVisible || applyBlocked || confirmOpen) return;
@@ -238,6 +265,7 @@ export function DataFolderModal({
 
   // A running export explains its own hold, so the activity notice waits until it ends.
   const showActivityNotice =
+    !dataFolderDeleting &&
     exportControls?.job == null &&
     (vaultActivityBlocksChange || exportControls?.canStart === false);
   const listLocked =
@@ -257,8 +285,8 @@ export function DataFolderModal({
         </Button>
       </div>
     </div>
-  ) : exportControls && exportSelected ? (
-    <DataFolderExportFooter controls={exportControls} destination={exportDestination} />
+  ) : effectiveExportControls && exportSelected ? (
+    <DataFolderExportFooter controls={effectiveExportControls} destination={exportDestination} />
   ) : (
     <DataFolderConfirmFooter
       busy={busy || appliedVisible}
@@ -298,7 +326,14 @@ export function DataFolderModal({
         <p className="text-sm leading-relaxed text-on-surface-variant">
           {t("modal.data_folder.body")}
         </p>
-        {showActivityNotice ? (
+        {dataFolderDeleting ? (
+          <p
+            className="rounded-md bg-surface-container px-3 py-2 text-sm text-on-surface-variant"
+            role="status"
+          >
+            {t("modal.data_folder.waits_delete")}
+          </p>
+        ) : showActivityNotice ? (
           <p
             className="rounded-md bg-error-container/10 px-3 py-2 text-sm text-on-error-container"
             role="status"
@@ -311,11 +346,15 @@ export function DataFolderModal({
           here={here}
           showInUse
           disabled={listLocked}
+          applyBusy={busy || appliedVisible}
+          canDeleteInUse={canDeleteInUse}
+          dataFolderExporting={exportControls?.job != null}
           noneChecked={exportSelected}
           tooNewLine={t("modal.data_folder.list_too_new")}
           onEdit={onListEdit}
+          onStartInUseDelete={onClose}
         />
-        {exportControls ? (
+        {effectiveExportControls ? (
           <div className="space-y-2 pt-2">
             <div className="space-y-1.5">
               <h3 className="text-sm font-medium text-on-surface">
@@ -333,12 +372,17 @@ export function DataFolderModal({
               title={t("modal.data_folder_export.title")}
               description={t("modal.data_folder_export.body")}
               disabled={
-                busy || appliedVisible || (exportControls.job == null && !exportControls.canStart)
+                busy ||
+                appliedVisible ||
+                (effectiveExportControls.job == null && !effectiveExportControls.canStart)
               }
               onSelect={selectExport}
               // Shown always, and inactive until the option is chosen.
               footer={
-                <DataFolderExportPanel controls={exportControls} destination={exportDestination} />
+                <DataFolderExportPanel
+                  controls={effectiveExportControls}
+                  destination={exportDestination}
+                />
               }
             />
           </div>

@@ -46,6 +46,13 @@ describe("DeleteNowModal", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it("asks about the data folder's delete", () => {
+    const { onConfirm } = show("data_folder");
+    expect(screen.getByText("modal.delete_now.title_data_folder")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "modal.delete_now.confirm" }));
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
+
   it("shows nothing while closed", () => {
     show("vault", false);
     expect(screen.queryByText("modal.delete_now.title")).toBeNull();

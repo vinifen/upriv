@@ -709,6 +709,7 @@ export function useVaultFileManager({
     workspace,
     dispatch,
     explorerSearch.show,
+    entry.layoutGeneration,
   );
   explorerProblemsReloadRef.current = explorerProblems.reload;
   const { run: runDelete, work: deleteWork, stop: stopDeletes } = useFileDeleteJobs(jobs);
@@ -1403,7 +1404,7 @@ export function useVaultFileManager({
     void syncTree().catch(() => undefined);
   }, [syncTree]);
   const { mediaPosition, keepMediaPosition, saveMediaPosition, saveMediaPositions } =
-    useMediaPositions(workspace, dispatch);
+    useMediaPositions(workspace, dispatch, entry.layoutGeneration);
   // A dismiss or a close writes the layout with where each player is.
   useEffect(
     () => handleLayoutFlush(vaultId, saveMediaPositions),

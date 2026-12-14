@@ -48,6 +48,7 @@ interface VaultRowActionsProps {
   includeLockAction?: boolean;
   onOpenBackups: (vault: VaultListItem) => void;
   onOpenVaultInfo: (vault: VaultListItem) => void;
+  onOpenResetWorkspace: (vault: VaultListItem) => void;
   onOpenSettings: (vault: VaultListItem, area: VaultSettingsAreaId) => void;
   /** The Delete vault window, the last entry of the Settings menu. */
   onOpenDelete: (vault: VaultListItem) => void;
@@ -73,6 +74,7 @@ export function VaultRowActions({
   includeLockAction = false,
   onOpenBackups,
   onOpenVaultInfo,
+  onOpenResetWorkspace,
   onOpenSettings,
   onOpenDelete,
   onExportVault,
@@ -258,7 +260,11 @@ export function VaultRowActions({
               danger={entry === "delete"}
               disabled={controls.settingsGearBlocked}
               onPress={() =>
-                entry === "delete" ? onOpenDelete(vault) : onOpenSettings(vault, entry)
+                entry === "reset_workspace"
+                  ? onOpenResetWorkspace(vault)
+                  : entry === "delete"
+                    ? onOpenDelete(vault)
+                    : onOpenSettings(vault, entry)
               }
             />
           ))}

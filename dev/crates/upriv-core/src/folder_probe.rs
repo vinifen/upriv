@@ -55,6 +55,9 @@ pub enum FolderState {
     NamesUnsupported,
     /// A path the list's rules refuse.
     Refused,
+    /// The selected data folder holds a `.upriv/deleting.json` mark from an
+    /// unfinished delete.
+    Deleting,
     Other,
 }
 
@@ -70,6 +73,7 @@ impl FolderState {
             Self::Unsupported => "unsupported",
             Self::NamesUnsupported => "names_unsupported",
             Self::Refused => "refused",
+            Self::Deleting => "deleting",
             Self::Other => "other",
         }
     }

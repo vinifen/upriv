@@ -2,6 +2,7 @@ import {
   CLIPBOARD_UNAVAILABLE,
   CLOSING_PIPELINE_STEP_COUNT,
   OPENING_PIPELINE_STEP_COUNT,
+  DATA_FOLDER_ERROR_CODES,
   RpcError,
   VAULT_ERROR_CODES,
   VAULT_PIPELINE_ERROR_CODES,
@@ -15,7 +16,9 @@ import {
   isVaultPipelineError,
   NO_LISTS_SAVED,
   runTimedPipeline,
+  DATA_FOLDER_LIST,
   DEFAULT_KDF_COST,
+  deleteRow,
   displayNameToVaultId,
   normalizeStoredName,
   parseCloseVaultOutcome,
@@ -72,7 +75,7 @@ import {
 } from "./stores/vaultSettings";
 
 /** Expo Go's stand-in for this phone. */
-const MOCK_DEVICE: DeviceInfo = { id: "e".repeat(32), system: "android" };
+const MOCK_DEVICE = { id: "e".repeat(32), system: "android" } satisfies DeviceInfo;
 
 /** Stands in for the upriv-core header probe round-trip. */
 const MOCK_IMPORT_PASSWORD_TEST_MS = 400;
@@ -80,6 +83,10 @@ const MOCK_IMPORT_PASSWORD_TEST_MS = 400;
 /** Pre-seeded so Expo Go lands on the vault list; Gate still re-resolves. */
 let dataFolderConfigured = true;
 let dataFolderGroups: DeviceGroups<DataFolderChoice> = {};
+
+function mockDeleteConfirmation(row: number | null) {
+  return JSON.stringify([row, dataFolderConfigured, dataFolderGroups[MOCK_DEVICE.id]?.rows]);
+}
 
 let runtimeSettings = createDefaultAppSettings();
 runtimeSettings = {
@@ -535,6 +542,44 @@ export function createMobileMockServices(): AppServices {
 
       async search() {
         return { found: false, switch: null, ended: [] };
+      },
+
+      async deleteProbe(row) {
+        const inUse = row === null && dataFolderConfigured;
+        return {
+          name: "Upriv",
+          vaults: inUse ? listMockVaultSeedRows().length + extraCreatedVaults.length : 0,
+          inUse,
+          recorded: null,
+          confirmation: mockDeleteConfirmation(row),
+          rowPath:
+            dataFolderGroups[MOCK_DEVICE.id]?.rows.find((item) => item.number === row)?.path ??
+            null,
+          recordedOutsideBackups: false,
+          hasOutsideBackups: false,
+          tooNew: false,
+          plainKept: [],
+          devices: {},
+        };
+      },
+
+      async deleteDataFolder(request) {
+        if (request.confirmation !== mockDeleteConfirmation(request.row)) {
+          throw new RpcError(DATA_FOLDER_ERROR_CODES.DELETE_CHANGED, "Data folder changed");
+        }
+        if (request.row === null) {
+          const inUse = dataFolderConfigured;
+          dataFolderConfigured = false;
+          settingsOnDisk = false;
+          return { inUse, outsideKept: false, plainKept: 0 };
+        }
+        dataFolderGroups = deleteRow(
+          dataFolderGroups,
+          MOCK_DEVICE.id,
+          request.row,
+          DATA_FOLDER_LIST,
+        );
+        return { inUse: false, outsideKept: false, plainKept: 0 };
       },
 
       async suggestedPath() {

@@ -627,4 +627,58 @@ describe("useWorkspacePersistence", () => {
     await waitFor(() => expect(setFileContent).toHaveBeenCalled());
     expect(setFileContent.mock.calls.at(-1)?.[2]).toContain('"/new.md"');
   });
+
+  it("ignores a slow initial hydration read that lands after Reset workspace bumps layoutGeneration", async () => {
+    let resolveRead!: (value: { language: "text"; content: string } | null) => void;
+    const readPromise = new Promise<{ language: "text"; content: string } | null>((resolve) => {
+      resolveRead = resolve;
+    });
+    const setFileContent = vi.fn<VaultFileSystemService["setFileContent"]>(async () => 1);
+    const fs = stubFs({
+      getFileContent: vi.fn(() => readPromise),
+      setFileContent,
+    });
+    const dispatch = vi.fn();
+    const empty = createDefaultWorkspaceState();
+    const savedBeforeReset = {
+      ...empty,
+      openTabs: ["/a.md"],
+      activeTabPath: "/a.md",
+      selectedPath: "/a.md",
+    };
+
+    const { rerender } = renderHook(
+      (props: { workspace: VaultWorkspaceState; layoutGeneration: number }) =>
+        useWorkspacePersistence({
+          vaultId: "notes",
+          workspace: props.workspace,
+          layoutGeneration: props.layoutGeneration,
+          fs,
+          dispatch,
+        }),
+      { initialProps: { workspace: empty, layoutGeneration: 0 } },
+      fs,
+    );
+
+    // Reset happens while getFileContent is still in flight.
+    rerender({ workspace: empty, layoutGeneration: 1 });
+
+    // Stale read from before the reset finally lands: must not hydrate old tabs.
+    await act(async () => {
+      resolveRead({
+        language: "text",
+        content: serializeWorkspaceSnapshot(workspaceSnapshotFromState(savedBeforeReset)),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(hydrateCalls(dispatch)).toHaveLength(0);
+
+    // Reopening /a.md after the reset still persists because lastWrittenRef synced to default.
+    await changePastWriteDelay(() =>
+      rerender({ workspace: savedBeforeReset, layoutGeneration: 1 }),
+    );
+    await waitFor(() => expect(setFileContent).toHaveBeenCalled());
+    expect(setFileContent.mock.calls.at(-1)?.[2]).toContain('"/a.md"');
+  });
 });

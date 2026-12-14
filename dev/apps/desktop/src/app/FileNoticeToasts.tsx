@@ -13,5 +13,5 @@ export function FileNoticeToasts() {
   const { toast, show, dismiss } = useToast();
   useFileNoticeToasts(fileNotices, show, t);
   // Above the Gate's windows, as the Gate's own toast is.
-  return <Toast toast={toast} onDismiss={dismiss} className="z-[220]" />;
+  return <Toast toast={toast} onDismiss={dismiss} className="z-[230]" />;
 }

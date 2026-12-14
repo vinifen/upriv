@@ -51,6 +51,7 @@ function show(
     onCloseNow: vi.fn(),
     onOpenSettings: vi.fn(),
     onOpenDelete: vi.fn(),
+    onOpenResetWorkspace: vi.fn(),
     onDeleteWork: vi.fn(),
     onOpenImportInto: vi.fn(),
   };
@@ -235,11 +236,16 @@ describe("Delete vault in the Settings menu", () => {
     expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
-  it("is not there while the vault is open", () => {
-    show(OPEN);
+  it("is not there while the vault is open, and Reset workspace is offered instead", () => {
+    const { onOpenResetWorkspace, onOpenSettings } = show(OPEN);
     fireEvent.click(settingsButton());
     expect(menuItem("modal.settings.area.preferences")).not.toBeNull();
     expect(menuItem("modal.delete_vault.title")).toBeNull();
+    const resetItem = menuItem("modal.reset_workspace.title");
+    expect(resetItem).not.toBeNull();
+    fireEvent.click(resetItem!);
+    expect(onOpenResetWorkspace).toHaveBeenCalledWith("notes");
+    expect(onOpenSettings).not.toHaveBeenCalled();
   });
 
   it("opens a settings screen from the other entries", () => {

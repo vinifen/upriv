@@ -83,6 +83,16 @@ interface AppSettingsContextValue {
    * list): bump Gate epoch, reload settings, toast. Caller closes its own modal.
    */
   reportDataFolderIntegrityFailure: (error: unknown) => Promise<void>;
+  /**
+   * Suspend mid-session integrity-failure handling while an in-use data folder
+   * delete runs, so background refreshes cannot trigger the Gate's search.
+   */
+  holdIntegrityReports: () => () => void;
+  /**
+   * Re-resolve the Gate after a data folder delete ends (with no "lost" toast).
+   * When `reset` is true (the folder in use), also resets prefs to defaults.
+   */
+  leaveDeletedDataFolder: (options: { reset: boolean }) => void;
   /** Latest settings including in-flight patch results (sync; bypasses React render lag). */
   getSettingsSnapshot: () => AppSettingsConfig;
   /** Session-only — not saved to settings.toml; resets when the app restarts. */
@@ -117,7 +127,7 @@ function SettingsPersistErrorToast({ signal, error }: { signal: number; error: u
     showToastRef.current(tRef.current(key));
   }, [signal]);
 
-  return <Toast toast={toast} onDismiss={dismiss} className="z-[220]" />;
+  return <Toast toast={toast} onDismiss={dismiss} className="z-[230]" />;
 }
 
 export function AppSettingsProvider({ children }: { children: ReactNode }) {
@@ -138,6 +148,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const settingsRef = useRef(settings);
   const settingsOnDiskRef = useRef(settingsOnDisk);
   const persistChainRef = useRef(Promise.resolve());
+  const integrityHoldCountRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -224,6 +235,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const applyDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
+      if (integrityHoldCountRef.current > 0) return;
       if (isDataFolderGoneError(error)) {
         forgetDataFolderSession();
       }
@@ -244,9 +256,30 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const reportDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
+      if (integrityHoldCountRef.current > 0) return;
       await applyDataFolderIntegrityFailure(error);
     },
     [applyDataFolderIntegrityFailure],
+  );
+
+  const holdIntegrityReports = useCallback(() => {
+    integrityHoldCountRef.current += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      integrityHoldCountRef.current = Math.max(0, integrityHoldCountRef.current - 1);
+    };
+  }, []);
+
+  const leaveDeletedDataFolder = useCallback(
+    ({ reset }: { reset: boolean }) => {
+      if (reset) {
+        forgetDataFolderSession();
+      }
+      setDataFolderEpoch((n) => n + 1);
+    },
+    [forgetDataFolderSession],
   );
 
   const enqueuePersist = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
@@ -371,6 +404,8 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       reloadSettings,
       adoptDataFolder,
       reportDataFolderIntegrityFailure,
+      holdIntegrityReports,
+      leaveDeletedDataFolder,
       getSettingsSnapshot,
       showHiddenVaultsSession,
       setShowHiddenVaultsSession,
@@ -386,6 +421,8 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       reloadSettings,
       adoptDataFolder,
       reportDataFolderIntegrityFailure,
+      holdIntegrityReports,
+      leaveDeletedDataFolder,
       getSettingsSnapshot,
       showHiddenVaultsSession,
     ],

@@ -33,9 +33,9 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::{DataFolder, ERASING_DIR_NAME};
 use crate::runtime_state::{vault_held_elsewhere, UnfinishedWork};
 use crate::session::{
-    any_preparing_under, any_session_under, is_vault_closing_at, is_vault_open_at,
-    with_vault_dir_lock, with_vault_registry_lock, DataFolderExportGuard, Job, JobKind,
-    PreparingGuard,
+    any_backup_read, any_backup_read_under, any_preparing_under, any_session_under,
+    is_vault_closing_at, is_vault_open_at, vault_activity_blocks_root_switch, with_vault_dir_lock,
+    with_vault_registry_lock, DataFolderJob, DataFolderJobGuard, Job, JobKind, PreparingGuard,
 };
 
 use super::backup::SET_ASIDE_SUFFIX;
@@ -156,10 +156,13 @@ impl ZipTarget {
     }
 }
 
-/// The name of the folder that holds `.upriv`, kept inside the zip. A phone's
-/// data folder is a storage-access tree with no path, and is `Upriv`, as is a
-/// folder whose name some system cannot hold.
-fn data_folder_name(root: &DataFolder) -> String {
+/// The name of the folder that holds `.upriv`, kept inside the zip and used
+/// for confirmation in Delete data folder. A phone's storage-access tree has
+/// no path and is `Upriv`, as is a folder whose name some system cannot hold.
+pub(crate) fn data_folder_name(root: &DataFolder) -> String {
+    if crate::host_fs::is_bridge_path(root.root()) {
+        return PHONE_DATA_FOLDER_NAME.into();
+    }
     let stored = root
         .root()
         .to_str()
@@ -170,45 +173,85 @@ fn data_folder_name(root: &DataFolder) -> String {
     {
         return PHONE_DATA_FOLDER_NAME.into();
     }
-    let own = (root.root() != Path::new(crate::host_fs::SAF_DATA_FOLDER))
-        .then(|| root.root().file_name()?.to_str())
-        .flatten()
+    let own = root
+        .root()
+        .file_name()
+        .and_then(|name| name.to_str())
         .filter(|name| validate_data_folder_zip_name(name).is_ok());
     own.unwrap_or(PHONE_DATA_FOLDER_NAME).to_string()
 }
 
-/// The export mark plus one exclusive hold per vault folder.
-struct HeldDataFolder {
-    _running: DataFolderExportGuard,
-    vaults: Vec<PreparingGuard>,
+/// The whole-data-folder job guard plus one exclusive hold per vault folder.
+pub(crate) struct HeldDataFolder {
+    _running: DataFolderJobGuard,
+    pub(crate) vaults: Vec<PreparingGuard>,
+}
+
+/// Options for [`hold_data_folder_for`].
+pub(crate) struct HoldDataFolderOptions {
+    pub(crate) kind: DataFolderJob,
+    pub(crate) busy_error: fn() -> UprivError,
+    /// Check `vault_held_elsewhere` inside the registry lock and fail with
+    /// `busy_error`. Export enables this; delete leaves cross-process locks to
+    /// its per-vault lock check so it can name the blocking vault.
+    pub(crate) check_held_elsewhere: bool,
+    /// Refuse while any vault activity or backup read runs anywhere in this
+    /// process (required for deleting the active data folder and for every
+    /// data folder delete on Android).
+    pub(crate) require_process_idle: bool,
 }
 
 fn hold_data_folder(root: &DataFolder) -> Result<HeldDataFolder> {
+    hold_data_folder_for(
+        root,
+        HoldDataFolderOptions {
+            kind: DataFolderJob::Export,
+            busy_error: || UprivError::DataFolderExportBusy,
+            check_held_elsewhere: true,
+            require_process_idle: false,
+        },
+    )
+}
+
+pub(crate) fn hold_data_folder_for(
+    root: &DataFolder,
+    options: HoldDataFolderOptions,
+) -> Result<HeldDataFolder> {
     let vaults_dir = root.vaults_dir();
     // Create and import make `vaults/<id>/` and mark it inside this section,
     // so a vault on its way in is either counted below or refused afterwards.
     with_vault_registry_lock(|| {
-        let running = DataFolderExportGuard::enter(root.root())?;
-        if any_session_under(&vaults_dir) || any_preparing_under(&vaults_dir) {
-            return Err(UprivError::DataFolderExportBusy);
+        if options.require_process_idle
+            && (vault_activity_blocks_root_switch() || any_backup_read())
+        {
+            return Err((options.busy_error)());
+        }
+        let running = DataFolderJobGuard::enter(root.root(), options.kind)?;
+        if any_session_under(&vaults_dir)
+            || any_preparing_under(&vaults_dir)
+            || any_backup_read_under(&vaults_dir)
+        {
+            return Err((options.busy_error)());
         }
         let mut vaults = Vec::new();
         for dir in vault_dirs(&vaults_dir)? {
             // The core of an app that went away may still be closing it. A
             // folder whose name is no vault id has no lock.
-            let id = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
-            if vault_held_elsewhere(root, id) {
-                return Err(UprivError::DataFolderExportBusy);
+            if options.check_held_elsewhere {
+                let id = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
+                if vault_held_elsewhere(root, id) {
+                    return Err((options.busy_error)());
+                }
             }
             match PreparingGuard::enter_exclusive(&dir) {
                 Ok(hold) => vaults.push(hold),
-                Err(UprivError::VaultBusy) => return Err(UprivError::DataFolderExportBusy),
+                Err(UprivError::VaultBusy) => return Err((options.busy_error)()),
                 Err(error) => return Err(error),
             }
         }
         // An open that finished between the check and its hold is a session now.
-        if any_session_under(&vaults_dir) {
-            return Err(UprivError::DataFolderExportBusy);
+        if any_session_under(&vaults_dir) || any_backup_read_under(&vaults_dir) {
+            return Err((options.busy_error)());
         }
         Ok(HeldDataFolder {
             _running: running,
@@ -217,7 +260,13 @@ fn hold_data_folder(root: &DataFolder) -> Result<HeldDataFolder> {
     })
 }
 
-fn vault_dirs(vaults_dir: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn vault_dirs(vaults_dir: &Path) -> Result<Vec<PathBuf>> {
+    match crate::host_fs::symlink_metadata(vaults_dir) {
+        Ok(meta) if meta.host_is_dir() => {}
+        Ok(_) => return Ok(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    }
     let entries = match crate::host_fs::read_dir(vaults_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -639,7 +688,7 @@ fn zip_time(meta: &Metadata) -> Option<DateTime> {
 mod tests {
     use super::*;
     use crate::config::VaultConfig;
-    use crate::session::{ensure_data_folder_export_idle, job_status, stop_job};
+    use crate::session::{ensure_data_folder_idle, job_status, stop_job};
     use crate::test_support::{data_folder_with, test_job_id, FAST_KDF};
     use crate::vault::backup_delete::delete_backups;
     use crate::vault::create::create_vault;
@@ -678,6 +727,7 @@ mod tests {
 
     #[test]
     fn the_unzipped_copy_opens_as_a_data_folder() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let export = export_data_folder(&root, dest.path(), NAME, true, &test_job_id()).unwrap();
@@ -715,6 +765,7 @@ mod tests {
 
     #[test]
     fn the_zip_keeps_the_data_folder_under_its_own_name() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let tmp = tempfile::tempdir().unwrap();
         for (folder, kept) in [("My data", "My data"), (".hidden", "Upriv")] {
             let path = tmp.path().join(folder);
@@ -744,6 +795,7 @@ mod tests {
 
     #[test]
     fn recovery_files_are_checked_without_repair_before_reserving_the_zip() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let dir = root.vault_dir("notes").unwrap();
@@ -785,6 +837,7 @@ mod tests {
 
     #[test]
     fn the_copy_leaves_out_locks_and_unfinished_writes() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = data_folder_with(&[]);
         let upriv = root.root().join(UPRIV_DIR_NAME);
         let backups = upriv.join("vaults/notes/backups");
@@ -846,6 +899,7 @@ mod tests {
 
     #[test]
     fn the_copy_owns_no_zip_its_vault_wrote_outside_the_data_folder() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         use crate::device::DeviceSystem;
         use crate::vault::erase::DeleteMode;
         use crate::vault::persistence::{
@@ -916,6 +970,7 @@ mod tests {
 
     #[test]
     fn the_copy_leaves_each_vaults_waiting_folder_out() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let upriv = root.root().join(UPRIV_DIR_NAME);
         let waiting = upriv.join("vaults/notes").join(ERASING_DIR_NAME);
@@ -980,6 +1035,7 @@ mod tests {
 
     #[test]
     fn an_open_vault_keeps_the_data_folder_from_exporting() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         open_vault(&root, "notes", PASSWORD).unwrap();
         let dest = tempfile::tempdir().unwrap();
@@ -989,13 +1045,14 @@ mod tests {
             Err(UprivError::DataFolderExportBusy)
         ));
         assert!(job_status(&job).is_none());
-        ensure_data_folder_export_idle(root.root()).unwrap();
+        ensure_data_folder_idle(root.root()).unwrap();
         close_vault(&root, "notes").unwrap();
         assert_eq!(entry_count(dest.path()), 0);
     }
 
     #[test]
     fn a_running_export_holds_vaults_and_refuses_new_ones() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let held = hold_data_folder(&root).unwrap();
@@ -1018,18 +1075,19 @@ mod tests {
         ));
         assert!(crate::session::vault_activity_blocks_root_switch());
         assert!(matches!(
-            ensure_data_folder_export_idle(root.root()),
+            ensure_data_folder_idle(root.root()),
             Err(UprivError::DataFolderExporting)
         ));
 
         drop(held);
-        ensure_data_folder_export_idle(root.root()).unwrap();
+        ensure_data_folder_idle(root.root()).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         close_vault(&root, "notes").unwrap();
     }
 
     #[test]
     fn progress_reaches_the_measured_total() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let id = test_job_id();
@@ -1044,6 +1102,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_export_leaves_no_zip() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let id = test_job_id();
@@ -1062,6 +1121,7 @@ mod tests {
 
     #[test]
     fn an_export_stopped_before_it_starts_holds_nothing() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let job = test_job_id();
@@ -1071,13 +1131,14 @@ mod tests {
             Err(UprivError::JobStopped)
         ));
         assert_eq!(entry_count(dest.path()), 0);
-        ensure_data_folder_export_idle(root.root()).unwrap();
+        ensure_data_folder_idle(root.root()).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         close_vault(&root, "notes").unwrap();
     }
 
     #[test]
     fn the_zip_cannot_go_inside_a_upriv_folder() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = data_folder_with(&[]);
         let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
@@ -1098,6 +1159,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_destination_leaves_no_reservation() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = data_folder_with(&[]);
         let dest = tempfile::tempdir().unwrap();
         let real = dest.path().join("real");
@@ -1112,6 +1174,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_in_the_data_folder_stops_the_export() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = data_folder_with(&[]);
         let elsewhere = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), root.root().join(".upriv/other")).unwrap();
@@ -1158,6 +1221,7 @@ mod tests {
 
     #[test]
     fn an_invalid_name_writes_nothing() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let job = test_job_id();
@@ -1171,6 +1235,7 @@ mod tests {
 
     #[test]
     fn a_name_already_in_the_folder_is_kept_and_refused() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let existing = dest.path().join(format!("{NAME}.zip"));
@@ -1197,6 +1262,7 @@ mod tests {
 
     #[test]
     fn a_name_taken_during_the_copy_is_refused() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
         let (_tmp, root) = notes_root();
         let dest = tempfile::tempdir().unwrap();
         let target = ZipTarget::new(&root, dest.path(), NAME);

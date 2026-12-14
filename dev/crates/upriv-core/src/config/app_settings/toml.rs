@@ -7,10 +7,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::registry::DeviceRegistry;
-#[cfg(test)]
-use crate::config::tolerant::FileRead;
 use crate::config::tolerant::{
-    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes,
+    read_toml_or_quarantine, read_toml_readonly, settings_file_text, FileKind, FileRead, FileShape,
+    Fixes,
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::AppBackupFolders;
@@ -133,6 +132,15 @@ fn entries_per_file_in_range(entries: u32) -> u32 {
 /// `None` for a file missing or quarantined.
 pub(super) fn read_settings_or_quarantine(path: &Path) -> Result<Option<AppSettings>> {
     Ok(read_toml_or_quarantine::<SettingsToml>(path, None)?.map(SettingsToml::into_settings))
+}
+
+/// Strictly read-only read of `.upriv/settings.toml` at `root`. Never
+/// quarantines, writes, logs, or updates `too_new`.
+pub(crate) fn read_settings_readonly(root: &Path) -> Result<Option<AppSettings>> {
+    match read_toml_readonly::<SettingsToml>(&root.join(DATA_FOLDER_SETTINGS_REL))? {
+        FileRead::Read(file) => Ok(Some(file.into_settings())),
+        FileRead::Missing | FileRead::Unparsed(_) => Ok(None),
+    }
 }
 
 /// Read `settings.toml` text (no disk access).

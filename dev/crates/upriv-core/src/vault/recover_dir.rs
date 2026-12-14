@@ -34,7 +34,7 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
 use crate::session::{
-    ensure_data_folder_export_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
+    ensure_data_folder_idle, is_vault_closing_at, is_vault_open_at, is_vault_preparing_at,
     with_vault_dir_lock, with_vault_registry_lock,
 };
 
@@ -82,7 +82,7 @@ pub(super) fn recover_vault_dir(
         return None;
     }
     let recovered = with_vault_registry_lock(|| {
-        ensure_data_folder_export_idle(root.root())?;
+        ensure_data_folder_idle(root.root())?;
         let (dir, id) = settle_folder(root, vault_dir, &dir_name)?;
         let config = with_vault_dir_lock(&dir, || {
             write_config(&dir, &id, &dir_name, file, saved.as_ref())

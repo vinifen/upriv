@@ -74,6 +74,7 @@ function OpenFileManagerWorkspace({
 
   const fs = useVaultFileSystemService();
   useWorkspacePersistence({
+    layoutGeneration: entry.layoutGeneration,
     vaultId,
     workspace: entry.workspace,
     fs,

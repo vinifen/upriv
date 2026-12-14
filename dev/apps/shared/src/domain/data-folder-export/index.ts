@@ -5,8 +5,10 @@ export {
 } from "./errors";
 export {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
+  dataFolderCanDeleteInUse,
   dataFolderCanExport,
   dataFolderExportPending,
+  type DataFolderDeleteBusyState,
   type DataFolderExportPending,
 } from "./canExport";
 export {
