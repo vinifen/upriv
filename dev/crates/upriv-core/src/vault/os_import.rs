@@ -48,7 +48,7 @@ use crate::store::{
 
 use super::fs::{
     fs_ensure_folder_path_staged, fs_import_reader, fs_seal_staged_imports, fs_seal_staged_wave,
-    fs_write_staged,
+    fs_write_staged_with_hint,
 };
 use super::import_job::{close_filled_vault, fill_new_vault, ImportEnd, ImportedVault};
 use super::import_names::ImportNames;
@@ -478,7 +478,7 @@ fn list_folder(dir: &Path) -> std::result::Result<Vec<fs::DirEntry>, ImportBlock
     let mut children = fs::read_dir(dir)
         .and_then(|listing| listing.collect::<std::io::Result<Vec<_>>>())
         .map_err(|error| read_reason(&error))?;
-    children.sort_by_key(|entry| entry.file_name());
+    children.sort_by_cached_key(fs::DirEntry::file_name);
     Ok(children)
 }
 
@@ -732,7 +732,7 @@ fn note_left_out(job: &Job) {
 /// One thread makes the folders first, in the planned order. Then `workers`
 /// threads (an import passes [`import_slots`]) each take the next planned
 /// file and stream it; each file is durable before the index can name it
-/// ([`fs_write_staged`]). A full wave seals the index under the vault's lock,
+/// ([`fs_write_staged_with_hint`]). A full wave seals the index under the vault's lock,
 /// and the tail is sealed once at the end when the copy finishes. A file that
 /// cannot be opened or read once a worker took it is left out, and the copy
 /// goes on. Once the rest is in, each such file is tried once more, one at a
@@ -1014,11 +1014,12 @@ fn ingest_file(
                 inner: source,
                 failed: None,
             };
-            let written = fs_write_staged(
+            let written = fs_write_staged_with_hint(
                 root,
                 vault_id,
                 &format!("/{}", planned.target(&file.logical)),
                 &mut job.progress_reader(&mut reader),
+                file.size,
             );
             match reader.failed {
                 Some(reason) => reason,

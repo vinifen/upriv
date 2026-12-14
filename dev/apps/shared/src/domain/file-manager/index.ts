@@ -172,3 +172,4 @@ export {
   type WorkspaceSnapshot,
 } from "./workspaceSnapshot";
 export { CLIPBOARD_UNAVAILABLE, copyMarkedOrPlain } from "./vaultClipboard";
+export { createImportProgress } from "./importProgress";

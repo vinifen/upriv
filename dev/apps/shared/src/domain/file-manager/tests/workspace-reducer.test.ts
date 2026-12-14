@@ -890,3 +890,16 @@ describe("vaultWorkspaceReducer no-ops", () => {
     expect(mutated.editorDrafts["/dirty.md"]).toBe("unsaved");
   });
 });
+
+it("merges the final import batch in order and ignores repeated completions", () => {
+  const state = {
+    ...createDefaultWorkspaceState(),
+    sessionCreatedPaths: ["/b"],
+    sessionModifiedPaths: ["/a", "/keep"],
+  };
+  const action = { type: "mark_session_created" as const, paths: ["/a", "", "/b", "/c", "/a"] };
+  const next = vaultWorkspaceReducer(state, action);
+  expect(next.sessionCreatedPaths).toEqual(["/b", "/a", "/c"]);
+  expect(next.sessionModifiedPaths).toEqual(["/keep"]);
+  expect(vaultWorkspaceReducer(next, action)).toBe(next);
+});

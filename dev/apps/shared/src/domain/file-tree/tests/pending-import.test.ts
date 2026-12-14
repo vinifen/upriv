@@ -10,7 +10,7 @@ import {
   mergePendingIntoTree,
   pendingEntriesForExplorer,
   pendingEntriesFromRelativePaths,
-  plannedImportPathMap,
+  planPendingImport,
   replaceSessionPending,
   walkPlaceholderEntries,
   upsertActiveImportWrite,
@@ -19,22 +19,31 @@ import {
   dropActiveImportWritesUnder,
   dropPendingUnder,
   activeImportWriteForPath,
-  rememberLandedImportPaths,
+  markLandedImports,
+  unresolvedPathsForImports,
 } from "../pendingImport";
 
 const emptyRoot: FileTreeNode = { name: "", type: "folder", children: [] };
 
-describe("rememberLandedImportPaths", () => {
-  it("keeps the same set when every path is already recorded", () => {
-    const landed = new Set(["/a.txt"]);
-    expect(rememberLandedImportPaths(landed, ["/a.txt"])).toBe(landed);
+describe("markLandedImports", () => {
+  it("keeps completion with its session when two batches share a path", () => {
+    const first = pendingEntriesFromRelativePaths("/", ["a.txt"], 1);
+    const second = pendingEntriesFromRelativePaths("/", ["a.txt"], 2);
+    const next = markLandedImports([...first, ...second], 1, ["/a.txt"]);
+    expect(next[1]).toBe(second[0]);
+    expect(unresolvedPathsForImports(next)).toEqual(new Set(["/a.txt"]));
+    expect(unresolvedPathsForImports(dropSessionPending(next, 2)).size).toBe(0);
+    expect(dropSessionPending(next, 1)).toEqual(second);
+    expect(markLandedImports(next, 1, ["/a.txt"])).toBe(next);
+    expect(first[0]?.landed).toBeUndefined();
   });
 
-  it("adds a path that just finished storing", () => {
-    expect([...rememberLandedImportPaths(new Set(["/a.txt"]), ["/b.txt"])]).toEqual([
-      "/a.txt",
-      "/b.txt",
-    ]);
+  it("ignores a delayed frame after cancellation even when the same file is queued again", () => {
+    const empty = dropSessionPending(pendingEntriesFromRelativePaths("/", ["a.txt"], 1), 1);
+    expect(markLandedImports(empty, 1, ["/a.txt"])).toBe(empty);
+    const retry = pendingEntriesFromRelativePaths("/", ["a.txt"], 2);
+    expect(markLandedImports(retry, 1, ["/a.txt"])).toBe(retry);
+    expect(unresolvedPathsForImports(retry).has("/a.txt")).toBe(true);
   });
 });
 
@@ -46,7 +55,7 @@ describe("pendingEntriesFromRelativePaths", () => {
       { path: "/other/a.png", type: "file", sessionId: 1 },
       { path: "/other/b.txt", type: "file", sessionId: 1 },
     ]);
-    expect(plannedImportPathMap("/", ["other/a.png"]).get("other/a.png")).toBe("/other/a.png");
+    expect(planPendingImport("/", ["other/a.png"], 1).filePaths[0]).toBe("/other/a.png");
   });
 
   it("plans a unique file name and does not mark an existing file pending", () => {
@@ -94,18 +103,18 @@ describe("walk placeholders", () => {
 describe("dropResolvedPending", () => {
   it("removes the imported file and keeps the folder while a sibling is still pending", () => {
     const pending = pendingEntriesFromRelativePaths("/", ["other/a.png", "other/b.txt"], 1);
-    const next = dropResolvedPending(pending, "/other/a.png", "/other/a.png", 1);
+    const next = dropResolvedPending(pending, "/other/a.png", 1);
     expect(next).toEqual([
       { path: "/other", type: "folder", sessionId: 1 },
       { path: "/other/b.txt", type: "file", sessionId: 1 },
     ]);
-    expect(dropResolvedPending(next, "/other/b.txt", "/other/b.txt", 1)).toEqual([]);
+    expect(dropResolvedPending(next, "/other/b.txt", 1)).toEqual([]);
   });
 
   it("leaves another session's skeletons in place", () => {
     const first = pendingEntriesFromRelativePaths("/", ["a.zip"], 1);
     const second = pendingEntriesFromRelativePaths("/", ["b.txt"], 2);
-    const next = dropResolvedPending([...first, ...second], "/a.zip", "/a.zip", 1);
+    const next = dropResolvedPending([...first, ...second], "/a.zip", 1);
     expect(next).toEqual([{ path: "/b.txt", type: "file", sessionId: 2 }]);
   });
 });
@@ -208,4 +217,15 @@ describe("active import writes", () => {
     expect(shownFiles).toContain("/photos/f200.txt");
     expect(shownFiles).not.toContain("/photos/.upriv-import-queue");
   });
+});
+
+it("prunes resolved ancestors only in the active import", () => {
+  const first = pendingEntriesFromRelativePaths("/", ["a/b/c/new.txt", "a/b2/keep.txt"], 1);
+  const other = pendingEntriesFromRelativePaths("/", ["a/b/c/new.txt"], 2);
+  const remaining = dropResolvedPending([...first, ...other], "/a/b/c/new.txt", 1);
+  expect(remaining).toEqual([
+    ...pendingEntriesFromRelativePaths("/", ["a/b2/keep.txt"], 1),
+    ...other,
+  ]);
+  expect(dropResolvedPending(remaining, "/a/b2/keep.txt", 1)).toEqual(other);
 });

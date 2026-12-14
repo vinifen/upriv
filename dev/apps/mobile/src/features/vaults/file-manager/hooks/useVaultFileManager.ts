@@ -30,7 +30,8 @@ import {
   dropSessionPending,
   foldersToExpandForImportBatch,
   importPlanFolders,
-  rememberLandedImportPaths,
+  markLandedImports,
+  unresolvedPathsForImports,
   hasUnsavedWorkspaceChanges,
   MAX_DIRTY_DRAFT_SAVE_PASSES,
   IMPORT_EXPLORER_SKELETON_FILES,
@@ -38,19 +39,16 @@ import {
   isImportWalkPlaceholderPath,
   mergePendingIntoTree,
   pendingEntriesForExplorer,
-  pendingEntriesFromRelativePaths,
-  plannedImportPathMap,
+  planPendingImport,
+  createImportProgress,
   replaceSessionPending,
   walkPlaceholderEntries,
   yieldToPaint,
-  upsertActiveImportWrite,
   dropActiveImportWritesForSession,
-  dropActiveImportWritePath,
   dropActiveImportWritesUnder,
   dropPendingUnder,
   removeNode,
   activeImportWriteForPath,
-  releaseLandedImportPaths,
   topMostPaths,
   type ActiveImportWrite,
   type FileDeleteTarget,
@@ -153,25 +151,10 @@ export function useVaultFileManager({
   const importPeekRef = useRef<string | null>(null);
   const [pendingImports, setPendingImports] = useState<PendingImportEntry[]>([]);
   const [activeImportWrites, setActiveImportWrites] = useState<ActiveImportWrite[]>([]);
-  const pendingImportsRef = useRef(pendingImports);
-  pendingImportsRef.current = pendingImports;
-  const pendingPathSet = useMemo(
-    () => new Set(pendingImports.map((entry) => entry.path)),
+  const unresolvedImportPaths = useMemo(
+    () => unresolvedPathsForImports(pendingImports),
     [pendingImports],
   );
-  const [landedImportPaths, setLandedImportPaths] = useState<ReadonlySet<string>>(() => new Set());
-  const landedImportPathsRef = useRef(landedImportPaths);
-  const commitLandedImportPaths = useCallback((next: ReadonlySet<string>) => {
-    landedImportPathsRef.current = next;
-    setLandedImportPaths(next);
-  }, []);
-  const unresolvedImportPaths = useMemo(() => {
-    const next = new Set<string>();
-    for (const path of pendingPathSet) {
-      if (!landedImportPaths.has(path)) next.add(path);
-    }
-    return next;
-  }, [landedImportPaths, pendingPathSet]);
   const processingPathSet = useMemo(
     () => new Set(activeImportWrites.map((write) => write.path)),
     [activeImportWrites],
@@ -192,12 +175,8 @@ export function useVaultFileManager({
     }
   }, []);
   const displayTree = useMemo(
-    () =>
-      mergePendingIntoTree(
-        tree,
-        pendingEntriesForExplorer(pendingImports, processingPathSet, landedImportPaths),
-      ),
-    [landedImportPaths, pendingImports, processingPathSet, tree],
+    () => mergePendingIntoTree(tree, pendingEntriesForExplorer(pendingImports, processingPathSet)),
+    [pendingImports, processingPathSet, tree],
   );
   const displayTreeRef = useRef(displayTree);
   displayTreeRef.current = displayTree;
@@ -666,19 +645,9 @@ export function useVaultFileManager({
     [setImportInFlight, vaultId],
   );
 
-  const clearImportSession = useCallback(
-    (sessionId: number) => {
-      setPendingImports((prev) => dropSessionPending(prev, sessionId));
-      commitLandedImportPaths(
-        releaseLandedImportPaths(
-          landedImportPathsRef.current,
-          pendingImportsRef.current,
-          sessionId,
-        ),
-      );
-    },
-    [commitLandedImportPaths],
-  );
+  const clearImportSession = useCallback((sessionId: number) => {
+    setPendingImports((prev) => dropSessionPending(prev, sessionId));
+  }, []);
 
   /**
    * Windows of the files finished batches could not read on their way in,
@@ -695,16 +664,12 @@ export function useVaultFileManager({
       relativePaths: readonly string[],
       planTree: FileTreeNode = treeRef.current,
     ) => {
-      setPendingImports((prev) =>
-        replaceSessionPending(
-          prev,
-          sessionId,
-          pendingEntriesFromRelativePaths(parentPath, relativePaths, sessionId, planTree),
-        ),
-      );
+      const plan = planPendingImport(parentPath, relativePaths, sessionId, planTree);
+      setPendingImports((prev) => replaceSessionPending(prev, sessionId, plan.entries));
       for (const folder of foldersToExpandForImportBatch(parentPath, relativePaths)) {
         dispatch({ type: "expand_folder", path: folder });
       }
+      return plan.filePaths;
     },
     [dispatch],
   );
@@ -745,11 +710,22 @@ export function useVaultFileManager({
           await yieldToPaint();
         }
         const planTree = await importPlanTree(parentPath, relativePaths);
-        revealImportNames(sessionId, parentPath, relativePaths, planTree);
+        const filePaths = revealImportNames(sessionId, parentPath, relativePaths, planTree);
         await yieldToPaint();
-        const plannedByRelative = plannedImportPathMap(parentPath, relativePaths, planTree);
-        const skeleton = fitted.length > IMPORT_EXPLORER_SKELETON_FILES;
         const pickedFolder = options?.releaseSafTree;
+        const progress = createImportProgress(filePaths, sessionId, {
+          updateWrites: setActiveImportWrites,
+          resolve: (planned, stored) => {
+            if (stored) setTree((prev) => attachImportedPath(prev, stored));
+            setPendingImports((prev) => dropResolvedPending(prev, planned, sessionId));
+          },
+          publish: (paths, landed) => {
+            dispatch({ type: "mark_session_created", paths });
+            if (landed.length) {
+              setPendingImports((prev) => markLandedImports(prev, sessionId, landed));
+            }
+          },
+        });
         const result = await importLogicalFiles(fitted, {
           vaultId,
           parentPath,
@@ -780,39 +756,8 @@ export function useVaultFileManager({
             const source = await uriByteSource(file);
             return fs.importFileFromBytes(id, parent, name, source);
           },
-          onImportStart: (path, relativePath) => {
-            if (signal.aborted) return;
-            const planned = plannedByRelative.get(relativePath) ?? path;
-            setActiveImportWrites((prev) =>
-              upsertActiveImportWrite(prev, {
-                sessionId,
-                path: planned,
-                startedAt: Date.now(),
-              }),
-            );
-          },
-          onImported: (path, relativePath) => {
-            const planned = plannedByRelative.get(relativePath) ?? null;
-            const marked = planned && planned !== path ? [path, planned] : [path];
-            dispatch({ type: "mark_session_created", paths: marked });
-            if (skeleton) {
-              commitLandedImportPaths(
-                rememberLandedImportPaths(landedImportPathsRef.current, marked),
-              );
-            } else {
-              setTree((prev) => attachImportedPath(prev, path));
-              setPendingImports((prev) => dropResolvedPending(prev, path, planned, sessionId));
-            }
-            setActiveImportWrites((prev) =>
-              dropActiveImportWritePath(prev, planned ?? path, sessionId),
-            );
-          },
-          onImportDropped: (path, relativePath) => {
-            const planned = plannedByRelative.get(relativePath) ?? path;
-            setActiveImportWrites((prev) => dropActiveImportWritePath(prev, planned, sessionId));
-            setPendingImports((prev) => dropResolvedPending(prev, planned, planned, sessionId));
-          },
-        });
+          ...progress.callbacks,
+        }).finally(progress.flush);
 
         const stopped = signal.aborted;
         const leftOut = withTooLarge(
@@ -879,7 +824,6 @@ export function useVaultFileManager({
           for (const folder of result.foldersToExpand) {
             dispatch({ type: "expand_folder", path: folder });
           }
-          dispatch({ type: "mark_session_created", paths: result.importedPaths });
         }
       } catch {
         await reloadTree();
@@ -895,7 +839,6 @@ export function useVaultFileManager({
     [
       beginImportSession,
       clearImportSession,
-      commitLandedImportPaths,
       dispatch,
       endImportSession,
       entry.displayName,
@@ -996,10 +939,9 @@ export function useVaultFileManager({
         void jobs.stop(job, by).catch(() => undefined);
       }
       setPendingImports([]);
-      commitLandedImportPaths(new Set());
       setActiveImportWrites([]);
     },
-    [commitLandedImportPaths, jobs],
+    [jobs],
   );
 
   /** Stop from the file manager's own import notice. */
