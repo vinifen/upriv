@@ -1032,6 +1032,7 @@ pub fn ingest_content_fd(
         use std::os::unix::io::FromRawFd;
         // SAFETY: the caller moved this descriptor in and will not close it.
         let mut file = unsafe { File::from_raw_fd(fd) };
+        let size_hint = file.metadata().map(|meta| meta.len()).unwrap_or(0);
         let root = match require_data_folder() {
             Ok(root) => root,
             Err(response) => return response,
@@ -1042,6 +1043,7 @@ pub fn ingest_content_fd(
             parent_path.trim(),
             name,
             &mut file,
+            size_hint,
             job,
         ) {
             Ok(path) => ok(json!({ "path": path })),

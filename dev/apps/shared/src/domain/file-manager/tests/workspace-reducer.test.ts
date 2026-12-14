@@ -895,11 +895,21 @@ it("merges the final import batch in order and ignores repeated completions", ()
   const state = {
     ...createDefaultWorkspaceState(),
     sessionCreatedPaths: ["/b"],
-    sessionModifiedPaths: ["/a", "/keep"],
+    sessionModifiedPaths: ["/a", "/keep", "/f9"],
   };
-  const action = { type: "mark_session_created" as const, paths: ["/a", "", "/b", "/c", "/a"] };
-  const next = vaultWorkspaceReducer(state, action);
+  const small = { type: "mark_session_created" as const, paths: ["/a", "", "/b", "/c", "/a"] };
+  const next = vaultWorkspaceReducer(state, small);
   expect(next.sessionCreatedPaths).toEqual(["/b", "/a", "/c"]);
-  expect(next.sessionModifiedPaths).toEqual(["/keep"]);
-  expect(vaultWorkspaceReducer(next, action)).toBe(next);
+  expect(next.sessionModifiedPaths).toEqual(["/keep", "/f9"]);
+  expect(vaultWorkspaceReducer(next, small)).toBe(next);
+
+  const largePaths = Array.from({ length: 10 }, (_, i) => `/f${i}`);
+  const large = {
+    type: "mark_session_created" as const,
+    paths: [...largePaths, "/b", "", "/f0"],
+  };
+  const merged = vaultWorkspaceReducer(next, large);
+  expect(merged.sessionCreatedPaths).toEqual(["/b", "/a", "/c", ...largePaths]);
+  expect(merged.sessionModifiedPaths).toEqual(["/keep"]);
+  expect(vaultWorkspaceReducer(merged, large)).toBe(merged);
 });

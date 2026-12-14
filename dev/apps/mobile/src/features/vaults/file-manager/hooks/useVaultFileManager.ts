@@ -30,7 +30,7 @@ import {
   dropSessionPending,
   foldersToExpandForImportBatch,
   importPlanFolders,
-  markLandedImports,
+  applyImportFrame,
   unresolvedPathsForImports,
   hasUnsavedWorkspaceChanges,
   MAX_DIRTY_DRAFT_SAVE_PASSES,
@@ -719,10 +719,10 @@ export function useVaultFileManager({
             if (stored) setTree((prev) => attachImportedPath(prev, stored));
             setPendingImports((prev) => dropResolvedPending(prev, planned, sessionId));
           },
-          publish: (paths, landed) => {
-            dispatch({ type: "mark_session_created", paths });
-            if (landed.length) {
-              setPendingImports((prev) => markLandedImports(prev, sessionId, landed));
+          publish: (paths, landed, dropped) => {
+            if (paths.length) dispatch({ type: "mark_session_created", paths });
+            if (landed.length || dropped.length) {
+              setPendingImports((prev) => applyImportFrame(prev, sessionId, landed, dropped));
             }
           },
         });

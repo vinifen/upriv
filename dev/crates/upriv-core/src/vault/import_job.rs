@@ -252,7 +252,14 @@ mod tests {
         .unwrap();
         open_vault_for_ingest(root, "notes", b"pass-word-ok").unwrap();
         for file in files {
-            fs_write_staged(root, "notes", &format!("/{file}"), &mut file.as_bytes()).unwrap();
+            fs_write_staged(
+                root,
+                "notes",
+                &format!("/{file}"),
+                &mut file.as_bytes(),
+                file.len() as u64,
+            )
+            .unwrap();
         }
     }
 
@@ -390,7 +397,7 @@ mod tests {
             FAST_KDF,
             &job,
             |id| {
-                fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..])?;
+                fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..], 5)?;
                 crate::session::stop_job(&job_id)?;
                 // What a read the stop cut short answers.
                 Err(std::io::Error::other("job stopped").into())
@@ -439,7 +446,7 @@ mod tests {
             FAST_KDF,
             &job,
             |id| {
-                fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..])?;
+                fs_write_staged(&root, id, "/a.txt", &mut &b"alpha"[..], 5)?;
                 fs_seal_staged_imports(&root, id)?;
                 crate::session::stop_job(&job_id).map(|_| ())
             },

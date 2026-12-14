@@ -19,31 +19,72 @@ import {
   dropActiveImportWritesUnder,
   dropPendingUnder,
   activeImportWriteForPath,
-  markLandedImports,
+  applyImportFrame,
   unresolvedPathsForImports,
 } from "../pendingImport";
 
 const emptyRoot: FileTreeNode = { name: "", type: "folder", children: [] };
 
-describe("markLandedImports", () => {
+describe("applyImportFrame", () => {
   it("keeps completion with its session when two batches share a path", () => {
     const first = pendingEntriesFromRelativePaths("/", ["a.txt"], 1);
     const second = pendingEntriesFromRelativePaths("/", ["a.txt"], 2);
-    const next = markLandedImports([...first, ...second], 1, ["/a.txt"]);
+    const frame = [{ path: "/a.txt", planned: "/a.txt" }];
+    const next = applyImportFrame([...first, ...second], 1, frame);
     expect(next[1]).toBe(second[0]);
     expect(unresolvedPathsForImports(next)).toEqual(new Set(["/a.txt"]));
     expect(unresolvedPathsForImports(dropSessionPending(next, 2)).size).toBe(0);
     expect(dropSessionPending(next, 1)).toEqual(second);
-    expect(markLandedImports(next, 1, ["/a.txt"])).toBe(next);
+    expect(applyImportFrame(next, 1, frame)).toBe(next);
     expect(first[0]?.landed).toBeUndefined();
   });
 
   it("ignores a delayed frame after cancellation even when the same file is queued again", () => {
     const empty = dropSessionPending(pendingEntriesFromRelativePaths("/", ["a.txt"], 1), 1);
-    expect(markLandedImports(empty, 1, ["/a.txt"])).toBe(empty);
+    const frame = [
+      { path: "/a_2.txt", planned: "/a.txt" },
+      { path: "/retry.txt", planned: null },
+    ];
+    expect(applyImportFrame(empty, 1, frame, ["/a.txt"])).toBe(empty);
     const retry = pendingEntriesFromRelativePaths("/", ["a.txt"], 2);
-    expect(markLandedImports(retry, 1, ["/a.txt"])).toBe(retry);
+    expect(applyImportFrame(retry, 1, frame, ["/a.txt"])).toBe(retry);
     expect(unresolvedPathsForImports(retry).has("/a.txt")).toBe(true);
+  });
+
+  it("renames a diverged file in place and prunes emptied folders of its session", () => {
+    const first = pendingEntriesFromRelativePaths("/", ["photos/a.jpg", "photos/b.jpg"], 1);
+    const other = pendingEntriesFromRelativePaths("/", ["photos/a.jpg"], 2);
+    const partial = applyImportFrame([...first, ...other], 1, [
+      { path: "/photos_2/a_2.jpg", planned: "/photos/a.jpg" },
+    ]);
+    expect(partial.some((entry) => entry.sessionId === 1 && entry.path === "/photos")).toBe(true);
+    expect(unresolvedPathsForImports(partial)).toEqual(
+      new Set(["/photos", "/photos/b.jpg", "/photos/a.jpg"]),
+    );
+
+    const finished = applyImportFrame(partial, 1, [
+      { path: "/photos_2/b_2.jpg", planned: "/photos/b.jpg" },
+    ]);
+    expect(finished.some((entry) => entry.sessionId === 1 && entry.path === "/photos")).toBe(false);
+    expect(finished.filter((entry) => entry.sessionId === 2)).toEqual(other);
+    expect(
+      finished.filter((entry) => entry.sessionId === 1).map((entry) => [entry.path, entry.landed]),
+    ).toEqual([
+      ["/photos_2/a_2.jpg", true],
+      ["/photos_2/b_2.jpg", true],
+    ]);
+  });
+
+  it("drops batched entries and appends retried completions for an active session", () => {
+    const pending = pendingEntriesFromRelativePaths("/", ["dir/a.txt", "dir/b.txt"], 1);
+    const next = applyImportFrame(
+      pending,
+      1,
+      [{ path: "/recovered.txt", planned: null }],
+      ["/dir/a.txt", "/dir/b.txt"],
+    );
+    expect(next).toEqual([{ path: "/recovered.txt", type: "file", sessionId: 1, landed: true }]);
+    expect(unresolvedPathsForImports(next).size).toBe(0);
   });
 });
 

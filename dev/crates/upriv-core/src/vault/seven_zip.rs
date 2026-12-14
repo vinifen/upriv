@@ -794,10 +794,14 @@ impl Decode<'_> {
     fn member(&self, index: usize, entry: &ArchiveEntry, payload: &mut dyn Read) -> Decoded {
         let mut sized = SizedMember::new(payload, entry.size);
         let done = match &self.parts[index] {
-            Part::File(logical) => {
-                fs_write_staged(self.root, self.vault_id, &format!("/{logical}"), &mut sized)
-                    .and_then(|_| fs_seal_staged_wave(self.root, self.vault_id))
-            }
+            Part::File(logical) => fs_write_staged(
+                self.root,
+                self.vault_id,
+                &format!("/{logical}"),
+                &mut sized,
+                entry.size,
+            )
+            .and_then(|_| fs_seal_staged_wave(self.root, self.vault_id)),
             Part::Workspace => read_carried_layout(&mut sized)
                 .map(|layout| *lock(&self.workspace) = layout)
                 .map_err(UprivError::from),
@@ -920,7 +924,7 @@ fn make_empty_files(root: &DataFolder, vault_id: &str, parts: &[Part], job: &Job
     for part in parts {
         if let Part::Empty(logical) = part {
             job.ensure_running()?;
-            fs_write_staged(root, vault_id, &format!("/{logical}"), &mut io::empty())?;
+            fs_write_staged(root, vault_id, &format!("/{logical}"), &mut io::empty(), 0)?;
             fs_seal_staged_wave(root, vault_id)?;
         }
     }

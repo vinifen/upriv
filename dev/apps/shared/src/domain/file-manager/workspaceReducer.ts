@@ -75,7 +75,7 @@ export type VaultWorkspaceAction =
   | { type: "discard_all_dirty" };
 
 function mergeUniquePaths(existing: readonly string[], added: readonly string[]): string[] {
-  if (added.length > 2) {
+  if (added.length > 8) {
     const paths = new Set(existing);
     for (const path of added) if (path) paths.add(path);
     return [...paths];
@@ -501,7 +501,7 @@ export function vaultWorkspaceReducer(
       // import the same action can carry the whole batch again.
       const created = mergeUniquePaths(state.sessionCreatedPaths, action.paths);
       const batch =
-        state.sessionModifiedPaths.length && action.paths.length > 2 ? new Set(action.paths) : null;
+        state.sessionModifiedPaths.length && action.paths.length > 8 ? new Set(action.paths) : null;
       const modified = state.sessionModifiedPaths.filter(
         (path) => !(batch ? batch.has(path) : action.paths.includes(path)),
       );

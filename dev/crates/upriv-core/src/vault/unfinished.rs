@@ -687,6 +687,7 @@ mode = "encrypted"
             "/",
             "a.txt",
             &mut &b"alpha"[..],
+            5,
             &test_job_id(),
         )
         .unwrap();

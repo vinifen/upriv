@@ -48,7 +48,7 @@ use crate::store::{
 
 use super::fs::{
     fs_ensure_folder_path_staged, fs_import_reader, fs_seal_staged_imports, fs_seal_staged_wave,
-    fs_write_staged_with_hint,
+    fs_write_staged,
 };
 use super::import_job::{close_filled_vault, fill_new_vault, ImportEnd, ImportedVault};
 use super::import_names::ImportNames;
@@ -732,7 +732,7 @@ fn note_left_out(job: &Job) {
 /// One thread makes the folders first, in the planned order. Then `workers`
 /// threads (an import passes [`import_slots`]) each take the next planned
 /// file and stream it; each file is durable before the index can name it
-/// ([`fs_write_staged_with_hint`]). A full wave seals the index under the vault's lock,
+/// ([`fs_write_staged`]). A full wave seals the index under the vault's lock,
 /// and the tail is sealed once at the end when the copy finishes. A file that
 /// cannot be opened or read once a worker took it is left out, and the copy
 /// goes on. Once the rest is in, each such file is tried once more, one at a
@@ -1014,7 +1014,7 @@ fn ingest_file(
                 inner: source,
                 failed: None,
             };
-            let written = fs_write_staged_with_hint(
+            let written = fs_write_staged(
                 root,
                 vault_id,
                 &format!("/{}", planned.target(&file.logical)),
@@ -1257,11 +1257,19 @@ pub fn ingest_import_reader(
     parent_ui: &str,
     name: &str,
     reader: &mut (impl Read + ?Sized),
+    size_hint: u64,
     job_id: &str,
 ) -> Result<String> {
     Job::run(job_id, JobKind::FileImport, Some(vault_id), |job| {
-        fs_import_reader(root, vault_id, parent_ui, name, job.progress_reader(reader))
-            .map(|(path, _)| path)
+        fs_import_reader(
+            root,
+            vault_id,
+            parent_ui,
+            name,
+            size_hint,
+            job.progress_reader(reader),
+        )
+        .map(|(path, _)| path)
     })
 }
 
@@ -2205,7 +2213,16 @@ mode = "encrypted"
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         crate::vault::fs_ensure_folder(&root, "notes", "/", "empty").unwrap();
         crate::vault::fs_ensure_folder(&root, "notes", "/", "trip").unwrap();
-        ingest_import_reader(&root, "notes", "/trip", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
+        ingest_import_reader(
+            &root,
+            "notes",
+            "/trip",
+            "a.txt",
+            &mut &b"alpha"[..],
+            5,
+            &job(),
+        )
+        .unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         let backups = root.vault_dir("notes").unwrap().join("backups");
         let zip_count = backups.read_dir().map_or(0, |entries| {
@@ -2264,7 +2281,7 @@ mode = "encrypted"
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         ingest_session(&root);
         let stream = |parent: &str, name: &str| {
-            ingest_import_reader(&root, "notes", parent, name, &mut &b"x"[..], &job()).unwrap()
+            ingest_import_reader(&root, "notes", parent, name, &mut &b"x"[..], 1, &job()).unwrap()
         };
         let folder = |name: &str| {
             crate::vault::fs_ensure_folder(&root, "notes", "/", name)
@@ -2297,8 +2314,8 @@ mode = "encrypted"
         let (_tmp, root) = crate::test_support::data_folder_with(&[]);
         crate::create_vault(&root, config(), b"pass-word-ok", FAST_KDF).unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        let err =
-            ingest_import_reader(&root, "notes", "/", "db.bin", &mut Refused, &job()).unwrap_err();
+        let err = ingest_import_reader(&root, "notes", "/", "db.bin", &mut Refused, 0, &job())
+            .unwrap_err();
         assert!(matches!(
             err,
             UprivError::ImportSourceUnreadable {
@@ -2306,7 +2323,7 @@ mode = "encrypted"
                 ..
             }
         ));
-        ingest_import_reader(&root, "notes", "/", "ok.txt", &mut &b"keep"[..], &job()).unwrap();
+        ingest_import_reader(&root, "notes", "/", "ok.txt", &mut &b"keep"[..], 4, &job()).unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         crate::open_vault(&root, "notes", b"pass-word-ok").unwrap();
         assert!(crate::vault::fs::fs_read_file(&root, "notes", "/db.bin").is_err());
@@ -2321,7 +2338,7 @@ mode = "encrypted"
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
         let id = job();
         crate::session::stop_job(&id).unwrap();
-        let err = ingest_import_reader(&root, "notes", "/", "big.bin", &mut &b"bytes"[..], &id)
+        let err = ingest_import_reader(&root, "notes", "/", "big.bin", &mut &b"bytes"[..], 5, &id)
             .unwrap_err();
         assert!(matches!(err, UprivError::JobStopped));
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
@@ -2356,7 +2373,7 @@ mode = "encrypted"
             .unfinished_creates
             .is_empty());
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
+        ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], 5, &job()).unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
         assert!(!marked());
         let row = crate::vault::list_vaults(&root).unwrap().remove(0);
@@ -2381,7 +2398,7 @@ mode = "encrypted"
         )
         .unwrap();
         open_import_session(&root, "notes", b"pass-word-ok").unwrap();
-        ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], &job()).unwrap();
+        ingest_import_reader(&root, "notes", "/", "a.txt", &mut &b"alpha"[..], 5, &job()).unwrap();
         let marked = || {
             crate::config::load_vault_config(root.vault_dir("notes").unwrap())
                 .unwrap()

@@ -3,13 +3,14 @@ import {
   dropActiveImportWritePath,
   upsertActiveImportWrite,
   type ActiveImportWrite,
+  type LandedImport,
 } from "../file-tree/pendingImport";
 import { yieldToPaint } from "./yieldToPaint";
 
 type ProgressView = {
   updateWrites: (update: (prev: ActiveImportWrite[]) => ActiveImportWrite[]) => void;
   resolve: (planned: string, stored?: string) => void;
-  publish: (created: string[], landed: string[]) => void;
+  publish: (created: string[], landed: LandedImport[], dropped: string[]) => void;
 };
 
 /** Keep row identity by input index, including repeated relative paths and retries. */
@@ -25,14 +26,25 @@ export function createImportProgress(
   });
   const large = slots.length > IMPORT_EXPLORER_SKELETON_FILES;
   let created: string[] = [];
-  let landed: string[] = [];
+  let landed: LandedImport[] = [];
+  let dropped: string[] = [];
   let scheduled = false;
+
   function flush() {
     scheduled = false;
-    if (!created.length) return;
-    view.publish(created, landed);
+    if (!created.length && !dropped.length) return;
+    view.publish(created, landed, dropped);
     created = [];
     landed = [];
+    dropped = [];
+  }
+
+  function scheduleFlush() {
+    if (!large) flush();
+    else if (!scheduled) {
+      scheduled = true;
+      void yieldToPaint().then(flush);
+    }
   }
 
   const callbacks = {
@@ -41,22 +53,28 @@ export function createImportProgress(
       view.updateWrites((prev) => upsertActiveImportWrite(prev, write));
     },
     onImportDropped(path: string, _relative: string, index: number) {
-      const planned = slots[index] ?? path;
+      const planned = slots[index] ?? null;
+      view.updateWrites((prev) => dropActiveImportWritePath(prev, planned ?? path, sessionId));
+      if (!planned) return;
       owners.delete(planned);
       slots[index] = null;
-      view.updateWrites((prev) => dropActiveImportWritePath(prev, planned, sessionId));
-      view.resolve(planned);
+      if (large) {
+        dropped.push(planned);
+        scheduleFlush();
+      } else {
+        view.resolve(planned);
+      }
     },
     onImported(path: string, _relative: string, index: number) {
-      const planned = slots[index];
+      const planned = slots[index] ?? null;
       const owner = owners.get(path);
       // A faster sibling can take this name first. Hand its free row to
       // the displaced file, including the start time of an active write.
       const swap = owner !== undefined && owner !== index && !!planned;
       if (planned) owners.delete(planned);
-      if (swap) {
+      if (owner !== undefined && owner !== index) {
         slots[owner] = planned;
-        owners.set(planned, owner);
+        if (planned) owners.set(planned, owner);
       }
       owners.delete(path);
       slots[index] = null;
@@ -70,14 +88,12 @@ export function createImportProgress(
         );
       });
       created.push(path);
-      if (large && owner !== undefined) landed.push(path);
-      else view.resolve(swap ? path : (planned ?? path), path);
-
-      if (!large) flush();
-      else if (!scheduled) {
-        scheduled = true;
-        void yieldToPaint().then(flush);
+      if (large) {
+        landed.push({ path, planned: owner !== undefined ? path : planned });
+      } else {
+        view.resolve(swap ? path : (planned ?? path), path);
       }
+      scheduleFlush();
     },
   };
   return { callbacks, flush };

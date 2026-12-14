@@ -159,8 +159,9 @@ export {
   dropActiveImportWritePath,
   dropActiveImportWritesUnder,
   activeImportWriteForPath,
-  markLandedImports,
+  applyImportFrame,
   unresolvedPathsForImports,
+  type LandedImport,
   type PendingImportEntry,
   type ActiveImportWrite,
 } from "./pendingImport";

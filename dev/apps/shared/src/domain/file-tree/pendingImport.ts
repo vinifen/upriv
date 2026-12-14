@@ -312,24 +312,120 @@ export function activeImportWriteForPath(
   return writes.find((write) => write.path === path);
 }
 
-/** Completion belongs to the original row. A frame delivered after cancellation
- * cannot recreate removed rows or update a newer batch at the same path. */
-export function markLandedImports(
+export type LandedImport = {
+  path: string;
+  /** Planned row replaced by `path`, or `null` when no row remained for the file. */
+  planned: string | null;
+};
+
+/** Apply one animation frame of a large import to `sessionId`'s rows.
+ * A frame delivered after cancellation finds no rows for `sessionId` and leaves
+ * `pending` unchanged so it cannot recreate rows or update a newer batch. */
+export function applyImportFrame(
   pending: PendingImportEntry[],
   sessionId: number,
-  paths: readonly string[],
+  landed: readonly LandedImport[],
+  dropped: readonly string[] = [],
 ): PendingImportEntry[] {
-  if (!pending.length || !paths.length) return pending;
-  const landed = new Set(paths);
-  let next: PendingImportEntry[] | undefined;
-  for (let index = 0; index < pending.length && landed.size > 0; index++) {
-    const entry = pending[index];
-    if (entry.sessionId !== sessionId || entry.type !== "file") continue;
-    if (!landed.delete(entry.path) || entry.landed) continue;
-    next ??= pending.slice();
-    next[index] = { ...entry, landed: true };
+  if (!pending.length || (!landed.length && !dropped.length)) return pending;
+
+  const dropSet = dropped.length ? new Set(dropped) : null;
+  const byPlanned = new Map<string, string>();
+  const additions: string[] = [];
+  let hasRenames = false;
+  for (const item of landed) {
+    if (item.planned === null) {
+      additions.push(item.path);
+    } else {
+      byPlanned.set(item.planned, item.path);
+      if (item.planned !== item.path) hasRenames = true;
+    }
   }
-  return next ?? pending;
+
+  if (!dropSet && !hasRenames && !additions.length) {
+    let next: PendingImportEntry[] | undefined;
+    for (let index = 0; index < pending.length && byPlanned.size > 0; index++) {
+      const entry = pending[index]!;
+      if (entry.sessionId !== sessionId || entry.type !== "file") continue;
+      if (!byPlanned.delete(entry.path) || entry.landed) continue;
+      next ??= pending.slice();
+      next[index] = { ...entry, landed: true };
+    }
+    return next ?? pending;
+  }
+
+  let hasSession = false;
+  let hasFolders = false;
+  let changed = false;
+  let needsPrune = false;
+  const kept: PendingImportEntry[] = [];
+  const sessionFilePaths = new Set<string>();
+
+  for (const entry of pending) {
+    if (entry.sessionId !== sessionId) {
+      kept.push(entry);
+      continue;
+    }
+    hasSession = true;
+    if (entry.type === "folder") {
+      hasFolders = true;
+      kept.push(entry);
+      continue;
+    }
+    if (dropSet?.has(entry.path)) {
+      changed = true;
+      needsPrune = true;
+      continue;
+    }
+    const landedPath = byPlanned.get(entry.path);
+    if (landedPath !== undefined) {
+      byPlanned.delete(entry.path);
+      if (landedPath === entry.path) {
+        if (!sessionFilePaths.has(entry.path)) {
+          if (!entry.landed) {
+            kept.push({ ...entry, landed: true });
+            changed = true;
+          } else {
+            kept.push(entry);
+          }
+          sessionFilePaths.add(entry.path);
+        } else {
+          changed = true;
+        }
+      } else {
+        changed = true;
+        if (parentFolderOf(entry.path) !== parentFolderOf(landedPath)) {
+          needsPrune = true;
+        }
+        if (!sessionFilePaths.has(landedPath)) {
+          kept.push({ ...entry, path: landedPath, landed: true });
+          sessionFilePaths.add(landedPath);
+        } else {
+          needsPrune = true;
+        }
+      }
+      continue;
+    }
+    if (!sessionFilePaths.has(entry.path)) {
+      kept.push(entry);
+      sessionFilePaths.add(entry.path);
+    } else {
+      changed = true;
+    }
+  }
+
+  if (!hasSession) return pending;
+
+  for (const path of additions) {
+    if (sessionFilePaths.has(path)) continue;
+    kept.push({ path, type: "file", sessionId, landed: true });
+    sessionFilePaths.add(path);
+    changed = true;
+  }
+
+  if (!changed) return pending;
+  if (!needsPrune || !hasFolders) return kept;
+  return pruneEmptySessionFolders(kept, sessionId);
 }
 
 export function unresolvedPathsForImports(pending: readonly PendingImportEntry[]): Set<string> {
@@ -338,6 +434,26 @@ export function unresolvedPathsForImports(pending: readonly PendingImportEntry[]
     if (!entry.landed) paths.add(entry.path);
   }
   return paths;
+}
+
+function pruneEmptySessionFolders(
+  entries: PendingImportEntry[],
+  sessionId: number,
+): PendingImportEntry[] {
+  // Only folders with files in this session survive. Stop at the first shared
+  // ancestor because its own parents have already been recorded.
+  const needed = new Set<string>();
+  for (const entry of entries) {
+    if (entry.sessionId !== sessionId || entry.type !== "file") continue;
+    let parent = parentFolderOf(entry.path);
+    while (parent !== "/" && !needed.has(parent)) {
+      needed.add(parent);
+      parent = parentFolderOf(parent);
+    }
+  }
+  return entries.filter(
+    (entry) => entry.sessionId !== sessionId || entry.type === "file" || needed.has(entry.path),
+  );
 }
 
 export function dropResolvedPending(
@@ -356,19 +472,5 @@ export function dropResolvedPending(
     return entry.path !== resolvedPath;
   });
   if (!hasFolders) return withoutFile;
-
-  // Only folders with pending files survive. Stop at the first shared
-  // ancestor because its own parents have already been recorded.
-  const needed = new Set<string>();
-  for (const entry of withoutFile) {
-    if (entry.sessionId !== sessionId || entry.type !== "file") continue;
-    let parent = parentFolderOf(entry.path);
-    while (parent !== "/" && !needed.has(parent)) {
-      needed.add(parent);
-      parent = parentFolderOf(parent);
-    }
-  }
-  return withoutFile.filter(
-    (entry) => entry.sessionId !== sessionId || entry.type === "file" || needed.has(entry.path),
-  );
+  return pruneEmptySessionFolders(withoutFile, sessionId);
 }

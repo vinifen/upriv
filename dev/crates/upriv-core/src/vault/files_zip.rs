@@ -583,7 +583,8 @@ fn ingest_planned<R: Read + Seek>(
                 }
                 let mut reader =
                     SizedEntry::new(archive.by_index(*index).map_err(zip_error)?, *size);
-                let written = fs_write_staged(root, vault_id, &format!("/{logical}"), &mut reader);
+                let written =
+                    fs_write_staged(root, vault_id, &format!("/{logical}"), &mut reader, *size);
                 written.map_err(|error| entry_failure(error, reader.failed, source_failed))?;
             }
             PlannedZipEntry::Workspace { index, size } if keep_workspace => {
