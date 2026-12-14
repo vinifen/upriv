@@ -43,28 +43,37 @@ const ZIP_READ_WINDOW: usize = 8 * 1024;
 /// (an end-of-archive record is 22 bytes) does not run off the window.
 const ZIP_READ_BACK_TAIL: usize = 64;
 
-/// Batches small zip headers and stored bytes. A storage-access file pays for
-/// each write; seeking flushes first so the zip offsets stay correct. A write
-/// as large as the buffer goes straight through. The buffer is wiped each time
-/// its bytes go out, and when it goes: a plain-text export's readable files
-/// pass through it. Nothing is flushed on drop; a writer that is done flushes.
+/// A store ZIP can patch headers in the pending bytes. Other exports flush
+/// on seek so that readable files spend no extra time in memory.
+struct ZipWindow<'a> {
+    job: &'a Job,
+    start: u64,
+    pos: usize,
+}
+
+/// Batches small ZIP writes. Callers must flush explicitly before publishing.
+/// Drop wipes the buffer without writing it.
 ///
 /// Once a write, flush, or seek fails, every later one fails too. The zip
 /// writer rewrites each finished entry's header in place: a rewrite that fails
 /// after its seek leaves the file inside that header, and the next finish of
 /// the entry, which the zip writer's drop runs, would take its size from there
 /// and come out below zero.
-pub(super) struct SeekBufWriter<W: Write + Seek> {
+pub(super) struct SeekBufWriter<'a, W: Write + Seek> {
+    window: Option<ZipWindow<'a>>,
     inner: W,
-    /// Bytes waiting for `inner`, at most [`ZIP_WRITE_BUFFER`].
-    buf: Zeroizing<Vec<u8>>,
+    buf: Zeroizing<Box<[u8]>>,
+    /// End of initialized data, including the tail beyond a header patch.
+    len: usize,
     failed: bool,
 }
 
-pub(super) fn buffered_zip_file<W: Write + Seek>(file: W) -> SeekBufWriter<W> {
+pub(super) fn buffered_zip_file<W: Write + Seek>(file: W) -> SeekBufWriter<'static, W> {
     SeekBufWriter {
+        window: None,
         inner: file,
-        buf: Zeroizing::new(Vec::with_capacity(ZIP_WRITE_BUFFER)),
+        buf: Zeroizing::new(vec![0; ZIP_WRITE_BUFFER].into_boxed_slice()),
+        len: 0,
         failed: false,
     }
 }
@@ -76,11 +85,21 @@ pub(super) fn buffered_zip_file<W: Write + Seek>(file: W) -> SeekBufWriter<W> {
 pub(super) fn job_zip_file<'a, W: Write + Seek + 'a>(
     job: &'a Job,
     file: W,
-) -> SeekBufWriter<impl Write + Seek + 'a> {
+) -> SeekBufWriter<'a, impl Write + Seek + 'a> {
     buffered_zip_file(job.writer(file))
 }
 
-impl<W: Write + Seek> SeekBufWriter<W> {
+fn store_zip_file<'a, W: Write + Seek + 'a>(
+    job: &'a Job,
+    mut file: W,
+) -> std::io::Result<SeekBufWriter<'a, impl Write + Seek + 'a>> {
+    let start = file.stream_position()?;
+    let mut writer = job_zip_file(job, file);
+    writer.window = Some(ZipWindow { job, start, pos: 0 });
+    Ok(writer)
+}
+
+impl<W: Write + Seek> SeekBufWriter<'_, W> {
     fn unless_failed<T>(
         &mut self,
         op: impl FnOnce(&mut Self) -> std::io::Result<T>,
@@ -88,12 +107,18 @@ impl<W: Write + Seek> SeekBufWriter<W> {
         if self.failed {
             return Err(std::io::Error::other("an earlier write to this zip failed"));
         }
-        let result = op(self);
+        // In-window operations never reach the underlying JobWriter.
+        let result = if self.window.as_ref().is_some_and(|w| w.job.halted()) {
+            Err(std::io::Error::other("job stopped"))
+        } else {
+            op(self)
+        };
         if result
             .as_ref()
             .is_err_and(|error| error.kind() != ErrorKind::Interrupted)
         {
             self.failed = true;
+            self.wipe_pending();
         }
         result
     }
@@ -204,12 +229,22 @@ fn range_unsupported(error: &std::io::Error) -> bool {
     )
 }
 
+fn retry_interrupted<T>(mut operation: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    loop {
+        match operation() {
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            result => return result,
+        }
+    }
+}
+
 impl Write for PacedFile {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let written = self.file.write(buf)?;
         self.unsent += written as u64;
         if self.unsent >= self.window {
-            self.send_window()?;
+            // The write already succeeded. Retrying it would duplicate bytes.
+            retry_interrupted(|| self.send_window())?;
             self.unsent = 0;
         }
         Ok(written)
@@ -226,28 +261,61 @@ impl Seek for PacedFile {
     }
 }
 
-impl<W: Write + Seek> SeekBufWriter<W> {
-    /// Write the waiting bytes to the file, then wipe them.
+impl<W: Write + Seek> SeekBufWriter<'_, W> {
+    fn wipe_pending(&mut self) {
+        self.buf[..self.len].zeroize();
+        self.len = 0;
+    }
+
     fn write_out(&mut self) -> std::io::Result<()> {
-        if self.buf.is_empty() {
+        if self.len == 0 {
             return Ok(());
         }
-        let written = self.inner.write_all(&self.buf);
-        self.buf.zeroize();
-        written
+        let len = self.len;
+        let written = self.inner.write_all(&self.buf[..len]);
+        self.wipe_pending();
+        written?;
+        if let Some(window) = &mut self.window {
+            window.start += window.pos as u64;
+            let restore = window.pos != len;
+            window.pos = 0;
+            // A flush in the middle of a patch must preserve the logical cursor.
+            if restore {
+                retry_interrupted(|| self.inner.seek(SeekFrom::Start(window.start)))?;
+            }
+        }
+        Ok(())
     }
 }
 
-impl<W: Write + Seek> Write for SeekBufWriter<W> {
+impl<W: Write + Seek> Write for SeekBufWriter<'_, W> {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         self.unless_failed(|this| {
-            if this.buf.len() + data.len() > ZIP_WRITE_BUFFER {
+            let mut pos = this.len;
+            if let Some(window) = &this.window {
+                pos = window.pos;
+                (window.start + pos as u64)
+                    .checked_add(data.len() as u64)
+                    .ok_or_else(|| {
+                        std::io::Error::new(ErrorKind::InvalidInput, "ZIP offset overflow")
+                    })?;
+            }
+            if data.len() >= ZIP_WRITE_BUFFER || data.len() > ZIP_WRITE_BUFFER - pos {
                 this.write_out()?;
+                pos = 0;
             }
             if data.len() >= ZIP_WRITE_BUFFER {
                 this.inner.write_all(data)?;
+                if let Some(window) = &mut this.window {
+                    window.start += data.len() as u64;
+                }
             } else {
-                this.buf.extend_from_slice(data);
+                let end = pos + data.len();
+                this.buf[pos..end].copy_from_slice(data);
+                this.len = this.len.max(end);
+                if let Some(window) = &mut this.window {
+                    window.pos = end;
+                }
             }
             Ok(data.len())
         })
@@ -261,11 +329,30 @@ impl<W: Write + Seek> Write for SeekBufWriter<W> {
     }
 }
 
-impl<W: Write + Seek> Seek for SeekBufWriter<W> {
+impl<W: Write + Seek> Seek for SeekBufWriter<'_, W> {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
         self.unless_failed(|this| {
+            if let Some(window) = &mut this.window {
+                let target = match pos {
+                    SeekFrom::Start(at) => Some(at),
+                    SeekFrom::Current(delta) => {
+                        (window.start + window.pos as u64).checked_add_signed(delta)
+                    }
+                    SeekFrom::End(_) => None,
+                };
+                if let Some(at) = target {
+                    if at >= window.start && at - window.start <= this.len as u64 {
+                        window.pos = (at - window.start) as usize;
+                        return Ok(at);
+                    }
+                }
+            }
             this.write_out()?;
-            this.inner.seek(pos)
+            let at = retry_interrupted(|| this.inner.seek(pos))?;
+            if let Some(window) = &mut this.window {
+                window.start = at;
+            }
+            Ok(at)
         })
     }
 }
@@ -787,7 +874,7 @@ pub(super) fn zip_store_with_config_to_path(
     let tree = ZipTree::list(store, &prefix, leave_out)?;
     job.set_total(tree.bytes);
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
-    let file = job_zip_file(job, PacedFile::new(created));
+    let file = store_zip_file(job, PacedFile::new(created))?;
     let backup = backup.then_some(created_stamp);
     let mut file = write_zip_with_config(&tree, envelope, config_toml, &readme, backup, file, job)?;
     // Dropping a buffered writer would discard a failed last flush.
@@ -1161,7 +1248,7 @@ pub(super) fn zip_packaged_backups_to_path(
     }
     job.set_total(total_payload);
 
-    let mut zip = ZipWriter::new(job_zip_file(job, PacedFile::new(created)));
+    let mut zip = ZipWriter::new(store_zip_file(job, PacedFile::new(created))?);
     let options = FileOptions::default().compression_method(CompressionMethod::Stored);
     zip.add_directory(format!("{bundle_folder}/"), options)
         .map_err(|e| zip_err(dest, e))?;
@@ -2732,6 +2819,73 @@ mod tests {
         drop(zip);
     }
 
+    #[test]
+    fn a_stopped_store_zip_cannot_finish_a_buffered_header_on_drop() {
+        let job = Job::untracked();
+        let mut dest = Cursor::new(Vec::new());
+        let (mut zip, skipped) = job.backup_step(|| {
+            let mut zip = ZipWriter::new(store_zip_file(&job, &mut dest).unwrap());
+            let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("first", options).unwrap();
+            zip.write_all(b"payload").unwrap();
+            job.stop_backup_alone();
+            assert!(zip.start_file("second", options).is_err());
+            zip
+        });
+        assert!(skipped);
+        assert!(!job.halted());
+        assert!(zip.finish().is_err());
+        drop(zip);
+        assert!(dest.into_inner().is_empty());
+    }
+
+    #[test]
+    fn store_zip_seeks_match_an_unbuffered_cursor() {
+        let job = Job::untracked();
+        let mut expected = Cursor::new(vec![11; 17]);
+        expected.set_position(7);
+        let mut actual = expected.clone();
+        let mut out = store_zip_file(&job, &mut actual).unwrap();
+        let bytes = vec![9; ZIP_WRITE_BUFFER + 1];
+        for (seek, n) in [
+            (SeekFrom::Current(0), ZIP_WRITE_BUFFER - 1),
+            (SeekFrom::Start(12), 3),
+            (SeekFrom::Current(-2), 1),
+            (SeekFrom::Start(7 + ZIP_WRITE_BUFFER as u64 - 1), 1),
+            (SeekFrom::Current(-10), 12),
+            (SeekFrom::End(-7), 4),
+            (SeekFrom::Current(-2), ZIP_WRITE_BUFFER),
+            (SeekFrom::Start(1), 17),
+            (SeekFrom::Current(-9), ZIP_WRITE_BUFFER + 1),
+            (SeekFrom::End(3), 0),
+            (SeekFrom::Current(0), 19),
+        ] {
+            assert_eq!(out.seek(seek).unwrap(), expected.seek(seek).unwrap());
+            out.write_all(&bytes[..n]).unwrap();
+            expected.write_all(&bytes[..n]).unwrap();
+            assert_eq!(out.stream_position().unwrap(), expected.position());
+        }
+        out.seek(SeekFrom::Current(-10)).unwrap();
+        expected.seek(SeekFrom::Current(-10)).unwrap();
+        out.flush().unwrap();
+        assert!(out.buf.iter().all(|&byte| byte == 0));
+        drop(out);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn readable_zip_seeks_wipe_the_previous_payload_immediately() {
+        let job = Job::untracked();
+        let mut dest = Cursor::new(Vec::new());
+        let mut out = job_zip_file(&job, &mut dest);
+        out.write_all(&[9; 1024]).unwrap();
+        out.rewind().unwrap();
+        assert!(out.buf.iter().all(|&byte| byte == 0));
+        out.write_all(&[3; 8]).unwrap();
+        out.flush().unwrap();
+        assert!(out.buf.iter().all(|&byte| byte == 0));
+    }
+
     /// A file that fails its `fail_at`-th write, then answers again, as a
     /// drive that drops one write.
     struct DropsOneWrite {
@@ -2758,6 +2912,85 @@ mod tests {
         fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
             self.inner.seek(pos)
         }
+    }
+
+    #[test]
+    fn buffered_store_headers_match_the_unbuffered_zip_in_one_write() {
+        fn archive(out: impl Write + Seek) {
+            let mut zip = ZipWriter::new(out);
+            let options = FileOptions::default()
+                .last_modified_time(zip::DateTime::default())
+                .compression_method(CompressionMethod::Stored);
+            for i in 0..64 {
+                zip.start_file(format!("data/{i}.blob"), options.large_file(i == 1))
+                    .unwrap();
+                zip.write_all(&[i; 1024]).unwrap();
+            }
+            zip.finish().unwrap().flush().unwrap();
+        }
+        let mut expected = Cursor::new(Vec::new());
+        archive(&mut expected);
+        let mut file = DropsOneWrite {
+            inner: Cursor::new(Vec::new()),
+            writes: 0,
+            fail_at: 2,
+        };
+        archive(store_zip_file(&Job::untracked(), &mut file).unwrap());
+        assert_eq!(file.writes, 1);
+        assert_eq!(file.inner, expected);
+    }
+
+    #[test]
+    fn failed_flush_after_a_patch_wipes_the_tail_and_cannot_be_retried() {
+        let job = Job::untracked();
+        let mut file = DropsOneWrite {
+            inner: Cursor::new(Vec::new()),
+            writes: 0,
+            fail_at: 1,
+        };
+        let mut out = store_zip_file(&job, &mut file).unwrap();
+        out.write_all(&[7; 4096]).unwrap();
+        out.rewind().unwrap();
+        out.write_all(&[3; 8]).unwrap();
+        assert!(out.flush().is_err());
+        assert!(out.buf.iter().all(|&byte| byte == 0));
+        assert!(out.write_all(b"retry").is_err());
+        assert!(out.rewind().is_err());
+        assert!(out.flush().is_err());
+        drop(out);
+        assert_eq!(file.writes, 1);
+    }
+
+    #[test]
+    fn a_failed_store_header_patch_is_not_retried_on_drop() {
+        let job = Job::untracked();
+        let mut file = DropsOneWrite {
+            inner: Cursor::new(Vec::new()),
+            writes: 0,
+            // Flush header, write unbuffered payload, then patch the header.
+            fail_at: 3,
+        };
+        let mut zip = ZipWriter::new(store_zip_file(&job, &mut file).unwrap());
+        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("data/blob", options).unwrap();
+        zip.write_all(&vec![7; ZIP_WRITE_BUFFER]).unwrap();
+        assert!(zip.finish().is_err());
+        drop(zip);
+        assert_eq!(file.writes, 3);
+    }
+
+    #[test]
+    fn an_interrupted_sync_retries_only_the_sync() {
+        let mut calls = 0;
+        let result = retry_interrupted(|| {
+            calls += 1;
+            if calls == 1 {
+                return Err(std::io::Error::from(ErrorKind::Interrupted));
+            }
+            Err::<(), _>(std::io::Error::from(ErrorKind::PermissionDenied))
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(calls, 2);
     }
 
     #[test]
@@ -2831,7 +3064,8 @@ mod tests {
         out.seek(SeekFrom::End(0)).unwrap();
         out.write_all(b"tail").unwrap();
         out.flush().unwrap();
-        assert!(out.buf.is_empty());
+        assert_eq!(out.len, 0);
+        assert!(out.buf.iter().all(|&byte| byte == 0));
         let mut want = b"sMall".to_vec();
         want.extend_from_slice(&big);
         want.extend_from_slice(b"tail");

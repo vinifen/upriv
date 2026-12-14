@@ -515,7 +515,7 @@ impl Job {
     }
 
     /// The job is stopped, or the backup it writes now was ([`Job::backup_step`]).
-    fn halted(&self) -> bool {
+    pub(crate) fn halted(&self) -> bool {
         self.is_stopped()
             || (self.state.backup_open.load(Ordering::Relaxed)
                 && self.state.backup_skip.load(Ordering::Relaxed))
