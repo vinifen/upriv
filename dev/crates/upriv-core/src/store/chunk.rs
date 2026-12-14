@@ -180,7 +180,7 @@ impl OpenBlob {
     /// blob a password change copies stays in `unclaimed/`.
     fn create_at(path: PathBuf, file_id: &str, keys: &Keyring) -> Result<Self> {
         if let Some(shard) = path.parent() {
-            crate::host_fs::create_dir_all(shard)?;
+            crate::host_fs::create_dir_all_private(shard)?;
         }
         let mut file = crate::paths::open_nofollow(&path, crate::paths::NofollowMode::CreateNew)?;
         let written = write_key_copy(&mut file, keys, parse_file_id(file_id)?);

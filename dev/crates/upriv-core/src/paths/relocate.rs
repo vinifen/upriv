@@ -182,7 +182,7 @@ fn relative_key(root: &Path, path: &Path) -> Result<String> {
 }
 
 fn copy_tree(src: &Path, dst: &Path, job: &Job) -> Result<()> {
-    crate::host_fs::create_dir_all(dst).map_err(UprivError::Io)?;
+    crate::host_fs::create_dir_all_private(dst).map_err(UprivError::Io)?;
     for entry in crate::host_fs::read_dir(src).map_err(UprivError::Io)? {
         job.ensure_running()?;
         let entry = entry.map_err(UprivError::Io)?;

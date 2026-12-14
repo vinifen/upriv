@@ -649,7 +649,7 @@ fn write_bytes_atomic_placing(
     use std::io::Write;
     if let Some(parent) = path.parent() {
         if create_parents {
-            crate::host_fs::create_dir_all(parent)
+            crate::host_fs::create_dir_all_private(parent)
                 .map_err(|error| AtomicWriteError::NotWritten(error.into()))?;
         } else if !parent.host_is_dir() {
             return Err(AtomicWriteError::NotWritten(

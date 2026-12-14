@@ -208,4 +208,64 @@ idle_minutes = 30
         assert_eq!(format_backup_bytes(2 * 1024 * 1024 * 1024), "2.00 GB");
         assert!(store_zip_readme("not-a-stamp", 0).is_err());
     }
+
+    #[test]
+    fn readme_format_summary_matches_wire_aad_fields_and_index_magic() {
+        use crate::store::{chunk_aad, record_aad, wrap_aad, ChunkVersion, HeaderKdf};
+        use uuid::Uuid;
+
+        let readme = store_zip_readme("20260529120000", 512).unwrap();
+        assert!(readme.contains("\"UPRI\" || format_version(u32 LE)"));
+        assert!(readme.contains("`UPRK`"));
+
+        let kdf = HeaderKdf {
+            alg: "argon2id".into(),
+            memory_kib: 262_144,
+            time_cost: 8,
+            parallelism: 4,
+            salt_b64: "AAAAAAAAAAAAAAAAAAAAAA==".into(),
+        };
+        let cid = Uuid::nil();
+        let wrap_json: serde_json::Value =
+            serde_json::from_slice(&wrap_aad(cid, &kdf).unwrap()).unwrap();
+        for key in wrap_json.as_object().unwrap().keys() {
+            assert!(
+                readme.contains(&format!("`{key}`")),
+                "missing wrap AAD key {key}"
+            );
+        }
+        for key in wrap_json["kdf"].as_object().unwrap().keys() {
+            assert!(
+                readme.contains(&format!("`{key}`")),
+                "missing kdf AAD key {key}"
+            );
+        }
+
+        let chunk_json: serde_json::Value = serde_json::from_slice(
+            &chunk_aad(
+                cid,
+                &cid.to_string(),
+                0,
+                16,
+                ChunkVersion::of_nonce(&[0u8; 24]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        for key in chunk_json.as_object().unwrap().keys() {
+            assert!(
+                readme.contains(&format!("`{key}`")),
+                "missing chunk AAD key {key}"
+            );
+        }
+
+        let record_json: serde_json::Value =
+            serde_json::from_slice(&record_aad(cid, &cid.to_string(), 1).unwrap()).unwrap();
+        for key in record_json.as_object().unwrap().keys() {
+            assert!(
+                readme.contains(&format!("`{key}`")),
+                "missing record AAD key {key}"
+            );
+        }
+    }
 }

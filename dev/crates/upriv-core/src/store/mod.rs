@@ -55,6 +55,8 @@ pub(crate) use erasing::{
     erasing_items, erasing_usage, move_into_waiting, remove_empty_erasing, remove_vacated,
 };
 pub(crate) use footprint::{largest_storable, stored_bytes};
+#[cfg(test)]
+pub(crate) use header::{chunk_aad, record_aad, wrap_aad};
 pub use header::{
     create_header, ensure_danger_notice, header_bytes, load_header, HeaderBlock, HeaderKdf,
     VaultHeader, CHUNK_SIZE, HEADER_DIR_NAME, HEADER_FILE_NAME, STORE_DANGER_FILE_NAME,
@@ -157,8 +159,8 @@ fn create_store_core(
     password: &[u8],
     cost: KdfCost,
 ) -> Result<(VaultHeader, Keyring)> {
-    crate::host_fs::create_dir_all(store_dir.join(INDEX_DIR_NAME))?;
-    crate::host_fs::create_dir_all(store_dir.join(DATA_DIR_NAME))?;
+    crate::host_fs::create_dir_all_private(store_dir.join(INDEX_DIR_NAME))?;
+    crate::host_fs::create_dir_all_private(store_dir.join(DATA_DIR_NAME))?;
     let (header, keys) = create_header(password, cost)?;
     save_header(store_dir, &header)?;
     Ok((header, keys))

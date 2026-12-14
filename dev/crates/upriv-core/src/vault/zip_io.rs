@@ -1644,9 +1644,28 @@ pub fn unzip_store_path(path: &Path, dest: &Path, job: &Job) -> Result<()> {
 /// Ciphertext barely compresses. A much larger unpack is a zip bomb, not a store export.
 const ZIP_EXPAND_FACTOR: u64 = 8;
 
+fn ensure_created_dir<'a>(
+    created: &mut HashSet<PathBuf>,
+    dir: &'a Path,
+    create: impl FnOnce(&'a Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if created.contains(dir) {
+        return Ok(());
+    }
+    create(dir)?;
+    let mut current = Some(dir);
+    while let Some(path) = current {
+        if !created.insert(path.to_path_buf()) {
+            break;
+        }
+        current = path.parent();
+    }
+    Ok(())
+}
+
 fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -> Result<()> {
     let expand_limit = source_len.saturating_mul(ZIP_EXPAND_FACTOR);
-    crate::host_fs::create_dir_all(dest)?;
+    crate::host_fs::create_dir_all_private(dest)?;
     let mut archive = ZipArchive::new(reader).map_err(|e| zip_err(dest, e))?;
     let envelope = StoreEnvelope::find(&archive).ok_or_else(|| UprivError::VaultStoreInvalid {
         path: dest.to_path_buf(),
@@ -1656,7 +1675,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut seen_dirs: HashSet<String> = HashSet::new();
-    let mut last_dir = dest.to_path_buf();
+    let mut created_dirs: HashSet<PathBuf> = HashSet::from([dest.to_path_buf()]);
     for i in 0..archive.len() {
         let file = archive.by_index(i).map_err(|e| zip_err(dest, e))?;
         let name = file.name().replace('\\', "/");
@@ -1696,8 +1715,11 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
                 });
             }
             seen_dirs.insert(norm_key);
-            crate::host_fs::create_dir_all(&out)?;
-            last_dir = out;
+            ensure_created_dir(
+                &mut created_dirs,
+                &out,
+                crate::host_fs::create_dir_all_private,
+            )?;
             continue;
         }
         if seen_dirs.contains(&norm_key) || !seen_files.insert(norm_key) {
@@ -1713,9 +1735,12 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
                 detail: "zip expands beyond the archive".into(),
             });
         }
-        if let Some(parent) = out.parent().filter(|parent| *parent != last_dir) {
-            crate::host_fs::create_dir_all(parent)?;
-            last_dir = parent.to_path_buf();
+        if let Some(parent) = out.parent() {
+            ensure_created_dir(
+                &mut created_dirs,
+                parent,
+                crate::host_fs::create_dir_all_private,
+            )?;
         }
         let mut dest_file = crate::host_fs::OpenOptions::new()
             .write(true)
@@ -2248,6 +2273,27 @@ mod tests {
             let path = dest.join(name.strip_prefix("notes/store/").unwrap());
             assert_eq!(crate::host_fs::read(path).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn ensure_created_dir_skips_revisited_folders_and_ancestors() {
+        let dest = PathBuf::from("/vault/store");
+        let mut created = HashSet::from([dest.clone()]);
+        let mut calls = Vec::new();
+        let mut record = |path: &Path| {
+            ensure_created_dir(&mut created, path, |dir| {
+                calls.push(dir.to_path_buf());
+                Ok(())
+            })
+            .unwrap();
+        };
+
+        record(&dest.join("data/aa"));
+        record(&dest.join("data"));
+        record(&dest.join("data/bb"));
+        record(&dest.join("data/aa"));
+        record(&dest);
+        assert_eq!(calls, vec![dest.join("data/aa"), dest.join("data/bb")]);
     }
 
     /// Run with cargo test --release -p upriv-core --lib store_transfer_cost_report -- --ignored --nocapture

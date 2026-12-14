@@ -227,7 +227,6 @@ fn fallback_id(home: &Path) -> Option<DeviceId> {
         }
     }
     let id = DeviceId::random();
-    crate::host_fs::create_dir_all(home).ok()?;
     crate::paths::write_bytes_atomic(&path, id.as_str().as_bytes()).ok()?;
     Some(id)
 }

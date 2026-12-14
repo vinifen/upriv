@@ -42,7 +42,8 @@ pub(super) fn backup_lists(root: &DataFolder, vault_dir: &Path) -> BackupLists {
 }
 
 /// The id that names this vault's folder in a row: the vault id at its first
-/// backup outside the data folder, which a rename leaves as it was.
+/// backup outside the data folder, kept across a rename while any outside
+/// folder reference remains.
 pub(super) fn folder_id(vault_dir: &Path, vault_id: &str) -> String {
     load_vault_persistence(vault_dir)
         .ok()

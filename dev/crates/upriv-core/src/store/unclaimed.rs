@@ -607,7 +607,7 @@ fn move_unclaimed(
 ) -> usize {
     if unnamed.is_empty()
         || is_symlink(unclaimed)
-        || crate::host_fs::create_dir_all(unclaimed).is_err()
+        || crate::host_fs::create_dir_all_private(unclaimed).is_err()
     {
         return 0;
     }
@@ -687,10 +687,9 @@ fn take_back(
     let Ok(target) = blob_path(store_dir, &id.to_string()) else {
         return false;
     };
-    let moved = target
-        .parent()
-        .is_some_and(|shard| !is_symlink(shard) && crate::host_fs::create_dir_all(shard).is_ok())
-        && crate::host_fs::rename_no_replace(source, &target).is_ok();
+    let moved = target.parent().is_some_and(|shard| {
+        !is_symlink(shard) && crate::host_fs::create_dir_all_private(shard).is_ok()
+    }) && crate::host_fs::rename_no_replace(source, &target).is_ok();
     if moved {
         moves.add_moved(&target);
         unclaimed_files.remove(&name);
@@ -1039,7 +1038,7 @@ fn put_back_one(store_dir: &Path, index: &mut VaultIndex, name: &str) -> Result<
                 detail: "blob shard directory is a symlink".into(),
             });
         }
-        crate::host_fs::create_dir_all(shard)?;
+        crate::host_fs::create_dir_all_private(shard)?;
     }
     crate::host_fs::rename_no_replace(&unclaimed_path, &blob).map_err(|error| {
         match error.kind() {

@@ -185,14 +185,14 @@ fn ensure_logs_dir(logs_dir: &Path) -> io::Result<()> {
                 return Ok(());
             }
             // Leaf only — do not create `.upriv` if it vanished after validate.
-            return match fs::create_dir(logs_dir) {
+            return match fs::create_dir_private(logs_dir) {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
                 Err(error) => Err(error),
             };
         }
     }
-    fs::create_dir_all(logs_dir)
+    fs::create_dir_all_private(logs_dir)
 }
 
 fn open_or_create_active(config: &LogConfig) -> io::Result<ActiveFile> {

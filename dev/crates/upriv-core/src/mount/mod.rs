@@ -158,13 +158,13 @@ fn prepare_linux_mount_leaf(mount_point: &Path) -> Result<()> {
     if force_unmount(mount_point).is_ok() {
         let _ = crate::host_fs::remove_dir(mount_point);
     }
-    match crate::host_fs::create_dir(mount_point) {
+    match crate::host_fs::create_dir_private(mount_point) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             if force_unmount(mount_point).is_ok() {
                 let _ = crate::host_fs::remove_dir(mount_point);
             }
-            if crate::host_fs::create_dir(mount_point).is_err() {
+            if crate::host_fs::create_dir_private(mount_point).is_err() {
                 return Err(UprivError::VaultMountFailed(format!(
                     "mount point busy: {}",
                     mount_point.display()

@@ -132,7 +132,7 @@ pub(super) fn create_vault_with_welcome(
         &config.vault.display_name,
     )?;
     let dest = root.vault_dir(&id)?;
-    crate::host_fs::create_dir_all(root.vaults_dir())?;
+    crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let _preparing = claim_new_vault_dir(root, &dest)?;
     with_vault_dir_lock(&dest, || {
         let created: Result<()> = (|| {
@@ -164,7 +164,7 @@ pub(super) fn create_vault_with_welcome(
             let positions =
                 PositionsList::build(&seeded.index, index_file_hash(&seeded.sealed_index));
             super::positions::write(&store, &id, &positions);
-            crate::host_fs::create_dir_all(dest.join("backups"))?;
+            crate::host_fs::create_dir_all_private(dest.join("backups"))?;
             let hash = content_hash_hex(&store)?;
             let mut persistence =
                 VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
@@ -204,7 +204,7 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
 pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<PreparingGuard> {
     with_vault_registry_lock(|| {
         ensure_data_folder_export_idle(root.root())?;
-        with_vault_dir_lock(dest, || match crate::host_fs::create_dir(dest) {
+        with_vault_dir_lock(dest, || match crate::host_fs::create_dir_private(dest) {
             Ok(()) => Ok(()),
             Err(error)
                 if error.kind() == ErrorKind::AlreadyExists && vault_folder_is_free(dest) =>
@@ -282,5 +282,27 @@ mod tests {
             new_vault_open_failure(&root, "notes", UprivError::WrongPassword),
             UprivError::KeyNotReproducible
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_folder_inside_a_new_vault_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::paths::initialize_data_folder(dir.path()).unwrap();
+        create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF).unwrap();
+
+        fn check_dirs(dir: &Path) {
+            let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    check_dirs(&path);
+                }
+            }
+        }
+        check_dirs(&dir.path().join(".upriv"));
     }
 }
