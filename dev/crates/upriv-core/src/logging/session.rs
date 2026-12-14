@@ -207,14 +207,11 @@ pub fn log_app_started(source: &str) {
 ///
 /// Call [`reset_data_folder_ready`] before this when switching to another root
 /// so the new folder also gets a ready line.
-pub fn log_data_folder_ready(source: &str, path: &str) {
+pub fn log_data_folder_ready(source: &str) {
     if DATA_FOLDER_READY_EMITTED.swap(true, Ordering::Relaxed) {
         return;
     }
-    let path = crate::paths::stored::stored_here(path).ok();
-    let mut fields = vec![("source", source)];
-    fields.extend(path.as_deref().map(|p| ("path", p)));
-    log_with_device("data_folder_ready", &fields);
+    log_with_device("data_folder_ready", &[("source", source)]);
 }
 
 /// Allow a subsequent [`log_data_folder_ready`] after a data-folder switch.
@@ -233,26 +230,16 @@ pub fn data_folder_was_ready() -> bool {
 /// [`ensure_logging_session`] / [`install_logging_at`], holding the `Arc`
 /// captured before the switch. Do **not** route through [`log_event`] —
 /// that re-resolves the root and can open the new folder first.
-pub fn log_data_folder_leaving_on(logger: &Logger, from: &str, to: &str, source: &str) {
-    let from = crate::paths::stored::stored_here(from).ok();
-    let to = crate::paths::stored::stored_here(to).ok();
-    let mut fields = vec![("source", source)];
-    fields.extend(from.as_deref().map(|p| ("from", p)));
-    fields.extend(to.as_deref().map(|p| ("to", p)));
-    logger.info("data_folder_leaving", &fields);
+pub fn log_data_folder_leaving_on(logger: &Logger, source: &str) {
+    logger.info("data_folder_leaving", &[("source", source)]);
     logger.flush();
 }
 
 /// Write on the **new** root after switch (also re-arms + emits `data_folder_ready`).
-pub fn log_data_folder_entered(from: &str, to: &str, source: &str) {
+pub fn log_data_folder_entered(source: &str) {
     reset_data_folder_ready();
-    let a = crate::paths::stored::stored_here(from).ok();
-    let b = crate::paths::stored::stored_here(to).ok();
-    let mut fields = vec![("source", source)];
-    fields.extend(a.as_deref().map(|p| ("from", p)));
-    fields.extend(b.as_deref().map(|p| ("to", p)));
-    log_with_device("data_folder_entered", &fields);
-    log_data_folder_ready(source, to);
+    log_with_device("data_folder_entered", &[("source", source)]);
+    log_data_folder_ready(source);
 }
 
 /// List log files for the active data folder.
@@ -331,7 +318,7 @@ mod tests {
         initialize_data_folder(home.path()).unwrap();
 
         assert!(list_session_log_files().unwrap().is_empty());
-        log_data_folder_ready("test", home.path().to_str().unwrap_or(""));
+        log_data_folder_ready("test");
 
         crate::host_fs::remove_dir_all(home.path().join(".upriv")).unwrap();
 
@@ -379,7 +366,7 @@ mod tests {
             },
         );
         save_data_folder_list(home.path(), &list).unwrap();
-        log_data_folder_ready("test", usb.path().to_str().unwrap_or(""));
+        log_data_folder_ready("test");
 
         crate::host_fs::remove_dir_all(usb.path().join(".upriv")).unwrap();
 
@@ -415,7 +402,7 @@ mod tests {
         let settings = crate::config::AppSettings::default().logging;
         install_logging_at(&logs, &settings).unwrap();
 
-        log_data_folder_ready("test", home.path().to_str().unwrap_or(""));
+        log_data_folder_ready("test");
         flush_logging_session();
 
         let device = crate::device::this_device();
@@ -430,8 +417,29 @@ mod tests {
         let id = device.id.as_ref().map_or("unknown", |id| id.as_str());
         assert!(ready.contains(&format!("device={id}")), "{ready}");
         assert!(ready.contains(&format!("system={}", device.system.as_str())));
-        // The computer's name is never logged.
+        // Neither the computer's name nor the data folder's path is logged.
         assert!(!ready.contains("host="), "{ready}");
+        assert!(!ready.contains("path="), "{ready}");
+
+        let active = session_logger().expect("active logger");
+        log_data_folder_leaving_on(&active, "switch");
+        log_data_folder_entered("switch");
+        flush_logging_session();
+
+        let text: String = std::fs::read_dir(&logs)
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        for event in ["data_folder_leaving", "data_folder_entered"] {
+            let line = text
+                .lines()
+                .find(|line| line.contains(event))
+                .expect("a switch line");
+            assert!(line.contains("source=switch"), "{line}");
+            assert!(!line.contains("from="), "{line}");
+            assert!(!line.contains("to="), "{line}");
+            assert!(!line.contains("path="), "{line}");
+        }
 
         reset_data_folder_ready();
         clear_logging_session();

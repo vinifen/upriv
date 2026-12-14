@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::error::{Result, UprivError};
-use crate::failure::classify_write_failure;
+use crate::failure::{classify_write_failure, WriteFailureClass};
 use crate::logging::{log_event, LogLevel};
 
 /// Longest job id, in bytes. The UI's ids are far shorter.
@@ -706,8 +706,26 @@ fn ended_outcome<T>(
     }
 }
 
+/// Why a job failed, without a path or secret. Auth and memory refusals keep
+/// their own codes; everything else goes through [`classify_write_failure`].
+fn job_failure_class(error: &UprivError) -> WriteFailureClass {
+    let (reason, kind) = match error {
+        UprivError::WrongPassword => ("wrong_password", "auth"),
+        UprivError::PasswordOutdated => ("password_outdated", "auth"),
+        UprivError::PasswordChangeInterrupted => ("password_change_interrupted", "auth"),
+        UprivError::VaultUnlockBlocked { .. } => ("unlock_blocked", "auth"),
+        UprivError::InsufficientRam { .. } => ("insufficient_ram", "memory"),
+        _ => return classify_write_failure(error),
+    };
+    WriteFailureClass {
+        reason,
+        kind,
+        os: None,
+    }
+}
+
 /// `outcome` is `done`, `stopped`, or `failed` ([`ended_outcome`]); a failure
-/// adds why ([`classify_write_failure`]).
+/// adds why ([`job_failure_class`]).
 fn log_ended<T>(
     kind: JobKind,
     vault_id: Option<&str>,
@@ -730,7 +748,7 @@ fn log_ended<T>(
         }
         Err(error) => error,
     };
-    let class = classify_write_failure(error);
+    let class = job_failure_class(error);
     let os = class.os.map(|code| code.to_string());
     fields.push(("outcome", "failed"));
     fields.push(("reason", class.reason));
@@ -1359,5 +1377,37 @@ mod tests {
         job.final_step().unwrap();
         let failed: Result<()> = Err(UprivError::VaultBusy);
         assert!(matches!(job.settle(failed), Err(UprivError::VaultBusy)));
+    }
+
+    #[test]
+    fn job_failure_class_names_auth_and_memory_refusals_and_delegates_writes() {
+        for (error, reason, kind) in [
+            (UprivError::WrongPassword, "wrong_password", "auth"),
+            (UprivError::PasswordOutdated, "password_outdated", "auth"),
+            (
+                UprivError::PasswordChangeInterrupted,
+                "password_change_interrupted",
+                "auth",
+            ),
+            (
+                UprivError::VaultUnlockBlocked {
+                    retry_after_secs: 60,
+                },
+                "unlock_blocked",
+                "auth",
+            ),
+            (
+                crate::test_support::short_of_ram(),
+                "insufficient_ram",
+                "memory",
+            ),
+        ] {
+            let class = job_failure_class(&error);
+            assert_eq!((class.reason, class.kind, class.os), (reason, kind, None));
+        }
+
+        let denied = UprivError::Io(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        let class = job_failure_class(&denied);
+        assert_eq!((class.reason, class.kind), ("permission", "io"));
     }
 }

@@ -326,7 +326,7 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
             let source = source.as_str();
             upriv_core::config::enter_data_folder(&root, false);
             log_app_started("data_folder_resolve");
-            log_data_folder_ready(source, &root_path);
+            log_data_folder_ready(source);
             // Probe can run more than once on Gate launch — keep at DEBUG.
             log_event(
                 LogLevel::Debug,
@@ -1642,6 +1642,30 @@ fn rpc_error_log_fields(code: &str) -> [(&str, &str); 1] {
     [("code", code)]
 }
 
+fn rpc_error_log_level(code: &str) -> LogLevel {
+    match code {
+        "data_folder_unrecognized"
+        | "file_too_new"
+        | "data_folder_switch_busy"
+        | "wrong_password"
+        | "password_outdated"
+        | "password_change_interrupted"
+        | "vault_unlock_blocked"
+        | "password_unchanged"
+        | "kdf_unchanged"
+        | "storage_unchanged"
+        | "key_not_reproducible"
+        | "clipboard_unavailable"
+        | "job_stopped"
+        | "job_not_stoppable"
+        | "import_blocked"
+        | "import_archive_invalid"
+        | "vault_path_not_found"
+        | "vault_path_exists" => LogLevel::Warn,
+        _ => LogLevel::Error,
+    }
+}
+
 fn current_root_path_for_log() -> Option<String> {
     let loaded = load_app_settings().ok()?;
     let root = loaded.root_path?;
@@ -1668,7 +1692,7 @@ fn leave_then_reopen_logging(
 ) {
     if let (Some(logger), Some(from)) = (prev_logger, from) {
         if !root_paths_equal(from, to) {
-            log_data_folder_leaving_on(logger, from, to, source);
+            log_data_folder_leaving_on(logger, source);
         }
     }
     let _ = ensure_logging_session();
@@ -1682,20 +1706,21 @@ fn log_data_folder_applied(
     from_path: Option<&str>,
 ) {
     log_app_started("data_folder_apply");
-    if let Some(from) = from_path.filter(|from| !root_paths_equal(from, root_path)) {
+    if from_path.is_some_and(|from| !root_paths_equal(from, root_path)) {
         // Entered writes on the new root (session already points there after setup).
-        log_data_folder_entered(from, root_path, source);
+        log_data_folder_entered(source);
     } else {
-        log_data_folder_ready(source, root_path);
+        log_data_folder_ready(source);
     }
-    let path = upriv_core::paths::stored::stored_here(root_path).ok();
-    let mut fields = vec![
-        ("source", source),
-        ("created", if created { "true" } else { "false" }),
-        ("prior", prior.as_str()),
-    ];
-    fields.extend(path.as_deref().map(|p| ("path", p)));
-    log_event(LogLevel::Info, "data_folder_applied", &fields);
+    log_event(
+        LogLevel::Info,
+        "data_folder_applied",
+        &[
+            ("source", source),
+            ("created", if created { "true" } else { "false" }),
+            ("prior", prior.as_str()),
+        ],
+    );
 }
 
 fn map_core_err(error: upriv_core::UprivError) -> RpcResponse {
@@ -1844,30 +1869,15 @@ fn map_core_err_response(error: upriv_core::UprivError, emit_log: bool) -> RpcRe
     };
     let message = error.to_string();
     if emit_log {
-        let level = match code {
-            "data_folder_unrecognized"
-            | "file_too_new"
-            | "data_folder_switch_busy"
-            | "wrong_password"
-            | "password_outdated"
-            | "password_change_interrupted"
-            | "vault_unlock_blocked"
-            | "password_unchanged"
-            | "kdf_unchanged"
-            | "storage_unchanged"
-            | "key_not_reproducible"
-            | "clipboard_unavailable"
-            | "job_stopped"
-            | "job_not_stoppable"
-            | "import_blocked"
-            | "import_archive_invalid" => LogLevel::Warn,
-            _ => LogLevel::Error,
-        };
         // `message` stays on the RPC response for the person at the screen.
         // It must not be written under `.upriv/logs/`: Display text for
         // `VaultPathNotFound`, `VaultPathExists`, `VaultFileTooLarge`, and
         // some `VaultStoreInvalid` values is the logical path inside the vault.
-        log_event(level, "rpc_error", &rpc_error_log_fields(code));
+        log_event(
+            rpc_error_log_level(code),
+            "rpc_error",
+            &rpc_error_log_fields(code),
+        );
     }
     let details = match &error {
         upriv_core::UprivError::VaultUnlockBlocked { retry_after_secs } => {
@@ -1991,7 +2001,8 @@ pub(crate) fn isolate_app_home() {
 
 #[cfg(test)]
 mod log_redaction_tests {
-    use super::rpc_error_log_fields;
+    use super::{rpc_error_log_fields, rpc_error_log_level};
+    use upriv_core::logging::LogLevel;
 
     #[test]
     fn rpc_error_log_fields_carry_the_code_and_not_a_logical_path() {
@@ -2003,6 +2014,9 @@ mod log_redaction_tests {
         let rendered = format!("{fields:?}");
         assert!(!rendered.contains(canary));
         assert!(!rendered.contains("message"));
+        assert_eq!(rpc_error_log_level("vault_path_not_found"), LogLevel::Warn);
+        assert_eq!(rpc_error_log_level("vault_path_exists"), LogLevel::Warn);
+        assert_eq!(rpc_error_log_level("io_error"), LogLevel::Error);
     }
 }
 
