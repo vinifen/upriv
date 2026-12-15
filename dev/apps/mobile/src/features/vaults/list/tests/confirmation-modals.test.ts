@@ -2,8 +2,13 @@ import { createElement, type ReactNode } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { VaultListItem } from "@upriv/shared";
-import { DataFolderDeleteProvider, type WorkspaceResetBlock } from "@upriv/shared/react";
-import { DataFolderDeleteModal } from "@/features/system/settings/DataFolderDeleteModal";
+import {
+  DataFolderDeleteProvider,
+  useDataFolderDelete,
+  type StagedDataFolderDelete,
+  type WorkspaceResetBlock,
+} from "@upriv/shared/react";
+import { DataFolderDeletePanel } from "@/features/system/settings/DataFolderDeletePanel";
 import { ResetWorkspaceModal } from "../ResetWorkspaceModal";
 
 const state = vi.hoisted(() => ({
@@ -17,6 +22,9 @@ vi.mock("react-native", () => ({
   Text: "text",
   View: "view",
   ActivityIndicator: "spinner",
+}));
+vi.mock("@/components/icons", () => ({
+  Icon: "icon",
 }));
 vi.mock("@/components/ui", () => ({
   Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) =>
@@ -68,14 +76,21 @@ describe("Delete data folder on Android", () => {
       plainKept: [],
       hasOutsideBackups: false,
     });
+    const stagedItems: StagedDataFolderDelete[] = [];
+    let enqueue!: (items: readonly StagedDataFolderDelete[]) => boolean;
+    function QueueProbe() {
+      enqueue = useDataFolderDelete().enqueue;
+      return null;
+    }
     const props = {
-      target: { row: 1, label: "SD", rowPath: "content://drive/tree/sd" },
+      target: { row: 1, rowPath: "content://drive/tree/sd" },
       dataFolderExporting: false,
+      onStage: (staged: StagedDataFolderDelete) => stagedItems.push(staged),
       onClose: vi.fn(),
     };
     const leaveDeletedDataFolder = vi.fn();
     state.service.deleteDataFolder.mockResolvedValue({ inUse, outsideKept: false, plainKept: 0 });
-    const dialog = (canDelete: boolean) =>
+    const panel = (canDelete: boolean) =>
       createElement(DataFolderDeleteProvider, {
         dataFolderService: state.service,
         jobs: { status: async () => null, stop: vi.fn(), skipBackup: vi.fn(), hurry: vi.fn() },
@@ -84,25 +99,35 @@ describe("Delete data folder on Android", () => {
         onToast: vi.fn(),
         formatOutcomeToast: () => "done",
         formatErrorToast: () => "failed",
-        children: createElement(DataFolderDeleteModal, { ...props, canDelete }),
+        children: [
+          createElement(QueueProbe, { key: "probe" }),
+          createElement(DataFolderDeletePanel, { key: "panel", ...props, canDelete }),
+        ],
       });
     await act(async () => {
-      tree = create(dialog(false));
+      tree = create(panel(false));
     });
     act(() => {
       tree.root.findByType("input").props.onChangeText("Upriv_2");
     });
-    const submit = () => tree.root.findByProps({ label: "modal.data_folder_delete.submit" }).props;
-    expect(submit().disabled).toBe(true);
+    const stageBtn = () => tree.root.findByProps({ label: "modal.data_folder_delete.stage" }).props;
+    expect(stageBtn().disabled).toBe(true);
     expect(JSON.stringify(tree.toJSON())).toContain("modal.data_folder_delete.hold_busy");
     act(() => {
-      submit().onPress();
+      stageBtn().onPress();
     });
+    expect(stagedItems).toHaveLength(0);
+    act(() => tree.update(panel(true)));
+    expect(stageBtn().disabled).toBe(false);
+    act(() => {
+      stageBtn().onPress();
+    });
+    expect(stagedItems).toHaveLength(1);
     expect(state.service.deleteDataFolder).not.toHaveBeenCalled();
-    act(() => tree.update(dialog(true)));
-    expect(submit().disabled).toBe(false);
+
+    // Enqueueing on Apply / Continue starts the delete sequentially.
     await act(async () => {
-      submit().onPress();
+      enqueue(stagedItems);
     });
     expect(state.service.deleteDataFolder).toHaveBeenCalledWith(
       expect.objectContaining({

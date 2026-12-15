@@ -20,6 +20,7 @@ export function DataFolderDeletingScreen() {
   const { colors, typography } = useTheme();
   const {
     running,
+    waiting,
     failure,
     acknowledgingFailure,
     deleteNowOffered,
@@ -29,7 +30,9 @@ export function DataFolderDeletingScreen() {
   const [confirmDeleteNow, setConfirmDeleteNow] = useState(false);
 
   const inUseRunning = running?.target.inUse ? running : null;
-  const visible = inUseRunning !== null || failure !== null;
+  const inUseQueued = waiting.find((item) => item.target.inUse) ?? null;
+  const activeRun = inUseRunning ?? (inUseQueued ? running : null);
+  const visible = inUseRunning !== null || inUseQueued !== null || failure !== null;
 
   useEffect(() => {
     if (!deleteNowOffered) setConfirmDeleteNow(false);
@@ -53,18 +56,17 @@ export function DataFolderDeletingScreen() {
     <>
       <RnModal
         visible
-        transparent={false}
+        transparent
         statusBarTranslucent
         animationType="fade"
         onRequestClose={() => {}}
       >
-        <View style={[styles.backdrop, { backgroundColor: colors.background }]}>
+        <View style={[styles.backdrop, { backgroundColor: colors.modalScrim }]}>
           <View
             style={[
               styles.card,
               {
-                backgroundColor: colors.surfaceContainerLow,
-                borderColor: colors.outlineVariant,
+                backgroundColor: colors.surfaceContainerHigh,
               },
             ]}
           >
@@ -74,25 +76,25 @@ export function DataFolderDeletingScreen() {
                 {t("modal.data_folder_delete.title")}
               </Text>
             </View>
-            {inUseRunning ? (
+            {inUseRunning || inUseQueued ? (
               <>
                 <JobProgressBar
-                  progress={inUseRunning.progress}
-                  startedAt={inUseRunning.startedAt}
+                  progress={activeRun?.progress ?? null}
+                  startedAt={activeRun?.startedAt ?? null}
                   label={t("modal.data_folder_delete.title")}
                   copy={jobStepCopy(
-                    inUseRunning.progress,
-                    DELETE_MODE_I18N[inUseRunning.mode].step,
+                    activeRun?.progress ?? null,
+                    DELETE_MODE_I18N[(activeRun ?? inUseQueued)!.mode].step,
                   )}
                 />
                 <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
                   {t(
-                    inUseRunning.startedAt === null
+                    !inUseRunning || inUseRunning.startedAt === null
                       ? "modal.data_folder_delete.screen_queued"
                       : "modal.data_folder_delete.screen_body",
                   )}
                 </Text>
-                {deleteNowOffered ? (
+                {inUseRunning && deleteNowOffered ? (
                   <View style={styles.actions}>
                     <Button
                       label={t("action.delete_now")}
@@ -156,7 +158,6 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 448,
     borderRadius: radii.lg,
-    borderWidth: 1,
     padding: spacing.xl,
     gap: spacing.md,
   },

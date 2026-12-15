@@ -147,11 +147,13 @@ fn unlock_closed_store<T>(
 
 /// Zip of `store/` plus `README.md` and `config.toml` (no zip password),
 /// written into `dest_dir` as `{display_name}-upriv.zip` by the job `job_id`,
-/// in its package (`{display_name}-upriv/{vault_id}/`). This vault must be
-/// closed.
+/// in its package (`{display_name}-upriv/{vault_id}/`). Its `config.toml`
+/// keeps the vault's folder lists of every device only with `folder_lists`.
+/// This vault must be closed.
 pub fn export_store_zip(
     root: &DataFolder,
     vault_id: &str,
+    folder_lists: bool,
     dest_dir: &Path,
     job_id: &str,
 ) -> Result<ExportedFile> {
@@ -162,7 +164,7 @@ pub fn export_store_zip(
             .write(root, job, UnfinishedWork::VaultExport, |partial, file| {
                 with_held_vault(&hold, || {
                     crate::store::ensure_danger_notice(&hold.store)?;
-                    let settings = snapshot_settings_bytes(&hold.vault_dir)?;
+                    let settings = snapshot_settings_bytes(&hold.vault_dir, folder_lists)?;
                     zip_store_with_config_to_path(
                         &hold.store,
                         &StoreEnvelope::export(plan.package.clone()),
@@ -438,10 +440,12 @@ mod tests {
     const EVERYTHING: ExportInclude = ExportInclude {
         workspace: true,
         settings: true,
+        folder_lists: false,
     };
     const VAULT_FILES_ONLY: ExportInclude = ExportInclude {
         workspace: false,
         settings: false,
+        folder_lists: false,
     };
     const KEEP_LAYOUT: ImportExtras<'static> = ImportExtras {
         welcome: None,
@@ -456,7 +460,7 @@ mod tests {
     /// The store zip a fresh export job writes.
     fn store_zip(root: &DataFolder, vault_id: &str) -> Result<Vec<u8>> {
         let out = tempfile::tempdir().unwrap();
-        let file = export_store_zip(root, vault_id, out.path(), &test_job_id())?;
+        let file = export_store_zip(root, vault_id, false, out.path(), &test_job_id())?;
         let bytes = crate::host_fs::read(&file.path).unwrap();
         assert_eq!(file.size as usize, bytes.len());
         Ok(bytes)
@@ -517,7 +521,7 @@ mod tests {
     fn the_export_is_named_after_the_vault_in_the_chosen_folder() {
         let (_tmp, root) = notes_root();
         let out = tempfile::tempdir().unwrap();
-        let zip = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let zip = export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
         assert_eq!(zip.path, out.path().join("My notes-upriv.zip"));
         assert_eq!(zip.number, 1);
         let seven = export_logical_seven_zip(
@@ -533,7 +537,7 @@ mod tests {
         .unwrap();
         assert_eq!(seven.path, out.path().join("My notes-sevenzip.7z"));
         // An id with spaces around it names the same vault folder.
-        let padded = export_store_zip(&root, " notes ", out.path(), &test_job_id()).unwrap();
+        let padded = export_store_zip(&root, " notes ", false, out.path(), &test_job_id()).unwrap();
         let members = zip_members(&padded.path);
         assert_eq!(
             &members[..2],
@@ -574,7 +578,7 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let older = out.path().join("My notes-upriv.zip");
         crate::host_fs::write(&older, b"older export").unwrap();
-        let zip = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let zip = export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
         assert_eq!(zip.path, out.path().join("My notes-upriv_2.zip"));
         assert_eq!(zip.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older export");
@@ -619,7 +623,7 @@ mod tests {
         let inside = root.root().join(".upriv/other");
         crate::host_fs::create_dir_all(&inside).unwrap();
         assert!(matches!(
-            export_store_zip(&root, "notes", &inside, &test_job_id()),
+            export_store_zip(&root, "notes", false, &inside, &test_job_id()),
             Err(UprivError::ExportDestinationReserved(_))
         ));
         assert!(entry_names(&inside).is_empty());
@@ -1144,6 +1148,7 @@ mode = "encrypted"
         let only_settings = ExportInclude {
             workspace: false,
             settings: true,
+            folder_lists: false,
         };
         let zip = plain_zip(&root, "notes", only_settings).unwrap();
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
@@ -1154,11 +1159,78 @@ mode = "encrypted"
     }
 
     #[test]
+    fn an_export_keeps_the_folder_lists_only_when_asked() {
+        use crate::device::this_device;
+        use crate::folder_list::{DeviceGroup, Row, Selection};
+        let (_tmp, root) = notes_root();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = crate::config::load_vault_config(&vault_dir).unwrap();
+        let here = this_device();
+        let mut group = DeviceGroup::for_device(here);
+        group.rows.push(Row {
+            number: 1,
+            name: "usb".into(),
+            path: "/media/usb/upriv".into(),
+        });
+        group.next_number = 2;
+        group.selected = Selection::Row(1);
+        config
+            .backup
+            .devices
+            .0
+            .insert(here.id.clone().unwrap(), group);
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let saved = crate::config::load_vault_config(&vault_dir).unwrap();
+
+        let store_lists = |folder_lists: bool| {
+            let out = tempfile::tempdir().unwrap();
+            let file =
+                export_store_zip(&root, "notes", folder_lists, out.path(), &test_job_id()).unwrap();
+            let bytes = crate::host_fs::read(&file.path).unwrap();
+            let carried = crate::vault::read_import_zip_bytes_settings(&bytes).unwrap();
+            carried
+                .settings
+                .read()
+                .unwrap()
+                .config
+                .backup
+                .devices
+                .clone()
+        };
+        assert!(store_lists(false).is_empty());
+        assert_eq!(store_lists(true), saved.backup.devices);
+
+        let plain_lists = |include: ExportInclude| {
+            let zip = plain_zip(&root, "notes", include).unwrap();
+            meta_bodies(&zip)
+                .into_iter()
+                .find(|(name, _)| name == "config.toml")
+                .map(|(_, body)| {
+                    super::super::embedded_settings::parse_embedded_settings(&body)
+                        .unwrap()
+                        .config
+                        .backup
+                        .devices
+                })
+        };
+        let with = |settings: bool, folder_lists: bool| ExportInclude {
+            workspace: false,
+            settings,
+            folder_lists,
+        };
+        assert!(plain_lists(with(true, false)).unwrap().is_empty());
+        assert_eq!(plain_lists(with(true, true)).unwrap(), saved.backup.devices);
+        // The lists live in the settings file: no settings, no lists.
+        assert_eq!(plain_lists(with(false, true)), None);
+    }
+
+    #[test]
     fn a_vault_with_no_layout_exports_no_layout_file() {
         let (_tmp, root) = notes_root();
         let only_layout = ExportInclude {
             workspace: true,
             settings: false,
+            folder_lists: false,
         };
         // An empty vault is its package's two folders.
         let zip = plain_zip(&root, "notes", only_layout).unwrap();
@@ -1191,7 +1263,8 @@ mode = "encrypted"
         let package = zip_package(&crate::host_fs::read(&second.path).unwrap());
         assert_eq!(package, Package::new("My notes-plain-text_2", "notes"));
         // The encrypted export has a name of its own.
-        let encrypted = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let encrypted =
+            export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
         assert_eq!(encrypted.path, out.path().join("My notes-upriv.zip"));
     }
 
@@ -1234,7 +1307,7 @@ mode = "encrypted"
         let out = tempfile::tempdir().unwrap();
         let system = out.path().join("made-by-the-system");
         std::fs::File::create(&system).unwrap();
-        let store = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let store = export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
         let seven = export_logical_seven_zip(
             &root,
             "notes",
@@ -1459,7 +1532,7 @@ mode = "encrypted"
             };
             let started = std::time::Instant::now();
             let written = match format {
-                "zip" => export_store_zip(&root, "notes", out.path(), &id),
+                "zip" => export_store_zip(&root, "notes", false, out.path(), &id),
                 "7z" => export_logical_seven_zip(
                     &root,
                     "notes",
@@ -1699,7 +1772,8 @@ mode = "encrypted"
         let out = tempfile::tempdir().unwrap();
 
         // 1. Vault store zip export, renamed on disk.
-        let store_exported = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+        let store_exported =
+            export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
         let renamed_store = out.path().join("renamed-store.zip");
         crate::host_fs::rename(&store_exported.path, &renamed_store).unwrap();
         let probed_store = crate::vault::probe_import_zip_path(&renamed_store).unwrap();
@@ -1727,6 +1801,7 @@ mode = "encrypted"
             &root,
             "notes",
             std::slice::from_ref(&backups[0].key),
+            false,
             out.path(),
             &test_job_id(),
         )
@@ -2121,7 +2196,7 @@ mode = "encrypted"
         let job = test_job_id();
         stop_job(&job).unwrap();
         assert!(matches!(
-            export_store_zip(&root, "notes", out.path(), &job),
+            export_store_zip(&root, "notes", false, out.path(), &job),
             Err(UprivError::JobStopped)
         ));
 
@@ -2253,7 +2328,7 @@ mode = "encrypted"
             std::fs::remove_file(path).unwrap();
         });
         timed("store zip", &|| {
-            export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+            export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
         });
         timed("plain-text zip", &|| {
             export_plain_zip(
@@ -2333,7 +2408,8 @@ mode = "encrypted"
 
         // 1. Store zip re-packed as a single `<vault_id>/` folder without outer wrapper.
         let store_dir = root.vault_store_dir("notes").unwrap();
-        let settings_bytes = snapshot_settings_bytes(&root.vault_dir("notes").unwrap()).unwrap();
+        let settings_bytes =
+            snapshot_settings_bytes(&root.vault_dir("notes").unwrap(), false).unwrap();
         let out = tempfile::tempdir().unwrap();
         let single_store_path = out.path().join("repacked-store.zip");
         zip_store_with_config_to_path(

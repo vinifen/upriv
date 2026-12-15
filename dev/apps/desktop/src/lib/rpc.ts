@@ -888,6 +888,7 @@ export async function rpcVaultExportToFolder(
     sevenZip: request.sevenZip,
     includeWorkspace: request.include?.workspace,
     includeSettings: request.include?.settings,
+    includeFolderLists: request.include?.folderLists,
     destDir,
     job,
   });
@@ -1523,16 +1524,21 @@ export async function rpcJobSkipBackup(job: string): Promise<boolean> {
   );
 }
 
-/** Copy the backups named by `keys` into `destDir`, as the job `job`. */
+/**
+ * Copy the backups named by `keys` into `destDir`, as the job `job`. With
+ * `folderLists`, each one's settings take the vault's folder lists.
+ */
 export async function rpcBackupExport(
   id: string,
   keys: readonly string[],
+  folderLists: boolean,
   destDir: string,
   job: string,
 ): Promise<{ path: string; size: number }> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, {
     id,
     keys: [...keys],
+    includeFolderLists: folderLists,
     destDir,
     job,
   });

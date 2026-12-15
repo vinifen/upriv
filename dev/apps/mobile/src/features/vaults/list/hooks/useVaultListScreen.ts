@@ -790,7 +790,7 @@ export function useVaultListScreen() {
         }
       },
     },
-    { paused: false, dataFolderEpoch, blocked: dataFolderDelete.running !== null },
+    { paused: false, dataFolderEpoch, blocked: dataFolderDelete.busy },
   );
   const deletePipeline = deletes.pipeline;
   const runningDelete = deletes.running;
@@ -1184,7 +1184,7 @@ export function useVaultListScreen() {
   const canDeleteDataFolder = dataFolderCanDeleteInUse(vaults, pipelineStatus, {
     backupExporting: backupExport.job !== null,
     dataFolderExporting: dataFolderExportJob !== null,
-    dataFolderDeleting: dataFolderDelete.running !== null,
+    dataFolderDeleting: dataFolderDelete.busy,
     fileManagerImporting: importingFiles,
     deleteQueueBusy: deletes.running !== null || deletes.waiting.length > 0,
   });
@@ -1218,8 +1218,8 @@ export function useVaultListScreen() {
 
   const { start: startBackupExport } = backupExport;
   const handleBackupExport = useCallback(
-    (keys: readonly string[], destDir: string) => {
-      if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir);
+    (keys: readonly string[], destDir: string, folderLists: boolean) => {
+      if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir, folderLists);
     },
     [backupsVaultId, startBackupExport],
   );

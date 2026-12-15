@@ -32,7 +32,7 @@ import type {
   DeviceRegistry,
   PasswordSettingsConfig,
 } from "@upriv/shared";
-import { DeviceNamesProvider, useToast } from "@upriv/shared/react";
+import { ConfirmStopContext, DeviceNamesProvider, useToast } from "@upriv/shared/react";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { Toast } from "@/components/ui";
 import type { I18nKey } from "@/i18n";
@@ -441,7 +441,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           activation={activation}
           onChange={setDeviceRegistry}
         >
-          {children}
+          <ConfirmStopContext.Provider value={settings.ui.lifecycle_confirm_stop}>
+            {children}
+          </ConfirmStopContext.Provider>
         </DeviceNamesProvider>
         <SettingsPersistErrorToast signal={persistErrorSignal} error={persistError} />
       </I18nProvider>

@@ -16,6 +16,8 @@ interface DataFolderConfirmFooterProps {
   confirmOpen: boolean;
   /** Side-effect reminders shown only while confirming. */
   noteKeys?: readonly I18nKey[];
+  /** Extra already-translated warning lines shown alongside `noteKeys` while confirming. */
+  extraNotes?: readonly string[];
   /**
    * The Gate's Setup uses Continue; the Data folder window uses Apply.
    * @default "continue"
@@ -47,6 +49,7 @@ export function DataFolderConfirmFooter({
   blocked,
   confirmOpen,
   noteKeys = [],
+  extraNotes = [],
   primaryAction = "continue",
   idleStatusKey,
   successKey,
@@ -105,6 +108,11 @@ export function DataFolderConfirmFooter({
             {noteKeys.map((key) => (
               <Text key={key} style={[typography.caption, { color: colors.onErrorContainer }]}>
                 {t(key)}
+              </Text>
+            ))}
+            {extraNotes.map((note) => (
+              <Text key={note} style={[typography.caption, { color: colors.onErrorContainer }]}>
+                {note}
               </Text>
             ))}
           </View>

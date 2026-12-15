@@ -2,12 +2,18 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
 import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
-import { dataFolderExportPending } from "@upriv/shared";
+import {
+  DATA_FOLDER_LIST,
+  dataFolderExportPending,
+  selectHere,
+  selectionHere,
+} from "@upriv/shared";
 import {
   hereDevice,
   useDataFolderDelete,
   useDataFolderList,
   useDeviceInfo,
+  type StagedDataFolderDelete,
 } from "@upriv/shared/react";
 import { useDeviceService, useDataFolderService } from "@/platform/services";
 import {
@@ -22,6 +28,7 @@ import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 
 const APPLIED_INDICATOR_MS = 900;
+const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
 interface DataFolderModalProps {
   open: boolean;
@@ -63,15 +70,19 @@ export function DataFolderModal({
   const dataFolder = useDataFolderService();
   const here = hereDevice(useDeviceInfo(useDeviceService()));
   const { settings, adoptDataFolder } = useAppSettingsContext();
-  const { running: deleteRunning, subscribeFinished: subscribeDeleteFinished } =
-    useDataFolderDelete();
-  const dataFolderDeleting = deleteRunning !== null;
+  const {
+    busy: dataFolderDeleting,
+    enqueue: enqueueDataFolderDelete,
+    subscribeFinished: subscribeDeleteFinished,
+  } = useDataFolderDelete();
   const exportGroup = useId();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [appliedVisible, setAppliedVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [stagedDeletes, setStagedDeletes] =
+    useState<readonly StagedDataFolderDelete[]>(EMPTY_STAGED);
   /** Export a copy is the chosen option. A running export keeps it chosen. */
   const [exportChosen, setExportChosen] = useState(false);
   const exportDestination = useDataFolderExportDestination();
@@ -111,7 +122,10 @@ export function DataFolderModal({
   const openRef = useRef(open);
   openRef.current = open;
   const appliedHideRef = useRef<ReturnType<typeof setTimeout>>();
-  const draftDirty = !vaultActivityBlocksChange && list.dirty;
+  const hasListChanges = !vaultActivityBlocksChange && list.dirty;
+  const hasStagedDeletes = stagedDeletes.length > 0;
+  const stagedInUseDelete = stagedDeletes.some((item) => item.target.inUse);
+  const draftDirty = hasListChanges || hasStagedDeletes;
 
   useEffect(() => {
     onDirtyChange?.(open && draftDirty);
@@ -128,6 +142,7 @@ export function DataFolderModal({
     setAppliedVisible(false);
     setError(null);
     setExportChosen(false);
+    setStagedDeletes(EMPTY_STAGED);
     clearTimeout(appliedHideRef.current);
     // The saved line belongs to one opening of the window; the folder stays.
     clearExportWritten?.();
@@ -144,12 +159,16 @@ export function DataFolderModal({
     if (exportWritten) resetExportZipName();
   }, [exportWritten, resetExportZipName]);
 
-  // Vault work started: the list goes back to how it is saved.
+  // Vault work started: the list goes back to how it is saved, and any staged in-use delete drops.
   useEffect(() => {
     if (!vaultActivityBlocksChange) return;
     setConfirmOpen(false);
     setDiscardConfirmOpen(false);
     resetList();
+    setStagedDeletes((current) => {
+      const kept = current.filter((item) => !item.target.inUse);
+      return kept.length === current.length ? current : kept;
+    });
     setError(null);
   }, [resetList, vaultActivityBlocksChange]);
 
@@ -164,11 +183,50 @@ export function DataFolderModal({
     setError(null);
   }, [dismissFooterConfirm]);
 
-  // The copy is of the folder in use, so the list's draft is dropped. Choosing
-  // the option opens nothing; its folder field and Choose folder do.
+  const stageDelete = useCallback(
+    (staged: StagedDataFolderDelete) => {
+      setExportChosen(false);
+      dismissFooterConfirm();
+      setError(null);
+      const next = [
+        ...stagedDeletes.filter((item) => item.target.row !== staged.target.row),
+        staged,
+      ];
+      setStagedDeletes(next);
+      // A non-in-use choice marked for deletion cannot stay selected in the list draft.
+      if (here && !vaultActivityBlocksChange && !staged.target.inUse) {
+        const stagedChoice = staged.target.row ?? "default";
+        if (list.selection === stagedChoice) {
+          const stagedRows = new Set(next.map((item) => item.target.row));
+          const savedSel = selectionHere(list.saved, here.id, DATA_FOLDER_LIST);
+          const fallback = !stagedRows.has(typeof savedSel === "number" ? savedSel : null)
+            ? savedSel
+            : ((list.draft[here.id]?.rows.find((r) => !stagedRows.has(r.number))?.number ??
+                "default") as typeof savedSel);
+          if (fallback !== stagedChoice) {
+            list.setDraft(selectHere(list.draft, here, DATA_FOLDER_LIST, fallback));
+          }
+        }
+      }
+    },
+    [dismissFooterConfirm, here, list, stagedDeletes, vaultActivityBlocksChange],
+  );
+
+  const unstageDelete = useCallback(
+    (row: number | null) => {
+      dismissFooterConfirm();
+      setError(null);
+      setStagedDeletes((current) => current.filter((item) => item.target.row !== row));
+    },
+    [dismissFooterConfirm],
+  );
+
+  // The copy is of the folder in use, so the list's draft and staged deletes are dropped.
+  // Choosing the option opens nothing; its folder field and Choose folder do.
   const selectExport = useCallback(() => {
     setExportChosen(true);
     resetList();
+    setStagedDeletes(EMPTY_STAGED);
     dismissFooterConfirm();
     setError(null);
   }, [dismissFooterConfirm, resetList]);
@@ -202,12 +260,21 @@ export function DataFolderModal({
 
   const handleDiscardAndClose = useCallback(() => {
     resetList();
+    setStagedDeletes(EMPTY_STAGED);
     dismissFooterConfirm();
     onClose();
   }, [dismissFooterConfirm, onClose, resetList]);
 
+  const stagedDeleteBlocked =
+    stagedInUseDelete && (!canDeleteInUse || (hasListChanges && list.switching));
   const applyBlocked =
-    vaultActivityBlocksChange || dataFolderDeleting || !draftDirty || list.blocksPrimary;
+    dataFolderDeleting ||
+    (!hasListChanges && !hasStagedDeletes) ||
+    (hasListChanges && list.blocksPrimary) ||
+    stagedDeletes.some(
+      ({ target }) => !target.inUse && (target.row ?? "default") === list.selection,
+    ) ||
+    stagedDeleteBlocked;
   const effectiveExportControls = exportControls
     ? { ...exportControls, canStart: exportControls.canStart && !dataFolderDeleting }
     : undefined;
@@ -220,10 +287,22 @@ export function DataFolderModal({
 
   const commitApply = () => {
     if (submitLock.current || busy || appliedVisible || applyBlocked) return;
+    const toDelete = [...stagedDeletes];
+    const applyList = hasListChanges;
+    setError(null);
+
+    if (!applyList) {
+      setConfirmOpen(false);
+      setStagedDeletes(EMPTY_STAGED);
+      if (enqueueDataFolderDelete(toDelete) && toDelete.some((item) => item.target.inUse)) {
+        onClose();
+      }
+      return;
+    }
+
     const gen = ++busyGen.current;
     submitLock.current = true;
     setBusy(true);
-    setError(null);
     void (async () => {
       const applied = await dataFolder.apply({
         changes: list.changes,
@@ -231,6 +310,18 @@ export function DataFolderModal({
       });
       if (gen !== busyGen.current) return;
       if (applied.switched) await adoptDataFolder();
+      if (toDelete.length > 0) {
+        setConfirmOpen(false);
+        setStagedDeletes(EMPTY_STAGED);
+        list.reload();
+        const started = enqueueDataFolderDelete(toDelete);
+        if (started && toDelete.some((item) => item.target.inUse)) {
+          onClose();
+        } else if (!openRef.current) {
+          onNotice?.(t("modal.data_folder.applied"));
+        }
+        return;
+      }
       if (!openRef.current) {
         onNotice?.(t("modal.data_folder.applied"));
         return;
@@ -271,6 +362,14 @@ export function DataFolderModal({
   const listLocked =
     vaultActivityBlocksChange || busy || appliedVisible || exportControls?.job != null;
 
+  const deleteConfirmNotes = hasStagedDeletes
+    ? [
+        stagedDeletes.length === 1
+          ? t("modal.data_folder.apply_confirm_delete_one")
+          : t("modal.data_folder.apply_confirm_delete", { count: stagedDeletes.length }),
+      ]
+    : [];
+
   const footer = discardConfirmOpen ? (
     <div className="flex flex-col gap-3">
       <div className="text-sm" aria-live="polite">
@@ -293,7 +392,8 @@ export function DataFolderModal({
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
-      noteKeys={list.gate.confirmNotes}
+      noteKeys={hasListChanges ? list.gate.confirmNotes : []}
+      extraNotes={deleteConfirmNotes}
       successKey={appliedVisible ? "modal.data_folder.applied" : undefined}
       onRequestPrimary={requestApply}
       onConfirmPrimary={commitApply}
@@ -347,12 +447,16 @@ export function DataFolderModal({
           showInUse
           disabled={listLocked}
           applyBusy={busy || appliedVisible}
+          primaryAction="apply"
           canDeleteInUse={canDeleteInUse}
           dataFolderExporting={exportControls?.job != null}
+          selectionSwitching={hasListChanges && list.switching}
+          stagedDeletes={stagedDeletes}
+          onStageDelete={stageDelete}
+          onUnstageDelete={unstageDelete}
           noneChecked={exportSelected}
           tooNewLine={t("modal.data_folder.list_too_new")}
           onEdit={onListEdit}
-          onStartInUseDelete={onClose}
         />
         {effectiveExportControls ? (
           <div className="space-y-2 pt-2">

@@ -1,35 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DATA_FOLDER_LIST,
   DELETE_MODE_I18N,
   dataFolderStatusLine,
   dataFolderVolumeWarning,
   holdsTooNew,
-  jobProgressLine,
   jobStepCopy,
   rowLabel,
   selectionHere,
   type AppDistribution,
   type DataFolderChoice,
+  type DataFolderConfirmAction,
   type FolderRow,
   type HereDevice,
   type Selection,
 } from "@upriv/shared";
 import {
   useDataFolderDelete,
-  type DataFolderDeleteRunning,
-  type DataFolderDeleteModalTarget,
   type DataFolderListDraft,
+  type StagedDataFolderDelete,
 } from "@upriv/shared/react";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
-import { FolderList, StatusLine } from "@/components/folder-list";
+import { FolderList, ListBadge, StatusLine } from "@/components/folder-list";
 import { Icon } from "@/components/icons";
-import { Button, ElapsedTime, type DropdownMenuItem } from "@/components/ui";
+import { Button, JobProgressBar, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { getAppVersion, getSessionAppVersion } from "@/lib/appVersion";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useTooNew, useDataFolderService } from "@/platform/services";
-import { DataFolderDeleteModal } from "./DataFolderDeleteModal";
+import { DataFolderDeletePanel } from "./DataFolderDeletePanel";
 
 const DEFAULT_DESC_KEYS: Record<AppDistribution, I18nKey> = {
   portable: "folder_list.choice.default_desc_portable",
@@ -48,10 +47,18 @@ interface DataFolderListSectionProps {
   applyBusy?: boolean;
   /** True when rendered inside the Gate (no active data folder). */
   fromGate?: boolean;
+  /** Footer button action name ("apply" in Data folder, "continue" in Setup). */
+  primaryAction: DataFolderConfirmAction;
   /** False while vault/row/export/queue work blocks deleting the active data folder. */
   canDeleteInUse?: boolean;
   /** True while Export a copy is running. */
   dataFolderExporting?: boolean;
+  /** True when the list draft switches away from the active data folder. */
+  selectionSwitching?: boolean;
+  /** Staged data folder deletes awaiting Apply / Continue in the window footer. */
+  stagedDeletes: readonly StagedDataFolderDelete[];
+  onStageDelete: (staged: StagedDataFolderDelete) => void;
+  onUnstageDelete: (row: number | null) => void;
   /** Another option of the window is chosen: no radio of the list shows checked. */
   noneChecked?: boolean;
   /**
@@ -61,40 +68,13 @@ interface DataFolderListSectionProps {
   tooNewLine: string;
   /** Any edit of the list. */
   onEdit?: () => void;
-  /** Called right when a delete starts (e.g. stops the Gate's search). */
-  onStartDelete?: () => void;
-  /** Called when an in-use delete starts so DataFolderModal closes immediately. */
-  onStartInUseDelete?: () => void;
-}
-
-function RunningDeleteRowStatus({ running }: { running: DataFolderDeleteRunning }) {
-  const { t } = useTranslation();
-  if (running.startedAt === null) {
-    return (
-      <span className="mt-1 block text-xs text-on-surface-variant" role="status">
-        {t("vault.status.queued")}
-      </span>
-    );
-  }
-  const line = jobProgressLine(
-    running.progress,
-    jobStepCopy(running.progress, DELETE_MODE_I18N[running.mode].step),
-  );
-  return (
-    <span
-      className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-on-surface-variant"
-      role="status"
-    >
-      <span>{t(line.key, line.params)}</span>
-      <ElapsedTime startedAt={running.startedAt} layout="inline" />
-    </span>
-  );
 }
 
 /**
  * The data folder list as Setup and the Data folder window show it: Default
- * above this device's rows, each with its status, the other devices, and the
- * step the selected folder still misses.
+ * above this device's rows, each with its status, inline delete staging,
+ * sequential delete queue progress, other devices, and the step the selected
+ * folder still misses.
  */
 export function DataFolderListSection({
   list,
@@ -103,29 +83,63 @@ export function DataFolderListSection({
   disabled,
   applyBusy = false,
   fromGate = false,
+  primaryAction,
   canDeleteInUse = true,
   dataFolderExporting = false,
+  selectionSwitching = false,
+  stagedDeletes,
+  onStageDelete,
+  onUnstageDelete,
   noneChecked = false,
   tooNewLine,
   onEdit,
-  onStartDelete,
-  onStartInUseDelete,
 }: DataFolderListSectionProps) {
   const { t } = useTranslation();
   const dataFolder = useDataFolderService();
   const listTooNew = holdsTooNew(useTooNew(), "data_folder_list");
-  const { running: deleteRunning, deleteNowOffered, deleteNow } = useDataFolderDelete();
+  const {
+    running: deleteRunning,
+    waiting: deleteWaiting,
+    deleteNowOffered,
+    deleteNow,
+    cancelQueued,
+  } = useDataFolderDelete();
   const [pickStart, setPickStart] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<DataFolderDeleteModalTarget | null>(null);
+  const [deleteChoice, setDeleteChoice] = useState<Selection<DataFolderChoice> | null>(null);
+  const deleteSeqRef = useRef(0);
+  const deleteSeqByChoiceRef = useRef(new Map<Selection<DataFolderChoice>, number>());
   const [confirmDeleteNow, setConfirmDeleteNow] = useState(false);
   const [distribution, setDistribution] = useState<AppDistribution>(
     () => getSessionAppVersion()?.distribution ?? "portable",
   );
   const { view, loadError, gate } = list;
+  const hereId = here?.id ?? null;
+  const savedHere = hereId ? list.saved[hereId] : undefined;
+  const draftHere = hereId ? list.draft[hereId] : undefined;
+  const deleteChoiceValid =
+    deleteChoice === null ||
+    (!applyBusy &&
+      !dataFolderExporting &&
+      !listTooNew &&
+      view?.explicit === null &&
+      (deleteChoice === "default" ||
+        (() => {
+          const savedRow = savedHere?.rows.find((row) => row.number === deleteChoice);
+          const draftRow = draftHere?.rows.find((row) => row.number === deleteChoice);
+          return Boolean(savedRow && draftRow && savedRow.path.trim() === draftRow.path.trim());
+        })()));
 
   useEffect(() => {
     if (!deleteNowOffered) setConfirmDeleteNow(false);
   }, [deleteNowOffered]);
+
+  useEffect(() => {
+    if (!deleteChoiceValid) setDeleteChoice(null);
+  }, [deleteChoiceValid]);
+
+  useEffect(() => {
+    if (noneChecked) setDeleteChoice(null);
+  }, [noneChecked]);
 
   useEffect(() => {
     let current = true;
@@ -185,9 +199,6 @@ export function DataFolderListSection({
     );
   }
 
-  const hereId = here?.id ?? null;
-  const savedHere = hereId ? list.saved[hereId] : undefined;
-  const draftHere = hereId ? list.draft[hereId] : undefined;
   const inUse =
     showInUse && !view.explicit ? selectionHere(list.saved, hereId, DATA_FOLDER_LIST) : null;
   const selectedFolder =
@@ -203,25 +214,64 @@ export function DataFolderListSection({
         ? list.rowStatus(selectedFolder)
         : null;
   const volumeWarning = noneChecked ? null : dataFolderVolumeWarning(selectedStatus);
+  const anyInUseStaged = stagedDeletes.some((item) => item.target.inUse);
+
+  const rowOf = (choice: Selection<DataFolderChoice>): number | null =>
+    typeof choice === "number" ? choice : null;
+  const stagedFor = (choice: Selection<DataFolderChoice>): StagedDataFolderDelete | null => {
+    const rowNum = rowOf(choice);
+    return stagedDeletes.find((item) => item.target.row === rowNum) ?? null;
+  };
+  const queuedFor = (choice: Selection<DataFolderChoice>) => {
+    const rowNum = rowOf(choice);
+    return deleteWaiting.find((item) => item.target.row === rowNum) ?? null;
+  };
+  const isDeletingChoice = (choice: Selection<DataFolderChoice>) =>
+    deleteRunning !== null && deleteRunning.target.row === rowOf(choice);
+
   const confirmDelete = (row: FolderRow) =>
     inUse === row.number ? t("modal.data_folder.delete_in_use") : null;
-  const rowInUse = (row: FolderRow) => deleteRunning?.target.row === row.number;
+  const rowInUse = (row: FolderRow) =>
+    deleteRunning?.target.row === row.number ||
+    deleteWaiting.some((item) => item.target.row === row.number);
+  const rowEditBlocked = (row: FolderRow) =>
+    stagedDeletes.some((item) => item.target.row === row.number)
+      ? t("folder_list.row.staged_delete")
+      : null;
+
+  const choiceDisabled = (choice: Selection<DataFolderChoice>): boolean => {
+    if (isDeletingChoice(choice) || queuedFor(choice) !== null) return true;
+    const staged = stagedFor(choice);
+    if (staged && !staged.target.inUse) return true;
+    if (anyInUseStaged && inUse !== choice) return true;
+    return false;
+  };
+
+  const choiceBadge = (choice: Selection<DataFolderChoice>) =>
+    stagedFor(choice) ? <ListBadge kind="deleting" /> : null;
+
+  const toggleDeleteChoice = (choice: Selection<DataFolderChoice>) => {
+    if (deleteChoice === choice) {
+      setDeleteChoice(null);
+      return;
+    }
+    onEdit?.();
+    deleteSeqRef.current += 1;
+    deleteSeqByChoiceRef.current.set(choice, deleteSeqRef.current);
+    setDeleteChoice(choice);
+  };
+
   const choiceActions = (choice: Selection<DataFolderChoice>): DropdownMenuItem[] => {
     if (listTooNew || view.explicit !== null) return [];
-    const rowNum = typeof choice === "number" ? choice : null;
+    const rowNum = rowOf(choice);
     let status = list.defaultStatus;
-    let label = t("folder_list.choice.default");
-    let rowPath: string | null = null;
     if (rowNum !== null) {
       const savedRow = savedHere?.rows.find((row) => row.number === rowNum);
       const draftRow = draftHere?.rows.find((row) => row.number === rowNum);
       if (!savedRow || !draftRow || savedRow.path.trim() !== draftRow.path.trim()) return [];
       status = list.rowStatus(draftRow.path);
-      label = rowLabel(draftRow, t);
-      rowPath = draftRow.path;
     }
-    const isDeletingThis = deleteRunning !== null && deleteRunning.target.row === rowNum;
-    if (isDeletingThis) {
+    if (isDeletingChoice(choice)) {
       if (!deleteNowOffered) return [];
       return [
         {
@@ -233,6 +283,40 @@ export function DataFolderListSection({
         },
       ];
     }
+    const queued = queuedFor(choice);
+    if (queued) {
+      return [
+        {
+          id: "cancel_delete_data_folder",
+          label: t("action.cancel"),
+          icon: <Icon name="close" size={16} />,
+          onSelect: () => cancelQueued(queued.id),
+        },
+      ];
+    }
+    const staged = stagedFor(choice);
+    if (staged) {
+      return [
+        {
+          id: "edit_delete_data_folder",
+          label: t("modal.data_folder_delete.action_edit"),
+          icon: <Icon name="pencil" size={16} />,
+          disabled: applyBusy,
+          checked: deleteChoice === choice,
+          onSelect: () => toggleDeleteChoice(choice),
+        },
+        {
+          id: "undo_delete_data_folder",
+          label: t("modal.data_folder_delete.action_undo"),
+          icon: <Icon name="close" size={16} />,
+          disabled: applyBusy,
+          onSelect: () => {
+            if (deleteChoice === choice) setDeleteChoice(null);
+            onUnstageDelete(rowNum);
+          },
+        },
+      ];
+    }
     if (status?.state === "ok" && status.content === "deleting") {
       return [
         {
@@ -240,8 +324,9 @@ export function DataFolderListSection({
           label: t("modal.data_folder_delete.action_continue"),
           icon: <Icon name="trash" size={16} />,
           danger: true,
-          disabled: applyBusy,
-          onSelect: () => setDeleteTarget({ row: rowNum, rowPath, label, fromGate }),
+          disabled: applyBusy || dataFolderExporting,
+          checked: deleteChoice === choice,
+          onSelect: () => toggleDeleteChoice(choice),
         },
       ];
     }
@@ -252,13 +337,111 @@ export function DataFolderListSection({
           label: t("modal.data_folder_delete.action"),
           icon: <Icon name="trash" size={16} />,
           danger: true,
-          disabled: applyBusy,
-          onSelect: () => setDeleteTarget({ row: rowNum, rowPath, label, fromGate }),
+          disabled: applyBusy || dataFolderExporting,
+          checked: deleteChoice === choice,
+          onSelect: () => toggleDeleteChoice(choice),
         },
       ];
     }
     return [];
   };
+
+  const choiceFooter = (choice: Selection<DataFolderChoice>) => {
+    if (isDeletingChoice(choice) && deleteRunning && !deleteRunning.target.inUse) {
+      return (
+        <div className="space-y-2 border-t border-outline-variant pt-3">
+          <JobProgressBar
+            progress={deleteRunning.progress}
+            startedAt={deleteRunning.startedAt}
+            label={t("modal.data_folder_delete.title")}
+            copy={jobStepCopy(deleteRunning.progress, DELETE_MODE_I18N[deleteRunning.mode].step)}
+          />
+          <p className="text-xs leading-relaxed text-on-surface-variant">
+            {t("modal.data_folder_delete.running")}
+          </p>
+          {deleteNowOffered ? (
+            <div className="flex justify-end">
+              <Button variant="danger" size="sm" onClick={() => setConfirmDeleteNow(true)}>
+                {t("action.delete_now")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+    const queued = queuedFor(choice);
+    if (queued && !queued.target.inUse) {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant pt-2.5">
+          <span className="text-xs text-on-surface-variant" role="status">
+            {t("vault.status.queued")}
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => cancelQueued(queued.id)}>
+            {t("action.cancel")}
+          </Button>
+        </div>
+      );
+    }
+    const staged = stagedFor(choice);
+    if (staged && deleteChoice !== choice) {
+      return (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-outline-variant pt-2.5">
+          <span
+            className="min-w-0 flex-1 text-xs leading-relaxed text-on-error-container"
+            role="status"
+          >
+            {t(
+              primaryAction === "apply"
+                ? "modal.data_folder_delete.staged_apply"
+                : "modal.data_folder_delete.staged_continue",
+              { mode: t(DELETE_MODE_I18N[staged.mode].title) },
+            )}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={applyBusy}
+            onClick={() => onUnstageDelete(rowOf(choice))}
+          >
+            {t("folder_list.action.undo_remove")}
+          </Button>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const renderChoicePanel = (choice: Selection<DataFolderChoice>) => {
+    if (listTooNew || view.explicit !== null) return null;
+    const rowNum = rowOf(choice);
+    let rowPath: string | null = null;
+    if (rowNum !== null) {
+      const savedRow = savedHere?.rows.find((row) => row.number === rowNum);
+      const draftRow = draftHere?.rows.find((row) => row.number === rowNum);
+      if (savedRow && draftRow && savedRow.path.trim() === draftRow.path.trim()) {
+        rowPath = draftRow.path;
+      } else {
+        return null;
+      }
+    }
+    const seq = deleteSeqByChoiceRef.current.get(choice) ?? 0;
+    return (
+      <DataFolderDeletePanel
+        key={seq}
+        target={{ row: rowNum, rowPath, fromGate }}
+        initial={stagedFor(choice)}
+        canDeleteInUse={canDeleteInUse}
+        dataFolderExporting={dataFolderExporting}
+        selectionSwitching={selectionSwitching}
+        onStage={(staged) => {
+          onStageDelete(staged);
+          setDeleteChoice(null);
+        }}
+        onClose={() => setDeleteChoice((current) => (current === choice ? null : current))}
+      />
+    );
+  };
+
   const runningTargetLabel =
     deleteRunning === null
       ? undefined
@@ -309,9 +492,7 @@ export function DataFolderListSection({
             description: t(DEFAULT_DESC_KEYS[distribution]),
             folder: view.defaultFolder,
             status:
-              deleteRunning && deleteRunning.target.row === null ? (
-                <RunningDeleteRowStatus running={deleteRunning} />
-              ) : (
+              isDeletingChoice("default") || queuedFor("default") !== null ? null : (
                 <StatusLine line={dataFolderStatusLine(list.defaultStatus, t)} />
               ),
           },
@@ -321,9 +502,7 @@ export function DataFolderListSection({
         disabled={disabled}
         noneChecked={noneChecked}
         renderStatus={(path, row) =>
-          deleteRunning && deleteRunning.target.row === row.number ? (
-            <RunningDeleteRowStatus running={deleteRunning} />
-          ) : (
+          isDeletingChoice(row.number) || queuedFor(row.number) !== null ? null : (
             <StatusLine line={dataFolderStatusLine(list.rowStatus(path), t)} />
           )
         }
@@ -331,8 +510,15 @@ export function DataFolderListSection({
         selectedFooter={selectedFooter}
         inUse={inUse}
         rowInUse={rowInUse}
+        rowEditBlocked={rowEditBlocked}
         confirmDelete={confirmDelete}
+        choiceDisabled={choiceDisabled}
+        choiceBadge={choiceBadge}
+        choiceFooter={choiceFooter}
         choiceActions={choiceActions}
+        openChoicePanel={deleteChoice}
+        renderChoicePanel={renderChoicePanel}
+        onRowPanelOpen={() => setDeleteChoice(null)}
         pickStart={pickStart}
         pickFolder={pickFolder}
         onChange={(groups) => {
@@ -348,14 +534,6 @@ export function DataFolderListSection({
           {t(volumeWarning)}
         </p>
       ) : null}
-      <DataFolderDeleteModal
-        target={deleteTarget}
-        canDeleteInUse={canDeleteInUse}
-        dataFolderExporting={dataFolderExporting}
-        onStartDelete={onStartDelete}
-        onStartInUse={onStartInUseDelete}
-        onClose={() => setDeleteTarget(null)}
-      />
       <DeleteNowModal
         open={confirmDeleteNow && deleteNowOffered}
         subject="data_folder"

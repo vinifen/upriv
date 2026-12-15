@@ -1535,6 +1535,7 @@ mode = "encrypted"
             &root,
             "notes",
             stamps,
+            false,
             out.path(),
             &job()
         )));
@@ -1553,6 +1554,7 @@ mode = "encrypted"
         assert!(locked(crate::vault::export_store_zip(
             &root,
             "notes",
+            false,
             out.path(),
             &job()
         )));
@@ -1576,7 +1578,7 @@ mode = "encrypted"
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
 
         drop(previous);
-        crate::vault::export_store_zip(&root, "notes", out.path(), &job()).unwrap();
+        crate::vault::export_store_zip(&root, "notes", false, out.path(), &job()).unwrap();
         crate::vault::rename_vault(&root, "notes", "Renamed").unwrap();
     }
 

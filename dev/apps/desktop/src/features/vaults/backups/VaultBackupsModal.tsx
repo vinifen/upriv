@@ -98,7 +98,7 @@ interface VaultBackupsModalProps {
   /** The backup export in flight, of any vault. Survives closing the modal. */
   exportJob: BackupExportJob | null;
   /** Export these backups of this vault into `destDir`. */
-  onExport: (keys: readonly string[], destDir: string) => void;
+  onExport: (keys: readonly string[], destDir: string, folderLists: boolean) => void;
   /** Another export is running, so this one cannot start. */
   onExportBusy: () => void;
   /** Ask the running export to stop (`job_stop`); core removes its unfinished file. */
@@ -374,6 +374,8 @@ export function VaultBackupsModal({
         folder={exportFolder}
         hint={exportStepHint(keys)}
         title={title(keys.length)}
+        folderLists={exportStep.folderLists}
+        onFolderListsChange={exportStep.setFolderLists}
         onConfirm={exportStep.confirm}
         onCancel={exportStep.cancel}
         onPicked={exportStep.picked}

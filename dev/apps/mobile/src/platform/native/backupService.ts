@@ -19,8 +19,8 @@ export const nativeBackupService: BackupService = {
   forgetFolder: (vaultId, folder) => rpcBackupFolderForget(vaultId, folder),
   saveNow: (vaultId, job) => rpcBackupWrite(vaultId, job),
   // A picked folder is reached at its tree's root, so Rust writes the file straight into it.
-  exportTo: (vaultId, keys, destDir, job) =>
+  exportTo: (vaultId, keys, folderLists, destDir, job) =>
     nativePickedTrees.withPickedFolder(destDir, job, (dir) =>
-      rpcBackupExport(vaultId, keys, dir, job),
+      rpcBackupExport(vaultId, keys, folderLists, dir, job),
     ),
 };

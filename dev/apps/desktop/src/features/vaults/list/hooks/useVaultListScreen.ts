@@ -898,7 +898,7 @@ export function useVaultListScreen() {
     },
     {
       paused: quitClose.quitStarted,
-      blocked: dataFolderDelete.running !== null,
+      blocked: dataFolderDelete.busy,
       dataFolderEpoch: dataFolderEpoch,
     },
   );
@@ -1299,7 +1299,7 @@ export function useVaultListScreen() {
   const canDeleteInUseDataFolder = dataFolderCanDeleteInUse(vaults, pipelineListStatus, {
     backupExporting: backupExport.job !== null,
     dataFolderExporting: dataFolderExport.job !== null,
-    dataFolderDeleting: dataFolderDelete.running !== null,
+    dataFolderDeleting: dataFolderDelete.busy,
     fileManagerImporting: fileManagerImportVaultIds.length > 0,
     deleteQueueBusy: deletes.running !== null || deletes.waiting.length > 0,
   });
@@ -2197,9 +2197,9 @@ export function useVaultListScreen() {
       onCreateVaultFromBackup: handleCreateVaultFromBackup,
       exportFolder: backupExportFolder,
       exportJob: backupExport.job,
-      onExport: (keys: readonly string[], destDir: string) => {
+      onExport: (keys: readonly string[], destDir: string, folderLists: boolean) => {
         const vault = modals.backupVault;
-        if (vault) backupExport.start(vault.id, keys, destDir);
+        if (vault) backupExport.start(vault.id, keys, destDir, folderLists);
       },
       onExportBusy: () => showToast(t("toast.backup_export_busy")),
       onStopExport: backupExport.stop,

@@ -721,7 +721,7 @@ mod tests {
         ));
         let out = tempfile::tempdir().unwrap();
         assert!(matches!(
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()),
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id()),
             Err(UprivError::PasswordChangeInterrupted)
         ));
         delete(&root, &[key(&written)]).unwrap();

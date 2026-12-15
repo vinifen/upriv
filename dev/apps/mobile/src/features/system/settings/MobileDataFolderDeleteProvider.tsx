@@ -14,8 +14,8 @@ import { useAppSettingsContext } from "./AppSettingsContext";
 import { DataFolderDeletingScreen } from "./DataFolderDeletingScreen";
 
 function MobileDataFolderDeleteEffects() {
-  const { running } = useDataFolderDelete();
-  useKeepAwakeWhile(running !== null, "upriv-data-folder-delete");
+  const { busy } = useDataFolderDelete();
+  useKeepAwakeWhile(busy, "upriv-data-folder-delete");
   return <DataFolderDeletingScreen />;
 }
 

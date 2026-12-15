@@ -128,7 +128,10 @@ interface ExportIncludeSwitchesProps {
   onChange: (include: VaultExportInclude) => void;
 }
 
-/** What `.upriv-meta/` carries beside the vault folder. */
+/**
+ * What `.upriv-meta/` carries beside the vault folder. The folder lists live in
+ * the settings file, so their switch waits for the settings one.
+ */
 function ExportIncludeSwitches({ include, disabled, onChange }: ExportIncludeSwitchesProps) {
   const { t } = useTranslation();
   return (
@@ -147,7 +150,32 @@ function ExportIncludeSwitches({ include, disabled, onChange }: ExportIncludeSwi
         hint={t("vault.export.dialog.include_settings_hint")}
         onChange={(settings) => onChange({ ...include, settings })}
       />
+      <ExportFolderListsSwitch
+        checked={include.settings && include.folderLists}
+        disabled={disabled || !include.settings}
+        onChange={(folderLists) => onChange({ ...include, folderLists })}
+      />
     </div>
+  );
+}
+
+interface ExportFolderListsSwitchProps {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (folderLists: boolean) => void;
+}
+
+/** Keep folder lists: the settings carry the vault's unlocked folder and backup lists. */
+function ExportFolderListsSwitch({ checked, disabled, onChange }: ExportFolderListsSwitchProps) {
+  const { t } = useTranslation();
+  return (
+    <SwitchRow
+      checked={checked}
+      disabled={disabled}
+      label={t("vault.export.dialog.include_folder_lists")}
+      hint={t("vault.export.dialog.include_folder_lists_hint")}
+      onChange={onChange}
+    />
   );
 }
 
@@ -201,6 +229,7 @@ export function ExportVaultModal({
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [archiveRevealSignal, setArchiveRevealSignal] = useState(0);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
+  const [storeFolderLists, setStoreFolderLists] = useState(false);
   const [sevenZipAvailable, setSevenZipAvailable] = useState(false);
   const exporting = running !== null;
   const exportingRef = useRef(exporting);
@@ -247,6 +276,7 @@ export function ExportVaultModal({
       setArchiveRevealSignal(0);
       cancelArchiveGen();
       setIncludes(DEFAULT_INCLUDES);
+      setStoreFolderLists(false);
       setSevenZipAvailable(false);
     }
     let cancelled = false;
@@ -325,7 +355,10 @@ export function ExportVaultModal({
           format === "seven_zip"
             ? sevenZipArchivePassword(passwords.seven_zip, archiveFields)
             : undefined,
-        include: format === "store_zip" ? undefined : includes[format],
+        include:
+          format === "store_zip"
+            ? { ...DEFAULT_VAULT_EXPORT_INCLUDE, folderLists: storeFolderLists }
+            : includes[format],
       },
       folder.path.trim(),
     );
@@ -539,6 +572,11 @@ export function ExportVaultModal({
                   <p className="text-xs leading-relaxed text-on-surface-variant">
                     {t("vault.export.dialog.zip_no_compression")}
                   </p>
+                  <ExportFolderListsSwitch
+                    checked={storeFolderLists}
+                    disabled={exporting}
+                    onChange={setStoreFolderLists}
+                  />
                 </div>
               )
             }

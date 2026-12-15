@@ -15,25 +15,27 @@ import { DataFolderDeletingScreen } from "./DataFolderDeletingScreen";
 
 function DesktopDataFolderDeleteShell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { running, failure } = useDataFolderDelete();
+  const { running, waiting, failure } = useDataFolderDelete();
   const wrapRef = useRef<HTMLDivElement>(null);
-  const blocking = Boolean(running?.target.inUse || failure !== null);
+  const inUseWaiting = waiting.some((item) => item.target.inUse);
+  const blocking = Boolean(running?.target.inUse || inUseWaiting || failure !== null);
 
   useEffect(() => {
-    if (!running) {
+    const active = running ?? waiting[0] ?? null;
+    if (!active) {
       publishDataFolderDeleteWork(null);
       return;
     }
     publishDataFolderDeleteWork({
-      key: `data_folder_delete:${running.id}`,
+      key: `data_folder_delete:${active.id}`,
       label: t("modal.data_folder_delete.title"),
-      startedAt: running.startedAt,
+      startedAt: running ? running.startedAt : null,
       stoppingSince: null,
       stoppable: false,
       stop: () => {},
     });
     return () => publishDataFolderDeleteWork(null);
-  }, [running, t]);
+  }, [running, t, waiting]);
 
   useLayoutEffect(() => {
     const wrap = wrapRef.current;

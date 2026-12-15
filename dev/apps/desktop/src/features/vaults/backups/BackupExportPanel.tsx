@@ -1,5 +1,5 @@
 import { ExportFolderField } from "@/components/ExportFolderField";
-import { Button } from "@/components/ui";
+import { Button, SwitchRow } from "@/components/ui";
 import type { ExportFolder } from "@/hooks/useExportFolder";
 import { useTranslation } from "@/i18n";
 import { exportFolderIssue } from "@upriv/shared";
@@ -10,6 +10,9 @@ interface BackupExportFolderStepProps {
   hint: string;
   /** Names the backups when several go together. */
   title?: string;
+  /** Keep folder lists: each backup takes the vault's lists. Off when the step opens. */
+  folderLists: boolean;
+  onFolderListsChange: (folderLists: boolean) => void;
   onConfirm: () => void;
   onCancel: () => void;
   onPicked: (folder: string) => void;
@@ -20,6 +23,8 @@ export function BackupExportFolderStep({
   folder,
   hint,
   title,
+  folderLists,
+  onFolderListsChange,
   onConfirm,
   onCancel,
   onPicked,
@@ -37,6 +42,12 @@ export function BackupExportFolderStep({
     >
       {title ? <p className="text-sm font-medium text-on-surface">{title}</p> : null}
       <ExportFolderField folder={folder} hint={hint} onPicked={onPicked} />
+      <SwitchRow
+        checked={folderLists}
+        label={t("modal.backup.export_folder_lists")}
+        hint={t("modal.backup.export_folder_lists_hint")}
+        onChange={onFolderListsChange}
+      />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           {t("action.cancel")}

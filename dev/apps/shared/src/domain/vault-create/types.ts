@@ -65,6 +65,12 @@ export interface CreateVaultDraft {
   importKeepWorkspace: boolean;
   /** Use the vault settings the archive carries. Defaults on. */
   importKeepSettings: boolean;
+  /**
+   * Use the unlocked folder and backup lists the archive's settings carry,
+   * every device's. Defaults off: another computer or phone may not have
+   * those folders.
+   */
+  importKeepFolderLists: boolean;
   /** The chosen `.zip` of files carries a file manager layout. */
   importCarriesWorkspace: boolean;
   /**
@@ -72,6 +78,8 @@ export interface CreateVaultDraft {
    * a `.7z` when its password test passes.
    */
   importCarriesSettings: boolean;
+  /** The chosen file's settings carry folder lists, which a `.zip` says when it is read. */
+  importCarriesFolderLists: boolean;
   /**
    * The vault settings the chosen file carries are a newer Upriv's: they are
    * not used, and Use this file's vault settings stays off.

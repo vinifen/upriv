@@ -13,23 +13,31 @@ import {
 } from "../domain";
 import type { I18nKey } from "../i18n/catalog";
 import type { DataFolderService } from "../services";
-import { useDataFolderDelete, type DataFolderDeleteTarget } from "./DataFolderDeleteContext";
+import {
+  useDataFolderDelete,
+  type DataFolderDeleteTarget,
+  type StagedDataFolderDelete,
+} from "./DataFolderDeleteContext";
 
-export type DataFolderDeleteModalTarget = Omit<DataFolderDeleteTarget, "inUse" | "confirmation"> & {
-  label: string;
-};
+export type DataFolderDeleteFormTarget = Omit<DataFolderDeleteTarget, "inUse" | "confirmation">;
 
 interface DeleteFormOptions {
-  target: DataFolderDeleteModalTarget;
+  target: DataFolderDeleteFormTarget;
+  /** Existing staged delete for this choice when editing its options before Apply / Continue. */
+  initial?: StagedDataFolderDelete | null;
   dataFolder: Pick<DataFolderService, "deleteProbe">;
   t: ListTranslate;
   idle: boolean;
   /** Android grants can alias the active folder, so every target requires idle vaults. */
   requireIdle: boolean;
   dataFolderExporting: boolean;
-  onStartDelete?: () => void;
-  onStartInUse?: () => void;
-  onClose: () => void;
+  /**
+   * True when the draft already switches away from the active data folder,
+   * which conflicts with marking that active folder for deletion in the same Apply.
+   */
+  selectionSwitching?: boolean;
+  /** Called when the user confirms the form inside the card, staging it for Apply / Continue. */
+  onStage: (staged: StagedDataFolderDelete) => void;
 }
 
 const PLAIN_REASON_KEYS: Record<DataFolderPlainKeptWarning["reason"], I18nKey> = {
@@ -39,31 +47,29 @@ const PLAIN_REASON_KEYS: Record<DataFolderPlainKeptWarning["reason"], I18nKey> =
   unreadable: "modal.data_folder_delete.plain_reason.unreadable",
 };
 
-/** Probe a saved choice and confirm either a fresh delete or the recorded one. */
+/** Probe a saved choice and stage a fresh delete or recorded Continue for Apply / Continue. */
 export function useDataFolderDeleteForm({
   target,
+  initial = null,
   dataFolder,
   t,
   idle,
   requireIdle,
   dataFolderExporting,
-  onStartDelete,
-  onStartInUse,
-  onClose,
+  selectionSwitching = false,
+  onStage,
 }: DeleteFormOptions) {
-  const { running, deleteNowOffered, start, subscribeFinished } = useDataFolderDelete();
+  const { busy: deleteBusy } = useDataFolderDelete();
 
   const [probe, setProbe] = useState<DataFolderDeleteProbe | null>(null);
   const [probeError, setProbeError] = useState<unknown>(null);
   const [probeAttempt, setProbeAttempt] = useState(0);
-  const [mode, setMode] = useState<DeleteMode>(DEFAULT_DELETE_MODE);
-  const [removeOutsideBackups, setRemoveOutsideBackups] = useState(false);
+  const [mode, setMode] = useState<DeleteMode>(initial?.mode ?? DEFAULT_DELETE_MODE);
+  const [removeOutsideBackups, setRemoveOutsideBackups] = useState(
+    initial?.outsideBackups ?? false,
+  );
   const [confirm, setConfirm] = useState("");
-
-  const thisRunning = running && running.target.row === target.row ? running : null;
-  const otherRunning = running && running.target.row !== target.row ? running : null;
-  const thisRunningRef = useRef(thisRunning);
-  thisRunningRef.current = thisRunning;
+  const hadInitialRef = useRef(initial !== null);
 
   const retryProbe = useCallback(() => {
     setProbe(null);
@@ -72,7 +78,6 @@ export function useDataFolderDeleteForm({
   }, []);
 
   useEffect(() => {
-    if (thisRunningRef.current) return;
     let cancelled = false;
     setProbe(null);
     setProbeError(null);
@@ -87,7 +92,7 @@ export function useDataFolderDeleteForm({
         }
         setProbe(result);
         setConfirm("");
-        setRemoveOutsideBackups(false);
+        if (!hadInitialRef.current) setRemoveOutsideBackups(false);
       },
       (error: unknown) => {
         if (cancelled) return;
@@ -99,31 +104,19 @@ export function useDataFolderDeleteForm({
     };
   }, [dataFolder, probeAttempt, target.row, target.rowPath]);
 
-  useEffect(
-    () =>
-      subscribeFinished((event) => {
-        if (event.target.row !== target.row) return;
-        if (event.kind === "done") {
-          onClose();
-        } else if (event.kind === "failed" && !event.target.inUse) {
-          retryProbe();
-        }
-      }),
-    [onClose, retryProbe, subscribeFinished, target.row],
-  );
-
   const unfinished = probe !== null && probe.recorded !== null;
   const recordedMode = probe?.recorded ?? DEFAULT_DELETE_MODE;
   const phrase = probe ? dataFolderDeleteConfirmPhrase(probe) : "";
   const holdKey: I18nKey | null =
-    otherRunning !== null || dataFolderExporting
+    deleteBusy || dataFolderExporting
       ? "modal.data_folder_delete.hold_job"
       : !idle && (requireIdle || probe?.inUse)
         ? "modal.data_folder_delete.hold_busy"
-        : null;
+        : probe?.inUse && selectionSwitching
+          ? "modal.data_folder_delete.hold_switch"
+          : null;
 
-  const canSubmit =
-    !thisRunning && probe !== null && holdKey === null && (unfinished || confirm.trim() === phrase);
+  const canSubmit = probe !== null && holdKey === null && (unfinished || confirm.trim() === phrase);
 
   const submit = () => {
     if (!canSubmit || !probe) return;
@@ -131,25 +124,19 @@ export function useDataFolderDeleteForm({
     const chosenOutside = unfinished
       ? probe.recordedOutsideBackups
       : probe.hasOutsideBackups && removeOutsideBackups;
-    onStartDelete?.();
-    const started = start(
-      {
+    setConfirm("");
+    onStage({
+      target: {
         row: target.row,
         rowPath: target.rowPath,
         confirmation: probe.confirmation,
         inUse: probe.inUse,
         fromGate: target.fromGate,
       },
-      chosenMode,
-      chosenOutside,
-      false,
-    );
-    if (!started) return;
-    setConfirm("");
-    if (probe.inUse) {
-      onStartInUse?.();
-      onClose();
-    }
+      mode: chosenMode,
+      outsideBackups: chosenOutside,
+      unfinished,
+    });
   };
 
   const formatPlainKept = (item: DataFolderPlainKeptWarning, loaded: DataFolderDeleteProbe) => {
@@ -187,8 +174,6 @@ export function useDataFolderDeleteForm({
     setRemoveOutsideBackups,
     confirm,
     setConfirm,
-    thisRunning,
-    deleteNowOffered,
     unfinished,
     recordedMode,
     phrase,

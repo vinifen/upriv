@@ -26,7 +26,7 @@ import {
   type DeviceRegistry,
   type PasswordSettingsConfig,
 } from "@upriv/shared";
-import { DeviceNamesProvider } from "@upriv/shared/react";
+import { ConfirmStopContext, DeviceNamesProvider } from "@upriv/shared/react";
 import { useAppSettingsService, useServices } from "@/platform/services";
 import { I18nProvider } from "@/i18n";
 
@@ -385,7 +385,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           activation={activation}
           onChange={setDeviceRegistry}
         >
-          {children}
+          <ConfirmStopContext.Provider value={settings.ui.lifecycle_confirm_stop}>
+            {children}
+          </ConfirmStopContext.Provider>
         </DeviceNamesProvider>
       </I18nProvider>
     </AppSettingsContext.Provider>

@@ -15,6 +15,7 @@ export function DataFolderDeletingScreen() {
   const { t } = useTranslation();
   const {
     running,
+    waiting,
     failure,
     acknowledgingFailure,
     deleteNowOffered,
@@ -24,7 +25,9 @@ export function DataFolderDeletingScreen() {
   const [confirmDeleteNow, setConfirmDeleteNow] = useState(false);
 
   const inUseRunning = running?.target.inUse ? running : null;
-  const visible = inUseRunning !== null || failure !== null;
+  const inUseQueued = waiting.find((item) => item.target.inUse) ?? null;
+  const activeRun = inUseRunning ?? (inUseQueued ? running : null);
+  const visible = inUseRunning !== null || inUseQueued !== null || failure !== null;
 
   useEffect(() => {
     if (!deleteNowOffered) setConfirmDeleteNow(false);
@@ -44,31 +47,34 @@ export function DataFolderDeletingScreen() {
         role="dialog"
         aria-modal="true"
         aria-label={t("modal.data_folder_delete.title")}
-        className="fixed inset-0 z-[210] flex items-center justify-center bg-surface p-6"
+        className="fixed inset-0 z-[210] flex items-center justify-center bg-[var(--modal-scrim)] p-6"
       >
-        <div className="w-full max-w-md space-y-4 rounded-2xl border border-outline-variant bg-surface-container-low p-6 shadow-2xl">
+        <div className="w-full max-w-md space-y-4 rounded-2xl bg-surface-container-high p-6 shadow-modal">
           <div className="flex items-center gap-2.5 text-on-surface">
             <Icon name="trash" size={20} className="shrink-0 text-on-error-container" />
             <h2 className="text-base font-semibold leading-snug">
               {t("modal.data_folder_delete.title")}
             </h2>
           </div>
-          {inUseRunning ? (
+          {inUseRunning || inUseQueued ? (
             <>
               <JobProgressBar
-                progress={inUseRunning.progress}
-                startedAt={inUseRunning.startedAt}
+                progress={activeRun?.progress ?? null}
+                startedAt={activeRun?.startedAt ?? null}
                 label={t("modal.data_folder_delete.title")}
-                copy={jobStepCopy(inUseRunning.progress, DELETE_MODE_I18N[inUseRunning.mode].step)}
+                copy={jobStepCopy(
+                  activeRun?.progress ?? null,
+                  DELETE_MODE_I18N[(activeRun ?? inUseQueued)!.mode].step,
+                )}
               />
               <p className="text-sm leading-relaxed text-on-surface-variant">
                 {t(
-                  inUseRunning.startedAt === null
+                  !inUseRunning || inUseRunning.startedAt === null
                     ? "modal.data_folder_delete.screen_queued"
                     : "modal.data_folder_delete.screen_body",
                 )}
               </p>
-              {deleteNowOffered ? (
+              {inUseRunning && deleteNowOffered ? (
                 <div className="flex justify-end pt-1">
                   <Button variant="danger" size="md" onClick={() => setConfirmDeleteNow(true)}>
                     {t("action.delete_now")}

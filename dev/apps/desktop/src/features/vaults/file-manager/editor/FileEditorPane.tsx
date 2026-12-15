@@ -40,7 +40,7 @@ import {
   useSettledValue,
   useValueAfterPaint,
 } from "@upriv/shared/react";
-import { Button, ElapsedTime } from "@/components/ui";
+import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { allowFileManagerDrop, beginOsFileImport } from "../lib/osFileDrop";
 import { osFileImportParentPath } from "../lib/osFileImportTarget";
 import type { FileManagerApi } from "../hooks/useVaultFileManager";
@@ -834,9 +834,13 @@ export function FileEditorPane({ fm, vaultName, active }: FileEditorPaneProps) {
         : t("modal.file_manager.import.queued_body", { name: fileName }),
       <div className="flex flex-col items-center gap-2">
         {processing ? <ElapsedTime startedAt={editorImportStartedAt} /> : null}
-        <Button variant="ghost" size="sm" onClick={stopImports}>
-          {t("action.stop")}
-        </Button>
+        <JobStopButton
+          key={activeTabPath}
+          size="sm"
+          stoppingSince={null}
+          stoppable
+          onStop={stopImports}
+        />
       </div>,
     );
   }

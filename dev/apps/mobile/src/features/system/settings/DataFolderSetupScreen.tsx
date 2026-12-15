@@ -19,6 +19,7 @@ import {
   useDataFolderList,
   useDeviceInfo,
   useToast,
+  type StagedDataFolderDelete,
 } from "@upriv/shared/react";
 import { useDeviceService, useJobService, useDataFolderService } from "@/platform/services";
 import { useAppSettingsContext } from "./AppSettingsContext";
@@ -31,6 +32,8 @@ import { Toast } from "@/components/ui/Toast";
 import { DataFolderListSection } from "./DataFolderListSection";
 import { DataFolderConfirmFooter } from "./DataFolderConfirmFooter";
 import { useDataFolderCopy } from "./useDataFolderCopy";
+
+const EMPTY_STAGED: readonly StagedDataFolderDelete[] = [];
 
 /** Why the Gate blocks with the data folder list. */
 export type SetupScreen =
@@ -87,6 +90,8 @@ export function DataFolderSetupScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [stagedDeletes, setStagedDeletes] =
+    useState<readonly StagedDataFolderDelete[]>(EMPTY_STAGED);
   const [search, setSearch] = useState<Search | null>(null);
   /** The search's names of the vaults that ended, once it found none: they include the resolve's. */
   const [searchEnded, setSearchEnded] = useState<readonly string[] | null>(null);
@@ -99,8 +104,11 @@ export function DataFolderSetupScreen({
   const onConfiguredRef = useRef(onConfigured);
   onConfiguredRef.current = onConfigured;
 
-  const { running, subscribeFinished } = useDataFolderDelete();
-  const dataFolderDeleting = running !== null;
+  const {
+    busy: dataFolderDeleting,
+    enqueue: enqueueDataFolderDelete,
+    subscribeFinished,
+  } = useDataFolderDelete();
   const list = useDataFolderList({
     service: dataFolder,
     here,
@@ -109,13 +117,14 @@ export function DataFolderSetupScreen({
     primaryAction: "continue",
   });
 
-  const { retryStatuses } = list;
+  const { retryStatuses, syncAfterRowDeleted } = list;
   useEffect(() => {
     if (!open) return;
     return subscribeFinished((event) => {
-      if (event.kind === "failed") retryStatuses();
+      if (event.kind === "done") syncAfterRowDeleted(event.target.row);
+      else if (event.kind === "failed") retryStatuses();
     });
-  }, [open, subscribeFinished, retryStatuses]);
+  }, [open, subscribeFinished, retryStatuses, syncAfterRowDeleted]);
   const deletingSelection = screen?.kind === "selected_failed" && screen.reason === "deleting";
   const stopSearch = useCallback(() => {
     const current = searchRef.current;
@@ -131,6 +140,7 @@ export function DataFolderSetupScreen({
     setBusy(false);
     setError(null);
     setConfirmOpen(false);
+    setStagedDeletes(EMPTY_STAGED);
     setSearch(null);
     setSearchEnded(null);
     if (!open || deletingSelection || kind !== "selected_failed") return;
@@ -175,14 +185,44 @@ export function DataFolderSetupScreen({
     setError(null);
   }, [stopSearch]);
 
+  const stageDelete = useCallback(
+    (staged: StagedDataFolderDelete) => {
+      stopSearch();
+      setConfirmOpen(false);
+      setError(null);
+      setStagedDeletes((current) => [
+        ...current.filter((item) => item.target.row !== staged.target.row),
+        staged,
+      ]);
+    },
+    [stopSearch],
+  );
+
+  const unstageDelete = useCallback((row: number | null) => {
+    setConfirmOpen(false);
+    setError(null);
+    setStagedDeletes((current) => current.filter((item) => item.target.row !== row));
+  }, []);
+
+  const hasStagedDeletes = stagedDeletes.length > 0;
+  const continueBlocked = dataFolderDeleting || (!hasStagedDeletes && list.blocksPrimary);
+
   const requestContinue = () => {
-    if (busy || dataFolderDeleting || list.blocksPrimary || confirmOpen) return;
+    if (busy || continueBlocked || confirmOpen) return;
     setConfirmOpen(true);
   };
 
   const commitContinue = () => {
-    if (busy || dataFolderDeleting || list.blocksPrimary || submitLock.current) return;
+    if (busy || continueBlocked || submitLock.current) return;
     stopSearch();
+    if (hasStagedDeletes) {
+      const toDelete = [...stagedDeletes];
+      setConfirmOpen(false);
+      setError(null);
+      setStagedDeletes(EMPTY_STAGED);
+      enqueueDataFolderDelete(toDelete);
+      return;
+    }
     const gen = ++busyGen.current;
     submitLock.current = true;
     setBusy(true);
@@ -251,9 +291,18 @@ export function DataFolderSetupScreen({
       footer={
         <DataFolderConfirmFooter
           busy={busy}
-          blocked={list.blocksPrimary || dataFolderDeleting}
+          blocked={continueBlocked}
           confirmOpen={confirmOpen}
-          noteKeys={list.gate.confirmNotes}
+          noteKeys={hasStagedDeletes ? [] : list.gate.confirmNotes}
+          extraNotes={
+            hasStagedDeletes
+              ? [
+                  stagedDeletes.length === 1
+                    ? t("modal.data_folder.apply_confirm_delete_one")
+                    : t("modal.data_folder.apply_confirm_delete", { count: stagedDeletes.length }),
+                ]
+              : []
+          }
           onRequestPrimary={requestContinue}
           onConfirmPrimary={commitContinue}
           onCancelConfirm={() => setConfirmOpen(false)}
@@ -292,9 +341,12 @@ export function DataFolderSetupScreen({
         ) : null}
         <DataFolderListSection
           fromGate
+          primaryAction="continue"
           canDelete
           applyBusy={busy}
-          onStartDelete={stopSearch}
+          stagedDeletes={stagedDeletes}
+          onStageDelete={stageDelete}
+          onUnstageDelete={unstageDelete}
           list={list}
           here={here}
           showInUse={false}

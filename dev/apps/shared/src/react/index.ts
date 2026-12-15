@@ -46,7 +46,9 @@ export {
 export {
   DataFolderDeleteProvider,
   useDataFolderDelete,
+  type DataFolderDeleteQueued,
   type DataFolderDeleteRunning,
+  type StagedDataFolderDelete,
 } from "./DataFolderDeleteContext";
 export {
   useDataFolderList,
@@ -198,5 +200,7 @@ export {
 export { hereDevice, useDeviceInfo } from "./useDeviceInfo";
 export {
   useDataFolderDeleteForm,
-  type DataFolderDeleteModalTarget,
+  type DataFolderDeleteFormTarget,
 } from "./useDataFolderDeleteForm";
+
+export { ConfirmStopContext, useJobStop } from "./useJobStop";

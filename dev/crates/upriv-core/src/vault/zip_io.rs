@@ -19,9 +19,12 @@ use crate::error::{Result, UprivError};
 use crate::session::Job;
 
 use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
-use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
+use super::embedded_settings::{
+    carried_with_folder_lists, store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY,
+};
 use super::package::Package;
 use super::positions::{hash_index_file, read_valid, PositionsList};
+use crate::config::VaultConfig;
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
     blob_file_id, parse_header_bytes, record_chain, slot_ranges, KdfCost, VaultHeader,
@@ -1218,10 +1221,12 @@ fn is_single_zip_segment(name: &str) -> bool {
 /// buffering a full archive in RAM. Each `(entry_name, src, vault_id)` becomes
 /// a valid Stored `.zip` holding `<entry_stem>/<vault_id>/{README.md,
 /// config.toml, store/...}` and `<entry_stem>/.upriv-meta/backup.json`
-/// ([`repackage_store_zip_to_path`]).
+/// ([`repackage_store_zip_to_path`]), each `config.toml` with the folder
+/// lists of `lists` when given.
 pub(super) fn zip_packaged_backups_to_path(
     bundle_folder: &str,
     entries: &[(String, PathBuf, String)],
+    lists: Option<&VaultConfig>,
     dest: &Path,
     created: File,
     job: &Job,
@@ -1242,7 +1247,7 @@ pub(super) fn zip_packaged_backups_to_path(
             });
         }
         let inner_stem = name.strip_suffix(".zip").unwrap_or(name);
-        let plan = plan_repackaged_store_zip(src, &Package::new(inner_stem, vault_id))?;
+        let plan = plan_repackaged_store_zip(src, &Package::new(inner_stem, vault_id), lists)?;
         total_payload = total_payload.saturating_add(plan.payload_bytes);
         planned.push((name.as_str(), src.as_path(), plan));
     }
@@ -1268,16 +1273,18 @@ pub(super) fn zip_packaged_backups_to_path(
 
 /// Repackage one backup store zip into `dest` inside `package`, streamed
 /// directly with no temp files or plaintext: its vault folder, and the
-/// `.upriv-meta/` beside it, which holds its `backup.json`. Its progress
-/// counts the payload bytes copied from `src`.
+/// `.upriv-meta/` beside it, which holds its `backup.json`. With `lists`, its
+/// `config.toml` takes their folder lists ([`carried_with_folder_lists`]).
+/// Its progress counts the payload bytes copied from `src`.
 pub(super) fn repackage_store_zip_to_path(
     src: &Path,
     package: &Package,
+    lists: Option<&VaultConfig>,
     dest: &Path,
     created: File,
     job: &Job,
 ) -> Result<u64> {
-    let plan = plan_repackaged_store_zip(src, package)?;
+    let plan = plan_repackaged_store_zip(src, package, lists)?;
     job.set_total(plan.payload_bytes);
     let mut out = job_zip_file(job, PacedFile::new(created));
     let written = write_repackaged_store_zip(src, &plan, &mut out, job)?;
@@ -1303,6 +1310,9 @@ struct PlannedRepackEntry {
     name: String,
     is_dir: bool,
     src_index: Option<usize>,
+    /// Bytes written in place of the source entry's (a `config.toml` that
+    /// keeps the vault's folder lists).
+    inline: Option<Vec<u8>>,
     crc32: u32,
     size: u64,
     dos_time: u16,
@@ -1318,12 +1328,23 @@ struct RepackPlan {
     total_zip_bytes: u64,
 }
 
-fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan> {
+fn plan_repackaged_store_zip(
+    src: &Path,
+    package: &Package,
+    lists: Option<&VaultConfig>,
+) -> Result<RepackPlan> {
     let (file, _) = open_regular_nofollow(src)?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
     let source_envelope = StoreEnvelope::find(&archive)
         .ok_or_else(|| zip_err(src, "zip holds no store/header/vault.header"))?;
     let dest_envelope = StoreEnvelope::export(package.clone());
+    // The backup's settings with the vault's lists. One that does not read
+    // goes as it is.
+    let mut config = lists.and_then(|lists| {
+        let member = source_envelope.member(ZIP_CONFIG_ENTRY);
+        read_small_zip_entry(&mut archive, &member, CARRIED_CONFIG_MAX)
+            .and_then(|bytes| carried_with_folder_lists(&bytes, lists))
+    });
 
     let mut entries = Vec::with_capacity(archive.len() + 1);
     for folder in dest_envelope.folders() {
@@ -1334,6 +1355,7 @@ fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan
             name: folder,
             is_dir: true,
             src_index: None,
+            inline: None,
             crc32: 0,
             size: 0,
             dos_time: DEFAULT_DOS_TIME,
@@ -1365,13 +1387,22 @@ fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan
         if u16::try_from(dest_name.len()).is_err() {
             return Err(zip_err(src, "zip entry name exceeds 65535 bytes"));
         }
-        let size = if is_dir { 0 } else { raw.size() };
-        let crc32 = if is_dir { 0 } else { raw.crc32() };
+        let inline = if !is_dir && source_envelope.inside(&name) == Some(ZIP_CONFIG_ENTRY) {
+            config.take()
+        } else {
+            None
+        };
+        let (size, crc32) = match &inline {
+            Some(bytes) => (bytes.len() as u64, crc32fast::hash(bytes)),
+            None if is_dir => (0, 0),
+            None => (raw.size(), raw.crc32()),
+        };
         let dt = raw.last_modified();
         entries.push(PlannedRepackEntry {
             name: dest_name,
             is_dir,
-            src_index: (!is_dir).then_some(i),
+            src_index: (!is_dir && inline.is_none()).then_some(i),
+            inline,
             crc32,
             size,
             dos_time: dt.timepart(),
@@ -1423,6 +1454,9 @@ fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan
     })
 }
 
+/// Far above any real `config.toml`. Only this much of a backup's is read.
+const CARRIED_CONFIG_MAX: u64 = 1024 * 1024;
+
 fn central_zip64_extra_len(size: u64, local_offset: u64) -> u16 {
     let mut fields = 0u16;
     if size >= ZIP64_BYTES_THR {
@@ -1452,7 +1486,10 @@ fn write_repackaged_store_zip<W: Write>(
     for entry in &plan.entries {
         job.ensure_running()?;
         written += write_stored_local_header(out, entry).map_err(|e| zip_err(src, e))?;
-        if let Some(src_index) = entry.src_index {
+        if let Some(bytes) = &entry.inline {
+            let mut reader = job.progress_reader(bytes.as_slice());
+            written += copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
+        } else if let Some(src_index) = entry.src_index {
             let src_entry = archive.by_index(src_index).map_err(|e| zip_err(src, e))?;
             let mut reader = job.progress_reader(src_entry);
             let copied = copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
@@ -2323,7 +2360,8 @@ mod tests {
                 save_backup_now(&root, "notes", &test_job_id()).unwrap();
                 let backup = start.elapsed();
                 let start = Instant::now();
-                let zip = export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+                let zip =
+                    export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
                 let export = start.elapsed();
                 let config = quiet_config(&format!("copy{i}"), &format!("Copy {i}"));
                 let start = Instant::now();

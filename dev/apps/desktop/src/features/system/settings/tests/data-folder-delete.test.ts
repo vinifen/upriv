@@ -8,6 +8,7 @@ import {
   createDefaultAppSettings,
   formatDataFolderDeletedToast,
   formatDataFolderDeleteError,
+  type DataFolderApplied,
   type DataFolderDeleteOutcome,
   type DataFolderDeleteProbe,
   type DataFolderDeleteRequest,
@@ -15,9 +16,14 @@ import {
   type DataFolderStatus,
   type JobProgress,
 } from "@upriv/shared";
-import { DataFolderDeleteProvider } from "@upriv/shared/react";
-import { DataFolderDeleteModal } from "../DataFolderDeleteModal";
+import {
+  DataFolderDeleteProvider,
+  useDataFolderDelete,
+  type StagedDataFolderDelete,
+} from "@upriv/shared/react";
+import { DataFolderDeletePanel } from "../DataFolderDeletePanel";
 import { DataFolderDeletingScreen } from "../DataFolderDeletingScreen";
+import { DataFolderModal } from "../DataFolderModal";
 import { DataFolderSetupModal } from "../DataFolderSetupModal";
 
 const HERE = "a".repeat(32);
@@ -29,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   deleteDataFolder: vi.fn<(req: DataFolderDeleteRequest) => Promise<DataFolderDeleteOutcome>>(),
   list: vi.fn<() => Promise<DataFolderListView>>(),
   status: vi.fn<(path: string | null) => Promise<DataFolderStatus>>(),
+  apply: vi.fn<() => Promise<DataFolderApplied>>(),
   search: vi.fn<(job: string) => Promise<{ found: boolean; switch: null; ended: string[] }>>(),
   jobStatus: vi.fn<(job: string) => Promise<JobProgress | null>>(),
   jobHurry: vi.fn<(job: string) => Promise<boolean>>(),
@@ -48,12 +55,14 @@ vi.mock("@/lib/appVersion", () => ({
   getSessionAppVersion: () => null,
 }));
 
+const appSettingsStub = {
+  settings: createDefaultAppSettings(),
+  patchSettings: vi.fn(async () => true),
+  adoptDataFolder: vi.fn(async () => undefined),
+};
+
 vi.mock("../AppSettingsContext", () => ({
-  useAppSettingsContext: () => ({
-    settings: createDefaultAppSettings(),
-    patchSettings: vi.fn(async () => true),
-    adoptDataFolder: vi.fn(async () => undefined),
-  }),
+  useAppSettingsContext: () => appSettingsStub,
 }));
 
 vi.mock("@/platform/services", () => {
@@ -65,9 +74,7 @@ vi.mock("@/platform/services", () => {
     size: async () => 0,
     quarantinedFiles: async () => [],
     status: (path: string | null) => mocks.status(path),
-    apply: async () => {
-      throw new Error("unused");
-    },
+    apply: () => mocks.apply(),
     search: (job: string) => mocks.search(job),
     deleteProbe: (row: number | null, rowPath?: string | null) => mocks.deleteProbe(row, rowPath),
     deleteDataFolder: (req: DataFolderDeleteRequest) => mocks.deleteDataFolder(req),
@@ -132,9 +139,7 @@ function makeProviderHarness(children: ReactNode) {
     size: async () => 0,
     quarantinedFiles: async () => [],
     status: (path: string | null) => mocks.status(path),
-    apply: async () => {
-      throw new Error("unused");
-    },
+    apply: () => mocks.apply(),
     search: (job: string) => mocks.search(job),
     deleteProbe: (row: number | null, rowPath?: string | null) => mocks.deleteProbe(row, rowPath),
     deleteDataFolder: (req: DataFolderDeleteRequest) => mocks.deleteDataFolder(req),
@@ -174,26 +179,28 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 
-describe("DataFolderDeleteModal", () => {
+describe("DataFolderDeletePanel", () => {
   it("refuses a saved row that points elsewhere before the preview", async () => {
     mocks.deleteProbe.mockResolvedValueOnce(baseProbe({ rowPath: "/other" }));
+    const onStage = vi.fn();
     makeProviderHarness(
-      createElement(DataFolderDeleteModal, {
-        target: { row: 1, rowPath: "/selected", label: "BackupDrive" },
+      createElement(DataFolderDeletePanel, {
+        target: { row: 1, rowPath: "/selected" },
         canDeleteInUse: true,
         dataFolderExporting: false,
+        onStage,
         onClose: vi.fn(),
       }),
     );
     expect(await screen.findByText("modal.data_folder_delete.error_changed")).toBeDefined();
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
+    expect(onStage).not.toHaveBeenCalled();
   });
 
-  it("shows probe error with Retry, then renders warnings, mode choice, outside-backups switch, and confirmation phrase", async () => {
+  it("shows probe error with Retry, renders warnings, and stages delete without calling core yet", async () => {
     mocks.deleteProbe
       .mockRejectedValueOnce(new RpcError(DATA_FOLDER_ERROR_CODES.IO_ERROR, "disk"))
       .mockResolvedValueOnce(
@@ -211,11 +218,13 @@ describe("DataFolderDeleteModal", () => {
         }),
       );
 
+    const onStage = vi.fn();
     makeProviderHarness(
-      createElement(DataFolderDeleteModal, {
-        target: { row: 1, label: "BackupDrive" },
+      createElement(DataFolderDeletePanel, {
+        target: { row: 1 },
         canDeleteInUse: true,
         dataFolderExporting: false,
+        onStage,
         onClose: vi.fn(),
       }),
     );
@@ -232,100 +241,74 @@ describe("DataFolderDeleteModal", () => {
     const outsideSwitch = screen.getByRole("switch");
     expect(outsideSwitch.getAttribute("aria-checked")).toBe("false");
 
-    // Submit stays disabled until the phrase matches.
-    const submit = screen.getByRole("button", {
-      name: "modal.data_folder_delete.submit",
+    // Stage button stays disabled until the phrase matches.
+    const stageBtn = screen.getByRole("button", {
+      name: "modal.data_folder_delete.stage",
     }) as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
+    expect(stageBtn.disabled).toBe(true);
 
-    const input = screen.getByRole("textbox");
-    fireEvent.change(input, { target: { value: "BackupDrive_2" } });
-    expect(submit.disabled).toBe(false);
-  });
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "BackupDrive_2" } });
+    expect(stageBtn.disabled).toBe(false);
 
-  it("shows running state, toasts completion, and re-probes on non-in-use failure", async () => {
-    mocks.deleteProbe
-      .mockResolvedValueOnce(baseProbe({ rowPath: "/backup", hasOutsideBackups: false }))
-      .mockResolvedValueOnce(
-        baseProbe({ rowPath: "/backup", recorded: "keys", hasOutsideBackups: false }),
-      );
-    const run = deferred<DataFolderDeleteOutcome>();
-    mocks.deleteDataFolder.mockReturnValueOnce(run.promise);
-    mocks.jobStatus.mockResolvedValue({
-      bytesDone: 10,
-      bytesTotal: 100,
-      stoppable: false,
-      step: "overwriting_keys",
-    });
-
-    const onClose = vi.fn();
-    const { onToast } = makeProviderHarness(
-      createElement(DataFolderDeleteModal, {
-        target: { row: 1, rowPath: "/backup", label: "BackupDrive" },
-        canDeleteInUse: true,
-        dataFolderExporting: false,
-        onClose,
-      }),
-    );
-
-    const input = await screen.findByRole("textbox");
-    const outsideSwitch = screen.getByRole("switch") as HTMLButtonElement;
-    expect(outsideSwitch.disabled).toBe(true);
-
-    fireEvent.change(input, { target: { value: "BackupDrive_2" } });
-    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.submit" }));
-
-    expect(await screen.findByText("modal.data_folder_delete.running")).toBeDefined();
-    expect(mocks.deleteDataFolder).toHaveBeenCalledWith(
-      expect.objectContaining({
-        confirmation: "target-id",
-        rowPath: "/backup",
+    fireEvent.click(stageBtn);
+    expect(onStage).toHaveBeenCalledWith({
+      target: {
         row: 1,
-        mode: "keys",
-        outsideBackups: false,
-        now: false,
-      }),
-    );
-
-    // Fail mid-delete -> toast error + re-probe lands on unfinished Continue state.
-    await act(async () => {
-      run.reject(new RpcError(DATA_FOLDER_ERROR_CODES.DELETE_INCOMPLETE, "left", { left: 2 }));
+        rowPath: undefined,
+        confirmation: "target-id",
+        inUse: false,
+        fromGate: undefined,
+      },
+      mode: "keys",
+      outsideBackups: false,
+      unfinished: false,
     });
-
-    await waitFor(() =>
-      expect(onToast).toHaveBeenCalledWith('modal.data_folder_delete.error_incomplete:{"count":2}'),
-    );
-    expect(await screen.findByRole("button", { name: "action.continue_delete" })).toBeDefined();
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
   });
 
-  it("holds in-use delete when vaults are busy", async () => {
+  it("holds in-use delete when vaults are busy or when a folder switch is pending", async () => {
     mocks.deleteProbe.mockResolvedValueOnce(baseProbe({ inUse: true }));
 
     makeProviderHarness(
-      createElement(DataFolderDeleteModal, {
-        target: { row: null, label: "Default" },
+      createElement(DataFolderDeletePanel, {
+        target: { row: null },
         canDeleteInUse: false,
         dataFolderExporting: false,
+        onStage: vi.fn(),
         onClose: vi.fn(),
       }),
     );
 
     expect(await screen.findByText("modal.data_folder_delete.in_use_note")).toBeDefined();
     expect(screen.getByText("modal.data_folder_delete.hold_busy")).toBeDefined();
-    const submit = screen.getByRole("button", {
-      name: "modal.data_folder_delete.submit",
+    const stageBtn = screen.getByRole("button", {
+      name: "modal.data_folder_delete.stage",
     }) as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
+    expect(stageBtn.disabled).toBe(true);
+    cleanup();
+
+    mocks.deleteProbe.mockResolvedValueOnce(baseProbe({ inUse: true }));
+    makeProviderHarness(
+      createElement(DataFolderDeletePanel, {
+        target: { row: null },
+        canDeleteInUse: true,
+        dataFolderExporting: false,
+        selectionSwitching: true,
+        onStage: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(await screen.findByText("modal.data_folder_delete.hold_switch")).toBeDefined();
   });
 });
 
-describe("DataFolderDeletingScreen", () => {
-  it("covers the screen during in-use delete, offers Delete now, and leaves to Gate on completion", async () => {
-    mocks.deleteProbe.mockResolvedValueOnce(baseProbe({ inUse: true, name: "Upriv", vaults: 1 }));
-    const run = deferred<DataFolderDeleteOutcome>();
-    mocks.deleteDataFolder.mockReturnValueOnce(run.promise);
+describe("DataFolderDeleteProvider queue & DataFolderDeletingScreen", () => {
+  it("runs queued deletes sequentially, orders non-in-use ahead of in-use, and supports Delete now", async () => {
+    const firstRun = deferred<DataFolderDeleteOutcome>();
+    const secondRun = deferred<DataFolderDeleteOutcome>();
+    mocks.deleteDataFolder
+      .mockReturnValueOnce(firstRun.promise)
+      .mockReturnValueOnce(secondRun.promise);
     mocks.jobStatus.mockResolvedValue({
       bytesDone: 5,
       bytesTotal: 50,
@@ -334,28 +317,52 @@ describe("DataFolderDeletingScreen", () => {
     });
     mocks.jobHurry.mockResolvedValue(true);
 
-    const onStartInUse = vi.fn();
-    const onClose = vi.fn();
+    let enqueue!: (items: readonly StagedDataFolderDelete[]) => boolean;
+    function Trigger() {
+      enqueue = useDataFolderDelete().enqueue;
+      return null;
+    }
+
     const { holdIntegrityReports, holdRelease, leaveDeletedDataFolder, onToast } =
-      makeProviderHarness(
-        createElement(DataFolderDeleteModal, {
-          target: { row: null, label: "Default" },
-          canDeleteInUse: true,
-          dataFolderExporting: false,
-          onStartInUse,
-          onClose,
-        }),
-      );
+      makeProviderHarness(createElement(Trigger));
 
-    const input = await screen.findByRole("textbox");
-    fireEvent.change(input, { target: { value: "Upriv_1" } });
-    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.submit" }));
+    // Enqueue in-use first and non-in-use second: non-in-use still runs first,
+    // while DataFolderDeletingScreen covers the screen immediately.
+    act(() => {
+      enqueue([
+        {
+          target: { row: null, rowPath: null, confirmation: "active-id", inUse: true },
+          mode: "keys",
+          outsideBackups: false,
+          unfinished: false,
+        },
+        {
+          target: { row: 1, rowPath: "/usb", confirmation: "usb-id", inUse: false },
+          mode: "none",
+          outsideBackups: false,
+          unfinished: false,
+        },
+      ]);
+    });
 
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledTimes(1));
+    expect(mocks.deleteDataFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ row: 1, confirmation: "usb-id", mode: "none" }),
+    );
+    expect(await screen.findByText("modal.data_folder_delete.screen_queued")).toBeDefined();
+    expect(holdIntegrityReports).not.toHaveBeenCalled();
+
+    // Finish non-in-use delete -> active delete starts next.
+    await act(async () => {
+      firstRun.resolve({ inUse: false, outsideKept: false, plainKept: 0 });
+    });
+
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledTimes(2));
+    expect(mocks.deleteDataFolder).toHaveBeenLastCalledWith(
+      expect.objectContaining({ row: null, confirmation: "active-id", mode: "keys" }),
+    );
     expect(holdIntegrityReports).toHaveBeenCalledOnce();
-    expect(onStartInUse).toHaveBeenCalledOnce();
-    expect(onClose).toHaveBeenCalledOnce();
 
-    // Full-screen overlay shows Delete now once core starts it.
     const deleteNowBtn = await screen.findByRole("button", { name: "action.delete_now" });
     fireEvent.click(deleteNowBtn);
     expect(await screen.findByText("modal.delete_now.title_data_folder")).toBeDefined();
@@ -363,38 +370,44 @@ describe("DataFolderDeletingScreen", () => {
     expect(mocks.jobHurry).toHaveBeenCalledOnce();
 
     await act(async () => {
-      run.resolve({ inUse: true, outsideKept: true, plainKept: 1 });
+      secondRun.resolve({ inUse: true, outsideKept: true, plainKept: 1 });
     });
 
     await waitFor(() => expect(holdRelease).toHaveBeenCalledOnce());
     expect(leaveDeletedDataFolder).toHaveBeenCalledWith({ reset: true });
-    expect(onToast).toHaveBeenCalledWith(
+    expect(onToast).toHaveBeenLastCalledWith(
       "toast.data_folder_deleted toast.data_folder_deleted_outside_kept toast.data_folder_deleted_plain_kept_one",
     );
   });
 
   it("shows error with OK on in-use failure and leaves to Gate only when re-probe finds the mark", async () => {
-    mocks.deleteProbe
-      .mockResolvedValueOnce(baseProbe({ inUse: true, name: "Upriv", vaults: 0 }))
-      .mockResolvedValueOnce(
-        baseProbe({ inUse: true, name: "Upriv", vaults: 0, recorded: "keys" }),
-      );
+    mocks.deleteProbe.mockResolvedValueOnce(
+      baseProbe({ inUse: true, name: "Upriv", vaults: 0, recorded: "keys" }),
+    );
     const run = deferred<DataFolderDeleteOutcome>();
     mocks.deleteDataFolder.mockReturnValueOnce(run.promise);
     mocks.jobStatus.mockResolvedValue(null);
 
-    const { holdRelease, leaveDeletedDataFolder } = makeProviderHarness(
-      createElement(DataFolderDeleteModal, {
-        target: { row: null, label: "Default" },
-        canDeleteInUse: true,
-        dataFolderExporting: false,
-        onClose: vi.fn(),
-      }),
-    );
+    let enqueue!: (items: readonly StagedDataFolderDelete[]) => boolean;
+    function Trigger() {
+      enqueue = useDataFolderDelete().enqueue;
+      return null;
+    }
 
-    const input = await screen.findByRole("textbox");
-    fireEvent.change(input, { target: { value: "Upriv_0" } });
-    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.submit" }));
+    const { holdRelease, leaveDeletedDataFolder } = makeProviderHarness(createElement(Trigger));
+
+    act(() => {
+      enqueue([
+        {
+          target: { row: null, rowPath: null, confirmation: "active-id", inUse: true },
+          mode: "keys",
+          outsideBackups: false,
+          unfinished: false,
+        },
+      ]);
+    });
+
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
 
     await act(async () => {
       run.reject(new RpcError(DATA_FOLDER_ERROR_CODES.DELETE_INCOMPLETE, "left", { left: 1 }));
@@ -409,8 +422,242 @@ describe("DataFolderDeletingScreen", () => {
   });
 });
 
-describe("DataFolderSetupModal with reason deleting", () => {
-  it("runs no search and offers Continue delete in the choice menu", async () => {
+describe("DataFolderModal staged delete + Apply queue", () => {
+  it("stages delete inside the row card, runs only after Apply -> Apply now, and supports Undo", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {
+        [HERE]: {
+          system: "linux",
+          selected: "default",
+          next_number: 3,
+          rows: [
+            { number: 1, name: "USB", path: "/media/usb" },
+            { number: 2, name: "NAS", path: "/media/nas" },
+          ],
+        },
+      },
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    mocks.status.mockResolvedValue({ state: "ok", content: "valid", details: null });
+    mocks.deleteProbe
+      .mockResolvedValueOnce(
+        baseProbe({ name: "USB", vaults: 1, rowPath: "/media/usb", confirmation: "usb-id" }),
+      )
+      .mockResolvedValueOnce(
+        baseProbe({ name: "NAS", vaults: 0, rowPath: "/media/nas", confirmation: "nas-id" }),
+      );
+    const usbRun = deferred<DataFolderDeleteOutcome>();
+    const nasRun = deferred<DataFolderDeleteOutcome>();
+    mocks.deleteDataFolder.mockReturnValueOnce(usbRun.promise).mockReturnValueOnce(nasRun.promise);
+    mocks.jobStatus.mockResolvedValue({
+      bytesDone: 10,
+      bytesTotal: 100,
+      stoppable: false,
+      step: "overwriting_keys",
+    });
+
+    makeProviderHarness(
+      createElement(DataFolderModal, {
+        open: true,
+        onClose: vi.fn(),
+        // Even with an open vault on desktop, non-in-use deletes can still be staged and applied.
+        vaultActivityBlocksChange: true,
+        canDeleteInUse: false,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(3),
+    );
+    expect(screen.getByRole("button", { name: "action.apply" })).toHaveProperty("disabled", true);
+
+    // Stage USB for deletion inside its card.
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "USB_1" } });
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+
+    // Core has NOT started deleting yet; USB shows Will be deleted + Apply is now enabled.
+    expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
+    expect(await screen.findByText("folder_list.badge.deleting")).toBeDefined();
+    expect(screen.getByRole("button", { name: "action.apply" })).toHaveProperty("disabled", false);
+
+    // Stage NAS too so two deletes are queued sequentially.
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"NAS"}' }));
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "NAS_0" } });
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+
+    expect(screen.getAllByText("folder_list.badge.deleting")).toHaveLength(2);
+    expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
+
+    // Click Apply -> confirm step shows count warning -> click Apply now.
+    fireEvent.click(screen.getByRole("button", { name: "action.apply" }));
+    expect(screen.getByText('modal.data_folder.apply_confirm_delete:{"count":2}')).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder.apply_confirm_action" }));
+
+    // Only USB starts first; NAS waits in the queue with Queued… and Cancel.
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledTimes(1));
+    expect(mocks.deleteDataFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ row: 1, confirmation: "usb-id" }),
+    );
+    expect(await screen.findByText("modal.data_folder_delete.running")).toBeDefined();
+    expect(screen.getByText("vault.status.queued")).toBeDefined();
+
+    // Cancel NAS while queued, then finish USB -> NAS never runs.
+    fireEvent.click(screen.getByRole("button", { name: "action.cancel" }));
+    await act(async () => {
+      usbRun.resolve({ inUse: false, outsideKept: false, plainKept: 0 });
+    });
+    expect(mocks.deleteDataFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs data_folder_apply before starting queued deletes when list edits and deletes are both staged", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {
+        [HERE]: {
+          system: "linux",
+          selected: "default",
+          next_number: 3,
+          rows: [
+            { number: 1, name: "USB", path: "/media/usb" },
+            { number: 2, name: "NAS", path: "/media/nas" },
+          ],
+        },
+      },
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    mocks.status.mockResolvedValue({ state: "ok", content: "valid", details: null });
+    mocks.deleteProbe.mockResolvedValueOnce(
+      baseProbe({ name: "USB", vaults: 0, rowPath: "/media/usb", confirmation: "usb-id" }),
+    );
+    const applyRun = deferred<DataFolderApplied>();
+    const usbRun = deferred<DataFolderDeleteOutcome>();
+    mocks.apply.mockReturnValueOnce(applyRun.promise);
+    mocks.deleteDataFolder.mockReturnValueOnce(usbRun.promise);
+    mocks.jobStatus.mockResolvedValue(null);
+
+    makeProviderHarness(
+      createElement(DataFolderModal, {
+        open: true,
+        onClose: vi.fn(),
+        vaultActivityBlocksChange: false,
+        canDeleteInUse: true,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(3),
+    );
+
+    // Mark NAS for list removal -> stays visible with Will be removed badge.
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"NAS"}' }));
+    fireEvent.click(screen.getByText("folder_list.action.delete"));
+    expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
+
+    // Mark USB for disk deletion.
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "USB_0" } });
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+    expect(await screen.findByText("folder_list.badge.deleting")).toBeDefined();
+
+    // Apply -> Apply now: data_folder_apply runs first; delete waits until apply finishes.
+    fireEvent.click(screen.getByRole("button", { name: "action.apply" }));
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder.apply_confirm_action" }));
+
+    await waitFor(() => expect(mocks.apply).toHaveBeenCalledOnce());
+    expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
+
+    await act(async () => {
+      applyRun.resolve({ rootPath: "/app", source: "default", switched: false, ended: [] });
+    });
+
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
+    expect(mocks.deleteDataFolder).toHaveBeenCalledWith(
+      expect.objectContaining({ row: 1, confirmation: "usb-id" }),
+    );
+  });
+
+  it("drops staged deletes when Export a copy is selected and blocks Export while a delete runs", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {
+        [HERE]: {
+          system: "linux",
+          selected: "default",
+          next_number: 2,
+          rows: [{ number: 1, name: "USB", path: "/media/usb" }],
+        },
+      },
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    mocks.status.mockResolvedValue({ state: "ok", content: "valid", details: null });
+    mocks.deleteProbe
+      .mockResolvedValueOnce(
+        baseProbe({ name: "USB", vaults: 0, rowPath: "/media/usb", confirmation: "usb-id" }),
+      )
+      .mockResolvedValueOnce(
+        baseProbe({ name: "USB", vaults: 0, rowPath: "/media/usb", confirmation: "usb-id" }),
+      );
+    const usbRun = deferred<DataFolderDeleteOutcome>();
+    mocks.deleteDataFolder.mockReturnValueOnce(usbRun.promise);
+    mocks.jobStatus.mockResolvedValue(null);
+
+    makeProviderHarness(
+      createElement(DataFolderModal, {
+        open: true,
+        onClose: vi.fn(),
+        vaultActivityBlocksChange: false,
+        canDeleteInUse: true,
+        exportControls: {
+          canStart: true,
+          job: null,
+          written: null,
+          clearWritten: vi.fn(),
+          outsideBackups: 0,
+          onStart: vi.fn(() => true),
+          onStop: vi.fn(),
+        },
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
+    );
+
+    // Stage USB delete, then select Export a copy -> staged delete clears.
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    fireEvent.change(await screen.findByLabelText(/modal\.data_folder_delete\.confirm/), {
+      target: { value: "USB_0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+    expect(await screen.findByText("folder_list.badge.deleting")).toBeDefined();
+
+    const exportRadio = screen.getByRole("radio", { name: /modal\.data_folder_export\.title/ });
+    fireEvent.click(exportRadio);
+    expect(screen.queryByText("folder_list.badge.deleting")).toBeNull();
+
+    // Stage USB again, click Apply -> Apply now -> Export a copy radio is disabled while deleting.
+    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    fireEvent.change(await screen.findByLabelText(/modal\.data_folder_delete\.confirm/), {
+      target: { value: "USB_0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+    fireEvent.click(screen.getByRole("button", { name: "action.apply" }));
+    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder.apply_confirm_action" }));
+
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
+    expect((exportRadio as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe("DataFolderSetupModal inline staged delete", () => {
+  it("runs no search, stages Continue delete inline inside the choice card, and starts on Continue", async () => {
     mocks.list.mockResolvedValue({
       groups: {
         [HERE]: {
@@ -428,6 +675,17 @@ describe("DataFolderSetupModal with reason deleting", () => {
         ? { state: "ok", content: "deleting", details: null }
         : { state: "ok", content: "valid", details: null },
     );
+    mocks.deleteProbe.mockResolvedValueOnce(
+      baseProbe({
+        name: "USB",
+        rowPath: "/media/usb",
+        recorded: "keys",
+        hasOutsideBackups: false,
+      }),
+    );
+    const run = deferred<DataFolderDeleteOutcome>();
+    mocks.deleteDataFolder.mockReturnValueOnce(run.promise);
+    mocks.jobStatus.mockResolvedValue(null);
 
     makeProviderHarness(
       createElement(DataFolderSetupModal, {
@@ -447,9 +705,71 @@ describe("DataFolderSetupModal with reason deleting", () => {
     ).toBeDefined();
     expect(mocks.search).not.toHaveBeenCalled();
 
-    // Open USB's ⋯ menu and verify Continue delete… is offered.
+    // Open USB's ⋯ menu and expand Continue delete inline inside the choice card.
     await waitFor(() => expect(screen.getByText("folder_list.data_folder.deleting")).toBeDefined());
     fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    expect(screen.getByText("modal.data_folder_delete.action_continue")).toBeDefined();
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action_continue"));
+
+    const markBtn = await screen.findByRole("button", {
+      name: "modal.data_folder_delete.stage_continue",
+    });
+    // No separate modal opens over Setup.
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+
+    fireEvent.click(markBtn);
+    expect(mocks.deleteDataFolder).not.toHaveBeenCalled();
+    expect(await screen.findByText("folder_list.badge.deleting")).toBeDefined();
+
+    // Click Continue -> confirm -> starts the queued delete in the Gate.
+    fireEvent.click(screen.getByRole("button", { name: "action.continue" }));
+    expect(screen.getByText("modal.data_folder.apply_confirm_delete_one")).toBeDefined();
+    fireEvent.click(
+      screen.getByRole("button", { name: "modal.data_folder_gate.continue_confirm_action" }),
+    );
+    await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
+  });
+
+  it("closes the inline delete panel when Edit opens on a row", async () => {
+    mocks.list.mockResolvedValue({
+      groups: {
+        [HERE]: {
+          system: "linux",
+          selected: "default",
+          next_number: 2,
+          rows: [{ number: 1, name: "USB", path: "/media/usb" }],
+        },
+      },
+      defaultFolder: "/app",
+      explicit: null,
+    });
+    mocks.status.mockResolvedValue({ state: "ok", content: "valid", details: null });
+    mocks.deleteProbe.mockResolvedValueOnce(baseProbe({ name: "USB", rowPath: "/media/usb" }));
+
+    makeProviderHarness(
+      createElement(DataFolderSetupModal, {
+        open: true,
+        screen: { kind: "first_run", distribution: "portable" },
+        ended: [],
+        onConfigured: vi.fn(),
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
+    );
+    const usbMenu = screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' });
+    fireEvent.click(usbMenu);
+    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
+    expect(
+      await screen.findByRole("button", { name: "modal.data_folder_delete.stage" }),
+    ).toBeDefined();
+
+    // Opening Edit closes the inline delete panel.
+    fireEvent.click(usbMenu);
+    fireEvent.click(screen.getByText("folder_list.action.edit"));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "modal.data_folder_delete.stage" })).toBeNull(),
+    );
+    expect(screen.getByLabelText("folder_list.field.name")).toBeDefined();
   });
 });

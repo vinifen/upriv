@@ -30,7 +30,7 @@ import {
   useSettledValue,
   useValueAfterPaint,
 } from "@upriv/shared/react";
-import { Button, ElapsedTime } from "@/components/ui";
+import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -233,7 +233,13 @@ export function FileEditorPane({ fm, vaultName, searchRef, active }: FileEditorP
         : t("modal.file_manager.import.queued_body", { name: fileName }),
       <View style={styles.importNotice}>
         {processing ? <ElapsedTime startedAt={editorImportStartedAt} /> : null}
-        <Button label={t("action.stop")} variant="ghost" size="sm" onPress={stopImports} />
+        <JobStopButton
+          key={activeTabPath}
+          size="sm"
+          stoppingSince={null}
+          stoppable
+          onStop={stopImports}
+        />
       </View>,
     );
   }

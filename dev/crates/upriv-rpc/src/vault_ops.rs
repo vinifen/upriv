@@ -231,6 +231,9 @@ struct BackupKeyParams {
 struct BackupExportParams {
     id: String,
     keys: Vec<String>,
+    /// Each backup's `config.toml` takes the vault's folder lists of every device.
+    #[serde(default)]
+    include_folder_lists: bool,
     dest_dir: String,
     /// Names this export for `job_status` and `job_stop`.
     job: String,
@@ -254,6 +257,10 @@ struct VaultExportParams {
     /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the vault settings.
     #[serde(default)]
     include_settings: bool,
+    /// The carried `config.toml` keeps the vault's folder lists of every device
+    /// (a store zip's always carries the settings; the others' only with them).
+    #[serde(default)]
+    include_folder_lists: bool,
     /// The folder the export file goes into, named after the vault and what it holds.
     dest_dir: String,
     /// Names this export for `job_status` and `job_stop`.
@@ -1079,6 +1086,7 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
     let include = ExportInclude {
         workspace: parsed.include_workspace,
         settings: parsed.include_settings,
+        folder_lists: parsed.include_folder_lists,
     };
     let exported = match parsed.format.as_deref().unwrap_or("store_zip") {
         "seven_zip" => {
@@ -1108,7 +1116,13 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
             &dest_dir,
             &parsed.job,
         ),
-        _ => export_store_zip(&root, parsed.id.trim(), &dest_dir, &parsed.job),
+        _ => export_store_zip(
+            &root,
+            parsed.id.trim(),
+            parsed.include_folder_lists,
+            &dest_dir,
+            &parsed.job,
+        ),
     };
     match exported {
         Ok(file) => match path_utf8(&file.path) {
@@ -1688,6 +1702,7 @@ pub(super) fn backup_export(params: Value) -> RpcResponse {
         &root,
         parsed.id.trim(),
         &parsed.keys,
+        parsed.include_folder_lists,
         &dest_dir,
         &parsed.job,
     ) {

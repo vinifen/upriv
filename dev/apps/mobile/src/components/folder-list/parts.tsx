@@ -43,13 +43,15 @@ export function RadioMark({ checked }: { checked: boolean }) {
   );
 }
 
-type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there";
+type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there" | "removing" | "deleting";
 
 const BADGE_KEYS: Record<BadgeKind, I18nKey> = {
   in_use: "folder_list.badge.in_use",
   default: "modal.settings.badge.default",
   unsaved: "folder_list.badge.unsaved",
   selected_there: "folder_list.badge.selected_there",
+  removing: "folder_list.badge.removing",
+  deleting: "folder_list.badge.deleting",
 };
 
 function badgeColors(kind: BadgeKind, colors: ThemeColors) {
@@ -65,6 +67,16 @@ function badgeColors(kind: BadgeKind, colors: ThemeColors) {
       return { backgroundColor: colorAlpha(colors.accent, 0.18), color: colors.accent };
     case "selected_there":
       return { backgroundColor: colors.surfaceContainerHighest, color: colors.onSurfaceVariant };
+    case "removing":
+      return {
+        backgroundColor: colorAlpha(colors.errorContainer, 0.15),
+        color: colors.onErrorContainer,
+      };
+    case "deleting":
+      return {
+        backgroundColor: colorAlpha(colors.errorContainer, 0.22),
+        color: colors.onErrorContainer,
+      };
   }
 }
 
@@ -118,12 +130,14 @@ export function ListOverline({ children }: { children: string }) {
  */
 export function RowText({
   title,
+  strikethrough = false,
   badges,
   description,
   folder,
   children,
 }: {
   title: string;
+  strikethrough?: boolean;
   badges?: ReactNode;
   description?: string;
   folder?: string | null;
@@ -133,7 +147,15 @@ export function RowText({
   return (
     <View style={styles.text}>
       <View style={styles.titleRow}>
-        <Text style={[typography.body, styles.strong, styles.title, { color: colors.onSurface }]}>
+        <Text
+          style={[
+            typography.body,
+            styles.strong,
+            styles.title,
+            strikethrough ? styles.strikethrough : null,
+            { color: colors.onSurface },
+          ]}
+        >
           {title}
         </Text>
         {badges}
@@ -244,6 +266,7 @@ const styles = StyleSheet.create({
     rowGap: spacing.xs,
   },
   title: { flexShrink: 1 },
+  strikethrough: { textDecorationLine: "line-through" },
   // 40 pt to touch, taking no height of its own: a one-line row stays as tall.
   menuTrigger: { marginTop: -10, marginBottom: -10, marginRight: -spacing.sm },
   below: {

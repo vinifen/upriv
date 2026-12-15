@@ -734,7 +734,7 @@ export function createMobileMockServices(): AppServices {
         MOCK_BACKUPS[vaultId] = [entry, ...(MOCK_BACKUPS[vaultId] ?? [])];
         return { backup: { ...entry }, switches: [], outsideBackups: false };
       },
-      async exportTo(vaultId, keys, destDir) {
+      async exportTo(vaultId, keys, _folderLists, destDir) {
         const chosen = (MOCK_BACKUPS[vaultId] ?? []).filter((entry) => keys.includes(entry.key));
         return {
           path: `${destDir}/${backupExportFilename(chosen, vaultId, 1, keys.length)}`,

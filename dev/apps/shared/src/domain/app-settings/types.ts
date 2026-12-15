@@ -101,8 +101,8 @@ export interface AppSettingsConfig {
      */
     lifecycle_confirm_close_now: boolean;
     /**
-     * When true, Stop on a vault row needs a second click to confirm.
-     * Default true. Windows always stop with one click.
+     * When true, Stop everywhere needs a second press to confirm.
+     * Default true, including dialogs.
      */
     lifecycle_confirm_stop: boolean;
     /**

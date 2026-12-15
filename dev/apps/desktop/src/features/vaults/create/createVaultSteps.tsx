@@ -23,8 +23,10 @@ import {
   createVaultSettingsLocked,
   importExtractApplies,
   importExtractEnabled,
+  importKeepFolderListsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
+  importUsesCarriedSettings,
   importZipWrapsDocuments,
   isHiddenGroup,
   validateCreateVaultStep,
@@ -280,6 +282,15 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
               : "vault.create.keep_settings_hint",
           )}
           onChange={(importKeepSettings) => onChange({ importKeepSettings })}
+        />
+      ) : null}
+      {importKeepFolderListsApplies(draft) ? (
+        <SwitchRow
+          checked={draft.importKeepFolderLists && importUsesCarriedSettings(draft)}
+          disabled={!importUsesCarriedSettings(draft)}
+          label={t("vault.create.keep_folder_lists")}
+          hint={t("vault.create.keep_folder_lists_hint")}
+          onChange={(importKeepFolderLists) => onChange({ importKeepFolderLists })}
         />
       ) : null}
       {draft.source === "import" && draft.importShape === "directory" ? (

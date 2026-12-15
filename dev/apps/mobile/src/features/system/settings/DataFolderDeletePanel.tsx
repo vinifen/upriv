@@ -1,51 +1,48 @@
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { DELETE_MODE_I18N, formatDataFolderDeleteError, jobStepCopy } from "@upriv/shared";
-import { useDataFolderDeleteForm, type DataFolderDeleteModalTarget } from "@upriv/shared/react";
+import { DELETE_MODE_I18N, formatDataFolderDeleteError } from "@upriv/shared";
+import {
+  useDataFolderDeleteForm,
+  type DataFolderDeleteFormTarget,
+  type StagedDataFolderDelete,
+} from "@upriv/shared/react";
+import { Icon } from "@/components/icons";
 import { DeleteModeChoice, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
-import { Button, JobProgressBar, Modal, ModalFooterActions } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useDataFolderService } from "@/platform/services";
 import { useTheme } from "@/theme";
 import { colorAlpha, radii, spacing } from "@/theme/tokens";
 
-interface DataFolderDeleteModalProps {
-  target: DataFolderDeleteModalTarget | null;
+interface DataFolderDeletePanelProps {
+  target: DataFolderDeleteFormTarget;
+  /** Existing staged delete for this choice when editing its options before Apply / Continue. */
+  initial?: StagedDataFolderDelete | null;
   /** On Android, every data folder delete waits while any vault or work is active. */
   canDelete: boolean;
   /** True while Export a copy is running. */
   dataFolderExporting: boolean;
-  /** Called right when a delete starts (e.g. stops the Gate's search). */
-  onStartDelete?: () => void;
-  /** Called when an in-use delete starts so DataFolderModal closes immediately. */
-  onStartInUse?: () => void;
+  /** True when the list draft already switches away from the active data folder. */
+  selectionSwitching?: boolean;
+  /** Stages the confirmed deletion on this choice until Apply / Continue runs the queue. */
+  onStage: (staged: StagedDataFolderDelete) => void;
   onClose: () => void;
 }
 
 /**
- * Delete data folder dialog on mobile, opened over Data folder or the Gate.
- * Mirrors desktop `DataFolderDeleteModal` with the mobile rule that Delete
+ * Inline Delete data folder panel nested inside the choice's own radio card.
+ * Mirrors desktop `DataFolderDeletePanel` with the Android rule that Delete
  * waits for every folder while any vault or background work is active.
  */
-export function DataFolderDeleteModal({ target, ...props }: DataFolderDeleteModalProps) {
-  if (!target) return null;
-  return (
-    <DataFolderDeleteWindow
-      key={target.row === null ? "default" : `row:${target.row}`}
-      target={target}
-      {...props}
-    />
-  );
-}
-
-function DataFolderDeleteWindow({
+export function DataFolderDeletePanel({
   target,
+  initial = null,
   canDelete,
   dataFolderExporting,
-  onStartDelete,
-  onStartInUse,
+  selectionSwitching = false,
+  onStage,
   onClose,
-}: Omit<DataFolderDeleteModalProps, "target"> & { target: DataFolderDeleteModalTarget }) {
+}: DataFolderDeletePanelProps) {
   const { t } = useTranslation();
   const { typography, colors } = useTheme();
   const dataFolder = useDataFolderService();
@@ -59,8 +56,6 @@ function DataFolderDeleteWindow({
     setRemoveOutsideBackups,
     confirm,
     setConfirm,
-    thisRunning,
-    deleteNowOffered,
     unfinished,
     recordedMode,
     phrase,
@@ -70,14 +65,14 @@ function DataFolderDeleteWindow({
     formatPlainKept,
   } = useDataFolderDeleteForm({
     target,
+    initial,
     dataFolder,
     t,
     idle: canDelete,
     requireIdle: true,
     dataFolderExporting,
-    onStartDelete,
-    onStartInUse,
-    onClose,
+    selectionSwitching,
+    onStage,
   });
   const probeErrorText =
     probeError !== null
@@ -85,63 +80,49 @@ function DataFolderDeleteWindow({
         t(mobileErrorI18nKey(probeError, "modal.data_folder_setup.error_io")))
       : null;
 
-  const muted = [typography.body, { color: colors.onSurfaceVariant }];
-  const note = [typography.caption, { color: colors.onSurfaceVariant }];
-
-  const footer = thisRunning ? undefined : probeError !== null ? (
-    <ModalFooterActions layout="dialog">
-      <Button label={t("action.cancel")} variant="ghost" size="md" onPress={onClose} />
-      <Button label={t("action.retry")} variant="primary" size="md" onPress={retryProbe} />
-    </ModalFooterActions>
-  ) : (
-    <ModalFooterActions layout="dialog">
-      <Button label={t("action.cancel")} variant="ghost" size="md" onPress={onClose} />
-      <Button
-        label={t(unfinished ? "action.continue_delete" : "modal.data_folder_delete.submit")}
-        variant="danger"
-        size="md"
-        disabled={!canSubmit}
-        onPress={submit}
-      />
-    </ModalFooterActions>
-  );
+  const muted = [typography.caption, { color: colors.onSurfaceVariant }];
 
   return (
-    <Modal
-      open
-      title={t("modal.data_folder_delete.title")}
-      titleIcon="trash"
-      contextTitle={target.label}
-      panelClassName="max-w-lg"
-      onClose={onClose}
-      footer={footer}
-    >
-      {thisRunning ? (
+    <View style={[styles.panel, { borderTopColor: colors.outlineVariant }]}>
+      <View style={styles.header}>
+        <Icon name="trash" size={16} color={colors.onErrorContainer} />
+        <Text style={[typography.body, styles.heading, { color: colors.onSurface }]}>
+          {t("modal.data_folder_delete.title")}
+        </Text>
+      </View>
+      {probeErrorText ? (
         <View style={styles.body}>
-          <JobProgressBar
-            progress={thisRunning.progress}
-            startedAt={thisRunning.startedAt}
-            label={t("modal.data_folder_delete.title")}
-            copy={jobStepCopy(thisRunning.progress, DELETE_MODE_I18N[thisRunning.mode].step)}
-          />
-          <Text style={note}>{t("modal.data_folder_delete.running")}</Text>
-          {deleteNowOffered ? (
-            <Text style={note}>{t("modal.data_folder_delete.running_delete_now")}</Text>
-          ) : null}
-        </View>
-      ) : probeErrorText ? (
-        <View style={[styles.banner, { backgroundColor: colorAlpha(colors.errorContainer, 0.14) }]}>
-          <Text
-            accessibilityRole="alert"
-            style={[typography.body, { color: colors.onErrorContainer }]}
+          <View
+            style={[styles.banner, { backgroundColor: colorAlpha(colors.errorContainer, 0.14) }]}
           >
-            {probeErrorText}
-          </Text>
+            <Text
+              accessibilityRole="alert"
+              style={[typography.caption, { color: colors.onErrorContainer }]}
+            >
+              {probeErrorText}
+            </Text>
+          </View>
+          <View style={styles.actions}>
+            <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onClose} />
+            <Button label={t("action.retry")} variant="primary" size="sm" onPress={retryProbe} />
+          </View>
         </View>
       ) : !probe ? (
-        <View style={styles.loading} accessibilityLabel={t("modal.data_folder.loading")}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={muted}>{t("modal.data_folder.loading")}</Text>
+        <View style={styles.body}>
+          <View style={styles.loading} accessibilityLabel={t("modal.data_folder.loading")}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={muted}>{t("modal.data_folder.loading")}</Text>
+          </View>
+          <View style={styles.actions}>
+            <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onClose} />
+            <Button
+              label={t("modal.data_folder_delete.stage")}
+              variant="danger"
+              size="sm"
+              disabled
+              onPress={() => {}}
+            />
+          </View>
         </View>
       ) : unfinished ? (
         <View style={styles.body}>
@@ -154,7 +135,9 @@ function DataFolderDeleteWindow({
             <Text style={muted}>{t("modal.data_folder_delete.in_use_note")}</Text>
           ) : null}
           {holdKey ? (
-            <Text style={[typography.body, { color: colors.onErrorContainer }]}>{t(holdKey)}</Text>
+            <Text style={[typography.caption, { color: colors.onErrorContainer }]}>
+              {t(holdKey)}
+            </Text>
           ) : null}
           <DeleteModeChoice
             value={recordedMode}
@@ -171,6 +154,16 @@ function DataFolderDeleteWindow({
               disabled
             />
           ) : null}
+          <View style={styles.actions}>
+            <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onClose} />
+            <Button
+              label={t("modal.data_folder_delete.stage_continue")}
+              variant="danger"
+              size="sm"
+              disabled={!canSubmit}
+              onPress={submit}
+            />
+          </View>
         </View>
       ) : (
         <View style={styles.body}>
@@ -179,7 +172,9 @@ function DataFolderDeleteWindow({
             <Text style={muted}>{t("modal.data_folder_delete.in_use_note")}</Text>
           ) : null}
           {holdKey ? (
-            <Text style={[typography.body, { color: colors.onErrorContainer }]}>{t(holdKey)}</Text>
+            <Text style={[typography.caption, { color: colors.onErrorContainer }]}>
+              {t(holdKey)}
+            </Text>
           ) : null}
           {probe.tooNew ? (
             <View
@@ -253,21 +248,52 @@ function DataFolderDeleteWindow({
               mono
             />
           </View>
+          <View style={styles.actions}>
+            <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onClose} />
+            <Button
+              label={t("modal.data_folder_delete.stage")}
+              variant="danger"
+              size="sm"
+              disabled={!canSubmit}
+              onPress={submit}
+            />
+          </View>
         </View>
       )}
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  panel: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: spacing.md,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  heading: {
+    fontWeight: "500",
+    flex: 1,
+  },
   body: { gap: spacing.md },
   confirm: { gap: spacing.xs },
   loading: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingVertical: spacing.md,
+    paddingVertical: spacing.sm,
   },
   banner: { borderRadius: radii.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   plainList: { gap: spacing.xs },
+  actions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: spacing.sm,
+  },
 });

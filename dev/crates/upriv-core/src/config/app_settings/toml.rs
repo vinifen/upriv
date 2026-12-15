@@ -181,7 +181,7 @@ pub(super) struct UiToml {
     pub(super) lifecycle_keep_open_on_wake: bool,
     /// Close now asks first. Default true.
     pub(super) lifecycle_confirm_close_now: bool,
-    /// Stop on a vault row needs a second click. Default true.
+    /// Stop everywhere needs a second press. Default true.
     pub(super) lifecycle_confirm_stop: bool,
     /// Lock on a vault row needs a second click. Default false.
     pub(super) lifecycle_confirm_lock: bool,
@@ -482,7 +482,7 @@ last_opened_vault = "kept"
         assert!(settings.ui.vault_list_show_drag);
         assert!(settings.ui.vault_list_allow_drag_into_group);
         // Omitted lifecycle prefs default false, except the Close now question
-        // and the second click on a row's Stop.
+        // and the second press on Stop.
         assert!(!settings.ui.lifecycle_close_modal_on_submit);
         assert!(!settings.ui.lifecycle_open_file_manager_on_open);
         assert!(!settings.ui.lifecycle_keep_open_on_wake);

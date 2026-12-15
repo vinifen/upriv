@@ -1,50 +1,47 @@
 import { useId } from "react";
-import { DELETE_MODE_I18N, formatDataFolderDeleteError, jobStepCopy } from "@upriv/shared";
-import { useDataFolderDeleteForm, type DataFolderDeleteModalTarget } from "@upriv/shared/react";
+import { DELETE_MODE_I18N, formatDataFolderDeleteError } from "@upriv/shared";
+import {
+  useDataFolderDeleteForm,
+  type DataFolderDeleteFormTarget,
+  type StagedDataFolderDelete,
+} from "@upriv/shared/react";
+import { Icon } from "@/components/icons";
 import { DeleteModeChoice, settingsControlClass } from "@/components/settings";
-import { Button, JobProgressBar, Modal, SwitchRow } from "@/components/ui";
+import { Button, SwitchRow } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { desktopErrorI18nKey } from "@/lib/errorMessages";
 import { useDataFolderService } from "@/platform/services";
 
-interface DataFolderDeleteModalProps {
-  target: DataFolderDeleteModalTarget | null;
+interface DataFolderDeletePanelProps {
+  target: DataFolderDeleteFormTarget;
+  /** Existing staged delete for this choice when editing its options before Apply / Continue. */
+  initial?: StagedDataFolderDelete | null;
   /** False while vault/row/export/queue activity blocks deleting the active data folder. */
   canDeleteInUse: boolean;
   /** True while Export a copy is running. */
   dataFolderExporting: boolean;
-  /** Called right when a delete starts (e.g. stops the Gate's search). */
-  onStartDelete?: () => void;
-  /** Called when an in-use delete starts so DataFolderModal closes immediately. */
-  onStartInUse?: () => void;
+  /** True when the list draft already switches away from the active data folder. */
+  selectionSwitching?: boolean;
+  /** Stages the confirmed deletion on this choice until Apply / Continue runs the queue. */
+  onStage: (staged: StagedDataFolderDelete) => void;
   onClose: () => void;
 }
 
 /**
- * Delete data folder window, opened over Data folder or the Gate's list.
+ * Inline Delete data folder panel nested inside the choice's own radio card.
  * Probes the target folder read-only, shows warnings for newer files and
  * plain-text folders that stay readable, lets the user pick overwrite mode and
- * outside-backup deletion, and runs Continue when `.upriv/deleting.json` exists.
+ * outside-backup deletion, and stages the deletion (or Continue) for Apply / Continue.
  */
-export function DataFolderDeleteModal({ target, ...props }: DataFolderDeleteModalProps) {
-  if (!target) return null;
-  return (
-    <DataFolderDeleteWindow
-      key={target.row === null ? "default" : `row:${target.row}`}
-      target={target}
-      {...props}
-    />
-  );
-}
-
-function DataFolderDeleteWindow({
+export function DataFolderDeletePanel({
   target,
+  initial = null,
   canDeleteInUse,
   dataFolderExporting,
-  onStartDelete,
-  onStartInUse,
+  selectionSwitching = false,
+  onStage,
   onClose,
-}: Omit<DataFolderDeleteModalProps, "target"> & { target: DataFolderDeleteModalTarget }) {
+}: DataFolderDeletePanelProps) {
   const { t } = useTranslation();
   const dataFolder = useDataFolderService();
   const confirmId = useId();
@@ -58,8 +55,6 @@ function DataFolderDeleteWindow({
     setRemoveOutsideBackups,
     confirm,
     setConfirm,
-    thisRunning,
-    deleteNowOffered,
     unfinished,
     recordedMode,
     phrase,
@@ -69,14 +64,14 @@ function DataFolderDeleteWindow({
     formatPlainKept,
   } = useDataFolderDeleteForm({
     target,
+    initial,
     dataFolder,
     t,
     idle: canDeleteInUse,
     requireIdle: false,
     dataFolderExporting,
-    onStartDelete,
-    onStartInUse,
-    onClose,
+    selectionSwitching,
+    onStage,
   });
   const probeErrorText =
     probeError !== null
@@ -84,83 +79,60 @@ function DataFolderDeleteWindow({
         t(desktopErrorI18nKey(probeError, "modal.data_folder_setup.error_io")))
       : null;
 
-  const footer = thisRunning ? undefined : probeError !== null ? (
-    <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" size="md" onClick={onClose}>
-        {t("action.cancel")}
-      </Button>
-      <Button variant="primary" size="md" onClick={retryProbe}>
-        {t("action.retry")}
-      </Button>
-    </div>
-  ) : (
-    <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" size="md" onClick={onClose}>
-        {t("action.cancel")}
-      </Button>
-      <Button variant="danger" size="md" disabled={!canSubmit} onClick={submit}>
-        {t(unfinished ? "action.continue_delete" : "modal.data_folder_delete.submit")}
-      </Button>
-    </div>
-  );
-
   return (
-    <Modal
-      open
-      title={t("modal.data_folder_delete.title")}
-      titleIcon="trash"
-      contextTitle={target.label}
-      onClose={onClose}
-      panelClassName="max-w-lg"
-      rootClassName="z-[215]"
-      footer={footer}
-    >
-      {thisRunning ? (
-        <div className="space-y-2">
-          <JobProgressBar
-            progress={thisRunning.progress}
-            startedAt={thisRunning.startedAt}
-            label={t("modal.data_folder_delete.title")}
-            copy={jobStepCopy(thisRunning.progress, DELETE_MODE_I18N[thisRunning.mode].step)}
-          />
-          <p className="text-xs leading-relaxed text-on-surface-variant">
-            {t("modal.data_folder_delete.running")}
+    <div className="mt-3 space-y-3 border-t border-outline-variant pt-3">
+      <div className="flex items-center gap-2 text-on-surface">
+        <Icon name="trash" size={15} className="shrink-0 text-on-error-container" aria-hidden />
+        <h4 className="text-sm font-medium leading-snug">{t("modal.data_folder_delete.title")}</h4>
+      </div>
+      {probeErrorText ? (
+        <>
+          <p
+            className="rounded-md bg-error-container/10 px-3 py-2 text-xs leading-relaxed text-on-error-container"
+            role="alert"
+          >
+            {probeErrorText}
           </p>
-          {deleteNowOffered ? (
-            <p className="text-xs leading-relaxed text-on-surface-variant">
-              {t("modal.data_folder_delete.running_delete_now")}
-            </p>
-          ) : null}
-        </div>
-      ) : probeErrorText ? (
-        <p
-          className="rounded-md bg-error-container/10 px-3 py-2 text-sm text-on-error-container"
-          role="alert"
-        >
-          {probeErrorText}
-        </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="primary" size="sm" onClick={retryProbe}>
+              {t("action.retry")}
+            </Button>
+          </div>
+        </>
       ) : !probe ? (
-        <div className="space-y-3" aria-busy="true" aria-label={t("modal.data_folder.loading")}>
-          <div className="h-4 w-5/6 animate-pulse rounded bg-surface-container-highest" />
-          <div className="h-4 w-2/3 animate-pulse rounded bg-surface-container-highest" />
-          <div className="h-16 w-full animate-pulse rounded-xl bg-surface-container-highest" />
-          <div className="h-16 w-full animate-pulse rounded-xl bg-surface-container-highest" />
-        </div>
+        <>
+          <div className="space-y-2.5" aria-busy="true" aria-label={t("modal.data_folder.loading")}>
+            <div className="h-3.5 w-5/6 animate-pulse rounded bg-surface-container-highest" />
+            <div className="h-3.5 w-2/3 animate-pulse rounded bg-surface-container-highest" />
+            <div className="h-14 w-full animate-pulse rounded-xl bg-surface-container-highest" />
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" disabled>
+              {t("modal.data_folder_delete.stage")}
+            </Button>
+          </div>
+        </>
       ) : unfinished ? (
-        <div className="space-y-4">
-          <p className="text-sm leading-relaxed text-on-surface-variant">
+        <div className="space-y-3">
+          <p className="text-xs leading-relaxed text-on-surface-variant">
             {t("modal.data_folder_delete.unfinished", {
               mode: t(DELETE_MODE_I18N[recordedMode].title),
             })}
           </p>
           {probe.inUse ? (
-            <p className="text-sm leading-relaxed text-on-surface-variant">
+            <p className="text-xs leading-relaxed text-on-surface-variant">
               {t("modal.data_folder_delete.in_use_note")}
             </p>
           ) : null}
           {holdKey ? (
             <p
-              className="rounded-md bg-error-container/10 px-3 py-2 text-sm text-on-error-container"
+              className="rounded-md bg-error-container/10 px-3 py-2 text-xs leading-relaxed text-on-error-container"
               role="status"
             >
               {t(holdKey)}
@@ -181,20 +153,28 @@ function DataFolderDeleteWindow({
               hint={t("modal.data_folder_delete.outside_backups_help")}
             />
           ) : null}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" disabled={!canSubmit} onClick={submit}>
+              {t("modal.data_folder_delete.stage_continue")}
+            </Button>
+          </div>
         </div>
       ) : (
-        <div className="space-y-4">
-          <p className="text-sm leading-relaxed text-on-surface-variant">
+        <div className="space-y-3">
+          <p className="text-xs leading-relaxed text-on-surface-variant">
             {t("modal.data_folder_delete.help")}
           </p>
           {probe.inUse ? (
-            <p className="text-sm leading-relaxed text-on-surface-variant">
+            <p className="text-xs leading-relaxed text-on-surface-variant">
               {t("modal.data_folder_delete.in_use_note")}
             </p>
           ) : null}
           {holdKey ? (
             <p
-              className="rounded-md bg-error-container/10 px-3 py-2 text-sm text-on-error-container"
+              className="rounded-md bg-error-container/10 px-3 py-2 text-xs leading-relaxed text-on-error-container"
               role="status"
             >
               {t(holdKey)}
@@ -240,8 +220,8 @@ function DataFolderDeleteWindow({
                 : "modal.data_folder_delete.outside_backups_none",
             )}
           />
-          <div className="space-y-2">
-            <label htmlFor={confirmId} className="block text-sm text-on-surface-variant">
+          <div className="space-y-1.5">
+            <label htmlFor={confirmId} className="block text-xs text-on-surface-variant">
               {t("modal.data_folder_delete.confirm", { phrase })}
             </label>
             <p className="font-mono text-xs text-on-surface-variant/80">{phrase}</p>
@@ -259,8 +239,16 @@ function DataFolderDeleteWindow({
               className={settingsControlClass}
             />
           </div>
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="danger" size="sm" disabled={!canSubmit} onClick={submit}>
+              {t("modal.data_folder_delete.stage")}
+            </Button>
+          </div>
         </div>
       )}
-    </Modal>
+    </div>
   );
 }

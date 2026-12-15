@@ -1,13 +1,15 @@
 import { DeviceEditor } from "./DeviceEditor";
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   NOTHING_SELECTED,
   addRow,
   deleteRow,
   deviceName,
+  displayFolderRows,
   folderShownName,
   hasOtherDevices,
   moveRow,
+  restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
@@ -93,12 +95,29 @@ export interface FolderListProps<F extends string> {
    */
   rowInUse?: (row: FolderRow) => boolean;
   /**
+   * Why a row cannot be edited, moved, or removed from the list now (e.g.
+   * marked for disk deletion); `null` when allowed.
+   */
+  rowEditBlocked?: (row: FolderRow) => string | null;
+  /**
    * A row a save would write carries Not saved. Off where nothing is saved
    * yet (a vault being created).
    */
   markUnsaved?: boolean;
+  /** Disables selecting a specific choice's radio (e.g. marked for deletion or deleting). */
+  choiceDisabled?: (choice: Selection<F>) => boolean;
+  /** Extra badge rendered beside a choice's title. */
+  choiceBadge?: (choice: Selection<F>) => ReactNode;
+  /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
+  choiceFooter?: (choice: Selection<F>) => ReactNode;
   /** Extra ⋯ menu items for this device's choices (shown after Delete from the list on rows, or in a ⋯ menu on fixed choices). */
   choiceActions?: (choice: Selection<F>) => DropdownMenuItem[];
+  /** Choice currently showing the caller's inline panel under its card (`null` when none). */
+  openChoicePanel?: Selection<F> | null;
+  /** Inline panel rendered inside a choice's card (under `ROW_INSET_CLASS` in a `Collapse`). */
+  renderChoicePanel?: (choice: Selection<F>) => ReactNode;
+  /** Called when a row's own inline panel (Edit or Delete from list) opens. */
+  onRowPanelOpen?: () => void;
   /** Where the folder picker starts. */
   pickStart?: string | null;
   pickFolder: (start: string | null) => Promise<string | null>;
@@ -145,8 +164,15 @@ export function FolderList<F extends string>({
   inUse = null,
   confirmDelete,
   rowInUse,
+  rowEditBlocked,
   markUnsaved = true,
+  choiceDisabled,
+  choiceBadge,
+  choiceFooter,
   choiceActions,
+  openChoicePanel = null,
+  renderChoicePanel,
+  onRowPanelOpen,
   pickStart = null,
   pickFolder,
   onChange,
@@ -157,10 +183,18 @@ export function FolderList<F extends string>({
   const reveal = useRevealFolder();
   const [editing, setEditing] = useState<number | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (openChoicePanel !== null) {
+      setEditing(null);
+      setAsking(null);
+    }
+  }, [openChoicePanel]);
   const hereId = here?.id ?? null;
   const group = hereId ? groups[hereId] : undefined;
   const savedHere = hereId ? saved[hereId] : undefined;
   const rows = group?.rows ?? [];
+  const visibleRows = displayFolderRows(savedHere?.rows ?? [], rows);
   const selected = noneChecked ? null : (group?.selected ?? policy.fallback);
   const locked = disabled || !here || lockedHint !== null;
   const problems = group
@@ -168,7 +202,6 @@ export function FolderList<F extends string>({
     : new Map<number, RowProblem>();
   const showDevices = hasOtherDevices(groups, hereId);
   const missing = selectionMissing !== null;
-  const cursor = locked ? "cursor-not-allowed" : "cursor-pointer";
   /**
    * A card's border: a row's own problem, which holds the save whether it is
    * selected or not, or the choice the window still needs.
@@ -179,7 +212,7 @@ export function FolderList<F extends string>({
     (missing && selected === NOTHING_SELECTED);
 
   const select = (selection: Selection<F>) => {
-    if (!here || locked) return;
+    if (!here || locked || choiceDisabled?.(selection)) return;
     onChange(selectHere(groups, here, policy, selection));
   };
 
@@ -188,6 +221,8 @@ export function FolderList<F extends string>({
     if (!here || locked) return;
     const added = addRow(groups, here, policy, "");
     onChange(added.groups);
+    setAsking(null);
+    onRowPanelOpen?.();
     setEditing(added.number);
   };
 
@@ -195,7 +230,8 @@ export function FolderList<F extends string>({
     if (!hereId) return;
     setAsking(null);
     if (editing === row.number) setEditing(null);
-    onChange(deleteRow(groups, hereId, row.number, policy));
+    if (openChoicePanel === row.number) onRowPanelOpen?.();
+    onChange(deleteRow(groups, hereId, row.number, policy, choiceDisabled));
   };
 
   const move = (row: FolderRow, by: -1 | 1) => {
@@ -204,6 +240,7 @@ export function FolderList<F extends string>({
 
   const rowItems = (row: FolderRow, index: number): DropdownMenuItem[] => {
     const held = rowInUse?.(row) ?? false;
+    const blockedReason = rowEditBlocked?.(row) ?? null;
     const location = reveal.locate(row.path);
     const question = confirmDelete?.(row) ?? null;
     return [
@@ -211,9 +248,17 @@ export function FolderList<F extends string>({
         id: "edit",
         label: t("folder_list.action.edit"),
         icon: <Icon name="pencil" size={16} />,
-        disabled: locked,
+        disabled: locked || blockedReason !== null,
+        description: blockedReason ?? undefined,
         checked: editing === row.number,
-        onSelect: () => setEditing(editing === row.number ? null : row.number),
+        onSelect: () => {
+          const next = editing === row.number ? null : row.number;
+          setEditing(next);
+          if (next !== null) {
+            setAsking(null);
+            onRowPanelOpen?.();
+          }
+        },
       },
       ...(location
         ? [
@@ -229,14 +274,16 @@ export function FolderList<F extends string>({
         id: "up",
         label: t("folder_list.action.move_up"),
         icon: <Icon name="arrow-up" size={16} />,
-        disabled: locked || index === 0,
+        disabled: locked || blockedReason !== null || index === 0,
+        description: blockedReason ?? undefined,
         onSelect: () => move(row, -1),
       },
       {
         id: "down",
         label: t("folder_list.action.move_down"),
         icon: <Icon name="arrow-down" size={16} />,
-        disabled: locked || index === rows.length - 1,
+        disabled: locked || blockedReason !== null || index === rows.length - 1,
+        description: blockedReason ?? undefined,
         onSelect: () => move(row, 1),
       },
       {
@@ -244,9 +291,17 @@ export function FolderList<F extends string>({
         label: t("folder_list.action.delete"),
         icon: <Icon name="trash" size={16} />,
         danger: true,
-        disabled: locked || held,
-        description: held ? t("folder_list.row.in_use") : undefined,
-        onSelect: () => (question ? setAsking(row.number) : remove(row)),
+        disabled: locked || held || blockedReason !== null,
+        description: blockedReason ?? (held ? t("folder_list.row.in_use") : undefined),
+        onSelect: () => {
+          if (question) {
+            setAsking(row.number);
+            setEditing(null);
+            onRowPanelOpen?.();
+          } else {
+            remove(row);
+          }
+        },
       },
       ...(choiceActions?.(row.number) ?? []),
     ];
@@ -276,13 +331,15 @@ export function FolderList<F extends string>({
       <div role="radiogroup" aria-label={label} className="grid gap-2">
         {fixed.map((option) => {
           const checked = selected === option.choice;
+          const radioLocked = locked || (choiceDisabled?.(option.choice) ?? false);
           const fixedItems = choiceActions?.(option.choice) ?? [];
+          const extraFooter = choiceFooter?.(option.choice) ?? null;
           const radioLabel = (
             <label
               className={[
                 "flex gap-2.5 sm:gap-3",
                 fixedItems.length > 0 ? "min-w-0 flex-1" : "",
-                cursor,
+                radioLocked ? "cursor-not-allowed" : "cursor-pointer",
               ]
                 .filter(Boolean)
                 .join(" ")}
@@ -291,7 +348,7 @@ export function FolderList<F extends string>({
                 type="radio"
                 name={radioName}
                 checked={checked}
-                disabled={locked}
+                disabled={radioLocked}
                 onChange={() => select(option.choice)}
                 className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
               />
@@ -301,6 +358,7 @@ export function FolderList<F extends string>({
                   <>
                     {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
                     {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
+                    {choiceBadge?.(option.choice)}
                   </>
                 }
                 description={option.description}
@@ -323,25 +381,81 @@ export function FolderList<F extends string>({
               {checked && selectedFooter ? (
                 <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{selectedFooter}</div>
               ) : null}
+              {extraFooter ? (
+                <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{extraFooter}</div>
+              ) : null}
+              {renderChoicePanel ? (
+                <Collapse open={openChoicePanel === option.choice}>
+                  <div className={ROW_INSET_CLASS}>{renderChoicePanel(option.choice)}</div>
+                </Collapse>
+              ) : null}
             </div>
           );
         })}
-        {rows.map((row, index) => {
-          const checked = selected === row.number;
-          const problem = problems.get(row.number) ?? null;
+        {visibleRows.map(({ row, removed }) => {
           const shown = folderShownName(row.path);
+          if (removed) {
+            return (
+              <div
+                key={row.number}
+                className="rounded-xl border border-dashed border-outline-variant bg-surface-container p-2.5 opacity-60 transition-colors sm:p-3"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-1 gap-2.5 sm:gap-3">
+                    <input
+                      type="radio"
+                      name={radioName}
+                      checked={false}
+                      disabled
+                      readOnly
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+                    />
+                    <RowText
+                      title={rowLabel(row, t)}
+                      strikethrough
+                      badges={<ListBadge kind="removing" />}
+                      folder={shown || t("folder_list.row.no_path")}
+                      fullFolder={row.path.trim()}
+                    />
+                  </div>
+                  {hereId ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={locked}
+                      onClick={() =>
+                        onChange(restoreRow(groups, saved, hereId, row.number, policy))
+                      }
+                    >
+                      {t("folder_list.action.undo_remove")}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          }
+          const index = rows.findIndex((candidate) => candidate.number === row.number);
+          const checked = selected === row.number;
+          const radioLocked = locked || (choiceDisabled?.(row.number) ?? false);
+          const problem = problems.get(row.number) ?? null;
+          const extraFooter = choiceFooter?.(row.number) ?? null;
           return (
             <div
               key={row.number}
               className={rowCardClass(checked, attention(checked, problem !== null))}
             >
               <div className="flex items-center gap-2">
-                <label className={["flex min-w-0 flex-1 gap-2.5 sm:gap-3", cursor].join(" ")}>
+                <label
+                  className={[
+                    "flex min-w-0 flex-1 gap-2.5 sm:gap-3",
+                    radioLocked ? "cursor-not-allowed" : "cursor-pointer",
+                  ].join(" ")}
+                >
                   <input
                     type="radio"
                     name={radioName}
                     checked={checked}
-                    disabled={locked}
+                    disabled={radioLocked}
                     onChange={() => select(row.number)}
                     className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
                   />
@@ -353,6 +467,7 @@ export function FolderList<F extends string>({
                         {markUnsaved && rowUnsaved(savedHere, row) ? (
                           <ListBadge kind="unsaved" />
                         ) : null}
+                        {choiceBadge?.(row.number)}
                       </>
                     }
                     folder={shown || t("folder_list.row.no_path")}
@@ -371,6 +486,9 @@ export function FolderList<F extends string>({
               </div>
               {checked && selectedFooter && !problem ? (
                 <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{selectedFooter}</div>
+              ) : null}
+              {extraFooter ? (
+                <div className={[ROW_INSET_CLASS, "pt-3"].join(" ")}>{extraFooter}</div>
               ) : null}
               <Collapse open={asking === row.number}>
                 <div className={ROW_INSET_CLASS}>
@@ -400,6 +518,11 @@ export function FolderList<F extends string>({
                       }
                     />
                   </div>
+                </Collapse>
+              ) : null}
+              {renderChoicePanel ? (
+                <Collapse open={openChoicePanel === row.number}>
+                  <div className={ROW_INSET_CLASS}>{renderChoicePanel(row.number)}</div>
                 </Collapse>
               ) : null}
             </div>

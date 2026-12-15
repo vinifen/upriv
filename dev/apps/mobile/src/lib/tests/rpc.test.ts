@@ -272,6 +272,7 @@ describe("job rpc", () => {
       rpcBackupExport(
         "notes",
         ["data/a.zip", "data/saves/b.zip"],
+        true,
         "/upriv-saf-tree/picked",
         "job-4",
       ),
@@ -281,6 +282,7 @@ describe("job rpc", () => {
       JSON.stringify({
         id: "notes",
         keys: ["data/a.zip", "data/saves/b.zip"],
+        includeFolderLists: true,
         destDir: "/upriv-saf-tree/picked",
         job: "job-4",
       }),
@@ -291,7 +293,7 @@ describe("job rpc", () => {
     native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { size: 10 } }));
     const { rpcBackupExport } = await import("../rpc");
     await expect(
-      rpcBackupExport("notes", ["a.zip"], "/upriv-saf-tree/picked", "job-5"),
+      rpcBackupExport("notes", ["a.zip"], false, "/upriv-saf-tree/picked", "job-5"),
     ).rejects.toThrow("backup_export: expected path+size");
   });
 });
