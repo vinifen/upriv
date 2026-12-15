@@ -9,7 +9,7 @@ export {
   type DropdownPanelHandle,
 } from "./DropdownPanel";
 export { DropdownOverlayProvider } from "./DropdownOverlayHost";
-export { Modal, type ModalProps, type ModalPanelClassName } from "./Modal";
+export { Modal, useModalPanelMaxHeight, type ModalProps, type ModalPanelClassName } from "./Modal";
 export { PasswordWeaknessNotice } from "./PasswordWeaknessNotice";
 export { Collapse } from "./Collapse";
 export { DisclosureChevron } from "./DisclosureChevron";

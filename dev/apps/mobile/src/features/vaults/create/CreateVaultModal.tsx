@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ScrollView, StyleSheet, Text, View, type ScrollViewProps } from "react-native";
 import {
   NO_VAULT_GROUPS,
   PASSWORD_WEAKNESS_I18N_KEYS,
@@ -23,8 +22,14 @@ import { useCreateVaultService, useDeviceService, useJobService } from "@/platfo
 import { useTranslation } from "@/i18n";
 import { mobileErrorI18nKey } from "@/lib/errorMessages";
 import { useTheme } from "@/theme";
-import { MODAL_MAX_HEIGHT_RATIO, spacing } from "@/theme/tokens";
-import { Button, Modal, ModalFooterActions, ModalFooterNav } from "@/components/ui";
+import { spacing } from "@/theme/tokens";
+import {
+  Button,
+  Modal,
+  ModalFooterActions,
+  ModalFooterNav,
+  useModalPanelMaxHeight,
+} from "@/components/ui";
 import { useTapNotPan } from "@/components/ui/ScrimDismiss";
 import { CreateVaultStepNav } from "./CreateVaultStepNav";
 import { invalidateImportPicks, renderCreateVaultStep } from "./createVaultSteps";
@@ -63,8 +68,6 @@ export function CreateVaultModal({
 }: CreateVaultModalProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const createVaultService = useCreateVaultService();
   const jobService = useJobService();
   const {
@@ -92,17 +95,6 @@ export function CreateVaultModal({
   );
 
   const includeHidden = appSettings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
-
-  const stepPaneMaxHeight = useMemo(() => {
-    const framePadTop = Math.max(insets.top, spacing.md);
-    const framePadBottom = Math.max(insets.bottom, spacing.md);
-    const dialogMaxHeight = Math.max(
-      240,
-      Math.round(windowHeight * MODAL_MAX_HEIGHT_RATIO) - framePadTop - framePadBottom,
-    );
-    const chromeReserve = 52 + 56 + 72;
-    return Math.max(120, Math.min(dialogMaxHeight - chromeReserve, 680));
-  }, [insets.bottom, insets.top, windowHeight]);
 
   const importPathRef = useRef("");
   const keepImportCopy = useRef(false);
@@ -279,12 +271,7 @@ export function CreateVaultModal({
           goToStep(step);
         }}
       />
-      <ScrollView
-        style={{
-          maxHeight: stepPaneMaxHeight,
-          // Stable pane height across steps (desktop `min-h-[min(24rem,60dvh)]` parity).
-          minHeight: Math.min(stepPaneMaxHeight, 280),
-        }}
+      <CreateVaultStepPane
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="none"
@@ -308,8 +295,26 @@ export function CreateVaultModal({
           passwordWeakness,
           ...stepFocus,
         })}
-      </ScrollView>
+      </CreateVaultStepPane>
     </Modal>
+  );
+}
+
+/** The step nav, the dialog's header, and its footer, around the step pane. */
+const STEP_PANE_CHROME = 52 + 56 + 72;
+
+/**
+ * The step pane: as tall as the dialog may be (the keyboard takes its share
+ * while it is open), up to 680, with the same height across steps where 280
+ * fits (desktop `min-h-[min(24rem,60dvh)]` parity).
+ */
+function CreateVaultStepPane({ children, ...props }: ScrollViewProps) {
+  const panelMaxHeight = useModalPanelMaxHeight();
+  const maxHeight = Math.max(120, Math.min(panelMaxHeight - STEP_PANE_CHROME, 680));
+  return (
+    <ScrollView {...props} style={{ maxHeight, minHeight: Math.min(maxHeight, 280) }}>
+      {children}
+    </ScrollView>
   );
 }
 
