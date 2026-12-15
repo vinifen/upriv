@@ -1035,7 +1035,8 @@ pub fn rename<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> 
 /// Rename `from` to `to` only while `to` does not exist: `AlreadyExists`
 /// otherwise, including a name the filesystem treats as the same one
 /// (`README.txt` and `readme.txt` on a case-insensitive volume). A
-/// storage-access folder checks the name and then renames.
+/// storage-access folder, and the app's own storage on Android, check the
+/// name and then rename.
 pub fn rename_no_replace<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
     let from = from.as_ref();
     let to = to.as_ref();
@@ -1110,12 +1111,25 @@ fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     Err(error)
 }
 
+/// Android lets an app make no hard link (SELinux), and the files Rust opens
+/// there directly are the app's own, which no other program writes: the name
+/// is checked and then renamed, as in a storage-access folder.
+#[cfg(target_os = "android")]
+fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(to) {
+        Ok(_) => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(all(
     unix,
     not(any(
         all(target_os = "linux", target_env = "gnu"),
         target_os = "macos",
-        target_os = "ios"
+        target_os = "ios",
+        target_os = "android"
     ))
 ))]
 fn rename_local_no_replace(from: &Path, to: &Path) -> io::Result<()> {
@@ -1135,7 +1149,7 @@ fn unix_cstring(path: &Path) -> io::Result<std::ffi::CString> {
 
 /// A new hard link fails when the name is taken, so it is the exclusive
 /// step. Fail closed if neither an exclusive rename nor linking works.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::hard_link(from, to)?;
     std::fs::remove_file(from)
