@@ -156,7 +156,11 @@ export function useDataFolderDeleteForm({
     }
     if (item.device && item.system) {
       const device = deviceName(item.device, item.system, loaded.devices, t);
-      return `${item.vault} — ${reason} (${device})`;
+      return t("modal.data_folder_delete.plain_kept_item_no_path_device", {
+        vault: item.vault,
+        reason,
+        device,
+      });
     }
     return t("modal.data_folder_delete.plain_kept_item_no_path", {
       vault: item.vault,

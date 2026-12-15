@@ -1814,6 +1814,7 @@
   "modal.data_folder_delete.plain_kept": "These folders keep readable files. Deleting the data folder also removes Upriv’s record of their locations:",
   "modal.data_folder_delete.plain_kept_item": "{vault} — {reason} ({device}: {path})",
   "modal.data_folder_delete.plain_kept_item_no_path": "{vault} — {reason}",
+  "modal.data_folder_delete.plain_kept_item_no_path_device": "{vault} — {reason} ({device})",
   "modal.data_folder_delete.plain_reason.elsewhere": "on another device",
   "modal.data_folder_delete.plain_reason.away": "drive not reachable",
   "modal.data_folder_delete.plain_reason.too_new": "written by a newer Upriv",

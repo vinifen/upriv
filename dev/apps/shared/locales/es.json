@@ -1814,6 +1814,7 @@
   "modal.data_folder_delete.plain_kept": "Estas carpetas de texto plano conservan archivos legibles y, una vez que la carpeta de datos se elimine, Upriv deja de conocerlas:",
   "modal.data_folder_delete.plain_kept_item": "{vault} — {reason} ({device}: {path})",
   "modal.data_folder_delete.plain_kept_item_no_path": "{vault} — {reason}",
+  "modal.data_folder_delete.plain_kept_item_no_path_device": "{vault} — {reason} ({device})",
   "modal.data_folder_delete.plain_reason.elsewhere": "en otro dispositivo",
   "modal.data_folder_delete.plain_reason.away": "unidad inaccesible",
   "modal.data_folder_delete.plain_reason.too_new": "escrita por un Upriv más nuevo",
