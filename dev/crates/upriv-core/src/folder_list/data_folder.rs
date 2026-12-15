@@ -184,6 +184,8 @@ fn write_list(home: &Path, list: &DataFolderList, original: Option<&[u8]>) -> Re
         )))
     })?;
     let text = settings_file_text(TITLE, DATA_FOLDER_LIST_FORMAT_VERSION, &body);
+    // An installed Upriv's app home does not exist until the first write under it.
+    crate::host_fs::create_dir_all(home)?;
     crate::paths::write_if_unchanged(&path, original, &text)
 }
 

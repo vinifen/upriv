@@ -128,13 +128,31 @@ pub fn inspect_data_folder_at(dir: impl AsRef<Path>) -> DataFolderContent {
     content_of(dir.as_ref()).unwrap_or(DataFolderContent::Unreadable)
 }
 
+/// The folders every data folder holds. `upriv-unlocked/` is made only when a
+/// vault opens into it: it must not appear as an unexplained folder.
+const STANDARD_DIRS: [&str; 3] = [".upriv/vaults", ".upriv/logs", ".upriv/runtime"];
+
 fn ensure_standard_dirs(dir: &Path) -> Result<()> {
-    // `upriv-unlocked/` is made only when a vault opens into it: it must not
-    // appear as an unexplained folder.
-    for relative in [".upriv/vaults", ".upriv/logs", ".upriv/runtime"] {
+    for relative in STANDARD_DIRS {
         crate::host_fs::create_dir_all_private(dir.join(relative))?;
     }
     Ok(())
+}
+
+/// Take back the data folder that [`open_or_initialize_data_folder`] made in
+/// `dir` when the work that made it then fails: its empty folders, its
+/// `settings.toml`, then `.upriv`. A folder that holds anything else stays,
+/// and so does everything above it.
+pub(crate) fn take_back_new_data_folder(dir: &Path) {
+    let gone = |relative: &str| match crate::host_fs::remove_dir(dir.join(relative)) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    if !STANDARD_DIRS.into_iter().all(gone) {
+        return;
+    }
+    let _ = crate::host_fs::remove_file(dir.join(DATA_FOLDER_SETTINGS_REL));
+    let _ = crate::host_fs::remove_dir(dir.join(".upriv"));
 }
 
 /// Result of [`open_or_initialize_data_folder`].
@@ -263,6 +281,22 @@ mod tests {
         write_settings(dir.path(), "[ui]\nlocale = \"es\"\n");
         initialize_data_folder(dir.path()).unwrap();
         assert_eq!(settings_text(dir.path()), "[ui]\nlocale = \"es\"\n");
+    }
+
+    #[test]
+    fn a_new_data_folder_is_taken_back_and_one_holding_more_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        initialize_data_folder(dir.path()).unwrap();
+        take_back_new_data_folder(dir.path());
+        assert!(!dir.path().join(".upriv").host_exists());
+        assert!(dir.path().host_is_dir());
+
+        initialize_data_folder(dir.path()).unwrap();
+        let vault = dir.path().join(".upriv/vaults/notes");
+        crate::host_fs::create_dir_all(&vault).unwrap();
+        take_back_new_data_folder(dir.path());
+        assert!(vault.host_is_dir());
+        assert!(dir.path().join(DATA_FOLDER_SETTINGS_REL).host_is_file());
     }
 
     #[cfg(unix)]
