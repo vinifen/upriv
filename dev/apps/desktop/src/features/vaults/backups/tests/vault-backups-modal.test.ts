@@ -123,7 +123,7 @@ interface HarnessProps {
   canSaveNow?: boolean;
   listRefreshToken?: number;
   exportJob?: BackupExportJob | null;
-  onExport: (keys: readonly string[], destDir: string) => void;
+  onExport: (keys: readonly string[], destDir: string, folderLists: boolean) => void;
   onExportBusy?: () => void;
   onStopExport?: () => void;
   deleteAllowed?: boolean;
@@ -182,7 +182,8 @@ function Harness({
 }
 
 async function show(props: Omit<HarnessProps, "onExport"> = {}) {
-  const onExport = vi.fn<(keys: readonly string[], destDir: string) => void>();
+  const onExport =
+    vi.fn<(keys: readonly string[], destDir: string, folderLists: boolean) => void>();
   render(createElement(Harness, { onExport, ...props }));
   await screen.findByText(PLAIN.fileName);
   return onExport;
@@ -308,7 +309,7 @@ describe("VaultBackupsModal export", () => {
     const onExport = await show();
 
     fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
-    await waitFor(() => expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/usb"));
+    await waitFor(() => expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/usb", false));
     expect(pickFolder).toHaveBeenCalledWith(null, "modal.backup.export_picker_title");
   });
 
@@ -321,7 +322,25 @@ describe("VaultBackupsModal export", () => {
     await waitFor(() => expect(pickFolder).toHaveBeenCalledOnce());
     fireEvent.change(field, { target: { value: "/media/typed" } });
     fireEvent.click(rowButton(PLAIN, "modal.backup.export_confirm"));
-    expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/typed");
+    expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/typed", false);
+  });
+
+  it("exports with the folder lists once the step's switch is on, off by default", async () => {
+    pickFolder.mockResolvedValue(null);
+    const onExport = await show();
+
+    fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
+    const lists = (await within(row(PLAIN)).findByLabelText(
+      "modal.backup.export_folder_lists",
+    )) as HTMLButtonElement;
+    await waitFor(() => expect(pickFolder).toHaveBeenCalledOnce());
+    expect(lists.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(lists);
+    fireEvent.change(within(row(PLAIN)).getByLabelText("modal.export_folder.label"), {
+      target: { value: "/media/typed" },
+    });
+    fireEvent.click(rowButton(PLAIN, "modal.backup.export_confirm"));
+    expect(onExport).toHaveBeenCalledWith([PLAIN_KEY], "/media/typed", true);
   });
 
   it("shows the kept folder and waits for Export, or starts from a new pick", async () => {
@@ -339,7 +358,9 @@ describe("VaultBackupsModal export", () => {
 
     pickFolder.mockResolvedValueOnce("/media/other");
     fireEvent.click(rowButton(PIN, "modal.export_folder.choose"));
-    await waitFor(() => expect(onExport).toHaveBeenLastCalledWith([PIN_KEY], "/media/other"));
+    await waitFor(() =>
+      expect(onExport).toHaveBeenLastCalledWith([PIN_KEY], "/media/other", false),
+    );
   });
 
   it("puts the step for several under the list, above the selection bar", async () => {
@@ -359,7 +380,7 @@ describe("VaultBackupsModal export", () => {
       target: { value: "/media/typed" },
     });
     fireEvent.submit(screen.getByLabelText("modal.export_folder.label"));
-    expect(onExport).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "/media/typed");
+    expect(onExport).toHaveBeenCalledWith([PIN_KEY, PLAIN_KEY], "/media/typed", false);
   });
 
   it("shows the bar of one backup in its row, and locks only that row", async () => {
@@ -428,7 +449,8 @@ describe("VaultBackupsModal export", () => {
     const invalidId = backupEntry("20260101000000", { vaultId: "My Notes" });
     listing(dataSection([PIN, invalidId]));
     listParams.length = 0;
-    const onExport = vi.fn<(keys: readonly string[], destDir: string) => void>();
+    const onExport =
+      vi.fn<(keys: readonly string[], destDir: string, folderLists: boolean) => void>();
     const { rerender } = render(createElement(Harness, { onExport }));
     await screen.findByText(invalidId.fileName);
 

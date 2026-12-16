@@ -31,7 +31,7 @@ export interface FolderStatus {
  * folder is a data folder (`valid`); `unrecognized` is an entry named
  * `.upriv` that is not a folder, which Upriv leaves as it is.
  */
-export type DataFolderContent = "valid" | "empty" | "unrecognized" | "unreadable";
+export type DataFolderContent = "valid" | "deleting" | "empty" | "unrecognized" | "unreadable";
 
 export interface DataFolderStatus {
   state: FolderState;
@@ -70,7 +70,13 @@ export function parseFolderStatus(raw: unknown): FolderStatus {
   };
 }
 
-const CONTENTS = new Set<DataFolderContent>(["valid", "empty", "unrecognized", "unreadable"]);
+const CONTENTS = new Set<DataFolderContent>([
+  "valid",
+  "deleting",
+  "empty",
+  "unrecognized",
+  "unreadable",
+]);
 
 export function parseDataFolderStatus(raw: unknown): DataFolderStatus {
   const body = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;

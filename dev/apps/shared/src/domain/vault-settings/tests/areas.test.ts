@@ -17,11 +17,16 @@ describe("vaultSettingsMenuEntries", () => {
     ]);
   });
 
-  it("offers Preferences and Group alone while the vault is open or busy", () => {
+  it("offers Preferences, Group, and Reset workspace while the vault is open", () => {
+    expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "open" }))).toEqual([
+      "preferences",
+      "group",
+      "reset_workspace",
+    ]);
+  });
+
+  it("offers Preferences and Group alone while the vault is closing or busy", () => {
     const preferencesAndGroup = ["preferences", "group"];
-    expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "open" }))).toEqual(
-      preferencesAndGroup,
-    );
     expect(vaultSettingsMenuEntries(vaultRowFixture({ session: "closing" }))).toEqual(
       preferencesAndGroup,
     );

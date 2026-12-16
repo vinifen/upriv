@@ -357,7 +357,7 @@ describe("importZipClassificationFromProbe", () => {
   });
 
   it("keeps what a plain-text zip carries and the name of its vault folder", () => {
-    const embedded = { settings: vaultSettingsFixture(), kdf: null };
+    const embedded = { settings: vaultSettingsFixture(), kdf: null, folderLists: null };
     expect(
       importZipClassificationFromProbe({
         ok: true,

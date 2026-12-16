@@ -2,6 +2,7 @@ package expo.modules.uprivcore
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -39,6 +40,9 @@ private const val CHANNEL = "uprivPdf"
 private const val READ_METHOD = "vault_fs_read_range"
 /** Same cap as core's `VAULT_FS_MAX_INLINE_BYTES`; the page asks for 1 MiB at most. */
 private const val MAX_READ_BYTES = 4 * 1024 * 1024
+
+/** The link schemes a PDF may open, as `markdownLinkHref` allows them. */
+private val LINK_SCHEMES = setOf("http", "https", "mailto")
 
 /**
  * A PDF of an open vault, drawn by the shared pdf.js viewer in a WebView: the
@@ -201,6 +205,16 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
         onZoom(mapOf("zoom" to event.opt("zoom").toString(), "scale" to event.optDouble("scale", 1.0)))
       "password" -> onPassword(mapOf("wrong" to event.optBoolean("wrong")))
       "failed" -> onFailed(mapOf("kind" to event.optString("kind"), "code" to event.optString("code")))
+      "link" -> openLink(event.optString("url"))
+    }
+  }
+
+  /** A link of the PDF, already checked by the page; only web pages and email go to the system. */
+  private fun openLink(url: String) {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+    if (uri.scheme !in LINK_SCHEMES || !uri.userInfo.isNullOrEmpty()) return
+    runCatching {
+      context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
   }
 

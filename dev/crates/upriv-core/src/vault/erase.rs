@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{Result, UprivError};
 use crate::host_fs as fs;
 use crate::host_fs::HostFsQuery;
 use crate::paths::{nofollow_reject, open_nofollow, NofollowMode};
@@ -167,6 +167,13 @@ pub(crate) struct Eraser<'a> {
     folders: BTreeSet<PathBuf>,
     /// Overwritten names on the disk that the caller takes ([`Then::Keep`]).
     kept: Vec<PathBuf>,
+    /// Keep erasing remaining files when an individual file or folder fails
+    /// with an I/O error, collecting failed paths in `left` while erasure continues.
+    /// `JobStopped` still ends the job immediately.
+    go_on: bool,
+    /// Paths that could not be overwritten, flushed, or removed while `go_on`
+    /// is set.
+    left: BTreeSet<PathBuf>,
 }
 
 /// Overwritten files whose names wait for the overwrite to reach the disk.
@@ -191,7 +198,84 @@ impl<'a> Eraser<'a> {
             batch: Batch::default(),
             folders: BTreeSet::new(),
             kept: Vec::new(),
+            go_on: false,
+            left: BTreeSet::new(),
         }
+    }
+
+    /// Continue past per-file / per-folder I/O errors, recording failed paths
+    /// in `left` so one stuck file never prevents overwriting the rest.
+    pub(crate) fn going_on(mut self) -> Self {
+        self.go_on = true;
+        self
+    }
+
+    /// Count of files or folders that could not be erased while `going_on`.
+    pub(crate) fn left_count(&self) -> usize {
+        self.left.len()
+    }
+
+    /// Temporarily disable `going_on` for work whose own failures are handled
+    /// separately (e.g. outside backup zips, which report `outsideKept` rather
+    /// than keeping `.upriv/deleting.json`).
+    pub(crate) fn without_going_on<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let was = self.go_on;
+        self.go_on = false;
+        let result = f(self);
+        self.go_on = was;
+        result
+    }
+
+    fn note_left(&mut self, path: PathBuf, error: UprivError) -> Result<()> {
+        if !self.go_on || matches!(error, UprivError::JobStopped) {
+            return Err(error);
+        }
+        self.left.insert(path);
+        Ok(())
+    }
+
+    fn note_folder_left(&mut self, dir: &Path, error: UprivError) -> Result<()> {
+        if !self.go_on || matches!(error, UprivError::JobStopped) {
+            return Err(error);
+        }
+        if !self.left.iter().any(|p| p.starts_with(dir) && p != dir) {
+            self.left.insert(dir.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// What the folder `dir` holds besides `handled`; nothing when it is gone.
+    /// In `going_on` mode an unreadable `dir` records itself in `left` instead
+    /// of ending the erase.
+    pub(crate) fn entries_besides(
+        &mut self,
+        dir: &Path,
+        handled: &[PathBuf],
+    ) -> Result<Vec<PathBuf>> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                self.note_folder_left(dir, error.into())?;
+                return Ok(Vec::new());
+            }
+        };
+        let mut rest = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => {
+                    let path = entry.path();
+                    if !handled.contains(&path) {
+                        rest.push(path);
+                    }
+                }
+                Err(error) => self.note_folder_left(dir, error.into())?,
+            }
+        }
+        Ok(rest)
     }
 
     /// Count what erasing `path` with `mode` overwrites, for the job's bar.
@@ -301,13 +385,20 @@ impl<'a> Eraser<'a> {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) if nofollow_reject(&error).is_some() => return self.remove(path),
-            Err(error) => return Err(error.into()),
+            Err(error) => return self.note_left(path.to_path_buf(), error.into()),
         };
-        if file.has_other_links()? {
+        let has_links = match file.has_other_links() {
+            Ok(links) => links,
+            Err(error) => return self.note_left(path.to_path_buf(), error.into()),
+        };
+        if has_links {
             drop(file);
             return self.remove(path);
         }
-        let len = file.metadata()?.len();
+        let len = match file.metadata() {
+            Ok(meta) => meta.len(),
+            Err(error) => return self.note_left(path.to_path_buf(), error.into()),
+        };
         let (ranges, then) = match done {
             Some(done) => (complement(&done, len), Then::Remove),
             None if mode == DeleteMode::All && self.pass == Pass::Only => {
@@ -319,7 +410,10 @@ impl<'a> Eraser<'a> {
             }
             None => (self.keys_ranges(path, &mut file, len, reach), Then::Remove),
         };
-        self.overwrite(path, file, &ranges, mode, then)
+        if let Err(error) = self.overwrite(path, file, &ranges, mode, then) {
+            return self.note_left(path.to_path_buf(), error);
+        }
+        Ok(())
     }
 
     /// Overwrite the `(offset, len)` ranges `ranges_of` gives the file at
@@ -390,7 +484,7 @@ impl<'a> Eraser<'a> {
                 return self.remove(dir);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
+            Err(error) => return self.note_folder_left(dir, error.into()),
         }
         let mut folders = Vec::new();
         self.tree_in(dir, &reach_of, mode, &mut folders)?;
@@ -423,24 +517,48 @@ impl<'a> Eraser<'a> {
         let batch = std::mem::take(&mut self.batch);
         if !batch.files.is_empty() {
             let durable = flush_batch(&batch.files);
-            // Each file closes before its name goes: on Windows a file removed
-            // while open can keep its name until it closes (on exFAT and FAT
-            // always), and then its folder cannot go.
-            let names: Vec<(PathBuf, Then)> = batch
-                .files
-                .into_iter()
-                .map(|(path, _, then)| (path, then))
-                .collect();
-            durable?;
-            for (path, then) in names {
-                self.after_durable(path, then)?;
+            match durable {
+                Ok(()) => {
+                    // Each file closes before its name goes: on Windows a file removed
+                    // while open can keep its name until it closes (on exFAT and FAT
+                    // always), and then its folder cannot go.
+                    let names: Vec<(PathBuf, Then)> = batch
+                        .files
+                        .into_iter()
+                        .map(|(path, _, then)| (path, then))
+                        .collect();
+                    for (path, then) in names {
+                        self.after_durable(path, then)?;
+                    }
+                }
+                Err(error) if !self.go_on => {
+                    drop(batch.files);
+                    return Err(error.into());
+                }
+                Err(_) => {
+                    // In `going_on` mode, fall back to flushing each file
+                    // individually so one failing file never stalls the rest
+                    // of the batch.
+                    for (path, file, then) in batch.files {
+                        let flushed = match file.as_local() {
+                            Some(local) => make_durable(&[local]),
+                            None => file.sync_all(),
+                        };
+                        drop(file);
+                        if flushed.is_ok() {
+                            self.after_durable(path, then)?;
+                        } else {
+                            self.left.insert(path);
+                        }
+                    }
+                }
             }
         }
         for folder in std::mem::take(&mut self.folders) {
             if let Err(error) = sync_dir(&folder) {
                 // A folder that went meanwhile has nothing to flush.
                 if folder.host_is_dir() {
-                    return Err(error);
+                    self.note_folder_left(&folder, error)?;
                 }
             }
         }
@@ -615,13 +733,28 @@ impl<'a> Eraser<'a> {
         folders: &mut Vec<PathBuf>,
     ) -> Result<()> {
         let entries = match fs::read_dir(dir) {
-            Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
+            Ok(entries) => {
+                let mut list = Vec::new();
+                for entry in entries {
+                    match entry {
+                        Ok(item) => list.push(item),
+                        Err(error) => self.note_folder_left(dir, error.into())?,
+                    }
+                }
+                list
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
+            Err(error) => return self.note_folder_left(dir, error.into()),
         };
         for entry in entries {
             let path = entry.path();
-            let kind = entry.file_type()?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    self.note_left(path, error.into())?;
+                    continue;
+                }
+            };
             if kind.is_symlink() || !(kind.host_is_dir() || kind.host_is_file()) {
                 // A link, pipe, socket, or device holds no vault bytes.
                 self.job.ensure_running()?;
@@ -644,7 +777,7 @@ impl<'a> Eraser<'a> {
             // Windows removes a link to a folder as a folder.
             #[cfg(windows)]
             Err(_) if fs::remove_dir(path).is_ok() => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => return self.note_left(path.to_path_buf(), error.into()),
         }
         if let Some(folder) = path.parent() {
             self.folders.insert(folder.to_path_buf());
@@ -657,7 +790,7 @@ impl<'a> Eraser<'a> {
         match fs::remove_dir(dir) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => return self.note_folder_left(dir, error.into()),
         }
         self.folders.remove(dir);
         if let Some(parent) = dir.parent() {

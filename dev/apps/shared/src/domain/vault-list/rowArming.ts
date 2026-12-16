@@ -12,8 +12,7 @@ import {
  * red and pulses), a second press within `ROW_ARM_WINDOW_MS` runs it. Stop,
  * and Cancel of a waiting delete, ask for the second press while
  * `ui.lifecycle_confirm_stop` is on, Lock while `ui.lifecycle_confirm_lock`
- * is on. Unlock never does: it only opens its password window. Windows never
- * do either.
+ * is on. Unlock never does: it only opens its password window.
  */
 
 /** A second press sooner than this is the same double click, not a confirmation. */

@@ -69,6 +69,8 @@ pub(crate) enum JobKind {
     BackupWrite,
     BackupExport,
     DataFolderExport,
+    /// The delete of a whole data folder, with the mode the person chose.
+    DataFolderDelete,
     /// A data folder copied into the folder a phone granted.
     DataFolderCopy,
     /// The wipe of a leftover plain-text folder.
@@ -101,6 +103,7 @@ impl JobKind {
             Self::BackupWrite => "backup_write",
             Self::BackupExport => "backup_export",
             Self::DataFolderExport => "data_folder_export",
+            Self::DataFolderDelete => "data_folder_delete",
             Self::DataFolderCopy => "data_folder_copy",
             Self::PlainLeftoverRemove => "plain_leftover_remove",
             Self::UnlockedFolderAttach => "unlocked_folder_attach",

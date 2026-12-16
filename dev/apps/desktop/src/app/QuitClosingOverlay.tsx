@@ -91,6 +91,7 @@ export function QuitClosingOverlay() {
         onClose={() => {}}
         dismissible={false}
         panelClassName="max-w-md"
+        rootClassName="z-[240]"
         footer={
           now || (quittingOnly && !lingering) ? undefined : (
             <div className="flex justify-end">
@@ -169,6 +170,7 @@ export function QuitClosingOverlay() {
       <CloseNowModal
         target={confirming ? { kind: "quit", vaultsOpen, workRunning } : null}
         asks={asks}
+        rootClassName="z-[250]"
         onCancel={() => setConfirming(false)}
         onConfirm={confirmCloseNow}
       />

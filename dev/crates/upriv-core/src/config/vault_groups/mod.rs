@@ -36,7 +36,7 @@ const GROUPS_TITLE: &str = "# Upriv vault groups of this data folder.";
 
 /// The layout of `vault_groups.toml` this Upriv writes, and the highest it
 /// reads.
-const GROUPS_FORMAT_VERSION: u32 = 1;
+pub(crate) const GROUPS_FORMAT_VERSION: u32 = 1;
 
 impl FileShape for VaultGroupsFile {
     const FILE: FileKind = FileKind::Groups;

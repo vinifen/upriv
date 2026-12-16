@@ -11,7 +11,8 @@
 //! drive can take the same letter. A folder or marker that cannot be read
 //! proves nothing either.
 
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -20,13 +21,14 @@ use super::disk;
 use super::marker::{self, Marker, MARKER_NAME};
 use super::residue;
 use super::sweep::{self, Visit};
-use crate::device::DeviceSystem;
+use crate::config::{AppSettings, VaultConfig};
+use crate::device::{this_device, DeviceSystem};
 use crate::error::{Result, UprivError};
-use crate::folder_list::unlocked::{container_id, remove_container_if_empty};
+use crate::folder_list::unlocked::{self, container_id, remove_container_if_empty};
 use crate::folder_list::UNLOCKED_CONTAINER;
 use crate::folder_probe::{within_limit, FOLDER_STATUS_CHECK_LIMIT};
 use crate::paths::DataFolder;
-use crate::runtime_state::{self, PlainRecord};
+use crate::runtime_state::{self, PlainRecord, RuntimeState};
 use crate::session::{Job, JobKind};
 
 /// `vault_plain_leftover`: what recovery shows for this computer.
@@ -87,6 +89,17 @@ pub struct PlainRecordView {
 
 /// The state of `record` here: a time-limited look at its folder.
 fn record_state(root: &DataFolder, vault_id: &str, record: &PlainRecord) -> PlainRecordState {
+    inspect_record(root, vault_id, record, marker::read)
+}
+
+type MarkerReader = fn(&Path) -> std::io::Result<Option<marker::Marker>>;
+
+fn inspect_record(
+    root: &DataFolder,
+    vault_id: &str,
+    record: &PlainRecord,
+    read: MarkerReader,
+) -> PlainRecordState {
     if !record.reachable_here() {
         return PlainRecordState::Elsewhere;
     }
@@ -103,7 +116,7 @@ fn record_state(root: &DataFolder, vault_id: &str, record: &PlainRecord) -> Plai
         &key,
         "plain_record",
         FOLDER_STATUS_CHECK_LIMIT,
-        move || match check_marker(&folder, &vault_id, &record.token) {
+        move || match check_marker_with(&folder, &vault_id, &record.token, read) {
             MarkerCheck::Ours(_) => PlainRecordState::Leftover,
             MarkerCheck::Unknown => PlainRecordState::Away,
             MarkerCheck::TooNew => PlainRecordState::TooNew,
@@ -315,6 +328,335 @@ pub(crate) fn refuse_if_elsewhere(root: &DataFolder, vault_id: &str) -> Result<(
     }
 }
 
+/// Why a plain-text folder cannot be wiped during Delete data folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlainKeptReason {
+    Elsewhere,
+    Away,
+    TooNew,
+    Unreadable,
+}
+
+/// One plain-text folder that Delete data folder cannot wipe, reported in
+/// `data_folder_delete_probe` for the warning block before confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlainKeptWarning {
+    pub vault: String,
+    pub reason: PlainKeptReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<DeviceSystem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// A reachable plain-text folder planned for wiping after `.upriv/deleting.json`
+/// is written.
+pub(crate) struct PlainWipeTarget {
+    pub(crate) vault_id: String,
+    pub(crate) folder: PathBuf,
+    pub(crate) token: String,
+    /// Token in `state.json` when this target came from a saved record.
+    pub(crate) state_token: Option<String>,
+    /// Container ID to prove absence if the folder vanished before wipe.
+    pub(crate) unlocked_id: Option<String>,
+}
+
+/// Strictly read-only plain-text plan for a data folder delete or its probe.
+pub(crate) struct PlainDeletePlan {
+    pub(crate) to_wipe: Vec<PlainWipeTarget>,
+    pub(crate) kept: Vec<PlainKeptWarning>,
+}
+
+/// Vault metadata gathered read-only for plain-text inspection.
+pub(crate) struct PlainVaultInfo {
+    pub(crate) id: String,
+    pub(crate) display_name: String,
+    pub(crate) config: Option<VaultConfig>,
+}
+
+/// Inspect every plain-text record and orphan/followable folder of `root`
+/// **strictly read-only** (writes nothing to `state.json`, quarantines
+/// nothing, emits no log or notice).
+///
+/// Covers the union of `vaults` and `state.vaults` so Continue after a crash
+/// still reaches records whose `vaults/<id>` directory is already gone.
+pub(crate) fn inspect_plain_for_data_folder_delete(
+    root: &DataFolder,
+    vaults: &[PlainVaultInfo],
+    state: Option<&RuntimeState>,
+    settings: Option<&AppSettings>,
+) -> PlainDeletePlan {
+    let mut plan = PlainDeletePlan {
+        to_wipe: Vec::new(),
+        kept: Vec::new(),
+    };
+    let by_id: HashMap<&str, &PlainVaultInfo> =
+        vaults.iter().map(|info| (info.id.as_str(), info)).collect();
+    let mut ids: BTreeSet<String> = vaults.iter().map(|info| info.id.clone()).collect();
+    if let Some(state) = state {
+        ids.extend(state.vaults.keys().cloned());
+    }
+    let device = this_device();
+
+    for vault_id in ids {
+        let info = by_id.get(vault_id.as_str()).copied();
+        let display_name = info
+            .map(|item| item.display_name.clone())
+            .unwrap_or_else(|| vault_id.clone());
+        let mut has_reachable_record = false;
+
+        if let Some(entry) = state.and_then(|s| s.vaults.get(&vault_id)) {
+            for _ in 0..entry.unreadable_plain.len() {
+                plan.kept.push(PlainKeptWarning {
+                    vault: display_name.clone(),
+                    reason: PlainKeptReason::Unreadable,
+                    device: None,
+                    system: None,
+                    path: None,
+                });
+            }
+            for record in &entry.plain {
+                if record.reachable_here() {
+                    has_reachable_record = true;
+                    match inspect_record(root, &vault_id, record, marker::read_quiet) {
+                        PlainRecordState::Leftover => {
+                            if let Some(folder) = record.folder(root) {
+                                plan.to_wipe.push(PlainWipeTarget {
+                                    vault_id: vault_id.clone(),
+                                    folder,
+                                    token: record.token.clone(),
+                                    state_token: Some(record.token.clone()),
+                                    unlocked_id: Some(record.unlocked_id.clone()),
+                                });
+                            } else {
+                                plan.kept.push(kept_warning(
+                                    root,
+                                    &display_name,
+                                    record,
+                                    PlainKeptReason::Away,
+                                ));
+                            }
+                        }
+                        PlainRecordState::Gone => {}
+                        PlainRecordState::Away => {
+                            plan.kept.push(kept_warning(
+                                root,
+                                &display_name,
+                                record,
+                                PlainKeptReason::Away,
+                            ));
+                        }
+                        PlainRecordState::TooNew => {
+                            plan.kept.push(kept_warning(
+                                root,
+                                &display_name,
+                                record,
+                                PlainKeptReason::TooNew,
+                            ));
+                        }
+                        PlainRecordState::Elsewhere => {
+                            plan.kept.push(kept_warning(
+                                root,
+                                &display_name,
+                                record,
+                                PlainKeptReason::Elsewhere,
+                            ));
+                        }
+                    }
+                } else {
+                    // Check if another device's record actually
+                    // answers right here with the matching marker (read-only
+                    // equivalent of `follow_records`).
+                    let followed_folder = if device.id.is_some() {
+                        record.folder(root).filter(|folder| {
+                            let probe = folder.clone();
+                            let id = vault_id.clone();
+                            let token = record.token.clone();
+                            within_limit(
+                                folder,
+                                "plain_follow",
+                                FOLDER_STATUS_CHECK_LIMIT,
+                                move || {
+                                    matches!(
+                                        check_marker_with(&probe, &id, &token, marker::read_quiet),
+                                        MarkerCheck::Ours(_)
+                                    )
+                                },
+                            )
+                            .unwrap_or(false)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(folder) = followed_folder {
+                        has_reachable_record = true;
+                        plan.to_wipe.push(PlainWipeTarget {
+                            vault_id: vault_id.clone(),
+                            folder,
+                            token: record.token.clone(),
+                            state_token: Some(record.token.clone()),
+                            unlocked_id: Some(record.unlocked_id.clone()),
+                        });
+                    } else {
+                        plan.kept.push(kept_warning(
+                            root,
+                            &display_name,
+                            record,
+                            PlainKeptReason::Elsewhere,
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Repeat discovery on Continue: a crash can follow the mark before
+        // a folder known only in RAM has been wiped.
+        if !has_reachable_record && device.id.is_some() {
+            if let Some(config) = info.and_then(|item| item.config.as_ref()) {
+                let app_unlocked = settings
+                    .map(|s| s.unlocked_folders.clone())
+                    .unwrap_or_default();
+                if let Some(selected) =
+                    unlocked::selected_place(&app_unlocked, &config.unlocked_folder, device)
+                {
+                    let destination =
+                        dest::Destination::new(root, selected, &config.vault.display_name);
+                    let folder = destination.folder.clone();
+                    let container = destination.container(root);
+                    let id = vault_id.clone();
+                    let key = container.clone();
+                    #[derive(Clone)]
+                    enum OrphanScan {
+                        Found { token: String, unlocked_id: String },
+                        TooNew,
+                        None,
+                    }
+                    let scan =
+                        within_limit(&key, "plain_orphan", FOLDER_STATUS_CHECK_LIMIT, move || {
+                            if !is_real_folder(&folder) {
+                                return OrphanScan::None;
+                            }
+                            match marker::read_quiet(&folder) {
+                                Ok(Some(marker)) if marker.vault_id == id => {
+                                    let Some(unlocked_id) = container_id(&container).ok().flatten()
+                                    else {
+                                        return OrphanScan::None;
+                                    };
+                                    OrphanScan::Found {
+                                        token: marker.token,
+                                        unlocked_id,
+                                    }
+                                }
+                                Err(error) if marker::is_too_new(&error) => OrphanScan::TooNew,
+                                _ => OrphanScan::None,
+                            }
+                        })
+                        .unwrap_or(OrphanScan::None);
+                    match scan {
+                        OrphanScan::Found { token, unlocked_id } => {
+                            plan.to_wipe.push(PlainWipeTarget {
+                                vault_id: vault_id.clone(),
+                                folder: destination.folder,
+                                token,
+                                state_token: None,
+                                unlocked_id: Some(unlocked_id),
+                            });
+                        }
+                        OrphanScan::TooNew => {
+                            plan.kept.push(PlainKeptWarning {
+                                vault: display_name,
+                                reason: PlainKeptReason::TooNew,
+                                device: Some(device.record_key()),
+                                system: Some(DeviceSystem::current()),
+                                path: Some(destination.folder.display().to_string()),
+                            });
+                        }
+                        OrphanScan::None => {}
+                    }
+                }
+            }
+        }
+    }
+
+    plan
+}
+
+fn kept_warning(
+    root: &DataFolder,
+    vault_name: &str,
+    record: &PlainRecord,
+    reason: PlainKeptReason,
+) -> PlainKeptWarning {
+    PlainKeptWarning {
+        vault: vault_name.to_string(),
+        reason,
+        device: Some(record.device.clone()),
+        system: Some(record.system),
+        path: Some(record.shown(root)),
+    }
+}
+
+/// Post-mark wipe of every planned plain-text folder for Delete data folder.
+/// Never fails the delete on a wipe or I/O error (returns `JobStopped` only if
+/// the job was stopped); returns the total number of plain-text folders that
+/// could not be wiped (`plainKept`).
+pub(crate) fn wipe_plain_for_data_folder_delete(
+    root: &DataFolder,
+    plan: &PlainDeletePlan,
+    job: &Job,
+) -> Result<u32> {
+    let mut kept = plan.kept.len() as u32;
+    for target in &plan.to_wipe {
+        job.ensure_running()?;
+        match check_marker(&target.folder, &target.vault_id, &target.token) {
+            MarkerCheck::Ours(marker) => {
+                let touch_state = target.state_token.is_some();
+                match wipe_folder_inner(
+                    root,
+                    &target.folder,
+                    &marker,
+                    &Job::untracked(),
+                    touch_state,
+                ) {
+                    Ok(wipe) if wipe.kept == 0 => {
+                        if let Some(token) = &target.state_token {
+                            let _ =
+                                runtime_state::remove_plain_record(root, &target.vault_id, token);
+                        }
+                    }
+                    Ok(_) | Err(_) => {
+                        kept += 1;
+                    }
+                }
+            }
+            MarkerCheck::Absent => {
+                let proven_gone = target.unlocked_id.as_deref().is_some_and(|expected| {
+                    target
+                        .folder
+                        .parent()
+                        .and_then(|container| container_id(container).ok().flatten())
+                        .is_some_and(|id| id == expected)
+                });
+                if proven_gone {
+                    if let Some(token) = &target.state_token {
+                        let _ = runtime_state::remove_plain_record(root, &target.vault_id, token);
+                    }
+                } else {
+                    kept += 1;
+                }
+            }
+            MarkerCheck::Unknown | MarkerCheck::TooNew => {
+                kept += 1;
+            }
+        }
+    }
+    Ok(kept)
+}
+
 /// Before a vault is deleted: wipe its leftover folder. A folder that cannot
 /// be fully wiped, or whose drive is away, stops the delete.
 pub(crate) fn clear_for_delete(root: &DataFolder, vault_id: &str) -> Result<()> {
@@ -523,7 +865,13 @@ fn wipe_recorded(
 /// Wipe everything under a folder this vault wrote, then leave it the way
 /// [`finish_folder`] does. `job` reports the bytes, and a stop keeps what is
 /// left.
-fn wipe_folder(root: &DataFolder, folder: &Path, marker: &Marker, job: &Job) -> Result<PlainWipe> {
+fn wipe_folder_inner(
+    root: &DataFolder,
+    folder: &Path,
+    marker: &Marker,
+    job: &Job,
+    touch_state: bool,
+) -> Result<PlainWipe> {
     if let Ok((_, bytes)) = disk::tally(folder, &[MARKER_NAME]) {
         job.set_total(bytes);
     }
@@ -539,10 +887,24 @@ fn wipe_folder(root: &DataFolder, folder: &Path, marker: &Marker, job: &Job) -> 
         kept: swept.kept.len() as u32,
     };
     if wipe.kept == 0 {
-        finish_folder(root, folder, marker)?;
+        marker::remove(folder)?;
+        if marker.made_folder {
+            crate::host_fs::remove_dir(folder)?;
+            if touch_state {
+                release_container_of(root, folder);
+            } else if let Some(container) = folder.parent() {
+                if crate::folder_list::names_folder(container, UNLOCKED_CONTAINER) {
+                    remove_container_if_empty(container);
+                }
+            }
+        }
     }
     residue::purge_after_close(folder);
     Ok(wipe)
+}
+
+fn wipe_folder(root: &DataFolder, folder: &Path, marker: &Marker, job: &Job) -> Result<PlainWipe> {
+    wipe_folder_inner(root, folder, marker, job, true)
 }
 
 /// The folder holds only the marker. The marker goes. A folder Upriv made
@@ -588,6 +950,15 @@ enum MarkerCheck {
 }
 
 fn check_marker(folder: &Path, vault_id: &str, token: &str) -> MarkerCheck {
+    check_marker_with(folder, vault_id, token, marker::read)
+}
+
+fn check_marker_with(
+    folder: &Path,
+    vault_id: &str,
+    token: &str,
+    read: MarkerReader,
+) -> MarkerCheck {
     match crate::host_fs::entry_kind(folder) {
         Ok(crate::host_fs::EntryKind::Dir) => {}
         // A file or a link stands where the folder was: Upriv makes neither.
@@ -595,7 +966,7 @@ fn check_marker(folder: &Path, vault_id: &str, token: &str) -> MarkerCheck {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return MarkerCheck::Absent,
         Err(_) => return MarkerCheck::Unknown,
     }
-    match marker::read(folder) {
+    match read(folder) {
         Ok(Some(marker)) if marker.written_by(vault_id, token) => MarkerCheck::Ours(marker),
         Ok(_) => MarkerCheck::Absent,
         Err(error) if marker::is_too_new(&error) => MarkerCheck::TooNew,

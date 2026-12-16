@@ -56,7 +56,7 @@ export function backupServiceStub(overrides: Partial<BackupService> = {}): Backu
       switches: [],
       outsideBackups: false,
     }),
-    exportTo: async (_vaultId, _keys, destDir) => ({ path: destDir, size: 0 }),
+    exportTo: async (_vaultId, _keys, _folderLists, destDir) => ({ path: destDir, size: 0 }),
     ...overrides,
   };
 }

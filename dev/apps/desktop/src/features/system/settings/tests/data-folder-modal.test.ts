@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultAppSettings,
@@ -9,7 +9,7 @@ import {
   type DataFolderStatus,
   type TooNewFile,
 } from "@upriv/shared";
-import type { DataFolderExportJob } from "@upriv/shared/react";
+import { DataFolderDeleteProvider, type DataFolderExportJob } from "@upriv/shared/react";
 import type { DataFolderExportControls } from "@/features/system/data-folder-export";
 import { pressStop } from "@/lib/tests/pressStop";
 import { DataFolderModal } from "../DataFolderModal";
@@ -53,11 +53,32 @@ vi.mock("@/platform/services", () => {
     list: async () => listed,
     status: async () => VALID,
     apply: () => apply(),
+    deleteProbe: async () => ({
+      name: "Upriv",
+      vaults: 0,
+      inUse: false,
+      recorded: null,
+      confirmation: "target-id",
+      rowPath: null,
+      recordedOutsideBackups: false,
+      hasOutsideBackups: false,
+      tooNew: false,
+      plainKept: [],
+      devices: {},
+    }),
+    deleteDataFolder: async () => ({ inUse: false, outsideKept: false, plainKept: 0 }),
     suggestedPath: async () => "",
+  };
+  const jobs = {
+    status: async () => null,
+    stop: async () => undefined,
+    skipBackup: async () => false,
+    hurry: async () => false,
   };
   const device = { info: async () => ({ id: HERE, system: "linux" }) };
   return {
     useDataFolderService: () => service,
+    useJobService: () => jobs,
     useDeviceService: () => device,
     useTooNew: () => tooNew,
   };
@@ -87,6 +108,52 @@ const running: DataFolderExportJob = {
   stoppingSince: null,
 };
 
+function DeleteProviderWrapper({ children }: { children: ReactNode }) {
+  const stubService = {
+    resolve: async () => {
+      throw new Error("unused");
+    },
+    list: async () => listed,
+    size: async () => 0,
+    quarantinedFiles: async () => [],
+    status: async () => VALID,
+    apply: () => apply(),
+    search: async () => ({ found: false, switch: null, ended: [] }),
+    deleteProbe: async () => ({
+      name: "Upriv",
+      vaults: 0,
+      inUse: false,
+      recorded: null,
+      confirmation: "target-id",
+      rowPath: null,
+      recordedOutsideBackups: false,
+      hasOutsideBackups: false,
+      tooNew: false,
+      plainKept: [],
+      devices: {},
+    }),
+    deleteDataFolder: async () => ({ inUse: false, outsideKept: false, plainKept: 0 }),
+    suggestedPath: async () => "",
+    pickFolder: (initial: string | null, title: string) => pickFolder(initial, title),
+  };
+  const stubJobs = {
+    status: async () => null,
+    stop: async () => undefined,
+    skipBackup: async () => false,
+    hurry: async () => false,
+  };
+  return createElement(DataFolderDeleteProvider, {
+    dataFolderService: stubService,
+    jobs: stubJobs,
+    holdIntegrityReports: () => () => {},
+    leaveDeletedDataFolder: () => {},
+    onToast: () => {},
+    formatOutcomeToast: () => "toast.data_folder_deleted",
+    formatErrorToast: () => "error.unexpected",
+    children,
+  });
+}
+
 function show(
   exportControls: DataFolderExportControls,
   extra: { vaultActivityBlocksChange?: boolean; onDirtyChange?: (dirty: boolean) => void } = {},
@@ -98,6 +165,7 @@ function show(
       exportControls,
       ...extra,
     }),
+    { wrapper: DeleteProviderWrapper },
   );
 }
 
@@ -367,7 +435,7 @@ describe("DataFolderModal export choice", () => {
         onClose: () => {},
         exportControls: controls({ canStart: false, job: { ...running, progress } }),
       });
-    const view = render(at(null));
+    const view = render(at(null), { wrapper: DeleteProviderWrapper });
     expect(shown()).toEqual(["modal.data_folder_export.measuring"]);
     view.rerender(at({ bytesDone: 10, bytesTotal: 40, stoppable: true }));
     expect(shown()).toEqual(["modal.data_folder_export.progress"]);
@@ -408,7 +476,9 @@ describe("DataFolderModal apply", () => {
         }),
     );
     const props = { open: true, onClose, onNotice, exportControls: controls() };
-    const rendered = render(createElement(DataFolderModal, props));
+    const rendered = render(createElement(DataFolderModal, props), {
+      wrapper: DeleteProviderWrapper,
+    });
     fireEvent.click(await screen.findByText(DEFAULT_TITLE));
     // Default's check settles first; Apply waits for it.
     await waitFor(() => {

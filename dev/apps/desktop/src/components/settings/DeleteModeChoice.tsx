@@ -6,8 +6,8 @@ import { PolicyRadioOption } from "./vaultSettingsForm";
 interface DeleteModeOptionsProps {
   value: DeleteMode;
   onChange: (mode: DeleteMode) => void;
-  /** What each mode is said to do: to a vault being deleted, or to what a vault lets go of. */
-  describes: "vault_delete" | "setting";
+  /** What each mode is said to do: to a vault or data folder being deleted, or to what a vault lets go of. */
+  describes: "vault_delete" | "data_folder_delete" | "setting";
   /** The vault's Overwriting setting, which wears In use. */
   inUse?: DeleteMode;
   disabled?: boolean;
@@ -46,7 +46,9 @@ export function DeleteModeOptions({
           description={t(
             describes === "setting"
               ? DELETE_MODE_I18N[mode].setting
-              : DELETE_MODE_I18N[mode].description,
+              : describes === "data_folder_delete"
+                ? DELETE_MODE_I18N[mode].dataFolder
+                : DELETE_MODE_I18N[mode].description,
           )}
           badge={deleteModeBadges(mode, inUse)}
           disabled={disabled}
@@ -61,15 +63,18 @@ interface DeleteModeChoiceProps {
   value: DeleteMode;
   onChange: (mode: DeleteMode) => void;
   /** The vault's Overwriting setting, which wears In use. */
-  inUse: DeleteMode;
+  inUse?: DeleteMode;
+  /** Copy tailored to deleting a vault or deleting an entire data folder. */
+  describes?: "vault_delete" | "data_folder_delete";
   disabled?: boolean;
 }
 
-/** How Delete vault removes the vault's files, with the note on drives that keep old copies. */
+/** How Delete removes files, with the note on drives that keep old copies. */
 export function DeleteModeChoice({
   value,
   onChange,
   inUse,
+  describes = "vault_delete",
   disabled = false,
 }: DeleteModeChoiceProps) {
   const { t } = useTranslation();
@@ -82,7 +87,7 @@ export function DeleteModeChoice({
       <DeleteModeOptions
         value={value}
         onChange={onChange}
-        describes="vault_delete"
+        describes={describes}
         inUse={inUse}
         disabled={disabled}
         name={{ labelledBy: headingId }}

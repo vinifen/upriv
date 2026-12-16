@@ -19,6 +19,36 @@ pub enum UprivError {
     #[error("{0} is not an Upriv data folder")]
     DataFolderUnrecognized(PathBuf),
 
+    /// This data folder is being deleted, or a delete of it did not finish:
+    /// nothing opens, applies, or initializes it until the delete finishes.
+    #[error("data folder is being deleted: {0}")]
+    DataFolderDeleting(PathBuf),
+
+    /// `UPRIV_DATA_FOLDER` pins the active data folder, so deleting data
+    /// folders from the list is refused.
+    #[error("data folder delete is unavailable while UPRIV_DATA_FOLDER is set")]
+    DataFolderExplicit,
+
+    #[error("the data folder changed since confirmation")]
+    DataFolderDeleteChanged,
+
+    /// Activity holds a vault or this data folder, so the delete cannot start.
+    #[error("wait for open vaults and running work to finish before deleting the data folder")]
+    DataFolderDeleteBusy,
+
+    /// Another running Upriv holds a vault in this data folder, so the delete
+    /// stops before writing its mark.
+    #[error("{vault} is open in another running Upriv")]
+    DataFolderDeleteRefused {
+        vault: String,
+        reason: DataFolderDeleteRefusal,
+    },
+
+    /// Every other file of the data folder was erased, but `left` items could
+    /// not be overwritten or removed by the disk. The mark stays for Continue.
+    #[error("{left} files of the data folder could not be removed")]
+    DataFolderDeleteIncomplete { left: usize },
+
     /// A newer Upriv wrote this file: its `format_version` is above the one
     /// this Upriv reads. Nothing more of it was read, and nothing touches it.
     #[error("{} needs a newer Upriv: format_version {format_version}", .file.as_str())]
@@ -31,9 +61,9 @@ pub enum UprivError {
     #[error("this folder cannot hold a data folder now: {}", .0.as_str())]
     DataFolderUnavailable(crate::folder_probe::FolderState),
 
-    /// A vault is open, opening, closing, or being created, or the data
-    /// folder is being exported: the data folder in use cannot change.
-    #[error("wait until open, close, create, export, password change, and Unlock effort change finish before switching data folder")]
+    /// A vault is open, opening, closing, or being created, or a data folder
+    /// job (export or delete) is running: the data folder in use cannot change.
+    #[error("wait until open, close, create, export, delete, password change, and Unlock effort change finish before switching data folder")]
     DataFolderSwitchBusy,
 
     /// No vault directory / id under the data folder (vault layer — not Gate).
@@ -456,6 +486,21 @@ pub enum UprivError {
 }
 
 pub type Result<T> = std::result::Result<T, UprivError>;
+
+/// Why a data folder delete stopped before writing its mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFolderDeleteRefusal {
+    /// Another running Upriv holds this vault's runtime lock.
+    VaultOpenElsewhere,
+}
+
+impl DataFolderDeleteRefusal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::VaultOpenElsewhere => "vault_open_elsewhere",
+        }
+    }
+}
 
 /// Why a plaintext folder cannot be placed. Wire `details.reason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

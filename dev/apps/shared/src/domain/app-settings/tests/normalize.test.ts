@@ -63,7 +63,7 @@ describe("normalizeAppSettings", () => {
     expect(normalizeAppSettings(settings).ui.lifecycle_keep_open_on_wake).toBe(true);
   });
 
-  it("asks twice for a row Stop and once for a row Open or Close unless set", () => {
+  it("defaults to two presses for Stop and one for Lock", () => {
     const settings = normalizeAppSettings(createDefaultAppSettings());
     expect(settings.ui.lifecycle_confirm_stop).toBe(true);
     expect(settings.ui.lifecycle_confirm_lock).toBe(false);

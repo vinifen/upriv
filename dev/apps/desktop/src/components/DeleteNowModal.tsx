@@ -1,17 +1,26 @@
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 
-/** What Delete now ends early: a delete of the vault, its backups, or files inside it. */
-export type DeleteNowSubject = "vault" | "backups" | "files";
+/** What Delete now ends early: a delete of a vault, its backups, files inside it, or a data folder. */
+export type DeleteNowSubject = "vault" | "backups" | "files" | "data_folder";
 
 interface DeleteNowModalProps {
   open: boolean;
   subject: DeleteNowSubject;
-  /** The vault's name, under the title. */
+  /** The subject's name, under the title. */
   contextTitle?: string;
+  /** Z-index / stacking layer override for the modal backdrop. */
+  rootClassName?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }
+
+const TITLE_KEYS = {
+  vault: "modal.delete_now.title",
+  backups: "modal.delete_now.title_backups",
+  files: "modal.delete_now.title_files",
+  data_folder: "modal.delete_now.title_data_folder",
+} as const;
 
 /**
  * Delete now always asks first: the files it has not reached go without an
@@ -22,6 +31,7 @@ export function DeleteNowModal({
   open,
   subject,
   contextTitle,
+  rootClassName = "z-[130]",
   onCancel,
   onConfirm,
 }: DeleteNowModalProps) {
@@ -29,18 +39,12 @@ export function DeleteNowModal({
   return (
     <Modal
       open={open}
-      title={t(
-        subject === "vault"
-          ? "modal.delete_now.title"
-          : subject === "backups"
-            ? "modal.delete_now.title_backups"
-            : "modal.delete_now.title_files",
-      )}
+      title={t(TITLE_KEYS[subject])}
       titleIcon="trash"
       contextTitle={contextTitle}
       onClose={onCancel}
       panelClassName="max-w-md"
-      rootClassName="z-[130]"
+      rootClassName={rootClassName}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel}>

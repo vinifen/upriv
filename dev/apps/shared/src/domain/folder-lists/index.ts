@@ -50,17 +50,20 @@ export {
   copyRefusal,
   copyRow,
   deleteRow,
+  displayFolderRows,
   groupHere,
   hasOtherDevices,
   moveRow,
   normalizeRowName,
   otherGroups,
   removeGroup,
+  removedSavedRows,
+  restoreRow,
   selectHere,
   selectionHere,
   updateRow,
 } from "./edits";
-export type { CopyRefusal, HereDevice } from "./edits";
+export type { CopyRefusal, DisplayFolderRow, HereDevice } from "./edits";
 export {
   isEmptyListChanges,
   listChanges,

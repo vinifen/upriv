@@ -275,6 +275,50 @@ pub fn parse_carried_toml<T: FileShape>(bytes: &[u8]) -> Result<FileRead<T>> {
     parse_toml_fixes::<T>(bytes).map(|(read, _)| read)
 }
 
+/// Strictly read-only TOML read: never writes, quarantines, logs, or updates
+/// the active data folder's `too_new` table. Still returns
+/// [`UprivError::FileTooNew`] when `format_version` exceeds `T::FORMAT_VERSION`.
+pub(crate) fn read_toml_readonly<T: FileShape>(path: &Path) -> Result<FileRead<T>> {
+    match read_bytes(path)? {
+        None => Ok(FileRead::Missing),
+        Some(bytes) => parse_carried_toml::<T>(&bytes),
+    }
+}
+
+/// Strictly read-only JSON read for a `FileShape` record file: never writes,
+/// quarantines, logs, or updates the active data folder's `too_new` table.
+pub(crate) fn read_json_readonly<T: FileShape>(path: &Path) -> Result<FileRead<T>> {
+    read_json_object_readonly(path, T::FILE, T::FORMAT_VERSION, |object, fixes| {
+        let mut value = read_typed::<T, _>(serde_json::Value::Object(object), fixes)?;
+        value.sanitize(fixes);
+        Some(value)
+    })
+}
+
+/// Strictly read-only JSON object read: never writes, quarantines, logs, or
+/// updates the active data folder's `too_new` table.
+pub(crate) fn read_json_object_readonly<T>(
+    path: &Path,
+    file: FileKind,
+    format_version: u32,
+    shape: impl FnOnce(serde_json::Map<String, serde_json::Value>, &mut Fixes) -> Option<T>,
+) -> Result<FileRead<T>> {
+    let mut fixes = Fixes::default();
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok(FileRead::Missing);
+    };
+    Ok(
+        match parse_json_object(&bytes, file, format_version, &mut fixes)? {
+            FileRead::Read(object) => match shape(object, &mut fixes) {
+                Some(value) => FileRead::Read(value),
+                None => FileRead::Unparsed(bytes),
+            },
+            FileRead::Missing => FileRead::Missing,
+            FileRead::Unparsed(raw) => FileRead::Unparsed(raw),
+        },
+    )
+}
+
 fn regular_file_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     match crate::host_fs::symlink_metadata(path) {
         Ok(meta) if !meta.file_type().is_symlink() && meta.host_is_file() => read_bytes(path),

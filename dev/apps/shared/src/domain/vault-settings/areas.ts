@@ -25,10 +25,10 @@ const CLOSED_VAULT_CHANGES = [
 export type VaultSettingsAreaId = (typeof VAULT_SETTINGS_AREAS)[number];
 
 /**
- * Entries of a vault row's Settings menu: the settings screens, then Delete
- * vault, which opens a window of its own outside vault settings.
+ * Entries of a vault row's Settings menu: the settings screens, Reset
+ * workspace while the vault is open, and Delete vault while a delete can start.
  */
-export type VaultSettingsMenuEntry = VaultSettingsAreaId | "delete";
+export type VaultSettingsMenuEntry = VaultSettingsAreaId | "reset_workspace" | "delete";
 
 export const VAULT_SETTINGS_MENU_I18N = {
   preferences: "modal.settings.area.preferences",
@@ -36,6 +36,7 @@ export const VAULT_SETTINGS_MENU_I18N = {
   kdf: "modal.settings.area.kdf",
   storage: "modal.settings.area.storage",
   group: "modal.settings.area.group",
+  reset_workspace: "modal.reset_workspace.title",
   delete: "modal.delete_vault.title",
 } as const satisfies Record<VaultSettingsMenuEntry, I18nKey>;
 
@@ -77,6 +78,7 @@ export function vaultSettingsMenuEntries(
   const areas = VAULT_SETTINGS_AREAS.filter(
     (area) => changesAllowed || !closedChange(area) || area === inFlight,
   );
+  if (status === "open") return [...areas, "reset_workspace"];
   return vaultConfigEditAllowed("action.delete", vault, pipeline) ? [...areas, "delete"] : areas;
 }
 
@@ -159,5 +161,6 @@ export const VAULT_SETTINGS_MENU_ICON = {
   kdf: "cpu",
   storage: "encrypted",
   group: "layers",
+  reset_workspace: "refresh",
   delete: "trash",
 } as const satisfies Record<VaultSettingsMenuEntry, IconName>;

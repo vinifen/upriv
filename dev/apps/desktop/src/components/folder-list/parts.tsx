@@ -16,7 +16,7 @@ export function rowCardClass(checked: boolean, attention: boolean): string {
 /** Where what belongs to a row starts under it: past the radio, under its text. */
 export const ROW_INSET_CLASS = "pl-[1.625rem] sm:pl-7";
 
-type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there";
+type BadgeKind = "in_use" | "default" | "unsaved" | "selected_there" | "removing" | "deleting";
 
 const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
   in_use: {
@@ -34,6 +34,14 @@ const BADGE: Record<BadgeKind, { key: I18nKey; className: string }> = {
   selected_there: {
     key: "folder_list.badge.selected_there",
     className: "bg-surface-container-highest text-on-surface-variant",
+  },
+  removing: {
+    key: "folder_list.badge.removing",
+    className: "bg-error-container/15 text-on-error-container",
+  },
+  deleting: {
+    key: "folder_list.badge.deleting",
+    className: "bg-error-container/20 text-on-error-container",
   },
 };
 
@@ -76,6 +84,7 @@ export function DeviceHeading({ heading, name }: { heading: string; name: string
  */
 export function RowText({
   title,
+  strikethrough = false,
   badges,
   description,
   folder,
@@ -83,6 +92,7 @@ export function RowText({
   children,
 }: {
   title: string;
+  strikethrough?: boolean;
   badges?: ReactNode;
   description?: string;
   folder?: string | null;
@@ -93,7 +103,14 @@ export function RowText({
   return (
     <span className="block min-w-0 flex-1">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0 break-words text-sm font-medium leading-snug text-on-surface">
+        <span
+          className={[
+            "min-w-0 break-words text-sm font-medium leading-snug text-on-surface",
+            strikethrough ? "line-through" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
           {title}
         </span>
         {badges}

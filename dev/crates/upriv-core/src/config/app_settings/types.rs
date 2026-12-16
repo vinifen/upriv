@@ -101,7 +101,7 @@ pub struct UiSettings {
     /// Close now asks first. Default true.
     #[serde(default = "default_true")]
     pub lifecycle_confirm_close_now: bool,
-    /// Stop on a vault row needs a second click. Default true.
+    /// Stop everywhere needs a second press. Default true.
     #[serde(default = "default_true")]
     pub lifecycle_confirm_stop: bool,
     /// Lock on a vault row needs a second click. Default false. Unlock opens

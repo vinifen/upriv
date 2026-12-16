@@ -7,10 +7,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::registry::DeviceRegistry;
-#[cfg(test)]
-use crate::config::tolerant::FileRead;
 use crate::config::tolerant::{
-    read_toml_or_quarantine, settings_file_text, FileKind, FileShape, Fixes,
+    read_toml_or_quarantine, read_toml_readonly, settings_file_text, FileKind, FileRead, FileShape,
+    Fixes,
 };
 use crate::error::{Result, UprivError};
 use crate::folder_list::backup::AppBackupFolders;
@@ -135,6 +134,15 @@ pub(super) fn read_settings_or_quarantine(path: &Path) -> Result<Option<AppSetti
     Ok(read_toml_or_quarantine::<SettingsToml>(path, None)?.map(SettingsToml::into_settings))
 }
 
+/// Strictly read-only read of `.upriv/settings.toml` at `root`. Never
+/// quarantines, writes, logs, or updates `too_new`.
+pub(crate) fn read_settings_readonly(root: &Path) -> Result<Option<AppSettings>> {
+    match read_toml_readonly::<SettingsToml>(&root.join(DATA_FOLDER_SETTINGS_REL))? {
+        FileRead::Read(file) => Ok(Some(file.into_settings())),
+        FileRead::Missing | FileRead::Unparsed(_) => Ok(None),
+    }
+}
+
 /// Read `settings.toml` text (no disk access).
 #[cfg(test)]
 pub(crate) fn parse_settings_text(raw: &str) -> Result<FileRead<AppSettings>> {
@@ -173,7 +181,7 @@ pub(super) struct UiToml {
     pub(super) lifecycle_keep_open_on_wake: bool,
     /// Close now asks first. Default true.
     pub(super) lifecycle_confirm_close_now: bool,
-    /// Stop on a vault row needs a second click. Default true.
+    /// Stop everywhere needs a second press. Default true.
     pub(super) lifecycle_confirm_stop: bool,
     /// Lock on a vault row needs a second click. Default false.
     pub(super) lifecycle_confirm_lock: bool,
@@ -474,7 +482,7 @@ last_opened_vault = "kept"
         assert!(settings.ui.vault_list_show_drag);
         assert!(settings.ui.vault_list_allow_drag_into_group);
         // Omitted lifecycle prefs default false, except the Close now question
-        // and the second click on a row's Stop.
+        // and the second press on Stop.
         assert!(!settings.ui.lifecycle_close_modal_on_submit);
         assert!(!settings.ui.lifecycle_open_file_manager_on_open);
         assert!(!settings.ui.lifecycle_keep_open_on_wake);

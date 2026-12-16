@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  DATA_FOLDER_ERROR_CODES,
   JOB_ERROR_CODES,
   RpcError,
   createDefaultAppSettings,
@@ -41,6 +42,9 @@ const rpc = vi.hoisted(() => ({
   rpcFolderPathPreview: vi.fn(),
   rpcAppSettingsSave: vi.fn(),
   rpcDataFolderApply: vi.fn(),
+  rpcDataFolderBackupTrees: vi.fn(),
+  rpcDataFolderDelete: vi.fn(),
+  rpcDataFolderDeleteProbe: vi.fn(),
   rpcDataFolderList: vi.fn(),
   rpcDataFolderSearch: vi.fn(),
   rpcDataFolderStatus: vi.fn(),
@@ -128,6 +132,68 @@ beforeEach(() => {
   rpc.rpcAppSettingsSave.mockResolvedValue({ wrote: true, unchangedVaults: [], keptFolders: [] });
   rpc.rpcDataFolderStatus.mockResolvedValue({ state: "ok", content: "valid", details: null });
   rpc.rpcDataFolderSearch.mockResolvedValue({ found: false, switch: null, ended: [] });
+});
+
+describe("deleting a data folder on the phone", () => {
+  const request = {
+    confirmation: "target-id",
+    row: null,
+    mode: "keys",
+    outsideBackups: false,
+    job: "delete",
+  } as const;
+  it("refuses Default when a row owns the root", async () => {
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    for (const attempt of [
+      () => dataFolder.deleteProbe(null),
+      () => dataFolder.deleteDataFolder(request),
+    ]) {
+      await expect(attempt()).rejects.toMatchObject({ code: DATA_FOLDER_ERROR_CODES.UNAVAILABLE });
+    }
+    expect(state.root).toBe(ROW);
+    expect(rpc.rpcDataFolderDeleteProbe).not.toHaveBeenCalled();
+    expect(rpc.rpcDataFolderDelete).not.toHaveBeenCalled();
+  });
+  it("temporarily mounts Documents at setup and restores the root even on failure", async () => {
+    const { dataFolder } = await services();
+    rpc.rpcDataFolderDeleteProbe.mockImplementationOnce(async () => {
+      expect(state.root).toBe(DOCUMENTS);
+      return { inUse: false };
+    });
+    await dataFolder.deleteProbe(null);
+    expect(state.root).toBeNull();
+    rpc.rpcDataFolderDelete.mockRejectedValueOnce(new Error("busy"));
+    await expect(dataFolder.deleteDataFolder(request)).rejects.toThrow("busy");
+    expect(state.root).toBeNull();
+    expect(rpc.rpcDataFolderBackupTrees).not.toHaveBeenCalled();
+  });
+  it("mounts outside trees before deletion and refreshes references before releasing a deleted row", async () => {
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    vi.clearAllMocks();
+    rpc.rpcDataFolderBackupTrees.mockResolvedValueOnce([PICKED, "/local"]);
+    rpc.rpcDataFolderDelete.mockResolvedValueOnce({
+      inUse: true,
+      outsideKept: false,
+      plainKept: 0,
+    });
+    rpc.rpcDeviceTrees.mockResolvedValueOnce([]);
+    await dataFolder.deleteDataFolder({ ...request, row: 1, rowPath: ROW, outsideBackups: true });
+    expect(rpc.rpcDataFolderBackupTrees).toHaveBeenCalledWith(1);
+    expect(bridge.mountTree.mock.calls).toEqual([[ROW], [PICKED]]);
+    expect(bridge.safReleaseImportTree).toHaveBeenCalledWith(ROW);
+    const order = [
+      bridge.mountTree,
+      rpc.rpcDataFolderDelete,
+      bridge.unmountSafRoot,
+      rpc.rpcDeviceTrees,
+      bridge.unmountTree,
+      bridge.safReleaseImportTree,
+    ].map((fn) => fn.mock.invocationCallOrder.at(-1));
+    expect(order).not.toContain(undefined);
+    expect(order).toEqual([...order].sort((a, b) => a! - b!));
+  });
 });
 
 describe("the phone's data folder", () => {

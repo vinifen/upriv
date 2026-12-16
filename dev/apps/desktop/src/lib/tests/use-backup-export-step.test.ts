@@ -32,7 +32,7 @@ interface Props {
 }
 
 function setup(folder: BackupExportFolder, overrides: Partial<Props> = {}) {
-  const onStart = vi.fn<(keys: readonly string[], destDir: string) => void>();
+  const onStart = vi.fn<(keys: readonly string[], destDir: string, folderLists: boolean) => void>();
   const onBusy = vi.fn();
   const initialProps: Props = { folder, open: true, listed: LISTED, busy: false, ...overrides };
   const view = renderHook((props: Props) => useBackupExportStep({ ...props, onBusy, onStart }), {
@@ -51,7 +51,7 @@ describe("useBackupExportStep", () => {
     expect(field.chooseIfMissing).toHaveBeenCalledOnce();
 
     act(() => field.answer("/media/usb"));
-    expect(onStart).toHaveBeenCalledWith([KEY], "/media/usb");
+    expect(onStart).toHaveBeenCalledWith([KEY], "/media/usb", false);
     expect(result.current.keys).toBeNull();
   });
 
@@ -73,8 +73,22 @@ describe("useBackupExportStep", () => {
     expect(result.current.keys).toEqual([KEY, OTHER]);
 
     act(() => result.current.confirm());
-    expect(onStart).toHaveBeenCalledWith([KEY, OTHER], "/media/My Copies");
+    expect(onStart).toHaveBeenCalledWith([KEY, OTHER], "/media/My Copies", false);
     expect(result.current.keys).toBeNull();
+  });
+
+  it("starts each step with the folder lists off and passes the switch on to the export", () => {
+    const field = fieldWith("/media/usb");
+    const { result, onStart } = setup(field.folder);
+
+    act(() => result.current.begin([KEY]));
+    expect(result.current.folderLists).toBe(false);
+    act(() => result.current.setFolderLists(true));
+    act(() => result.current.confirm());
+    expect(onStart).toHaveBeenCalledWith([KEY], "/media/usb", true);
+
+    act(() => result.current.begin([KEY]));
+    expect(result.current.folderLists).toBe(false);
   });
 
   it("starts from the field's own Choose folder", () => {
@@ -83,7 +97,7 @@ describe("useBackupExportStep", () => {
 
     act(() => result.current.begin([KEY]));
     act(() => result.current.picked("/media/other"));
-    expect(onStart).toHaveBeenCalledWith([KEY], "/media/other");
+    expect(onStart).toHaveBeenCalledWith([KEY], "/media/other", false);
   });
 
   it("does not confirm a folder that is missing, relative, or still being picked", () => {
@@ -128,6 +142,17 @@ describe("useBackupExportStep", () => {
     expect(result.current.keys).toBeNull();
     expect(field.folder.cancelPick).toHaveBeenCalled();
     act(() => result.current.confirm());
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late picker answer after a chosen backup disappears", () => {
+    const field = fieldWith("");
+    const { result, rerender, initialProps, onStart } = setup(field.folder);
+
+    act(() => result.current.begin([KEY]));
+    rerender({ ...initialProps, listed: [OTHER] });
+    expect(field.folder.cancelPick).toHaveBeenCalledOnce();
+    act(() => field.answer("/media/usb"));
     expect(onStart).not.toHaveBeenCalled();
   });
 

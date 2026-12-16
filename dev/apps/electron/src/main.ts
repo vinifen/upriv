@@ -307,22 +307,25 @@ async function showQuitClosing(now: boolean): Promise<void> {
   });
 }
 
+/** Last UI locale observed from settings so quit dialogs keep the language during in-use delete or Gate. */
+let lastKnownLocale = "en";
+
 async function readUiLocale(): Promise<string> {
-  if (!daemon?.alive) return "en";
+  if (!daemon?.alive) return lastKnownLocale;
   try {
     const raw = await daemonRpc(daemon, "app_settings_get", {}, QUIT_PROBE_TIMEOUT_MS);
-    if (typeof raw !== "object" || raw === null) return "en";
-    const settings = (raw as { settings?: { ui?: { locale?: unknown } } }).settings;
-    const locale = settings?.ui?.locale;
-    return typeof locale === "string" && locale.trim() ? locale.trim() : "en";
+    rememberSettingsLocale(raw);
   } catch {
-    return "en";
+    // A delete can remove the settings while the quit dialog is opening.
   }
+  return lastKnownLocale;
 }
 
 /**
  * A vault is open or closing. A daemon that does not answer in time may still
- * hold one, so the quit asks rather than closing without a word.
+ * hold one, so the quit asks rather than closing without a word. When the data
+ * folder is gone or mid-delete (`data_folder_not_found` / `data_folder_deleting`),
+ * no vault session is open.
  */
 async function anyVaultSessionOpen(): Promise<boolean> {
   if (!daemon?.alive) return false;
@@ -336,7 +339,14 @@ async function anyVaultSessionOpen(): Promise<boolean> {
       const session = (item as { session?: unknown }).session;
       return session === "open" || session === "closing";
     });
-  } catch {
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (code === "data_folder_not_found" || code === "data_folder_deleting") {
+      return false;
+    }
     return true;
   }
 }
@@ -688,7 +698,19 @@ async function handleInvoke(
   else if (ended) mediaStreams.closeVault(ended.vaultId);
 
   const activeDaemon = await ensureDaemon();
-  return daemonRpc(activeDaemon, method, params, finiteTimeoutMs(timeoutMs));
+  const result = await daemonRpc(activeDaemon, method, params, finiteTimeoutMs(timeoutMs));
+  if (method === "app_settings_get") rememberSettingsLocale(result);
+  if (method === "app_settings_save") rememberSettingsLocale(params);
+  return result;
+}
+
+function rememberSettingsLocale(result: unknown): void {
+  if (typeof result !== "object" || result === null) return;
+  const envelope = result as { onDisk?: unknown; settings?: { ui?: { locale?: unknown } } };
+  const locale = envelope.settings?.ui?.locale;
+  if (typeof locale === "string" && locale.trim() && envelope.onDisk !== false) {
+    lastKnownLocale = locale.trim();
+  }
 }
 
 /**

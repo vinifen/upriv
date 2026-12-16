@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import { errorDisplayI18nKey } from "../../errors";
 import { resolveVaultListStatus, type VaultRow } from "../../vault/types";
-import { dataFolderCanExport, dataFolderExportPending } from "../canExport";
+import {
+  dataFolderCanDeleteInUse,
+  dataFolderCanExport,
+  dataFolderExportPending,
+} from "../canExport";
 import { DATA_FOLDER_EXPORT_ERROR_CODES } from "../errors";
 
 function row(id: string, session: VaultRow["session"] = null): VaultRow {
@@ -34,6 +38,29 @@ describe("dataFolderCanExport", () => {
 
   it("refuses a second export", () => {
     expect(dataFolderCanExport([row("a")], { dataFolderExporting: true })).toBe(false);
+  });
+});
+
+describe("dataFolderCanDeleteInUse", () => {
+  it("allows closed vaults, vaults in recovery, and an empty data folder", () => {
+    expect(dataFolderCanDeleteInUse([row("a"), row("b", "recovery")])).toBe(true);
+    expect(dataFolderCanDeleteInUse([])).toBe(true);
+  });
+
+  it("refuses open, closing, importing, deleting, or busy vaults", () => {
+    expect(dataFolderCanDeleteInUse([row("a", "open")])).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a", "closing")])).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a", "importing")])).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a")], { deletingVaultIds: ["a"] })).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a")], { deletingBackupsVaultIds: ["a"] })).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a")], { dataFolderExporting: true })).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a")], undefined, { fileManagerImporting: true })).toBe(
+      false,
+    );
+    expect(dataFolderCanDeleteInUse([row("a")], undefined, { deleteQueueBusy: true })).toBe(false);
+    expect(dataFolderCanDeleteInUse([row("a")], undefined, { dataFolderDeleting: true })).toBe(
+      false,
+    );
   });
 });
 

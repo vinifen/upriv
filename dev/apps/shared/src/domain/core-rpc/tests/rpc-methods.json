@@ -99,6 +99,8 @@
     "backup_write",
     "backup_export",
     "data_folder_export",
+    "data_folder_delete_probe",
+    "data_folder_delete",
     "job_status",
     "job_stop",
     "job_skip_backup",
@@ -107,6 +109,7 @@
   "mobileOnly": [
     "device_identity_set",
     "device_trees",
+    "data_folder_backup_trees",
     "vault_ingest_open",
     "vault_discard_import"
   ],

@@ -164,9 +164,12 @@ export function releaseContentJob(tree: ContentImportTree): void {
   safReleaseImportTree(tree.directoryUri);
 }
 
-/** True while create still needs this listing or its cache copy. */
+/**
+ * True while create still needs this listing (one still running included,
+ * which the create's claim waits for) or its cache copy.
+ */
 export function retainsPendingImport(path: string): boolean {
-  return hasContentTree(path) || retainsImportCache(path);
+  return pendingListings.has(path.trim()) || hasContentTree(path) || retainsImportCache(path);
 }
 
 /** Release a cancelled pick: listing permission, then one cache copy. */

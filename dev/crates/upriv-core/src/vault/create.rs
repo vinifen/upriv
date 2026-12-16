@@ -8,8 +8,8 @@ use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::{
-    ensure_data_folder_export_idle, with_unlock_lock, with_vault_dir_lock,
-    with_vault_registry_lock, Job, JobKind, PreparingGuard,
+    ensure_data_folder_idle, with_unlock_lock, with_vault_dir_lock, with_vault_registry_lock, Job,
+    JobKind, PreparingGuard,
 };
 use crate::store::{
     content_hash_hex, create_seeded_store_with_trust, index_file_hash, open_store, probe_kdf_cost,
@@ -203,7 +203,7 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
 
 pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<PreparingGuard> {
     with_vault_registry_lock(|| {
-        ensure_data_folder_export_idle(root.root())?;
+        ensure_data_folder_idle(root.root())?;
         with_vault_dir_lock(dest, || match crate::host_fs::create_dir_private(dest) {
             Ok(()) => Ok(()),
             Err(error)

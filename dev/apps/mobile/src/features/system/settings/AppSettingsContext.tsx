@@ -26,7 +26,7 @@ import {
   type DeviceRegistry,
   type PasswordSettingsConfig,
 } from "@upriv/shared";
-import { DeviceNamesProvider } from "@upriv/shared/react";
+import { ConfirmStopContext, DeviceNamesProvider } from "@upriv/shared/react";
 import { useAppSettingsService, useServices } from "@/platform/services";
 import { I18nProvider } from "@/i18n";
 
@@ -65,6 +65,16 @@ interface AppSettingsContextValue {
    */
   adoptDataFolder: () => Promise<void>;
   reportDataFolderIntegrityFailure: (error: unknown) => Promise<void>;
+  /**
+   * Suspend mid-session integrity-failure handling while an in-use data folder
+   * delete runs, so background refreshes cannot trigger the Gate's search.
+   */
+  holdIntegrityReports: () => () => void;
+  /**
+   * Re-resolve the Gate after a data folder delete ends (with no "lost" toast).
+   * When `reset` is true (the folder in use), also resets prefs to defaults.
+   */
+  leaveDeletedDataFolder: (options: { reset: boolean }) => void;
   /** Latest settings including in-flight patch results (sync; bypasses React render lag). */
   getSettingsSnapshot: () => AppSettingsConfig;
   showHiddenVaultsSession: boolean;
@@ -94,6 +104,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const settingsRef = useRef(settings);
   const settingsOnDiskRef = useRef(settingsOnDisk);
   const persistChainRef = useRef(Promise.resolve());
+  const integrityHoldCountRef = useRef(0);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -175,6 +186,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const applyDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
+      if (integrityHoldCountRef.current > 0) return;
       if (isDataFolderGoneError(error)) {
         forgetDataFolderSession();
       }
@@ -195,9 +207,30 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const reportDataFolderIntegrityFailure = useCallback(
     async (error: unknown) => {
+      if (integrityHoldCountRef.current > 0) return;
       await applyDataFolderIntegrityFailure(error);
     },
     [applyDataFolderIntegrityFailure],
+  );
+
+  const holdIntegrityReports = useCallback(() => {
+    integrityHoldCountRef.current += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      integrityHoldCountRef.current = Math.max(0, integrityHoldCountRef.current - 1);
+    };
+  }, []);
+
+  const leaveDeletedDataFolder = useCallback(
+    ({ reset }: { reset: boolean }) => {
+      if (reset) {
+        forgetDataFolderSession();
+      }
+      setDataFolderEpoch((n) => n + 1);
+    },
+    [forgetDataFolderSession],
   );
 
   const enqueuePersist = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
@@ -315,6 +348,8 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       reloadSettings,
       adoptDataFolder,
       reportDataFolderIntegrityFailure,
+      holdIntegrityReports,
+      leaveDeletedDataFolder,
       getSettingsSnapshot,
       showHiddenVaultsSession,
       setShowHiddenVaultsSession,
@@ -332,6 +367,8 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       reloadSettings,
       adoptDataFolder,
       reportDataFolderIntegrityFailure,
+      holdIntegrityReports,
+      leaveDeletedDataFolder,
       getSettingsSnapshot,
       showHiddenVaultsSession,
       persistErrorSignal,
@@ -348,7 +385,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           activation={activation}
           onChange={setDeviceRegistry}
         >
-          {children}
+          <ConfirmStopContext.Provider value={settings.ui.lifecycle_confirm_stop}>
+            {children}
+          </ConfirmStopContext.Provider>
         </DeviceNamesProvider>
       </I18nProvider>
     </AppSettingsContext.Provider>

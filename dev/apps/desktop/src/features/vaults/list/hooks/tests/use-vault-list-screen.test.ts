@@ -143,6 +143,19 @@ vi.mock("@/lib/runningWork", () => ({ publishRunningWork: mocks.publishRunningWo
 vi.mock("../useQuitCloseProgress", () => ({ useQuitCloseProgress: () => mocks.quitClose }));
 vi.mock("@upriv/shared/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@upriv/shared/react")>()),
+  useDataFolderDelete: () => ({
+    running: null,
+    waiting: [],
+    busy: false,
+    failure: null,
+    acknowledgingFailure: false,
+    deleteNowOffered: false,
+    enqueue: () => false,
+    cancelQueued: () => {},
+    deleteNow: () => {},
+    acknowledgeFailure: async () => {},
+    subscribeFinished: () => () => {},
+  }),
   useFileManagerSelector: <T>(select: (state: never) => T) =>
     select({ entries: {}, maximizedVaultId: null } as never),
 }));

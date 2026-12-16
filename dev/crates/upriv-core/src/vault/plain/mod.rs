@@ -50,7 +50,13 @@ use crate::session::{is_vault_closing_at, with_open_session, Job};
 use crate::store::{from_ui_path, is_reserved_logical, parent_logical, VaultPlainFiles};
 
 pub(crate) use dest::{plain_destination, preview_place};
-pub use leftover::{plain_leftover, remove_plain_leftover, PlainLeftover, PlainWipe};
+pub(crate) use leftover::{
+    inspect_plain_for_data_folder_delete, wipe_plain_for_data_folder_delete, PlainVaultInfo,
+};
+pub use leftover::{
+    plain_leftover, remove_plain_leftover, PlainKeptReason, PlainKeptWarning, PlainLeftover,
+    PlainWipe,
+};
 pub(crate) use residue::purge_recent_async;
 pub use volume::PlainFolderClass;
 pub use worker::{set_plain_observer, PlainObserver};

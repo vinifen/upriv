@@ -34,8 +34,10 @@ pub struct DataFolderBootstrapPrefs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataFolderContent {
-    /// A data folder: `.upriv` is a folder, or a link to one.
+    /// A data folder: `.upriv` is a folder, or a link to one, with no delete mark.
     Valid,
+    /// `.upriv` is a folder whose delete started (`.upriv/deleting.json`).
+    Deleting,
     /// No `.upriv` yet: choosing the folder makes one.
     Empty,
     /// An entry named `.upriv` that is not a folder: not Upriv's, so it is
@@ -49,6 +51,7 @@ impl DataFolderContent {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Valid => "valid",
+            Self::Deleting => "deleting",
             Self::Empty => "empty",
             Self::Unrecognized => "unrecognized",
             Self::Unreadable => "unreadable",
@@ -82,12 +85,21 @@ fn entry_kind_or_absent(path: &Path) -> Result<Option<crate::host_fs::EntryKind>
 /// A `.upriv` folder is listed as well: a phone's storage-access bridge
 /// answers a lookup from the documents it found before, and only a listing
 /// asks the provider again, so a `.upriv` removed outside Upriv reads as gone.
-fn content_of(dir: &Path) -> Result<DataFolderContent> {
+/// That same listing spots `.upriv/deleting.json` in one call.
+pub(crate) fn content_of(dir: &Path) -> Result<DataFolderContent> {
     let marker = dir.join(".upriv");
     Ok(match entry_kind_or_absent(&marker)? {
         None => DataFolderContent::Empty,
         Some(crate::host_fs::EntryKind::Dir) => match crate::host_fs::read_dir(&marker) {
-            Ok(_) => DataFolderContent::Valid,
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = entry?;
+                    if entry.file_name() == crate::vault::DELETING_MARK_FILE {
+                        return Ok(DataFolderContent::Deleting);
+                    }
+                }
+                DataFolderContent::Valid
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => DataFolderContent::Empty,
             Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
                 DataFolderContent::Unrecognized
@@ -116,13 +128,31 @@ pub fn inspect_data_folder_at(dir: impl AsRef<Path>) -> DataFolderContent {
     content_of(dir.as_ref()).unwrap_or(DataFolderContent::Unreadable)
 }
 
+/// The folders every data folder holds. `upriv-unlocked/` is made only when a
+/// vault opens into it: it must not appear as an unexplained folder.
+const STANDARD_DIRS: [&str; 3] = [".upriv/vaults", ".upriv/logs", ".upriv/runtime"];
+
 fn ensure_standard_dirs(dir: &Path) -> Result<()> {
-    // `upriv-unlocked/` is made only when a vault opens into it: it must not
-    // appear as an unexplained folder.
-    for relative in [".upriv/vaults", ".upriv/logs", ".upriv/runtime"] {
+    for relative in STANDARD_DIRS {
         crate::host_fs::create_dir_all_private(dir.join(relative))?;
     }
     Ok(())
+}
+
+/// Take back the data folder that [`open_or_initialize_data_folder`] made in
+/// `dir` when the work that made it then fails: its empty folders, its
+/// `settings.toml`, then `.upriv`. A folder that holds anything else stays,
+/// and so does everything above it.
+pub(crate) fn take_back_new_data_folder(dir: &Path) {
+    let gone = |relative: &str| match crate::host_fs::remove_dir(dir.join(relative)) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    if !STANDARD_DIRS.into_iter().all(gone) {
+        return;
+    }
+    let _ = crate::host_fs::remove_file(dir.join(DATA_FOLDER_SETTINGS_REL));
+    let _ = crate::host_fs::remove_dir(dir.join(".upriv"));
 }
 
 /// Result of [`open_or_initialize_data_folder`].
@@ -136,15 +166,16 @@ pub struct OpenedDataFolder {
 /// Open the data folder in `dir`, or make one there when it holds no
 /// `.upriv`. A data folder whose `settings.toml` is missing or quarantined
 /// gets its defaults, from `prefs`; one whose settings read is not written.
-/// An entry named `.upriv` that is not a folder is
-/// [`UprivError::DataFolderUnrecognized`], and nothing is written.
+/// A folder marked with `.upriv/deleting.json` is
+/// [`UprivError::DataFolderDeleting`], and an entry named `.upriv` that is not
+/// a folder is [`UprivError::DataFolderUnrecognized`]; neither writes anything.
 pub fn open_or_initialize_data_folder(
     dir: impl AsRef<Path>,
     prefs: Option<&DataFolderBootstrapPrefs>,
 ) -> Result<OpenedDataFolder> {
     let dir = dir.as_ref();
-    match entry_kind_or_absent(&dir.join(".upriv"))? {
-        Some(crate::host_fs::EntryKind::Dir) => {
+    match content_of(dir)? {
+        DataFolderContent::Valid => {
             ensure_standard_dirs(dir)?;
             let root = DataFolder::discover(dir)?;
             crate::config::write_missing_settings(root.root(), prefs)?;
@@ -153,11 +184,17 @@ pub fn open_or_initialize_data_folder(
                 created: false,
             })
         }
-        None => Ok(OpenedDataFolder {
+        DataFolderContent::Deleting => Err(UprivError::DataFolderDeleting(dir.join(".upriv"))),
+        DataFolderContent::Empty => Ok(OpenedDataFolder {
             root: initialize_data_folder_with_bootstrap(dir, prefs)?,
             created: true,
         }),
-        Some(_) => Err(UprivError::DataFolderUnrecognized(dir.join(".upriv"))),
+        DataFolderContent::Unrecognized => {
+            Err(UprivError::DataFolderUnrecognized(dir.join(".upriv")))
+        }
+        DataFolderContent::Unreadable => Err(UprivError::Io(std::io::Error::other(
+            "data folder is unreadable",
+        ))),
     }
 }
 
@@ -169,16 +206,23 @@ pub fn initialize_data_folder(dir: impl AsRef<Path>) -> Result<DataFolder> {
 
 /// Create the standard Upriv layout in `dir` and return the opened
 /// [`DataFolder`]. A `settings.toml` that is not there yet is written from
-/// `prefs`; one already there is not touched. An entry named `.upriv` that is
-/// not a folder is [`UprivError::DataFolderUnrecognized`], before anything is
+/// `prefs`; one already there is not touched. A marked folder is
+/// [`UprivError::DataFolderDeleting`] and an entry named `.upriv` that is not
+/// a folder is [`UprivError::DataFolderUnrecognized`], before anything is
 /// written.
 pub fn initialize_data_folder_with_bootstrap(
     dir: impl AsRef<Path>,
     prefs: Option<&DataFolderBootstrapPrefs>,
 ) -> Result<DataFolder> {
     let dir = dir.as_ref();
-    if content_of(dir)? == DataFolderContent::Unrecognized {
-        return Err(UprivError::DataFolderUnrecognized(dir.join(".upriv")));
+    match content_of(dir)? {
+        DataFolderContent::Deleting => {
+            return Err(UprivError::DataFolderDeleting(dir.join(".upriv")));
+        }
+        DataFolderContent::Unrecognized => {
+            return Err(UprivError::DataFolderUnrecognized(dir.join(".upriv")));
+        }
+        DataFolderContent::Valid | DataFolderContent::Empty | DataFolderContent::Unreadable => {}
     }
     crate::host_fs::create_dir_all(dir)?;
     // Only its owner may enter a new `.upriv`; one already there keeps its mode.
@@ -237,6 +281,22 @@ mod tests {
         write_settings(dir.path(), "[ui]\nlocale = \"es\"\n");
         initialize_data_folder(dir.path()).unwrap();
         assert_eq!(settings_text(dir.path()), "[ui]\nlocale = \"es\"\n");
+    }
+
+    #[test]
+    fn a_new_data_folder_is_taken_back_and_one_holding_more_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        initialize_data_folder(dir.path()).unwrap();
+        take_back_new_data_folder(dir.path());
+        assert!(!dir.path().join(".upriv").host_exists());
+        assert!(dir.path().host_is_dir());
+
+        initialize_data_folder(dir.path()).unwrap();
+        let vault = dir.path().join(".upriv/vaults/notes");
+        crate::host_fs::create_dir_all(&vault).unwrap();
+        take_back_new_data_folder(dir.path());
+        assert!(vault.host_is_dir());
+        assert!(dir.path().join(DATA_FOLDER_SETTINGS_REL).host_is_file());
     }
 
     #[cfg(unix)]

@@ -38,6 +38,30 @@
   height: 100%;
 }
 
+/* Links sit above the text, so a click on one opens it instead of starting a selection. */
+.upriv-pdf-links {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.upriv-pdf-links > a {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.upriv-pdf-links > a:hover {
+  background: rgb(0 90 200 / 0.12);
+}
+
+.upriv-pdf-links > a:focus-visible {
+  outline: 2px solid rgb(0 90 200 / 0.8);
+  outline-offset: 1px;
+}
+
 .upriv-pdf-page .textLayer {
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));

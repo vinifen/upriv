@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseDataFolderStatus } from "../status";
-import { dataFolderVolumeWarning } from "../statusText";
+import { dataFolderStatusLine, dataFolderVolumeWarning } from "../statusText";
 
 describe("dataFolderStatus volume classification", () => {
   it("parses known folder volume classes and drops unknown values", () => {
@@ -26,6 +26,11 @@ describe("dataFolderStatus volume classification", () => {
     expect(parseDataFolderStatus({ state: "ok", content: "unrecognized" }).content).toBe(
       "unrecognized",
     );
+    expect(parseDataFolderStatus({ state: "ok", content: "deleting" }).content).toBe("deleting");
+    expect(parseDataFolderStatus({ state: "deleting", content: null }).state).toBe("deleting");
+    expect(
+      dataFolderStatusLine({ state: "ok", content: "deleting", details: null }, (key) => key),
+    ).toEqual({ tone: "problem", text: "folder_list.data_folder.deleting" });
     expect(parseDataFolderStatus({ state: "ok", content: "broken" }).content).toBeNull();
   });
 

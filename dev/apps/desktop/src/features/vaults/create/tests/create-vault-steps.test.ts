@@ -260,10 +260,31 @@ describe("the import switches", () => {
     expect(screen.queryByLabelText("vault.create.keep_settings")).toBeNull();
   });
 
+  it("offers the folder lists off on a .7z, and holds them off while its settings stay out", () => {
+    const onChange = show("source", sevenZip());
+    expect(switchOn("vault.create.keep_folder_lists")).toBe(false);
+    fireEvent.click(input("vault.create.keep_folder_lists"));
+    expect(onChange).toHaveBeenCalledWith({ importKeepFolderLists: true });
+    cleanup();
+
+    show("source", sevenZip({ importKeepSettings: false, importKeepFolderLists: true }));
+    expect(switchOn("vault.create.keep_folder_lists")).toBe(false);
+    expect(isDisabled("vault.create.keep_folder_lists")).toBe(true);
+  });
+
+  it("offers the folder lists on an encrypted vault zip only when it carries some", () => {
+    show(
+      "source",
+      sevenZip({ importFileName: "Notes.zip", zipLayout: "store", importCarriesFolderLists: true }),
+    );
+    expect(switchOn("vault.create.keep_folder_lists")).toBe(false);
+  });
+
   it("offers nothing on an encrypted vault zip", () => {
     show("source", sevenZip({ importFileName: "Notes.zip", zipLayout: "store" }));
     expect(screen.queryByLabelText("vault.create.keep_workspace")).toBeNull();
     expect(screen.queryByLabelText("vault.create.keep_settings")).toBeNull();
+    expect(screen.queryByLabelText("vault.create.keep_folder_lists")).toBeNull();
   });
 });
 

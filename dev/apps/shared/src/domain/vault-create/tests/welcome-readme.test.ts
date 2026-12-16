@@ -100,6 +100,32 @@ describe("buildVaultWelcomeFiles", () => {
     expect(welcome?.readme).not.toContain("{read}");
   });
 
+  it("covers the file manager, the unlocked folder, and backups with every value filled in", () => {
+    for (const [locale, catalog] of [
+      ["en", en],
+      ["pt-BR", ptBR],
+      ["es", es],
+    ] as const) {
+      const readme =
+        buildVaultWelcomeFiles(scratch, { t: translator(catalog), locale, now: NOW })?.readme ?? "";
+      for (const heading of [
+        "vault.welcome_readme.features_heading",
+        "vault.welcome_readme.unlocked_heading",
+        "vault.welcome_readme.backups_heading",
+        "vault.welcome_readme.tips_heading",
+      ] as const) {
+        expect(readme).toContain(`## ${catalog[heading]}`);
+      }
+      expect(readme).toContain(
+        `**${catalog["modal.settings.field.unlocked_folder.when_encrypted"]}**`,
+      );
+      expect(readme).toContain(`**${catalog["modal.settings.field.backup.enabled"]}**`);
+      expect(readme).toContain(`**${catalog["action.backups"]}**`);
+      expect(readme).not.toMatch(/\{[a-z_]+\}/);
+      expect(readme).not.toContain("vault.welcome_readme.");
+    }
+  });
+
   it("shows an unlabeled and a labeled hidden block in each language", () => {
     for (const [locale, catalog] of [
       ["en", en],

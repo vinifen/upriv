@@ -25,6 +25,7 @@ export function useVaultListModals(
   const [systemInfoOpen, setSystemInfoOpen] = useState(false);
   const [vaultInfoVaultId, setVaultInfoVaultId] = useState<string | null>(null);
   const [deleteVaultId, setDeleteVaultId] = useState<string | null>(null);
+  const [resetWorkspaceVaultId, setResetWorkspaceVaultId] = useState<string | null>(null);
   const [createVaultOpen, setCreateVaultOpen] = useState(false);
   const [createVaultInitialDraft, setCreateVaultInitialDraft] = useState<CreateVaultDraft | null>(
     null,
@@ -85,6 +86,11 @@ export function useVaultListModals(
   const deleteVault = useMemo(
     () => vaults.find((vault) => vault.id === deleteVaultId) ?? null,
     [vaults, deleteVaultId],
+  );
+
+  const resetWorkspaceVault = useMemo(
+    () => vaults.find((vault) => vault.id === resetWorkspaceVaultId) ?? null,
+    [vaults, resetWorkspaceVaultId],
   );
 
   const closeCreateVault = () => {
@@ -165,6 +171,9 @@ export function useVaultListModals(
     deleteVaultId,
     setDeleteVaultId,
     deleteVault,
+    resetWorkspaceVaultId,
+    setResetWorkspaceVaultId,
+    resetWorkspaceVault,
     createVaultOpen,
     setCreateVaultOpen,
     createVaultInitialDraft,

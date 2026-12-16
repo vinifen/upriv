@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dataFolderGate, DATA_FOLDER_CHOICE_GATE_IDLE } from "../dataFolderIntent";
 
-const ok = (content: "valid" | "unrecognized" | "empty" | "unreadable") => ({
+const ok = (content: "valid" | "unrecognized" | "empty" | "unreadable" | "deleting") => ({
   state: "ok" as const,
   content,
   details: null,
@@ -40,6 +40,11 @@ describe("dataFolderGate", () => {
       blocksPrimary: true,
       attention: true,
       problem: "modal.data_folder_setup.error_io",
+    });
+    expect(dataFolderGate({ switching: true, status: ok("deleting") })).toEqual({
+      blocksPrimary: true,
+      attention: true,
+      problem: "modal.data_folder_setup.error_deleting",
     });
   });
 

@@ -222,6 +222,10 @@ export const CORE_RPC_COMMANDS = {
    * must be closed or in recovery; they stay held until the zip is written.
    */
   DATA_FOLDER_EXPORT: "data_folder_export",
+  /** Strictly read-only summary of a data folder (or Default) for Delete data folder. */
+  DATA_FOLDER_DELETE_PROBE: "data_folder_delete_probe",
+  /** A job on the delete lane: remove a whole `.upriv` with the chosen mode. */
+  DATA_FOLDER_DELETE: "data_folder_delete",
   /**
    * Bytes done by the job a `vault_export`, `backup_write`, `backup_export`, or
    * `data_folder_export` request names, or `running: false`. Light; polled.
@@ -257,6 +261,8 @@ export const MOBILE_ONLY_RPC_COMMANDS = {
   DEVICE_IDENTITY_SET: "device_identity_set",
   /** The storage-access trees this phone's rows name, for Kotlin to mount. */
   DEVICE_TREES: "device_trees",
+  /** The backup SAF trees recorded in a target data folder, for deleting its outside backups on Android. */
+  DATA_FOLDER_BACKUP_TREES: "data_folder_backup_trees",
   /** Unlock a just-created vault for streaming. Does not mount a file manager. */
   VAULT_INGEST_OPEN: "vault_ingest_open",
   /** Drop a failed import session and delete the vault. No close backup. */

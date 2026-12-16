@@ -19,5 +19,6 @@ export const desktopBackupService: BackupService = {
   confirmFolder: rpcBackupFolderConfirm,
   forgetFolder: (vaultId, folder) => rpcBackupFolderForget(vaultId, folder),
   saveNow: (vaultId, job) => rpcBackupWrite(vaultId, job),
-  exportTo: (vaultId, keys, destDir, job) => rpcBackupExport(vaultId, keys, destDir, job),
+  exportTo: (vaultId, keys, folderLists, destDir, job) =>
+    rpcBackupExport(vaultId, keys, folderLists, destDir, job),
 };

@@ -30,6 +30,8 @@ export interface DeleteQueueEvents {
 export interface DeleteQueueOptions {
   /** From the quit on: nothing more starts, and the waiting deletes go. */
   paused: boolean;
+  /** True while a data folder delete runs: queued vault and backup deletes wait until it ends. */
+  blocked?: boolean;
   /** Bumped when the data folder is lost: the waiting deletes, which name its vaults, go. */
   dataFolderEpoch: number;
 }
@@ -57,7 +59,7 @@ export function useDeleteQueue(
   backupService: Pick<BackupService, "deleteBackups">,
   jobs: JobService,
   events: DeleteQueueEvents,
-  { paused, dataFolderEpoch }: DeleteQueueOptions,
+  { paused, blocked = false, dataFolderEpoch }: DeleteQueueOptions,
 ) {
   const eventsRef = useRef(events);
   eventsRef.current = events;
@@ -114,18 +116,18 @@ export function useDeleteQueue(
     [backupService, vaultService],
   );
 
-  // The next delete starts once no job runs. `useCoreJob` reports how a job
-  // ended before it lets go of it, so this never starts one from inside
-  // those reports.
+  // The next delete starts once no job runs and nothing holds the delete lane.
+  // `useCoreJob` reports how a job ended before it lets go of it, so this never
+  // starts one from inside those reports.
   useEffect(() => {
-    if (job || paused) return;
+    if (job || paused || blocked) return;
     const next = waiting[0];
     if (!next) return;
     const { id, ...item } = next;
     if (!start(item, (jobId) => run(item, jobId))) return;
     startedRef.current = item;
     setWaiting(waitingRef.current.filter((one) => one.id !== id));
-  }, [job, paused, run, setWaiting, start, waiting]);
+  }, [blocked, job, paused, run, setWaiting, start, waiting]);
 
   useEffect(() => {
     if (paused) setWaiting([]);

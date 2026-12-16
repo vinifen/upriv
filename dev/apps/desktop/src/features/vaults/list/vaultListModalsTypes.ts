@@ -52,6 +52,10 @@ export interface VaultListModalsHandle {
   deleteVaultId: string | null;
   setDeleteVaultId: (id: string | null) => void;
   deleteVault: VaultListItem | null;
+  /** The vault whose Reset workspace window is open. */
+  resetWorkspaceVaultId: string | null;
+  setResetWorkspaceVaultId: (id: string | null) => void;
+  resetWorkspaceVault: VaultListItem | null;
   createVaultOpen: boolean;
   setCreateVaultOpen: (open: boolean) => void;
   createVaultInitialDraft: CreateVaultDraft | null;

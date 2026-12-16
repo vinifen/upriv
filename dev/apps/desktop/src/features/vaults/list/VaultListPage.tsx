@@ -21,6 +21,7 @@ import { VaultGroupsModal } from "./modals/VaultGroupsModal";
 import { ExportVaultModal } from "./modals/ExportVaultModal";
 import { ImportIntoVaultModal } from "./modals/ImportIntoVaultModal";
 import { DeleteNowModal } from "@/components/DeleteNowModal";
+import { ResetWorkspaceModal } from "./modals/ResetWorkspaceModal";
 import { VaultDeleteModal } from "./modals/VaultDeleteModal";
 import { VaultList } from "./row/VaultList";
 import { VaultListTooNewNotices } from "./VaultListTooNewNotices";
@@ -59,6 +60,7 @@ export function VaultListPage() {
     systemInfo,
     vaultInfo,
     deleteVault,
+    resetWorkspace,
     createVault,
     importDrop,
     importInto,
@@ -103,6 +105,7 @@ export function VaultListPage() {
           onOpenVaultInfo={list.onOpenVaultInfo}
           onOpenSettings={list.onOpenSettings}
           onOpenDelete={list.onOpenDelete}
+          onOpenResetWorkspace={list.onOpenResetWorkspace}
           onOpenGroupSettings={list.onOpenGroupSettings}
           onOpenGroupDelete={list.onOpenGroupDelete}
           onToggleGroupCollapsed={list.onToggleGroupCollapsed}
@@ -164,6 +167,12 @@ export function VaultListPage() {
         onClose={deleteVault.onClose}
         onDelete={deleteVault.onDelete}
         onCancel={deleteVault.onCancel}
+      />
+      <ResetWorkspaceModal
+        vault={resetWorkspace.vault}
+        pipelineListStatus={list.pipelineListStatus}
+        onClose={resetWorkspace.onClose}
+        onReset={resetWorkspace.onReset}
       />
       <DeleteNowModal {...list.deleteNow} />
       <ImportIntoVaultModal
@@ -258,6 +267,7 @@ export function VaultListPage() {
         vaultActivityBlocksChange={
           !appConfigEditAllowed("data_folder", list.vaults, list.pipelineListStatus)
         }
+        canDeleteInUse={dataFolder.canDeleteInUse}
         exportControls={dataFolder.exportControls}
         onNotice={appSettings.onNotice}
       />

@@ -314,7 +314,7 @@ fn release_vault(root: &DataFolder, vault_id: &str) -> Result<()> {
 /// `config.toml` a crash left aside whole; what opens each zip in
 /// `backups/`; nothing in any other file. `config.toml` itself loses only its
 /// name, in every mode ([`mark_deleting`]).
-fn vault_reach<'a>(
+pub(crate) fn vault_reach<'a>(
     vault_dir: &Path,
     list: Option<&'a PositionsList>,
 ) -> impl Fn(&Path) -> Reach<'a> {
@@ -360,6 +360,73 @@ fn vault_reach<'a>(
     }
 }
 
+/// Erase every file of `vault_dir` (except `config.toml`) and its `outside`
+/// backup zips in the delete order, inside one pass of [`Eraser::passes`].
+/// Appends outside folders that kept a zip to `kept`. Shared by Delete vault
+/// and Delete data folder.
+pub(crate) fn erase_vault_files<'a>(
+    eraser: &mut Eraser<'_>,
+    vault_dir: &Path,
+    reach: &impl Fn(&Path) -> Reach<'a>,
+    mode: DeleteMode,
+    outside: &OutsideZips,
+    kept: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let store = vault_dir.join(STORE_DIR_NAME);
+    let config = vault_config_path(vault_dir);
+    let persistence = persistence_path(vault_dir);
+    let firsts = [
+        store.join(DATA_DIR_NAME),
+        vault_dir.join(UNCLAIMED_DIR_NAME),
+        vault_dir.join(ERASING_DIR_NAME),
+        store.join(HEADER_DIR_NAME),
+        store.join(INDEX_DIR_NAME),
+    ];
+    // Never descend through a store link into a directory outside the vault.
+    if crate::host_fs::symlink_metadata(&store).is_ok_and(|meta| meta.is_dir()) {
+        for dir in &firsts {
+            eraser.tree(dir, reach, mode)?;
+        }
+        for path in eraser.entries_besides(&store, &firsts)? {
+            eraser.tree(&path, reach, mode)?;
+        }
+        eraser.folder(&store)?;
+    } else {
+        eraser.tree(&store, reach, mode)?;
+        for dir in [
+            vault_dir.join(UNCLAIMED_DIR_NAME),
+            vault_dir.join(ERASING_DIR_NAME),
+        ] {
+            eraser.tree(&dir, reach, mode)?;
+        }
+    }
+    let backups = vault_dir.join(DATA_FOLDER_BACKUPS_DIR);
+    eraser.tree(&backups, reach, mode)?;
+    // Settle `.upriv` files first so an outside-drive failure cannot affect a
+    // batch holding `.upriv` files, and disable `going_on` for outside zips so
+    // failures report `kept` without keeping `.upriv/deleting.json`.
+    eraser.settle()?;
+    let outside_kept = eraser.without_going_on(|eraser| outside.erase(eraser, mode))?;
+    for dir in outside_kept {
+        if !kept.contains(&dir) {
+            kept.push(dir);
+        }
+    }
+    eraser.file(&persistence, Reach::Whole, mode)?;
+    let handled = [
+        store,
+        vault_dir.join(UNCLAIMED_DIR_NAME),
+        vault_dir.join(ERASING_DIR_NAME),
+        backups,
+        persistence,
+        config,
+    ];
+    for path in eraser.entries_besides(vault_dir, &handled)? {
+        eraser.tree(&path, reach, mode)?;
+    }
+    Ok(())
+}
+
 /// Steps 4 and 5 of the module documentation: read the positions list,
 /// measure, then erase in its order. Returns the outside folders that kept a
 /// zip.
@@ -376,47 +443,13 @@ fn erase_vault(
         .flatten();
     let reach = vault_reach(vault_dir, list.as_ref());
     let config = vault_config_path(vault_dir);
-    let persistence = persistence_path(vault_dir);
     let mut eraser = Eraser::new(job);
     eraser.measure_tree(vault_dir, &reach, mode);
     outside.measure(&mut eraser, mode);
     eraser.begin();
     let mut kept = Vec::new();
     eraser.passes(mode == DeleteMode::All, |eraser| {
-        let firsts = [
-            store.join(DATA_DIR_NAME),
-            vault_dir.join(UNCLAIMED_DIR_NAME),
-            vault_dir.join(ERASING_DIR_NAME),
-            store.join(HEADER_DIR_NAME),
-            store.join(INDEX_DIR_NAME),
-        ];
-        for dir in &firsts {
-            eraser.tree(dir, &reach, mode)?;
-        }
-        for path in entries_besides(&store, &firsts)? {
-            eraser.tree(&path, &reach, mode)?;
-        }
-        eraser.folder(&store)?;
-        let backups = vault_dir.join(DATA_FOLDER_BACKUPS_DIR);
-        eraser.tree(&backups, &reach, mode)?;
-        for dir in outside.erase(eraser, mode)? {
-            if !kept.contains(&dir) {
-                kept.push(dir);
-            }
-        }
-        eraser.file(&persistence, Reach::Whole, mode)?;
-        let handled = [
-            store.clone(),
-            vault_dir.join(UNCLAIMED_DIR_NAME),
-            vault_dir.join(ERASING_DIR_NAME),
-            backups,
-            persistence.clone(),
-            config.clone(),
-        ];
-        for path in entries_besides(vault_dir, &handled)? {
-            eraser.tree(&path, &reach, mode)?;
-        }
-        Ok(())
+        erase_vault_files(eraser, vault_dir, &reach, mode, outside, &mut kept)
     })?;
     // `config.toml` goes only once every other name is gone, in one pass,
     // and only its name: a removal that fails, or a cut in the first pass of
@@ -447,23 +480,6 @@ fn fail_config_removal() {
 #[cfg(test)]
 fn take_failed_config_removal() -> bool {
     FAILED_CONFIG_REMOVAL.with(|fail| fail.replace(false))
-}
-
-/// What the folder `dir` holds besides `handled`; nothing when it is gone.
-fn entries_besides(dir: &Path, handled: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let entries = match crate::host_fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut rest = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if !handled.contains(&path) {
-            rest.push(path);
-        }
-    }
-    Ok(rest)
 }
 
 /// What the delete did outside the data folder. A zip whose delete did not

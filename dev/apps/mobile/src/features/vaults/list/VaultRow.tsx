@@ -62,6 +62,7 @@ interface VaultRowProps {
   onDragEnd: (x: number, y: number) => void;
   onDragCancel: () => void;
   onOpenFileManager: (vault: VaultListItem) => void;
+  onOpenResetWorkspace: (vault: VaultListItem) => void;
   onOpenSettings: (vault: VaultListItem, area: VaultSettingsAreaId) => void;
   /** The Delete vault window, the last entry of the Settings menu. */
   onOpenDelete: (vault: VaultListItem) => void;
@@ -104,6 +105,7 @@ export function VaultRow({
   onDragEnd,
   onDragCancel,
   onOpenFileManager,
+  onOpenResetWorkspace,
   onOpenSettings,
   onOpenDelete,
   onUnlock,
@@ -241,6 +243,7 @@ export function VaultRow({
       layout={variant === "block" ? "column" : "row"}
       onOpenBackups={onOpenBackups}
       onOpenVaultInfo={onOpenVaultInfo}
+      onOpenResetWorkspace={onOpenResetWorkspace}
       onOpenSettings={onOpenSettings}
       onOpenDelete={onOpenDelete}
       onExportVault={onExport}

@@ -1,4 +1,6 @@
 import { RpcError } from "../core-rpc/errors";
+import { parseDeleteMode } from "../delete-mode";
+import { parseDeviceRegistry, parseDeviceSystem } from "../device";
 import { parseFileNotices, type FileNotice } from "../file-notices";
 import { parseTooNewFiles, type TooNewFile } from "../too-new";
 import {
@@ -11,7 +13,11 @@ import {
 import type {
   AppDistribution,
   DataFolderApplied,
+  DataFolderDeleteOutcome,
+  DataFolderDeleteProbe,
   DataFolderListView,
+  DataFolderPlainKeptReason,
+  DataFolderPlainKeptWarning,
   DataFolderSearchResult,
   DataFolderPrivateRoot,
   DataFolderRelocateNotice,
@@ -164,5 +170,81 @@ export function parseDataFolderSearch(raw: unknown): DataFolderSearchResult {
     found: record.found === true,
     switch: parseOneSwitch(record.switch),
     ended: parseEnded(record.ended),
+  };
+}
+
+const PLAIN_KEPT_REASONS = new Set<DataFolderPlainKeptReason>([
+  "elsewhere",
+  "away",
+  "too_new",
+  "unreadable",
+]);
+
+function parsePlainKeptWarning(raw: unknown): DataFolderPlainKeptWarning | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const item = raw as Record<string, unknown>;
+  if (typeof item.vault !== "string") return null;
+  const reason =
+    typeof item.reason === "string" &&
+    PLAIN_KEPT_REASONS.has(item.reason as DataFolderPlainKeptReason)
+      ? (item.reason as DataFolderPlainKeptReason)
+      : "unreadable";
+  const system = item.system !== undefined ? parseDeviceSystem(item.system) : undefined;
+  return {
+    vault: item.vault,
+    reason,
+    ...(typeof item.device === "string" ? { device: item.device } : {}),
+    ...(system ? { system } : {}),
+    ...(typeof item.path === "string" ? { path: item.path } : {}),
+  };
+}
+
+/** Parse `data_folder_delete_probe`. */
+export function parseDataFolderDeleteProbe(raw: unknown): DataFolderDeleteProbe {
+  const record = asRecord(raw, "data_folder_delete_probe");
+  const confirmation = record.confirmation;
+  if (typeof confirmation !== "string" || !confirmation.trim()) {
+    throw new RpcError(INVALID_RESPONSE, "data_folder_delete_probe: missing confirmation");
+  }
+  const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : "Upriv";
+  const vaults =
+    typeof record.vaults === "number" && Number.isFinite(record.vaults) && record.vaults >= 0
+      ? Math.floor(record.vaults)
+      : 0;
+  const recorded =
+    record.recorded === null || record.recorded === undefined
+      ? null
+      : parseDeleteMode(record.recorded);
+  const plainKept = Array.isArray(record.plainKept)
+    ? record.plainKept.flatMap((entry) => parsePlainKeptWarning(entry) ?? [])
+    : [];
+  return {
+    confirmation,
+    rowPath: typeof record.rowPath === "string" ? record.rowPath : null,
+    name,
+    vaults,
+    inUse: record.inUse === true,
+    recorded,
+    recordedOutsideBackups: record.recordedOutsideBackups === true,
+    hasOutsideBackups: record.hasOutsideBackups === true,
+    tooNew: record.tooNew === true,
+    plainKept,
+    devices: parseDeviceRegistry(record.devices),
+  };
+}
+
+/** Parse `data_folder_delete`. */
+export function parseDataFolderDeleteOutcome(raw: unknown): DataFolderDeleteOutcome {
+  const record = asRecord(raw, "data_folder_delete");
+  const plainKept =
+    typeof record.plainKept === "number" &&
+    Number.isFinite(record.plainKept) &&
+    record.plainKept >= 0
+      ? Math.floor(record.plainKept)
+      : 0;
+  return {
+    inUse: record.inUse === true,
+    outsideKept: record.outsideKept === true,
+    plainKept,
   };
 }

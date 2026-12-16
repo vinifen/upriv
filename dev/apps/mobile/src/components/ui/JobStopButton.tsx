@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useJobStop } from "@upriv/shared/react";
 import { StyleSheet, View } from "react-native";
-import { ROW_ROLE_GUARD_MS } from "@upriv/shared";
+import { claimRowArmTouch } from "@/hooks/useRowArmingDismiss";
 import { useTranslation } from "@/i18n";
 import { spacing } from "@/theme/tokens";
 import { Button } from "./Button";
@@ -15,41 +15,46 @@ interface JobStopButtonProps {
   /** Defaults to Stop / Stopping…. */
   label?: string;
   stoppingLabel?: string;
-  size?: "sm" | "md";
+  hitSlop?: number;
+  size?: "xs" | "sm" | "md";
 }
 
-/**
- * The Stop a window's footer shows in place of the button that started a job.
- * One tap stops. Taps in its first `ROW_ROLE_GUARD_MS` are ignored, so the
- * second half of a double tap on the start button never stops the job.
- */
 export function JobStopButton({
   stoppingSince,
   stoppable,
   onStop,
   label,
   stoppingLabel,
+  hitSlop,
   size = "md",
 }: JobStopButtonProps) {
   const { t } = useTranslation();
-  const [shownAt] = useState(() => Date.now());
   const stopping = stoppingSince !== null;
+  const { key, armed, stop } = useJobStop(stoppable && !stopping, onStop);
   return (
-    <View style={styles.row}>
+    <View style={styles.row} onTouchStart={() => claimRowArmTouch(key)}>
       {stopping ? <ElapsedTime startedAt={stoppingSince} layout="inline" /> : null}
       <Button
-        variant="secondary"
+        variant={armed ? "danger" : "secondary"}
         size={size}
+        hitSlop={hitSlop}
         label={
-          stopping ? (stoppingLabel ?? t("vault.status.stopping")) : (label ?? t("action.stop"))
+          stopping
+            ? (stoppingLabel ?? t("vault.status.stopping"))
+            : armed
+              ? t("action.confirm_stop")
+              : (label ?? t("action.stop"))
         }
         disabled={stopping || !stoppable}
         busy={stopping}
-        accessibilityHint={!stopping && !stoppable ? t("action.stop_final") : undefined}
-        onPress={() => {
-          if (Date.now() - shownAt < ROW_ROLE_GUARD_MS) return;
-          onStop();
-        }}
+        accessibilityHint={
+          armed
+            ? t("action.press_again_to_stop")
+            : !stopping && !stoppable
+              ? t("action.stop_final")
+              : undefined
+        }
+        onPress={stop}
       />
     </View>
   );

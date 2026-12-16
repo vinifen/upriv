@@ -83,6 +83,12 @@ export function buildVaultWelcomeFiles(
   if (!vaultGetsWelcomeReadme(result)) return undefined;
 
   const field = (key: I18nKey, value: string) => `- **${t(key)}:** ${value}`;
+  /** The name of a control or window, as the screens show it. */
+  const label = (key: I18nKey) => `**${t(key)}**`;
+  const views = {
+    read: label("modal.file_manager.markdown.preview"),
+    code: label("modal.file_manager.markdown.source"),
+  };
   const lines = [
     `# ${inlineMarkdownText(result.displayName)}`,
     "",
@@ -97,19 +103,45 @@ export function buildVaultWelcomeFiles(
       kdfCostLabel(result.kdf ?? DEFAULT_KDF_COST, locale, t),
     ),
     "",
+    `## ${t("vault.welcome_readme.features_heading")}`,
+    "",
+    `- ${t("vault.welcome_readme.feature.import")}`,
+    `- ${t("vault.welcome_readme.feature.open")}`,
+    `- ${t("vault.welcome_readme.feature.markdown", views)}`,
+    `- ${t("vault.welcome_readme.feature.search")}`,
+    "",
+    `## ${t("vault.welcome_readme.unlocked_heading")}`,
+    "",
+    t("vault.welcome_readme.unlocked_body", {
+      setting: label("modal.settings.field.unlocked_folder.when_encrypted"),
+      section: label("modal.settings.section.unlocked_folder"),
+    }),
+    "",
+    t("vault.welcome_readme.unlocked_plain"),
+    "",
+    `## ${t("vault.welcome_readme.backups_heading")}`,
+    "",
+    t("vault.welcome_readme.backups_body", {
+      setting: label("modal.settings.field.backup.enabled"),
+      section: label("modal.settings.section.backup"),
+    }),
+    "",
+    t("vault.welcome_readme.backups_window", { backups: label("action.backups") }),
+    "",
     `## ${t("vault.welcome_readme.tips_heading")}`,
     "",
     `- ${t("vault.welcome_readme.tip.encrypted")}`,
     `- ${t("vault.welcome_readme.tip.lock")}`,
     `- ${t("vault.welcome_readme.tip.password")}`,
     `- ${t("vault.welcome_readme.tip.name")}`,
+    `- ${t("vault.welcome_readme.tip.export", { export: label("action.export_vault") })}`,
     "",
     `## ${t("vault.welcome_readme.secret_heading")}`,
     "",
     t("vault.welcome_readme.secret_body", {
       fence: inlineSecretFence(),
-      read: `**${t("modal.file_manager.markdown.preview")}**`,
-      copy: `**${t("modal.file_manager.markdown.copy")}**`,
+      read: views.read,
+      copy: label("modal.file_manager.markdown.copy"),
     }),
     "",
     // An unlabeled hidden block (`*` fence prefix).
@@ -128,10 +160,7 @@ export function buildVaultWelcomeFiles(
     "",
     "---",
     "",
-    t("vault.welcome_readme.footer", {
-      read: `**${t("modal.file_manager.markdown.preview")}**`,
-      code: `**${t("modal.file_manager.markdown.source")}**`,
-    }),
+    t("vault.welcome_readme.footer", views),
     "",
   ];
 

@@ -5,11 +5,14 @@ import {
   copyRefusal,
   copyRow,
   deleteRow,
+  displayFolderRows,
   hasOtherDevices,
   moveRow,
   normalizeRowName,
   otherGroups,
   removeGroup,
+  removedSavedRows,
+  restoreRow,
   selectHere,
   updateRow,
   type HereDevice,
@@ -64,6 +67,14 @@ describe("folder list edits", () => {
     expect(groups[here.id].selected).toBe(1);
     groups = deleteRow(groups, here.id, 1, APP_BACKUP_LIST);
     expect(groups[here.id]).toMatchObject({ rows: [], selected: "data_folder", next_number: 3 });
+  });
+
+  it("skips folders marked for deletion when removing the selected row", () => {
+    const groups = withRows(["/mnt/a", "/mnt/b", "/mnt/c"]);
+    const next = deleteRow(groups, here.id, 3, APP_BACKUP_LIST, (choice) => choice === 1);
+    expect(next[here.id].selected).toBe(2);
+    const last = deleteRow(next, here.id, 2, APP_BACKUP_LIST, (choice) => choice === 1);
+    expect(last[here.id].selected).toBe("data_folder");
   });
 
   it("keeps a device's group once its rows are deleted", () => {
@@ -277,6 +288,46 @@ describe("change sets", () => {
       [],
     );
     expect(unsaved(moveRow(before, here.id, 1, 1, APP_BACKUP_LIST))).toEqual([]);
+  });
+  it("keeps removed saved rows anchored in display order and restores them cleanly", () => {
+    const saved = withRows(["/mnt/a", "/mnt/b", "/mnt/c"]);
+    const afterDeleteMid = deleteRow(saved, here.id, 2, APP_BACKUP_LIST);
+    expect(removedSavedRows(saved, afterDeleteMid, here.id).map((r) => r.number)).toEqual([2]);
+    expect(
+      displayFolderRows(saved[here.id].rows, afterDeleteMid[here.id].rows).map((entry) => [
+        entry.row.number,
+        entry.removed,
+      ]),
+    ).toEqual([
+      [1, false],
+      [2, true],
+      [3, false],
+    ]);
+
+    const withNew = addRow(
+      deleteRow(saved, here.id, 3, APP_BACKUP_LIST),
+      here,
+      APP_BACKUP_LIST,
+      "/mnt/d",
+    ).groups;
+    expect(
+      displayFolderRows(saved[here.id].rows, withNew[here.id].rows).map((entry) => [
+        entry.row.number,
+        entry.removed,
+      ]),
+    ).toEqual([
+      [1, false],
+      [2, false],
+      [3, true],
+      [4, false],
+    ]);
+
+    const restored = restoreRow(afterDeleteMid, saved, here.id, 2, APP_BACKUP_LIST);
+    expect(restored[here.id].rows.map((r) => r.number)).toEqual([1, 2, 3]);
+    expect(isEmptyListChanges(listChanges(saved, restored, APP_BACKUP_LIST))).toBe(true);
+
+    const restoredTail = restoreRow(withNew, saved, here.id, 3, APP_BACKUP_LIST);
+    expect(restoredTail[here.id].rows.map((r) => r.number)).toEqual([1, 2, 3, 4]);
   });
 });
 

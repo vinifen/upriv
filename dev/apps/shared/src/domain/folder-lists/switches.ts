@@ -12,6 +12,7 @@ export type FolderState =
   | "unsupported"
   | "names_unsupported"
   | "refused"
+  | "deleting"
   | "other";
 
 const FOLDER_STATES = new Set<FolderState>([
@@ -24,6 +25,7 @@ const FOLDER_STATES = new Set<FolderState>([
   "unsupported",
   "names_unsupported",
   "refused",
+  "deleting",
   "other",
 ]);
 

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
 import {
   parseDataFolderApplied,
+  parseDataFolderDeleteOutcome,
+  parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSearch,
   parseQuarantinedFiles,
@@ -94,9 +96,9 @@ describe("parseDataFolderResolve", () => {
       parseDataFolderResolve({
         status: "selected_failed",
         choice: { kind: "fixed", choice: "default" },
-        reason: "missing",
+        reason: "deleting",
       }),
-    ).toMatchObject({ choice: { kind: "fixed", choice: "default" } });
+    ).toMatchObject({ choice: { kind: "fixed", choice: "default" }, reason: "deleting" });
   });
 
   it("refuses anything else", () => {
@@ -172,5 +174,75 @@ describe("parseQuarantinedFiles", () => {
   it("refuses an answer that holds no list of names", () => {
     expect(() => parseQuarantinedFiles({})).toThrow(RpcError);
     expect(() => parseQuarantinedFiles({ names: [1] })).toThrow(RpcError);
+  });
+});
+
+describe("parseDataFolderDeleteProbe and outcome", () => {
+  it("refuses a preview without a target identity", () => {
+    expect(() => parseDataFolderDeleteProbe({ name: "Upriv", vaults: 1 })).toThrow();
+  });
+
+  it("parses probe fields including recorded mark, plain-text warnings, and devices", () => {
+    const devId = "b".repeat(32);
+    const probe = parseDataFolderDeleteProbe({
+      name: "Upriv",
+      vaults: 2,
+      inUse: true,
+      recorded: "keys",
+      confirmation: "target-id",
+      rowPath: null,
+      recordedOutsideBackups: true,
+      hasOutsideBackups: true,
+      tooNew: true,
+      plainKept: [
+        {
+          vault: "Notes",
+          reason: "elsewhere",
+          device: devId,
+          system: "windows",
+          path: "D:\\Unlocked",
+        },
+        { vault: "Work", reason: "unreadable" },
+      ],
+      devices: { [devId]: { system: "windows", number: 1, name: "Desk" } },
+    });
+    expect(probe).toEqual({
+      name: "Upriv",
+      vaults: 2,
+      inUse: true,
+      recorded: "keys",
+      confirmation: "target-id",
+      rowPath: null,
+      recordedOutsideBackups: true,
+      hasOutsideBackups: true,
+      tooNew: true,
+      plainKept: [
+        {
+          vault: "Notes",
+          reason: "elsewhere",
+          device: devId,
+          system: "windows",
+          path: "D:\\Unlocked",
+        },
+        { vault: "Work", reason: "unreadable" },
+      ],
+      devices: { [devId]: { system: "windows", number: 1, name: "Desk" } },
+    });
+  });
+
+  it("parses delete outcome", () => {
+    expect(parseDataFolderDeleteOutcome({ inUse: false, outsideKept: true, plainKept: 2 })).toEqual(
+      {
+        inUse: false,
+        outsideKept: true,
+        plainKept: 2,
+      },
+    );
+    expect(parseDataFolderDeleteOutcome({ inUse: false })).toEqual({
+      inUse: false,
+      outsideKept: false,
+      plainKept: 0,
+    });
+    expect(() => parseDataFolderDeleteOutcome(null)).toThrow(RpcError);
   });
 });

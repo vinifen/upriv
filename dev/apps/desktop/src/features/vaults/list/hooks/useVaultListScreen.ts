@@ -31,6 +31,7 @@ import {
   buildVaultWelcomeFiles,
   createDraftFromImportPackage,
   createVaultImportPackage,
+  dataFolderCanDeleteInUse,
   dataFolderCanExport,
   errorOnPasswordField,
   importedIntoText,
@@ -91,6 +92,7 @@ import { useVaultLifecycleActions } from "@/features/vaults/lifecycle";
 import { useErrorToast } from "@/hooks/useErrorToast";
 import {
   useBackupExportJob,
+  useDataFolderDelete,
   useDataFolderExportJob,
   useFileManagerSelector,
   useImportIntoJob,
@@ -128,6 +130,7 @@ export function useVaultListScreen() {
   const vaultService = useVaultService();
   const vaultGroupService = useVaultGroupService();
   const logService = useLogService();
+  const dataFolderDelete = useDataFolderDelete();
   const { openFromVault, syncWithVaultList, cancelImports, refreshAll } = useFileManager();
   const fileManagerMaximized = useFileManagerSelector((state) => state.maximizedVaultId !== null);
   /** Vaults whose file manager is importing files; the quit overlay lists them. */
@@ -893,7 +896,11 @@ export function useVaultListScreen() {
         }
       },
     },
-    { paused: quitClose.quitStarted, dataFolderEpoch: dataFolderEpoch },
+    {
+      paused: quitClose.quitStarted,
+      blocked: dataFolderDelete.busy,
+      dataFolderEpoch: dataFolderEpoch,
+    },
   );
   const backupExportFolder = useExportFolder(t("modal.backup.export_picker_title"));
   const backupExport = useBackupExportJob(backupService, jobs, {
@@ -1289,6 +1296,13 @@ export function useVaultListScreen() {
     vaults,
   ]);
   const dataFolderExportCanStart = dataFolderCanExport(vaults, pipelineListStatus);
+  const canDeleteInUseDataFolder = dataFolderCanDeleteInUse(vaults, pipelineListStatus, {
+    backupExporting: backupExport.job !== null,
+    dataFolderExporting: dataFolderExport.job !== null,
+    dataFolderDeleting: dataFolderDelete.busy,
+    fileManagerImporting: fileManagerImportVaultIds.length > 0,
+    deleteQueueBusy: deletes.running !== null || deletes.waiting.length > 0,
+  });
   rowControlsRef.current = new Map(
     vaults.map((vault) => [vault.id, vaultRowControls(vault, pipelineListStatus)]),
   );
@@ -1593,6 +1607,7 @@ export function useVaultListScreen() {
     modals.backupVaultId ||
     modals.settingsVaultId ||
     modals.deleteVaultId ||
+    modals.resetWorkspaceVaultId ||
     modals.lifecycleRequest ||
     modals.recoveryVaultId ||
     importIntoVaultId ||
@@ -1617,6 +1632,7 @@ export function useVaultListScreen() {
     if (modals.backupVaultId === vaultId) modals.setBackupVaultId(null);
     if (modals.vaultInfoVaultId === vaultId) modals.setVaultInfoVaultId(null);
     if (modals.deleteVaultId === vaultId) modals.setDeleteVaultId(null);
+    if (modals.resetWorkspaceVaultId === vaultId) modals.setResetWorkspaceVaultId(null);
     if (modals.lifecycleRequest?.vaultId === vaultId) modals.setLifecycleRequest(null);
     if (modals.recoveryVaultId === vaultId) modals.setRecoveryVaultId(null);
   }
@@ -1984,6 +2000,7 @@ export function useVaultListScreen() {
       onOpenVaultInfo: modals.setVaultInfoVaultId,
       onOpenSettings: openSettings,
       onOpenDelete: modals.setDeleteVaultId,
+      onOpenResetWorkspace: modals.setResetWorkspaceVaultId,
       onOpenGroupSettings: modals.setSettingsGroupId,
       onOpenGroupDelete: modals.setDeleteGroupId,
       onToggleGroupCollapsed: handleToggleGroupCollapsed,
@@ -2180,9 +2197,9 @@ export function useVaultListScreen() {
       onCreateVaultFromBackup: handleCreateVaultFromBackup,
       exportFolder: backupExportFolder,
       exportJob: backupExport.job,
-      onExport: (keys: readonly string[], destDir: string) => {
+      onExport: (keys: readonly string[], destDir: string, folderLists: boolean) => {
         const vault = modals.backupVault;
-        if (vault) backupExport.start(vault.id, keys, destDir);
+        if (vault) backupExport.start(vault.id, keys, destDir, folderLists);
       },
       onExportBusy: () => showToast(t("toast.backup_export_busy")),
       onStopExport: backupExport.stop,
@@ -2310,6 +2327,7 @@ export function useVaultListScreen() {
         void modals.setDataFolderOpen(false);
       },
       onDirtyChange: modals.setDataFolderDirty,
+      canDeleteInUse: canDeleteInUseDataFolder,
       exportControls: dataFolderExportService
         ? {
             canStart: dataFolderExportCanStart,
@@ -2347,6 +2365,14 @@ export function useVaultListScreen() {
       onDelete: (vaultId: string, request: VaultDeleteRequest) =>
         enqueueVaultDelete(vaultId, request, false),
       onCancel: cancelDelete,
+    },
+    resetWorkspace: {
+      vault: modals.resetWorkspaceVault,
+      onClose: () => modals.setResetWorkspaceVaultId(null),
+      onReset: () => {
+        modals.setResetWorkspaceVaultId(null);
+        showToast(t("toast.workspace_reset"));
+      },
     },
     createVault: {
       open: modals.createVaultOpen,

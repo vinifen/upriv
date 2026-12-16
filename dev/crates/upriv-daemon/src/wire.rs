@@ -96,11 +96,14 @@ pub fn is_keys_io_method(method: &str) -> bool {
     )
 }
 
-/// The delete of a vault or of its backups, one at a time. Own worker: its
-/// overwrite must not sit ahead of a close, and Delete now (`job_hurry`)
-/// answers on stdin while it runs.
+/// The delete of a vault, its backups, or a whole data folder, one at a time.
+/// Own worker: its overwrite must not sit ahead of a close, and Delete now
+/// (`job_hurry`) answers on stdin while it runs.
 pub fn is_delete_io_method(method: &str) -> bool {
-    matches!(method, "vault_delete" | "backup_delete")
+    matches!(
+        method,
+        "vault_delete" | "backup_delete" | "data_folder_delete"
+    )
 }
 
 /// The pass after an open that brings every blob in line with the vault: its
@@ -157,6 +160,8 @@ pub fn is_folder_method(method: &str) -> bool {
             | "quarantined_file_list"
             | "import_room"
             | "clipboard_check_expired"
+            | "data_folder_delete_probe"
+            | "data_folder_backup_trees"
     )
 }
 
@@ -399,6 +404,18 @@ mod tests {
         assert_eq!(
             heavy_lane("data_folder_export", &empty),
             Some(HeavyLane::DataFolder)
+        );
+        assert_eq!(
+            heavy_lane("data_folder_delete", &empty),
+            Some(HeavyLane::Delete)
+        );
+        assert_eq!(
+            heavy_lane("data_folder_delete_probe", &empty),
+            Some(HeavyLane::Folder)
+        );
+        assert_eq!(
+            heavy_lane("data_folder_backup_trees", &empty),
+            Some(HeavyLane::Folder)
         );
         // A `.7z` password test and the copy of a phone's data folder are
         // jobs: off stdin, so their stop gets through.

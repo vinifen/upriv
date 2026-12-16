@@ -1,5 +1,5 @@
 import { memo, useCallback } from "react";
-import { Button } from "@/components/ui";
+import { JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useFileManager } from "./FileManagerContext";
 import { fileManagerBlockingPrompt, fileManagerDismissIntent } from "@upriv/shared";
@@ -60,14 +60,14 @@ export const FileManagerLayer = memo(function FileManagerLayer() {
           titleIcon="file-manager"
           titleAccessory={
             importing && maximizedEntry ? (
-              // One click: the files waiting are dropped and the one being written leaves nothing.
-              <Button
-                variant="secondary"
+              <JobStopButton
+                key={maximizedEntry.vaultId}
+                stoppingSince={null}
+                stoppable
                 size="sm"
-                onClick={() => cancelImports(maximizedEntry.vaultId)}
-              >
-                {t("modal.file_manager.action.stop_import")}
-              </Button>
+                label={t("modal.file_manager.action.stop_import")}
+                onStop={() => cancelImports(maximizedEntry.vaultId)}
+              />
             ) : null
           }
           suspendMinimize={suspendMinimize}

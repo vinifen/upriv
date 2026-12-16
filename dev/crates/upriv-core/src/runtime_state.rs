@@ -554,6 +554,22 @@ pub(crate) fn export_snapshot(root: &DataFolder) -> Result<Option<Vec<u8>>> {
 /// parse, or is not the shape of `state.json`, is quarantined and read as
 /// empty; one that cannot be moved aside fails the read, so nothing writes
 /// over its records.
+/// Strictly read-only read of `.upriv/state.json`. Never quarantines, writes,
+/// logs, or updates `too_new`. Returns `Err(FileTooNew)` when a newer Upriv
+/// wrote it.
+pub(crate) fn load_runtime_state_readonly(root: &DataFolder) -> Result<Option<RuntimeState>> {
+    let path = root.state_path();
+    match crate::config::tolerant::read_json_object_readonly(
+        &path,
+        FileKind::State,
+        STATE_FORMAT_VERSION,
+        state_from,
+    )? {
+        FileRead::Read(state) => Ok(Some(state)),
+        FileRead::Missing | FileRead::Unparsed(_) => Ok(None),
+    }
+}
+
 pub fn load_runtime_state(root: &DataFolder) -> Result<RuntimeState> {
     with_state_lock(|| load_runtime_state_locked(root))
 }

@@ -474,7 +474,8 @@ mode = "encrypted"
         .unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id())
+                .unwrap();
         let zip = crate::host_fs::read(&exported.path).unwrap();
         let from_zip = import_store_zip(
             &root,
@@ -644,7 +645,8 @@ mode = "encrypted"
         .unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id())
+                .unwrap();
         let zip = crate::host_fs::read(&exported.path).unwrap();
         open_vault(&root, "other", b"pass-word-ok").unwrap();
         let new_id = import_store_zip(&root, sample_config("copy", "Copy"), &zip, &test_job_id())
@@ -665,7 +667,8 @@ mode = "encrypted"
         .unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id())
+                .unwrap();
         let zip = crate::host_fs::read(&exported.path).unwrap();
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
@@ -758,7 +761,8 @@ mode = "encrypted"
         create_vault(root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
-            crate::vault::export_store_zip(root, "notes", out.path(), &test_job_id()).unwrap();
+            crate::vault::export_store_zip(root, "notes", false, out.path(), &test_job_id())
+                .unwrap();
         crate::host_fs::read(&exported.path).unwrap()
     }
 
@@ -858,7 +862,8 @@ mode = "encrypted"
         .unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id())
+                .unwrap();
         let zip = crate::host_fs::read(&exported.path).unwrap();
         assert_eq!(
             read_import_zip_bytes_settings(&zip)
@@ -898,7 +903,8 @@ mode = "encrypted"
         .unwrap();
         let out = tempfile::tempdir().unwrap();
         let exported =
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()).unwrap();
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id())
+                .unwrap();
         let zip = crate::host_fs::read(&exported.path).unwrap();
 
         let header_path = root

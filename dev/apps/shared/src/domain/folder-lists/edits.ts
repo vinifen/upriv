@@ -202,20 +202,140 @@ export function moveRow<F extends string>(
 }
 
 /**
- * Delete a row. When it was selected, the selection moves to the top row
- * left, or to the list's fallback when none is left.
+ * Delete a row. When it was selected, select the first available row
+ * or the list's fallback. A folder marked for deletion cannot take over.
  */
 export function deleteRow<F extends string>(
   groups: DeviceGroups<F>,
   id: DeviceId,
   number: number,
   policy: FolderListPolicy<F>,
+  choiceDisabled?: (choice: Selection<F>) => boolean,
 ): DeviceGroups<F> {
   return editGroup(groups, id, policy, (group) => {
     const rows = group.rows.filter((row) => row.number !== number);
     const selected =
-      group.selected === number ? (rows[0]?.number ?? policy.fallback) : group.selected;
+      group.selected === number
+        ? (rows.find((row) => !choiceDisabled?.(row.number))?.number ?? policy.fallback)
+        : group.selected;
     return { ...group, rows, selected };
+  });
+}
+
+/** One row rendered in a folder list: either active in the draft or a saved row marked for removal. */
+export interface DisplayFolderRow {
+  row: FolderRow;
+  /** True when this saved row was deleted in the draft and awaits Save/Apply (can be undone). */
+  removed: boolean;
+}
+
+/** Saved rows of `id` that were deleted in `draft` and still await Save/Apply. */
+export function removedSavedRows<F extends string>(
+  saved: DeviceGroups<F>,
+  draft: DeviceGroups<F>,
+  id: DeviceId | null,
+): FolderRow[] {
+  if (!id) return [];
+  const savedRows = saved[id]?.rows ?? [];
+  if (savedRows.length === 0) return [];
+  const kept = new Set((draft[id]?.rows ?? []).map((row) => row.number));
+  return savedRows.filter((row) => !kept.has(row.number));
+}
+
+/**
+ * Rows to display for one device: active `draftRows` in their current order,
+ * with any removed saved rows anchored right where they sat relative to the
+ * next surviving saved row (or after surviving saved rows, before newly added rows).
+ */
+export function displayFolderRows(
+  savedRows: readonly FolderRow[],
+  draftRows: readonly FolderRow[],
+): DisplayFolderRow[] {
+  if (savedRows.length === 0) {
+    return draftRows.map((row) => ({ row, removed: false }));
+  }
+  const draftNumbers = new Set(draftRows.map((row) => row.number));
+  const savedNumbers = new Set(savedRows.map((row) => row.number));
+  const beforeAnchor = new Map<number, FolderRow[]>();
+  const tail: FolderRow[] = [];
+  let pending: FolderRow[] = [];
+  for (const savedRow of savedRows) {
+    if (!draftNumbers.has(savedRow.number)) {
+      pending.push(savedRow);
+    } else if (pending.length > 0) {
+      beforeAnchor.set(savedRow.number, pending);
+      pending = [];
+    }
+  }
+  if (pending.length > 0) tail.push(...pending);
+  if (beforeAnchor.size === 0 && tail.length === 0) {
+    return draftRows.map((row) => ({ row, removed: false }));
+  }
+  const result: DisplayFolderRow[] = [];
+  let lastSavedIdx = -1;
+  draftRows.forEach((row, idx) => {
+    if (savedNumbers.has(row.number)) lastSavedIdx = idx;
+  });
+  if (lastSavedIdx < 0 && tail.length > 0) {
+    for (const removed of tail) result.push({ row: removed, removed: true });
+  }
+  draftRows.forEach((row, idx) => {
+    const before = beforeAnchor.get(row.number);
+    if (before) {
+      for (const removed of before) result.push({ row: removed, removed: true });
+    }
+    result.push({ row, removed: false });
+    if (idx === lastSavedIdx && tail.length > 0) {
+      for (const removed of tail) result.push({ row: removed, removed: true });
+    }
+  });
+  return result;
+}
+
+/**
+ * Restore a saved row that was deleted from `groups[id]`, placing it back at
+ * its original relative position without changing the selection.
+ */
+export function restoreRow<F extends string>(
+  groups: DeviceGroups<F>,
+  saved: DeviceGroups<F>,
+  id: DeviceId,
+  number: number,
+  policy: FolderListPolicy<F>,
+): DeviceGroups<F> {
+  const savedGroup = saved[id];
+  if (!savedGroup) return groups;
+  const savedIdx = savedGroup.rows.findIndex((row) => row.number === number);
+  if (savedIdx < 0) return groups;
+  const target = savedGroup.rows[savedIdx];
+  return editGroup(groups, id, policy, (group) => {
+    if (group.rows.some((row) => row.number === number)) return group;
+    let insertAt = -1;
+    for (let i = savedIdx + 1; i < savedGroup.rows.length; i += 1) {
+      const idx = group.rows.findIndex(
+        (candidate) => candidate.number === savedGroup.rows[i].number,
+      );
+      if (idx >= 0) {
+        insertAt = idx;
+        break;
+      }
+    }
+    if (insertAt < 0) {
+      let afterIdx = -1;
+      for (let i = savedIdx - 1; i >= 0; i -= 1) {
+        const idx = group.rows.findIndex(
+          (candidate) => candidate.number === savedGroup.rows[i].number,
+        );
+        if (idx >= 0) {
+          afterIdx = idx;
+          break;
+        }
+      }
+      insertAt = afterIdx >= 0 ? afterIdx + 1 : 0;
+    }
+    const rows = [...group.rows];
+    rows.splice(insertAt, 0, target);
+    return { ...group, rows };
   });
 }
 

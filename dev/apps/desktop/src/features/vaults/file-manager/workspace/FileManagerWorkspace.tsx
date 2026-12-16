@@ -77,6 +77,7 @@ function OpenFileManagerWorkspace({
     workspace: entry.workspace,
     fs,
     dispatch,
+    layoutGeneration: entry.layoutGeneration,
     suspend: fm.importBusy,
     onTooNew: () => fm.showToast(t("modal.file_manager.workspace_too_new")),
   });

@@ -47,13 +47,15 @@ export interface BackupService {
   /**
    * Copy the backups named by `keys` into the folder `destDir`, as the job
    * `job`: one as a packaged zip named as `backupExportFilename` says,
-   * several as one zip of those. Core takes the next free number when the
-   * name is in the folder. Rejects with `job_stopped` after
-   * `JobService.stop`, and leaves no file.
+   * several as one zip of those. With `folderLists`, each one's settings
+   * take the vault's unlocked folder and backup lists of every device as they
+   * are now. Core takes the next free number when the name is in the folder.
+   * Rejects with `job_stopped` after `JobService.stop`, and leaves no file.
    */
   exportTo(
     vaultId: string,
     keys: readonly string[],
+    folderLists: boolean,
     destDir: string,
     job: string,
   ): Promise<VaultPathWriteResult>;

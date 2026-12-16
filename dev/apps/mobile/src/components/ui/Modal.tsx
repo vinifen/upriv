@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Animated,
   Easing,
@@ -43,6 +51,19 @@ const PANEL_MAX_WIDTH: Record<ModalPanelClassName, number> = {
 
 /** Desktop Modal CSS `cubic-bezier(0.22, 1, 0.36, 1)`. */
 const enterEase = Easing.bezier(0.22, 1, 0.36, 1);
+
+const ModalPanelMaxHeightContext = createContext<number | null>(null);
+
+/**
+ * How tall the dialog's panel may be. It follows the room the dialog's window
+ * has, which shrinks while the keyboard is open. For a body the caller
+ * scrolls itself (`bodyScroll={false}`), so its pane fits above the keyboard.
+ */
+export function useModalPanelMaxHeight(): number {
+  const height = useContext(ModalPanelMaxHeightContext);
+  if (height === null) throw new Error("useModalPanelMaxHeight is for the body of a Modal");
+  return height;
+}
 
 export interface ModalProps {
   open: boolean;
@@ -94,6 +115,9 @@ export function Modal({
   const { colors, typography } = useTheme();
   const { t } = useTranslation();
   const [mounted, setMounted] = useState(open);
+  // The height the dialog's window gives it: less than the device's window
+  // while the keyboard is open, so the panel stays above the keyboard.
+  const [rootHeight, setRootHeight] = useState(0);
   const [dialogBodyHeight, setDialogBodyHeight] = useState(0);
   const [dialogHeaderHeight, setDialogHeaderHeight] = useState(0);
   const [dialogFooterHeight, setDialogFooterHeight] = useState(0);
@@ -139,6 +163,7 @@ export function Modal({
       const gen = ++enterGen.current;
       enterStarted.current = false;
       setMounted(true);
+      setRootHeight(0);
       setDialogBodyHeight(0);
       setDialogHeaderHeight(0);
       setDialogFooterHeight(0);
@@ -182,13 +207,14 @@ export function Modal({
   const framePadTop = Math.max(insets.top, spacing.md);
   const framePadBottom = Math.max(insets.bottom, spacing.md);
   const framePadH = spacing.md;
+  const frameHeight = rootHeight > 0 ? rootHeight : windowHeight;
   const panelMaxH = useMemo(
     () =>
       Math.max(
         240,
-        Math.round(windowHeight * MODAL_MAX_HEIGHT_RATIO) - framePadTop - framePadBottom,
+        Math.round(frameHeight * MODAL_MAX_HEIGHT_RATIO) - framePadTop - framePadBottom,
       ),
-    [windowHeight, framePadTop, framePadBottom],
+    [frameHeight, framePadTop, framePadBottom],
   );
 
   if (!mounted) return null;
@@ -245,6 +271,7 @@ export function Modal({
         <DropdownOverlayProvider>
           <View
             style={styles.root}
+            onLayout={(event) => setRootHeight(event.nativeEvent.layout.height)}
             onStartShouldSetResponderCapture={() => {
               noteIdleActivity();
               return false;
@@ -345,7 +372,9 @@ export function Modal({
                   </View>
                 </View>
 
-                {body}
+                <ModalPanelMaxHeightContext.Provider value={panelMaxH}>
+                  {body}
+                </ModalPanelMaxHeightContext.Provider>
 
                 {footer ? (
                   <View

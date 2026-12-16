@@ -44,6 +44,13 @@ export {
   type UseOsFolderSyncOptions,
 } from "./useOsFolderSync";
 export {
+  DataFolderDeleteProvider,
+  useDataFolderDelete,
+  type DataFolderDeleteQueued,
+  type DataFolderDeleteRunning,
+  type StagedDataFolderDelete,
+} from "./DataFolderDeleteContext";
+export {
   useDataFolderList,
   type DataFolderListDraft,
   type UseDataFolderListOptions,
@@ -152,6 +159,7 @@ export {
   type VaultPipelineRunWork,
 } from "./useVaultPipelineRun";
 export { useWorkspacePersistence, WORKSPACE_WRITE_DELAY_MS } from "./useWorkspacePersistence";
+export { useWorkspaceReset, type WorkspaceResetBlock } from "./useWorkspaceReset";
 export {
   useTreeSplitDrag,
   type TreeSplitDrag,
@@ -172,12 +180,14 @@ export {
   type UseOutlineWidthDragOptions,
 } from "./useOutlineWidthDrag";
 export {
+  DEFAULT_WORKSPACE_SNAPSHOT_RAW,
   FileManagerProvider,
   useFileManager,
   useFileManagerEntry,
   useFileManagerSelector,
   useFileManagerShell,
   type FileManagerController,
+  type WriteLayoutOptions,
 } from "./FileManagerContext";
 export {
   DeviceNamesProvider,
@@ -188,3 +198,9 @@ export {
   type DeviceEditorProps,
 } from "./DeviceNames";
 export { hereDevice, useDeviceInfo } from "./useDeviceInfo";
+export {
+  useDataFolderDeleteForm,
+  type DataFolderDeleteFormTarget,
+} from "./useDataFolderDeleteForm";
+
+export { ConfirmStopContext, useJobStop } from "./useJobStop";

@@ -35,6 +35,7 @@ export function useExplorerProblems(
   workspace: Pick<VaultWorkspaceState, "explorerCollapsed" | "explorerSearchOpen" | "treeRevision">,
   dispatch: (action: VaultWorkspaceAction) => void,
   showSearch: ExplorerSearch["show"],
+  layoutGeneration = 0,
 ): ExplorerProblems {
   const [files, setFiles] = useState<{ vaultId: string; files: ProblemFileEntry[] } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -84,6 +85,10 @@ export function useExplorerProblems(
   useEffect(() => {
     if (workspace.explorerSearchOpen) setOnly(false);
   }, [workspace.explorerSearchOpen]);
+
+  useEffect(() => {
+    setOnly(false);
+  }, [layoutGeneration]);
 
   return { problems, only: only && problems !== null, show, reload };
 }

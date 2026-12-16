@@ -21,13 +21,28 @@ export interface RunningWork {
 }
 
 const IDLE: RunningWork = { items: [], closing: 0 };
+let vaultWork: RunningWork = IDLE;
+let dataFolderDeleteItem: RunningWorkItem | null = null;
 let current: RunningWork = IDLE;
 const listeners = new Set<() => void>();
 
+function recompute(): void {
+  const items = dataFolderDeleteItem ? [dataFolderDeleteItem, ...vaultWork.items] : vaultWork.items;
+  current =
+    items.length === 0 && vaultWork.closing === 0 ? IDLE : { items, closing: vaultWork.closing };
+  for (const notify of listeners) notify();
+}
+
 /** The vault list publishes its work whenever it changes. */
 export function publishRunningWork(next: RunningWork): void {
-  current = next.items.length === 0 && next.closing === 0 ? IDLE : next;
-  for (const notify of listeners) notify();
+  vaultWork = next.items.length === 0 && next.closing === 0 ? IDLE : next;
+  recompute();
+}
+
+/** Data folder delete publishes its job independently so the Gate also reports running work. */
+export function publishDataFolderDeleteWork(item: RunningWorkItem | null): void {
+  dataFolderDeleteItem = item;
+  recompute();
 }
 
 function subscribe(listener: () => void): () => void {

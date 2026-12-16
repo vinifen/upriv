@@ -227,8 +227,21 @@ describe("FolderList", () => {
     expect(screen.getAllByRole("radio")[1]).toBe(radio("Second"));
 
     choose("Second", "folder_list.action.delete");
-    expect(within(screen.getByRole("radiogroup")).queryByText("Second")).toBeNull();
+    const group = screen.getByRole("radiogroup");
+    expect(within(group).getByText("Second")).toBeDefined();
+    expect(within(group).getByText("folder_list.badge.removing")).toBeDefined();
     expect(radio("First").checked).toBe(true);
+
+    // Undo restores the saved row right back to active.
+    fireEvent.click(within(group).getByRole("button", { name: "folder_list.action.undo_remove" }));
+    expect(within(group).queryByText("folder_list.badge.removing")).toBeNull();
+    expect(radio("First").checked).toBe(true);
+    expect(radio("Second").disabled).toBe(false);
+
+    // Deleting a brand-new unsaved row drops it immediately without a removal stub.
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.add" }));
+    choose("folder_list.row.unnamed 3", "folder_list.action.delete");
+    expect(within(group).queryByText("folder_list.row.unnamed 3")).toBeNull();
   });
 
   it("offers each move only where the row can go", () => {

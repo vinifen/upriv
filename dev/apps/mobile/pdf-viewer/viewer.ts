@@ -68,6 +68,7 @@ function open(options: OpenOptions): void {
     onPage: (page) => send({ type: "event", name: "page", page }),
     onZoom: (zoom, scale) => send({ type: "event", name: "zoom", zoom, scale }),
     onPassword: (wrong) => send({ type: "event", name: "password", wrong }),
+    onLink: (url) => send({ type: "event", name: "link", url }),
     onFailed: (failure) => {
       const code =
         failure.kind === "read" && failure.error instanceof Error ? failure.error.message : "";

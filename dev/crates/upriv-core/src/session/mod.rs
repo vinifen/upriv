@@ -226,10 +226,22 @@ static VAULT_DIR_GATES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Serializes vault folder create + deep rename (slug alloc / `fs::rename`).
 static VAULT_REGISTRY_GATE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-/// Data folders being copied into a zip, keyed by data folder. One export per
-/// folder at a time.
-static DATA_FOLDER_EXPORTS: LazyLock<Mutex<HashSet<PathBuf>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+/// Which whole-data-folder job is running right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DataFolderJob {
+    Export,
+    Delete,
+}
+
+struct RunningDataFolderJob {
+    root: PathBuf,
+    canonical_upriv: Option<PathBuf>,
+    kind: DataFolderJob,
+}
+
+/// The single whole-data-folder job running in this process (export or delete).
+static DATA_FOLDER_JOB: LazyLock<Mutex<Option<RunningDataFolderJob>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 /// Lock one of the process-wide tables or gates. Work that panicked while it
 /// held one leaves the lock poisoned, and what it holds is still whole: each
@@ -440,16 +452,16 @@ pub fn ensure_vault_session_closed(vault_dir: &Path) -> Result<()> {
 
 /// Refuse data folder switch while any vault is open, mid-close, held for
 /// export / a password or Unlock effort change / open / create, Argon2 is in
-/// flight, or the data folder is being exported.
+/// flight, or a data folder export or delete is running.
 ///
 /// UI also blocks queued opening/creating rows before core work starts. This is
 /// the process-side backstop so setup RPCs cannot race unlock, flush, export,
-/// or a password / Unlock effort rewrite.
+/// delete, or a password / Unlock effort rewrite.
 pub fn vault_activity_blocks_root_switch() -> bool {
     if !open_session_ids().is_empty() {
         return true;
     }
-    if is_data_folder_export_running() {
+    if is_data_folder_export_running() || is_data_folder_delete_running() {
         return true;
     }
     if any_closing() {
@@ -558,39 +570,121 @@ pub(crate) fn any_preparing_under(vaults_dir: &Path) -> bool {
         .any(|(dir, count)| *count > 0 && dir.starts_with(vaults_dir))
 }
 
-/// True while any data folder is being copied into a zip.
-pub fn is_data_folder_export_running() -> bool {
-    !lock_table(&DATA_FOLDER_EXPORTS).is_empty()
+/// True when two data folder roots reach the same `.upriv` directory (same
+/// path, same canonical `.upriv`, or on Unix same device and inode following
+/// links).
+pub(crate) fn same_data_folder_upriv(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let a_upriv = a.join(".upriv");
+    let b_upriv = b.join(".upriv");
+    if let (Ok(ac), Ok(bc)) = (
+        crate::host_fs::canonicalize(&a_upriv),
+        crate::host_fs::canonicalize(&b_upriv),
+    ) {
+        if ac == bc {
+            return true;
+        }
+    }
+    same_dir_inode(&a_upriv, &b_upriv)
 }
 
-/// Refuse work that would add, move, or remove files the running export of the
-/// data folder at `root` may still copy: a new vault folder, or a backup delete or pin.
-pub(crate) fn ensure_data_folder_export_idle(root: &Path) -> Result<()> {
-    if lock_table(&DATA_FOLDER_EXPORTS).contains(root) {
-        return Err(UprivError::DataFolderExporting);
+#[cfg(unix)]
+fn same_dir_inode(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(ma), Ok(mb)) = (std::fs::metadata(a), std::fs::metadata(b)) else {
+        return false;
+    };
+    ma.is_dir() && mb.is_dir() && ma.dev() == mb.dev() && ma.ino() == mb.ino()
+}
+
+#[cfg(not(unix))]
+fn same_dir_inode(_a: &Path, _b: &Path) -> bool {
+    false
+}
+
+/// True while any data folder is being copied into a zip.
+pub fn is_data_folder_export_running() -> bool {
+    lock_table(&DATA_FOLDER_JOB)
+        .as_ref()
+        .is_some_and(|job| job.kind == DataFolderJob::Export)
+}
+
+/// True while any data folder is being deleted.
+pub fn is_data_folder_delete_running() -> bool {
+    lock_table(&DATA_FOLDER_JOB)
+        .as_ref()
+        .is_some_and(|job| job.kind == DataFolderJob::Delete)
+}
+
+fn data_folder_job_busy_error(kind: DataFolderJob) -> UprivError {
+    match kind {
+        DataFolderJob::Export => UprivError::DataFolderExporting,
+        DataFolderJob::Delete => UprivError::DataFolderDeleting(PathBuf::from(".upriv")),
+    }
+}
+
+/// Refuse work that would add, move, or remove files while an export or delete
+/// holds the data folder at `root` (including through another path or symlink
+/// reaching the same `.upriv`).
+pub(crate) fn ensure_data_folder_idle(root: &Path) -> Result<()> {
+    let guard = lock_table(&DATA_FOLDER_JOB);
+    let Some(running) = guard.as_ref() else {
+        return Ok(());
+    };
+    let same = running.root == root
+        || running.canonical_upriv.as_deref().is_some_and(|canon| {
+            crate::host_fs::canonicalize(root.join(".upriv"))
+                .ok()
+                .as_deref()
+                == Some(canon)
+        })
+        || same_dir_inode(&running.root.join(".upriv"), &root.join(".upriv"));
+    if same {
+        return Err(match running.kind {
+            DataFolderJob::Export => UprivError::DataFolderExporting,
+            DataFolderJob::Delete => UprivError::DataFolderDeleting(root.join(".upriv")),
+        });
     }
     Ok(())
 }
 
-/// Marks the data folder at `root` as being exported until dropped.
-pub(crate) struct DataFolderExportGuard {
+/// Marks a whole-data-folder job (export or delete) as running until dropped.
+/// Only one data folder job runs at a time across the process.
+pub(crate) struct DataFolderJobGuard {
     root: PathBuf,
+    kind: DataFolderJob,
 }
 
-impl DataFolderExportGuard {
-    pub(crate) fn enter(root: &Path) -> Result<Self> {
-        if !lock_table(&DATA_FOLDER_EXPORTS).insert(root.to_path_buf()) {
-            return Err(UprivError::DataFolderExporting);
+impl DataFolderJobGuard {
+    pub(crate) fn enter(root: &Path, kind: DataFolderJob) -> Result<Self> {
+        let mut guard = lock_table(&DATA_FOLDER_JOB);
+        if let Some(running) = guard.as_ref() {
+            return Err(data_folder_job_busy_error(running.kind));
         }
+        let canonical_upriv = crate::host_fs::canonicalize(root.join(".upriv")).ok();
+        *guard = Some(RunningDataFolderJob {
+            root: root.to_path_buf(),
+            canonical_upriv,
+            kind,
+        });
         Ok(Self {
             root: root.to_path_buf(),
+            kind,
         })
     }
 }
 
-impl Drop for DataFolderExportGuard {
+impl Drop for DataFolderJobGuard {
     fn drop(&mut self) {
-        lock_table(&DATA_FOLDER_EXPORTS).remove(&self.root);
+        let mut guard = lock_table(&DATA_FOLDER_JOB);
+        if guard
+            .as_ref()
+            .is_some_and(|running| running.root == self.root && running.kind == self.kind)
+        {
+            *guard = None;
+        }
     }
 }
 
@@ -603,6 +697,18 @@ pub(crate) fn is_vault_backup_read_at(vault_dir: &Path) -> bool {
     lock_backup_reads()
         .get(vault_dir)
         .is_some_and(|zips| !zips.is_empty())
+}
+
+/// True while any backup copy reads a backup anywhere in this process.
+pub(crate) fn any_backup_read() -> bool {
+    lock_backup_reads().values().any(|zips| !zips.is_empty())
+}
+
+/// True while a backup copy reads any vault under `vaults_dir`.
+pub(crate) fn any_backup_read_under(vaults_dir: &Path) -> bool {
+    lock_backup_reads()
+        .iter()
+        .any(|(dir, zips)| !zips.is_empty() && dir.starts_with(vaults_dir))
 }
 
 /// Refuse with [`UprivError::BackupInUse`] while a copy reads any of `zips`,

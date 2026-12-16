@@ -64,8 +64,8 @@ use crate::logging::{log_event, LogLevel};
 use crate::paths::{DataFolder, STORE_DIR_NAME};
 use crate::runtime_state::{refuse_if_held_elsewhere, UnfinishedWork};
 use crate::session::{
-    ensure_backups_not_read, ensure_data_folder_export_idle, try_with_vault_dir_lock,
-    with_vault_dir_lock, BackupReadGuard, Job, JobKind,
+    ensure_backups_not_read, ensure_data_folder_idle, try_with_vault_dir_lock, with_vault_dir_lock,
+    BackupReadGuard, Job, JobKind,
 };
 use crate::store::{load_header, portable_name, KdfCost, KeyId, VaultHeader};
 use crate::time::{filename_stamp_at, filename_stamp_to_time, utc_filename_stamp};
@@ -1952,7 +1952,7 @@ fn write_backup_zip(
     let partial = dir.join(format!("{name}.partial"));
     let store = vault_dir.join(STORE_DIR_NAME);
     crate::store::ensure_danger_notice(&store)?;
-    let settings = snapshot_settings_bytes(vault_dir)?;
+    let settings = snapshot_settings_bytes(vault_dir, false)?;
     let file = crate::paths::open_nofollow(&partial, crate::paths::NofollowMode::CreateNew)?;
     let proof = crate::runtime_state::PartialIdentity::capture(&partial, &file)?;
     let mut recorded_pending = false;
@@ -2373,9 +2373,9 @@ pub(super) fn with_backups_settled<T>(
     f: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     let vault_dir = root.vault_dir(vault_id)?;
-    ensure_data_folder_export_idle(root.root())?;
+    ensure_data_folder_idle(root.root())?;
     with_vault_dir_lock(&vault_dir, || {
-        ensure_data_folder_export_idle(root.root())?;
+        ensure_data_folder_idle(root.root())?;
         refuse_if_held_elsewhere(root, vault_id)?;
         f(&vault_dir)
     })
@@ -2862,6 +2862,95 @@ struct OutsideFolder {
     answers: bool,
 }
 
+/// True when `vault_dir`'s `persistence.json` records any written backup zip
+/// outside the data folder. Strictly read-only inside `.upriv`, with zero I/O
+/// on external drives.
+pub(crate) fn has_written_outside_backups(vault_dir: &Path) -> bool {
+    let Ok(Some(saved)) = super::persistence::load_vault_persistence_readonly(vault_dir) else {
+        return false;
+    };
+    saved
+        .backup_folders
+        .iter()
+        .any(|folder| saved.written_in(&folder.reference).next().is_some())
+}
+
+/// Outside zips for Delete data folder: strictly read-only on `persistence.json`
+/// and tolerant of `FileTooNew` (a newer `persistence.json` yields no outside
+/// targets; a newer individual outside zip is skipped and counted in the
+/// returned `skipped_too_new` flag so it is reported as `outsideKept` without
+/// blocking the data folder delete).
+pub(crate) fn outside_zips_for_data_folder_delete(
+    vault_dir: &Path,
+    with_written: bool,
+) -> (OutsideZips, bool) {
+    let saved = match super::persistence::load_vault_persistence_readonly(vault_dir) {
+        Ok(Some(saved)) => saved,
+        Err(UprivError::FileTooNew { .. }) => {
+            return (
+                OutsideZips {
+                    folders: Vec::new(),
+                },
+                with_written,
+            );
+        }
+        Ok(None) | Err(_) => {
+            return (
+                OutsideZips {
+                    folders: Vec::new(),
+                },
+                false,
+            );
+        }
+    };
+    let mut skipped_too_new = false;
+    let mut folders = Vec::new();
+    for folder in &saved.backup_folders {
+        let verified = folder.verified();
+        let dir = verified
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&folder.path));
+        let written: Vec<String> = saved
+            .written_in(&folder.reference)
+            .map(|written| written.name.clone())
+            .collect();
+        let mut targets: Vec<PathBuf> = saved
+            .deleting_in(&folder.reference)
+            .flat_map(|deleting| record_places(&dir, deleting))
+            .collect();
+        if with_written {
+            targets.extend(written.iter().flat_map(|name| zip_places(&dir, name)));
+        }
+        if written.is_empty() && targets.is_empty() {
+            continue;
+        }
+        let answers = verified.is_some()
+            && !targets.is_empty()
+            && check_readable(&dir, FOLDER_STATUS_CHECK_LIMIT) == FolderState::Ok;
+        if answers {
+            let mut kept = Vec::with_capacity(targets.len());
+            for target in targets {
+                match is_other_file(&target) {
+                    Ok(true) => {}
+                    Ok(false) => kept.push(target),
+                    Err(UprivError::FileTooNew { .. }) => {
+                        skipped_too_new = true;
+                    }
+                    Err(_) => kept.push(target),
+                }
+            }
+            targets = kept;
+        }
+        folders.push(OutsideFolder {
+            dir,
+            written,
+            targets,
+            answers,
+        });
+    }
+    (OutsideZips { folders }, skipped_too_new)
+}
+
 /// Read the backups `vault_dir`'s vault keeps outside the data folder, and
 /// ask each folder that holds something to erase whether it answers.
 /// `with_written` takes the zips it wrote too. Nothing is read from a folder
@@ -3015,7 +3104,7 @@ impl OutsideZips {
             }
             // A folder that still holds anything refuses, and stays.
             let _ = crate::host_fs::remove_dir(folder.dir.join(SAVES_DIR));
-            let _ = crate::host_fs::remove_dir(&folder.dir);
+            super::persistence::remove_backup_folder_if_empty(&folder.dir);
             if let Some(shared) = folder.dir.parent() {
                 if crate::folder_list::names_folder(
                     shared,
@@ -3050,7 +3139,9 @@ pub(super) fn set_aside_name(name: &str) -> String {
 /// is never replaced: the file takes the next free number after an underscore
 /// (`<stem>_2.zip`, `<id>-backups_2.zip`, with its outer folder named
 /// the same) and the export logs `backup_export_numbered`. A stopped or failed
-/// export leaves no file.
+/// export leaves no file. With `folder_lists`, each backup's `config.toml`
+/// takes this vault's folder lists of every device as they are now (a backup
+/// carries none of its own); one that does not read goes as it is.
 ///
 /// Backups are frozen files, so this vault may be open and every other export
 /// stays free. Until the export ends, delete and rename of this vault refuse,
@@ -3060,11 +3151,12 @@ pub fn export_backups(
     root: &DataFolder,
     vault_id: &str,
     keys: &[String],
+    folder_lists: bool,
     dest_dir: &Path,
     job_id: &str,
 ) -> Result<ExportedFile> {
     let written = Job::run(job_id, JobKind::BackupExport, Some(vault_id), |job| {
-        write_backup_export(root, vault_id, keys, dest_dir, job)
+        write_backup_export(root, vault_id, keys, folder_lists, dest_dir, job)
     });
     log_backup_export_numbered(vault_id, &written);
     written
@@ -3074,6 +3166,7 @@ fn write_backup_export(
     root: &DataFolder,
     vault_id: &str,
     keys: &[String],
+    folder_lists: bool,
     dest_dir: &Path,
     job: &Job,
 ) -> Result<ExportedFile> {
@@ -3091,6 +3184,11 @@ fn write_backup_export(
         let zips = sources.iter().map(|source| source.path.clone()).collect();
         Ok((BackupReadGuard::enter(&vault_dir, zips)?, sources))
     })?;
+    let lists = if folder_lists {
+        Some(load_vault_config(&vault_dir)?)
+    } else {
+        None
+    };
     let stem = match sources.as_slice() {
         [single] => single.stem.clone(),
         _ => format!("{vault_id}-backups"),
@@ -3105,6 +3203,7 @@ fn write_backup_export(
             [single] => super::zip_io::repackage_store_zip_to_path(
                 &single.path,
                 &super::package::Package::new(&outer_stem, &single.vault_id),
+                lists.as_ref(),
                 partial,
                 file,
                 job,
@@ -3123,6 +3222,7 @@ fn write_backup_export(
                 super::zip_io::zip_packaged_backups_to_path(
                     &outer_stem,
                     &entries,
+                    lists.as_ref(),
                     partial,
                     file,
                     job,
@@ -4151,6 +4251,7 @@ mode = "encrypted"
             &root,
             "notes",
             &[format!("data/{name}"), format!("data/saves/{name}")],
+            false,
             bundle_dir.path(),
             &test_job_id(),
         )
@@ -4315,7 +4416,7 @@ mode = "encrypted"
         let key = format!("data/{name}");
         assert!(locate_backup_zip(&root, "notes", &key).is_err());
         let out = tempfile::tempdir().unwrap();
-        assert!(export_backups(&root, "notes", &[key], out.path(), &test_job_id()).is_err());
+        assert!(export_backups(&root, "notes", &[key], false, out.path(), &test_job_id()).is_err());
         assert_eq!(crate::host_fs::read_dir(out.path()).unwrap().count(), 0);
     }
 
@@ -4382,7 +4483,8 @@ mode = "encrypted"
         let (_tmp, root, name, _) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
         let stamps = std::slice::from_ref(&name);
-        let written = export_backups(&root, "notes", stamps, out.path(), &test_job_id()).unwrap();
+        let written =
+            export_backups(&root, "notes", stamps, false, out.path(), &test_job_id()).unwrap();
         assert_eq!(
             written.path,
             out.path().join(backup_export_name(&root, &name))
@@ -4429,7 +4531,8 @@ mode = "encrypted"
         let (_tmp, root, name, _) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
         let stamps = [name.clone(), name.clone()];
-        let written = export_backups(&root, "notes", &stamps, out.path(), &test_job_id()).unwrap();
+        let written =
+            export_backups(&root, "notes", &stamps, false, out.path(), &test_job_id()).unwrap();
         assert_eq!(
             written.path,
             out.path().join(backup_export_name(&root, &name))
@@ -4441,7 +4544,8 @@ mode = "encrypted"
         let (_tmp, root, first, second) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
         let stamps = [first.clone(), second.clone()];
-        let written = export_backups(&root, "notes", &stamps, out.path(), &test_job_id()).unwrap();
+        let written =
+            export_backups(&root, "notes", &stamps, false, out.path(), &test_job_id()).unwrap();
         assert_eq!(written.path, out.path().join("notes-backups.zip"));
         assert_eq!(
             written.size,
@@ -4453,6 +4557,7 @@ mode = "encrypted"
             &root,
             "notes",
             std::slice::from_ref(&first),
+            false,
             single_dir.path(),
             &test_job_id(),
         )
@@ -4499,6 +4604,89 @@ mode = "encrypted"
     }
 
     #[test]
+    fn a_backup_export_keeps_the_vaults_current_folder_lists_only_when_asked() {
+        use crate::device::this_device;
+        use crate::folder_list::{DeviceGroup, Row, Selection};
+        let (_tmp, root, first, second) = vault_with_two_backups();
+        // The lists change after the backups were written: the export takes
+        // them as they are now.
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        let here = this_device();
+        let mut group = DeviceGroup::for_device(here);
+        group.rows.push(Row {
+            number: 1,
+            name: "usb".into(),
+            path: "/media/usb/upriv".into(),
+        });
+        group.next_number = 2;
+        group.selected = Selection::Row(1);
+        config
+            .backup
+            .devices
+            .0
+            .insert(here.id.clone().unwrap(), group);
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let saved = load_vault_config(&vault_dir).unwrap();
+        let carried_lists = |bytes: &[u8]| {
+            let carried = crate::vault::read_import_zip_bytes_settings(bytes).unwrap();
+            let settings = carried.settings.read().unwrap().config.clone();
+            assert_eq!(settings.vault.display_name, "Notes");
+            settings.backup.devices
+        };
+
+        let export = |keys: &[String], folder_lists: bool| {
+            let out = tempfile::tempdir().unwrap();
+            let written = export_backups(
+                &root,
+                "notes",
+                keys,
+                folder_lists,
+                out.path(),
+                &test_job_id(),
+            )
+            .unwrap();
+            let bytes = crate::host_fs::read(&written.path).unwrap();
+            assert_eq!(written.size, bytes.len() as u64);
+            bytes
+        };
+        let single = std::slice::from_ref(&first);
+        assert!(carried_lists(&export(single, false)).is_empty());
+        let kept = export(single, true);
+        assert_eq!(carried_lists(&kept), saved.backup.devices);
+        // The new zip reads whole: every entry's checksum holds.
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&kept)).unwrap();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            std::io::copy(&mut entry, &mut std::io::sink()).unwrap();
+        }
+        let imported = crate::vault::import_store_zip(
+            &root,
+            sample_config("from-export", "From export"),
+            &kept,
+            &test_job_id(),
+        )
+        .unwrap();
+        crate::vault::open_vault(&root, &imported, b"pass-word-ok").unwrap();
+        crate::vault::close_vault(&root, &imported).unwrap();
+
+        let bundle = export(&[first, second], true);
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bundle)).unwrap();
+        let mut inner_zips = 0;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            if entry.is_dir() {
+                continue;
+            }
+            let mut body = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut body).unwrap();
+            assert_eq!(carried_lists(&body), saved.backup.devices);
+            inner_zips += 1;
+        }
+        assert_eq!(inner_zips, 2);
+    }
+
+    #[test]
     fn a_taken_name_gets_the_next_free_number_and_nothing_is_replaced() {
         let (_tmp, root, first, second) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
@@ -4506,15 +4694,23 @@ mode = "encrypted"
         let older = out.path().join(&expected_file);
         crate::host_fs::write(&older, b"older").unwrap();
         let stamps = std::slice::from_ref(&first);
-        let written = export_backups(&root, "notes", stamps, out.path(), &test_job_id()).unwrap();
+        let written =
+            export_backups(&root, "notes", stamps, false, out.path(), &test_job_id()).unwrap();
         let stem = expected_file.strip_suffix(".zip").unwrap();
         assert_eq!(written.path, out.path().join(format!("{stem}_2.zip")));
         assert_eq!(written.number, 2);
         assert_eq!(crate::host_fs::read(&older).unwrap(), b"older");
 
         crate::host_fs::write(out.path().join("notes-backups.zip"), b"older").unwrap();
-        let bundle =
-            export_backups(&root, "notes", &[first, second], out.path(), &test_job_id()).unwrap();
+        let bundle = export_backups(
+            &root,
+            "notes",
+            &[first, second],
+            false,
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
         assert_eq!(bundle.path, out.path().join("notes-backups_2.zip"));
     }
 
@@ -4543,6 +4739,7 @@ mode = "encrypted"
                 &root,
                 "notes",
                 std::slice::from_ref(&first),
+                false,
                 out.path(),
                 &stopped
             ),
@@ -4554,7 +4751,7 @@ mode = "encrypted"
             let running = Job::start(&id).unwrap();
             crate::session::stop_job(&id).unwrap();
             assert!(matches!(
-                write_backup_export(&root, "notes", &stamps, out.path(), &running),
+                write_backup_export(&root, "notes", &stamps, false, out.path(), &running),
                 Err(UprivError::JobStopped)
             ));
         }
@@ -4568,8 +4765,10 @@ mode = "encrypted"
         let stamps = [first.clone(), second];
         let source = locate_backup_zip(&root, "notes", &stamps[1]).unwrap();
         crate::host_fs::remove_file(&source).unwrap();
-        assert!(export_backups(&root, "notes", &stamps, out.path(), &test_job_id()).is_err());
-        assert!(export_backups(&root, "notes", &[], out.path(), &test_job_id()).is_err());
+        assert!(
+            export_backups(&root, "notes", &stamps, false, out.path(), &test_job_id()).is_err()
+        );
+        assert!(export_backups(&root, "notes", &[], false, out.path(), &test_job_id()).is_err());
         assert_eq!(crate::host_fs::read_dir(out.path()).unwrap().count(), 0);
     }
 
@@ -4580,7 +4779,7 @@ mode = "encrypted"
         let stamps = [first.clone(), second.clone()];
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
-        write_backup_export(&root, "notes", &stamps, out.path(), &job).unwrap();
+        write_backup_export(&root, "notes", &stamps, false, out.path(), &job).unwrap();
         let expected: u64 = [first, second]
             .iter()
             .map(|name| {
@@ -4747,7 +4946,7 @@ mode = "encrypted"
     fn an_export_ends_its_hold_on_the_vault() {
         let (_tmp, root, name, _) = vault_with_two_backups();
         let out = tempfile::tempdir().unwrap();
-        export_backups(&root, "notes", &[name], out.path(), &test_job_id()).unwrap();
+        export_backups(&root, "notes", &[name], false, out.path(), &test_job_id()).unwrap();
         delete_notes(&root, false).unwrap();
     }
 
@@ -4763,6 +4962,7 @@ mode = "encrypted"
                 &root,
                 "notes",
                 std::slice::from_ref(&name),
+                false,
                 &inside,
                 &test_job_id()
             ),
@@ -4771,7 +4971,7 @@ mode = "encrypted"
 
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let out = tempfile::tempdir().unwrap();
-        export_backups(&root, "notes", &[name], out.path(), &test_job_id()).unwrap();
+        export_backups(&root, "notes", &[name], false, out.path(), &test_job_id()).unwrap();
         close_vault(&root, "notes").unwrap();
     }
 
@@ -6238,6 +6438,7 @@ mode = "encrypted"
             &root,
             "notes",
             &[format!("data/{name}"), format!("{}/{name}", written.folder)],
+            false,
             out.path(),
             &test_job_id(),
         )
@@ -6613,6 +6814,7 @@ mode = "encrypted"
                     &root,
                     "notes",
                     &[written_key(&oldest)],
+                    false,
                     out.path(),
                     &test_job_id()
                 ),
@@ -6804,6 +7006,7 @@ mode = "encrypted"
             &root,
             "journal",
             std::slice::from_ref(&renamed_first.key),
+            false,
             out.path(),
             &test_job_id(),
         )
@@ -6818,6 +7021,7 @@ mode = "encrypted"
             &root,
             "journal",
             std::slice::from_ref(&renamed_first.key),
+            false,
             out.path(),
             &test_job_id(),
         )
@@ -6831,6 +7035,7 @@ mode = "encrypted"
             &root,
             "journal",
             &[renamed_first.key.clone(), renamed_second.key.clone()],
+            false,
             out.path(),
             &test_job_id(),
         )
@@ -6852,6 +7057,7 @@ mode = "encrypted"
             &root,
             "journal",
             &[renamed_first.key, dotted.key],
+            false,
             out.path(),
             &test_job_id(),
         )

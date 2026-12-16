@@ -17,6 +17,8 @@ interface CloseNowModalProps {
   target: CloseNowTarget | null;
   /** The setting is on, so "Don't ask again" has something to turn off. */
   asks: boolean;
+  /** Z-index / stacking layer override for the modal backdrop. */
+  rootClassName?: string;
   onCancel: () => void;
   onConfirm: (dontAskAgain: boolean) => void;
 }
@@ -25,7 +27,13 @@ interface CloseNowModalProps {
  * What Close now skips, before it runs: the one window for a vault's Close now
  * and the quit's, with the same "Don't ask again" (`lifecycle_confirm_close_now`).
  */
-export function CloseNowModal({ target, asks, onCancel, onConfirm }: CloseNowModalProps) {
+export function CloseNowModal({
+  target,
+  asks,
+  rootClassName = "z-[130]",
+  onCancel,
+  onConfirm,
+}: CloseNowModalProps) {
   const { t } = useTranslation();
   const [dontAskAgain, setDontAskAgain] = useState(false);
   const targetKey = target?.kind === "vault" ? `vault:${target.vault.id}` : (target?.kind ?? null);
@@ -51,7 +59,7 @@ export function CloseNowModal({ target, asks, onCancel, onConfirm }: CloseNowMod
       contextTitle={target?.kind === "vault" ? target.vault.displayName : undefined}
       onClose={onCancel}
       panelClassName="max-w-md"
-      rootClassName="z-[130]"
+      rootClassName={rootClassName}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel}>

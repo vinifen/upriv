@@ -12,6 +12,9 @@ import type {
   CreateVaultInput,
   CreatedVault,
   DataFolderApplied,
+  DataFolderDeleteOutcome,
+  DataFolderDeleteProbe,
+  DataFolderDeleteRequest,
   DataFolderListView,
   DataFolderSearchResult,
   DataFolderStatus,
@@ -55,6 +58,8 @@ import {
   parseBackupEntry,
   parseBackupListing,
   parseDataFolderApplied,
+  parseDataFolderDeleteOutcome,
+  parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSize,
   parseDataFolderSearch,
@@ -317,6 +322,27 @@ export async function rpcDataFolderApply(
 export async function rpcDataFolderSearch(job: string): Promise<DataFolderSearchResult> {
   return parseDataFolderSearch(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_SEARCH, { job }),
+  );
+}
+
+export async function rpcDataFolderDeleteProbe(row: number | null): Promise<DataFolderDeleteProbe> {
+  return parseDataFolderDeleteProbe(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_DELETE_PROBE, row === null ? {} : { row }),
+  );
+}
+
+export async function rpcDataFolderDelete(
+  request: DataFolderDeleteRequest,
+): Promise<DataFolderDeleteOutcome> {
+  return parseDataFolderDeleteOutcome(
+    await desktopInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_DELETE, {
+      ...(request.row === null ? {} : { row: request.row }),
+      mode: request.mode,
+      confirmation: request.confirmation,
+      outsideBackups: request.outsideBackups,
+      now: request.now === true,
+      job: request.job,
+    }),
   );
 }
 
@@ -862,6 +888,7 @@ export async function rpcVaultExportToFolder(
     sevenZip: request.sevenZip,
     includeWorkspace: request.include?.workspace,
     includeSettings: request.include?.settings,
+    includeFolderLists: request.include?.folderLists,
     destDir,
     job,
   });
@@ -1497,16 +1524,21 @@ export async function rpcJobSkipBackup(job: string): Promise<boolean> {
   );
 }
 
-/** Copy the backups named by `keys` into `destDir`, as the job `job`. */
+/**
+ * Copy the backups named by `keys` into `destDir`, as the job `job`. With
+ * `folderLists`, each one's settings take the vault's folder lists.
+ */
 export async function rpcBackupExport(
   id: string,
   keys: readonly string[],
+  folderLists: boolean,
   destDir: string,
   job: string,
 ): Promise<{ path: string; size: number }> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, {
     id,
     keys: [...keys],
+    includeFolderLists: folderLists,
     destDir,
     job,
   });

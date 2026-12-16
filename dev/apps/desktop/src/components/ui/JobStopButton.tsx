@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ROW_ROLE_GUARD_MS } from "@upriv/shared";
+import { useJobStop } from "@upriv/shared/react";
+import { ROW_ARM_ATTR } from "@/hooks/useRowArmingDismiss";
 import { useTranslation } from "@/i18n";
 import { Button } from "./Button";
 import { ElapsedTime } from "./ElapsedTime";
@@ -16,12 +16,6 @@ interface JobStopButtonProps {
   size?: "sm" | "md";
 }
 
-/**
- * The Stop a window's footer shows in place of the button that started a job.
- * One press stops. Presses in its first `ROW_ROLE_GUARD_MS` are ignored, so
- * the second half of a double click on the start button never stops the job.
- * It is never a submit button, so Enter in a field cannot press it.
- */
 export function JobStopButton({
   stoppingSince,
   stoppable,
@@ -31,23 +25,30 @@ export function JobStopButton({
   size = "md",
 }: JobStopButtonProps) {
   const { t } = useTranslation();
-  const [shownAt] = useState(() => Date.now());
   const stopping = stoppingSince !== null;
+  const { key, armed, stop } = useJobStop(stoppable && !stopping, onStop);
   return (
-    <span className="inline-flex shrink-0 items-center gap-2">
+    <span {...{ [ROW_ARM_ATTR]: key }} className="inline-flex shrink-0 items-center gap-2">
       {stopping ? <ElapsedTime startedAt={stoppingSince} layout="inline" /> : null}
       <Button
         type="button"
-        variant="secondary"
+        variant={armed ? "danger" : "secondary"}
         size={size}
         disabled={stopping || !stoppable}
-        title={!stopping && !stoppable ? t("action.stop_final") : undefined}
-        onClick={() => {
-          if (Date.now() - shownAt < ROW_ROLE_GUARD_MS) return;
-          onStop();
-        }}
+        title={
+          armed
+            ? t("action.press_again_to_stop")
+            : !stopping && !stoppable
+              ? t("action.stop_final")
+              : undefined
+        }
+        onClick={stop}
       >
-        {stopping ? (stoppingLabel ?? t("vault.status.stopping")) : (label ?? t("action.stop"))}
+        {stopping
+          ? (stoppingLabel ?? t("vault.status.stopping"))
+          : armed
+            ? t("action.confirm_stop")
+            : (label ?? t("action.stop"))}
       </Button>
     </span>
   );

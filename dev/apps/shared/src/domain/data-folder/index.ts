@@ -1,7 +1,12 @@
 export type {
   AppDistribution,
   DataFolderApplied,
+  DataFolderDeleteOutcome,
+  DataFolderDeleteProbe,
+  DataFolderDeleteRequest,
   DataFolderListView,
+  DataFolderPlainKeptReason,
+  DataFolderPlainKeptWarning,
   DataFolderSearchResult,
   DataFolderBootstrapPrefs,
   DataFolderRelocateNotice,
@@ -9,7 +14,7 @@ export type {
   DataFolderResolveResult,
   DataFolderResolveSource,
 } from "./types";
-export { DATA_FOLDER_LIST_FILE } from "./types";
+export { DATA_FOLDER_LIST_FILE, dataFolderDeleteConfirmPhrase } from "./types";
 export {
   isSafContentUri,
   SAF_DATA_FOLDER,
@@ -21,6 +26,8 @@ export {
 } from "./paths";
 export {
   DATA_FOLDER_ERROR_CODES,
+  dataFolderDeleteIncompleteLeft,
+  dataFolderDeleteRefusedDetails,
   isDataFolderGoneError,
   shouldBumpDataFolderEpoch,
   dataFolderGoneRpcError,
@@ -29,12 +36,16 @@ export type { DataFolderErrorCode } from "./errors";
 export { dataFolderChangeMessage } from "./change";
 export {
   DATA_FOLDER_ERROR_I18N_KEYS,
+  formatDataFolderDeletedToast,
+  formatDataFolderDeleteError,
   isDataFolderMessageCode,
   dataFolderErrorI18nKey,
 } from "./messages";
 export type { DataFolderErrorI18nKey } from "./messages";
 export {
   parseDataFolderApplied,
+  parseDataFolderDeleteOutcome,
+  parseDataFolderDeleteProbe,
   parseDataFolderList,
   parseDataFolderSearch,
   parseDataFolderSize,

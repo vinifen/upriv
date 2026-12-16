@@ -63,8 +63,8 @@ pub use header::{
     STORE_FORMAT_VERSION,
 };
 pub(crate) use header::{
-    parse_header_bytes, read_header_files, refuse_newer_header, refuse_newer_header_files,
-    save_header, HeaderRead, HEADER_COPY_FILE_NAME,
+    inspect_header_versions, parse_header_bytes, read_header_files, refuse_newer_header,
+    refuse_newer_header_files, save_header, HeaderRead, HEADER_COPY_FILE_NAME,
 };
 pub(crate) use index::{index_file_hash, sha256_hex, INDEX_FILE_PART};
 pub use index::{

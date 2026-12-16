@@ -24,6 +24,7 @@ pub use distribution::{
     suggested_data_folder, AppDistribution, ENV_DISTRIBUTION,
 };
 pub use fs_env::env_default_data_folder_anchor;
+pub(crate) use init::{content_of, take_back_new_data_folder};
 pub use init::{
     initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
     open_or_initialize_data_folder, validate_data_folder, DataFolderBootstrapPrefs,

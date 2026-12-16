@@ -38,8 +38,8 @@ use crate::folder_probe::{
 use crate::paths::{
     app_home_dir, copy_data_folder_into, data_folder_in_use, default_data_folder,
     explicit_data_folder, inspect_data_folder_at, open_or_initialize_data_folder,
-    relocate_upriv_dir, DataFolder, DataFolderBootstrapPrefs, DataFolderContent, DataFolderSource,
-    UprivDirRelocate,
+    relocate_upriv_dir, take_back_new_data_folder, DataFolder, DataFolderBootstrapPrefs,
+    DataFolderContent, DataFolderSource, UprivDirRelocate,
 };
 use crate::session::{Job, JobKind};
 
@@ -253,7 +253,8 @@ pub struct DataFolderApplied {
 
 /// Save the person's edits of the list and open the folder it selects,
 /// making a data folder there when it has none. The list is written only
-/// once that folder opened, so a launch never selects a folder that failed.
+/// once that folder opened, so a launch never selects a folder that failed,
+/// and a data folder the apply made goes again when the apply fails.
 ///
 /// The list is edited only while no vault is busy (`root_idle`): the caller
 /// ends the vaults still open in a lost data folder
@@ -330,9 +331,15 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         }
     }
     // Checked again before anything is written: an entry named `.upriv` that
-    // is not a folder is not Upriv's, and nothing is made beside it.
-    if inspect_data_folder_at(&folder) == DataFolderContent::Unrecognized {
-        return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
+    // is not a folder is not Upriv's, and a marked folder is mid-delete.
+    match inspect_data_folder_at(&folder) {
+        DataFolderContent::Unrecognized => {
+            return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
+        }
+        DataFolderContent::Deleting => {
+            return Err(UprivError::DataFolderDeleting(folder.join(".upriv")));
+        }
+        _ => {}
     }
     let private_root = match &request.adopt_private {
         Some(job) => Some(adopt_private_root(&home, &folder, job)?),
@@ -353,6 +360,10 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         Err(error) => {
             if private_root == Some(UprivDirRelocate::Moved) {
                 put_private_root_back(&home, &folder);
+            }
+            // A failed apply leaves the folder as it found it.
+            if prior == DataFolderContent::Empty {
+                take_back_new_data_folder(&folder);
             }
             Err(error)
         }
@@ -519,7 +530,7 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
 fn wait_until_root_idle(job: &Job, ended: &mut Vec<String>) -> Result<()> {
     loop {
         *ended = end_lost_sessions();
-        if !lost_work_runs() {
+        if !lost_work_runs() && !crate::session::is_data_folder_delete_running() {
             return Ok(());
         }
         if job.is_stopped() {
@@ -696,6 +707,50 @@ mod tests {
             selected_place(&list, this_device()),
             DataFolderPlace::Row(row(1, usb.path()))
         );
+    }
+
+    #[test]
+    fn an_app_home_not_made_yet_is_made_by_the_list_it_keeps() {
+        let home = Home::new();
+        // An installed Upriv's app home does not exist before its first write.
+        let missing = home.path().join("share/upriv");
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &missing);
+        let usb = tempfile::tempdir().unwrap();
+        let applied = apply_data_folder(&request(changes(
+            vec![row(1, usb.path())],
+            Selection::Row(1),
+        )))
+        .unwrap();
+        assert!(applied.switched && applied.created);
+        assert!(usb.path().join(".upriv/settings.toml").is_file());
+        let list = load_data_folder_list(&missing).unwrap();
+        assert_eq!(
+            selected_place(&list, this_device()),
+            DataFolderPlace::Row(row(1, usb.path()))
+        );
+    }
+
+    #[test]
+    fn a_data_folder_the_apply_made_goes_when_its_list_cannot_be_written() {
+        let home = Home::new();
+        let usb = tempfile::tempdir().unwrap();
+        let runtime = usb.path().join(".upriv/runtime");
+        let list = crate::folder_list::data_folder::list_path(home.path());
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            // The data folder is whole, so the next write is the list's: a
+            // file appearing under its name meanwhile refuses it.
+            if runtime.is_dir() && !list.exists() {
+                std::fs::write(&list, "format_version = 1\n").unwrap();
+            }
+        })));
+        let applied = apply_data_folder(&request(changes(
+            vec![row(1, usb.path())],
+            Selection::Row(1),
+        )));
+        crate::paths::observe_atomic_writes(None);
+        assert!(applied.is_err());
+        assert!(!usb.path().join(".upriv").exists());
+        assert!(usb.path().is_dir());
     }
 
     #[test]

@@ -1,12 +1,14 @@
 import { DeviceEditor } from "./DeviceEditor";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   addRow,
   deleteRow,
   deviceName,
+  displayFolderRows,
   hasOtherDevices,
   moveRow,
+  restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
@@ -20,6 +22,7 @@ import {
   type Selection,
 } from "@upriv/shared";
 import { useDeviceRegistry } from "@upriv/shared/react";
+import type { IconName } from "@/components/icons";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, MenuActionItem } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -40,6 +43,18 @@ import {
 import { problemKey } from "./problems";
 import { RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
+
+/** One extra action shown in a choice's ⋯ menu on this device. */
+export interface FolderChoiceAction {
+  id: string;
+  label: string;
+  icon?: IconName;
+  description?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  selected?: boolean;
+  onPress: () => void;
+}
 
 /** A choice a list always has, above its rows. */
 export interface FixedChoiceOption<F extends string> {
@@ -68,7 +83,7 @@ export interface FolderListProps<F extends string> {
   disabled?: boolean;
   /** Another option of the window is chosen: no choice of the list shows chosen. */
   noneChecked?: boolean;
-  renderStatus?: (path: string) => ReactNode;
+  renderStatus?: (path: string, row: FolderRow) => ReactNode;
   /** The selected choice misses a step the caller checks. */
   selectionAttention?: boolean;
   /**
@@ -87,10 +102,29 @@ export interface FolderListProps<F extends string> {
    */
   rowInUse?: (row: FolderRow) => boolean;
   /**
+   * Why a row cannot be edited, moved, or removed from the list now (e.g.
+   * marked for disk deletion); `null` when allowed.
+   */
+  rowEditBlocked?: (row: FolderRow) => string | null;
+  /**
    * A row a save would write carries Not saved. Off where nothing is saved
    * yet (a vault being created).
    */
   markUnsaved?: boolean;
+  /** Disables selecting a specific choice's radio (e.g. marked for deletion or deleting). */
+  choiceDisabled?: (choice: Selection<F>) => boolean;
+  /** Extra badge rendered beside a choice's title. */
+  choiceBadge?: (choice: Selection<F>) => ReactNode;
+  /** Footer always shown inside a choice's card under its text (e.g. staged delete summary or progress). */
+  choiceFooter?: (choice: Selection<F>) => ReactNode;
+  /** Extra ⋯ menu items for this device's choices (shown after Delete from the list on rows, or in a ⋯ menu on fixed choices). */
+  choiceActions?: (choice: Selection<F>) => FolderChoiceAction[];
+  /** Choice currently showing the caller's inline panel under its card (`null` when none). */
+  openChoicePanel?: Selection<F> | null;
+  /** Inline panel rendered inside a choice's card in a `Collapse`. */
+  renderChoicePanel?: (choice: Selection<F>) => ReactNode;
+  /** Called when a row's own inline panel (Edit or Delete from list) opens. */
+  onRowPanelOpen?: () => void;
   /** Pick a folder on this phone: a storage-access grant, or `null` when cancelled. */
   pickFolder: () => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder selects that choice. */
@@ -125,7 +159,15 @@ export function FolderList<F extends string>({
   inUse = null,
   confirmDelete,
   rowInUse,
+  rowEditBlocked,
   markUnsaved = true,
+  choiceDisabled,
+  choiceBadge,
+  choiceFooter,
+  choiceActions,
+  openChoicePanel = null,
+  renderChoicePanel,
+  onRowPanelOpen,
   pickFolder,
   pickedChoice,
   onChange,
@@ -137,17 +179,25 @@ export function FolderList<F extends string>({
   const [pickError, setPickError] = useState<unknown>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (openChoicePanel !== null) {
+      setEditing(null);
+      setAsking(null);
+    }
+  }, [openChoicePanel]);
   const hereId = here?.id ?? null;
   const group = hereId ? groups[hereId] : undefined;
   const savedHere = hereId ? saved[hereId] : undefined;
   const rows = group?.rows ?? [];
+  const visibleRows = displayFolderRows(savedHere?.rows ?? [], rows);
   const selected = noneChecked ? null : (group?.selected ?? policy.fallback);
   const locked = disabled || !here || lockedHint !== null;
   const problems = group ? rowProblems(savedHere, group, policy) : new Map<number, RowProblem>();
   const showDevices = hasOtherDevices(groups, hereId);
 
   const select = (selection: Selection<F>) => {
-    if (!here || locked) return;
+    if (!here || locked || choiceDisabled?.(selection)) return;
     onChange(selectHere(groups, here, policy, selection));
   };
 
@@ -166,7 +216,7 @@ export function FolderList<F extends string>({
     pick((picked) => {
       const choice = pickedChoice?.(picked) ?? null;
       if (choice) {
-        onChange(selectHere(groups, here, policy, choice));
+        select(choice);
         return;
       }
       onChange(addRow(groups, here, policy, picked).groups);
@@ -177,7 +227,8 @@ export function FolderList<F extends string>({
     if (!hereId) return;
     setAsking(null);
     if (editing === row.number) setEditing(null);
-    onChange(deleteRow(groups, hereId, row.number, policy));
+    if (openChoicePanel === row.number) onRowPanelOpen?.();
+    onChange(deleteRow(groups, hereId, row.number, policy, choiceDisabled));
   };
 
   const move = (row: FolderRow, by: -1 | 1) => {
@@ -206,48 +257,116 @@ export function FolderList<F extends string>({
       <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choices}>
         {fixed.map((option) => {
           const checked = selected === option.choice;
+          const radioLocked = locked || (choiceDisabled?.(option.choice) ?? false);
+          const fixedActions = choiceActions?.(option.choice) ?? [];
+          const extraFooter = choiceFooter?.(option.choice) ?? null;
+          const radio = (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked, disabled: radioLocked }}
+              accessibilityLabel={option.title}
+              disabled={radioLocked}
+              onPress={() => select(option.choice)}
+              style={fixedActions.length > 0 ? styles.choice : styles.fixedChoice}
+            >
+              <RadioMark checked={checked} />
+              <RowText
+                title={option.title}
+                badges={
+                  <>
+                    {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
+                    {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
+                    {choiceBadge?.(option.choice)}
+                  </>
+                }
+                description={option.description}
+                folder={option.folder}
+              >
+                {option.status}
+              </RowText>
+            </Pressable>
+          );
           return (
             <View
               key={option.choice}
               style={rowCardStyle(colors, checked, checked && selectionAttention, locked)}
             >
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityState={{ checked, disabled: locked }}
-                accessibilityLabel={option.title}
-                disabled={locked}
-                onPress={() => select(option.choice)}
-                style={styles.fixedChoice}
-              >
-                <RadioMark checked={checked} />
-                <RowText
-                  title={option.title}
-                  badges={
-                    <>
-                      {inUse === option.choice ? <ListBadge kind="in_use" /> : null}
-                      {policy.fallback === option.choice ? <ListBadge kind="default" /> : null}
-                    </>
-                  }
-                  description={option.description}
-                  folder={option.folder}
-                >
-                  {option.status}
-                </RowText>
-              </Pressable>
+              {fixedActions.length > 0 ? (
+                <View style={styles.top}>
+                  {radio}
+                  <RowMenu name={option.title}>
+                    {fixedActions.map((item) => (
+                      <MenuActionItem
+                        key={item.id}
+                        icon={item.icon}
+                        label={item.label}
+                        description={item.description}
+                        danger={item.danger}
+                        disabled={item.disabled}
+                        selected={item.selected}
+                        onPress={item.onPress}
+                      />
+                    ))}
+                  </RowMenu>
+                </View>
+              ) : (
+                radio
+              )}
               {checked && selectedFooter ? (
                 <View style={[styles.inset, styles.selectedFooter]}>{selectedFooter}</View>
+              ) : null}
+              {extraFooter ? <View style={styles.choiceFooter}>{extraFooter}</View> : null}
+              {renderChoicePanel ? (
+                <Collapse open={openChoicePanel === option.choice}>
+                  {renderChoicePanel(option.choice)}
+                </Collapse>
               ) : null}
             </View>
           );
         })}
-        {rows.map((row, index) => {
-          const checked = selected === row.number;
-          const problem = problems.get(row.number) ?? null;
-          const held = rowInUse?.(row) ?? false;
-          const question = confirmDelete?.(row) ?? null;
-          const location = reveal.locate(row.path);
+        {visibleRows.map(({ row, removed }) => {
           const name = rowLabel(row, t);
           const shown = shownPath(row.path);
+          if (removed) {
+            return (
+              <View
+                key={row.number}
+                style={[rowCardStyle(colors, false, false, true), { borderStyle: "dashed" }]}
+              >
+                <View style={styles.top}>
+                  <View style={styles.choice}>
+                    <RadioMark checked={false} />
+                    <RowText
+                      title={name}
+                      strikethrough
+                      badges={<ListBadge kind="removing" />}
+                      folder={shown || t("folder_list.row.no_path")}
+                    />
+                  </View>
+                  {hereId ? (
+                    <Button
+                      label={t("folder_list.action.undo_remove")}
+                      size="sm"
+                      variant="ghost"
+                      disabled={locked}
+                      onPress={() =>
+                        onChange(restoreRow(groups, saved, hereId, row.number, policy))
+                      }
+                    />
+                  ) : null}
+                </View>
+              </View>
+            );
+          }
+          const index = rows.findIndex((candidate) => candidate.number === row.number);
+          const checked = selected === row.number;
+          const radioLocked = locked || (choiceDisabled?.(row.number) ?? false);
+          const problem = problems.get(row.number) ?? null;
+          const held = rowInUse?.(row) ?? false;
+          const blockedReason = rowEditBlocked?.(row) ?? null;
+          const question = confirmDelete?.(row) ?? null;
+          const location = reveal.locate(row.path);
+          const extraFooter = choiceFooter?.(row.number) ?? null;
           return (
             <View
               key={row.number}
@@ -261,9 +380,9 @@ export function FolderList<F extends string>({
               <View style={styles.top}>
                 <Pressable
                   accessibilityRole="radio"
-                  accessibilityState={{ checked, disabled: locked }}
+                  accessibilityState={{ checked, disabled: radioLocked }}
                   accessibilityLabel={name}
-                  disabled={locked}
+                  disabled={radioLocked}
                   onPress={() => select(row.number)}
                   style={styles.choice}
                 >
@@ -276,6 +395,7 @@ export function FolderList<F extends string>({
                         {markUnsaved && rowUnsaved(savedHere, row) ? (
                           <ListBadge kind="unsaved" />
                         ) : null}
+                        {choiceBadge?.(row.number)}
                       </>
                     }
                     folder={shown || t("folder_list.row.no_path")}
@@ -288,7 +408,7 @@ export function FolderList<F extends string>({
                         {t(problemKey(problem))}
                       </Text>
                     ) : shown ? (
-                      renderStatus?.(row.path)
+                      renderStatus?.(row.path, row)
                     ) : null}
                   </RowText>
                 </Pressable>
@@ -296,9 +416,17 @@ export function FolderList<F extends string>({
                   <MenuActionItem
                     icon="pencil"
                     label={t("folder_list.action.edit")}
-                    disabled={locked}
+                    description={blockedReason ?? undefined}
+                    disabled={locked || blockedReason !== null}
                     selected={editing === row.number}
-                    onPress={() => setEditing(editing === row.number ? null : row.number)}
+                    onPress={() => {
+                      const next = editing === row.number ? null : row.number;
+                      setEditing(next);
+                      if (next !== null) {
+                        setAsking(null);
+                        onRowPanelOpen?.();
+                      }
+                    }}
                   />
                   {location ? (
                     <MenuActionItem
@@ -310,28 +438,51 @@ export function FolderList<F extends string>({
                   <MenuActionItem
                     icon="arrow-up"
                     label={t("folder_list.action.move_up")}
-                    disabled={locked || index === 0}
+                    description={blockedReason ?? undefined}
+                    disabled={locked || blockedReason !== null || index === 0}
                     onPress={() => move(row, -1)}
                   />
                   <MenuActionItem
                     icon="arrow-down"
                     label={t("folder_list.action.move_down")}
-                    disabled={locked || index === rows.length - 1}
+                    description={blockedReason ?? undefined}
+                    disabled={locked || blockedReason !== null || index === rows.length - 1}
                     onPress={() => move(row, 1)}
                   />
                   <MenuActionItem
                     icon="trash"
                     label={t("folder_list.action.delete")}
-                    description={held ? t("folder_list.row.in_use") : undefined}
+                    description={blockedReason ?? (held ? t("folder_list.row.in_use") : undefined)}
                     danger
-                    disabled={locked || held}
-                    onPress={() => (question ? setAsking(row.number) : remove(row))}
+                    disabled={locked || held || blockedReason !== null}
+                    onPress={() => {
+                      if (question) {
+                        setAsking(row.number);
+                        setEditing(null);
+                        onRowPanelOpen?.();
+                      } else {
+                        remove(row);
+                      }
+                    }}
                   />
+                  {(choiceActions?.(row.number) ?? []).map((item) => (
+                    <MenuActionItem
+                      key={item.id}
+                      icon={item.icon}
+                      label={item.label}
+                      description={item.description}
+                      danger={item.danger}
+                      disabled={item.disabled}
+                      selected={item.selected}
+                      onPress={item.onPress}
+                    />
+                  ))}
                 </RowMenu>
               </View>
               {checked && selectedFooter && !problem ? (
                 <View style={[styles.inset, styles.selectedFooter]}>{selectedFooter}</View>
               ) : null}
+              {extraFooter ? <View style={styles.choiceFooter}>{extraFooter}</View> : null}
               <Collapse open={asking === row.number}>
                 <View style={styles.inset}>
                   <RowConfirm
@@ -363,6 +514,11 @@ export function FolderList<F extends string>({
                       }}
                     />
                   </View>
+                </Collapse>
+              ) : null}
+              {renderChoicePanel ? (
+                <Collapse open={openChoicePanel === row.number}>
+                  {renderChoicePanel(row.number)}
                 </Collapse>
               ) : null}
             </View>
@@ -410,5 +566,6 @@ const styles = StyleSheet.create({
   fixedChoice: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
   inset: { paddingLeft: ROW_INSET },
   selectedFooter: { paddingTop: spacing.md, gap: spacing.sm },
+  choiceFooter: { paddingTop: spacing.md },
   add: { alignSelf: "flex-end" },
 });

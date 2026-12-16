@@ -3,6 +3,7 @@ import {
   createEmptyCreateVaultDraft,
   createVaultWizardInitialState,
   createVaultWizardReducer,
+  importKeepFolderListsApplies,
   importKeepSettingsApplies,
   resolveCreateVaultCloseIntent,
   selectCreateVaultWizardView,
@@ -243,6 +244,7 @@ describe("createVaultWizardReducer / settings a file carries", () => {
         backup: { ...settings.backup, keep_last: 9 },
       },
       kdf: { memoryMib: 1024, passes: 4 },
+      folderLists: null,
     };
   };
   const picked = (overrides: Partial<CreateVaultDraft> = {}) =>
@@ -378,6 +380,94 @@ describe("createVaultWizardReducer / settings a file carries", () => {
     expect(next.draft.backup.keep_last).toBe(picked().backup.keep_last);
     expect(next.draft.importCarriesSettings).toBe(false);
     expect(next.draft.importKeepWorkspace).toBe(true);
+  });
+
+  describe("folder lists", () => {
+    const usb = {
+      system: "linux" as const,
+      selected: 1,
+      next_number: 2,
+      rows: [{ number: 1, name: "usb", path: "/media/usb/upriv" }],
+    };
+    const carriedLists = { unlocked: {}, backup: { ["ab".repeat(16)]: usb } };
+    const withLists = (draft = picked()) =>
+      reduce(openedAt("password", draft), {
+        type: "embeddedSettings",
+        embedded: { ...embedded(), folderLists: carriedLists },
+        snapshot: draft,
+      });
+
+    it("says the file carries them and leaves them out until their switch goes on", () => {
+      const { draft } = withLists();
+      expect(draft.importCarriesFolderLists).toBe(true);
+      expect(draft.importKeepFolderLists).toBe(false);
+      expect(importKeepFolderListsApplies(draft)).toBe(true);
+      expect(draft.backup.devices).toEqual(picked().backup.devices);
+      expect(draft.backup.keep_last).toBe(9);
+    });
+
+    it("puts them in when the switch goes on and takes them out when it goes off", () => {
+      const on = reduce(withLists(), {
+        type: "draftPatched",
+        patch: { importKeepFolderLists: true },
+      });
+      expect(on.draft.backup.devices).toEqual(carriedLists.backup);
+      expect(on.draft.unlocked_folder.devices).toEqual({});
+      expect(on.draft.backup.keep_last).toBe(9);
+      const off = reduce(on, { type: "draftPatched", patch: { importKeepFolderLists: false } });
+      expect(off.draft.backup.devices).toEqual(picked().backup.devices);
+      expect(off.draft.backup.keep_last).toBe(9);
+    });
+
+    it("takes them out with the settings, and both back in", () => {
+      const on = reduce(withLists(), {
+        type: "draftPatched",
+        patch: { importKeepFolderLists: true },
+      });
+      const off = reduce(on, { type: "draftPatched", patch: { importKeepSettings: false } });
+      expect(off.draft.backup.devices).toEqual(picked().backup.devices);
+      expect(off.draft.backup.keep_last).toBe(picked().backup.keep_last);
+      const back = reduce(off, { type: "draftPatched", patch: { importKeepSettings: true } });
+      expect(back.draft.backup.devices).toEqual(carriedLists.backup);
+      expect(back.draft.backup.keep_last).toBe(9);
+    });
+
+    it("keeps a list edited after they went in", () => {
+      const edited = { ...carriedLists.backup, ["cd".repeat(16)]: usb };
+      const on = reduce(withLists(), {
+        type: "draftPatched",
+        patch: { importKeepFolderLists: true },
+      });
+      const off = reduce(
+        on,
+        {
+          type: "draftPatched",
+          patch: { backup: { ...on.draft.backup, devices: edited } },
+        },
+        { type: "draftPatched", patch: { importKeepFolderLists: false } },
+      );
+      expect(off.draft.backup.devices).toEqual(edited);
+    });
+
+    it("forgets them and their switch when another file is chosen", () => {
+      const next = reduce(
+        withLists(),
+        { type: "draftPatched", patch: { importKeepFolderLists: true } },
+        {
+          type: "draftPatched",
+          patch: { importFilePath: "/tmp/Other.7z", importFileName: "Other.7z" },
+        },
+      );
+      expect(next.draft.backup.devices).toEqual(picked().backup.devices);
+      expect(next.draft.importKeepFolderLists).toBe(false);
+      expect(next.draft.importCarriesFolderLists).toBe(false);
+    });
+
+    it("hides the switch for a zip whose settings carry no list", () => {
+      const zip = picked({ importFileName: "Notes.zip", zipLayout: "store" });
+      expect(importKeepFolderListsApplies(withSettings(zip).draft)).toBe(false);
+      expect(importKeepFolderListsApplies(withLists(zip).draft)).toBe(true);
+    });
   });
 
   it("does not apply settings to a file whose switch is already off", () => {

@@ -1,3 +1,5 @@
+import type { DeleteMode } from "../delete-mode";
+import type { DeviceRegistry, DeviceSystem } from "../device";
 import type { FileNotice } from "../file-notices";
 import type { TooNewFile } from "../too-new";
 import type {
@@ -106,3 +108,69 @@ export type DataFolderBootstrapPrefs = {
 
 /** The data folder list in the app home. */
 export const DATA_FOLDER_LIST_FILE = ".upriv-data-folders.toml";
+
+/** Why a plain-text folder cannot be wiped during Delete data folder. */
+export type DataFolderPlainKeptReason = "elsewhere" | "away" | "too_new" | "unreadable";
+
+/** One plain-text folder Delete data folder cannot wipe, for the pre-delete warning list. */
+export interface DataFolderPlainKeptWarning {
+  vault: string;
+  reason: DataFolderPlainKeptReason;
+  device?: string;
+  system?: DeviceSystem;
+  path?: string;
+}
+
+/** `data_folder_delete_probe`: strictly read-only summary for the Delete data folder modal. */
+export interface DataFolderDeleteProbe {
+  /** Opaque target identity returned by the preview and checked before erasure. */
+  confirmation: string;
+  /** Saved path at preview time, or null for Default. */
+  rowPath: string | null;
+  /** Portable holding-folder name (`Upriv` on Android), used in `<name>_<vaults>`. */
+  name: string;
+  /** Real vault folders under `vaults/`, hidden and recovery included. */
+  vaults: number;
+  /** True when this target is the active data folder in use. */
+  inUse: boolean;
+  /** Recorded overwrite mode when `.upriv/deleting.json` is already present. */
+  recorded: DeleteMode | null;
+  /** Recorded outside-backups choice when `.upriv/deleting.json` is already present. */
+  recordedOutsideBackups: boolean;
+  /** True when any vault's `persistence.json` records written outside backups. */
+  hasOutsideBackups: boolean;
+  /** True when any vault or data-folder metadata file was written by a newer Upriv. */
+  tooNew: boolean;
+  /** Plain-text folders the delete cannot wipe. */
+  plainKept: DataFolderPlainKeptWarning[];
+  /** Target data folder's `[devices]` registry for labeling devices in `plainKept`. */
+  devices: DeviceRegistry;
+}
+
+/** Request payload for `data_folder_delete`. */
+export interface DataFolderDeleteRequest {
+  /** Opaque target identity returned by the preview and checked before erasure. */
+  confirmation: string;
+  /** Row number of this device's data folder list, or `null` for Default. */
+  row: number | null;
+  /** Row's stored path (used by Android native bridge to mount/release the SAF tree). */
+  rowPath?: string | null;
+  mode: DeleteMode;
+  outsideBackups: boolean;
+  now?: boolean;
+  job: string;
+}
+
+/** Result payload from `data_folder_delete`. */
+export interface DataFolderDeleteOutcome {
+  inUse: boolean;
+  outsideKept: boolean;
+  plainKept: number;
+}
+
+/** Confirmation phrase the user types before starting a fresh data folder delete. */
+export function dataFolderDeleteConfirmPhrase(
+  probe: Pick<DataFolderDeleteProbe, "name" | "vaults">,
+): string {
+  return `${probe.name}_${probe.vaults}`;
+}

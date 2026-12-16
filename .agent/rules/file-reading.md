@@ -11,10 +11,11 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 - Drop a line that is invalid UTF-8 or breaks TOML. A broken section header takes its section with it so the keys cannot land in the preceding section. Keep every readable setting without a toast. Restore any lost `[deleting]` or `[importing]` mark from the original text with its defaults.
 - Quarantine only when the damaged file yields no usable table. Rename it to `<name>.corrupt.<stamp>` (`_2`, `_3` when taken), start over with its defaults, and show a toast.
 
-**Records** — `state.json`, `persistence.json`, and the `[deleting]` and `[importing]` marks of `config.toml`.
+**Records** — `deleting.json`, `state.json`, `persistence.json`, and the `[deleting]` and `[importing]` marks of `config.toml`.
 - A key Upriv does not know is ignored.
 - A record holding a value that does not read is never acted on and leaves at its file's next write. A plain-text record keeps its vault locked on every device until the person forgets it; a backup record keeps the zip it names.
-- Invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
+- The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`) and `outside_backups` (default `false`). A newer or unreadable body uses both defaults. Never quarantine this mark.
+- For other records, invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
 
 **Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
 - Read strictly: their strictness is the protection (tokens, keys, hashes). Each failure lands on the safe side.
@@ -47,7 +48,8 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 - One name in every file: a top-level key (the first key of a JSON file), or the four bytes after a binary file's magic.
 - A missing number reads as 1. A number no Upriv writes (0, a fraction, a negative number, text) reads as 1 in a settings or records file. A proof with one does not read.
 - A number says what its file holds. A later Upriv raises it only when it writes something new into that file, and writes the lowest number that holds what the file holds.
-- An Upriv reads a number up to its own. It never reads further, writes, renames, moves, quarantines, or deletes a file with a higher one, whoever asks (`file_too_new`), and every save checks its file's number first, under the file's lock where it has one.
+- An Upriv reads a number up to its own. It stops reading at a higher number and protects the file from writes, renames, moves, quarantine and deletion (`file_too_new`), and every save checks its file's number first, under the file's lock where it has one.
+- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv`. Both overwrite modes cover those files in full. The list file and outside backups remain protected.
 - A newer file stops only what needs it, and the UI says "Needs a newer Upriv".
 - The store has one number, the header's, raised first. The index files, the key copies, and `positions.json` carry it, and every AAD binds it under the header's names. Another store file whose number is not its header's is damage.
 - A file keeps its name, its syntax, and the place of its number; a change of syntax takes a new file name.
@@ -65,4 +67,4 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 - Act on a record that did not read, or drop one to "fix" its file.
 - Read a proof leniently.
 - Log a value, or the name of a key Upriv does not know.
-- Touch a file whose `format_version` is higher than this Upriv's.
+- Touch a newer file outside the whole-folder deletion exception.

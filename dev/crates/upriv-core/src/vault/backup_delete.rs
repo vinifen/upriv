@@ -38,7 +38,7 @@ use crate::folder_probe::{FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
-use crate::session::{ensure_backups_not_read, ensure_data_folder_export_idle, Job, JobKind};
+use crate::session::{ensure_backups_not_read, ensure_data_folder_idle, Job, JobKind};
 
 use super::backup::{
     key_dir, locate_backup_zip, parse_backup_key, record_gone, record_places, set_aside_name,
@@ -124,7 +124,7 @@ pub fn delete_backups(
     Job::run(job_id, JobKind::BackupDelete, Some(vault_id), |job| {
         // Export data folder holds every vault: say that, not that the vault
         // is busy.
-        ensure_data_folder_export_idle(root.root())?;
+        ensure_data_folder_idle(root.root())?;
         let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Backups)?;
         if now {
             job.hurry();
@@ -721,7 +721,7 @@ mod tests {
         ));
         let out = tempfile::tempdir().unwrap();
         assert!(matches!(
-            crate::vault::export_store_zip(&root, "notes", out.path(), &test_job_id()),
+            crate::vault::export_store_zip(&root, "notes", false, out.path(), &test_job_id()),
             Err(UprivError::PasswordChangeInterrupted)
         ));
         delete(&root, &[key(&written)]).unwrap();
