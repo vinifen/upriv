@@ -391,6 +391,32 @@ pub fn remove_vault_from_groups(root: &DataFolder, vault_id: &str) -> Result<()>
     Ok(())
 }
 
+/// Ids a new vault, a rename, or a recovered folder may not take: every
+/// [`known_vault_ids`], and the name of every entry in `upriv-backups/`
+/// beside `.upriv` that is a vault id, so a vault never lands on another's
+/// backups. A missing or unreadable `upriv-backups/` adds none.
+pub fn taken_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
+    let mut ids = known_vault_ids(root)?;
+    ids.extend(backups_folder_ids(root));
+    Ok(ids)
+}
+
+/// The names of the entries in `upriv-backups/` beside `.upriv` that are
+/// vault ids, sorted: a folder of a vault's backups, or anything else that
+/// holds its name.
+pub fn backups_folder_ids(root: &DataFolder) -> Vec<String> {
+    let Ok(entries) = crate::host_fs::read_dir(root.backups_container()) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| crate::paths::slug_id_is_valid(name))
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// Known vault ids from scanning `vaults/*/`. Invalid `config.toml` still counts
 /// (directory name) so list sanitize does not treat a broken config as an orphan.
 pub fn known_vault_ids(root: &DataFolder) -> Result<HashSet<String>> {
@@ -825,6 +851,21 @@ mod tests {
             .contains("[deleting]"));
         assert_eq!(std::fs::read(clean).unwrap(), before);
         assert_eq!(std::fs::read_to_string(other).unwrap(), "foo = 1");
+    }
+
+    /// Every entry of `upriv-backups/` named as a vault id takes that id, a
+    /// folder or not; other names take none.
+    #[test]
+    fn the_names_beside_the_data_folder_that_are_ids_are_taken() {
+        let (_tmp, root) = root_with_vaults(&["notes"]);
+        let container = root.backups_container();
+        std::fs::create_dir_all(container.join("diary")).unwrap();
+        std::fs::create_dir_all(container.join("Not An Id")).unwrap();
+        std::fs::write(container.join("travel"), b"file").unwrap();
+        assert_eq!(backups_folder_ids(&root), ["diary", "travel"]);
+        let mut taken: Vec<String> = taken_vault_ids(&root).unwrap().into_iter().collect();
+        taken.sort();
+        assert_eq!(taken, ["diary", "notes", "travel"]);
     }
 
     fn disk_body(root: &DataFolder) -> String {

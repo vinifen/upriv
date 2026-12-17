@@ -4,15 +4,19 @@
 //! that answers when the selected one does not: at launch, or once the one
 //! in use was lost while Upriv ran.
 //!
-//! A search hands over only to a data folder that already exists: it never
-//! makes one, and never takes a folder whose `.upriv` is no folder. An apply
-//! makes one only
-//! where the person chose: inside a row's folder that exists, or at Default,
-//! the app's own folder. After the data folder in use was lost, a search
-//! switches only once no vault of it is open and no close or open of one
-//! runs, and it reports the vaults that ended with it.
+//! The status and the apply run the rule ([`crate::paths::land`]) on the
+//! folder the person picked: a row saves the folder it lands on, and Default
+//! lands at each open. A search hands over only to a data folder that
+//! already exists: it checks saved rows as they are, never makes one, and
+//! never takes a folder whose `.upriv` is no folder. An apply makes one only
+//! for the choice it opens: in the folder the rule landed on, making that
+//! folder when it is the Upriv folder still to make. After the data folder
+//! in use was lost, a search switches only once no vault of it is open and
+//! no close or open of one runs, and it reports the vaults that ended with
+//! it.
 
 use crate::host_fs::HostFsQuery;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
@@ -20,30 +24,32 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::config::load_vault_config;
-use crate::device::{this_device, DeviceSystem};
+use crate::config::tolerant::{read_toml_readonly, FileRead};
+use crate::device::{this_device, DeviceSystem, ThisDevice};
 use crate::error::{Result, UprivError};
-use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 use crate::folder_list::data_folder::{
-    chain, data_folder_list_in_use, load_data_folder_list, lock_data_folder_list,
+    chain, data_folder_list_in_use, list_path, load_data_folder_list, lock_data_folder_list,
     save_data_folder_list, selected_place, selection_of, DataFolderChoice, DataFolderList,
     DataFolderPlace,
 };
 use crate::folder_list::{
-    apply_changes, fail_over, path_issue, row_folder, ChoiceName, Failover, Level, ListChanges,
-    ListKind, ListName, Switch, Try,
+    address_folder_name, apply_changes, fail_over, path_issue, row_folder, ChoiceName, Failover,
+    Level, ListChanges, ListKind, ListName, Switch, Try,
 };
 use crate::folder_probe::{
     probe_writable, within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT, FOLDER_SWITCH_CHECK_LIMIT,
 };
 use crate::paths::{
-    app_home_dir, copy_data_folder_into, data_folder_in_use, default_data_folder,
-    explicit_data_folder, inspect_data_folder_at, open_or_initialize_data_folder,
-    relocate_upriv_dir, take_back_new_data_folder, DataFolder, DataFolderBootstrapPrefs,
-    DataFolderContent, DataFolderSource, UprivDirRelocate,
+    app_home_dir, content_of, copy_data_folder_into, data_folder_in_use, default_data_folder,
+    explicit_data_folder, folder_name, inspect_data_folder_at, is_content_uri, land,
+    open_or_initialize_data_folder, relocate_upriv_dir, setup_default_data_folder_anchor,
+    take_back_new_data_folder, write_upriv_readme, DataFolder, DataFolderBootstrapPrefs,
+    DataFolderContent, DataFolderSource, LandError, LandMode, Landing, UprivDirRelocate,
+    DATA_FOLDER_SETTINGS_REL,
 };
-use crate::session::{Job, JobKind};
+use crate::session::{same_data_folder_upriv, Job, JobKind};
 
-use super::lost_sessions::{end_lost_sessions, lost_work_runs};
+use super::lost_sessions::{active_data_folder_root, end_lost_sessions, lost_work_runs};
 use super::persistence::load_vault_persistence;
 
 /// How often a search waiting on a folder looks whether it was stopped.
@@ -87,7 +93,7 @@ pub struct DataFolderDetails {
 }
 
 /// The status of one folder of the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataFolderStatus {
     pub state: FolderState,
@@ -95,6 +101,34 @@ pub struct DataFolderStatus {
     pub details: Option<DataFolderDetails>,
     /// Where the folder lives (`local`, `removable`, `network`, `cloud`) when it answers.
     pub class: Option<super::plain::PlainFolderClass>,
+    /// Where the rule landed in the picked folder, whenever it ran.
+    pub lands: Option<DataFolderLanding>,
+}
+
+impl DataFolderStatus {
+    fn failed(state: FolderState) -> Self {
+        Self {
+            state,
+            content: None,
+            details: None,
+            class: None,
+            lands: None,
+        }
+    }
+}
+
+/// Where the rule landed for one choice of the list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataFolderLanding {
+    /// The Upriv folder of the picked folder that the choice opens, as the
+    /// picked folder lists it. `None` when it opens the picked folder itself,
+    /// and always for Default, whose landed folder the list already shows.
+    pub inside: Option<String>,
+    /// The folder does not exist yet: choosing it makes it.
+    pub new_folder: bool,
+    /// The other data folders the picked folder holds beside the one used.
+    pub others: u32,
 }
 
 /// The check behind a status and a search: whether the folder answers and
@@ -116,30 +150,78 @@ impl DataFolderCheck {
     }
 }
 
+/// A landing and the check of the folder it landed on, as one piece of work
+/// within one limit.
+#[derive(Debug, Clone)]
+struct LandedCheck {
+    check: DataFolderCheck,
+    /// `None` when the rule found no folder.
+    landing: Option<Landing>,
+}
+
 /// `folder_status` of the data folder list: Default when `row_path` is
-/// `None`, else a row's path. Each check runs within its own limit.
+/// `None`, else a row's path. The rule runs on the picked folder, and the
+/// folder it lands on is checked, within one limit; what a data folder
+/// there holds is read within another.
 pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
-    let (folder, may_make) = match row_path {
-        None => (default_data_folder()?, true),
+    let (picked, name, default) = match row_path {
+        // A phone's Default is Documents/Upriv, which the platform mounts.
+        None if DeviceSystem::current() == DeviceSystem::Android => {
+            let folder = default_data_folder()?;
+            let check = check_within(&folder, true, FOLDER_STATUS_CHECK_LIMIT);
+            return Ok(status_of(&folder, check, None));
+        }
+        None => {
+            let anchor = setup_default_data_folder_anchor()?;
+            let name = folder_name(&anchor).map(str::to_owned);
+            (anchor, name, true)
+        }
         Some(path) => {
             let resolved = crate::paths::stored::expand_here(path.trim());
             let path = resolved.as_deref().unwrap_or_default();
             if path_issue(DeviceSystem::current(), ListKind::DataFolder, path).is_some() {
-                return Ok(DataFolderStatus {
-                    state: FolderState::Refused,
-                    content: None,
-                    details: None,
-                    class: None,
-                });
+                return Ok(DataFolderStatus::failed(FolderState::Refused));
             }
-            (row_folder(path), false)
+            (row_folder(path), picked_name(path), false)
         }
     };
-    let check = check_within(&folder, may_make, FOLDER_STATUS_CHECK_LIMIT);
+    let at = picked.clone();
+    let landed = within_limit(
+        &picked,
+        "data_folder_landing",
+        FOLDER_STATUS_CHECK_LIMIT,
+        move || land_and_check(&at, name.as_deref()),
+    )
+    .unwrap_or(LandedCheck {
+        check: DataFolderCheck::failed(FolderState::NotResponding),
+        landing: None,
+    });
+    let Some(landing) = landed.landing else {
+        return Ok(status_of(&picked, landed.check, None));
+    };
+    let lands = DataFolderLanding {
+        inside: if default {
+            None
+        } else {
+            landing.inside.clone()
+        },
+        new_folder: landing.new_folder,
+        others: landing.others,
+    };
+    Ok(status_of(&landing.folder, landed.check, Some(lands)))
+}
+
+/// The status of `folder` after its check, with what a data folder there
+/// holds, read within its own limit.
+fn status_of(
+    folder: &Path,
+    check: DataFolderCheck,
+    lands: Option<DataFolderLanding>,
+) -> DataFolderStatus {
     let details = if check.content == Some(DataFolderContent::Valid) {
-        let at = folder.clone();
+        let at = folder.to_path_buf();
         within_limit(
-            &folder,
+            folder,
             "data_folder_details",
             FOLDER_STATUS_CHECK_LIMIT,
             move || details_of(&at),
@@ -147,12 +229,51 @@ pub fn data_folder_status(row_path: Option<&str>) -> Result<DataFolderStatus> {
     } else {
         None
     };
-    Ok(DataFolderStatus {
+    DataFolderStatus {
         state: check.state,
         content: check.content,
         details,
         class: check.class,
-    })
+        lands,
+    }
+}
+
+/// Run the rule on `picked`, then check the folder it landed on: one that
+/// is still to make reads as empty while its parent answers.
+fn land_and_check(picked: &Path, name: Option<&str>) -> LandedCheck {
+    if crate::host_fs::is_unmounted_saf_root(picked) {
+        return LandedCheck {
+            check: DataFolderCheck::failed(FolderState::Missing),
+            landing: None,
+        };
+    }
+    match land(picked, name, LandMode::Full) {
+        Ok(landing) => LandedCheck {
+            check: check_folder(&landing.folder, landing.new_folder),
+            landing: Some(landing),
+        },
+        Err(error) => LandedCheck {
+            check: DataFolderCheck::failed(land_error_state(&error)),
+            landing: None,
+        },
+    }
+}
+
+fn land_error_state(error: &LandError) -> FolderState {
+    match error {
+        LandError::Refused => FolderState::Refused,
+        LandError::Io(error) => FolderState::of_io(error),
+    }
+}
+
+/// The name of the folder a row's path picks: the last folder of a phone's
+/// address, else the path's last component.
+fn picked_name(path: &str) -> Option<String> {
+    if is_content_uri(path) {
+        address_folder_name(path)
+    } else {
+        folder_name(Path::new(path)).map(str::to_owned)
+    }
 }
 
 fn check_within(folder: &Path, may_make: bool, limit: Duration) -> DataFolderCheck {
@@ -163,7 +284,7 @@ fn check_within(folder: &Path, may_make: bool, limit: Duration) -> DataFolderChe
     .unwrap_or(DataFolderCheck::failed(FolderState::NotResponding))
 }
 
-/// `may_make`: Default's folder may not exist yet; choosing it makes it.
+/// `may_make`: the folder may not exist yet, since choosing it makes it.
 fn check_folder(folder: &Path, may_make: bool) -> DataFolderCheck {
     if crate::host_fs::is_unmounted_saf_root(folder) {
         // The platform could not mount the tree: its drive is away or its
@@ -212,14 +333,169 @@ fn details_of(folder: &Path) -> DataFolderDetails {
             .flatten()
             .and_then(|persistence| persistence.files_bytes)
             .unwrap_or(0);
-        let (_, zips) =
-            super::folder_status::count_zips(&vault_dir.join(DATA_FOLDER_BACKUPS_DIR), false);
+        let backups = crate::paths::data_folder_backups_of(&vault_dir);
+        let (_, zips) = super::folder_status::count_zips(&backups, false);
         details.size_bytes = details
             .size_bytes
             .saturating_add(files)
             .saturating_add(zips);
     }
     details
+}
+
+/// A data folder of this device's list that a whole-folder job acts on:
+/// Delete data folder, its probe, and Export.
+pub(crate) struct DataFolderTarget {
+    /// The folder that holds `.upriv`.
+    pub(crate) folder: PathBuf,
+    /// The data folder in use.
+    pub(crate) in_use: bool,
+    /// A delete of it started (`.upriv/deleting.json`).
+    pub(crate) marked: bool,
+    pub(crate) row_number: Option<u32>,
+    pub(crate) row_path: Option<String>,
+}
+
+/// The data folder of this device's row `row`, or Default with `None`. Read
+/// under the list's lock and never writes it. The environment's data folder
+/// refuses (`data_folder_explicit`); so does a folder that holds no data
+/// folder. On a phone, Default while a row is the data folder in use is
+/// `busy`: its storage-access root is that row's.
+pub(crate) fn data_folder_target(
+    row: Option<u32>,
+    busy: fn() -> UprivError,
+) -> Result<DataFolderTarget> {
+    if explicit_data_folder().is_some() {
+        return Err(UprivError::DataFolderExplicit);
+    }
+    let device = this_device();
+    if device.id.is_none() {
+        return Err(UprivError::DeviceUnknown);
+    }
+    let home = app_home_dir()?;
+    let (raw_folder, is_selected, active_root, row_number, row_path) = {
+        let _lock = lock_data_folder_list();
+        // A probe must never quarantine the list or change the active selection.
+        let list = match read_toml_readonly(&list_path(&home))? {
+            FileRead::Read(list) => list,
+            FileRead::Missing => Default::default(),
+            FileRead::Unparsed(_) => {
+                return Err(UprivError::FolderListInvalid {
+                    detail: "unreadable data folder list".into(),
+                })
+            }
+        };
+        let selected = selected_place(&list, device);
+        let active_root = active_data_folder_root();
+        match row {
+            None => {
+                // On Android, `/upriv-saf-root` holds whichever choice is
+                // mounted in use: never let Default touch `/upriv-saf-root`
+                // while a Row is active there.
+                if DeviceSystem::current() == DeviceSystem::Android
+                    && active_root.is_some()
+                    && matches!(selected, DataFolderPlace::Row(_))
+                {
+                    return Err(busy());
+                }
+                let is_selected = matches!(selected, DataFolderPlace::Default);
+                let folder = match (is_selected, &active_root) {
+                    (true, Some(active)) => active.clone(),
+                    _ => default_data_folder()?,
+                };
+                (folder, is_selected, active_root, None, None)
+            }
+            Some(number) => {
+                let found = list
+                    .devices
+                    .rows_here(device)
+                    .iter()
+                    .find(|item| item.number == number)
+                    .cloned()
+                    .ok_or_else(|| UprivError::FolderListInvalid {
+                        detail: format!("unknown data folder row {number}"),
+                    })?;
+                let is_selected =
+                    matches!(&selected, DataFolderPlace::Row(sel) if sel.number == number);
+                let folder = match (is_selected, &active_root) {
+                    (true, Some(active)) => active.clone(),
+                    _ => {
+                        let expanded = crate::paths::stored::expand_here(found.path.trim());
+                        let path = expanded.as_deref().unwrap_or_default();
+                        if path_issue(DeviceSystem::current(), ListKind::DataFolder, path).is_some()
+                        {
+                            return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
+                        }
+                        land_row(path)
+                            .map_err(|e| UprivError::DataFolderUnavailable(land_error_state(&e)))?
+                            .folder
+                    }
+                };
+                (
+                    folder,
+                    is_selected,
+                    active_root,
+                    Some(number),
+                    Some(found.path),
+                )
+            }
+        }
+    };
+
+    if crate::host_fs::is_unmounted_saf_root(&raw_folder) {
+        return Err(UprivError::DataFolderNotFound(
+            raw_folder.join(DATA_FOLDER_SETTINGS_REL),
+        ));
+    }
+
+    // Canonicalize the holding folder (matching `DataFolder::discover`) without
+    // resolving `.upriv` itself so a symlinked `.upriv` stays a link.
+    let folder = crate::host_fs::canonicalize(&raw_folder).unwrap_or(raw_folder);
+
+    let marked = match content_of(&folder) {
+        Ok(DataFolderContent::Valid) => false,
+        Ok(DataFolderContent::Deleting) => true,
+        Ok(DataFolderContent::Empty) => {
+            return Err(UprivError::DataFolderNotFound(
+                folder.join(DATA_FOLDER_SETTINGS_REL),
+            ));
+        }
+        Ok(DataFolderContent::Unrecognized) => {
+            return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
+        }
+        Ok(DataFolderContent::Unreadable) => {
+            return Err(UprivError::Io(std::io::Error::other(
+                "data folder is unreadable",
+            )));
+        }
+        Err(UprivError::Io(ref error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(UprivError::DataFolderNotFound(
+                folder.join(DATA_FOLDER_SETTINGS_REL),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+
+    let in_use = match active_root {
+        Some(active) => {
+            if is_selected {
+                true
+            } else if DeviceSystem::current() != DeviceSystem::Android {
+                same_data_folder_upriv(&folder, &active)
+            } else {
+                false
+            }
+        }
+        None => false,
+    };
+
+    Ok(DataFolderTarget {
+        folder,
+        in_use,
+        marked,
+        row_number,
+        row_path,
+    })
 }
 
 /// What a `data_folder_apply` asks for.
@@ -254,7 +530,13 @@ pub struct DataFolderApplied {
 /// Save the person's edits of the list and open the folder it selects,
 /// making a data folder there when it has none. The list is written only
 /// once that folder opened, so a launch never selects a folder that failed,
-/// and a data folder the apply made goes again when the apply fails.
+/// and what the apply made goes again when the apply fails.
+///
+/// Every new or edited row of this device saves the folder the rule lands
+/// on, so the list's duplicate check compares landed folders. The selected
+/// row is landed when the apply opens it, saves the folder it lands on, and
+/// that folder is made then, when it is the Upriv folder still to make:
+/// nothing is made before the list's change passes its checks.
 ///
 /// The list is edited only while no vault is busy (`root_idle`): the caller
 /// ends the vaults still open in a lost data folder
@@ -281,14 +563,12 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
             save_data_folder_list(&home, list)
         }
     };
+    let mut changes = request.changes.clone();
+    let mut landed = land_edited_rows(&mut changes, &before, device);
     let mut list = before.clone();
     let default = default_data_folder()?;
-    apply_changes(
-        &mut list.devices,
-        &request.changes,
-        device,
-        &fixed_folders(&default),
-    )?;
+    let fixed = fixed_folders(&default);
+    apply_changes(&mut list.devices, &changes, device, &fixed)?;
 
     if let Some(explicit) = explicit_data_folder() {
         save(&list)?;
@@ -302,37 +582,85 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         });
     }
     let place = selected_place(&list, device);
-    let (folder, source) = match &place {
-        DataFolderPlace::Default => (default, DataFolderSource::Default),
-        DataFolderPlace::Row(row) => {
-            if !row.usable(device, ListKind::DataFolder) {
-                return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
-            }
-            (data_folder_in_use(row), DataFolderSource::Row)
-        }
-    };
     let stays = crate::logging::data_folder_was_ready() && selected_place(&before, device) == place;
     if stays {
         save(&list)?;
         return Ok(DataFolderApplied {
-            root: DataFolder::discover(&folder)?,
-            source,
+            root: DataFolder::discover(data_folder_of(&place, &default))?,
+            source: source_of(&place),
             switched: false,
             prior: DataFolderContent::Valid,
             created: false,
             private_root: None,
         });
     }
-    if matches!(place, DataFolderPlace::Row(_)) {
-        // Upriv makes `.upriv` inside a row's folder, never the folder itself.
-        let state = folder_answers(&folder);
-        if !state.is_ok() {
-            return Err(UprivError::DataFolderUnavailable(state));
+    let opening = match &place {
+        DataFolderPlace::Default => Opening {
+            folder: default,
+            made: None,
+        },
+        DataFolderPlace::Row(row) => {
+            if !row.usable(device, ListKind::DataFolder) {
+                return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
+            }
+            let landing = landed
+                .remove(&row.number)
+                .unwrap_or_else(|| land_row(&row.path));
+            let landing = landing
+                .map_err(|error| UprivError::DataFolderUnavailable(land_error_state(&error)))?;
+            open_row(&mut list, device, row, landing)?
+        }
+    };
+    let folder = &opening.folder;
+    // A saved row can land elsewhere since it was saved. On Android the
+    // document address may only become available after creating its folder.
+    let opened = crate::folder_list::model::refuse_duplicates(
+        device.system,
+        list.devices.rows_here(device),
+        &fixed,
+    )
+    .and_then(|()| open_landed(&home, request, &list, folder, &save));
+    match opened {
+        Ok((opened, prior, private_root)) => Ok(DataFolderApplied {
+            root: opened.root,
+            source: source_of(&place),
+            switched: true,
+            prior,
+            created: opened.created,
+            private_root,
+        }),
+        Err(error) => {
+            if let Some(made) = &opening.made {
+                // Only when empty: whatever else is there stays.
+                let _ = crate::host_fs::remove_dir(made);
+            }
+            Err(error)
         }
     }
+}
+
+/// The folder the apply opens, and the folder it made to hold it.
+struct Opening {
+    folder: PathBuf,
+    made: Option<PathBuf>,
+}
+
+/// Open `folder`, making a data folder there when it holds none, then save
+/// the list. A failure leaves the folder as it found it.
+fn open_landed(
+    home: &Path,
+    request: &DataFolderApply,
+    list: &DataFolderList,
+    folder: &Path,
+    save: &dyn Fn(&DataFolderList) -> Result<()>,
+) -> Result<(
+    crate::paths::OpenedDataFolder,
+    DataFolderContent,
+    Option<UprivDirRelocate>,
+)> {
     // Checked again before anything is written: an entry named `.upriv` that
     // is not a folder is not Upriv's, and a marked folder is mid-delete.
-    match inspect_data_folder_at(&folder) {
+    match inspect_data_folder_at(folder) {
         DataFolderContent::Unrecognized => {
             return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
         }
@@ -342,30 +670,166 @@ pub fn apply_data_folder(request: &DataFolderApply) -> Result<DataFolderApplied>
         _ => {}
     }
     let private_root = match &request.adopt_private {
-        Some(job) => Some(adopt_private_root(&home, &folder, job)?),
+        Some(job) => Some(adopt_private_root(home, folder, job)?),
         None => None,
     };
-    let prior = inspect_data_folder_at(&folder);
-    let opened = open_or_initialize_data_folder(&folder, Some(&request.bootstrap))
-        .and_then(|opened| save(&list).map(|()| opened));
+    let prior = inspect_data_folder_at(folder);
+    let opened = open_or_initialize_data_folder(folder, Some(&request.bootstrap))
+        .and_then(|opened| save(list).map(|()| opened));
     match opened {
-        Ok(opened) => Ok(DataFolderApplied {
-            root: opened.root,
-            source,
-            switched: true,
-            prior,
-            created: opened.created,
-            private_root,
-        }),
+        Ok(opened) => Ok((opened, prior, private_root)),
         Err(error) => {
             if private_root == Some(UprivDirRelocate::Moved) {
-                put_private_root_back(&home, &folder);
+                put_private_root_back(home, folder);
             }
             // A failed apply leaves the folder as it found it.
             if prior == DataFolderContent::Empty {
-                take_back_new_data_folder(&folder);
+                take_back_new_data_folder(folder);
             }
             Err(error)
+        }
+    }
+}
+
+fn source_of(place: &DataFolderPlace) -> DataFolderSource {
+    match place {
+        DataFolderPlace::Default => DataFolderSource::Default,
+        DataFolderPlace::Row(_) => DataFolderSource::Row,
+    }
+}
+
+/// The folder a selection kept by the apply names: Default's landed folder,
+/// or the row's saved folder.
+fn data_folder_of(place: &DataFolderPlace, default: &Path) -> PathBuf {
+    match place {
+        DataFolderPlace::Default => default.to_path_buf(),
+        DataFolderPlace::Row(row) => data_folder_in_use(row),
+    }
+}
+
+/// Land every row of this device's group in `changes` whose path is new or
+/// edited, and write the folder it lands on as its path. A row the rule
+/// finds no folder for keeps its path as typed: its status says why, and an
+/// apply that opens it fails with that. Returns each landed row's landing,
+/// by number.
+fn land_edited_rows(
+    changes: &mut ListChanges<DataFolderChoice>,
+    before: &DataFolderList,
+    device: &ThisDevice,
+) -> BTreeMap<u32, std::result::Result<Landing, LandError>> {
+    let mut landed = BTreeMap::new();
+    let Some(rows) = device
+        .id
+        .as_ref()
+        .and_then(|id| changes.groups.get_mut(id))
+        .and_then(|change| change.rows.as_mut())
+    else {
+        return landed;
+    };
+    for row in rows {
+        let Some(path) = crate::paths::stored::expand_here(row.path.trim()) else {
+            continue;
+        };
+        let saved = before.devices.row_here(device, row.number);
+        if saved.is_some_and(|saved| saved.path == path)
+            || path_issue(device.system, ListKind::DataFolder, &path).is_some()
+        {
+            continue;
+        }
+        let landing = land_row(&path);
+        if let Ok(landing) = &landing {
+            if let Some(folder) = landed_path(landing) {
+                row.path = folder;
+            }
+        }
+        landed.insert(row.number, landing);
+    }
+    landed
+}
+
+/// Run the rule on a row's picked folder.
+fn land_row(path: &str) -> std::result::Result<Landing, LandError> {
+    let path = path.trim();
+    let picked = row_folder(path);
+    if crate::host_fs::is_unmounted_saf_root(&picked) {
+        return Err(LandError::Io(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        )));
+    }
+    land(&picked, picked_name(path).as_deref(), LandMode::Full)
+}
+
+/// The path a row saves for where it landed: `None` when it keeps its own,
+/// because the rule landed on the picked folder, or because a phone's
+/// Upriv folder is still to make and has no address yet.
+fn landed_path(landing: &Landing) -> Option<String> {
+    landing.inside.as_ref()?;
+    if crate::host_fs::is_bridge_path(&landing.folder) {
+        if landing.new_folder {
+            return None;
+        }
+        return crate::host_fs::document_address(&landing.folder).ok();
+    }
+    Some(landing.folder.display().to_string())
+}
+
+/// Get the selected row ready to open from where it landed, and save the
+/// folder it opens as the row's path, so a launch opens it as it is. A
+/// computer opens the landed folder, making it when it is still to make. A
+/// phone makes its Upriv folder through the picked tree, saves that
+/// folder's address as the row's path, and binds the data folder to it: the
+/// phone bound the data folder to the picked address before the apply.
+fn open_row(
+    list: &mut DataFolderList,
+    device: &ThisDevice,
+    row: &crate::folder_list::Row,
+    landing: Landing,
+) -> Result<Opening> {
+    // Upriv makes a folder only when it is the Upriv folder of one that
+    // answers.
+    let answers = if landing.new_folder {
+        landing.folder.parent().map(folder_answers)
+    } else {
+        Some(folder_answers(&landing.folder))
+    };
+    let state = answers.unwrap_or(FolderState::Missing);
+    if !state.is_ok() {
+        return Err(UprivError::DataFolderUnavailable(state));
+    }
+    if !crate::host_fs::is_bridge_path(&landing.folder) {
+        if let Some(path) = landed_path(&landing) {
+            list.devices.set_row_path_here(device, row.number, path);
+        }
+        let made = landing.new_folder.then(|| landing.folder.clone());
+        return Ok(Opening {
+            folder: landing.folder,
+            made,
+        });
+    }
+    let folder = PathBuf::from(crate::host_fs::SAF_DATA_FOLDER);
+    if landing.inside.is_none() {
+        return Ok(Opening { folder, made: None });
+    }
+    let made = if landing.new_folder {
+        crate::host_fs::create_dir_private(&landing.folder)?;
+        Some(landing.folder.clone())
+    } else {
+        None
+    };
+    let bound = crate::host_fs::document_address(&landing.folder).and_then(|address| {
+        crate::host_fs::rebind_data_folder(&address)?;
+        Ok(address)
+    });
+    match bound {
+        Ok(address) => {
+            list.devices.set_row_path_here(device, row.number, address);
+            Ok(Opening { folder, made })
+        }
+        Err(error) => {
+            if let Some(made) = &made {
+                let _ = crate::host_fs::remove_dir(made);
+            }
+            Err(error.into())
         }
     }
 }
@@ -391,7 +855,8 @@ fn folder_answers(folder: &Path) -> FolderState {
 }
 
 /// A phone copies the data folder it kept in its private app folder into
-/// the folder it selects, which the platform mounted as the data folder.
+/// the folder it selects, which the platform mounted as the data folder. A
+/// copy makes a data folder there, so the README goes beside it.
 fn adopt_private_root(home: &Path, folder: &Path, job: &str) -> Result<UprivDirRelocate> {
     if folder != Path::new(crate::host_fs::SAF_DATA_FOLDER)
         || !crate::host_fs::is_bridge_path(folder)
@@ -402,7 +867,11 @@ fn adopt_private_root(home: &Path, folder: &Path, job: &str) -> Result<UprivDirR
         )
         .into());
     }
-    copy_data_folder_into(home, folder, job)
+    let relocated = copy_data_folder_into(home, folder, job)?;
+    if relocated == UprivDirRelocate::Moved {
+        write_upriv_readme(folder);
+    }
+    Ok(relocated)
 }
 
 /// Put a copied private `.upriv` back when the apply does not finish: the
@@ -677,16 +1146,58 @@ mod tests {
     }
 
     #[test]
-    fn default_with_no_data_folder_makes_one_with_the_first_run_locale() {
+    fn default_with_no_data_folder_makes_its_upriv_folder_with_the_first_run_locale() {
         let home = Home::new();
+        let status = data_folder_status(None).unwrap();
+        assert_eq!(status.content, Some(DataFolderContent::Empty));
+        assert_eq!(
+            status.lands,
+            Some(DataFolderLanding {
+                inside: None,
+                new_folder: true,
+                others: 0
+            })
+        );
         let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
         assert!(applied.switched && applied.created);
         assert_eq!(applied.source, DataFolderSource::Default);
         assert_eq!(applied.prior, DataFolderContent::Empty);
-        let settings = std::fs::read_to_string(home.path().join(".upriv/settings.toml")).unwrap();
+        let made = home.path().join("Upriv");
+        assert_eq!(applied.root.root(), made.canonicalize().unwrap());
+        let settings = std::fs::read_to_string(made.join(".upriv/settings.toml")).unwrap();
         assert!(settings.contains("locale = \"pt-BR\""), "{settings}");
+        assert!(crate::paths::is_upriv_readme(&made.join("README.md")));
+        assert!(!home.path().join(".upriv").exists());
         // Default holds nothing a list must keep.
         assert!(!crate::folder_list::data_folder::list_path(home.path()).exists());
+    }
+
+    #[test]
+    fn default_is_the_data_folder_beside_the_app_before_its_upriv_folder() {
+        let home = Home::new();
+        let inner = initialize_data_folder(home.path().join("Upriv")).unwrap();
+        assert_eq!(
+            data_folder_view().unwrap().default_folder,
+            Some(inner.root().to_path_buf())
+        );
+        let beside = initialize_data_folder(home.path()).unwrap();
+        let status = data_folder_status(None).unwrap();
+        assert_eq!(status.content, Some(DataFolderContent::Valid));
+        assert_eq!(status.lands.unwrap().others, 1);
+        let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
+        assert_eq!(applied.root.root(), beside.root());
+    }
+
+    #[test]
+    fn an_installed_app_home_named_upriv_is_default_itself() {
+        let home = Home::new();
+        let app_home = home.path().join("share/upriv");
+        std::fs::create_dir_all(&app_home).unwrap();
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &app_home);
+        let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
+        assert_eq!(applied.root.root(), app_home.canonicalize().unwrap());
+        assert!(app_home.join("README.md").is_file());
+        assert!(!app_home.join("Upriv").exists());
     }
 
     #[test]
@@ -722,19 +1233,267 @@ mod tests {
         )))
         .unwrap();
         assert!(applied.switched && applied.created);
-        assert!(usb.path().join(".upriv/settings.toml").is_file());
+        assert!(usb.path().join("Upriv/.upriv/settings.toml").is_file());
         let list = load_data_folder_list(&missing).unwrap();
         assert_eq!(
             selected_place(&list, this_device()),
-            DataFolderPlace::Row(row(1, usb.path()))
+            DataFolderPlace::Row(row(1, &usb.path().join("Upriv")))
+        );
+    }
+
+    #[test]
+    fn a_selected_pick_saves_its_upriv_folder_and_makes_it_with_the_readme() {
+        let home = Home::new();
+        let downloads = tempfile::tempdir().unwrap();
+        let status = data_folder_status(Some(&downloads.path().display().to_string())).unwrap();
+        assert_eq!(status.state, FolderState::Ok);
+        assert_eq!(status.content, Some(DataFolderContent::Empty));
+        assert_eq!(
+            status.lands,
+            Some(DataFolderLanding {
+                inside: Some("Upriv".into()),
+                new_folder: true,
+                others: 0
+            })
+        );
+        let applied = apply_data_folder(&request(changes(
+            vec![row(1, downloads.path())],
+            Selection::Row(1),
+        )))
+        .unwrap();
+        let made = downloads.path().join("Upriv");
+        assert_eq!(applied.root.root(), made.canonicalize().unwrap());
+        assert!(crate::paths::is_upriv_readme(&made.join("README.md")));
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(list.devices.rows_here(this_device()), [row(1, &made)]);
+    }
+
+    #[test]
+    fn a_pick_not_selected_saves_its_upriv_folder_and_makes_nothing() {
+        let home = Home::new();
+        let downloads = tempfile::tempdir().unwrap();
+        apply_data_folder(&request(changes(
+            vec![row(1, downloads.path())],
+            Selection::Fixed(DataFolderChoice::Default),
+        )))
+        .unwrap();
+        assert!(!downloads.path().join("Upriv").exists());
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(
+            list.devices.rows_here(this_device()),
+            [row(1, &downloads.path().join("Upriv"))]
+        );
+    }
+
+    #[test]
+    fn a_pick_holding_a_data_folder_or_named_upriv_saves_itself() {
+        let home = Home::new();
+        let holding = tempfile::tempdir().unwrap();
+        initialize_data_folder(holding.path()).unwrap();
+        let named = tempfile::tempdir().unwrap();
+        let upriv = named.path().join("upriv");
+        std::fs::create_dir(&upriv).unwrap();
+        apply_data_folder(&request(changes(
+            vec![row(1, holding.path()), row(2, &upriv)],
+            Selection::Row(2),
+        )))
+        .unwrap();
+        assert!(upriv.join(".upriv").is_dir());
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(
+            list.devices.rows_here(this_device()),
+            [row(1, holding.path()), row(2, &upriv)]
+        );
+    }
+
+    /// Each way a picked `Documents` may hold a data folder, from a new list:
+    /// what its status says, the data folder the apply opens, and the path
+    /// its row saves, which the next launch opens as it is.
+    #[test]
+    fn a_picked_documents_folder_opens_the_data_folder_it_holds_or_its_upriv_folder() {
+        // The folder of Documents holding a data folder before the pick (""
+        // for Documents itself, `None` for none), and the folder the row
+        // saves and opens.
+        for (holding, opened) in [
+            (None, "Upriv"),
+            (Some(""), ""),
+            (Some("Upriv"), "Upriv"),
+            (Some("UprIV"), "UprIV"),
+        ] {
+            let home = Home::new();
+            let drive = tempfile::tempdir().unwrap();
+            let documents = drive.path().join("Documents");
+            std::fs::create_dir(&documents).unwrap();
+            let folder_of = |name: &str| {
+                if name.is_empty() {
+                    documents.clone()
+                } else {
+                    documents.join(name)
+                }
+            };
+            if let Some(name) = holding {
+                initialize_data_folder(folder_of(name)).unwrap();
+            }
+            let status = data_folder_status(Some(&documents.display().to_string())).unwrap();
+            let content = if holding.is_some() {
+                DataFolderContent::Valid
+            } else {
+                DataFolderContent::Empty
+            };
+            assert_eq!(status.content, Some(content), "{holding:?}");
+            assert_eq!(
+                status.lands,
+                Some(DataFolderLanding {
+                    inside: (!opened.is_empty()).then(|| opened.to_string()),
+                    new_folder: holding.is_none(),
+                    others: 0,
+                }),
+                "{holding:?}"
+            );
+            let applied = apply_data_folder(&request(changes(
+                vec![row(1, &documents)],
+                Selection::Row(1),
+            )))
+            .unwrap();
+            let folder = folder_of(opened);
+            assert_eq!(
+                applied.root.root(),
+                folder.canonicalize().unwrap(),
+                "{holding:?}"
+            );
+            let list = load_data_folder_list(home.path()).unwrap();
+            assert_eq!(
+                list.devices.rows_here(this_device()),
+                [row(1, &folder)],
+                "{holding:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inner_upriv_with_a_data_folder_wins_inside_a_picked_upriv() {
+        let home = Home::new();
+        let unzipped = tempfile::tempdir().unwrap();
+        let picked = unzipped.path().join("Upriv");
+        let inner = initialize_data_folder(picked.join("Upriv")).unwrap();
+        let applied =
+            apply_data_folder(&request(changes(vec![row(1, &picked)], Selection::Row(1)))).unwrap();
+        assert_eq!(applied.root.root(), inner.root());
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(
+            list.devices.rows_here(this_device()),
+            [row(1, &picked.join("Upriv"))]
+        );
+    }
+
+    #[test]
+    fn two_rows_that_land_on_one_folder_are_one_row_and_nothing_is_made() {
+        let _home = Home::new();
+        let downloads = tempfile::tempdir().unwrap();
+        let error = apply_data_folder(&request(changes(
+            vec![
+                row(1, downloads.path()),
+                row(2, &downloads.path().join("Upriv")),
+            ],
+            Selection::Row(2),
+        )))
+        .unwrap_err();
+        assert!(matches!(error, UprivError::FolderPathDuplicate { .. }));
+        assert!(!downloads.path().join("Upriv").exists());
+    }
+
+    #[test]
+    fn a_failed_apply_takes_back_what_it_made() {
+        let home = Home::new();
+        let downloads = tempfile::tempdir().unwrap();
+        let made = downloads.path().join("Upriv");
+        let runtime = made.join(".upriv/runtime");
+        let list = crate::folder_list::data_folder::list_path(home.path());
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            if runtime.is_dir() && !list.exists() {
+                std::fs::write(&list, "format_version = 1\n").unwrap();
+            }
+        })));
+        let applied = apply_data_folder(&request(changes(
+            vec![row(1, downloads.path())],
+            Selection::Row(1),
+        )));
+        crate::paths::observe_atomic_writes(None);
+        assert!(applied.is_err());
+        assert!(
+            !made.exists(),
+            "the Upriv folder it made goes, with its README"
+        );
+        assert!(downloads.path().is_dir());
+    }
+
+    #[test]
+    fn a_saved_row_is_used_as_it_is_by_the_search() {
+        let home = Home::new();
+        let drive = tempfile::tempdir().unwrap();
+        // Saved before its `.upriv` was moved into its Upriv folder by hand.
+        let moved = initialize_data_folder(drive.path().join("Upriv")).unwrap();
+        save_list(home.path(), vec![row(1, drive.path())], Selection::Row(1));
+        let found = search_data_folder(&crate::test_support::test_job_id()).unwrap();
+        assert!(!found.found);
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(
+            list.devices.rows_here(this_device()),
+            [row(1, drive.path())]
+        );
+        assert!(moved.root().join(".upriv").is_dir());
+        assert!(!drive.path().join(".upriv").exists());
+    }
+
+    #[test]
+    fn a_saved_parent_targets_its_inner_data_folder_and_cannot_duplicate_it() {
+        let home = Home::new();
+        let drive = tempfile::tempdir().unwrap();
+        let inner = drive.path().join("Upriv");
+        initialize_data_folder(&inner).unwrap();
+        let rows = vec![row(1, drive.path()), row(2, &inner)];
+        save_list(home.path(), rows.clone(), Selection::Row(2));
+        let target = data_folder_target(Some(1), || UprivError::DataFolderDeleteBusy).unwrap();
+        assert_eq!(target.folder, inner);
+        save_list(home.path(), rows.clone(), Selection::Row(1));
+        assert!(matches!(
+            apply_data_folder(&request(ListChanges::default())),
+            Err(UprivError::FolderPathDuplicate { .. })
+        ));
+        assert_eq!(
+            load_data_folder_list(home.path())
+                .unwrap()
+                .devices
+                .rows_here(this_device()),
+            rows
+        );
+    }
+
+    #[test]
+    fn a_saved_row_opened_in_its_upriv_folder_saves_that_folder() {
+        let home = Home::new();
+        let drive = tempfile::tempdir().unwrap();
+        // Saved before its `.upriv` was moved into its Upriv folder by hand.
+        let moved = initialize_data_folder(drive.path().join("Upriv")).unwrap();
+        save_list(home.path(), vec![row(1, drive.path())], Selection::Row(1));
+        let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
+        assert_eq!(applied.root.root(), moved.root());
+        // The next launch opens the row as it is.
+        let list = load_data_folder_list(home.path()).unwrap();
+        assert_eq!(
+            list.devices.rows_here(this_device()),
+            [row(1, &drive.path().join("Upriv"))]
         );
     }
 
     #[test]
     fn a_data_folder_the_apply_made_goes_when_its_list_cannot_be_written() {
         let home = Home::new();
-        let usb = tempfile::tempdir().unwrap();
-        let runtime = usb.path().join(".upriv/runtime");
+        let drive = tempfile::tempdir().unwrap();
+        // A folder named Upriv that is there: the apply makes only `.upriv`.
+        let picked = drive.path().join("upriv");
+        std::fs::create_dir(&picked).unwrap();
+        let runtime = picked.join(".upriv/runtime");
         let list = crate::folder_list::data_folder::list_path(home.path());
         crate::paths::observe_atomic_writes(Some(Box::new(move || {
             // The data folder is whole, so the next write is the list's: a
@@ -743,14 +1502,13 @@ mod tests {
                 std::fs::write(&list, "format_version = 1\n").unwrap();
             }
         })));
-        let applied = apply_data_folder(&request(changes(
-            vec![row(1, usb.path())],
-            Selection::Row(1),
-        )));
+        let applied =
+            apply_data_folder(&request(changes(vec![row(1, &picked)], Selection::Row(1))));
         crate::paths::observe_atomic_writes(None);
         assert!(applied.is_err());
-        assert!(!usb.path().join(".upriv").exists());
-        assert!(usb.path().is_dir());
+        assert!(!picked.join(".upriv").exists());
+        assert!(!picked.join("README.md").exists());
+        assert!(picked.is_dir());
     }
 
     #[test]
@@ -768,14 +1526,15 @@ mod tests {
     }
 
     #[test]
-    fn a_row_may_not_name_defaults_folder() {
+    fn a_row_may_not_land_on_defaults_folder() {
         let home = Home::new();
-        let error = apply_data_folder(&request(changes(
-            vec![row(1, home.path())],
-            Selection::Row(1),
-        )))
-        .unwrap_err();
-        assert!(matches!(error, UprivError::FolderPathDuplicate { .. }));
+        for picked in [home.path().to_path_buf(), home.path().join("Upriv")] {
+            let error =
+                apply_data_folder(&request(changes(vec![row(1, &picked)], Selection::Row(1))))
+                    .unwrap_err();
+            assert!(matches!(error, UprivError::FolderPathDuplicate { .. }));
+        }
+        assert!(!home.path().join("Upriv").exists());
     }
 
     #[test]
@@ -853,7 +1612,8 @@ mod tests {
         )))
         .unwrap_err();
         assert!(matches!(error, UprivError::FileTooNew { .. }));
-        assert!(!home.path().join(".upriv").exists());
+        assert!(!home.path().join("Upriv").exists());
+        assert!(!usb.path().join("Upriv").exists());
 
         let applied = apply_data_folder(&request(ListChanges::default())).unwrap();
         assert!(applied.created);
@@ -878,29 +1638,66 @@ mod tests {
             crate::test_support::write_vault_dir(&root.vaults_dir(), &spec);
         }
         crate::config::set_vault_hidden(root.vault_dir("work").unwrap(), true).unwrap();
-        let backups = root.vault_dir("notes").unwrap().join("backups");
+        let backups = root.backups_dir("notes").unwrap();
         std::fs::create_dir_all(&backups).unwrap();
         std::fs::write(backups.join("20260101000000-notes.zip"), [0u8; 10]).unwrap();
         let valid = data_folder_status(Some(&usb.path().display().to_string())).unwrap();
         assert_eq!(valid.content, Some(DataFolderContent::Valid));
+        assert_eq!(
+            valid.lands,
+            Some(DataFolderLanding {
+                inside: None,
+                new_folder: false,
+                others: 0
+            })
+        );
         let details = valid.details.unwrap();
         assert_eq!(details.vaults, 1);
         assert!(details.size_bytes >= 10);
     }
 
     #[test]
-    fn a_missing_row_folder_is_missing_and_defaults_may_be_made() {
+    fn the_status_names_the_upriv_folder_in_use_and_refuses_a_file_in_its_place() {
+        let _home = Home::new();
+        let drive = tempfile::tempdir().unwrap();
+        initialize_data_folder(drive.path().join("Upriv")).unwrap();
+        let status = data_folder_status(Some(&drive.path().display().to_string())).unwrap();
+        assert_eq!(status.content, Some(DataFolderContent::Valid));
+        assert_eq!(status.lands.unwrap().inside.as_deref(), Some("Upriv"));
+        let file = tempfile::tempdir().unwrap();
+        std::fs::write(file.path().join("Upriv"), b"not a folder").unwrap();
+        let refused = data_folder_status(Some(&file.path().display().to_string())).unwrap();
+        assert_eq!(refused.state, FolderState::Refused);
+        assert!(refused.lands.is_none());
+    }
+
+    #[test]
+    fn a_missing_folder_is_missing_unless_it_is_an_upriv_folder_to_make() {
         let home = Home::new();
-        let gone = home.path().join("gone").display().to_string();
-        let row_status = data_folder_status(Some(&gone)).unwrap();
-        assert_eq!(row_status.state, FolderState::Missing);
+        let gone = home.path().join("gone");
+        for missing in [&gone, &gone.join("Upriv")] {
+            let status = data_folder_status(Some(&missing.display().to_string())).unwrap();
+            assert_eq!(status.state, FolderState::Missing);
+        }
+        let to_make =
+            data_folder_status(Some(&home.path().join("Upriv").display().to_string())).unwrap();
+        assert_eq!(to_make.state, FolderState::Ok);
+        assert_eq!(to_make.content, Some(DataFolderContent::Empty));
+        assert!(to_make.lands.unwrap().new_folder);
+        // An installed app home not made yet is named upriv.
         std::env::set_var(
             "UPRIV_DEFAULT_DATA_FOLDER_ANCHOR",
-            home.path().join("not-yet"),
+            home.path().join("upriv"),
         );
         let default_status = data_folder_status(None).unwrap();
         assert_eq!(default_status.state, FolderState::Ok);
         assert_eq!(default_status.content, Some(DataFolderContent::Empty));
+        let anchor = home.path().join("not-yet");
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", &anchor);
+        assert_eq!(
+            data_folder_status(None).unwrap().state,
+            FolderState::Missing
+        );
     }
 
     #[test]
@@ -927,6 +1724,7 @@ mod tests {
         );
         assert!(!gone.exists());
         assert!(!empty.path().join(".upriv").exists());
+        assert!(!empty.path().join("Upriv").exists());
     }
 
     #[test]
@@ -968,6 +1766,7 @@ mod tests {
         let switch = found.switch.expect("a switch");
         assert_eq!(switch.from, ChoiceName::Fixed { choice: "default" });
         assert!(!home.path().join(".upriv").exists());
+        assert!(!home.path().join("Upriv").exists());
     }
 
     #[test]
@@ -1020,6 +1819,111 @@ mod tests {
         );
     }
 
+    /// A phone's picked tree over `dir`, also mounted as the data folder the
+    /// way the phone binds it before an apply.
+    struct PhonePick {
+        dir: tempfile::TempDir,
+        address: String,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl PhonePick {
+        const ADDRESS: &'static str =
+            "content://com.android.externalstorage.documents/tree/primary%3ADownload";
+
+        fn new() -> Self {
+            use crate::host_fs::test_bridge::{TempBridge, MOUNT_LOCK};
+            let lock = MOUNT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = tempfile::tempdir().unwrap();
+            crate::host_fs::mount_tree(
+                Self::ADDRESS,
+                std::sync::Arc::new(TempBridge::new(dir.path())),
+            );
+            crate::host_fs::mount_bridge(std::sync::Arc::new(TempBridge::new(dir.path())));
+            Self {
+                dir,
+                address: Self::ADDRESS.into(),
+                _lock: lock,
+            }
+        }
+
+        fn row(&self) -> Row {
+            Row {
+                number: 1,
+                name: String::new(),
+                path: self.address.clone(),
+            }
+        }
+
+        fn list(&self) -> DataFolderList {
+            let mut list = DataFolderList::default();
+            list.devices.0.insert(
+                this_device().id.clone().unwrap(),
+                DeviceGroup {
+                    next_number: 2,
+                    rows: vec![self.row()],
+                    selected: Selection::Row(1),
+                    ..DeviceGroup::for_device(this_device())
+                },
+            );
+            list
+        }
+    }
+
+    impl Drop for PhonePick {
+        fn drop(&mut self) {
+            crate::host_fs::unmount_tree(&self.address);
+            crate::host_fs::unmount();
+        }
+    }
+
+    #[test]
+    fn a_phone_pick_with_no_upriv_folder_keeps_its_address_until_it_opens() {
+        let pick = PhonePick::new();
+        let landing = land_row(&pick.address).unwrap();
+        assert!(landing.new_folder);
+        assert_eq!(landing.inside.as_deref(), Some("Upriv"));
+        assert_eq!(landed_path(&landing), None);
+        assert!(!pick.dir.path().join("Upriv").exists());
+
+        let mut list = pick.list();
+        let opening = open_row(&mut list, this_device(), &pick.row(), landing).unwrap();
+        assert_eq!(opening.folder, Path::new(crate::host_fs::SAF_DATA_FOLDER));
+        assert!(pick.dir.path().join("Upriv").is_dir());
+        assert_eq!(
+            list.devices.rows_here(this_device())[0].path,
+            "content://test/Upriv"
+        );
+        // The data folder is bound to the Upriv folder it made.
+        let opened = open_or_initialize_data_folder(&opening.folder, None).unwrap();
+        assert!(opened.created);
+        assert!(pick.dir.path().join("Upriv/.upriv").is_dir());
+        assert!(pick.dir.path().join("Upriv/README.md").is_file());
+    }
+
+    #[test]
+    fn a_phone_pick_whose_upriv_folder_is_there_saves_its_address() {
+        let pick = PhonePick::new();
+        std::fs::create_dir(pick.dir.path().join("Upriv")).unwrap();
+        let landing = land_row(&pick.address).unwrap();
+        assert!(!landing.new_folder);
+        assert_eq!(
+            landed_path(&landing).as_deref(),
+            Some("content://test/Upriv")
+        );
+    }
+
+    #[test]
+    fn a_phone_folder_the_apply_made_goes_when_it_cannot_bind_to_it() {
+        let pick = PhonePick::new();
+        let landing = land_row(&pick.address).unwrap();
+        crate::host_fs::unmount();
+        let mut list = pick.list();
+        assert!(open_row(&mut list, this_device(), &pick.row(), landing).is_err());
+        assert!(!pick.dir.path().join("Upriv").exists());
+        assert_eq!(list.devices.rows_here(this_device())[0].path, pick.address);
+    }
+
     #[test]
     fn a_copied_private_data_folder_goes_back_to_the_app_home() {
         let home = tempfile::tempdir().unwrap();
@@ -1064,6 +1968,61 @@ mod tests {
         assert!(matches!(
             search_data_folder(&job),
             Err(UprivError::JobStopped)
+        ));
+    }
+
+    /// Export data folder copies the choice it names. A row not in use goes
+    /// while a vault of the data folder in use is open, and the one in use
+    /// waits for it. Default goes once another choice is selected. A row that
+    /// holds no data folder fails, and the environment's data folder refuses.
+    #[test]
+    fn export_copies_the_chosen_data_folder_and_holds_only_it() {
+        use crate::test_support::{data_folder_job_lock, quiet_config, test_job_id, FAST_KDF};
+        use crate::vault::{
+            close_vault, create_vault, export_data_folder, open_vault, DataFolderExportInclude,
+        };
+        const PASSWORD: &[u8] = b"pass-word-ok";
+
+        let home = Home::new();
+        let _job_slot = data_folder_job_lock();
+        let in_use = initialize_data_folder(home.path().join("Upriv")).unwrap();
+        create_vault(&in_use, quiet_config("home", "Home"), PASSWORD, FAST_KDF).unwrap();
+        let away = tempfile::tempdir().unwrap();
+        let other = initialize_data_folder(away.path()).unwrap();
+        create_vault(&other, quiet_config("away", "Away"), PASSWORD, FAST_KDF).unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let rows = vec![row(1, away.path()), row(2, empty.path())];
+        save_list(
+            home.path(),
+            rows.clone(),
+            Selection::Fixed(DataFolderChoice::Default),
+        );
+        super::super::lost_sessions::data_folder_entered(in_use.root());
+        open_vault(&in_use, "home", PASSWORD).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let include = DataFolderExportInclude::default();
+
+        let copy = export_data_folder(Some(1), dest.path(), "away", include, &test_job_id());
+        assert!(copy.unwrap().path.is_file());
+        assert!(matches!(
+            export_data_folder(None, dest.path(), "home", include, &test_job_id()),
+            Err(UprivError::DataFolderExportBusy)
+        ));
+        close_vault(&in_use, "home").unwrap();
+
+        // Default not in use: its copy holds only its own vaults.
+        super::super::lost_sessions::forget_data_folder_in_use();
+        save_list(home.path(), rows, Selection::Row(1));
+        let copy = export_data_folder(None, dest.path(), "home", include, &test_job_id());
+        assert!(copy.unwrap().path.is_file());
+        assert!(matches!(
+            export_data_folder(Some(2), dest.path(), "empty", include, &test_job_id()),
+            Err(UprivError::DataFolderNotFound(_))
+        ));
+        std::env::set_var("UPRIV_DATA_FOLDER", in_use.root());
+        assert!(matches!(
+            export_data_folder(None, dest.path(), "explicit", include, &test_job_id()),
+            Err(UprivError::DataFolderExplicit)
         ));
     }
 

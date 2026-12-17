@@ -19,6 +19,7 @@ import {
   type FolderListPolicy,
   type FolderRow,
   type HereDevice,
+  type LandsAt,
   type RowProblem,
   type Selection,
 } from "@upriv/shared";
@@ -63,12 +64,12 @@ export interface FolderListProps<F extends string> {
   fixed: readonly FixedChoiceOption<F>[];
   /** Folders of this device's fixed choices, which no row may repeat. */
   fixedFolders?: readonly string[];
+  /** The folder a row's path opens, for the repeats (the data folder list's landing). */
+  landsAt?: LandsAt;
   /** Why this device's group cannot change now; `null` when it can. */
   lockedHint?: string | null;
   /** Nothing can change while the window's own work runs, with no hint of its own. */
   disabled?: boolean;
-  /** Another option of the window is chosen: no radio of the list shows checked. */
-  noneChecked?: boolean;
   /** A row's status line, by its path and row. */
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
   /** The selected choice misses a step the caller checks (a data folder that does not answer). */
@@ -154,9 +155,9 @@ export function FolderList<F extends string>({
   here,
   fixed,
   fixedFolders = [],
+  landsAt,
   lockedHint = null,
   disabled = false,
-  noneChecked = false,
   renderStatus,
   selectionAttention = false,
   selectedFooter = null,
@@ -195,10 +196,10 @@ export function FolderList<F extends string>({
   const savedHere = hereId ? saved[hereId] : undefined;
   const rows = group?.rows ?? [];
   const visibleRows = displayFolderRows(savedHere?.rows ?? [], rows);
-  const selected = noneChecked ? null : (group?.selected ?? policy.fallback);
+  const selected = group?.selected ?? policy.fallback;
   const locked = disabled || !here || lockedHint !== null;
   const problems = group
-    ? rowProblems(savedHere, group, policy, fixedFolders)
+    ? rowProblems(savedHere, group, policy, fixedFolders, landsAt)
     : new Map<number, RowProblem>();
   const showDevices = hasOtherDevices(groups, hereId);
   const missing = selectionMissing !== null;

@@ -113,10 +113,10 @@ Architecture and requirements: **`docs/`** (`ARCHITECTURE.md`, `prd.md`, `sdd.md
 
 Where vault data lives (`UPRIV_DISTRIBUTION`) — **portable is only a desktop packaging mode**:
 
-| Platform    | Installed                                                                    | Portable (data beside app)                       | Build host                                  |
+| Platform    | Installed                                                                    | Portable (data in the Upriv folder beside the app, or a `.upriv` beside it) | Build host                                  |
 | ----------- | ---------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------- |
-| **Linux**   | `.deb` → `~/.local/share/upriv`                                              | `.AppImage` (writable folder)                    | This Linux machine, with zig + `cargo-zigbuild`; both run on glibc 2.28+ |
-| **Windows** | NSIS setup → `%LOCALAPPDATA%\Upriv`                                          | portable `.exe` (uses `PORTABLE_EXECUTABLE_DIR`) | Windows PC / Windows VM / CI                |
+| **Linux**   | `.deb` → `~/.local/share/upriv/Upriv`                                        | `.AppImage` (writable folder)                    | This Linux machine, with zig + `cargo-zigbuild`; both run on glibc 2.28+ |
+| **Windows** | NSIS setup → `%LOCALAPPDATA%\Upriv\Upriv`                                    | portable `.exe` (uses `PORTABLE_EXECUTABLE_DIR`) | Windows PC / Windows VM / CI                |
 | **macOS**   | DMG → Application Support (`installed` always; never portable-beside-`.app`) | **No**                                           | Mac only (experimental / unsigned scaffold) |
 | **Android** | Storage-access grant, Documents/Upriv by default                             | **No** — no “USB beside APK” model; not Electron | Android SDK + NDK (`scripts/build-android-ffi.sh`) |
 
@@ -126,8 +126,8 @@ Adding folders to the data folder list (⋯ → Data folder) works with either p
 
 | Artifact        | Best for                | Notes                                                                                                                                                                        |
 | --------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`.deb`**      | Ubuntu / Debian install | Double-click → Software Install. Recommends `fuse3` and does not depend on it. Upriv icons in hicolor (16–512) + menu entry. Data folder defaults to `~/.local/share/upriv` (install dir `/opt` is not writable). Keeps Chromium's sandbox (`chrome-sandbox`) everywhere. |
-| **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file. Each run extracts and starts in a folder only this user can enter (`$TMPDIR/upriv-run.*`), removed when Upriv quits. The OS folder still asks for `fuse3` when that folder is turned on. Keeps Chromium's sandbox where the kernel lets a user make user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, it runs without Chromium's sandbox, so install the `.deb` there. |
+| **`.deb`**      | Ubuntu / Debian install | Double-click → Software Install. Recommends `fuse3` and does not depend on it. Upriv icons in hicolor (16–512) + menu entry. Data folder defaults to `~/.local/share/upriv/Upriv` (install dir `/opt` is not writable). Keeps Chromium's sandbox (`chrome-sandbox`) everywhere. |
+| **`.AppImage`** | Portable / no install   | Starts without system `libfuse2`. Data stays beside the downloaded file, in its Upriv folder (or a `.upriv` already beside it). Each run extracts and starts in a folder only this user can enter (`$TMPDIR/upriv-run.*`), removed when Upriv quits. The OS folder still asks for `fuse3` when that folder is turned on. Keeps Chromium's sandbox where the kernel lets a user make user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, it runs without Chromium's sandbox, so install the `.deb` there. |
 
 Build: `npm run electron:build` (or `electron:build:linux`).
 
@@ -139,8 +139,8 @@ Artifacts: `dev/target/release/bundle/electron/` — e.g. `Upriv-0.2.2-beta-linu
 
 | Artifact                          | Best for         | Notes                                                                                               |
 | --------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------- |
-| **NSIS setup** (`*-setup-*.exe`)  | Installed        | Per-user default: `%LOCALAPPDATA%\Programs\Upriv`; data under `%LOCALAPPDATA%\Upriv` (`installed`). |
-| **Portable** (`*-portable-*.exe`) | USB / no install | Data beside the exe when that folder is writable (`portable`).                                      |
+| **NSIS setup** (`*-setup-*.exe`)  | Installed        | Per-user default: `%LOCALAPPDATA%\Programs\Upriv`; data under `%LOCALAPPDATA%\Upriv\Upriv` (`installed`). |
+| **Portable** (`*-portable-*.exe`) | USB / no install | Data in the Upriv folder beside the exe (or a `.upriv` beside it) when that folder is writable (`portable`). |
 
 Build **on Windows** (Node 22 + Rust + VS Build Tools / MSVC, then `npm run electron:build:win`).  
 Cross-building Windows installers from Linux needs Wine + a Windows Rust target — **not** set up by default on the Linux workspace.

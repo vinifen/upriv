@@ -81,8 +81,6 @@ export interface FolderListProps<F extends string> {
   lockedHint?: string | null;
   /** Nothing can change while the window's own work runs. */
   disabled?: boolean;
-  /** Another option of the window is chosen: no choice of the list shows chosen. */
-  noneChecked?: boolean;
   renderStatus?: (path: string, row: FolderRow) => ReactNode;
   /** The selected choice misses a step the caller checks. */
   selectionAttention?: boolean;
@@ -152,7 +150,6 @@ export function FolderList<F extends string>({
   fixed,
   lockedHint = null,
   disabled = false,
-  noneChecked = false,
   renderStatus,
   selectionAttention = false,
   selectedFooter = null,
@@ -191,7 +188,7 @@ export function FolderList<F extends string>({
   const savedHere = hereId ? saved[hereId] : undefined;
   const rows = group?.rows ?? [];
   const visibleRows = displayFolderRows(savedHere?.rows ?? [], rows);
-  const selected = noneChecked ? null : (group?.selected ?? policy.fallback);
+  const selected = group?.selected ?? policy.fallback;
   const locked = disabled || !here || lockedHint !== null;
   const problems = group ? rowProblems(savedHere, group, policy) : new Map<number, RowProblem>();
   const showDevices = hasOtherDevices(groups, hereId);

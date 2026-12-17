@@ -20,6 +20,7 @@ export {
   SAF_DATA_FOLDER,
   dataFolderPathOf,
   dataFolderLogsDisplayPath,
+  dataFolderOpenPath,
   dataFolderUprivDisplayPath,
   dataFolderUprivOpenPath,
   vaultStoreDisplayPaths,
@@ -54,4 +55,8 @@ export {
   parseDataFolderResolve,
 } from "./parse";
 export { DATA_FOLDER_CHOICE_GATE_IDLE, dataFolderGate } from "./dataFolderIntent";
-export type { DataFolderChoiceGate, DataFolderConfirmAction } from "./dataFolderIntent";
+export type {
+  DataFolderChoiceGate,
+  DataFolderConfirmAction,
+  DataFolderConfirmNote,
+} from "./dataFolderIntent";

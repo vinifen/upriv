@@ -23,7 +23,6 @@ use uuid::Uuid;
 
 use crate::config::{load_vault_config, save_vault_config};
 use crate::error::Result;
-use crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR;
 use crate::host_fs::{tree_uri_of, HostFsQuery};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
@@ -154,7 +153,7 @@ fn has_matching_creating_marker(vault_dir: &Path, token: &str) -> bool {
 }
 
 fn vault_has_backups(vault_dir: &Path) -> bool {
-    let backups = vault_dir.join(DATA_FOLDER_BACKUPS_DIR);
+    let backups = crate::paths::data_folder_backups_of(vault_dir);
     crate::host_fs::read_dir(&backups).is_ok_and(|mut entries| entries.next().is_some())
 }
 
@@ -913,11 +912,9 @@ mode = "encrypted"
     fn a_sweep_never_deletes_a_vault_with_backups_even_with_matching_marker() {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = cut_off_create(&root);
-        crate::host_fs::write(
-            dir.join(DATA_FOLDER_BACKUPS_DIR).join("backup.zip"),
-            b"zip-bytes",
-        )
-        .unwrap();
+        let backups = crate::paths::data_folder_backups_of(&dir);
+        crate::host_fs::create_dir_all(&backups).unwrap();
+        crate::host_fs::write(backups.join("backup.zip"), b"zip-bytes").unwrap();
 
         assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
         assert!(dir.host_is_dir());

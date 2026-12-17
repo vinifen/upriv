@@ -31,7 +31,7 @@ describe("createDraftFromBackup", () => {
     const draft = createDraftFromBackup(backup, "notes", "Notes", [1]);
     expect(draft.source).toBe("import");
     expect(draft.importKind).toBe("backup");
-    expect(draft.importFilePath).toBe("vaults/notes/backups/data/20260528120000-notes.zip");
+    expect(draft.importFilePath).toBe("backup:notes/data/20260528120000-notes.zip");
     expect(draft.importFileName).toBe("20260528120000-notes.zip");
     expect(draft.displayName).toBe("Notes backup");
     expect(draft.order).toBe(2);
@@ -56,7 +56,7 @@ describe("createDraftFromBackup", () => {
       ["Trip"],
     );
     expect(draft.importFileName).toBe("Trip.zip");
-    expect(draft.importFilePath).toBe("vaults/notes/backups/f1/saves/Trip.zip");
+    expect(draft.importFilePath).toBe("backup:notes/f1/saves/Trip.zip");
     expect(draft.displayName).toBe("Trip 2");
   });
 
@@ -148,14 +148,14 @@ describe("createVaultImportPackage", () => {
           source: "import",
           importKind: "backup",
           importFileName: "20260528120000-notes.zip",
-          importFilePath: "vaults/notes/backups/20260528120000-notes.zip",
+          importFilePath: "backup:notes/20260528120000-notes.zip",
           zipLayout: null,
         },
         "secret",
       ),
     ).toEqual({
       kind: "store_zip",
-      archivePath: "vaults/notes/backups/20260528120000-notes.zip",
+      archivePath: "backup:notes/20260528120000-notes.zip",
       archivePassword: undefined,
     });
     expect(

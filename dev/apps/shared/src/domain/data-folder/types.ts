@@ -45,8 +45,6 @@ export type DataFolderResolveResult =
        * device has no row to try. Continue makes one there.
        */
       status: "needs_setup";
-      /** Default's folder on a computer (app home); the phone's logical data folder. */
-      defaultDataFolderAnchor: string;
       distribution: AppDistribution;
       /** The vaults that ended with the data folder in use, when it was lost. */
       ended: string[];

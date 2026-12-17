@@ -6,7 +6,7 @@ use crate::host_fs::HostFsQuery;
 use std::io::{ErrorKind, Read, Seek};
 use std::path::Path;
 
-use crate::config::{known_vault_ids, save_vault_config, VaultConfig};
+use crate::config::{save_vault_config, taken_vault_ids, VaultConfig};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, DataFolder};
@@ -68,8 +68,7 @@ fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<St
     config.vault.display_name = crate::config::vault_config::normalize_and_validate_display_name(
         &config.vault.display_name,
     )?;
-    let known = known_vault_ids(root)?;
-    let mut existing: Vec<String> = known.into_iter().collect();
+    let mut existing: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
     existing.sort();
     if config.vault.id.trim().is_empty() {
         config.vault.id = display_name_to_vault_id(&config.vault.display_name, &existing);
@@ -117,7 +116,6 @@ fn materialize_imported_store(
                 });
             }
             job.final_step()?;
-            crate::host_fs::create_dir_all_private(dest.join("backups"))?;
             let hash = content_hash_hex(&store)?;
             save_vault_persistence(
                 &dest,
@@ -208,25 +206,19 @@ fn carried_storage<R: Read + Seek>(reader: R) -> Result<VaultStorage> {
         .unwrap_or_default())
 }
 
-/// Locator `vaults/<id>/backups/<key>`: the backup a new vault is made from,
-/// named by its key (`<folder>/<file>` or `<folder>/saves/<file>`).
+/// The locator `backup:<vault id>/<key>`: the backup a new vault is made
+/// from, by the vault whose backup it is and its key (`<folder>/<file>` or
+/// `<folder>/saves/<file>`). Anything else is no locator.
 pub fn parse_backup_import_path(path: &str) -> Option<(String, String)> {
-    let normalized = path.replace('\\', "/");
-    let parts: Vec<&str> = normalized
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    let vaults_idx = parts.iter().rposition(|part| *part == "vaults")?;
-    let id = (*parts.get(vaults_idx + 1)?).to_string();
-    if !crate::paths::slug_id_is_valid(&id) {
+    let (id, key) = path.strip_prefix(BACKUP_LOCATOR_PREFIX)?.split_once('/')?;
+    if !crate::paths::slug_id_is_valid(id) {
         return None;
     }
-    if parts.get(vaults_idx + 2).copied() != Some("backups") {
-        return None;
-    }
-    let key = parts.get(vaults_idx + 3..)?.join("/");
-    split_backup_locator(&key).map(|key| (id, key))
+    split_backup_locator(key).map(|key| (id.to_string(), key))
 }
+
+/// What starts a backup's locator ([`parse_backup_import_path`]).
+pub const BACKUP_LOCATOR_PREFIX: &str = "backup:";
 
 /// What a store zip carries for the vault made from it.
 #[derive(Debug, Clone)]
@@ -297,8 +289,8 @@ fn import_from_backup(
     import_store_zip_path(root, config, &zip, job)
 }
 
-/// Zip file, ciphertext directory, or in-root backup locator
-/// (`vaults/<id>/backups/<key>`, the backup's key), as the job `job_id`.
+/// Zip file, ciphertext directory, or backup locator (`backup:<id>/<key>`,
+/// [`parse_backup_import_path`]), as the job `job_id`.
 pub fn import_store_from_archive_path(
     root: &DataFolder,
     config: VaultConfig,
@@ -308,16 +300,7 @@ pub fn import_store_from_archive_path(
     let vault_id = config.vault.id.clone();
     Job::run(job_id, JobKind::VaultImport, Some(&vault_id), |job| {
         if let Some((source_id, key)) = parse_backup_import_path(archive_path) {
-            match import_from_backup(root, &source_id, &key, config.clone(), job) {
-                Ok(id) => return Ok(id),
-                Err(error) => {
-                    let path = Path::new(archive_path);
-                    if path.host_is_dir() && !job.is_stopped() {
-                        return import_store_tree(root, config, path, job);
-                    }
-                    return Err(error);
-                }
-            }
+            return import_from_backup(root, &source_id, &key, config, job);
         }
         let path = Path::new(archive_path);
         if path.host_is_dir() {
@@ -350,40 +333,39 @@ mode = "encrypted"
     }
 
     #[test]
-    fn a_backup_locator_names_a_backup_by_its_key() {
+    fn a_backup_locator_names_a_backup_by_its_vault_and_key() {
         assert_eq!(
-            parse_backup_import_path("vaults/notes/backups/data/20260528120000-notes.zip"),
+            parse_backup_import_path("backup:notes/data/20260528120000-notes.zip"),
             Some(("notes".into(), "data/20260528120000-notes.zip".into()))
         );
         assert_eq!(
-            parse_backup_import_path("/home/u/.upriv/vaults/notes/backups/f2/saves/Trip.zip"),
+            parse_backup_import_path("backup:notes/f2/saves/Trip.zip"),
             Some(("notes".into(), "f2/saves/Trip.zip".into()))
         );
         // A backup is known by what it holds, so any zip file name is a key.
         assert_eq!(
-            parse_backup_import_path("vaults/notes/backups/data/notes.zip"),
+            parse_backup_import_path("backup:notes/data/notes.zip"),
             Some(("notes".into(), "data/notes.zip".into()))
         );
         assert_eq!(
-            parse_backup_import_path(
-                r"C:\Upriv\.upriv\vaults\notes\backups\use\20260528120000-notes.zip"
-            ),
+            parse_backup_import_path("backup:notes/use/20260528120000-notes.zip"),
             Some(("notes".into(), "use/20260528120000-notes.zip".into()))
         );
         // A name whose id was cut to fit its folder.
         assert_eq!(
-            parse_backup_import_path("vaults/notes/backups/data/20260528120000.zip"),
+            parse_backup_import_path("backup:notes/data/20260528120000.zip"),
             Some(("notes".into(), "data/20260528120000.zip".into()))
         );
         for refused in [
-            "vaults/notes/backups/20260528120000-notes.zip",
-            "vaults/notes/backups/data/CON.zip",
-            "vaults/notes/backups/data/notes.txt",
-            "vaults/notes/backups/elsewhere/20260528120000-notes.zip",
-            "vaults/notes/backups/data/saves/saves/20260528120000-notes.zip",
-            "vaults/../backups/data/20260528120000-notes.zip",
+            "backup:notes/20260528120000-notes.zip",
+            "backup:notes/data/CON.zip",
+            "backup:notes/data/notes.txt",
+            "backup:notes/elsewhere/20260528120000-notes.zip",
+            "backup:notes/data/saves/saves/20260528120000-notes.zip",
+            "backup:../data/20260528120000-notes.zip",
+            "backup:Notes/data/20260528120000-notes.zip",
+            "/tmp/backup:notes/data/20260528120000-notes.zip",
             "/tmp/Notes.zip",
-            "vaults/notes/store",
         ] {
             assert_eq!(parse_backup_import_path(refused), None, "{refused}");
         }

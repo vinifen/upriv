@@ -18,7 +18,7 @@ interface DataFolderDeletePanelProps {
   initial?: StagedDataFolderDelete | null;
   /** False while vault/row/export/queue activity blocks deleting the active data folder. */
   canDeleteInUse: boolean;
-  /** True while Export a copy is running. */
+  /** True while a data folder export is running. */
   dataFolderExporting: boolean;
   /** True when the list draft already switches away from the active data folder. */
   selectionSwitching?: boolean;

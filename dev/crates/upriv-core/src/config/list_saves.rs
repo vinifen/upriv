@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::device::{this_device, DeviceId, ThisDevice};
 use crate::error::{Result, UprivError};
-use crate::folder_list::backup::{AppBackupChoice, BackupSelections, VaultBackupChoice};
+use crate::folder_list::backup::{
+    app_fixed_backup_folders, AppBackupChoice, BackupSelections, VaultBackupChoice,
+};
 use crate::folder_list::unlocked::{
     app_fixed_folders, AppUnlockedChoice, UnlockedPlace, UnlockedSelections, VaultUnlockedChoice,
 };
@@ -126,7 +128,12 @@ pub(crate) fn apply_app_lists(
         device,
         &app_fixed_folders(root.root()),
     )?;
-    apply_changes(&mut settings.backups.devices, &changes.backups, device, &[])?;
+    apply_changes(
+        &mut settings.backups.devices,
+        &changes.backups,
+        device,
+        &app_fixed_backup_folders(root.root()),
+    )?;
     Ok(leaving)
 }
 

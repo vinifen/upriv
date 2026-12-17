@@ -9,7 +9,6 @@ import {
   SettingsField,
   SettingsFormGrid,
   UnlockedFolderDriverNotice,
-  useFixedFolders,
   usePickFolder,
   useRowStatuses,
   useUnlockedFolderDriver,
@@ -29,8 +28,10 @@ import {
   PASSWORD_CLIPBOARD_CLEAR_SECONDS_MIN,
   SUPPORTED_LOCALES,
   VAULT_DISPLAY_NAME_MAX_LENGTH,
+  appBackupFixedFolders,
   appUnlockedFixedFolders,
   besideFolder,
+  dataFolderBackupsFolder,
   encryptedFolderUnchosen,
   generatedPasswordEntropyBits,
   liveDisplayNameError,
@@ -591,6 +592,8 @@ interface AppSettingsBackupsSectionProps extends SectionPatchProps<"backups"> {
   /** As loaded: a row loaded as it is keeps its path unchecked. */
   saved: AppSettingsConfig["backups"];
   here: HereDevice | null;
+  /** The data folder in use: the Data folder choice keeps backups beside its `.upriv`. */
+  dataFolderPath: string | null;
 }
 
 /** Where backups go on this device for every vault that follows the app's list. */
@@ -599,11 +602,13 @@ export function AppSettingsBackupsSection({
   onChange,
   saved,
   here,
+  dataFolderPath,
 }: AppSettingsBackupsSectionProps) {
   const { t } = useTranslation();
   const { renderStatus } = useRowStatuses("backup", config.devices, here, null);
   const pickFolder = usePickFolder();
-  const folders = useFixedFolders(here, null);
+  const dataFolderBackups =
+    here && dataFolderPath ? dataFolderBackupsFolder(here.system, dataFolderPath, null) : null;
   return (
     <SettingsFormGrid>
       <p className="text-xs leading-relaxed text-on-surface-variant">
@@ -620,9 +625,10 @@ export function AppSettingsBackupsSection({
             choice: "data_folder",
             title: t("folder_list.choice.data_folder"),
             description: t("modal.settings.field.backup.folder_data_desc"),
-            folder: folders.dataFolderBackups,
+            folder: dataFolderBackups,
           },
         ]}
+        fixedFolders={here ? appBackupFixedFolders(here.system, dataFolderPath) : []}
         renderStatus={renderStatus}
         pickFolder={pickFolder}
         onChange={(devices) => onChange({ devices })}

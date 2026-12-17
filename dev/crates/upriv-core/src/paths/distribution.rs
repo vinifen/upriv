@@ -6,8 +6,11 @@
 //! | **Installed** | User data dir |
 //! | **Dev** | `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` / `dev/` |
 //!
+//! Default is the `.upriv` in that folder, else the one in its Upriv folder
+//! (`paths::landing`), where a first run makes it.
+//!
 //! Installed includes NSIS even when the install directory is writable.
-//! Uninstall removes that directory, so the data folder is the user-data dir
+//! Uninstall removes that directory, so the app home is the user-data dir
 //! (`%LOCALAPPDATA%\Upriv`, `~/.local/share/upriv`, Application Support).
 //! Portable is only the AppImage and the Windows portable exe.
 

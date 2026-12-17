@@ -18,8 +18,8 @@ pub use model::{
     Selection, ROW_NAME_MAX_CHARS,
 };
 pub use path_rules::{
-    is_within, path_issue, same_path, ListKind, PathIssue, SHARED_BACKUPS_CONTAINER,
-    UNLOCKED_CONTAINER,
+    address_folder_name, is_within, path_issue, same_path, ListKind, PathIssue,
+    SHARED_BACKUPS_CONTAINER, UNLOCKED_CONTAINER,
 };
 
 /// The folder a row names on this device: its path, or on a phone the root

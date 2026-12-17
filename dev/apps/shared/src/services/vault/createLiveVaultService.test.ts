@@ -13,6 +13,14 @@ describe("createLiveVaultService", () => {
     expect(service.canPersistSettings).toBe(false);
   });
 
+  it("answers the taken ids its adapter keeps, and none without one", () => {
+    const rpc = { listVaults: vi.fn(async () => []), createVault: vi.fn(), getSettings: vi.fn() };
+    expect(createLiveVaultService(rpc).takenIds()).toEqual([]);
+    expect(createLiveVaultService({ ...rpc, takenIds: () => ["work"] }).takenIds()).toEqual([
+      "work",
+    ]);
+  });
+
   it("enables persist when saveSettings is wired", async () => {
     const saveSettings = vi.fn(async () => ({ unchangedVaults: [], keptFolders: [] }));
     const service = createLiveVaultService({

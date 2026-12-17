@@ -1835,7 +1835,7 @@ mode = "encrypted"
         let from_backup = crate::vault::import_store_from_archive_path(
             &root,
             sample_config("imp-key", "Imp key"),
-            &format!("vaults/notes/backups/{}", backups[0].key),
+            &format!("backup:notes/{}", backups[0].key),
             &test_job_id(),
         )
         .unwrap();

@@ -1,13 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Modal } from "@/components/ui";
-import { PolicyRadioOption } from "@/components/settings";
 import { useTranslation } from "@/i18n";
-import {
-  DATA_FOLDER_LIST,
-  dataFolderExportPending,
-  selectHere,
-  selectionHere,
-} from "@upriv/shared";
+import { DATA_FOLDER_LIST, selectHere, selectionHere } from "@upriv/shared";
 import {
   hereDevice,
   useDataFolderDelete,
@@ -17,8 +11,6 @@ import {
 } from "@upriv/shared/react";
 import { useDeviceService, useDataFolderService } from "@/platform/services";
 import {
-  DataFolderExportFooter,
-  DataFolderExportPanel,
   useDataFolderExportDestination,
   type DataFolderExportControls,
 } from "@/features/system/data-folder-export";
@@ -51,11 +43,10 @@ interface DataFolderModalProps {
 /**
  * The data folder list (⋯ menu → Data folder): this device's folders with
  * the one in use, Apply opening the folder it selects in one
- * `data_folder_apply`. Not part of System settings Save.
- * Export a copy is a further option below the list, and the one footer
- * button follows the choice (Apply / Export / Stop export). Choosing it drops
- * the list's draft, so the copy is always of the folder in use; choosing a
- * folder again goes back.
+ * `data_folder_apply`. Not part of System settings Save. Export sits in the
+ * ⋯ menu of each choice that holds a data folder, Default included, and
+ * opens its panel in that choice's card; the footer holds Apply alone. The
+ * export's folder stays while the vault list is up.
  */
 export function DataFolderModal({
   open,
@@ -75,7 +66,6 @@ export function DataFolderModal({
     enqueue: enqueueDataFolderDelete,
     subscribeFinished: subscribeDeleteFinished,
   } = useDataFolderDelete();
-  const exportGroup = useId();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,19 +73,12 @@ export function DataFolderModal({
   const [error, setError] = useState<string | null>(null);
   const [stagedDeletes, setStagedDeletes] =
     useState<readonly StagedDataFolderDelete[]>(EMPTY_STAGED);
-  /** Export a copy is the chosen option. A running export keeps it chosen. */
-  const [exportChosen, setExportChosen] = useState(false);
   const exportDestination = useDataFolderExportDestination();
-  const { resetZipName: resetExportZipName } = exportDestination;
+  const { resetZipName: resetExportZipName, setIncludeLogs: setExportIncludeLogs } =
+    exportDestination;
   const { cancelPick: cancelExportPick } = exportDestination.folder;
-  const exportSelected = exportControls != null && (exportChosen || exportControls.job != null);
   const exportWritten = exportControls?.written ?? null;
   const clearExportWritten = exportControls?.clearWritten;
-  // Chosen and still missing its folder or a usable name: the step left before Export.
-  const exportNeedsStep =
-    exportSelected &&
-    exportControls?.job == null &&
-    dataFolderExportPending(exportDestination.folder.path, exportDestination.zipName) !== null;
   const list = useDataFolderList({
     service: dataFolder,
     here,
@@ -141,18 +124,19 @@ export function DataFolderModal({
     setDiscardConfirmOpen(false);
     setAppliedVisible(false);
     setError(null);
-    setExportChosen(false);
     setStagedDeletes(EMPTY_STAGED);
     clearTimeout(appliedHideRef.current);
     // The saved line belongs to one opening of the window; the folder stays.
     clearExportWritten?.();
     if (open) {
       resetExportZipName();
+      // Include logs starts off at each opening; Include backups keeps its choice.
+      setExportIncludeLogs(false);
       return;
     }
     // An Apply in flight keeps running; its outcome comes back as a list toast.
     cancelExportPick();
-  }, [cancelExportPick, clearExportWritten, open, resetExportZipName]);
+  }, [cancelExportPick, clearExportWritten, open, resetExportZipName, setExportIncludeLogs]);
 
   // A fresh name after each export. A failed one keeps what was typed.
   useEffect(() => {
@@ -178,14 +162,12 @@ export function DataFolderModal({
   }, []);
 
   const onListEdit = useCallback(() => {
-    setExportChosen(false);
     dismissFooterConfirm();
     setError(null);
   }, [dismissFooterConfirm]);
 
   const stageDelete = useCallback(
     (staged: StagedDataFolderDelete) => {
-      setExportChosen(false);
       dismissFooterConfirm();
       setError(null);
       const next = [
@@ -220,16 +202,6 @@ export function DataFolderModal({
     },
     [dismissFooterConfirm],
   );
-
-  // The copy is of the folder in use, so the list's draft and staged deletes are dropped.
-  // Choosing the option opens nothing; its folder field and Choose folder do.
-  const selectExport = useCallback(() => {
-    setExportChosen(true);
-    resetList();
-    setStagedDeletes(EMPTY_STAGED);
-    dismissFooterConfirm();
-    setError(null);
-  }, [dismissFooterConfirm, resetList]);
 
   const requestClose = useCallback(() => {
     // The Applied line closes the window itself a moment later.
@@ -275,9 +247,6 @@ export function DataFolderModal({
       ({ target }) => !target.inUse && (target.row ?? "default") === list.selection,
     ) ||
     stagedDeleteBlocked;
-  const effectiveExportControls = exportControls
-    ? { ...exportControls, canStart: exportControls.canStart && !dataFolderDeleting }
-    : undefined;
 
   const requestApply = () => {
     if (busy || appliedVisible || applyBlocked || confirmOpen) return;
@@ -384,15 +353,13 @@ export function DataFolderModal({
         </Button>
       </div>
     </div>
-  ) : effectiveExportControls && exportSelected ? (
-    <DataFolderExportFooter controls={effectiveExportControls} destination={exportDestination} />
   ) : (
     <DataFolderConfirmFooter
       busy={busy || appliedVisible}
       blocked={applyBlocked}
       confirmOpen={confirmOpen}
       primaryAction="apply"
-      noteKeys={hasListChanges ? list.gate.confirmNotes : []}
+      notes={hasListChanges ? list.gate.confirmNotes : []}
       extraNotes={deleteConfirmNotes}
       successKey={appliedVisible ? "modal.data_folder.applied" : undefined}
       onRequestPrimary={requestApply}
@@ -414,7 +381,7 @@ export function DataFolderModal({
       title={t("modal.data_folder.title")}
       titleIcon="folder"
       onClose={requestClose}
-      panelClassName="max-w-lg"
+      panelClassName="max-w-2xl"
       footer={footer}
     >
       <div
@@ -449,48 +416,15 @@ export function DataFolderModal({
           applyBusy={busy || appliedVisible}
           primaryAction="apply"
           canDeleteInUse={canDeleteInUse}
-          dataFolderExporting={exportControls?.job != null}
+          exportControls={exportControls}
+          exportDestination={exportDestination}
           selectionSwitching={hasListChanges && list.switching}
           stagedDeletes={stagedDeletes}
           onStageDelete={stageDelete}
           onUnstageDelete={unstageDelete}
-          noneChecked={exportSelected}
           tooNewLine={t("modal.data_folder.list_too_new")}
           onEdit={onListEdit}
         />
-        {effectiveExportControls ? (
-          <div className="space-y-2 pt-2">
-            <div className="space-y-1.5">
-              <h3 className="text-sm font-medium text-on-surface">
-                {t("modal.data_folder.copy_heading")}
-              </h3>
-              <p className="text-xs leading-relaxed text-on-surface-variant">
-                {t("modal.data_folder.copy_hint")}
-              </p>
-            </div>
-            <PolicyRadioOption
-              groupName={exportGroup}
-              value="export"
-              checked={exportSelected}
-              attention={exportNeedsStep}
-              title={t("modal.data_folder_export.title")}
-              description={t("modal.data_folder_export.body")}
-              disabled={
-                busy ||
-                appliedVisible ||
-                (effectiveExportControls.job == null && !effectiveExportControls.canStart)
-              }
-              onSelect={selectExport}
-              // Shown always, and inactive until the option is chosen.
-              footer={
-                <DataFolderExportPanel
-                  controls={effectiveExportControls}
-                  destination={exportDestination}
-                />
-              }
-            />
-          </div>
-        ) : null}
         {error ? (
           <p
             className="rounded-md bg-error-container/10 px-3 py-2 text-sm text-on-error-container"

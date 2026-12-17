@@ -11,6 +11,7 @@ export {
   type DataFolderDeleteBusyState,
   type DataFolderExportPending,
 } from "./canExport";
+export type { DataFolderExportInclude, DataFolderExportTarget } from "./target";
 export {
   DATA_FOLDER_ZIP_NAME_MAX_BYTES,
   dataFolderZipDefaultName,

@@ -3,6 +3,7 @@ import {
   SAF_DATA_FOLDER,
   dataFolderPathOf,
   dataFolderLogsDisplayPath,
+  dataFolderOpenPath,
   dataFolderUprivOpenPath,
   vaultStoreDisplayPaths,
 } from "../paths";
@@ -22,7 +23,6 @@ describe("dataFolderPathOf", () => {
       dataFolderPathOf(
         {
           status: "needs_setup",
-          defaultDataFolderAnchor: "/home",
           distribution: "dev",
           ended: [],
           fileNotices: [],
@@ -35,10 +35,10 @@ describe("dataFolderPathOf", () => {
 });
 
 describe("vaultStoreDisplayPaths", () => {
-  it("joins POSIX data folder as {root}/.upriv/vaults/<id>/…", () => {
+  it("joins a POSIX data folder: the store in .upriv, the backups beside it", () => {
     expect(vaultStoreDisplayPaths("/data", "notes")).toEqual({
       storePath: "/data/.upriv/vaults/notes/store/",
-      backupsPath: "/data/.upriv/vaults/notes/backups/",
+      backupsPath: "/data/upriv-backups/notes/",
     });
   });
 
@@ -46,7 +46,7 @@ describe("vaultStoreDisplayPaths", () => {
     const uri = "content://com.android.externalstorage.documents/tree/primary%3AUpriv";
     expect(vaultStoreDisplayPaths(uri, "notes")).toEqual({
       storePath: `${uri} · .upriv/vaults/notes/store`,
-      backupsPath: `${uri} · .upriv/vaults/notes/backups`,
+      backupsPath: `${uri} · upriv-backups/notes`,
     });
   });
 });
@@ -65,6 +65,14 @@ describe("dataFolderUprivOpenPath", () => {
 
   it("has nothing to open before a data folder exists", () => {
     expect(dataFolderUprivOpenPath("  ", "logs")).toBe("");
+  });
+
+  it("opens a folder beside .upriv, on a computer and on a phone", () => {
+    expect(dataFolderOpenPath("/data/", "upriv-backups/notes")).toBe("/data/upriv-backups/notes");
+    const uri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
+    expect(dataFolderOpenPath(uri, "upriv-backups/notes")).toBe(
+      `${SAF_DATA_FOLDER}/upriv-backups/notes`,
+    );
   });
 });
 

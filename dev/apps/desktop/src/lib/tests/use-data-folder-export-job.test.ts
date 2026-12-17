@@ -32,6 +32,8 @@ const written: VaultPathWriteResult = {
 };
 
 const ZIP = "upriv-2026-10-19-101500";
+const TARGET = { row: 2, inUse: false };
+const INCLUDE = { backups: true, logs: false };
 
 function service(exportTo: DataFolderExportService["exportTo"]): DataFolderExportService {
   return { exportTo };
@@ -51,7 +53,7 @@ function jobs(progress: JobProgress | null = null): JobService & {
 
 /** The job id the export ran as. */
 function jobOf(exportTo: { mock: { calls: unknown[][] } }, call = 0): string {
-  return exportTo.mock.calls[call][3] as string;
+  return exportTo.mock.calls[call][4] as string;
 }
 
 function events(): DataFolderExportJobEvents & {
@@ -80,12 +82,13 @@ describe("useDataFolderExportJob", () => {
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), jobs(), on));
 
     act(() => {
-      expect(result.current.start("/media/usb", ZIP, true)).toBe(true);
+      expect(result.current.start(TARGET, "/media/usb", ZIP, INCLUDE)).toBe(true);
     });
-    expect(exportTo).toHaveBeenCalledWith("/media/usb", ZIP, true, jobOf(exportTo));
+    expect(exportTo).toHaveBeenCalledWith(2, "/media/usb", ZIP, INCLUDE, jobOf(exportTo));
     expect(result.current.job?.id).toBe(jobOf(exportTo));
+    expect(result.current.job?.target).toEqual(TARGET);
     act(() => {
-      expect(result.current.start("/elsewhere", ZIP, true)).toBe(false);
+      expect(result.current.start(TARGET, "/elsewhere", ZIP, INCLUDE)).toBe(false);
     });
     expect(exportTo).toHaveBeenCalledTimes(1);
 
@@ -95,7 +98,7 @@ describe("useDataFolderExportJob", () => {
     await waitFor(() => expect(result.current.job).toBeNull());
     expect(on.onExported).toHaveBeenCalledWith(written);
     expect(on.onFailed).not.toHaveBeenCalled();
-    expect(result.current.written).toEqual(written);
+    expect(result.current.written).toEqual({ ...written, target: TARGET });
   });
 
   it("runs each export as its own job", async () => {
@@ -110,7 +113,7 @@ describe("useDataFolderExportJob", () => {
     );
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     await act(async () => {
       first.resolve(written);
@@ -118,7 +121,7 @@ describe("useDataFolderExportJob", () => {
     await waitFor(() => expect(result.current.written).not.toBeNull());
 
     act(() => {
-      result.current.start("/media/other", ZIP, true);
+      result.current.start(TARGET, "/media/other", ZIP, INCLUDE);
     });
     expect(result.current.written).toBeNull();
     expect(jobOf(exportTo, 1)).not.toBe(jobOf(exportTo, 0));
@@ -135,12 +138,12 @@ describe("useDataFolderExportJob", () => {
     );
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     await act(async () => {
       run.resolve(written);
     });
-    await waitFor(() => expect(result.current.written).toEqual(written));
+    await waitFor(() => expect(result.current.written).toEqual({ ...written, target: TARGET }));
 
     act(() => {
       result.current.clearWritten();
@@ -160,7 +163,7 @@ describe("useDataFolderExportJob", () => {
     );
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(JOB_PROGRESS_POLL_MS);
@@ -178,7 +181,7 @@ describe("useDataFolderExportJob", () => {
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), runner, on));
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     act(() => {
       result.current.stop();
@@ -211,7 +214,7 @@ describe("useDataFolderExportJob", () => {
     );
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     const error = new RpcError(DATA_FOLDER_EXPORT_ERROR_CODES.SPACE_SHORT, "space");
     await act(async () => {
@@ -232,7 +235,7 @@ describe("useDataFolderExportJob", () => {
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), runner, on));
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1_000);
@@ -257,7 +260,7 @@ describe("useDataFolderExportJob", () => {
     const { result } = renderHook(() => useDataFolderExportJob(service(exportTo), runner, on));
 
     act(() => {
-      result.current.start("/media/usb", ZIP, true);
+      result.current.start(TARGET, "/media/usb", ZIP, INCLUDE);
     });
     await act(async () => {
       result.current.stop();
@@ -269,7 +272,7 @@ describe("useDataFolderExportJob", () => {
   it("does nothing without a service", () => {
     const { result } = renderHook(() => useDataFolderExportJob(undefined, jobs(), events()));
     act(() => {
-      expect(result.current.start("/media/usb", ZIP, true)).toBe(false);
+      expect(result.current.start(TARGET, "/media/usb", ZIP, INCLUDE)).toBe(false);
     });
     expect(result.current.job).toBeNull();
   });

@@ -87,6 +87,12 @@ export interface VaultService {
   listVaults(): Promise<VaultListItem[]>;
 
   /**
+   * Ids no row holds that a new vault may not take: the names in
+   * `upriv-backups/` beside `.upriv`, as the last `listVaults` answered.
+   */
+  takenIds(): readonly string[];
+
+  /**
    * Scratch create: writes `config.toml` + seeded `store/` (password is not stored).
    * `input.importPackage` routes to an import instead. `input.welcome` adds
    * `README.md` and the layout that opens it. Runs as the job `job`. A stop

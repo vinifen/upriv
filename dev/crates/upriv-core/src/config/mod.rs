@@ -97,8 +97,9 @@ pub use vault_config::{
     VaultIdentitySection,
 };
 pub use vault_groups::{
-    create_vault_group_with_sort, delete_vault_group, known_vault_ids, load_vault_groups,
-    remap_grouped_vault_id, remove_vault_from_groups, reorder_vault_group_vaults,
-    reorder_vault_groups, update_vault_group, vault_groups_path, UpdateVaultGroupParams,
-    VaultGroup, VaultGroupCreate, VaultGroupUpdate, VaultGroupsFile, VAULT_GROUPS_FILE_NAME,
+    backups_folder_ids, create_vault_group_with_sort, delete_vault_group, known_vault_ids,
+    load_vault_groups, remap_grouped_vault_id, remove_vault_from_groups,
+    reorder_vault_group_vaults, reorder_vault_groups, taken_vault_ids, update_vault_group,
+    vault_groups_path, UpdateVaultGroupParams, VaultGroup, VaultGroupCreate, VaultGroupUpdate,
+    VaultGroupsFile, VAULT_GROUPS_FILE_NAME,
 };

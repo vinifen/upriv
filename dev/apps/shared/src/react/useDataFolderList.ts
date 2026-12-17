@@ -5,6 +5,7 @@ import {
   dataFolderGate,
   deleteRow,
   isEmptyListChanges,
+  landedFolderShown,
   listChanges,
   listDraftBlocks,
   selectionHere,
@@ -15,6 +16,7 @@ import {
   type DeviceGroups,
   type DeviceId,
   type HereDevice,
+  type LandsAt,
   type ListChanges,
   type Selection,
   type DataFolderConfirmAction,
@@ -53,6 +55,11 @@ export interface DataFolderListDraft {
   selection: Selection<DataFolderChoice>;
   /** The folder Default names here, which no row may repeat: the list marks what Apply waits for. */
   fixedHere: string[];
+  /**
+   * The folder a row's path opens, once its check landed, for the list's
+   * duplicates. A phone compares paths as picked: core refuses the rest.
+   */
+  landsAt: LandsAt;
   /** The status of a row's folder; `null` while its check runs. */
   rowStatus: (path: string) => DataFolderStatus | null;
   /** Default's status; `null` while its check runs. */
@@ -168,9 +175,26 @@ export function useDataFolderList({
         ? (statuses.get(selectedKey.slice("row:".length)) ?? null)
         : null;
   const changes = useMemo(() => listChanges(saved, draft, DATA_FOLDER_LIST), [draft, saved]);
-  const fixedHere = here ? dataFolderFixedFolders(here.system, view?.defaultFolder ?? null) : [];
-  const rowsBlocked = listDraftBlocks(saved, draft, DATA_FOLDER_LIST, hereId, fixedHere);
-  const gate = dataFolderGate({ switching, status: selectedStatus, primaryAction });
+  const system = here?.system ?? null;
+  const defaultFolder = view?.defaultFolder ?? null;
+  const fixedHere = system ? dataFolderFixedFolders(system, defaultFolder) : [];
+  const landsAt = useCallback<LandsAt>(
+    (path) =>
+      system && system !== "android"
+        ? (landedFolderShown(system, path, null, statuses.get(path.trim())?.lands) ?? path)
+        : path,
+    [statuses, system],
+  );
+  const rowsBlocked = listDraftBlocks(saved, draft, DATA_FOLDER_LIST, hereId, fixedHere, landsAt);
+  const selectedRow = selectedKey.startsWith("row:") ? selectedKey.slice("row:".length) : null;
+  const gate = dataFolderGate({
+    switching,
+    status: selectedStatus,
+    folder: system
+      ? landedFolderShown(system, selectedRow, defaultFolder, selectedStatus?.lands)
+      : null,
+    primaryAction,
+  });
   const dirty = !isEmptyListChanges(changes);
 
   const syncAfterRowDeleted = useCallback(
@@ -208,6 +232,7 @@ export function useDataFolderList({
     reset: useCallback(() => setDraft(view?.groups ?? EMPTY), [view]),
     selection,
     fixedHere,
+    landsAt,
     rowStatus: (path) => statuses.get(path.trim()) ?? null,
     defaultStatus: statuses.get(DEFAULT_KEY) ?? null,
     retryStatuses: retry,

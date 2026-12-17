@@ -129,6 +129,7 @@ import {
   type VaultListChanges,
   type VaultRebuildResult,
   type DataFolderBootstrapPrefs,
+  type DataFolderExportInclude,
   type DataFolderResolveResult,
   type VaultRenameResult,
   type VaultSettingsConfig,
@@ -1480,17 +1481,23 @@ export async function rpcBackupWrite(id: string, job: string): Promise<VaultBack
   return parseBackupWritten(await nativeInvokeRaw(CORE_RPC_COMMANDS.BACKUP_WRITE, { id, job }));
 }
 
-/** Zip the whole `.upriv` into `<name>.zip` inside `destDir`, as the job `job`. */
+/**
+ * Zip the data folder of the list's choice `row` (`null`: Default) into
+ * `<name>.zip` inside `destDir`, as the job `job`.
+ */
 export async function rpcDataFolderExport(
+  row: number | null,
   destDir: string,
   name: string,
-  includeBackups: boolean,
+  include: DataFolderExportInclude,
   job: string,
 ): Promise<{ path: string; size: number }> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.DATA_FOLDER_EXPORT, {
+    row,
     destDir,
     name,
-    includeBackups,
+    includeBackups: include.backups,
+    includeLogs: include.logs,
     job,
   });
   const written = parsePathWriteResult(raw);

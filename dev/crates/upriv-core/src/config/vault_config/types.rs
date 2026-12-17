@@ -304,6 +304,13 @@ pub struct VaultDeletingSection {
     /// How the files go, in the values of `[security] overwrite`. Absent or
     /// unknown reads as `keys`.
     pub overwrite: DeleteMode,
+    /// The vault's content identity when the delete began, read without the
+    /// password ([`crate::store::vault_identity`]): only zips that hold it
+    /// are its backups in `upriv-backups/<id>/`, also once its header is
+    /// gone. Absent, or a value that does not read, is read again from the
+    /// store; a vault with none anywhere takes every backup there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<uuid::Uuid>,
 }
 
 /// `[importing]`: an import fills this vault and has not finished. The key

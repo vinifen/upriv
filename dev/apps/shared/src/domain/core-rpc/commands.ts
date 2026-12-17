@@ -218,13 +218,18 @@ export const CORE_RPC_COMMANDS = {
   /** Copy one backup zip, or bundle several, into the chosen folder. The vault may be open. */
   BACKUP_EXPORT: "backup_export",
   /**
-   * Zip the whole `.upriv` into `<name>.zip` in the chosen folder. Every vault
-   * must be closed or in recovery; they stay held until the zip is written.
+   * Zip the data folder of a choice of the list (a row, or Default) into
+   * `<name>.zip` in the chosen folder: `.upriv`, and its vaults' backups
+   * beside it when asked. Every vault of it must be closed or in recovery;
+   * they stay held until the zip is written.
    */
   DATA_FOLDER_EXPORT: "data_folder_export",
   /** Strictly read-only summary of a data folder (or Default) for Delete data folder. */
   DATA_FOLDER_DELETE_PROBE: "data_folder_delete_probe",
-  /** A job on the delete lane: remove a whole `.upriv` with the chosen mode. */
+  /**
+   * A job on the delete lane: remove a data folder, its `.upriv` with its
+   * vaults' backups beside it, with the chosen mode.
+   */
   DATA_FOLDER_DELETE: "data_folder_delete",
   /**
    * Bytes done by the job a `vault_export`, `backup_write`, `backup_export`, or

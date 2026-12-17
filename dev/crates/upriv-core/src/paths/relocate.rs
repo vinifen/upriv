@@ -1,4 +1,4 @@
-//! Move a `.upriv` tree from one parent folder to another.
+//! Move a `.upriv` tree and its sibling backups from one parent folder to another.
 //!
 //! Used when Android copies the private app folder into a granted folder, and
 //! to put it back when that setup does not finish. A same-disk move is a
@@ -68,28 +68,62 @@ fn relocate(source_parent: &Path, dest_parent: &Path, job: &Job) -> Result<Upriv
         return Ok(UprivDirRelocate::Absent);
     }
 
+    let backups = crate::folder_list::SHARED_BACKUPS_CONTAINER;
+    let source_backups = source_parent.join(backups);
+    let dest_backups = dest_parent.join(backups);
+    let has_backups = dir_exists_nofollow(&source_backups)?;
+    if destination_occupied(&dest_backups)? {
+        return Err(io_other("destination already holds a backup folder"));
+    }
     let source_files = file_manifest(&source)?;
-    job.set_total(source_files.values().sum());
+    let backup_files = if has_backups {
+        file_manifest(&source_backups)?
+    } else {
+        BTreeMap::new()
+    };
+    job.set_total(source_files.values().chain(backup_files.values()).sum());
     crate::host_fs::create_dir_all(dest_parent)?;
-    if local_rename(&source, &dest) {
+    if !has_backups && local_rename(&source, &dest) {
         return Ok(UprivDirRelocate::Moved);
     }
     let copy = dest_parent.join(COPY_NAME);
     remove_copy(&copy)?;
-    let copied = copy_tree(&source, &copy, job).and_then(|()| match file_manifest(&copy) {
-        Ok(copied) if copied == source_files => Ok(()),
-        Ok(_) | Err(_) => Err(io_other("copied data folder does not match the source")),
-    });
-    // A stop that came first keeps the copy from being renamed into place.
-    if let Err(error) = copied.and_then(|()| job.final_step()) {
+    let staged = dest_parent.join(format!(".{backups}.{}.upriv-part", uuid::Uuid::new_v4()));
+    let install = || -> Result<()> {
+        copy_tree(&source, &copy, job)?;
+        if file_manifest(&copy)? != source_files {
+            return Err(io_other("copied data folder does not match the source"));
+        }
+        if has_backups {
+            copy_tree(&source_backups, &staged, job)?;
+            if file_manifest(&staged)? != backup_files {
+                return Err(io_other("copied backups do not match the source"));
+            }
+        }
+        job.final_step()?;
+        // Publish the marker last. A failure leaves both originals intact.
+        if has_backups {
+            crate::host_fs::rename_no_replace(&staged, &dest_backups)?;
+        }
+        if let Err(error) = crate::host_fs::rename_no_replace(&copy, &dest) {
+            if has_backups {
+                crate::host_fs::rename_no_replace(&dest_backups, &staged)?;
+            }
+            return Err(error.into());
+        }
+        Ok(())
+    };
+    if let Err(error) = install() {
         let _ = remove_copy(&copy);
+        if has_backups {
+            let _ = remove_copy(&staged);
+        }
         return Err(error);
     }
-    if let Err(error) = crate::host_fs::rename(&copy, &dest) {
-        let _ = remove_copy(&copy);
-        return Err(UprivError::Io(error));
+    crate::host_fs::remove_dir_all(&source)?;
+    if has_backups {
+        crate::host_fs::remove_dir_all(&source_backups)?;
     }
-    crate::host_fs::remove_dir_all(&source).map_err(UprivError::Io)?;
     Ok(UprivDirRelocate::Moved)
 }
 
@@ -279,6 +313,28 @@ mod tests {
         crate::host_fs::create_dir_all(&vaults).unwrap();
         crate::host_fs::write(root.join("settings.toml"), b"locale = \"en\"\n").unwrap();
         crate::host_fs::write(vaults.join("config.toml"), b"id = \"notes\"\n").unwrap();
+    }
+
+    #[test]
+    fn backups_move_with_the_tree_and_return_on_rollback() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        write_tree(src.path());
+        let pin = Path::new("upriv-backups/notes/saves/named.zip");
+        std::fs::create_dir_all(src.path().join(pin.parent().unwrap())).unwrap();
+        std::fs::write(src.path().join(pin), b"backup").unwrap();
+        std::fs::create_dir(dst.path().join("upriv-backups")).unwrap();
+        assert!(relocate_upriv_dir(src.path(), dst.path()).is_err());
+        assert!(!dst.path().join(".upriv").exists());
+        std::fs::remove_dir(dst.path().join("upriv-backups")).unwrap();
+        for (from, to) in [(&src, &dst), (&dst, &src)] {
+            assert_eq!(
+                relocate_upriv_dir(from.path(), to.path()).unwrap(),
+                UprivDirRelocate::Moved
+            );
+            assert!(!from.path().join("upriv-backups").exists());
+            assert_eq!(std::fs::read(to.path().join(pin)).unwrap(), b"backup");
+        }
     }
 
     #[test]

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::vault_config::normalize_and_validate_display_name;
 use crate::config::{
-    known_vault_ids, load_app_settings_at, load_vault_config, remap_grouped_vault_id,
-    save_vault_config, update_app_settings, VaultConfig,
+    load_app_settings_at, load_vault_config, remap_grouped_vault_id, save_vault_config,
+    taken_vault_ids, update_app_settings, VaultConfig,
 };
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
@@ -99,8 +99,7 @@ fn log_vault_renamed(previous_id: &str, id: &str, from: &str, to: &str) {
 }
 
 fn allocate_id(root: &DataFolder, old_id: &str, display_name: &str) -> Result<String> {
-    let known = known_vault_ids(root)?;
-    let mut existing: Vec<String> = known
+    let mut existing: Vec<String> = taken_vault_ids(root)?
         .into_iter()
         .filter(|id| id.as_str() != old_id)
         .collect();
@@ -123,6 +122,18 @@ pub(super) fn patch_last_opened(root: &DataFolder, old_id: &str, new_id: &str) -
     Ok(true)
 }
 
+/// Move the vault's backups beside `.upriv`, `upriv-backups/<old>`, to
+/// `upriv-backups/<new>`, which no folder holds: its id was free of them.
+/// Whether there was one to move.
+fn move_backups_folder(root: &DataFolder, old_id: &str, new_id: &str) -> Result<bool> {
+    let from = root.backups_dir(old_id)?;
+    if !from.host_is_dir() {
+        return Ok(false);
+    }
+    crate::host_fs::rename_no_replace(&from, &root.backups_dir(new_id)?)?;
+    Ok(true)
+}
+
 fn rollback_error(old_dir: &Path, parts: Vec<String>) -> UprivError {
     UprivError::VaultStoreInvalid {
         path: old_dir.to_path_buf(),
@@ -138,6 +149,8 @@ struct RenameRollback<'a> {
     new_dir: &'a Path,
     prior_config: &'a VaultConfig,
     prior_persistence: &'a Option<VaultPersistence>,
+    /// `upriv-backups/<old>` went to `upriv-backups/<new>`.
+    backups_moved: bool,
     groups_remapped: bool,
     last_opened_patched: bool,
 }
@@ -152,6 +165,7 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
         new_dir,
         prior_config,
         prior_persistence,
+        backups_moved,
         groups_remapped,
         last_opened_patched,
     } = ctx;
@@ -164,6 +178,15 @@ fn rollback_migration(ctx: RenameRollback<'_>) -> Result<()> {
     if groups_remapped {
         if let Err(error) = remap_grouped_vault_id(root, new_id, old_id) {
             errors.push(format!("groups: {error}"));
+        }
+    }
+    if backups_moved {
+        let moved = crate::host_fs::rename_no_replace(
+            &root.backups_dir(new_id)?,
+            &root.backups_dir(old_id)?,
+        );
+        if let Err(error) = moved {
+            errors.push(format!("backups: {error}"));
         }
     }
     if new_dir.host_is_dir() {
@@ -256,9 +279,12 @@ pub fn rename_vault(
                 Err(error) => return Err(error.into()),
             }
 
+            let mut backups_moved = false;
             let mut groups_remapped = false;
             let mut last_opened_patched = false;
             let migrated: Result<()> = (|| {
+                backups_moved = move_backups_folder(root, old_id, &new_id)?;
+                maybe_fail("after_backups")?;
                 save_vault_config(&new_dir, &next_config)?;
                 if let Some(mut persistence) = prior_persistence.clone() {
                     persistence.vault_id = new_id.clone();
@@ -285,6 +311,7 @@ pub fn rename_vault(
                     new_dir: &new_dir,
                     prior_config: &prior_config,
                     prior_persistence: &prior_persistence,
+                    backups_moved,
                     groups_remapped,
                     last_opened_patched,
                 }) {
@@ -442,10 +469,45 @@ mode = "encrypted"
         assert_eq!(cfg.vault.id, "work-docs");
         assert_eq!(cfg.vault.display_name, "Work Docs");
 
-        let known = known_vault_ids(&root).unwrap();
+        let known = crate::config::known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
         let work = groups.iter().find(|g| g.id == "work").unwrap();
         assert_eq!(work.vaults, vec!["work-docs", "other"]);
+    }
+
+    #[test]
+    fn the_backups_beside_the_data_folder_follow_the_new_id() {
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let old = root.backups_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(old.join("saves")).unwrap();
+        crate::host_fs::write(old.join("saves/kept.zip"), "zip").unwrap();
+
+        set_rename_fail_at(Some("after_backups"));
+        assert!(rename_vault(&root, "notes", "Work Docs").is_err());
+        assert!(old.join("saves/kept.zip").host_is_file());
+        assert!(!root.backups_dir("work-docs").unwrap().host_exists());
+
+        rename_vault(&root, "notes", "Work Docs").unwrap();
+        assert!(!old.host_exists());
+        let new = root.backups_dir("work-docs").unwrap();
+        assert_eq!(
+            crate::host_fs::read(new.join("saves/kept.zip")).unwrap(),
+            b"zip"
+        );
+    }
+
+    #[test]
+    fn a_new_id_skips_backups_another_vault_left() {
+        let (_tmp, root) = data_folder_with(&[VaultSpec::encrypted("notes", "Notes", 1)]);
+        let left = root.backups_dir("work-docs").unwrap();
+        crate::host_fs::create_dir_all(&left).unwrap();
+        crate::host_fs::write(left.join("theirs.zip"), "zip").unwrap();
+        let result = rename_vault(&root, "notes", "Work Docs").unwrap();
+        assert_eq!(result.id, "work-docs-2");
+        assert_eq!(
+            crate::host_fs::read(left.join("theirs.zip")).unwrap(),
+            b"zip"
+        );
     }
 
     #[test]
@@ -543,7 +605,7 @@ mode = "encrypted"
         let cfg = load_vault_config(root.vault_dir("notes").unwrap()).unwrap();
         assert_eq!(cfg.vault.id, "notes");
         assert_eq!(cfg.vault.display_name, "Notes");
-        let known = known_vault_ids(&root).unwrap();
+        let known = crate::config::known_vault_ids(&root).unwrap();
         let groups = load_vault_groups(&root, &known).unwrap();
         let work = groups.iter().find(|g| g.id == "work").unwrap();
         assert_eq!(work.vaults, vec!["notes", "other"]);
@@ -569,6 +631,7 @@ mode = "encrypted"
             new_dir: &new_dir,
             prior_config: &prior,
             prior_persistence: &None,
+            backups_moved: false,
             groups_remapped: false,
             last_opened_patched: false,
         })

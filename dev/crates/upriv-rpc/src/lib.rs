@@ -254,8 +254,8 @@ fn path_utf8(path: &Path) -> Result<String, RpcResponse> {
         .ok_or_else(|| err("invalid_path_encoding", "path is not valid UTF-8".into()))
 }
 
-/// Electron sets these when a Windows install directory still holds `.upriv`
-/// or the move out of that directory failed. Absent on every other launch.
+/// Electron sets these when a Windows install directory still holds a data
+/// folder or the move out of that directory failed. Absent on every other launch.
 fn relocate_notice() -> Option<(&'static str, String)> {
     let notice = std::env::var("UPRIV_VAULT_RELOCATE_NOTICE").unwrap_or_default();
     let path = std::env::var("UPRIV_VAULT_RELOCATE_PATH").unwrap_or_default();
@@ -344,18 +344,10 @@ fn data_folder_resolve(params: Value) -> RpcResponse {
                 "tooNew": too_new(Some(root.root())),
             })))
         }
-        Ok(ResolveDataFolder::NeedsSetup {
-            default_data_folder_anchor,
-            distribution,
-        }) => {
-            let default_root = match path_utf8(&default_data_folder_anchor) {
-                Ok(p) => p,
-                Err(response) => return response,
-            };
+        Ok(ResolveDataFolder::NeedsSetup { distribution }) => {
             let ended = leave_lost_data_folder();
             ok(with_relocate_notice(json!({
                 "status": "needs_setup",
-                "defaultDataFolderAnchor": default_root,
                 "distribution": upriv_core::distribution_str(distribution),
                 "ended": ended,
                 "fileNotices": file_notices(),
@@ -972,12 +964,16 @@ fn vault_list_item_json(item: &VaultListItem) -> Value {
     })
 }
 
+/// The vaults of the data folder in use, with `takenIds`: the names of the
+/// entries of `upriv-backups/` beside `.upriv` that are vault ids no listed
+/// vault holds, which a new vault's id skips.
 fn vault_list() -> RpcResponse {
     let root = match optional_data_folder() {
         Ok(Some(root)) => root,
         Ok(None) => {
             return ok(json!({
                 "vaults": [],
+                "takenIds": [],
                 "fileNotices": file_notices(),
                 "tooNew": too_new(None),
             }));
@@ -985,11 +981,18 @@ fn vault_list() -> RpcResponse {
         Err(response) => return response,
     };
     match list_vaults(&root) {
-        Ok(items) => ok(json!({
-            "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
-            "fileNotices": file_notices(),
-            "tooNew": too_new(Some(root.root())),
-        })),
+        Ok(items) => {
+            let taken: Vec<String> = upriv_core::config::backups_folder_ids(&root)
+                .into_iter()
+                .filter(|id| !items.iter().any(|item| &item.id == id))
+                .collect();
+            ok(json!({
+                "vaults": items.iter().map(vault_list_item_json).collect::<Vec<_>>(),
+                "takenIds": taken,
+                "fileNotices": file_notices(),
+                "tooNew": too_new(Some(root.root())),
+            }))
+        }
         Err(error) => map_core_err(error),
     }
 }

@@ -16,7 +16,7 @@ export function backupEntry(
     createdAt: "2026-01-01T00:00:00.000Z",
     sizeBytes: 1,
     saved,
-    path: `/data/.upriv/vaults/notes/backups/${saved ? "saves/" : ""}${fileName}`,
+    path: `/data/upriv-backups/notes/${saved ? "saves/" : ""}${fileName}`,
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
@@ -32,7 +32,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
       {
         folder: "data",
         kind: "data_folder",
-        path: "/data/.upriv/vaults/notes/backups",
+        path: "/data/upriv-backups/notes",
         device: null,
         status: "ok",
         entries,

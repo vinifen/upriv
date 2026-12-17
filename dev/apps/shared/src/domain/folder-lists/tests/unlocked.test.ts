@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   APP_UNLOCKED_LIST,
+  appBackupFixedFolders,
   appUnlockedFixedFolders,
   besideFolder,
   dataFolderBackupsFolder,
@@ -88,12 +89,12 @@ describe("encryptedFolderUnchosen", () => {
 });
 
 describe("the folder a choice names", () => {
-  it("keeps the Data folder's backups in .upriv, per vault or for every vault", () => {
+  it("keeps the Data folder's backups beside .upriv, per vault or for every vault", () => {
     expect(dataFolderBackupsFolder("linux", "/home/me/Upriv", "notes")).toBe(
-      "/home/me/Upriv/.upriv/vaults/notes/backups",
+      "/home/me/Upriv/upriv-backups/notes",
     );
     expect(dataFolderBackupsFolder("windows", "D:\\Upriv\\", null)).toBe(
-      "D:\\Upriv\\.upriv\\vaults",
+      "D:\\Upriv\\upriv-backups",
     );
   });
 
@@ -112,6 +113,16 @@ describe("the folder a choice names", () => {
       "/data/upriv-unlocked",
     );
     expect(selectionFolder<AppUnlockedChoice>(NOTHING_SELECTED, group, fixed)).toBeNull();
+  });
+});
+
+describe("appBackupFixedFolders", () => {
+  it("names the data folder and its upriv-backups, as the system writes paths", () => {
+    expect(appBackupFixedFolders("windows", "D:\\Upriv")).toEqual([
+      "D:\\Upriv",
+      "D:\\Upriv\\upriv-backups",
+    ]);
+    expect(appBackupFixedFolders("linux", null)).toEqual([]);
   });
 });
 

@@ -18,6 +18,7 @@ import {
   APP_SETTINGS_SECTIONS,
   APP_UNLOCKED_LIST,
   appListChanges,
+  appBackupFixedFolders,
   appSettingsEqual,
   appUnlockedFixedFolders,
   holdsTooNew,
@@ -312,7 +313,14 @@ export function AppSettingsModal({
       hereId,
       here ? appUnlockedFixedFolders(here.system, resolvedRootPath) : [],
     ) ||
-    listDraftBlocks(listBase.backups.devices, formConfig.backups.devices, APP_BACKUP_LIST, hereId);
+    // A row may not repeat the data folder nor its upriv-backups.
+    listDraftBlocks(
+      listBase.backups.devices,
+      formConfig.backups.devices,
+      APP_BACKUP_LIST,
+      hereId,
+      here ? appBackupFixedFolders(here.system, resolvedRootPath) : [],
+    );
 
   const handleSaveClick = () => {
     if (!isDirty || saveBusy || listsBlocked) return;
@@ -553,6 +561,7 @@ function renderAppSettingsSection(
           config={draft.backups}
           saved={context.saved.backups}
           here={context.here}
+          dataFolderPath={context.dataFolderPath}
           onChange={(patch) => patchDraft("backups", patch)}
         />
       );

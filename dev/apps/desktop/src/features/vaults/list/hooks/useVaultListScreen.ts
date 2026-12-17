@@ -80,6 +80,8 @@ import {
   type PlainRecordForget,
   type VaultGroup,
   type VaultGroupsUnavailable,
+  type DataFolderExportInclude,
+  type DataFolderExportTarget,
   type VaultListItem,
   type VaultListSort,
   type VaultListSortDirection,
@@ -936,9 +938,11 @@ export function useVaultListScreen() {
     },
     onStopRefused: (error) => showError(error, "error.job_not_stoppable"),
   });
-  // The export holds every vault: none may open until it ends. A delete in
-  // the queue, running or waiting, holds its vault too, and so does an import
-  // into it.
+  // An export of the data folder in use holds every vault: none may open
+  // until it ends. A copy of another data folder holds that folder alone.
+  const dataFolderExportHolds = dataFolderExport.job?.target.inUse === true;
+  // A delete in the queue, running or waiting, holds its vault too, and so
+  // does an import into it.
   blockOpenVaultIdsRef.current = new Set(
     [
       passwordChange.job?.vaultId,
@@ -949,7 +953,7 @@ export function useVaultListScreen() {
       importInto.job?.vaultId,
       ...deletes.pipeline.deletingVaultIds,
       ...deletes.pipeline.deletingBackupsVaultIds,
-      ...(dataFolderExport.job ? vaults.map((vault) => vault.id) : []),
+      ...(dataFolderExportHolds ? vaults.map((vault) => vault.id) : []),
     ].filter((id): id is string => id != null),
   );
 
@@ -1028,7 +1032,11 @@ export function useVaultListScreen() {
     [patchSettings, setViewMode],
   );
 
-  const existingVaultIds = useMemo(() => vaults.map((vault) => vault.id), [vaults]);
+  // The rows' ids, and those a list answer names as taken with no row.
+  const existingVaultIds = useMemo(
+    () => [...vaults.map((vault) => vault.id), ...vaultService.takenIds()],
+    [vaultService, vaults],
+  );
   const existingOrders = useMemo(() => vaults.map((vault) => vault.order ?? 0), [vaults]);
   const existingDisplayNames = useMemo(() => vaults.map((vault) => vault.displayName), [vaults]);
   const visibleVaults = useMemo(
@@ -1147,14 +1155,14 @@ export function useVaultListScreen() {
         ...(importCloseBackup ? [importCloseBackup.vaultId] : []),
       ],
       backupExportVaultIds: backupExport.job ? [backupExport.job.vaultId] : undefined,
-      dataFolderExporting: dataFolderExport.job !== null,
+      dataFolderExporting: dataFolderExportHolds,
       rowWork,
     };
   }, [
     backupExport.job,
     backupNowJob,
     changeBackupVaultId,
-    dataFolderExport.job,
+    dataFolderExportHolds,
     deletePipeline,
     importCloseBackup,
     importIntoJob,
@@ -1248,7 +1256,7 @@ export function useVaultListScreen() {
         key: isBackup ? "backup_export" : "data_folder_export",
         label: isBackup
           ? `${nameOf(backupExport.job?.vaultId ?? "")} · ${t("modal.backup.export")}`
-          : t("modal.data_folder_export.title"),
+          : `${t("modal.data_folder.title")} · ${t("modal.data_folder_export.action")}`,
         startedAt: job.startedAt,
         stoppingSince: job.stoppingSince,
         stoppable: job.progress?.stoppable ?? true,
@@ -1531,12 +1539,12 @@ export function useVaultListScreen() {
     ],
   );
 
-  /** A new vault would land beside a data-folder copy in progress. Core refuses it too. */
+  /** A new vault would land in the data folder a copy holds. Core refuses it too. */
   const refuseCreateWhileDataFolderExports = useCallback((): boolean => {
-    if (!dataFolderExport.job) return false;
+    if (!dataFolderExportHolds) return false;
     showToast(t("error.data_folder_exporting"));
     return true;
-  }, [dataFolderExport.job, showToast, t]);
+  }, [dataFolderExportHolds, showToast, t]);
 
   const handleCreateVaultFromBackup = useCallback(
     (backup: VaultBackupEntry) => {
@@ -2005,7 +2013,7 @@ export function useVaultListScreen() {
       onOpenGroupDelete: modals.setDeleteGroupId,
       onToggleGroupCollapsed: handleToggleGroupCollapsed,
       onExportVault: (vault: VaultListItem) => {
-        if (dataFolderExport.job) {
+        if (dataFolderExportHolds) {
           showToast(t("error.data_folder_exporting"));
           return;
         }
@@ -2334,9 +2342,14 @@ export function useVaultListScreen() {
             job: dataFolderExport.job,
             written: dataFolderExport.written,
             clearWritten: dataFolderExport.clearWritten,
-            outsideBackups: vaults.filter((vault) => vault.outsideBackups).length,
-            onStart: (destDir: string, name: string, includeBackups: boolean) =>
-              dataFolderExportCanStart && dataFolderExport.start(destDir, name, includeBackups),
+            onStart: (
+              target: DataFolderExportTarget,
+              destDir: string,
+              name: string,
+              include: DataFolderExportInclude,
+            ) =>
+              (!target.inUse || dataFolderExportCanStart) &&
+              dataFolderExport.start(target, destDir, name, include),
             onStop: dataFolderExport.stop,
           }
         : undefined,

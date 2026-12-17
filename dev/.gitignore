@@ -22,9 +22,12 @@ apps/electron/dist/
 # Official WinFsp MSI fetched by apps/electron/scripts/fetch-winfsp.cjs
 apps/electron/build/winfsp/*.msi
 
-# Local data folder created by `electron:dev` (app home = this `dev/` folder)
+# Local data folder created by `electron:dev` (app home = this `dev/` folder):
+# its Upriv folder, or a `.upriv` placed beside the app
 .upriv/
-# Unlocked folder beside the data folder (Beside the data folder choice)
+/Upriv/
+# Backups and unlocked folders beside the data folder
+/upriv-backups/
 /upriv-unlocked/
 .upriv-data-folders.toml
 .upriv-invalidated-*

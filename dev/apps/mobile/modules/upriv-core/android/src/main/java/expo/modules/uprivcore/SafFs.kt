@@ -16,10 +16,11 @@ import org.json.JSONObject
  * relative path into a document under the persisted tree and hands Rust a
  * detached file descriptor. Nothing is copied into app storage.
  */
-internal object SafFs : SafTreeFs("data folder", documentsHoldsUpriv = true)
+internal object SafFs : SafTreeFs("data folder", documentsHoldsUpriv = true, rebinds = true)
 
 /** One other tree the person picked: a row of a folder list, or an export's folder. */
-internal class PickedTreeFs : SafTreeFs("picked folder", documentsHoldsUpriv = false)
+internal class PickedTreeFs :
+  SafTreeFs("picked folder", documentsHoldsUpriv = false, rebinds = false)
 
 /**
  * Every other tree the person picked, one [PickedTreeFs] each. Rust reaches
@@ -68,13 +69,18 @@ internal object SafTrees {
 }
 
 /**
- * One mounted storage-access tree. [what] names it in error messages. When
- * [documentsHoldsUpriv] is set, a shared Documents grant is served through
- * its `Upriv` child, as the data folder is.
+ * One mounted storage-access folder: a tree, or a folder inside a tree
+ * (`…/tree/<tree id>/document/<document id>`), reached through that tree's
+ * grant. [what] names it in error messages. When [documentsHoldsUpriv] is
+ * set, a shared Documents grant is served through its `Upriv` child, as the
+ * data folder is. When [rebinds] is set, `rebind` serves another folder of
+ * the same tree: a phone's apply binds the data folder to the Upriv folder
+ * it landed on.
  */
 internal abstract class SafTreeFs(
   private val what: String,
   private val documentsHoldsUpriv: Boolean,
+  private val rebinds: Boolean,
 ) {
   private companion object {
     // Logcat reaches adb and every bug report, so a line names the operation and the
@@ -107,6 +113,10 @@ internal abstract class SafTreeFs(
    */
   private val childIndex = ConcurrentHashMap<String, Map<String, Node>>()
 
+  /** The bound folder's own document, once a lookup found it. */
+  @Volatile
+  private var root: Node? = null
+
   @Volatile
   private var appContext: Context? = null
 
@@ -121,18 +131,23 @@ internal abstract class SafTreeFs(
   fun bind(context: Context, uri: String) {
     synchronized(gate) {
       appContext = context.applicationContext
-      remembered.clear()
-      childIndex.clear()
+      forgetAll()
       treeUri.set(uri.trim())
     }
   }
 
   fun clear() {
     synchronized(gate) {
-      remembered.clear()
-      childIndex.clear()
+      forgetAll()
       treeUri.set("")
     }
+  }
+
+  /** Forget every document found so far. */
+  private fun forgetAll() {
+    remembered.clear()
+    childIndex.clear()
+    root = null
   }
 
   /** The tree bound now; empty while none is. */
@@ -147,6 +162,7 @@ internal abstract class SafTreeFs(
     if (!tree.startsWith("content://")) {
       return err("permission_denied", "$what is not mounted")
     }
+    if (op == "rebind") return rebind(tree, payload)
     val result = runOp(context, tree, op, payload)
     val outcome = outcomeOf(result)
     if (outcome == Outcome.ANSWERED) return result
@@ -159,9 +175,27 @@ internal abstract class SafTreeFs(
     // An operation on a document found earlier fails once that document was
     // moved or deleted outside Upriv. Forget every one, and run an operation
     // that only reads once more, so Rust gets what the provider holds.
-    remembered.clear()
-    childIndex.clear()
+    forgetAll()
     return if (readsOnly(op, payload)) runOp(context, tree, op, payload) else result
+  }
+
+  /**
+   * Serve the folder at `uri` from now on, a folder of the tree bound now,
+   * reached through the same grant. Only a [rebinds] folder answers it.
+   */
+  private fun rebind(tree: String, payload: String): String {
+    if (!rebinds) return err("invalid_input", "$what is not bound again")
+    val address = try {
+      JSONObject(payload).optString("uri").trim()
+    } catch (_: Throwable) {
+      ""
+    }
+    if (!address.startsWith("content://") || !SafDataFolder.sameTreeUri(address, tree)) {
+      return err("invalid_input", "not a folder of the bound tree")
+    }
+    forgetAll()
+    treeUri.set(address)
+    return ok()
   }
 
   /** True when the persisted tree's own document still answers a query. */
@@ -714,7 +748,16 @@ internal abstract class SafTreeFs(
   }
 
   private fun rootNode(context: Context, tree: String): Node? {
+    root?.let { return it }
     val parsed = Uri.parse(tree)
+    // A folder inside its tree is that folder's document, which is gone once
+    // the folder is: its stat answers missing. A tree's own folder is the
+    // volume, which [isTreeReachable] asks about.
+    if (DocumentsContract.isDocumentUri(context, parsed)) {
+      val node = queryNode(context, parsed)?.takeIf { it.dir } ?: return null
+      root = node
+      return node
+    }
     val treeId = try {
       DocumentsContract.getTreeDocumentId(parsed)
     } catch (_: Throwable) {

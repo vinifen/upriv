@@ -1,4 +1,5 @@
 import {
+  DATA_FOLDER_ERROR_CODES,
   DATA_FOLDER_LIST,
   JOB_ERROR_CODES,
   RpcError,
@@ -13,6 +14,7 @@ import { isAndroidDocumentsDefaultGrant } from "./documentsGrant";
 import { pickDataFolder } from "./pickDataFolder";
 import {
   mountSafRoot,
+  mountTree,
   safDocumentsGrant,
   safDocumentsInitialUri,
   safPersist,
@@ -159,6 +161,81 @@ export function mountDefaultForSearch(): void {
 export function mountRowDataFolder(tree: string): void {
   safPersist(tree);
   mountAt({ kind: "row", tree });
+}
+
+/**
+ * Record what the root serves once an apply succeeded, with no bridge call:
+ * core bound it to the folder the saved list selects, which for a row may
+ * be the Upriv folder it landed on in the picked tree. A list that does not
+ * read leaves the record as it was, and the next resolve mounts what the
+ * list selects.
+ */
+export async function noteMountedDataFolder(): Promise<void> {
+  try {
+    const list = await rpcDataFolderList();
+    const selected = selectedDataFolder(list.groups, await phoneDeviceId());
+    if (selected?.kind === "row") mounted = { kind: "row", tree: selected.tree };
+  } catch {
+    // The next resolve mounts the saved selection.
+  }
+}
+
+/**
+ * Bind a picked tree at its own root, with no I/O: core reports one that
+ * does not answer as the folder that failed.
+ */
+export function mountReachable(uri: string): void {
+  try {
+    mountTree(uri);
+  } catch {
+    // Core reports an unreachable folder.
+  }
+}
+
+/** The tree a row of this phone names: `rowPath` when given, else the saved list's. */
+async function rowTree(row: number, rowPath: string | null | undefined): Promise<string | null> {
+  const trimmed = rowPath?.trim() ?? "";
+  if (isSafContentUri(trimmed)) return trimmed;
+  const view = await rpcDataFolderList();
+  const deviceId = await phoneDeviceId();
+  const path = deviceId
+    ? (view.groups[deviceId]?.rows.find((candidate) => candidate.number === row)?.path.trim() ?? "")
+    : "";
+  return isSafContentUri(path) ? path : null;
+}
+
+/**
+ * Run `run` with the data folder of a choice of this phone's list reachable:
+ * a row's tree at its own root, or Default's Documents grant at the data
+ * folder root, which Default takes only while it is free or already serves
+ * Documents, and gives back after. A delete and an export of a data folder
+ * reach it this way.
+ */
+export async function withDataFolderChoice<T>(
+  row: number | null,
+  rowPath: string | null | undefined,
+  run: (uri: string | null) => Promise<T>,
+): Promise<T> {
+  if (row !== null) {
+    const uri = await rowTree(row, rowPath);
+    if (uri) mountReachable(uri);
+    return run(uri);
+  }
+  const previous = mountedDataFolder();
+  if (previous?.kind === "row") {
+    throw new RpcError(DATA_FOLDER_ERROR_CODES.UNAVAILABLE, "A row uses the data folder root");
+  }
+  const grant = safDocumentsGrant();
+  if (!grant) {
+    throw new RpcError(DATA_FOLDER_ERROR_CODES.NOT_FOUND, "Default data folder grant is missing");
+  }
+  if (previous?.tree === grant) return run(null);
+  mountSafRoot(grant);
+  try {
+    return await run(null);
+  } finally {
+    restoreDataFolder(previous);
+  }
 }
 
 /** Put the root back on what it served before a failed apply. */

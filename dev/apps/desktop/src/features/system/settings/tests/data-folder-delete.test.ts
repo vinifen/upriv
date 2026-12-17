@@ -581,7 +581,7 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     );
   });
 
-  it("drops staged deletes when Export a copy is selected and blocks Export while a delete runs", async () => {
+  it("keeps a staged delete when Export opens, and offers no Export while a delete runs", async () => {
     mocks.list.mockResolvedValue({
       groups: {
         [HERE]: {
@@ -617,7 +617,6 @@ describe("DataFolderModal staged delete + Apply queue", () => {
           job: null,
           written: null,
           clearWritten: vi.fn(),
-          outsideBackups: 0,
           onStart: vi.fn(() => true),
           onStop: vi.fn(),
         },
@@ -628,7 +627,15 @@ describe("DataFolderModal staged delete + Apply queue", () => {
       expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
     );
 
-    // Stage USB delete, then select Export a copy -> staged delete clears.
+    const defaultMenu = 'action.row_options:{"name":"folder_list.choice.default"}';
+    // The ⋯ menu's item; the open panel's heading carries the same words.
+    const exportItem = () =>
+      screen
+        .getAllByText("modal.data_folder_export.action")
+        .map((label) => label.closest("button"))
+        .find((button) => button?.getAttribute("role") === "menuitemcheckbox") as HTMLButtonElement;
+
+    // Stage USB delete, then open Default's Export: the staged delete stays.
     fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
     fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
     fireEvent.change(await screen.findByLabelText(/modal\.data_folder_delete\.confirm/), {
@@ -636,23 +643,17 @@ describe("DataFolderModal staged delete + Apply queue", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
     expect(await screen.findByText("folder_list.badge.deleting")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: defaultMenu }));
+    fireEvent.click(exportItem());
+    expect(await screen.findByLabelText("modal.data_folder_export.name_label")).toBeDefined();
+    expect(screen.getByText("folder_list.badge.deleting")).toBeDefined();
 
-    const exportRadio = screen.getByRole("radio", { name: /modal\.data_folder_export\.title/ });
-    fireEvent.click(exportRadio);
-    expect(screen.queryByText("folder_list.badge.deleting")).toBeNull();
-
-    // Stage USB again, click Apply -> Apply now -> Export a copy radio is disabled while deleting.
-    fireEvent.click(screen.getByRole("button", { name: 'action.row_options:{"name":"USB"}' }));
-    fireEvent.click(screen.getByText("modal.data_folder_delete.action"));
-    fireEvent.change(await screen.findByLabelText(/modal\.data_folder_delete\.confirm/), {
-      target: { value: "USB_0" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "modal.data_folder_delete.stage" }));
+    // Apply runs the delete: Export waits for it.
     fireEvent.click(screen.getByRole("button", { name: "action.apply" }));
     fireEvent.click(screen.getByRole("button", { name: "modal.data_folder.apply_confirm_action" }));
-
     await waitFor(() => expect(mocks.deleteDataFolder).toHaveBeenCalledOnce());
-    expect((exportRadio as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: defaultMenu }));
+    expect(exportItem().disabled).toBe(true);
   });
 });
 

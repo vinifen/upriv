@@ -164,7 +164,6 @@ pub(super) fn create_vault_with_welcome(
             let positions =
                 PositionsList::build(&seeded.index, index_file_hash(&seeded.sealed_index));
             super::positions::write(&store, &id, &positions);
-            crate::host_fs::create_dir_all_private(dest.join("backups"))?;
             let hash = content_hash_hex(&store)?;
             let mut persistence =
                 VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
@@ -190,10 +189,6 @@ pub(super) fn create_vault_with_welcome(
     Ok(())
 }
 
-/// Make `vaults/<id>/` and mark it preparing in one registry section. The
-/// registry lock covers only that, so Argon2 does not block rename. A
-/// data-folder export takes the same section: it either sees this vault on
-/// its way in, or this create refuses while the export runs.
 /// True when `dir` is an empty vault folder no create is setting up: what a
 /// delete leaves when it stops between its last two steps. Its id is free.
 pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
@@ -201,9 +196,20 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
         && crate::host_fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
 }
 
+/// Make `vaults/<id>/` and mark it preparing in one registry section. The
+/// registry lock covers only that, so Argon2 does not block rename. A
+/// data-folder export takes the same section: it either sees this vault on
+/// its way in, or this create refuses while the export runs. An id whose
+/// folder holds a vault, or whose backups beside `.upriv`
+/// (`upriv-backups/<id>/`) are there, is taken (`VaultAlreadyExists`), so a
+/// new vault never lands on another's backups.
 pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<PreparingGuard> {
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
+        let backups = crate::paths::data_folder_backups_of(dest);
+        if crate::host_fs::symlink_metadata(&backups).is_ok() {
+            return Err(UprivError::VaultAlreadyExists(dest.to_path_buf()));
+        }
         with_vault_dir_lock(dest, || match crate::host_fs::create_dir_private(dest) {
             Ok(()) => Ok(()),
             Err(error)
@@ -229,6 +235,23 @@ mod tests {
     use crate::vault::{close_vault, list_vaults, open_vault};
 
     const PW: &[u8] = b"pass-word-ok";
+
+    #[test]
+    fn an_id_whose_backups_are_beside_the_data_folder_is_taken() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let backups = root.backups_dir("notes").unwrap();
+        crate::host_fs::create_dir_all(&backups).unwrap();
+        crate::host_fs::write(backups.join("theirs.zip"), "zip").unwrap();
+        assert!(matches!(
+            create_vault(&root, quiet_config("notes", "Notes"), PW, FAST_KDF),
+            Err(UprivError::VaultAlreadyExists(_))
+        ));
+        assert!(!root.vault_dir("notes").unwrap().host_exists());
+        assert_eq!(
+            crate::host_fs::read(backups.join("theirs.zip")).unwrap(),
+            b"zip"
+        );
+    }
 
     #[test]
     fn creation_registers_a_vault_only_group_before_returning() {

@@ -17,24 +17,30 @@
 //!    Upriv refuses with [`UprivError::DataFolderDeleteRefused`] naming that
 //!    vault, leaving no mark and erasing nothing.
 //! 4. `.upriv/deleting.json` is written atomically and flushed first (recording
-//!    the overwrite mode and outside-backups choice). For the folder in use,
+//!    the overwrite mode, the outside-backups choice, and each vault's content
+//!    identity, which names its backups beside `.upriv`). For the folder in use,
 //!    the logging session clears and `data_folder_ready` resets immediately so
 //!    nothing reopens `.upriv/logs`.
 //! 5. Reachable plain-text folders (from `state.json` and RAM-discovered
 //!    orphans / followable records) are wiped; unreachable / elsewhere / newer
 //!    / partially kept ones count in `plainKept`.
 //! 6. One [`Eraser`] in `going_on()` mode erases every vault (sharing
-//!    [`super::delete::erase_vault_files`]), every remaining entry in
-//!    `vaults/`, and every remaining entry in `.upriv` (outside `deleting.json`
-//!    and `.upriv` itself). In `all` mode, pass 1 reaches the keys of every
-//!    vault before pass 2 starts. Any file or folder that fails stays in
-//!    `left`, keeping `.upriv/deleting.json` and ending with
-//!    [`UprivError::DataFolderDeleteIncomplete`].
+//!    [`super::delete::erase_vault_files`]) with its backups in
+//!    `upriv-backups/<id>/` (the zips of its identity there), every remaining
+//!    entry in `vaults/`, and every remaining entry in `.upriv` (outside
+//!    `deleting.json` and `.upriv` itself). In `all` mode, pass 1 reaches the
+//!    keys of every vault before pass 2 starts. Any file or folder that fails
+//!    stays in `left`, keeping `.upriv/deleting.json` and ending with
+//!    [`UprivError::DataFolderDeleteIncomplete`]; a vault whose backups are
+//!    left keeps its folder, empty, so a Continue erases them.
 //! 7. Once `left` is empty, `deleting.json` and `.upriv` are removed (through
 //!    a `.upriv` link its contents go and the link goes, leaving the target
-//!    folder empty), `<folder>/upriv-unlocked` goes when it holds only its ID
-//!    file, the target row leaves `.upriv-data-folders.toml`, and an in-use
-//!    folder leaves via `leave_lost_data_folder`.
+//!    folder empty). Then, each only when it is Upriv's and empty: the
+//!    folder's `README.md`, `upriv-unlocked` (holding only its ID file), each
+//!    vault's folder of `upriv-backups/` with its `saves/`, `upriv-backups/`,
+//!    and the folder itself when it is named Upriv. The target row leaves
+//!    `.upriv-data-folders.toml`, and an in-use folder leaves via
+//!    `leave_lost_data_folder`.
 
 pub(crate) mod mark;
 
@@ -45,38 +51,33 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::config::app_settings::{read_settings_readonly, DeviceRegistry};
-use crate::config::tolerant::{read_toml_readonly, FileRead};
+use crate::config::tolerant::read_toml_readonly;
 use crate::config::vault_config::load_vault_config_readonly;
 use crate::config::{vault_config_path, vault_groups_path, VaultGroupsFile};
 use crate::device::{this_device, DeviceSystem};
 use crate::error::{DataFolderDeleteRefusal, Result, UprivError};
 use crate::folder_list::data_folder::{
-    list_path, load_data_folder_list, lock_data_folder_list, save_data_folder_list, selected_place,
-    DataFolderChoice, DataFolderPlace,
+    load_data_folder_list, lock_data_folder_list, save_data_folder_list, DataFolderChoice,
 };
 use crate::folder_list::unlocked::remove_container_if_empty;
-use crate::folder_list::{path_issue, row_folder, ListKind, Selection, UNLOCKED_CONTAINER};
+use crate::folder_list::{Selection, UNLOCKED_CONTAINER};
 use crate::folder_probe::{within_limit, FolderState, FOLDER_STATUS_CHECK_LIMIT};
 use crate::host_fs::HostFsQuery;
 use crate::lockfile::{acquire_vault_lock, VaultLock};
 use crate::logging::{clear_logging_session, log_event, reset_data_folder_ready, LogLevel};
-use crate::paths::{
-    app_home_dir, content_of, default_data_folder, explicit_data_folder, DataFolder,
-    DataFolderContent, DATA_FOLDER_SETTINGS_REL, STORE_DIR_NAME,
-};
+use crate::paths::{app_home_dir, DataFolder, STORE_DIR_NAME};
 use crate::runtime_state::{load_runtime_state_readonly, release_recorded_mount};
-use crate::session::{
-    record_unlock_success, same_data_folder_upriv, with_vault_dir_lock, DataFolderJob, Job, JobKind,
-};
+use crate::session::{record_unlock_success, with_vault_dir_lock, DataFolderJob, Job, JobKind};
 
 use super::backup::{
-    has_written_outside_backups, outside_zips_for_data_folder_delete,
-    refuse_newer_data_folder_backups, OutsideZips,
+    data_folder_zips, has_written_outside_backups, outside_zips_for_data_folder_delete,
+    refuse_newer_data_folder_backups, remove_backups_folders, DataFolderZips, OutsideZips,
 };
+use super::data_folder::{data_folder_target, DataFolderTarget};
 use super::data_folder_export::{data_folder_name, hold_data_folder_for, HoldDataFolderOptions};
 use super::delete::{erase_vault_files, vault_reach};
 use super::erase::{DeleteMode, Eraser, Reach};
-use super::lost_sessions::{active_data_folder_root, leave_lost_data_folder};
+use super::lost_sessions::leave_lost_data_folder;
 use super::persistence;
 use super::plain::{
     inspect_plain_for_data_folder_delete, wipe_plain_for_data_folder_delete, PlainKeptWarning,
@@ -128,144 +129,9 @@ pub struct DataFolderDeleteOutcome {
     pub plain_kept: u32,
 }
 
-struct Target {
-    folder: PathBuf,
-    in_use: bool,
-    marked: bool,
-    row_number: Option<u32>,
-    row_path: Option<String>,
-}
-
-fn resolve_target(row: Option<u32>) -> Result<Target> {
-    if explicit_data_folder().is_some() {
-        return Err(UprivError::DataFolderExplicit);
-    }
-    let device = this_device();
-    if device.id.is_none() {
-        return Err(UprivError::DeviceUnknown);
-    }
-    let home = app_home_dir()?;
-    let (raw_folder, is_selected, active_root, row_number, row_path) = {
-        let _lock = lock_data_folder_list();
-        // A probe must never quarantine the list or change the active selection.
-        let list = match read_toml_readonly(&list_path(&home))? {
-            FileRead::Read(list) => list,
-            FileRead::Missing => Default::default(),
-            FileRead::Unparsed(_) => {
-                return Err(UprivError::FolderListInvalid {
-                    detail: "unreadable data folder list".into(),
-                })
-            }
-        };
-        let selected = selected_place(&list, device);
-        let active_root = active_data_folder_root();
-        match row {
-            None => {
-                // On Android, `/upriv-saf-root` holds whichever choice is
-                // mounted in use: never let Default touch `/upriv-saf-root`
-                // while a Row is active there.
-                if DeviceSystem::current() == DeviceSystem::Android
-                    && active_root.is_some()
-                    && matches!(selected, DataFolderPlace::Row(_))
-                {
-                    return Err(UprivError::DataFolderDeleteBusy);
-                }
-                let is_selected = matches!(selected, DataFolderPlace::Default);
-                let folder = match (is_selected, &active_root) {
-                    (true, Some(active)) => active.clone(),
-                    _ => default_data_folder()?,
-                };
-                (folder, is_selected, active_root, None, None)
-            }
-            Some(number) => {
-                let found = list
-                    .devices
-                    .rows_here(device)
-                    .iter()
-                    .find(|item| item.number == number)
-                    .cloned()
-                    .ok_or_else(|| UprivError::FolderListInvalid {
-                        detail: format!("unknown data folder row {number}"),
-                    })?;
-                let is_selected =
-                    matches!(&selected, DataFolderPlace::Row(sel) if sel.number == number);
-                let folder = match (is_selected, &active_root) {
-                    (true, Some(active)) => active.clone(),
-                    _ => {
-                        let expanded = crate::paths::stored::expand_here(found.path.trim());
-                        let path = expanded.as_deref().unwrap_or_default();
-                        if path_issue(DeviceSystem::current(), ListKind::DataFolder, path).is_some()
-                        {
-                            return Err(UprivError::DataFolderUnavailable(FolderState::Refused));
-                        }
-                        row_folder(path)
-                    }
-                };
-                (
-                    folder,
-                    is_selected,
-                    active_root,
-                    Some(number),
-                    Some(found.path),
-                )
-            }
-        }
-    };
-
-    if crate::host_fs::is_unmounted_saf_root(&raw_folder) {
-        return Err(UprivError::DataFolderNotFound(
-            raw_folder.join(DATA_FOLDER_SETTINGS_REL),
-        ));
-    }
-
-    // Canonicalize the holding folder (matching `DataFolder::discover`) without
-    // resolving `.upriv` itself so a symlinked `.upriv` stays a link.
-    let folder = crate::host_fs::canonicalize(&raw_folder).unwrap_or(raw_folder);
-
-    let marked = match content_of(&folder) {
-        Ok(DataFolderContent::Valid) => false,
-        Ok(DataFolderContent::Deleting) => true,
-        Ok(DataFolderContent::Empty) => {
-            return Err(UprivError::DataFolderNotFound(
-                folder.join(DATA_FOLDER_SETTINGS_REL),
-            ));
-        }
-        Ok(DataFolderContent::Unrecognized) => {
-            return Err(UprivError::DataFolderUnrecognized(folder.join(".upriv")));
-        }
-        Ok(DataFolderContent::Unreadable) => {
-            return Err(UprivError::Io(std::io::Error::other(
-                "data folder is unreadable",
-            )));
-        }
-        Err(UprivError::Io(ref error)) if error.kind() == ErrorKind::NotFound => {
-            return Err(UprivError::DataFolderNotFound(
-                folder.join(DATA_FOLDER_SETTINGS_REL),
-            ));
-        }
-        Err(error) => return Err(error),
-    };
-
-    let in_use = match active_root {
-        Some(active) => {
-            if is_selected {
-                true
-            } else if DeviceSystem::current() != DeviceSystem::Android {
-                same_data_folder_upriv(&folder, &active)
-            } else {
-                false
-            }
-        }
-        None => false,
-    };
-
-    Ok(Target {
-        folder,
-        in_use,
-        marked,
-        row_number,
-        row_path,
-    })
+/// The data folder a delete or its probe acts on ([`data_folder_target`]).
+fn delete_target(row: Option<u32>) -> Result<DataFolderTarget> {
+    data_folder_target(row, || UprivError::DataFolderDeleteBusy)
 }
 
 /// Real directories under `vaults/` (symlinks and stray files excluded), sorted
@@ -310,13 +176,13 @@ fn vault_store_or_backups_too_new(vault_dir: &Path) -> bool {
 /// Strictly read-only probe for the Delete data folder modal, bounded by
 /// [`FOLDER_STATUS_CHECK_LIMIT`].
 pub fn data_folder_delete_probe(row: Option<u32>) -> Result<DataFolderDeleteProbe> {
-    probe_with_limit(row, FOLDER_STATUS_CHECK_LIMIT, resolve_target)
+    probe_with_limit(row, FOLDER_STATUS_CHECK_LIMIT, delete_target)
 }
 
 fn probe_with_limit(
     row: Option<u32>,
     limit: std::time::Duration,
-    resolve: impl FnOnce(Option<u32>) -> Result<Target> + Send + 'static,
+    resolve: impl FnOnce(Option<u32>) -> Result<DataFolderTarget> + Send + 'static,
 ) -> Result<DataFolderDeleteProbe> {
     // Even resolving the path can block on a disconnected volume. Key the
     // shared worker by choice without doing any filesystem I/O on the caller.
@@ -339,8 +205,8 @@ fn probe_with_limit(
 }
 
 fn confirmation(
-    target: &Target,
-    mark: Option<DataFolderDeleteMark>,
+    target: &DataFolderTarget,
+    mark: Option<&DataFolderDeleteMark>,
     dirs: &[(String, PathBuf)],
 ) -> Result<String> {
     use sha2::{Digest, Sha256};
@@ -369,7 +235,7 @@ fn confirmation(
     Ok(crate::store::sha256_hex(hash))
 }
 
-fn probe_resolved(target: Target) -> Result<DataFolderDeleteProbe> {
+fn probe_resolved(target: DataFolderTarget) -> Result<DataFolderDeleteProbe> {
     let root = DataFolder::new(&target.folder);
     let upriv = target.folder.join(".upriv");
     let recorded_mark = if target.marked {
@@ -403,7 +269,7 @@ fn probe_resolved(target: Target) -> Result<DataFolderDeleteProbe> {
     }
 
     let dirs = real_vault_dirs(&root.vaults_dir())?;
-    let confirmation = confirmation(&target, recorded_mark, &dirs)?;
+    let confirmation = confirmation(&target, recorded_mark.as_ref(), &dirs)?;
     let mut has_outside_backups = false;
     let mut plain_vaults = Vec::with_capacity(dirs.len());
 
@@ -447,7 +313,7 @@ fn probe_resolved(target: Target) -> Result<DataFolderDeleteProbe> {
         name: data_folder_name(&root),
         vaults: dirs.len() as u32,
         in_use: target.in_use,
-        recorded: recorded_mark.map(|mark| mark.overwrite),
+        recorded: recorded_mark.as_ref().map(|mark| mark.overwrite),
         recorded_outside_backups: recorded_mark.is_some_and(|mark| mark.outside_backups),
         has_outside_backups,
         too_new,
@@ -461,7 +327,7 @@ fn probe_resolved(target: Target) -> Result<DataFolderDeleteProbe> {
 /// to mount outside backup trees before deleting a non-active data folder with
 /// `outside_backups = true`.
 pub fn data_folder_backup_trees(row: Option<u32>) -> Result<Vec<String>> {
-    let target = resolve_target(row)?;
+    let target = delete_target(row)?;
     let root = DataFolder::new(&target.folder);
     let device = this_device();
     let mut trees = BTreeSet::new();
@@ -489,6 +355,7 @@ struct VaultDeletePlan {
     dir: PathBuf,
     display_name: String,
     is_newer: bool,
+    backups: DataFolderZips,
     outside: OutsideZips,
     skipped_too_new_outside: bool,
     positions: Option<PositionsList>,
@@ -498,9 +365,7 @@ impl VaultDeletePlan {
     fn reach<'a>(&'a self) -> impl Fn(&Path) -> Reach<'a> {
         let inner = vault_reach(&self.dir, self.positions.as_ref());
         let store = self.dir.join(STORE_DIR_NAME);
-        let backups = self
-            .dir
-            .join(crate::folder_list::backup::DATA_FOLDER_BACKUPS_DIR);
+        let backups = crate::paths::data_folder_backups_of(&self.dir);
         move |path| {
             if self.is_newer || !(path.starts_with(&store) || path.starts_with(&backups)) {
                 Reach::Whole
@@ -538,7 +403,7 @@ fn delete_as(
     outside_backups: bool,
     job: &Job,
 ) -> Result<DataFolderDeleteOutcome> {
-    let target = resolve_target(row)?;
+    let target = delete_target(row)?;
     let root = DataFolder::new(&target.folder);
     let upriv = target.folder.join(".upriv");
 
@@ -560,9 +425,10 @@ fn delete_as(
     } else {
         None
     };
-    let effective_mark = existing_mark.unwrap_or(DataFolderDeleteMark {
+    let mut effective_mark = existing_mark.clone().unwrap_or(DataFolderDeleteMark {
         overwrite: mode,
         outside_backups,
+        identities: Default::default(),
     });
     let effective_mode = effective_mark.overwrite;
 
@@ -570,7 +436,7 @@ fn delete_as(
     let state = load_runtime_state_readonly(&root).ok().flatten();
     let dirs = real_vault_dirs(&root.vaults_dir())?;
 
-    if confirmation(&target, existing_mark, &dirs)? != expected {
+    if confirmation(&target, existing_mark.as_ref(), &dirs)? != expected {
         return Err(UprivError::DataFolderDeleteChanged);
     }
     let mut plain_vaults = Vec::with_capacity(dirs.len());
@@ -594,10 +460,23 @@ fn delete_as(
             .map(|c| c.vault.display_name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| folder_name.clone());
-        let vault_deleting_outside = config
-            .as_ref()
-            .and_then(|c| c.deleting)
-            .is_some_and(|deleting| deleting.outside_backups);
+        let vault_deleting = config.as_ref().and_then(|c| c.deleting);
+        let vault_deleting_outside =
+            vault_deleting.is_some_and(|deleting| deleting.outside_backups);
+        // The identity the data folder's mark recorded, else the one the
+        // vault's own delete recorded, else what its store says now.
+        let identity = effective_mark
+            .identities
+            .get(&folder_name)
+            .copied()
+            .or_else(|| vault_deleting.and_then(|deleting| deleting.identity))
+            .or_else(|| crate::store::vault_identity(&vault_dir.join(STORE_DIR_NAME)));
+        if let Some(identity) = identity {
+            effective_mark
+                .identities
+                .insert(folder_name.clone(), identity);
+        }
+        let backups = data_folder_zips(&vault_dir, identity)?;
         let with_written = effective_mark.outside_backups || vault_deleting_outside;
         let (outside, skipped_too_new_outside) =
             outside_zips_for_data_folder_delete(&vault_dir, with_written);
@@ -612,6 +491,7 @@ fn delete_as(
             dir: vault_dir,
             display_name,
             is_newer,
+            backups,
             outside,
             skipped_too_new_outside,
             positions: None,
@@ -646,10 +526,10 @@ fn delete_as(
 
     // Re-read the choice after the locks and slow backup checks. A changed
     // selection, mark or vault list requires a fresh confirmation.
-    let current = resolve_target(row)?;
+    let current = delete_target(row)?;
     if confirmation(
         &current,
-        read_mark(&current.folder.join(".upriv"))?,
+        read_mark(&current.folder.join(".upriv"))?.as_ref(),
         &real_vault_dirs(&current.folder.join(".upriv/vaults"))?,
     )? != expected
     {
@@ -658,7 +538,7 @@ fn delete_as(
     job.ensure_running()?;
     // Write the mark (point of no return).
     if existing_mark.is_none() {
-        write_mark(&upriv, effective_mark)?;
+        write_mark(&upriv, &effective_mark)?;
     }
 
     // Once the mark is on disk, an in-use data folder is unavailable:
@@ -712,6 +592,9 @@ fn delete_as(
 
     for vault in &vault_plans {
         eraser.measure_tree(&vault.dir, vault.reach(), effective_mode);
+        vault
+            .backups
+            .measure(&mut eraser, &vault.reach(), effective_mode);
         vault.outside.measure(&mut eraser, effective_mode);
     }
 
@@ -760,11 +643,16 @@ fn delete_as(
                 &vault.dir,
                 &vault.reach(),
                 effective_mode,
+                &vault.backups,
                 &vault.outside,
                 &mut kept_outside_dirs,
             )?;
             eraser.file(&config, Reach::Whole, effective_mode)?;
-            eraser.folder(&vault.dir)?;
+            // A vault whose backups are left keeps its folder, so a Continue
+            // makes its plan again and erases them.
+            if !vault.backups.left_in(eraser) {
+                eraser.folder(&vault.dir)?;
+            }
         }
 
         // 2. Remaining entries of `vaults/` (links, stray files), then `vaults/`.
@@ -797,7 +685,7 @@ fn delete_as(
         });
     }
 
-    finish_delete(&mut eraser, &upriv, effective_mark, || {
+    finish_delete(&mut eraser, &upriv, &effective_mark, || {
         if upriv_is_symlink {
             crate::host_fs::remove_file(&upriv)
         } else {
@@ -805,8 +693,7 @@ fn delete_as(
         }
     })?;
 
-    // Remove `<data folder>/upriv-unlocked` if it holds only its ID file.
-    remove_container_if_empty(&target.folder.join(UNLOCKED_CONTAINER));
+    remove_upriv_folder_leftovers(&target.folder);
 
     // Drop this device's row from `.upriv-data-folders.toml` if its path
     // still matches what the delete began with.
@@ -844,12 +731,68 @@ fn delete_as(
     })
 }
 
+/// Step 7's folders of Upriv's beside the gone `.upriv`, in `folder`, each
+/// only when it is Upriv's and empty, best effort: the README, the unlocked
+/// folders' container, each vault's folder of `upriv-backups/` (walked, so a
+/// folder an earlier pass emptied goes too) and the container, then `folder`
+/// itself when it is named Upriv. A phone's folder is the storage-access
+/// folder the data folder is bound to, and stays. A removal that fails
+/// leaves its entry and is logged with no path.
+fn remove_upriv_folder_leftovers(folder: &Path) {
+    let readme = folder.join(crate::paths::UPRIV_README_NAME);
+    if crate::paths::is_upriv_readme(&readme) {
+        leave_if_failed("readme", crate::host_fs::remove_file(&readme));
+    }
+    remove_container_if_empty(&folder.join(UNLOCKED_CONTAINER));
+    let container = folder.join(crate::folder_list::SHARED_BACKUPS_CONTAINER);
+    if matches!(
+        crate::host_fs::entry_kind(&container),
+        Ok(crate::host_fs::EntryKind::Symlink)
+    ) {
+        return;
+    }
+    if let Ok(entries) = crate::host_fs::read_dir(&container) {
+        for entry in entries.flatten() {
+            let named_as_vault = entry
+                .file_name()
+                .to_str()
+                .is_some_and(crate::paths::slug_id_is_valid);
+            if named_as_vault && entry.file_type().is_ok_and(|kind| kind.host_is_dir()) {
+                remove_backups_folders(&entry.path());
+            }
+        }
+    }
+    let _ = crate::host_fs::remove_dir(&container);
+    let upriv_named = crate::paths::folder_name(folder).is_some_and(crate::paths::is_upriv_name);
+    if upriv_named && !crate::host_fs::is_bridge_path(folder) {
+        leave_if_failed("folder", crate::host_fs::remove_dir(folder));
+    }
+}
+
+/// Log a removal of step 7 that failed for another reason than the entry
+/// being gone or holding something.
+fn leave_if_failed(entry: &str, removed: std::io::Result<()>) {
+    if let Err(error) = removed {
+        if !matches!(
+            error.kind(),
+            ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+        ) {
+            let class = crate::failure::classify_write_failure(&error.into());
+            log_event(
+                LogLevel::Warn,
+                "data_folder_delete_leftover",
+                &[("entry", entry), ("reason", class.reason)],
+            );
+        }
+    }
+}
+
 /// Refuse unexpected entries before unlinking the mark. If removing the
 /// empty directory or link fails, restore Continue with the recorded choices.
 fn finish_delete(
     eraser: &mut Eraser<'_>,
     upriv: &Path,
-    mark: DataFolderDeleteMark,
+    mark: &DataFolderDeleteMark,
     remove: impl FnOnce() -> std::io::Result<()>,
 ) -> Result<()> {
     let path = mark_path(upriv);
@@ -916,11 +859,14 @@ fn remove_deleted_row(number: u32, orig_path: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder_list::data_folder::{save_data_folder_list, DataFolderList};
+    use crate::folder_list::data_folder::{
+        list_path, save_data_folder_list, selected_place, DataFolderList, DataFolderPlace,
+    };
     use crate::folder_list::{DeviceGroup, Row};
     use crate::paths::{
-        initialize_data_folder, open_or_initialize_data_folder, resolve_data_folder, EnvGuard,
-        ResolveDataFolder, ResolveDataFolderOptions, ENV_LOCK,
+        content_of, initialize_data_folder, open_or_initialize_data_folder, resolve_data_folder,
+        DataFolderContent, EnvGuard, ResolveDataFolder, ResolveDataFolderOptions,
+        DATA_FOLDER_SETTINGS_REL, ENV_LOCK,
     };
     use crate::test_support::{test_job_id, FAST_KDF};
     use crate::vault::lost_sessions::{data_folder_entered, forget_data_folder_in_use};
@@ -1098,7 +1044,7 @@ mod tests {
         };
         changed(stale);
         let stale = data_folder_delete_probe(None).unwrap();
-        write_mark(&root.upriv_dir(), DataFolderDeleteMark::default()).unwrap();
+        write_mark(&root.upriv_dir(), &DataFolderDeleteMark::default()).unwrap();
         changed(stale);
     }
 
@@ -1110,11 +1056,12 @@ mod tests {
         let mark = DataFolderDeleteMark {
             overwrite: DeleteMode::All,
             outside_backups: true,
+            identities: [("notes".to_string(), uuid::Uuid::from_u128(7))].into(),
         };
-        write_mark(&upriv, mark).unwrap();
+        write_mark(&upriv, &mark).unwrap();
         let job = Job::untracked();
         let mut eraser = Eraser::new(&job).going_on();
-        let result = finish_delete(&mut eraser, &upriv, mark, || {
+        let result = finish_delete(&mut eraser, &upriv, &mark, || {
             assert!(!mark_path(&upriv).exists());
             Err(ErrorKind::PermissionDenied.into())
         });
@@ -1122,10 +1069,10 @@ mod tests {
             result,
             Err(UprivError::DataFolderDeleteIncomplete { left: 1 })
         ));
-        assert_eq!(read_mark(&upriv).unwrap(), Some(mark));
+        assert_eq!(read_mark(&upriv).unwrap().as_ref(), Some(&mark));
         assert_eq!(content_of(tmp.path()).unwrap(), DataFolderContent::Deleting);
         std::fs::write(upriv.join("late"), b"late").unwrap();
-        assert!(finish_delete(&mut eraser, &upriv, mark, || panic!("still occupied")).is_err());
+        assert!(finish_delete(&mut eraser, &upriv, &mark, || panic!("still occupied")).is_err());
         assert_eq!(read_mark(&upriv).unwrap(), Some(mark));
     }
 
@@ -1159,7 +1106,7 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join(".upriv-plain"), br#"{"format_version":1,"vault_id":"notes","token":"t9","helper_files":[],"made_folder":true}"#).unwrap();
         std::fs::write(folder.join("sample"), b"fixture").unwrap();
-        write_mark(&root.upriv_dir(), DataFolderDeleteMark::default()).unwrap();
+        write_mark(&root.upriv_dir(), &DataFolderDeleteMark::default()).unwrap();
         let result =
             delete_confirmed(None, DeleteMode::None, false, false, &test_job_id()).unwrap();
         assert_eq!(result.plain_kept, 0);
@@ -1190,6 +1137,125 @@ mod tests {
             assert_eq!(std::fs::read(keep).unwrap(), b"untouched");
             assert!(!home.path().join(".upriv").exists());
         }
+    }
+
+    /// Once `.upriv` is gone, so are its README, the vaults' backups folders
+    /// beside it, and the Upriv folder that held them; a file not Upriv's
+    /// keeps the folder.
+    #[test]
+    fn an_upriv_folder_goes_with_its_data_folder_unless_it_holds_something_else() {
+        for foreign in [false, true] {
+            let home = TestHome::new();
+            let outside = tempfile::tempdir().unwrap();
+            let folder = outside.path().join("Upriv");
+            std::fs::create_dir(&folder).unwrap();
+            let target = initialize_data_folder(&folder).unwrap();
+            crate::paths::write_upriv_readme(&folder);
+            make_vault(&target, "notes", "Notes", false);
+            crate::vault::save_backup_now(&target, "notes", &test_job_id()).unwrap();
+            let stray = target.backups_dir("gone").unwrap();
+            std::fs::create_dir_all(stray.join("saves")).unwrap();
+            if foreign {
+                std::fs::write(folder.join("mine.txt"), b"mine").unwrap();
+            }
+            save_rows(
+                home.path(),
+                vec![Row {
+                    number: 1,
+                    name: String::new(),
+                    path: folder.display().to_string(),
+                }],
+                Selection::Row(1),
+            );
+            delete_confirmed(Some(1), DeleteMode::Keys, false, false, &test_job_id()).unwrap();
+            if foreign {
+                let left: Vec<_> = std::fs::read_dir(&folder)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect();
+                assert_eq!(left, ["mine.txt"]);
+            } else {
+                assert!(!folder.exists());
+                assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+            }
+        }
+    }
+
+    /// Each vault's identity is recorded with the mark, so a Continue after
+    /// the first pass erased the stores' headers takes only that vault's zips
+    /// beside the data folder.
+    #[test]
+    fn the_mark_records_each_vaults_identity_for_a_continue() {
+        let home = TestHome::new();
+        let outside = tempfile::tempdir().unwrap();
+        let target = initialize_data_folder(outside.path()).unwrap();
+        make_vault(&target, "notes", "Notes", false);
+        let ours = crate::vault::save_backup_now(&target, "notes", &test_job_id())
+            .unwrap()
+            .entry
+            .path;
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = initialize_data_folder(other_dir.path()).unwrap();
+        make_vault(&other, "notes", "Notes", false);
+        let theirs = crate::vault::save_backup_now(&other, "notes", &test_job_id())
+            .unwrap()
+            .entry
+            .path;
+        let copied = ours.with_file_name("theirs.zip");
+        std::fs::copy(&theirs, &copied).unwrap();
+        save_rows(
+            home.path(),
+            vec![Row {
+                number: 1,
+                name: String::new(),
+                path: outside.path().display().to_string(),
+            }],
+            Selection::Row(1),
+        );
+        let store = target.vault_store_dir("notes").unwrap();
+        let identity = crate::store::vault_identity(&store).unwrap();
+        let mark = DataFolderDeleteMark {
+            overwrite: DeleteMode::None,
+            outside_backups: false,
+            identities: [("notes".to_string(), identity)].into(),
+        };
+        write_mark(&target.upriv_dir(), &mark).unwrap();
+        for sub in [crate::store::HEADER_DIR_NAME, crate::store::DATA_DIR_NAME] {
+            std::fs::remove_dir_all(store.join(sub)).unwrap();
+        }
+        delete_confirmed(Some(1), DeleteMode::None, false, false, &test_job_id()).unwrap();
+        assert!(!ours.exists());
+        assert!(copied.is_file());
+        assert!(!target.upriv_dir().exists());
+    }
+
+    /// The mark the first run writes, before anything is erased, names each
+    /// vault's identity by its folder.
+    #[test]
+    fn the_first_run_writes_each_vaults_identity_into_its_mark() {
+        let home = TestHome::new();
+        let target = initialize_data_folder(home.path()).unwrap();
+        make_vault(&target, "notes", "Notes", false);
+        let store = target.vault_store_dir("notes").unwrap();
+        let identity = crate::store::vault_identity(&store).unwrap();
+        let upriv = target.upriv_dir();
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let watch = seen.clone();
+        crate::paths::observe_atomic_writes(Some(Box::new(move || {
+            if watch.borrow().is_none() {
+                if let Ok(Some(mark)) = read_mark(&upriv) {
+                    *watch.borrow_mut() = Some(mark);
+                }
+            }
+        })));
+        let deleted = delete_confirmed(None, DeleteMode::None, false, false, &test_job_id());
+        crate::paths::observe_atomic_writes(None);
+        deleted.unwrap();
+        let mark = seen.borrow_mut().take().unwrap();
+        assert_eq!(
+            mark.identities,
+            std::collections::BTreeMap::from([("notes".to_string(), identity)])
+        );
     }
 
     #[test]
@@ -1266,9 +1332,10 @@ mod tests {
         let target = initialize_data_folder(target_dir.path()).unwrap();
         write_mark(
             &target.root().join(".upriv"),
-            DataFolderDeleteMark {
+            &DataFolderDeleteMark {
                 overwrite: DeleteMode::All,
                 outside_backups: true,
+                identities: Default::default(),
             },
         )
         .unwrap();
@@ -1339,7 +1406,11 @@ mod tests {
     fn default_marked_folder_resolves_as_deleting_and_explicit_returns_deleting() {
         let home = TestHome::new();
         initialize_data_folder(home.path()).unwrap();
-        write_mark(&home.path().join(".upriv"), DataFolderDeleteMark::default()).unwrap();
+        write_mark(
+            &home.path().join(".upriv"),
+            &DataFolderDeleteMark::default(),
+        )
+        .unwrap();
 
         match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
             ResolveDataFolder::SelectedFailed {

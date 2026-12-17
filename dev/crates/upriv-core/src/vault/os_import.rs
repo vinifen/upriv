@@ -2224,7 +2224,7 @@ mode = "encrypted"
         )
         .unwrap();
         finish_import_session(&root, "notes", ImportEnd::Whole).unwrap();
-        let backups = root.vault_dir("notes").unwrap().join("backups");
+        let backups = root.backups_dir("notes").unwrap();
         let zip_count = backups.read_dir().map_or(0, |entries| {
             entries
                 .flatten()
@@ -2441,6 +2441,7 @@ mode = "encrypted"
         carried.deleting = Some(crate::config::vault_config::VaultDeletingSection {
             outside_backups: true,
             overwrite: crate::vault::DeleteMode::All,
+            identity: None,
         });
         carried.importing = Some(crate::config::vault_config::VaultImportingSection {
             started_at: "2026-11-24T00:20:46.000Z".into(),

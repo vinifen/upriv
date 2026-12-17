@@ -27,7 +27,6 @@ describe("parseDataFolderResolve", () => {
     expect(
       parseDataFolderResolve({
         status: "needs_setup",
-        defaultDataFolderAnchor: "/app",
         distribution: "portable",
         tooNew: [{ file: "data_folder_list", formatVersion: 2, readsUpTo: 1 }],
       }).tooNew,
@@ -63,12 +62,10 @@ describe("parseDataFolderResolve", () => {
     expect(
       parseDataFolderResolve({
         status: "needs_setup",
-        defaultDataFolderAnchor: "/app",
         distribution: "portable",
       }),
     ).toEqual({
       status: "needs_setup",
-      defaultDataFolderAnchor: "/app",
       distribution: "portable",
       ended: [],
       fileNotices: [],
@@ -105,7 +102,7 @@ describe("parseDataFolderResolve", () => {
     expect(() => parseDataFolderResolve(null)).toThrow(RpcError);
     expect(() => parseDataFolderResolve({ status: "found", rootPath: "/x" })).toThrow(RpcError);
     expect(() =>
-      parseDataFolderResolve({ status: "needs_setup", defaultDataFolderAnchor: "/a" }),
+      parseDataFolderResolve({ status: "needs_setup", distribution: "nowhere" }),
     ).toThrow(RpcError);
     expect(() => parseDataFolderResolve({ status: "selected_failed", reason: "missing" })).toThrow(
       RpcError,

@@ -20,14 +20,19 @@ import {
 import { desktopFileNoticeFeed } from "./fileNoticeFeed";
 import { desktopTooNewStore } from "./tooNewStore";
 
+/** The ids the last `vault_list` answer named as taken. */
+let lastTakenIds: readonly string[] = [];
+
 /** Desktop → daemon vault list / create / import / import into / config / rename / delete / export. */
 export const desktopVaultService = createLiveVaultService({
   listVaults: async () => {
-    const { vaults, fileNotices, tooNew } = await rpcVaultList();
+    const { vaults, fileNotices, tooNew, takenIds } = await rpcVaultList();
     desktopFileNoticeFeed.push(fileNotices);
     desktopTooNewStore.set(tooNew);
+    lastTakenIds = takenIds;
     return vaults;
   },
+  takenIds: () => lastTakenIds,
   createVault: (input: CreateVaultInput, job) => rpcVaultCreate(input, job),
   getSettings: (vaultId) => rpcVaultConfigGet(vaultId),
   diskUsage: (vaultId) => rpcVaultDiskUsage(vaultId),

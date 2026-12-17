@@ -17,7 +17,13 @@ import {
   updateRow,
   type HereDevice,
 } from "../edits";
-import { isEmptyListChanges, listChanges, rowProblems, rowUnsaved } from "../changes";
+import {
+  isEmptyListChanges,
+  listChanges,
+  listDraftBlocks,
+  rowProblems,
+  rowUnsaved,
+} from "../changes";
 import { NO_LISTS_SAVED, listsSavedNotice, parseListsSaved } from "../saves";
 import { parseDeviceGroups } from "../normalize";
 import {
@@ -263,6 +269,24 @@ describe("change sets", () => {
     expect(rowProblems(before[here.id], selected[here.id], APP_BACKUP_LIST, ["/data"]).size).toBe(
       0,
     );
+  });
+
+  it("compares rows by the folder each opens", () => {
+    const before = withRows(["/mnt/usb"]);
+    const after = addRow(before, here, APP_BACKUP_LIST, "/mnt/usb/Upriv").groups;
+    const landsAt = (path: string) => (path === "/mnt/usb" ? "/mnt/usb/Upriv" : path);
+    expect(rowProblems(before[here.id], after[here.id], APP_BACKUP_LIST).size).toBe(0);
+    expect(
+      [...rowProblems(before[here.id], after[here.id], APP_BACKUP_LIST, [], landsAt)].map(
+        ([number]) => number,
+      ),
+    ).toEqual([1, 2]);
+    expect(
+      rowProblems(before[here.id], after[here.id], APP_BACKUP_LIST, ["/mnt/usb/Upriv/"], landsAt)
+        .size,
+    ).toBe(2);
+    expect(listDraftBlocks(before, after, APP_BACKUP_LIST, here.id, [], landsAt)).toBe(true);
+    expect(listDraftBlocks(before, after, APP_BACKUP_LIST, here.id)).toBe(false);
   });
 
   it("sends no rows when only spaces core trims changed", () => {

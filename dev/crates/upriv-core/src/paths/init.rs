@@ -141,8 +141,9 @@ fn ensure_standard_dirs(dir: &Path) -> Result<()> {
 
 /// Take back the data folder that [`open_or_initialize_data_folder`] made in
 /// `dir` when the work that made it then fails: its empty folders, its
-/// `settings.toml`, then `.upriv`. A folder that holds anything else stays,
-/// and so does everything above it.
+/// `settings.toml`, then `.upriv`, and the README beside it while it holds
+/// Upriv's text. A folder that holds anything else stays, and so does
+/// everything above it.
 pub(crate) fn take_back_new_data_folder(dir: &Path) {
     let gone = |relative: &str| match crate::host_fs::remove_dir(dir.join(relative)) {
         Ok(()) => true,
@@ -152,7 +153,13 @@ pub(crate) fn take_back_new_data_folder(dir: &Path) {
         return;
     }
     let _ = crate::host_fs::remove_file(dir.join(DATA_FOLDER_SETTINGS_REL));
-    let _ = crate::host_fs::remove_dir(dir.join(".upriv"));
+    if crate::host_fs::remove_dir(dir.join(".upriv")).is_err() {
+        return;
+    }
+    let readme = dir.join(crate::paths::UPRIV_README_NAME);
+    if crate::paths::is_upriv_readme(&readme) {
+        let _ = crate::host_fs::remove_file(readme);
+    }
 }
 
 /// Result of [`open_or_initialize_data_folder`].
@@ -206,27 +213,32 @@ pub fn initialize_data_folder(dir: impl AsRef<Path>) -> Result<DataFolder> {
 
 /// Create the standard Upriv layout in `dir` and return the opened
 /// [`DataFolder`]. A `settings.toml` that is not there yet is written from
-/// `prefs`; one already there is not touched. A marked folder is
-/// [`UprivError::DataFolderDeleting`] and an entry named `.upriv` that is not
-/// a folder is [`UprivError::DataFolderUnrecognized`], before anything is
-/// written.
+/// `prefs`; one already there is not touched. A `.upriv` this call makes gets
+/// the README beside it ([`crate::paths::write_upriv_readme`]). A marked
+/// folder is [`UprivError::DataFolderDeleting`] and an entry named `.upriv`
+/// that is not a folder is [`UprivError::DataFolderUnrecognized`], before
+/// anything is written.
 pub fn initialize_data_folder_with_bootstrap(
     dir: impl AsRef<Path>,
     prefs: Option<&DataFolderBootstrapPrefs>,
 ) -> Result<DataFolder> {
     let dir = dir.as_ref();
-    match content_of(dir)? {
+    let made = match content_of(dir)? {
         DataFolderContent::Deleting => {
             return Err(UprivError::DataFolderDeleting(dir.join(".upriv")));
         }
         DataFolderContent::Unrecognized => {
             return Err(UprivError::DataFolderUnrecognized(dir.join(".upriv")));
         }
-        DataFolderContent::Valid | DataFolderContent::Empty | DataFolderContent::Unreadable => {}
-    }
+        DataFolderContent::Empty => true,
+        DataFolderContent::Valid | DataFolderContent::Unreadable => false,
+    };
     crate::host_fs::create_dir_all(dir)?;
     // Only its owner may enter a new `.upriv`; one already there keeps its mode.
     crate::host_fs::create_dir_all_private(dir.join(".upriv"))?;
+    if made {
+        crate::paths::write_upriv_readme(dir);
+    }
 
     let settings_path = dir.join(DATA_FOLDER_SETTINGS_REL);
     if !settings_path.host_is_file() {
@@ -284,11 +296,36 @@ mod tests {
     }
 
     #[test]
-    fn a_new_data_folder_is_taken_back_and_one_holding_more_stays() {
+    fn a_new_data_folder_gets_the_readme_and_one_already_there_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        initialize_data_folder(dir.path()).unwrap();
+        let readme = dir.path().join(crate::paths::UPRIV_README_NAME);
+        assert!(crate::paths::is_upriv_readme(&readme));
+        // Upriv never writes it again once it is gone.
+        crate::host_fs::remove_file(&readme).unwrap();
+        initialize_data_folder(dir.path()).unwrap();
+        open_or_initialize_data_folder(dir.path(), None).unwrap();
+        assert!(!readme.host_exists());
+
+        let bare = tempfile::tempdir().unwrap();
+        crate::host_fs::create_dir_all(bare.path().join(".upriv")).unwrap();
+        initialize_data_folder(bare.path()).unwrap();
+        assert!(!bare
+            .path()
+            .join(crate::paths::UPRIV_README_NAME)
+            .host_exists());
+    }
+
+    #[test]
+    fn a_new_data_folder_is_taken_back_with_its_readme_and_one_holding_more_stays() {
         let dir = tempfile::tempdir().unwrap();
         initialize_data_folder(dir.path()).unwrap();
         take_back_new_data_folder(dir.path());
         assert!(!dir.path().join(".upriv").host_exists());
+        assert!(!dir
+            .path()
+            .join(crate::paths::UPRIV_README_NAME)
+            .host_exists());
         assert!(dir.path().host_is_dir());
 
         initialize_data_folder(dir.path()).unwrap();

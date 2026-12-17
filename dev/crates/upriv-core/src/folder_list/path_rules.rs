@@ -187,16 +187,14 @@ fn windows_parts(path: &str) -> Option<Parts> {
     })
 }
 
-/// A storage-access tree: `content://<authority>/tree/<volume>:<path>`,
-/// compared on its decoded volume and path.
+/// A storage-access folder: a tree, `content://<authority>/tree/<volume>:<path>`,
+/// or a folder inside one, `…/tree/<tree id>/document/<volume>:<path>`,
+/// compared on the decoded volume and path of the folder it names. A
+/// document address and the tree address picked at the same folder are the
+/// same folder.
 fn tree_parts(path: &str) -> Option<Parts> {
-    if !is_content_uri(path) {
-        return None;
-    }
-    let decoded = percent_decoded(path);
-    let rest = &decoded["content://".len()..];
-    let (authority, tree) = rest.split_once("/tree/")?;
-    let (volume, inside) = tree.split_once(':').unwrap_or((tree, ""));
+    let (authority, id) = folder_id(path)?;
+    let (volume, inside) = id.split_once(':').unwrap_or((&id, ""));
     if authority.is_empty() || volume.is_empty() {
         return None;
     }
@@ -206,10 +204,55 @@ fn tree_parts(path: &str) -> Option<Parts> {
     })
 }
 
+/// The decoded authority of a storage-access address, and the id of the
+/// folder it names: its document id, else its tree id. Split before
+/// decoding: an id escapes its own `/`.
+fn folder_id(path: &str) -> Option<(String, String)> {
+    if !is_content_uri(path) {
+        return None;
+    }
+    let rest = &path.trim()["content://".len()..];
+    let (authority, tree) = rest.split_once("/tree/")?;
+    let id = tree
+        .split_once("/document/")
+        .map_or(tree, |(_, document)| document);
+    Some((percent_decoded(authority), percent_decoded(id)))
+}
+
+/// The name of the folder a storage-access address names: the last folder
+/// of its id. `None` for the top of a volume.
+pub fn address_folder_name(address: &str) -> Option<String> {
+    let (_, id) = folder_id(address)?;
+    let (_, inside) = id.split_once(':')?;
+    inside
+        .split('/')
+        .rfind(|segment| !segment.is_empty())
+        .map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde::Deserialize;
+
+    #[test]
+    fn an_address_names_the_last_folder_of_the_folder_it_names() {
+        let tree = "content://com.android.externalstorage.documents/tree/";
+        let name = |address: String| address_folder_name(&address);
+        assert_eq!(
+            name(format!("{tree}primary%3ADownload")).as_deref(),
+            Some("Download")
+        );
+        assert_eq!(
+            name(format!(
+                "{tree}primary%3ADownload/document/primary%3ADownload%2FUpriv"
+            ))
+            .as_deref(),
+            Some("Upriv")
+        );
+        assert_eq!(name(format!("{tree}1234-5678%3A")), None);
+        assert_eq!(address_folder_name("/home/a/Upriv"), None);
+    }
 
     #[derive(Deserialize)]
     struct Cases {

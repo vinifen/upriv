@@ -203,8 +203,10 @@ pub(super) fn count_zips(dir: &Path, per_vault: bool) -> (u32, u64) {
 }
 
 /// `device_trees`: the storage-access trees this device's rows name, in
-/// every list, for a phone to mount. Each once.
-pub fn device_trees(root: &DataFolder) -> Vec<String> {
+/// every list, for a phone to mount: the data folder list's always, so a
+/// search reaches them, and the others' while a data folder is in use
+/// (`root`). Each once.
+pub fn device_trees(root: Option<&DataFolder>) -> Vec<String> {
     let device = this_device();
     let mut trees = BTreeSet::new();
     let mut take = |rows: &[Row]| {
@@ -213,6 +215,14 @@ pub fn device_trees(root: &DataFolder) -> Vec<String> {
                 trees.insert(row.path.trim().to_string());
             }
         }
+    };
+    if let Ok(list) = crate::paths::app_home_dir()
+        .and_then(|home| crate::folder_list::data_folder::data_folder_list_in_use(&home))
+    {
+        take(list.devices.rows_here(device));
+    }
+    let Some(root) = root else {
+        return trees.into_iter().collect();
     };
     if let Ok(loaded) = load_app_settings_at(root.root()) {
         take(loaded.settings.unlocked_folders.devices.rows_here(device));
@@ -280,6 +290,6 @@ mod tests {
         crate::test_support::backup_rows(&mut config, &[tree]);
         crate::test_support::unlocked_rows(&mut config, &[tree, std::path::Path::new("/mnt/a")]);
         crate::config::save_vault_config(&vault_dir, &config).unwrap();
-        assert_eq!(device_trees(&root), vec![tree.display().to_string()]);
+        assert_eq!(device_trees(Some(&root)), vec![tree.display().to_string()]);
     }
 }

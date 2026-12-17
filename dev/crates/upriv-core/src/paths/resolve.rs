@@ -5,11 +5,14 @@
 //! is written for it. Otherwise the list in the app home
 //! (`.upriv-data-folders.toml`, [`crate::folder_list::data_folder`]) says what this
 //! device uses:
-//! - Default (a device with no group too): the folder beside the app for a
-//!   portable copy, the per-user app folder for an installed one. No `.upriv`
-//!   there is the first run, or, while this device has rows to try,
-//!   `SelectedFailed`.
-//! - A row: its folder. One that does not answer is `SelectedFailed`.
+//! - Default (a device with no group too): where the rule
+//!   ([`crate::paths::land`]) lands from the folder beside the app for a
+//!   portable copy, or the per-user app folder for an installed one: its
+//!   `.upriv` first, then its Upriv folder. No `.upriv` there is the first
+//!   run, or, while this device has rows to try, `SelectedFailed`. Default is
+//!   worked out at each launch and never saved.
+//! - A row: the folder it saved, as it is: the rule ran when it was saved.
+//!   One that does not answer is `SelectedFailed`.
 //!
 //! On `SelectedFailed` the UI searches this device's rows and Default
 //! ([`crate::search_data_folder`]) while the person may pick. A data folder
@@ -40,7 +43,7 @@ use crate::paths::fs_env::{
     cleanup_stale_write_probes, dir_is_writable, env_appimage_dir, env_default_data_folder_anchor,
     is_inside_macos_app_bundle, same_dir,
 };
-use crate::paths::{content_of, is_data_folder_marker, DataFolder, DataFolderContent};
+use crate::paths::{content_of, is_data_folder_marker, DataFolder, DataFolderContent, LandMode};
 
 /// Max parent levels walked upward by [`discover_data_folder_upward`].
 /// Caps the walk so a misplaced install under `$HOME` does not scan the whole tree
@@ -79,8 +82,6 @@ pub enum ResolveDataFolder {
     /// The first run: Default is selected, holds no `.upriv`, and this device
     /// has no row to try. Setup shows the list, and Continue makes one there.
     NeedsSetup {
-        /// Where Default is: the folder beside the app, or the per-user app folder.
-        default_data_folder_anchor: PathBuf,
         distribution: crate::paths::AppDistribution,
     },
     /// The selected choice did not answer as a data folder. The UI shows the
@@ -284,11 +285,6 @@ pub fn resolve_data_folder(options: ResolveDataFolderOptions) -> Result<ResolveD
 
 fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder> {
     let app_home = resolve_app_home(options)?;
-    let default_data_folder_anchor = match options.binary_dir.as_deref() {
-        Some(dir) => crate::paths::default_data_folder_anchor_for(Some(dir))?,
-        None => default_data_folder()?,
-    };
-    let distribution = crate::paths::detect_app_distribution();
 
     if let Some(explicit) = options.explicit.clone().or_else(env_data_folder_explicit) {
         let root = open_or_classify(&explicit)?;
@@ -302,7 +298,21 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
     let device = this_device();
     match selected_place(&list, device) {
         DataFolderPlace::Default => {
-            match find_default_root(options, &default_data_folder_anchor) {
+            let (anchor, landed) = match options.binary_dir.as_deref() {
+                Some(dir) => {
+                    let anchor = crate::paths::default_data_folder_anchor_for(Some(dir))?;
+                    (anchor.clone(), landed_default(anchor))
+                }
+                None if DeviceSystem::current() == DeviceSystem::Android => {
+                    let root = PathBuf::from(crate::host_fs::SAF_DATA_FOLDER);
+                    (root.clone(), root)
+                }
+                None => {
+                    let anchor = setup_default_data_folder_anchor()?;
+                    (anchor.clone(), landed_default(anchor))
+                }
+            };
+            match find_default_root(options, &landed, &anchor) {
                 Ok(Some(root)) => Ok(ResolveDataFolder::Found {
                     root,
                     source: DataFolderSource::Default,
@@ -320,8 +330,7 @@ fn resolve_place(options: &ResolveDataFolderOptions) -> Result<ResolveDataFolder
                     })
                 }
                 Ok(None) => Ok(ResolveDataFolder::NeedsSetup {
-                    default_data_folder_anchor,
-                    distribution,
+                    distribution: crate::paths::detect_app_distribution(),
                 }),
             }
         }
@@ -396,14 +405,26 @@ pub(crate) fn chosen_data_folder() -> Result<Option<DataFolder>> {
     }
 }
 
-/// Default's folder on this device: the folder beside the app for a portable
-/// copy, the per-user app folder for an installed one. On a phone it is
-/// Documents/Upriv, which the platform mounts as the data folder.
+/// Default's folder on this device: where the rule lands from the folder
+/// beside the app for a portable copy, or from the per-user app folder for an
+/// installed one ([`landed_default`]). On a phone it is Documents/Upriv,
+/// which the platform mounts as the data folder.
 pub(crate) fn default_data_folder() -> Result<PathBuf> {
     if DeviceSystem::current() == DeviceSystem::Android {
         Ok(PathBuf::from(crate::host_fs::SAF_DATA_FOLDER))
     } else {
-        setup_default_data_folder_anchor()
+        Ok(landed_default(setup_default_data_folder_anchor()?))
+    }
+}
+
+/// Where the rule lands from Default's anchor, with the fewest reads
+/// ([`LandMode::Quick`]): one look when `.upriv` is beside the app, two when
+/// it is in its Upriv folder. A rule that finds no folder answers the anchor,
+/// which then holds no data folder; the status check says why.
+fn landed_default(anchor: PathBuf) -> PathBuf {
+    match crate::paths::land(&anchor, crate::paths::folder_name(&anchor), LandMode::Quick) {
+        Ok(landing) => landing.folder,
+        Err(_) => anchor,
     }
 }
 
@@ -424,20 +445,22 @@ pub fn data_folder_lost() -> UprivError {
     UprivError::DataFolderNotFound(path.join(crate::paths::DATA_FOLDER_SETTINGS_REL))
 }
 
-/// Default: the anchor, or for a portable copy without Electron's anchor
-/// the walk up from it and from the working directory. On a phone, the
-/// Documents/Upriv tree once the platform mounted it.
+/// Default: the folder the rule landed on (`landed`). For a portable copy
+/// without Electron's anchor (the CLI and tests), then the walk up from the
+/// anchor and from the working directory. On a phone, the Documents/Upriv
+/// tree once the platform mounted it.
 fn find_default_root(
     options: &ResolveDataFolderOptions,
-    default_data_folder_anchor: &Path,
+    landed: &Path,
+    anchor: &Path,
 ) -> Result<Option<DataFolder>> {
     use crate::paths::AppDistribution;
 
     if options.binary_dir.is_none() && DeviceSystem::current() == DeviceSystem::Android {
-        if crate::host_fs::is_unmounted_saf_root(default_data_folder_anchor) {
+        if crate::host_fs::is_unmounted_saf_root(landed) {
             return Ok(None);
         }
-        return open_default_root_candidate(default_data_folder_anchor);
+        return open_default_root_candidate(landed);
     }
 
     // Installed packages never walk; Electron always sets `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR`, so
@@ -447,13 +470,16 @@ fn find_default_root(
         && (distribution == AppDistribution::Installed
             || env_default_data_folder_anchor().is_some());
     if only_anchor {
-        return open_default_root_candidate(default_data_folder_anchor);
+        return open_default_root_candidate(landed);
+    }
+    if let Some(root) = open_default_root_candidate(landed)? {
+        return Ok(Some(root));
     }
 
-    let mut starts = vec![default_data_folder_anchor.to_path_buf()];
+    let mut starts = vec![anchor.to_path_buf()];
     if options.binary_dir.is_none() {
         if let Ok(cwd) = std::env::current_dir() {
-            if !same_dir(&cwd, default_data_folder_anchor) {
+            if !same_dir(&cwd, anchor) {
                 starts.push(cwd);
             }
         }
@@ -863,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_needs_setup_uses_app_home_as_default_data_folder_anchor() {
+    fn an_installed_first_run_needs_setup_and_default_is_the_app_home_named_upriv() {
         use crate::paths::{AppDistribution, ENV_DISTRIBUTION};
 
         let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -874,7 +900,7 @@ mod tests {
             ENV_DISTRIBUTION,
         ]);
         let home = tempfile::tempdir().unwrap();
-        let appdata = home.path().join("appdata");
+        let appdata = home.path().join("upriv");
         crate::host_fs::create_dir_all(&appdata).unwrap();
         std::env::set_var("HOME", home.path());
         std::env::set_var(ENV_DISTRIBUTION, "installed");
@@ -883,18 +909,47 @@ mod tests {
 
         let resolved = resolve_data_folder(ResolveDataFolderOptions::default()).unwrap();
         match resolved {
-            ResolveDataFolder::NeedsSetup {
-                default_data_folder_anchor,
-                distribution,
-            } => {
+            ResolveDataFolder::NeedsSetup { distribution } => {
                 assert_eq!(distribution, AppDistribution::Installed);
-                assert_eq!(default_data_folder_anchor, appdata);
             }
-            _ => panic!("expected needs_setup"),
+            other => panic!("expected needs_setup, got {other:?}"),
+        }
+        assert_eq!(default_data_folder().unwrap(), appdata);
+    }
+
+    #[test]
+    fn a_portable_default_is_the_upriv_beside_the_app_then_its_upriv_folder() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env =
+            crate::paths::EnvGuard::capture(&["UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", "APPIMAGE"]);
+        let app = tempfile::tempdir().unwrap();
+        std::env::set_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR", app.path());
+        std::env::remove_var("APPIMAGE");
+
+        // Neither: Default is the Upriv folder to make.
+        assert_eq!(default_data_folder().unwrap(), app.path().join("Upriv"));
+        assert!(matches!(
+            resolve_data_folder(ResolveDataFolderOptions::default()).unwrap(),
+            ResolveDataFolder::NeedsSetup { .. }
+        ));
+        assert!(!app.path().join("Upriv").exists());
+
+        // Its Upriv folder.
+        let inner = initialize_data_folder(app.path().join("Upriv")).unwrap();
+        match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
+            ResolveDataFolder::Found { root, source } => {
+                assert_eq!(source, DataFolderSource::Default);
+                assert_eq!(root.root(), inner.root());
+            }
+            other => panic!("expected the Upriv folder's data folder, got {other:?}"),
         }
 
-        std::env::remove_var(ENV_DISTRIBUTION);
-        std::env::remove_var("UPRIV_DEFAULT_DATA_FOLDER_ANCHOR");
+        // A `.upriv` beside the app comes first.
+        let beside = initialize_data_folder(app.path()).unwrap();
+        match resolve_data_folder(ResolveDataFolderOptions::default()).unwrap() {
+            ResolveDataFolder::Found { root, .. } => assert_eq!(root.root(), beside.root()),
+            other => panic!("expected the data folder beside the app, got {other:?}"),
+        }
     }
 
     #[test]

@@ -309,6 +309,58 @@ describe("the phone's data folder", () => {
     );
   });
 
+  it("records the folder core bound after an apply with no bridge call", async () => {
+    state.list = { ...state.list, groups: phoneGroups("default") };
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    const landed = `${ROW}/document/1234-5678%3AUpriv%2FUpriv`;
+    rpc.rpcDataFolderApply.mockImplementationOnce(async () => {
+      // Core landed on the Upriv folder in the picked tree and saved its address.
+      state.list = {
+        ...state.list,
+        groups: {
+          [HERE]: { ...phoneGroups(1)[HERE], rows: [{ number: 1, name: "SD card", path: landed }] },
+        },
+      };
+      return { rootPath: "/upriv-saf-root", source: "row", switched: true, ended: [] };
+    });
+    await dataFolder.apply({
+      changes: { groups: { [HERE]: { selected: 1 } } },
+      bootstrap: { locale: "en" },
+    });
+    const mounts = bridge.mountSafRoot.mock.calls.length;
+    const { mountedDataFolder } = await import("../phoneDataFolder");
+    expect(mountedDataFolder()).toEqual({ kind: "row", tree: landed });
+    await dataFolder.resolve(RESOLVE);
+    expect(bridge.mountSafRoot.mock.calls.length).toBe(mounts);
+  });
+
+  it("keeps the new folder when recording it fails after core switched", async () => {
+    state.list = { ...state.list, groups: phoneGroups("default") };
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    rpc.rpcDataFolderApply.mockImplementationOnce(async () => {
+      rpc.rpcDataFolderList.mockRejectedValueOnce(new RpcError("io_error", "unreadable"));
+      return { rootPath: "/upriv-saf-root", source: "row", switched: true, ended: [] };
+    });
+    await dataFolder.apply({
+      changes: { groups: { [HERE]: { selected: 1 } } },
+      bootstrap: { locale: "en" },
+    });
+    expect(state.root).toBe(ROW);
+  });
+
+  it("binds the tree of each row it changes before core lands it", async () => {
+    const { dataFolder } = await services();
+    await dataFolder.apply({
+      changes: {
+        groups: { [HERE]: { rows: [{ number: 2, name: "", path: PICKED }], selected: "default" } },
+      },
+      bootstrap: { locale: "en" },
+    });
+    expect(bridge.mountTree).toHaveBeenCalledWith(PICKED);
+  });
+
   it("puts the previous folder back when the apply fails", async () => {
     state.list = { ...state.list, groups: phoneGroups("default") };
     rpc.rpcDataFolderApply.mockRejectedValueOnce(new RpcError("io_error", "unreadable"));
@@ -411,15 +463,46 @@ describe("the phone's data folder", () => {
 });
 
 describe("the phone's exports", () => {
-  it("writes the data folder zip and a vault export into the picked tree's root", async () => {
-    rpc.rpcDataFolderExport.mockImplementation(async (dir: string) => ({
+  const INCLUDE = { backups: true, logs: false };
+  const exportsInto = () =>
+    rpc.rpcDataFolderExport.mockImplementation(async (_row: number | null, dir: string) => ({
       path: `${dir}/copy.zip`,
       size: 1,
     }));
+
+  it("copies a row's data folder from its tree into the picked tree's root", async () => {
+    exportsInto();
     const { dataFolderExport } = await services();
-    const written = await dataFolderExport?.exportTo(PICKED, "copy", true, "job-1");
+    const written = await dataFolderExport?.exportTo(1, PICKED, "copy", INCLUDE, "job-1");
+    expect(bridge.mountTree).toHaveBeenCalledWith(ROW);
     expect(bridge.checkTree).toHaveBeenCalledWith(PICKED);
-    expect(written?.path).toBe(`${bridge.mountTree.mock.results[0]?.value}/copy.zip`);
+    const picked = bridge.mountTree.mock.results.at(-1)?.value;
+    expect(rpc.rpcDataFolderExport).toHaveBeenCalledWith(1, picked, "copy", INCLUDE, "job-1");
+    expect(written?.path).toBe(`${picked}/copy.zip`);
+  });
+
+  it("copies Default from the Documents grant and gives the root back", async () => {
+    exportsInto();
+    const { dataFolderExport } = await services();
+    await dataFolderExport?.exportTo(null, PICKED, "copy", INCLUDE, "job-1");
+    expect(bridge.mountSafRoot).toHaveBeenCalledWith(DOCUMENTS);
+    expect(rpc.rpcDataFolderExport).toHaveBeenCalledWith(
+      null,
+      expect.any(String),
+      "copy",
+      INCLUDE,
+      "job-1",
+    );
+    expect(state.root).toBeNull();
+  });
+
+  it("refuses Default while a row serves the data folder root", async () => {
+    const { dataFolder, dataFolderExport } = await services();
+    await dataFolder.resolve(RESOLVE);
+    await expect(
+      dataFolderExport?.exportTo(null, PICKED, "copy", INCLUDE, "job-1"),
+    ).rejects.toMatchObject({ code: DATA_FOLDER_ERROR_CODES.UNAVAILABLE });
+    expect(rpc.rpcDataFolderExport).not.toHaveBeenCalled();
   });
 
   it("reports unverified partials without mounting a picked tree", async () => {

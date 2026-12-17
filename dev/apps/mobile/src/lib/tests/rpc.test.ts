@@ -141,7 +141,13 @@ describe("data folder export rpc", () => {
     );
     const { rpcDataFolderExport } = await import("../rpc");
     await expect(
-      rpcDataFolderExport("/upriv-saf-tree/picked", "phone-copy", false, "job-1"),
+      rpcDataFolderExport(
+        2,
+        "/upriv-saf-tree/picked",
+        "phone-copy",
+        { backups: false, logs: true },
+        "job-1",
+      ),
     ).resolves.toEqual({
       path: "/upriv-saf-tree/picked/phone-copy.zip",
       size: 2048,
@@ -149,9 +155,11 @@ describe("data folder export rpc", () => {
     expect(native.invoke).toHaveBeenCalledWith(
       "data_folder_export",
       JSON.stringify({
+        row: 2,
         destDir: "/upriv-saf-tree/picked",
         name: "phone-copy",
         includeBackups: false,
+        includeLogs: true,
         job: "job-1",
       }),
     );
@@ -161,7 +169,13 @@ describe("data folder export rpc", () => {
     native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { size: 1 } }));
     const { rpcDataFolderExport } = await import("../rpc");
     await expect(
-      rpcDataFolderExport("/upriv-saf-tree/picked", "phone-copy", true, "job-1"),
+      rpcDataFolderExport(
+        null,
+        "/upriv-saf-tree/picked",
+        "phone-copy",
+        { backups: true, logs: false },
+        "job-1",
+      ),
     ).rejects.toBeInstanceOf(RpcError);
   });
 });

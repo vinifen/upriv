@@ -68,8 +68,22 @@ internal object SafDataFolder {
     return held.firstOrNull { isSharedDocumentsTree(it) } ?: held.firstOrNull() ?: ""
   }
 
+  /**
+   * The tree a folder's address is under: the address itself for a tree,
+   * the tree of a folder inside one (`…/tree/<id>/document/<id>`). Grants
+   * are held on trees.
+   */
+  private fun treeOf(address: String): Uri {
+    val uri = Uri.parse(address.trim())
+    return try {
+      DocumentsContract.buildTreeDocumentUri(uri.authority, DocumentsContract.getTreeDocumentId(uri))
+    } catch (_: Throwable) {
+      uri
+    }
+  }
+
   fun persist(context: Context, treeUri: String) {
-    val uri = Uri.parse(treeUri)
+    val uri = treeOf(treeUri)
     val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     try {
       context.contentResolver.takePersistableUriPermission(uri, flags)
@@ -108,15 +122,16 @@ internal object SafDataFolder {
     }
 
   /**
-   * Drop a grant the person's pick took. The data folder in use, Default's
-   * Documents grant, and a tree mounted for Rust keep theirs.
+   * Drop the grant of the tree a pick took. The data folder in use, Default's
+   * Documents grant, and a tree any folder mounted for Rust is under keep
+   * theirs.
    */
   fun release(context: Context, treeUri: String) {
     val dataFolder = SafFs.boundTree()
     if (dataFolder.isNotBlank() && sameTreeUri(dataFolder, treeUri)) return
-    if (isDocumentsDefaultTree(treeUri)) return
+    if (isDocumentsDefaultTree(treeOf(treeUri).toString())) return
     if (SafTrees.isMounted(treeUri)) return
-    val uri = Uri.parse(treeUri)
+    val uri = treeOf(treeUri)
     val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     try {
       context.contentResolver.releasePersistableUriPermission(uri, flags)

@@ -1,9 +1,13 @@
 import { useCallback, useState } from "react";
+import type { DataFolderExportInclude, DataFolderExportTarget } from "../domain";
 import type { DataFolderExportService, JobService, VaultPathWriteResult } from "../services";
 import { useCoreJob, type CoreJob } from "./useCoreJob";
 
-/** The export in flight. */
-export type DataFolderExportJob = CoreJob<Record<never, never>>;
+/** The export in flight, with the choice of the data folder list it copies. */
+export type DataFolderExportJob = CoreJob<{ target: DataFolderExportTarget }>;
+
+/** The zip an export wrote, with the choice it copied. */
+export type DataFolderExportWritten = VaultPathWriteResult & { target: DataFolderExportTarget };
 
 export interface DataFolderExportJobEvents {
   onExported: (result: VaultPathWriteResult) => void;
@@ -17,7 +21,8 @@ export interface DataFolderExportJobEvents {
 /**
  * Export data folder, owned by the vault list so it keeps running when its
  * window closes. While `job` is set the list shows one banner with its elapsed
- * time and Stop, every row refuses Open, and new vaults wait.
+ * time and Stop; while it copies the data folder in use (every export on a
+ * phone), every row refuses Open and new vaults wait.
  *
  * `written` is the last zip until another export starts or `clearWritten`
  * drops it: the Data folder window drops it when it opens and when it closes,
@@ -28,14 +33,14 @@ export function useDataFolderExportJob(
   jobs: JobService,
   events: DataFolderExportJobEvents,
 ) {
-  const [written, setWritten] = useState<VaultPathWriteResult | null>(null);
+  const [written, setWritten] = useState<DataFolderExportWritten | null>(null);
   const {
     job,
     start: startJob,
     stop,
-  } = useCoreJob<Record<never, never>, VaultPathWriteResult>(jobs, {
-    onDone: (result) => {
-      setWritten(result);
+  } = useCoreJob<{ target: DataFolderExportTarget }, VaultPathWriteResult>(jobs, {
+    onDone: (result, { target }) => {
+      setWritten({ ...result, target });
       events.onExported(result);
     },
     onFailed: (error) => events.onFailed(error),
@@ -43,11 +48,18 @@ export function useDataFolderExportJob(
     onStopRefused: (error) => events.onStopRefused(error),
   });
 
-  /** Start an export of `<name>.zip` into `destDir`. False while one runs. */
+  /** Start an export of `target`'s data folder as `<name>.zip` into `destDir`. False while one runs. */
   const start = useCallback(
-    (destDir: string, name: string, includeBackups: boolean): boolean => {
+    (
+      target: DataFolderExportTarget,
+      destDir: string,
+      name: string,
+      include: DataFolderExportInclude,
+    ): boolean => {
       if (!service) return false;
-      const started = startJob({}, (id) => service.exportTo(destDir, name, includeBackups, id));
+      const started = startJob({ target }, (id) =>
+        service.exportTo(target.row, destDir, name, include, id),
+      );
       if (started) setWritten(null);
       return started;
     },
