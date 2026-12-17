@@ -141,11 +141,16 @@ pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// on a read-only handle.
 pub(crate) fn sync_file_durable(path: &Path) -> Result<()> {
     let file = open_nofollow(path, NofollowMode::ReadWrite)?;
+    sync_written_file(&file)
+}
+
+/// Sync the open writer so writeback errors since creation are observed.
+pub(crate) fn sync_written_file(file: &crate::host_fs::File) -> Result<()> {
     #[cfg(test)]
     if take_failed_file_flush() {
         return Err(std::io::Error::other("test: file flush failed").into());
     }
-    sync_handle(&file)
+    sync_handle(file)
 }
 
 /// Open the final path component without following it.

@@ -1323,8 +1323,12 @@ fn read_full_chunk(
 }
 
 /// Ciphertext for one file, sealed before the vault index is touched.
-/// Dropping it deletes the blob unless the commit has taken the mutation.
+/// Drop removes an owned, unpublished blob when the destination permits it.
 struct PreparedImport {
+    /// The handle that wrote the blob, held until the file is named.
+    writer: ImportBlob,
+    /// The session the blob was written for, the only one that names it.
+    session: KnownShards,
     mutation: ChunkBlobMutation,
     chunks: ChunkList,
     size: u64,
@@ -1337,7 +1341,7 @@ struct PreparedImport {
 
 impl Drop for PreparedImport {
     fn drop(&mut self) {
-        self.mutation.discard_created();
+        self.writer.discard(&self.mutation);
     }
 }
 
@@ -1394,7 +1398,7 @@ fn seal_into_new_blob(
         };
         buf[..n].zeroize();
         if blob.is_none() {
-            match ImportBlob::create(store, file_id, &keys.keys) {
+            match ImportBlob::create(store, file_id, &keys.keys, &keys.shards) {
                 Ok(created) => blob = Some(created),
                 Err(error) => break Err(error),
             }
@@ -1415,50 +1419,37 @@ fn seal_into_new_blob(
         index = index.saturating_add(1);
     };
     drop(buf);
-    if let Err(error) = outcome {
-        if let Some(blob) = blob.as_ref() {
-            blob.mutation().discard_created();
-        }
-        return Err(error);
-    }
     let Some(blob) = blob else {
+        outcome?;
         return Ok(None);
     };
-    let mut mutation = blob.mutation();
-    drop(blob);
-    let sha256 = hasher.map(crate::store::sha256_hex);
-    let mut filler_at = None;
+    let mut prepared = PreparedImport {
+        mutation: blob.mutation(),
+        writer: blob,
+        session: keys.shards.clone(),
+        chunks,
+        size,
+        sha256: hasher.map(crate::store::sha256_hex),
+        filler_at: None,
+    };
+    outcome?;
     if let Ahead::Durable { path } = ahead {
         let node = crate::store::imported_node(
             path,
             file_id.to_string(),
             size,
-            chunks.clone(),
-            sha256.clone(),
+            prepared.chunks.clone(),
+            prepared.sha256.clone(),
         );
-        let recorded = crate::store::record_made_blob(
-            store,
+        prepared.filler_at = prepared.writer.finish(
             &keys.keys,
             &node,
             keys.next_save,
             keys.hide_sizes,
-        );
-        if let Ok(recorded) = recorded {
-            filler_at = recorded;
-            mutation.mark_recorded();
-        }
-        if let Err(error) = mutation.flush_unnamed(&keys.shards) {
-            mutation.discard_created();
-            return Err(error);
-        }
+            &keys.shards,
+        )?;
     }
-    Ok(Some(PreparedImport {
-        mutation,
-        chunks,
-        size,
-        sha256,
-        filler_at,
-    }))
+    Ok(Some(prepared))
 }
 
 /// What an import takes from its session to seal a file without holding the
@@ -1493,49 +1484,67 @@ fn session_secrets(dir: &Path) -> Result<ImportKeys> {
     })
 }
 
-/// A durable import whose record could not be written hands its blob to the
-/// session, so the seal that names it writes the record.
-fn stage_if_unrecorded(session: &mut OpenSession, mutation: &ChunkBlobMutation) {
-    if mutation.owes_record() {
-        session.staged_blobs.add(mutation);
+/// `session` is the one an import took its keys from (`shards`): a vault
+/// closed and opened again meanwhile refuses the file (`VaultBusy`).
+fn require_import_session(session: &OpenSession, shards: &KnownShards) -> Result<()> {
+    if shards.same_session(session.staged_blobs.shards()) {
+        Ok(())
+    } else {
+        Err(UprivError::VaultBusy)
     }
 }
 
-fn commit_prepared(
+impl PreparedImport {
+    /// `session` is the one the blob was written for, and the blob is still
+    /// the one it wrote.
+    fn verify(&self, session: &OpenSession) -> Result<()> {
+        require_import_session(session, &self.session)?;
+        self.writer.verify()
+    }
+}
+
+/// Name the file `prepared` holds at `path`, once its session and its blob
+/// check out; the worker already made the blob durable, with its first
+/// record and its folders. A new path is staged for the next seal
+/// ([`stage_import`]); a replacement seals at once and releases the old blob
+/// only through that seal. Answers the tree revision.
+fn land_import(
     session: &mut OpenSession,
     path: &str,
     file_id: &str,
     mut prepared: PreparedImport,
-) -> Result<()> {
-    let was_dirty = session.dirty;
-    session.dirty = true;
-    let before = session.index.clone();
-    let size = prepared.size;
-    let chunks = std::mem::take(&mut prepared.chunks);
-    let mutation = std::mem::take(&mut prepared.mutation);
-    match record_imported_file(
+) -> Result<u64> {
+    prepared.verify(session)?;
+    let before = session.index.find(path).map(|_| session.index.clone());
+    let retired = record_imported_file(
         &mut session.index,
         path,
         file_id.to_string(),
-        size,
-        chunks,
+        prepared.size,
+        std::mem::take(&mut prepared.chunks),
         prepared.sha256.take(),
         prepared.filler_at,
-    ) {
-        Ok(retired) => {
-            let committed = commit_mutation(session, before, mutation, retired);
-            if committed.is_err() {
-                session.dirty = was_dirty;
-            }
-            committed
-        }
-        Err(error) => {
-            mutation.discard_created();
-            session.index = before;
+    )?;
+    // Taken before any seal: a panic in one can leave either index on the
+    // disk, and the drop must not take out a blob the new index names.
+    let mutation = std::mem::take(&mut prepared.mutation);
+    if let Some(before) = before {
+        let was_dirty = session.dirty;
+        session.dirty = true;
+        if let Err(error) = commit_releasing(
+            session,
+            before,
+            retired.into_iter().collect(),
+            &Job::untracked(),
+        ) {
             session.dirty = was_dirty;
-            Err(error)
+            prepared.writer.discard(&mutation);
+            return Err(error);
         }
+    } else {
+        stage_import(session);
     }
+    Ok(session.tree_revision)
 }
 
 fn commit_empty_file(session: &mut OpenSession, path: &str) -> Result<()> {
@@ -1561,43 +1570,6 @@ fn commit_empty_file(session: &mut OpenSession, path: &str) -> Result<()> {
             session.dirty = was_dirty;
             Err(error)
         }
-    }
-}
-
-/// Append a new file without copying the index, staged for the next seal.
-/// An existing path commits on its own.
-fn publish_prepared(
-    dir: &Path,
-    path: &str,
-    file_id: &str,
-    mut prepared: PreparedImport,
-) -> Result<u64> {
-    let staged = with_open_session(dir, |session| {
-        if session.index.find(path).is_some() {
-            return Ok(None);
-        }
-        let mutation = std::mem::take(&mut prepared.mutation);
-        if let Err(error) = record_imported_file(
-            &mut session.index,
-            path,
-            file_id.to_string(),
-            prepared.size,
-            std::mem::take(&mut prepared.chunks),
-            prepared.sha256.take(),
-            prepared.filler_at,
-        ) {
-            mutation.discard_created();
-            return Err(error);
-        }
-        stage_if_unrecorded(session, &mutation);
-        stage_import(session);
-        Ok(Some(session.tree_revision))
-    })?;
-    match staged {
-        Some(revision) => Ok(revision),
-        None => with_open_session(dir, |session| {
-            commit_prepared(session, path, file_id, prepared).map(|_| session.tree_revision)
-        }),
     }
 }
 
@@ -1757,8 +1729,11 @@ pub(crate) fn fs_write_staged(
         size_hint,
     )?;
     match prepared {
-        Some(prepared) => publish_prepared(dir, path, &file_id, prepared),
+        Some(prepared) => with_open_session(dir, |session| {
+            land_import(session, path, &file_id, prepared)
+        }),
         None => with_open_session(dir, |session| {
+            require_import_session(session, &keys.shards)?;
             require_user_visible_logical(path)?;
             require_parent_dir(&session.index, path)?;
             place_empty_import(session, path).map(|_| session.tree_revision)
@@ -1768,7 +1743,7 @@ pub(crate) fn fs_write_staged(
 
 /// Name an empty imported file. It has no blob, so nothing waits for a flush:
 /// a new one is staged like a folder ([`stage_import`]), and one that replaces
-/// a file seals at once, as any replaced file does ([`publish_prepared`]).
+/// a file seals at once, as any replaced file does ([`land_import`]).
 fn place_empty_import(session: &mut OpenSession, path: &str) -> Result<()> {
     if session.index.find(path).is_some() {
         return commit_empty_file(session, path);
@@ -1824,30 +1799,14 @@ fn import_file_ahead(
         Ahead::Durable { path: &planned },
         size_hint,
     )?;
-    let Some(mut prepared) = prepared else {
-        return with_open_session(dir, |session| {
-            let path = import_destination(session, parent, name)?;
-            place_empty_import(session, &path).map(|_| (to_ui_path(&path), session.tree_revision))
-        });
-    };
     with_open_session(dir, |session| {
+        require_import_session(session, &keys.shards)?;
         let path = import_destination(session, parent, name)?;
-        let mutation = std::mem::take(&mut prepared.mutation);
-        if let Err(error) = record_imported_file(
-            &mut session.index,
-            &path,
-            file_id.clone(),
-            prepared.size,
-            std::mem::take(&mut prepared.chunks),
-            prepared.sha256.take(),
-            prepared.filler_at,
-        ) {
-            mutation.discard_created();
-            return Err(error);
-        }
-        stage_if_unrecorded(session, &mutation);
-        stage_import(session);
-        Ok((to_ui_path(&path), session.tree_revision))
+        let revision = match prepared {
+            Some(file) => land_import(session, &path, &file_id, file)?,
+            None => place_empty_import(session, &path).map(|_| session.tree_revision)?,
+        };
+        Ok((to_ui_path(&path), revision))
     })
 }
 
@@ -2002,7 +1961,8 @@ pub fn fs_import_from_os_path(
             {
                 Err(UprivError::ImportSourceGone)
             }
-            other => other,
+            Err(error @ UprivError::ImportSourceUnreadable { .. }) => Err(error),
+            other => job.import_write(other),
         }
     })
 }
@@ -4512,6 +4472,110 @@ mode = "encrypted"
                 assert_eq!(got, bytes[..size], "{path}");
             }
         }
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_import_does_not_write_to_a_substituted_data_directory() {
+        let (_tmp, root) = open_notes();
+        let store = root.vault_store_dir("notes").unwrap();
+        let data = store.join(crate::store::DATA_DIR_NAME);
+        let original = store.join("original");
+        std::fs::rename(&data, &original).unwrap();
+        std::fs::create_dir(&data).unwrap();
+        assert!(fs_write_staged(&root, "notes", "/test", &mut &b"body"[..], 4).is_err());
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+        std::fs::remove_dir(&data).unwrap();
+        std::fs::rename(original, data).unwrap();
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_import_blob_is_neither_published_nor_deleted() {
+        let (_tmp, root) = open_notes();
+        let dir = root.vault_dir("notes").unwrap();
+        let store = root.vault_store_dir("notes").unwrap();
+        let keys = session_secrets(&dir).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = crate::store::blob_path(&store, &id).unwrap();
+        let prepared = seal_into_new_blob(
+            &store,
+            &keys,
+            &id,
+            &mut &b"body"[..],
+            UprivError::Io,
+            Ahead::Durable { path: "test" },
+            4,
+        )
+        .unwrap()
+        .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"other").unwrap();
+        assert!(
+            with_open_session(&dir, |session| land_import(session, "test", &id, prepared)).is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert!(fs_read_file(&root, "notes", "/test").is_err());
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn an_import_cannot_publish_into_a_reopened_session() {
+        let (_tmp, root) = open_notes();
+        for bytes in [&b""[..], &b"body"[..]] {
+            struct Reopen<'a> {
+                root: &'a DataFolder,
+                bytes: Option<&'a [u8]>,
+            }
+            impl Read for Reopen<'_> {
+                fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                    let Some(bytes) = self.bytes.take() else {
+                        return Ok(0);
+                    };
+                    close_vault(self.root, "notes").unwrap();
+                    open_vault(self.root, "notes", b"pass-word-ok").unwrap();
+                    buf[..bytes.len()].copy_from_slice(bytes);
+                    Ok(bytes.len())
+                }
+            }
+            let mut reader = Reopen {
+                root: &root,
+                bytes: Some(bytes),
+            };
+            let result = fs_write_staged(&root, "notes", "/test", &mut reader, 0);
+            assert!(matches!(result, Err(UprivError::VaultBusy)));
+            assert!(fs_read_file(&root, "notes", "/test").is_err());
+        }
+        close_vault(&root, "notes").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn import_requires_its_initial_record_and_durable_blob() {
+        let (_tmp, root) = open_notes();
+        let path = "/original.bin";
+        fs_write_file(&root, "notes", path, b"original").unwrap();
+        let before = blob_count(&root);
+        for fail in [
+            crate::store::fail_record_appends,
+            crate::paths::fail_file_flushes,
+            crate::paths::fail_blob_folder_flushes,
+        ] {
+            for target in [path, "/new.bin"] {
+                fail(1);
+                let result = fs_write_staged(&root, "notes", target, &mut &b"replacement"[..], 0);
+                fail(0);
+                assert!(result.is_err());
+                assert_eq!(blob_count(&root), before);
+                assert!(fs_read_file(&root, "notes", "/new.bin").is_err());
+                assert_eq!(fs_read_file(&root, "notes", path).unwrap(), b"original");
+            }
+        }
+        close_vault(&root, "notes").unwrap();
+        open_vault(&root, "notes", b"pass-word-ok").unwrap();
+        assert_eq!(fs_read_file(&root, "notes", path).unwrap(), b"original");
         close_vault(&root, "notes").unwrap();
     }
 

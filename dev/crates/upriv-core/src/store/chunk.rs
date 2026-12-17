@@ -182,6 +182,12 @@ impl OpenBlob {
         if let Some(shard) = path.parent() {
             crate::host_fs::create_dir_all_private(shard)?;
         }
+        Self::create_in(path, file_id, keys)
+    }
+
+    /// [`Self::create_at`] in a folder that exists: `path` may reach it
+    /// through a held folder (`/proc/self/fd`).
+    fn create_in(path: PathBuf, file_id: &str, keys: &Keyring) -> Result<Self> {
         let mut file = crate::paths::open_nofollow(&path, crate::paths::NofollowMode::CreateNew)?;
         let written = write_key_copy(&mut file, keys, parse_file_id(file_id)?);
         if let Err(error) = written {
@@ -785,9 +791,6 @@ pub struct ChunkBlobMutation {
     /// their newest record no longer matches, so the close writes one
     /// ([`StagedBlobs`]).
     trimmed: Vec<PathBuf>,
-    /// Blobs of `created` that already carry their first record, written by
-    /// the import that made them ([`super::record::record_made_blob`]).
-    recorded: Vec<PathBuf>,
     /// Nodes a pack rewrote. Restored without cloning the rest of the index.
     pack_rollback: Vec<PackNodeRollback>,
 }
@@ -795,11 +798,12 @@ pub struct ChunkBlobMutation {
 /// Flush the blob at `path`, made whole with its record, and the folders that
 /// name it, before an index names it: an unclaimed blob a password change rewrote.
 pub(crate) fn flush_made_blob(path: &Path) -> Result<()> {
-    ChunkBlobMutation {
+    let mut staged = StagedBlobs::default();
+    staged.add(&ChunkBlobMutation {
         created: vec![path.to_path_buf()],
         ..ChunkBlobMutation::default()
-    }
-    .flush_unnamed(&KnownShards::default())
+    });
+    staged.flush()
 }
 
 impl ChunkBlobMutation {
@@ -808,7 +812,6 @@ impl ChunkBlobMutation {
         self.truncate_to.extend(other.truncate_to);
         self.superseded.extend(other.superseded);
         self.trimmed.extend(other.trimmed);
-        self.recorded.extend(other.recorded);
         self.pack_rollback.extend(other.pack_rollback);
     }
 
@@ -884,34 +887,6 @@ impl ChunkBlobMutation {
         staged.add(self);
         staged.sync(records, RecordsDue::Made)
     }
-
-    /// The blobs this write made carry their first record already: a seal
-    /// that stages them writes none.
-    pub(crate) fn mark_recorded(&mut self) {
-        self.recorded.clone_from(&self.created);
-    }
-
-    /// A blob this write made has no record yet.
-    pub(crate) fn owes_record(&self) -> bool {
-        self.created
-            .iter()
-            .any(|path| !self.recorded.contains(path))
-    }
-
-    /// Flush the blobs this write made while no index can name them yet, so
-    /// the long flush runs before the caller takes the session. Their record,
-    /// appended before ([`Self::mark_recorded`]), goes with that flush.
-    /// `shards` are the shard folders already named on the disk, whose
-    /// `data/` this flush leaves alone.
-    pub(crate) fn flush_unnamed(&self, shards: &KnownShards) -> Result<()> {
-        debug_assert!(
-            self.truncate_to.is_empty() && self.trimmed.is_empty(),
-            "a grown blob is staged"
-        );
-        let mut staged = StagedBlobs::knowing(shards);
-        staged.add(self);
-        staged.flush()
-    }
 }
 
 /// Which blobs a seal writes recovery records to ([`super::record`]).
@@ -933,8 +908,8 @@ pub(crate) enum RecordsDue {
 /// for it once.
 ///
 /// Before that flush it appends the recovery records the seal owes
-/// ([`super::record`]): one to each blob made since the last seal that its
-/// import did not record already, and, at a close, one to each blob written
+/// ([`super::record`]): one to each new staged blob and, at a close,
+/// one to each blob written
 /// or trimmed since its last record. In a vault that hides its sizes, a
 /// close puts that record in place of the old one when it fits
 /// ([`super::record::swap_records`]). While a pass is due
@@ -987,11 +962,32 @@ pub(crate) struct StagedBlobs {
 /// of this set first. `unclaimed/` and `erasing/` are removed and made again
 /// during a session, so only folders right under `data/` are ever known.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct KnownShards(Arc<Mutex<HashSet<PathBuf>>>);
+pub(crate) struct KnownShards(Arc<Mutex<ShardNames>>);
+
+/// What [`KnownShards`] holds.
+#[derive(Debug, Default)]
+struct ShardNames {
+    /// The shard folders a flush of `data/` named on the disk.
+    paths: HashSet<PathBuf>,
+    /// The shard folders an import flushed `data/` after, each with the
+    /// device and inode it had then: a folder put in its place is not known.
+    #[cfg(target_os = "linux")]
+    imports: std::collections::HashMap<PathBuf, (u64, u64)>,
+    /// The session's `data/`, opened at its unlock, which its imports write
+    /// under; the error when it did not open.
+    #[cfg(target_os = "linux")]
+    data: Option<std::io::Result<Arc<std::fs::File>>>,
+}
 
 #[cfg_attr(not(unix), allow(dead_code))]
 impl KnownShards {
-    fn lock(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+    /// Whether `other` is this very set: the same session, not one opened
+    /// later on the same vault.
+    pub(crate) fn same_session(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ShardNames> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -999,7 +995,7 @@ impl KnownShards {
     /// `data/` that came after each existed succeeded.
     fn learn<'a>(&self, folders: impl IntoIterator<Item = &'a PathBuf>) {
         let shards = folders.into_iter().filter(|folder| is_shard_folder(folder));
-        self.lock().extend(shards.cloned());
+        self.lock().paths.extend(shards.cloned());
     }
 }
 
@@ -1015,6 +1011,7 @@ fn is_shard_folder(folder: &Path) -> bool {
 impl StagedBlobs {
     /// An empty set that leaves `data/` alone for the shard folders `shards`
     /// knows, and teaches it the ones its flushes name.
+    #[cfg(unix)]
     pub(crate) fn knowing(shards: &KnownShards) -> Self {
         Self {
             shards: shards.clone(),
@@ -1033,9 +1030,7 @@ impl StagedBlobs {
             self.add_holder_of(path);
             self.written.insert(path.clone());
             self.created.insert(path.clone());
-            if !mutation.recorded.contains(path) {
-                self.made.insert(path.clone());
-            }
+            self.made.insert(path.clone());
         }
         for (path, _) in &mutation.truncate_to {
             if self.failed.contains(path) {
@@ -1339,7 +1334,7 @@ impl StagedBlobs {
         let known = self.shards.lock();
         let mut folders: Vec<&Path> = self.holders.iter().map(PathBuf::as_path).collect();
         for holder in &self.holders {
-            if known.contains(holder) {
+            if known.paths.contains(holder) {
                 continue;
             }
             if let Some(above) = holder.parent() {
@@ -1356,15 +1351,19 @@ impl StagedBlobs {
 #[cfg(unix)]
 fn flush_folder(folder: &Path) -> Result<()> {
     #[cfg(test)]
-    {
-        crate::paths::note_blob_folder_flush(folder);
-        if crate::paths::take_failed_blob_folder_flush()
-            || crate::paths::take_failed_flush_of_blob_folder(folder)
-        {
-            return Err(std::io::Error::other("test: blob folder flush failed").into());
-        }
-    }
+    check_folder_flush(folder)?;
     crate::paths::sync_dir_durable(folder)
+}
+
+#[cfg(all(test, unix))]
+fn check_folder_flush(folder: &Path) -> Result<()> {
+    crate::paths::note_blob_folder_flush(folder);
+    if crate::paths::take_failed_blob_folder_flush()
+        || crate::paths::take_failed_flush_of_blob_folder(folder)
+    {
+        return Err(std::io::Error::other("test: blob folder flush failed").into());
+    }
+    Ok(())
 }
 
 /// A path that went away holds nothing to flush.
@@ -1792,20 +1791,143 @@ pub(crate) fn seal_import_chunk(
     })
 }
 
+#[cfg(target_os = "linux")]
+mod import_dirs;
+
 /// A new blob that receives chunks already sealed on another thread.
 pub(crate) struct ImportBlob {
+    #[cfg(target_os = "linux")]
+    dirs: Option<import_dirs::ImportDirs>,
     inner: OpenBlob,
 }
 
 impl ImportBlob {
-    pub(crate) fn create(store_dir: &Path, file_id: &str, keys: &Keyring) -> Result<Self> {
+    /// Make the blob of `file_id` in `store_dir`, its key copy first. On
+    /// native Linux it is made through the session's `data/`, held since the
+    /// unlock (`shards`), and its shard folder, held until the file is named.
+    pub(crate) fn create(
+        store_dir: &Path,
+        file_id: &str,
+        keys: &Keyring,
+        shards: &KnownShards,
+    ) -> Result<Self> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = shards;
+        #[cfg(target_os = "linux")]
+        if !crate::host_fs::is_bridge_path(store_dir) {
+            let path = blob_path(store_dir, file_id)?;
+            let dirs = import_dirs::ImportDirs::open(&path, shards)?;
+            let mut inner = OpenBlob::create_in(dirs.anchored(&path), file_id, keys)?;
+            inner.path = path;
+            return Ok(Self {
+                inner,
+                dirs: Some(dirs),
+            });
+        }
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            dirs: None,
             inner: OpenBlob::create(store_dir, file_id, keys)?,
         })
     }
 
     pub(crate) fn append(&mut self, bytes: &[u8]) -> Result<u64> {
         self.inner.append_bytes(bytes)
+    }
+
+    /// Check ownership separately from length. A short write can leave an
+    /// incomplete blob that is still ours to discard.
+    fn check(&self, check_len: bool) -> Result<()> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = check_len;
+        #[cfg(target_os = "linux")]
+        if let Some(dirs) = &self.dirs {
+            use std::os::unix::fs::MetadataExt;
+            dirs.verify()?;
+            let held = self.inner.file.metadata()?;
+            let named = std::fs::symlink_metadata(&self.inner.path)?;
+            if held.dev() != named.dev()
+                || held.ino() != named.ino()
+                || held.nlink() != 1
+                || (check_len && held.len() != self.inner.position)
+            {
+                return Err(std::io::Error::other("import blob changed").into());
+            }
+        }
+        Ok(())
+    }
+
+    /// The blob is still the one this import made, at its path, with every
+    /// byte it wrote: only then is the file named.
+    pub(crate) fn verify(&self) -> Result<()> {
+        self.check(true)
+    }
+
+    /// Take out the blob an import made and did not name (`mutation` still
+    /// lists it as made), while it is still this import's: one that another
+    /// took the place of stays.
+    pub(crate) fn discard(&self, mutation: &ChunkBlobMutation) {
+        if mutation.created.is_empty() || self.check(false).is_err() {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(dirs) = &self.dirs {
+            if std::fs::remove_file(dirs.anchored(&self.inner.path)).is_err() {
+                crate::logging::log_event(
+                    crate::logging::LogLevel::Warn,
+                    "import_cleanup_failed",
+                    &[],
+                );
+            }
+            return;
+        }
+        mutation.discard_created();
+    }
+
+    /// Make the blob durable before an index can name it: its first record,
+    /// for `node` and the seal numbered `save`, padded when `hide_sizes`; a
+    /// flush on the handle that wrote it; then its shard folder, and `data/`
+    /// while `shards` does not know that folder. Answers where the blob's
+    /// filler starts ([`VaultNode::filler_at`]).
+    pub(crate) fn finish(
+        &mut self,
+        keys: &Keyring,
+        node: &VaultNode,
+        save: u64,
+        hide_sizes: bool,
+        shards: &KnownShards,
+    ) -> Result<Option<u64>> {
+        self.verify()?;
+        let blob = &mut self.inner;
+        let filler = super::record::record_made_blob(
+            &blob.path,
+            &mut blob.file,
+            keys,
+            node,
+            save,
+            hide_sizes,
+        )?;
+        blob.position = blob.file.stream_position()?;
+        crate::paths::sync_written_file(&blob.file)?;
+        #[cfg(target_os = "linux")]
+        if let Some(dirs) = &self.dirs {
+            dirs.sync(shards)?;
+            self.verify()?;
+            return Ok(filler);
+        }
+        #[cfg(unix)]
+        {
+            let mut staged = StagedBlobs::knowing(shards);
+            staged.add_holder_of(&blob.path);
+            for folder in staged.folders() {
+                flush_folder(folder)?;
+            }
+            self.verify()?;
+            shards.learn(&staged.holders);
+        }
+        #[cfg(not(unix))]
+        let _ = shards;
+        Ok(filler)
     }
 
     pub(crate) fn mutation(&self) -> ChunkBlobMutation {
@@ -3449,7 +3571,10 @@ mod tests {
     const IN_BB: &str = "bb000000-0000-4000-8000-000000000001";
 
     fn new_blob(store: &Path, id: &str, keys: &Keyring) -> ChunkBlobMutation {
-        let mut blob = ImportBlob::create(store, id, keys).unwrap();
+        let shards = KnownShards::default();
+        #[cfg(target_os = "linux")]
+        shards.bind_data(&store.join(DATA_DIR_NAME));
+        let mut blob = ImportBlob::create(store, id, keys, &shards).unwrap();
         blob.append(b"sealed bytes").unwrap();
         blob.mutation()
     }
@@ -3505,18 +3630,25 @@ mod tests {
         crate::paths::take_blob_folder_flushes();
 
         let flushed = |id: &str| {
-            new_blob(&dir, id, &opened.keys)
-                .flush_unnamed(&shards)
-                .unwrap();
+            flush_knowing(&shards, &new_blob(&dir, id, &opened.keys)).unwrap();
             crate::paths::take_blob_folder_flushes()
         };
         assert_eq!(flushed(IN_AA), vec![aa.clone(), data.clone()]);
         assert_eq!(flushed(BESIDE_IN_AA), vec![aa.clone()]);
         assert_eq!(flushed(IN_BB), vec![bb.clone(), data.clone()]);
         // A set of its own knows nothing: a job on a closed vault.
-        let alone = new_blob(&dir, "aa000000-0000-4000-8000-000000000003", &opened.keys);
-        alone.flush_unnamed(&KnownShards::default()).unwrap();
+        const ALONE: &str = "aa000000-0000-4000-8000-000000000003";
+        new_blob(&dir, ALONE, &opened.keys);
+        flush_made_blob(&blob_path(&dir, ALONE).unwrap()).unwrap();
         assert_eq!(crate::paths::take_blob_folder_flushes(), vec![aa, data]);
+    }
+
+    /// Flush `mutation`'s new blob with a set that shares `shards`.
+    #[cfg(unix)]
+    fn flush_knowing(shards: &KnownShards, mutation: &ChunkBlobMutation) -> Result<()> {
+        let mut staged = StagedBlobs::knowing(shards);
+        staged.add(mutation);
+        staged.flush()
     }
 
     #[cfg(unix)]
@@ -3533,23 +3665,20 @@ mod tests {
 
         crate::paths::fail_next_flush_of_blob_folder(&data);
         let failed = new_blob(&dir, IN_AA, &opened.keys);
-        assert!(failed.flush_unnamed(&shards).is_err());
+        assert!(flush_knowing(&shards, &failed).is_err());
         assert_eq!(
             crate::paths::take_blob_folder_flushes(),
             vec![aa.clone(), data.clone()]
         );
 
-        new_blob(&dir, BESIDE_IN_AA, &opened.keys)
-            .flush_unnamed(&shards)
-            .unwrap();
+        flush_knowing(&shards, &new_blob(&dir, BESIDE_IN_AA, &opened.keys)).unwrap();
         assert_eq!(
             crate::paths::take_blob_folder_flushes(),
             vec![aa.clone(), data.clone()],
             "the shard folder is not known yet"
         );
-        new_blob(&dir, "aa000000-0000-4000-8000-000000000003", &opened.keys)
-            .flush_unnamed(&shards)
-            .unwrap();
+        let third = new_blob(&dir, "aa000000-0000-4000-8000-000000000003", &opened.keys);
+        flush_knowing(&shards, &third).unwrap();
         assert_eq!(crate::paths::take_blob_folder_flushes(), vec![aa]);
     }
 

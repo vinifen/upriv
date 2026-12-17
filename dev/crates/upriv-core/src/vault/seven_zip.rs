@@ -666,7 +666,10 @@ enum Failure {
     /// A member's data failed to read: a damaged archive once the password
     /// is proved, and a wrong password until then.
     Data(String),
-    /// Anything else, as it is: the vault, the archive's file, a stop, RAM.
+    /// A member's file the vault did not take: the answer, even over another
+    /// worker's stop ([`Job::import_write`]).
+    Destination(UprivError),
+    /// Anything else, as it is: the archive's file, a stop, RAM.
     Other(UprivError),
 }
 
@@ -685,7 +688,7 @@ impl Failure {
         match self {
             Self::Data(detail) if password_proved => archive_invalid(detail),
             Self::Data(_) => UprivError::WrongPassword,
-            Self::Other(error) => error,
+            Self::Destination(error) | Self::Other(error) => error,
         }
     }
 }
@@ -711,7 +714,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The blocks an import's workers take in turn, and the first failure among
-/// them, which halts the rest.
+/// them, with priority for a destination failure.
 struct BlockQueue<'h> {
     blocks: &'h [usize],
     next: AtomicUsize,
@@ -743,10 +746,14 @@ impl<'h> BlockQueue<'h> {
             .copied()
     }
 
-    /// Keep `failure` when it is the first, and halt every worker.
+    /// Keep `failure` when it is the first, or the first destination failure,
+    /// which wins over any other; then halt every worker.
     fn fail(&self, failure: Failure) {
         let mut first = lock(&self.failure);
-        if first.is_none() {
+        if first.is_none()
+            || matches!(failure, Failure::Destination(_))
+                && !matches!(*first, Some(Failure::Destination(_)))
+        {
             *first = Some(failure);
         }
         drop(first);
@@ -810,6 +817,9 @@ impl Decode<'_> {
         match done {
             Ok(()) => Ok(()),
             Err(error) if sized.failed => Err(Failure::Data(error.to_string())),
+            Err(error) if matches!(self.parts[index], Part::File(_)) => {
+                Err(Failure::Destination(error))
+            }
             Err(error) => Err(Failure::Other(error)),
         }
     }
@@ -913,7 +923,7 @@ fn make_folders(root: &DataFolder, vault_id: &str, folders: &[String], job: &Job
     for folder in folders {
         job.ensure_running()?;
         fs_ensure_folder_path_staged(root, vault_id, folder, &mut known)?;
-        fs_seal_staged_wave(root, vault_id)?;
+        job.import_write(fs_seal_staged_wave(root, vault_id))?;
     }
     Ok(())
 }
@@ -924,8 +934,14 @@ fn make_empty_files(root: &DataFolder, vault_id: &str, parts: &[Part], job: &Job
     for part in parts {
         if let Part::Empty(logical) = part {
             job.ensure_running()?;
-            fs_write_staged(root, vault_id, &format!("/{logical}"), &mut io::empty(), 0)?;
-            fs_seal_staged_wave(root, vault_id)?;
+            job.import_write(fs_write_staged(
+                root,
+                vault_id,
+                &format!("/{logical}"),
+                &mut io::empty(),
+                0,
+            ))?;
+            job.import_write(fs_seal_staged_wave(root, vault_id))?;
         }
     }
     Ok(())
@@ -999,6 +1015,9 @@ where
         let queue = BlockQueue::new(&plan.blocks, &halted);
         run_workers(&decode, &queue, &mut first, &mut more, workers.count);
         if let Some(failure) = queue.into_failure() {
+            if let Failure::Destination(error) = failure {
+                return job.import_write(Err(error));
+            }
             let proved = match failure {
                 Failure::Data(_) if !header.proves_password => {
                     password_opens(archive, &members, &password, first.inner)?
@@ -1008,7 +1027,7 @@ where
             return Err(failure.answer(proved));
         }
         make_empty_files(root, id, &plan.parts, job)?;
-        fs_seal_staged_imports(root, id)?;
+        job.import_write(fs_seal_staged_imports(root, id))?;
         let workspace = decode
             .workspace
             .into_inner()
@@ -1188,7 +1207,7 @@ fn password_opens<S: Read + Seek>(
     match probe_member(archive, members, password, &mut source, target, false) {
         Ok(_) => Ok(true),
         Err(Failure::Data(_)) => Ok(false),
-        Err(Failure::Other(error)) => Err(error),
+        Err(Failure::Other(error) | Failure::Destination(error)) => Err(error),
     }
 }
 
@@ -1379,6 +1398,19 @@ mod import_mem_tests {
         entry.name = name.into();
         entry.is_directory = is_directory;
         entry
+    }
+
+    #[test]
+    fn a_destination_failure_wins_over_a_concurrent_stop() {
+        let halted = AtomicBool::new(false);
+        let queue = BlockQueue::new(&[], &halted);
+        queue.fail(Failure::Other(UprivError::JobStopped));
+        queue.fail(Failure::Destination(UprivError::VaultBusy));
+        queue.fail(Failure::Data("interrupted".into()));
+        assert!(matches!(
+            queue.into_failure(),
+            Some(Failure::Destination(UprivError::VaultBusy))
+        ));
     }
 
     #[test]

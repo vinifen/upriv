@@ -235,6 +235,9 @@ struct JobState {
     /// The person's stop ended the job, which answers with what it kept
     /// ([`Job::end_as_stopped`]).
     ends_as_stopped: AtomicBool,
+    /// A write into the vault the job imports into failed
+    /// ([`Job::import_write`]): a stop never answers for that failure.
+    import_write_failed: AtomicBool,
     /// What this job does, when listed through [`Job::run`].
     kind: Option<JobKind>,
     /// The vault folder id this job works on, when it works on one.
@@ -254,6 +257,7 @@ impl JobState {
             hurry: AtomicBool::new(false),
             close_of: OnceLock::new(),
             ends_as_stopped: AtomicBool::new(false),
+            import_write_failed: AtomicBool::new(false),
             kind,
             vault_id,
         }
@@ -293,9 +297,10 @@ pub(crate) struct Job {
 
 impl Job {
     /// Run `work` as the job `id`. Refused with [`UprivError::JobStopped`]
-    /// when the job was stopped before it started, or Upriv is quitting. Any
-    /// failure after a stop reads as the stop. `vault_id` goes to the log when
-    /// it is a vault folder id.
+    /// when the job was stopped before it started, or Upriv is quitting. A
+    /// failure after a stop reads as the stop, unless a write into the vault
+    /// the job imports into failed ([`Job::settle`]). `vault_id` goes to the
+    /// log when it is a vault folder id.
     pub(crate) fn run<T>(
         id: &str,
         kind: JobKind,
@@ -560,11 +565,33 @@ impl Job {
         self.state.stoppable.store(true, Ordering::Relaxed);
     }
 
+    /// `result` of a write into the vault this job imports into. Its failure
+    /// stays the job's answer through every later [`Job::settle`], even after
+    /// a stop: the vault did not take what the import wrote. A session that
+    /// closed under the import ([`UprivError::VaultNotOpen`]) is no failed
+    /// write: whatever closed it settles what the session held, and a stop
+    /// that came with it, a quit's or the person's, is the answer.
+    pub(crate) fn import_write<T>(&self, result: Result<T>) -> Result<T> {
+        result.inspect_err(|error| {
+            if !matches!(error, UprivError::VaultNotOpen(_)) {
+                self.state
+                    .import_write_failed
+                    .store(true, Ordering::Relaxed);
+            }
+        })
+    }
+
     /// A failure that comes after a stop reads as the stop: the write that
     /// [`JobWriter`] refused surfaces as whatever error its caller wraps it in.
+    /// A failed write into the vault the job imports into stays as it is
+    /// ([`Job::import_write`]).
     pub(crate) fn settle<T>(&self, result: Result<T>) -> Result<T> {
         match result {
-            Err(_) if self.is_stopped() => Err(UprivError::JobStopped),
+            Err(_)
+                if self.is_stopped() && !self.state.import_write_failed.load(Ordering::Relaxed) =>
+            {
+                Err(UprivError::JobStopped)
+            }
             other => other,
         }
     }
@@ -1110,6 +1137,37 @@ mod tests {
         });
         assert_eq!(out.unwrap(), 7);
         assert!(status_in(registry, "done").is_none());
+    }
+
+    #[test]
+    fn a_failed_import_write_survives_a_stop_and_every_later_settle() {
+        let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));
+        let failed = job.import_write::<()>(Err(UprivError::Io(std::io::Error::other("write"))));
+        assert!(matches!(
+            job.settle(job.settle(failed)),
+            Err(UprivError::Io(_))
+        ));
+        // Any later failure stays as it is too.
+        assert!(matches!(
+            job.settle::<()>(Err(UprivError::VaultBusy)),
+            Err(UprivError::VaultBusy)
+        ));
+    }
+
+    #[test]
+    fn a_session_closed_under_an_import_reads_as_the_stop_that_came_with_it() {
+        let gone = || UprivError::VaultNotOpen("notes".into());
+        let job = Job::stopped_by(Arc::new(AtomicBool::new(true)));
+        let closed = job.import_write::<()>(Err(gone()));
+        assert!(matches!(job.settle(closed), Err(UprivError::JobStopped)));
+
+        // With no stop, the closed session is what the import answers.
+        let running = Job::stopped_by(Arc::new(AtomicBool::new(false)));
+        let closed = running.import_write::<()>(Err(gone()));
+        assert!(matches!(
+            running.settle(closed),
+            Err(UprivError::VaultNotOpen(_))
+        ));
     }
 
     #[test]

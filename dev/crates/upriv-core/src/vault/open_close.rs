@@ -393,6 +393,15 @@ fn open_unlocked_session(
                 log_event(LogLevel::Info, "vault_import_kept", &[("id", vault_id)]);
             }
             drop_unused_keys(&mut store);
+            // Every blob of the session goes under `data/`, which imports
+            // anchor to from the session's start: a store that lost the
+            // folder gets it back, empty. A disk that refuses writes still
+            // opens.
+            let _ = crate::host_fs::create_dir_private(
+                vault_dir
+                    .join(crate::paths::STORE_DIR_NAME)
+                    .join(crate::store::DATA_DIR_NAME),
+            );
             let opened = OpenedStore {
                 header: store.header,
                 keys: store.keys,

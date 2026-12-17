@@ -322,22 +322,18 @@ pub(crate) fn append_records(records: &mut Records<'_>, blobs: &[PathBuf]) -> Ap
 /// covers both, padded when `hide_sizes`. `node` is the entry the import is
 /// about to name and `save` the number the session's next seal had when the
 /// import began the file. Returns where the blob's filler starts, for that
-/// entry ([`VaultNode::filler_at`]). An error, logged, when the record could
-/// not be written: the seal that names the blob then writes it.
-pub(crate) fn record_made_blob(
-    store_dir: &Path,
+/// entry ([`VaultNode::filler_at`]). A failure prevents publication.
+pub(super) fn record_made_blob(
+    path: &Path,
+    file: &mut crate::host_fs::File,
     keys: &Keyring,
     node: &VaultNode,
     save: u64,
     hide_sizes: bool,
 ) -> Result<Option<u64>> {
-    let Some((file_id, _, _)) = node.as_file() else {
-        return Err(record_error("only a file has a record"));
-    };
-    let path = super::chunk::blob_path(store_dir, file_id)?;
-    let appended = append_record(&path, keys, node, save, None, hide_sizes);
+    let appended = append_to(file, keys, node, save, None, hide_sizes);
     if appended.is_err() {
-        log_record_failed(&path, 1);
+        log_record_failed(path, 1);
     }
     appended.map(|written| written.filler_at)
 }
@@ -381,6 +377,18 @@ pub(crate) fn append_record(
     known: Option<(u64, u64)>,
     hide_sizes: bool,
 ) -> Result<Written> {
+    let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::ReadWrite)?;
+    append_to(&mut file, keys, node, save, known, hide_sizes)
+}
+
+fn append_to(
+    file: &mut crate::host_fs::File,
+    keys: &Keyring,
+    node: &VaultNode,
+    save: u64,
+    known: Option<(u64, u64)>,
+    hide_sizes: bool,
+) -> Result<Written> {
     let Some((file_id, _, _)) = node.as_file() else {
         return Err(record_error("only a file has a record"));
     };
@@ -388,16 +396,13 @@ pub(crate) fn append_record(
     if take_failed_record_append() {
         return Err(record_error("test: record append failed"));
     }
-    let mut file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::ReadWrite)?;
     let len = file.metadata()?.len();
     let known_end = known
         .and_then(|(start, record_len)| start.checked_add(record_len))
         .filter(|end| *end <= len);
-    let previous = footer_at(&mut file, 0, len)
+    let previous = footer_at(file, 0, len)
         .map(|footer| (footer, len))
-        .or_else(|| {
-            known_end.and_then(|end| footer_at(&mut file, 0, end).map(|footer| (footer, end)))
-        });
+        .or_else(|| known_end.and_then(|end| footer_at(file, 0, end).map(|footer| (footer, end))));
     let unlinked = hide_sizes && node.filler_at.is_none() && previous.is_some();
     let (seq, prev_end) = match previous {
         Some((footer, _)) if unlinked => (footer.seq.saturating_add(1), 0),
@@ -413,10 +418,10 @@ pub(crate) fn append_record(
     let appended = (|| {
         file.seek(SeekFrom::Start(len))?;
         #[cfg(test)]
-        failed_record_write(&mut file)?;
+        failed_record_write(file)?;
         if hide_sizes {
             let end = padme(len.saturating_add(record_len));
-            write_filler(&mut file, end - len - record_len)?;
+            write_filler(file, end - len - record_len)?;
         }
         file.write_all(&with_footer(sealed, seq, prev_end))
     })();

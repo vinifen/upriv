@@ -539,12 +539,10 @@ impl<R: Read> Read for SizedEntry<R> {
 
 /// What the failed stream of an entry answers: damage when the entry's own
 /// data failed, and the error as it is when the archive's file failed below
-/// it, or the write into the vault did.
-fn entry_failure(error: UprivError, entry_failed: bool, source_failed: &Cell<bool>) -> UprivError {
+/// it.
+fn entry_failure(error: UprivError, source_failed: &Cell<bool>) -> UprivError {
     match error {
-        UprivError::Io(io) if entry_failed && !source_failed.get() => {
-            archive_invalid(io.to_string())
-        }
+        UprivError::Io(io) if !source_failed.get() => archive_invalid(io.to_string()),
         error => error,
     }
 }
@@ -585,7 +583,11 @@ fn ingest_planned<R: Read + Seek>(
                     SizedEntry::new(archive.by_index(*index).map_err(zip_error)?, *size);
                 let written =
                     fs_write_staged(root, vault_id, &format!("/{logical}"), &mut reader, *size);
-                written.map_err(|error| entry_failure(error, reader.failed, source_failed))?;
+                if reader.failed {
+                    written.map_err(|error| entry_failure(error, source_failed))?;
+                } else {
+                    job.import_write(written)?;
+                }
             }
             PlannedZipEntry::Workspace { index, size } if keep_workspace => {
                 let mut reader =
@@ -597,9 +599,9 @@ fn ingest_planned<R: Read + Seek>(
             | PlannedZipEntry::Settings { .. }
             | PlannedZipEntry::Effort { .. } => {}
         }
-        fs_seal_staged_wave(root, vault_id)?;
+        job.import_write(fs_seal_staged_wave(root, vault_id))?;
     }
-    fs_seal_staged_imports(root, vault_id)?;
+    job.import_write(fs_seal_staged_imports(root, vault_id))?;
     Ok(layout)
 }
 

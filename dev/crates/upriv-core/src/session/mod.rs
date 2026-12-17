@@ -141,6 +141,13 @@ impl OpenSession {
         opened: OpenedStore,
     ) -> Self {
         let clip = crate::clipboard::ClipHold::new(vault_dir.clone());
+        let staged_blobs = crate::store::StagedBlobs::default();
+        #[cfg(target_os = "linux")]
+        staged_blobs.shards().bind_data(
+            &vault_dir
+                .join(crate::paths::STORE_DIR_NAME)
+                .join(crate::store::DATA_DIR_NAME),
+        );
         Self {
             vault_id,
             display_name,
@@ -158,7 +165,7 @@ impl OpenSession {
             ingest: None,
             unsealed_imports: 0,
             next_paced_seal: None,
-            staged_blobs: crate::store::StagedBlobs::default(),
+            staged_blobs,
             pending_writes: crate::store::PendingChunkWrites::default(),
             deferred: None,
             pending_layout: None,
