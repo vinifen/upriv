@@ -283,7 +283,11 @@ export function useVaultListScreen() {
   const canReorder =
     vaultListShowDrag && canReorderVaultList({ mode: sortMode, direction: sortDirection });
 
-  const existingVaultIds = useMemo(() => vaults.map((vault) => vault.id), [vaults]);
+  // The rows' ids, and those a list answer names as taken with no row.
+  const existingVaultIds = useMemo(
+    () => [...vaults.map((vault) => vault.id), ...vaultService.takenIds()],
+    [vaultService, vaults],
+  );
   const existingOrders = useMemo(() => vaults.map((vault) => vault.order ?? 0), [vaults]);
   const existingDisplayNames = useMemo(() => vaults.map((vault) => vault.displayName), [vaults]);
 
@@ -1188,8 +1192,8 @@ export function useVaultListScreen() {
     fileManagerImporting: importingFiles,
     deleteQueueBusy: deletes.running !== null || deletes.waiting.length > 0,
   });
+  // On a phone every export holds every vault, whichever data folder it copies.
   const dataFolderExportCanStart = dataFolderCanExport(vaults, pipelineStatus);
-  const outsideBackupVaults = vaults.filter((vault) => vault.outsideBackups).length;
   const dataFolderExportControls = useMemo<DataFolderExportControls | undefined>(
     () =>
       dataFolderExportService
@@ -1198,10 +1202,9 @@ export function useVaultListScreen() {
             job: dataFolderExportJob,
             written: dataFolderExportWritten,
             clearWritten: clearDataFolderExportWritten,
-            onStart: (destDir, name, includeBackups) =>
-              dataFolderExportCanStart && startDataFolderExport(destDir, name, includeBackups),
+            onStart: (target, destDir, name, include) =>
+              dataFolderExportCanStart && startDataFolderExport(target, destDir, name, include),
             onStop: stopDataFolderExport,
-            outsideBackups: outsideBackupVaults,
           }
         : undefined,
     [
@@ -1210,7 +1213,6 @@ export function useVaultListScreen() {
       dataFolderExportJob,
       dataFolderExportWritten,
       dataFolderExportService,
-      outsideBackupVaults,
       startDataFolderExport,
       stopDataFolderExport,
     ],

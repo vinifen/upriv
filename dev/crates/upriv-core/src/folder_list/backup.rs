@@ -2,8 +2,8 @@
 //! each vault's (`[backup]` in its `config.toml`), and the folder a vault's
 //! zips go to in each choice.
 //!
-//! The data folder keeps them in `vaults/<id>/backups/`. An app row keeps
-//! them in `{row}/upriv-backups/{folder id}/`, a vault row in
+//! The data folder keeps them in `upriv-backups/<id>/` beside its `.upriv`.
+//! An app row keeps them in `{row}/upriv-backups/{folder id}/`, a vault row in
 //! `{row}/upriv-{folder id}-backups/`; each holds the zips and `saves/`.
 //! `{folder id}` is the vault id at the first backup there, kept in
 //! `persistence.json`, so a rename keeps finding it.
@@ -17,9 +17,6 @@ use super::model::{DeviceGroups, FixedChoice, Row, Selection};
 use super::path_rules::{ListKind, SHARED_BACKUPS_CONTAINER};
 use crate::device::ThisDevice;
 use crate::folder_probe::FolderState;
-
-/// `backups/` of a vault's folder in the data folder.
-pub const DATA_FOLDER_BACKUPS_DIR: &str = "backups";
 
 /// The app list's fixed choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +78,7 @@ impl BackupPlace {
     /// that folder is used as it is.
     pub fn dir(&self, vault_dir: &Path, folder_id: &str) -> PathBuf {
         match self {
-            Self::DataFolder => vault_dir.join(DATA_FOLDER_BACKUPS_DIR),
+            Self::DataFolder => crate::paths::data_folder_backups_of(vault_dir),
             Self::AppRow(row) => {
                 let base = super::row_folder(&row.path);
                 if super::names_folder(&base, SHARED_BACKUPS_CONTAINER) {
@@ -117,6 +114,19 @@ impl BackupPlace {
             Self::AppRow(row) | Self::VaultRow(row) => Some(row.path.as_str()),
         }
     }
+}
+
+/// The folders the app list's fixed choice names here: a row may not repeat
+/// the data folder, whose `upriv-backups/` holds each vault's zips, nor that
+/// folder, where an app row would write beside them.
+pub fn app_fixed_backup_folders(data_folder: &Path) -> Vec<String> {
+    [
+        data_folder.to_path_buf(),
+        data_folder.join(SHARED_BACKUPS_CONTAINER),
+    ]
+    .iter()
+    .map(|path| path.to_string_lossy().into_owned())
+    .collect()
 }
 
 /// `upriv-<folder id>-backups`.
@@ -303,6 +313,34 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_app_row_may_not_be_the_data_folder_nor_its_backups() {
+        use crate::folder_list::{apply_changes, GroupChange, ListChanges};
+        let here = device(b"desk");
+        let fixed = app_fixed_backup_folders(Path::new("/data"));
+        for path in ["/data", "/data/upriv-backups/", "/data/other"] {
+            let mut changes = ListChanges::<AppBackupChoice>::default();
+            changes.groups.insert(
+                here.id.clone().unwrap(),
+                GroupChange {
+                    membership: None,
+                    remove: false,
+                    rows: Some(vec![row(1, path)]),
+                    next_number: None,
+                    selected: None,
+                },
+            );
+            let mut groups = DeviceGroups::default();
+            let applied = apply_changes(&mut groups, &changes, &here, &fixed);
+            assert_eq!(
+                matches!(applied, Err(crate::UprivError::FolderPathDuplicate { .. })),
+                path != "/data/other",
+                "{path}"
+            );
+        }
+    }
+
     fn app_with(
         here: &ThisDevice,
         rows: Vec<Row>,
@@ -355,7 +393,7 @@ mod tests {
         let vault_dir = Path::new("/data/.upriv/vaults/notes");
         assert_eq!(
             BackupPlace::DataFolder.dir(vault_dir, "notes"),
-            PathBuf::from("/data/.upriv/vaults/notes/backups")
+            PathBuf::from("/data/upriv-backups/notes")
         );
         assert_eq!(
             BackupPlace::AppRow(row(1, "/mnt/b")).dir(vault_dir, "notes"),

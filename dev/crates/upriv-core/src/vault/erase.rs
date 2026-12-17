@@ -247,6 +247,18 @@ impl<'a> Eraser<'a> {
         Ok(())
     }
 
+    /// The folder `dir` failed with `error` before its files were reached:
+    /// the erase ends with it, or with [`Eraser::going_on`] the folder is
+    /// left.
+    pub(crate) fn leave_folder(&mut self, dir: &Path, error: UprivError) -> Result<()> {
+        self.note_folder_left(dir, error)
+    }
+
+    /// True while a path under `dir`, or `dir` itself, is left.
+    pub(crate) fn holds_left(&self, dir: &Path) -> bool {
+        self.left.iter().any(|path| path.starts_with(dir))
+    }
+
     /// What the folder `dir` holds besides `handled`; nothing when it is gone.
     /// In `going_on` mode an unreadable `dir` records itself in `left` instead
     /// of ending the erase.
@@ -1153,9 +1165,9 @@ mod tests {
             .collect()
     }
 
-    /// A vault folder: a blob the positions list places, one shorter than a
-    /// key copy, a header file, a notice, and a backup folder with a zip and
-    /// a cut-off zip.
+    /// A tree of the eraser's own: a blob the positions list places, one
+    /// shorter than a key copy, a header file, a notice, and a folder of zips
+    /// with a backup and a cut-off one.
     #[cfg(unix)]
     struct Fixture {
         _tmp: tempfile::TempDir,
@@ -1179,8 +1191,8 @@ mod tests {
                 short_blob: vault.join("data/cd/two.blob"),
                 header: vault.join("header/vault.header"),
                 notice: vault.join("notice.md"),
-                zip: vault.join("backups/20260101000000-notes.zip"),
-                partial: vault.join("backups/20260102000000-notes.zip.partial"),
+                zip: vault.join("zips/20260101000000-notes.zip"),
+                partial: vault.join("zips/20260102000000-notes.zip.partial"),
                 links: tmp.path().join("links"),
                 vault,
                 _tmp: tmp,
@@ -1200,7 +1212,7 @@ mod tests {
                     Reach::Pieces(RUNS)
                 } else if path.starts_with(self.vault.join("header")) {
                     Reach::Whole
-                } else if path.starts_with(self.vault.join("backups")) {
+                } else if path.starts_with(self.vault.join("zips")) {
                     Reach::ZipPieces
                 } else {
                     Reach::NoKeys

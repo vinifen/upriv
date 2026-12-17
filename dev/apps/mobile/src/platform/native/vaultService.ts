@@ -92,13 +92,20 @@ async function finishImport<T>(path: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
+/** The ids the last `vault_list` answer named as taken. */
+let lastTakenIds: readonly string[] = [];
+
 /** Native → `upriv-ffi` vault list / create / import / import into / config / rename / delete / export. */
 export const nativeVaultService = createLiveVaultService({
   async listVaults() {
-    const { vaults, fileNotices, tooNew } = await rpcVaultList();
+    const { vaults, fileNotices, tooNew, takenIds } = await rpcVaultList();
     nativeFileNoticeFeed.push(fileNotices);
     nativeTooNewStore.set(tooNew);
+    lastTakenIds = takenIds;
     return vaults;
+  },
+  takenIds() {
+    return lastTakenIds;
   },
   createVault(input: CreateVaultInput, job) {
     return rpcVaultCreate(input, job);

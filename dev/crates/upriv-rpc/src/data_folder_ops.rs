@@ -1,8 +1,9 @@
 //! Data folder RPC handlers: the data folder list (`data_folder_list`), the
 //! apply that saves it and opens the folder it selects, the search for a
 //! folder that answers after the selected one did not at launch, and the zip
-//! of the whole `.upriv`. The search and the export are jobs: their progress
-//! and stop are `job_status` and `job_stop`.
+//! and the delete of any data folder of the list. The search, the export, and
+//! the delete are jobs: their progress and stop are `job_status`,
+//! `job_stop`, and `job_hurry`.
 
 use std::path::PathBuf;
 
@@ -14,14 +15,13 @@ use upriv_core::host_fs::HostFsQuery;
 use upriv_core::logging::session_logger;
 use upriv_core::{
     apply_data_folder, data_folder_backup_trees, data_folder_delete_probe, data_folder_view,
-    delete_data_folder, export_data_folder, search_data_folder, DataFolderApply, DeleteMode,
-    UprivDirRelocate,
+    delete_data_folder, export_data_folder, search_data_folder, DataFolderApply,
+    DataFolderExportInclude, DeleteMode, UprivDirRelocate,
 };
 
 use super::{
     bootstrap_prefs, current_root_path_for_log, err, leave_then_reopen_logging,
-    log_data_folder_applied, map_core_err, ok, path_utf8, require_data_folder,
-    BootstrapPrefsParams, RpcResponse,
+    log_data_folder_applied, map_core_err, ok, path_utf8, BootstrapPrefsParams, RpcResponse,
 };
 
 fn optional_path(path: Option<PathBuf>) -> Result<Option<String>, RpcResponse> {
@@ -165,18 +165,25 @@ pub(super) fn search(params: Value) -> RpcResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DataFolderExportParams {
+    /// Row number of this device's data folder list, or `null` / omitted for
+    /// Default: the data folder copied, in use or not.
+    #[serde(default)]
+    row: Option<u32>,
     dest_dir: String,
     /// Zip name without `.zip`; it also names the folder at the zip's top,
-    /// which holds the data folder under its own name.
+    /// which holds the data folder as `Upriv/`.
     name: String,
-    /// Off leaves every vault's `backups/` folder empty in the copy.
+    /// Each vault's backups beside `.upriv`, in `upriv-backups/<id>/`.
     include_backups: bool,
+    /// The files of `.upriv/logs/`; off leaves the folder empty.
+    include_logs: bool,
     /// Names this export for `job_status` and `job_stop`.
     job: String,
 }
 
-/// Write `<name>.zip` into the chosen folder. Returns when the zip is in
-/// place, when it fails, or when `job_stop` stops it.
+/// Write `<name>.zip` of the chosen data folder into the chosen folder.
+/// Returns when the zip is in place, when it fails, or when `job_stop` stops
+/// it. Runs without requiring an active data folder, as the delete does.
 pub(super) fn export(params: Value) -> RpcResponse {
     let parsed: DataFolderExportParams = match serde_json::from_value(params) {
         Ok(value) => value,
@@ -189,17 +196,11 @@ pub(super) fn export(params: Value) -> RpcResponse {
     if !dest_dir.host_is_dir() {
         return err("invalid_request", "destDir is not a folder".into());
     }
-    let root = match require_data_folder() {
-        Ok(root) => root,
-        Err(response) => return response,
+    let include = DataFolderExportInclude {
+        backups: parsed.include_backups,
+        logs: parsed.include_logs,
     };
-    match export_data_folder(
-        &root,
-        &dest_dir,
-        &parsed.name,
-        parsed.include_backups,
-        &parsed.job,
-    ) {
+    match export_data_folder(parsed.row, &dest_dir, &parsed.name, include, &parsed.job) {
         Ok(export) => match path_utf8(&export.path) {
             Ok(path) => ok(json!({ "path": path, "size": export.size })),
             Err(response) => response,
@@ -257,8 +258,9 @@ struct DataFolderDeleteParams {
     job: String,
 }
 
-/// Delete the whole `.upriv` of a data folder (or Default) as a job on the
-/// Delete lane. Runs without requiring an active data folder (works at Gate).
+/// Delete a data folder (or Default), its `.upriv` with its vaults' backups
+/// beside it, as a job on the Delete lane. Runs without requiring an active
+/// data folder (works at Gate).
 pub(super) fn delete(params: Value) -> RpcResponse {
     let parsed: DataFolderDeleteParams = match serde_json::from_value(params) {
         Ok(value) => value,

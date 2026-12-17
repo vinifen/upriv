@@ -87,15 +87,11 @@ export function parseDataFolderResolve(raw: unknown): DataFolderResolveResult {
     return { status: "found", rootPath: record.rootPath, source, ...answer };
   }
   if (record.status === "needs_setup") {
-    if (
-      typeof record.defaultDataFolderAnchor !== "string" ||
-      !isAppDistribution(record.distribution)
-    ) {
+    if (!isAppDistribution(record.distribution)) {
       throw new RpcError(INVALID_RESPONSE, "data_folder_resolve: invalid needs_setup", raw);
     }
     return {
       status: "needs_setup",
-      defaultDataFolderAnchor: record.defaultDataFolderAnchor,
       distribution: record.distribution,
       ended: parseEnded(record.ended),
       ...answer,

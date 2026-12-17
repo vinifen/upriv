@@ -27,7 +27,7 @@ internal fun revealInFileManager(context: Context, osPath: String) {
   if (trimmed.startsWith("content://", ignoreCase = true)) {
     // The data folder's grant can be Documents; the data folder is its `Upriv` child.
     val dataFolder =
-      if (SafDataFolder.sameTreeUri(trimmed, SafFs.boundTree())) {
+      if (trimmed == SafFs.boundTree().trim()) {
         safDocumentForLogicalPath(context, SAF_LOGICAL_ROOT)
       } else {
         null
@@ -42,7 +42,7 @@ internal fun revealInFileManager(context: Context, osPath: String) {
     openContentDocument(context, uri)
     return
   }
-  pickedTreeDocument(trimmed)?.let { uri ->
+  pickedTreeDocument(context, trimmed)?.let { uri ->
     openContentDocument(context, uri)
     return
   }
@@ -77,44 +77,59 @@ private fun shareableUri(context: Context, file: File): Uri {
 
 /**
  * `/upriv-saf-root/...` is the mounted data folder, not a filesystem path.
- * The Files app needs the storage-access document for that child.
+ * The Files app needs the storage-access document for that child, or for
+ * its nearest folder that exists.
  */
 private fun safDocumentForLogicalPath(context: Context, path: String): Uri? {
   val normalized = path.trimEnd('/')
   if (normalized != SAF_LOGICAL_ROOT && !normalized.startsWith("$SAF_LOGICAL_ROOT/")) return null
   val tree = SafFs.boundTree().trim()
   if (!tree.startsWith("content://")) return null
-  val parsed = Uri.parse(tree)
-  val treeId = try {
-    DocumentsContract.getTreeDocumentId(parsed)
-  } catch (_: Throwable) {
-    return null
-  }
   val relative =
     if (normalized == SAF_LOGICAL_ROOT) "" else normalized.removePrefix("$SAF_LOGICAL_ROOT/")
-  val underGrant = if (SafDataFolder.isSharedDocumentsTree(tree)) {
-    if (relative.isEmpty()) "Upriv" else "Upriv/$relative"
-  } else {
-    relative
-  }
-  val documentId = if (underGrant.isEmpty()) treeId else "$treeId/$underGrant"
-  return DocumentsContract.buildDocumentUriUsingTree(parsed, documentId)
+  return documentUnder(context, tree, relative, documentsHoldsUpriv = true)
 }
 
 /**
  * `/upriv-saf-tree/<key>/...` is a folder the person picked, as Rust reaches
- * it: the document under that tree, or `null` outside every mounted tree.
+ * it: the document under that folder, or under its nearest folder that
+ * exists; `null` outside every mounted tree.
  */
-private fun pickedTreeDocument(path: String): Uri? {
+private fun pickedTreeDocument(context: Context, path: String): Uri? {
   val (tree, relative) = SafTrees.treeOf(path) ?: return null
-  val parsed = Uri.parse(tree)
-  val treeId = try {
-    DocumentsContract.getTreeDocumentId(parsed)
+  return documentUnder(context, tree, relative, documentsHoldsUpriv = false)
+}
+
+/**
+ * The document of `relative` under the folder `address` names (its document
+ * for a folder inside a tree, the tree's own folder for a tree), or of the
+ * nearest folder above it that exists. With [documentsHoldsUpriv], a shared
+ * Documents tree serves its `Upriv` child, as the data folder does.
+ */
+private fun documentUnder(
+  context: Context,
+  address: String,
+  relative: String,
+  documentsHoldsUpriv: Boolean,
+): Uri? {
+  val parsed = Uri.parse(address)
+  val inside = DocumentsContract.isDocumentUri(context, parsed)
+  val folderId = try {
+    if (inside) DocumentsContract.getDocumentId(parsed) else DocumentsContract.getTreeDocumentId(parsed)
   } catch (_: Throwable) {
     return null
   }
-  val documentId = if (relative.isEmpty()) treeId else "$treeId/$relative"
-  return DocumentsContract.buildDocumentUriUsingTree(parsed, documentId)
+  var rel = if (!inside && documentsHoldsUpriv && SafDataFolder.isSharedDocumentsTree(address)) {
+    if (relative.isEmpty()) "Upriv" else "Upriv/$relative"
+  } else {
+    relative
+  }
+  while (rel.isNotEmpty()) {
+    val uri = DocumentsContract.buildDocumentUriUsingTree(parsed, "$folderId/$rel")
+    if (queryMime(context, uri) != null) return uri
+    rel = rel.substringBeforeLast('/', "")
+  }
+  return DocumentsContract.buildDocumentUriUsingTree(parsed, folderId)
 }
 
 /**

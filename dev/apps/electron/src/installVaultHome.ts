@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -28,18 +29,47 @@ export type InstallVaultRelocate = {
   /** Folder Electron should pin as `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR`. */
   anchor: string;
   notice: InstallVaultRelocateNotice | null;
-  /** Install directory that still holds `.upriv`, or where the move failed. */
+  /** The folder that still holds the data folder: left behind, or where the move failed. */
   noticePath: string | null;
 };
 
+/** The folder Upriv makes to hold a data folder, as Default finds it in an app home. */
+const UPRIV_FOLDER = "Upriv";
+/** The data folder's marker folder. */
+const DATA_FOLDER_MARKER = ".upriv";
+/** The vaults' backups in the Data folder choice, beside `.upriv`. */
+const BACKUPS_CONTAINER = "upriv-backups";
+/** What the data folder holds and how to move it, beside `.upriv`. */
+const README = "README.md";
+
+// The migration runs before core starts. The test checks this digest against
+// core's UPRIV-FOLDER-README.md, including every translation.
+function isUprivReadme(file: string): boolean {
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 64 * 1024) return false;
+    const text = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+    return (
+      createHash("sha256").update(text).digest("hex") ===
+      "a4be074df18766d15dd0ef4649abbd6d11d60a3de60de9a1d232645c05af1247"
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Move `.upriv` (and `.upriv-data-folders.toml` when the destination has none) out of a
- * Windows install directory into the user-data folder.
+ * Move the data folder out of a Windows install directory to where Default
+ * makes one in the user-data folder ({@link landingFolder}), and
+ * `.upriv-data-folders.toml` into the user-data folder when it has none there.
  *
- * The source tree is removed only after the destination has the same files.
- * When the destination already has `.upriv`, both stay and `anchor` is the
- * user-data folder. When the move fails, `anchor` stays the install directory
- * so this launch can still open the vaults.
+ * The install directory's data folder is found in Default's order: `.upriv` in
+ * it, else in its Upriv folder. Its `upriv-backups/` goes first, then `.upriv`,
+ * then its `README.md`, each removed only after the destination has the same
+ * files; a failed `.upriv` move takes the backups back. When the user-data
+ * folder already holds a data folder, both stay and `anchor` is the user-data
+ * folder. When the move fails, `anchor` stays the install directory so this
+ * launch can still open the vaults.
  */
 export function relocateInstallDirVault(
   installDir: string,
@@ -50,30 +80,108 @@ export function relocateInstallDirVault(
   if (install === home) {
     return { anchor: home, notice: null, noticePath: null };
   }
-  const source = path.join(install, ".upriv");
-  const dest = path.join(home, ".upriv");
-  const sourceKind = pathKind(source);
-  if (sourceKind === "symlink") {
-    return { anchor: install, notice: "move_failed", noticePath: install };
-  }
-  if (sourceKind !== "directory") {
+  const source = installDataFolder(install);
+  if (source === null) {
     moveAlias(install, home);
     return { anchor: home, notice: null, noticePath: null };
   }
-  if (existsDir(dest)) {
+  const failed: InstallVaultRelocate = {
+    anchor: install,
+    notice: "move_failed",
+    noticePath: source.folder,
+  };
+  if (source.linked) return failed;
+  if (holdsDataFolder(home) || holdsDataFolder(path.join(home, UPRIV_FOLDER))) {
     moveAlias(install, home);
-    return { anchor: home, notice: "left_behind", noticePath: install };
+    return { anchor: home, notice: "left_behind", noticePath: source.folder };
   }
-  fs.mkdirSync(home, { recursive: true });
-  if (!moveTree(source, dest)) {
-    return { anchor: install, notice: "move_failed", noticePath: install };
+  const dest = landingFolder(home);
+  const names = [BACKUPS_CONTAINER, DATA_FOLDER_MARKER].filter((name) =>
+    exists(path.join(source.folder, name)),
+  );
+  if (names.some((name) => exists(path.join(dest, name)))) return failed;
+  const made = !exists(dest);
+  try {
+    fs.mkdirSync(dest, { recursive: true });
+  } catch {
+    return failed;
   }
+  const undo = (): InstallVaultRelocate => {
+    if (made) removeIfEmpty(dest);
+    return failed;
+  };
+  const backupsMoved =
+    names.includes(BACKUPS_CONTAINER) &&
+    moveTree(path.join(source.folder, BACKUPS_CONTAINER), path.join(dest, BACKUPS_CONTAINER));
+  if (names.includes(BACKUPS_CONTAINER) && !backupsMoved) return undo();
+  if (
+    !moveTree(path.join(source.folder, DATA_FOLDER_MARKER), path.join(dest, DATA_FOLDER_MARKER))
+  ) {
+    if (backupsMoved) {
+      moveTree(path.join(dest, BACKUPS_CONTAINER), path.join(source.folder, BACKUPS_CONTAINER));
+    }
+    return undo();
+  }
+  if (!exists(path.join(dest, README)) && isUprivReadme(path.join(source.folder, README))) {
+    try {
+      moveFile(path.join(source.folder, README), path.join(dest, README));
+    } catch {
+      // The data folder moved; a README left behind changes nothing it holds.
+    }
+  }
+  if (source.folder !== install) removeIfEmpty(source.folder);
   moveAlias(install, home);
   return { anchor: home, notice: null, noticePath: null };
 }
 
-function existsDir(dir: string): boolean {
-  return pathKind(dir) === "directory";
+/**
+ * The install directory's data folder, in Default's order: `.upriv` in it,
+ * else in its Upriv folder. `linked` when a link stands where a folder is
+ * looked for: it is never moved.
+ */
+function installDataFolder(install: string): { folder: string; linked: boolean } | null {
+  const marker = pathKind(path.join(install, DATA_FOLDER_MARKER));
+  if (marker === "directory") return { folder: install, linked: false };
+  if (marker === "symlink") return { folder: install, linked: true };
+  const upriv = path.join(install, UPRIV_FOLDER);
+  const holder = pathKind(upriv);
+  if (holder === "other") return null;
+  const inner = pathKind(path.join(upriv, DATA_FOLDER_MARKER));
+  if (inner === "other") return null;
+  return { folder: upriv, linked: holder === "symlink" || inner === "symlink" };
+}
+
+/**
+ * Where Default makes a data folder in `home`, as core's rule does: `home`
+ * itself when it is named Upriv in any case (the user-data folder on
+ * Windows), else its Upriv folder.
+ */
+function landingFolder(home: string): string {
+  return path.basename(home).toLowerCase() === UPRIV_FOLDER.toLowerCase()
+    ? home
+    : path.join(home, UPRIV_FOLDER);
+}
+
+function holdsDataFolder(folder: string): boolean {
+  return pathKind(path.join(folder, DATA_FOLDER_MARKER)) === "directory";
+}
+
+function exists(target: string): boolean {
+  try {
+    fs.lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes `dir` only when it is an empty folder; anything else stays. */
+function removeIfEmpty(dir: string): void {
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    // Not empty, or not there: it stays as it is.
+  }
 }
 
 function pathKind(target: string): "directory" | "symlink" | "other" {

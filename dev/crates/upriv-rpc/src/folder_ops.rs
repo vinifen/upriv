@@ -144,12 +144,11 @@ pub(super) fn vault_unlocked_folder_info(params: Value) -> RpcResponse {
 }
 
 /// The storage-access trees this device's rows name, for a phone to mount.
+/// With no data folder in use, those of the data folder list, which a
+/// search checks.
 pub(super) fn device_trees_rpc() -> RpcResponse {
-    let root = match require_data_folder() {
-        Ok(root) => root,
-        Err(response) => return response,
-    };
-    ok(json!({ "trees": device_trees(&root) }))
+    let root = upriv_core::discover_bootstrap_root().ok().flatten();
+    ok(json!({ "trees": device_trees(root.as_ref()) }))
 }
 
 #[derive(Debug, Deserialize)]

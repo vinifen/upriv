@@ -60,7 +60,6 @@ vi.mock("../DataFolderSetupModal", () => ({
 
 const firstRun: DataFolderResolveResult = {
   status: "needs_setup",
-  defaultDataFolderAnchor: "/app",
   distribution: "dev",
   ended: [],
   fileNotices: [],

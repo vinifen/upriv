@@ -95,12 +95,14 @@ export function parseVaultListItemWire(raw: unknown): VaultListItem {
 
 /**
  * `vault_list`: the rows, what core did on its own to a file it could not
- * read, and its whole set of files a newer Upriv wrote.
+ * read, its whole set of files a newer Upriv wrote, and the ids no row
+ * holds that a new vault may not take (the names in `upriv-backups/`).
  */
 export interface VaultListAnswer {
   vaults: VaultListItem[];
   fileNotices: FileNotice[];
   tooNew: TooNewFile[];
+  takenIds: string[];
 }
 
 export function parseVaultListResult(raw: unknown): VaultListAnswer {
@@ -112,5 +114,8 @@ export function parseVaultListResult(raw: unknown): VaultListAnswer {
     vaults: r.vaults.map(parseVaultListItemWire),
     fileNotices: parseFileNotices(r.fileNotices),
     tooNew: parseTooNewFiles(r.tooNew),
+    takenIds: Array.isArray(r.takenIds)
+      ? r.takenIds.filter((id): id is string => typeof id === "string")
+      : [],
   };
 }

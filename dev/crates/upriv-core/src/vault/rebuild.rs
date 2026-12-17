@@ -959,7 +959,7 @@ mode = "encrypted"
     fn a_drive_with_no_room_for_the_copy_still_rebuilds_and_says_why() {
         let (_tmp, root) = notes_with_a_file();
         lose_index(&root);
-        let saves_dir = root.vault_dir("notes").unwrap().join("backups");
+        let saves_dir = root.backups_dir("notes").unwrap();
         let Some(available) = crate::host_fs::free_bytes(&saves_dir) else {
             return;
         };

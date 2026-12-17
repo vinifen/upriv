@@ -84,7 +84,7 @@ describe("buildCreateVaultResult", () => {
         source: "import",
         importKind: "backup",
         importFileName: "20260528120000-notes.zip",
-        importFilePath: "vaults/notes/backups/20260528120000-notes.zip",
+        importFilePath: "backup:notes/20260528120000-notes.zip",
         kdf: kdfChoiceFromCost({ memoryMib: 64, passes: 8 }),
       }),
       [],
@@ -97,7 +97,7 @@ describe("buildCreateVaultResult", () => {
       createVaultDraftFixture([], {
         source: "import",
         importFileName: "Photos.7z",
-        importFilePath: "vaults/notes/backups/Photos.7z",
+        importFilePath: "backup:notes/Photos.7z",
         kdf: kdfChoiceFromCost({ memoryMib: 64, passes: 8 }),
       }),
       [],

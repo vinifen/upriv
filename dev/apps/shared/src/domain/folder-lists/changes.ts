@@ -84,18 +84,25 @@ export function rowUnsaved(
 /** What is wrong with a row of a draft. */
 export type RowProblem = FolderPathIssue | "duplicate";
 
+/** The folder a row's path opens; a path whose landing is not known opens itself. */
+export type LandsAt = (path: string) => string;
+
+const ITSELF: LandsAt = (path) => path;
+
 /**
  * The problems of the rows of `after`, as core checks them when a save
  * carries the group's rows: a new or changed path against the group's
  * system, and every path, loaded ones too, against the group's other paths
- * and the folders of the fixed choices (`fixedFolders`). A group whose rows
- * did not change sends none, and has no problem.
+ * and the folders of the fixed choices (`fixedFolders`), each compared by
+ * the folder it opens (`landsAt`). A group whose rows did not change sends
+ * none, and has no problem.
  */
 export function rowProblems<F extends string>(
   before: DeviceGroup<F> | undefined,
   after: DeviceGroup<F>,
   policy: FolderListPolicy<F>,
   fixedFolders: readonly string[] = [],
+  landsAt: LandsAt = ITSELF,
 ): Map<number, RowProblem> {
   const problems = new Map<number, RowProblem>();
   if (before && sameRows(before.rows, after.rows)) return problems;
@@ -108,24 +115,33 @@ export function rowProblems<F extends string>(
       problems.set(row.number, issue);
       return;
     }
-    const others = after.rows.filter((_, at) => at !== index).map((other) => other.path);
+    const lands = landsAt(row.path);
+    const others = after.rows.filter((_, at) => at !== index).map((other) => landsAt(other.path));
     const repeated = [...others, ...fixedFolders].some((other) =>
-      sameFolderPath(after.system, row.path, other),
+      sameFolderPath(after.system, lands, other),
     );
     if (repeated) problems.set(row.number, "duplicate");
   });
   return problems;
 }
 
-/** True when a group of `draft` holds a row core would refuse: Save waits for it. */
+/**
+ * True when a group of `draft` holds a row core would refuse: Save waits for
+ * it. This device's rows compare by the folder each opens (`landsHere`).
+ */
 export function listDraftBlocks<F extends string>(
   saved: DeviceGroups<F>,
   draft: DeviceGroups<F>,
   policy: FolderListPolicy<F>,
   hereId: DeviceId | null,
   fixedHere: readonly string[] = [],
+  landsHere: LandsAt = ITSELF,
 ): boolean {
-  return Object.entries(draft).some(
-    ([id, group]) => rowProblems(saved[id], group, policy, id === hereId ? fixedHere : []).size > 0,
-  );
+  return Object.entries(draft).some(([id, group]) => {
+    const here = id === hereId;
+    return (
+      rowProblems(saved[id], group, policy, here ? fixedHere : [], here ? landsHere : ITSELF).size >
+      0
+    );
+  });
 }

@@ -24,7 +24,7 @@ describe("revealableLocation", () => {
     expect(revealableLocation("—")).toBeUndefined();
     expect(revealableLocation("default")).toBeUndefined();
     expect(revealableLocation("file:///tmp/vault")).toBeUndefined();
-    expect(revealableLocation("vaults/notes/backups/20260528.zip")).toBeUndefined();
+    expect(revealableLocation("upriv-backups/notes/20260528.zip")).toBeUndefined();
     expect(revealableLocation("content://tree · .upriv/vaults/notes/store")).toBeUndefined();
     expect(revealableLocation("/tmp/\u0000etc")).toBeUndefined();
   });

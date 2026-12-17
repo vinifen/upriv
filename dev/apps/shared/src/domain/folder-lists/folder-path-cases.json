@@ -107,6 +107,18 @@
       "list": "backup",
       "path": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2Fupriv-unlocked",
       "issue": "overlap"
+    },
+    {
+      "system": "android",
+      "list": "data_folder",
+      "path": "content://com.android.externalstorage.documents/tree/primary%3ADownload/document/primary%3ADownload%2FUpriv",
+      "issue": null
+    },
+    {
+      "system": "android",
+      "list": "data_folder",
+      "path": "content://com.android.externalstorage.documents/tree/primary%3ADownload/document/primary%3ADownload%2FUpriv%2F.upriv",
+      "issue": "reserved"
     }
   ],
   "same": [
@@ -130,6 +142,24 @@
       "a": "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
       "b": "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ADocuments",
       "same": false
+    },
+    {
+      "system": "android",
+      "a": "content://com.android.externalstorage.documents/tree/primary%3ADownload/document/primary%3ADownload%2FUpriv",
+      "b": "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FUpriv",
+      "same": true
+    },
+    {
+      "system": "android",
+      "a": "content://com.android.externalstorage.documents/tree/primary%3ADownload/document/primary%3ADownload%2FUpriv",
+      "b": "content://com.android.externalstorage.documents/tree/primary%3ADownload",
+      "same": false
+    },
+    {
+      "system": "android",
+      "a": "content://com.android.externalstorage.documents/tree/primary%3AMy%2Fdocument%2FUpriv",
+      "b": "content://com.android.externalstorage.documents/tree/primary%3AMy/document/primary%3AMy%2Fdocument%2FUpriv",
+      "same": true
     }
   ],
   "inside": [
@@ -144,6 +174,18 @@
       "inner": "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv",
       "outer": "content://com.android.externalstorage.documents/tree/primary%3ADocuments",
       "inside": true
+    },
+    {
+      "system": "android",
+      "inner": "content://com.android.externalstorage.documents/tree/primary%3ADownload/document/primary%3ADownload%2FUpriv",
+      "outer": "content://com.android.externalstorage.documents/tree/primary%3ADownload",
+      "inside": true
+    },
+    {
+      "system": "android",
+      "inner": "content://com.android.externalstorage.documents/tree/primary%3ADownload",
+      "outer": "content://com.android.externalstorage.documents/tree/primary%3ADownload/document/primary%3ADownload%2FUpriv",
+      "inside": false
     }
   ]
 }

@@ -253,14 +253,14 @@ export function DataFolderSetupModal({
       titleIcon="folder"
       onClose={() => undefined}
       dismissible={false}
-      panelClassName="max-w-lg"
+      panelClassName="max-w-2xl"
       rootClassName="z-[200]"
       footer={
         <DataFolderConfirmFooter
           busy={busy}
           blocked={continueBlocked}
           confirmOpen={confirmOpen}
-          noteKeys={hasStagedDeletes ? [] : list.gate.confirmNotes}
+          notes={hasStagedDeletes ? [] : list.gate.confirmNotes}
           extraNotes={
             hasStagedDeletes
               ? [
@@ -335,7 +335,6 @@ export function DataFolderSetupModal({
           fromGate
           primaryAction="continue"
           canDeleteInUse
-          dataFolderExporting={false}
           stagedDeletes={stagedDeletes}
           onStageDelete={stageDelete}
           onUnstageDelete={unstageDelete}

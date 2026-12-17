@@ -14,7 +14,7 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 **Records** — `deleting.json`, `state.json`, `persistence.json`, and the `[deleting]` and `[importing]` marks of `config.toml`.
 - A key Upriv does not know is ignored.
 - A record holding a value that does not read is never acted on and leaves at its file's next write. A plain-text record keeps its vault locked on every device until the person forgets it; a backup record keeps the zip it names.
-- The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`) and `outside_backups` (default `false`). A newer or unreadable body uses both defaults. Never quarantine this mark.
+- The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`), `outside_backups` (default `false`), and `identities` (each vault's identity; an entry that does not read is absent, and that vault's identity is read again from its store). A newer or unreadable body uses the defaults and no identity. Never quarantine this mark.
 - For other records, invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
 
 **Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
@@ -49,7 +49,7 @@ Titles: `# Upriv settings of this data folder.` (`settings.toml`), `# Upriv sett
 - A missing number reads as 1. A number no Upriv writes (0, a fraction, a negative number, text) reads as 1 in a settings or records file. A proof with one does not read.
 - A number says what its file holds. A later Upriv raises it only when it writes something new into that file, and writes the lowest number that holds what the file holds.
 - An Upriv reads a number up to its own. It stops reading at a higher number and protects the file from writes, renames, moves, quarantine and deletion (`file_too_new`), and every save checks its file's number first, under the file's lock where it has one.
-- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv`. Both overwrite modes cover those files in full. The list file and outside backups remain protected.
+- Only an explicit Delete data folder may remove newer files inside the chosen `.upriv` and its vaults' zips in `upriv-backups/` beside it. Both overwrite modes cover those files in full. The list file and outside backups remain protected.
 - A newer file stops only what needs it, and the UI says "Needs a newer Upriv".
 - The store has one number, the header's, raised first. The index files, the key copies, and `positions.json` carry it, and every AAD binds it under the header's names. Another store file whose number is not its header's is damage.
 - A file keeps its name, its syntax, and the place of its number; a change of syntax takes a new file name.

@@ -388,7 +388,7 @@ export function usePickFolder() {
  * folder, and where the Data folder choice keeps `vaultId`'s backups (every
  * vault's, for `null`). `null` until the data folder in use answers.
  */
-export function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
+function useFixedFolders(here: HereDevice | null, vaultId: string | null) {
   const dataFolderPath = useDataFolderPath(useDataFolderService(), useTranslation().locale);
   if (!here || !dataFolderPath) return { beside: null, dataFolderBackups: null };
   return {

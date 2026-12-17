@@ -174,7 +174,7 @@ describe("applyEmbeddedVaultSettings", () => {
       source: "import" as const,
       importKind: "backup" as const,
       importFileName: "20260528120000",
-      importFilePath: "vaults/notes/backups/20260528120000",
+      importFilePath: "backup:notes/20260528120000",
       displayName: "Notes backup",
     };
     const next = applyEmbeddedVaultSettings(

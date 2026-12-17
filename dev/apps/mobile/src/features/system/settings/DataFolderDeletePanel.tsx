@@ -20,7 +20,7 @@ interface DataFolderDeletePanelProps {
   initial?: StagedDataFolderDelete | null;
   /** On Android, every data folder delete waits while any vault or work is active. */
   canDelete: boolean;
-  /** True while Export a copy is running. */
+  /** True while a data folder export is running. */
   dataFolderExporting: boolean;
   /** True when the list draft already switches away from the active data folder. */
   selectionSwitching?: boolean;

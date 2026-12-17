@@ -168,7 +168,6 @@ describe("buildSystemInfoSections", () => {
         snapshot({
           root: {
             status: "needs_setup",
-            defaultDataFolderAnchor: "/app",
             distribution: "dev",
             ended: [],
             fileNotices: [],
@@ -284,7 +283,6 @@ describe("buildSystemInfoSections", () => {
         snapshot({
           root: {
             status: "needs_setup",
-            defaultDataFolderAnchor: "/app",
             distribution: "dev",
             ended: [],
             fileNotices: [],

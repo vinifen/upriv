@@ -38,16 +38,16 @@ platform/desktop/
 
 ### Where Default is
 
-| Launch                           | `UPRIV_DISTRIBUTION` | App home                         | Default          |
-| -------------------------------- | -------------------- | -------------------------------- | ---------------- |
-| Unpackaged Electron              | `dev`                | `upriv/dev/`                     | Same as app home |
-| Packaged AppImage / portable exe | `portable`           | Beside the downloaded file / exe | Same as app home |
-| Packaged `.deb` / NSIS / system  | `installed`          | User data dir                    | Same as app home |
-| Daemon without Electron env      | inferred             | writable exe dir or user data    | Same as app home |
+| Launch                           | `UPRIV_DISTRIBUTION` | App home                         | Default                                         |
+| -------------------------------- | -------------------- | -------------------------------- | ----------------------------------------------- |
+| Unpackaged Electron              | `dev`                | `upriv/dev/`                     | `.upriv` in the app home, else its Upriv folder |
+| Packaged AppImage / portable exe | `portable`           | Beside the downloaded file / exe | `.upriv` in the app home, else its Upriv folder |
+| Packaged `.deb` / NSIS / system  | `installed`          | User data dir                    | `.upriv` in the app home, else its Upriv folder |
+| Daemon without Electron env      | inferred             | writable exe dir or user data    | `.upriv` in the app home, else its Upriv folder |
 
-The app home holds the data folder list (`.upriv-data-folders.toml`), every device's group. A device with no group uses Default, so a portable copy opens the data folder beside it on any machine. A Windows NSIS install is **installed** even when its folder is writable, so `.upriv` is not created inside the directory the uninstaller deletes.
+The app home holds the data folder list (`.upriv-data-folders.toml`), every device's group. A device with no group uses Default, so a portable copy opens the data folder beside it on any machine. A Windows NSIS install is **installed** even when its folder is writable, so no data folder is created inside the directory the uninstaller deletes; one a portable copy left there moves, with its backups, into the Upriv folder of the user data dir at launch.
 
-**Strict vs loose:** Electron always sets `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` when unpackaged or packaged, so Default is that exact folder — a sibling folder with `.upriv` next to the AppImage is **not** picked up; add it as a row of the list instead. The upward walk (`discover_data_folder_upward`) is the fallback only when the env is absent.
+**Strict vs loose:** Electron always sets `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` when unpackaged or packaged, so Default is in that exact folder (its `.upriv`, else its Upriv folder's) — a `.upriv` in any other folder next to the AppImage is **not** picked up; add it as a row of the list instead. The upward walk (`discover_data_folder_upward`) is the fallback only when the env is absent.
 
 ### RPC naming convention
 

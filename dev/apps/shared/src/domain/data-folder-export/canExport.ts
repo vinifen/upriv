@@ -4,7 +4,7 @@ import type { VaultPipelineListStatus, VaultRow } from "../vault/types";
 import { exportFolderIssue, type ExportFolderIssue } from "../export-folder";
 import { dataFolderZipNameFromInput, dataFolderZipNameIssue } from "./zipName";
 
-/** Export a copy while its zip is written: bytes of the data folder done of the total. */
+/** Export data folder while its zip is written: bytes of the data folder done of the total. */
 export const DATA_FOLDER_EXPORT_PROGRESS_COPY: JobProgressCopy = {
   measuring: "modal.data_folder_export.measuring",
   copying: "modal.data_folder_export.progress",
@@ -12,9 +12,10 @@ export const DATA_FOLDER_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 };
 
 /**
- * Export data folder copies every vault, so each one must be closed or in
- * recovery with no work running on it, and no open, close, create, or import
- * may be on its way. Core refuses the rest (`data_folder_export_busy`).
+ * An export of the data folder in use (every export on a phone) copies the
+ * vaults this process works on, so each one must be closed or in recovery
+ * with no work running on it, and no open, close, create, or import may be on
+ * its way. Core refuses the rest (`data_folder_export_busy`).
  */
 export function dataFolderCanExport(
   vaults: readonly VaultRow[],
@@ -77,13 +78,13 @@ export function dataFolderCanDeleteInUse(
   return dataFolderCanExport(vaults, pipeline);
 }
 
-/** The step Export a copy still needs, first one first. */
+/** The step a data folder's Export panel still needs, first one first. */
 export type DataFolderExportPending = ExportFolderIssue | "name";
 
 /**
- * What the chosen Export a copy still needs before Export can run. While it is
- * not `null` the option carries the attention border and Export stays off.
- * `typedName` is the name field as typed.
+ * What a data folder's Export panel still needs before its Export can run.
+ * While it is not `null` Export stays off. `typedName` is the name field as
+ * typed.
  */
 export function dataFolderExportPending(
   destDir: string | null,

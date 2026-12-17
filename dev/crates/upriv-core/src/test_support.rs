@@ -315,3 +315,28 @@ pub fn backup_rows(config: &mut crate::config::VaultConfig, folders: &[&Path]) {
         },
     );
 }
+
+/// Rewrite the backup zip at `zip` so its `.upriv-meta/backup.json` says a
+/// newer Upriv wrote it; every other entry stays as it is.
+pub fn make_backup_too_new(zip: &Path) {
+    use std::io::Write;
+    let meta = ".upriv-meta/backup.json";
+    let mut archive = zip::ZipArchive::new(crate::host_fs::File::open(zip).unwrap()).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for at in 0..archive.len() {
+        let entry = archive.by_index_raw(at).unwrap();
+        if entry.name() == meta {
+            drop(entry);
+            let options = zip::write::FileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            out.start_file(meta, options).unwrap();
+            out.write_all(br#"{"format_version":2,"written_at":"2026-12-07T12:00:00.000Z"}"#)
+                .unwrap();
+        } else {
+            out.raw_copy_file(entry).unwrap();
+        }
+    }
+    let bytes = out.finish().unwrap().into_inner();
+    drop(archive);
+    crate::host_fs::write(zip, &bytes).unwrap();
+}

@@ -1,6 +1,12 @@
 import { isPhoneSystem, type DeviceSystem } from "../device";
 import { joinFolder } from "./paths";
-import { NOTHING_SELECTED, UNLOCKED_CONTAINER, type DeviceGroup, type Selection } from "./types";
+import {
+  NOTHING_SELECTED,
+  SHARED_BACKUPS_CONTAINER,
+  UNLOCKED_CONTAINER,
+  type DeviceGroup,
+  type Selection,
+} from "./types";
 
 /** Beside the data folder: the `upriv-unlocked` folder inside it, as `system` writes paths. */
 export function besideFolder(system: DeviceSystem, dataFolder: string): string {
@@ -9,16 +15,16 @@ export function besideFolder(system: DeviceSystem, dataFolder: string): string {
 
 /**
  * Where the Data folder choice keeps backups, as `system` writes paths: the
- * vault's `.upriv/vaults/<id>/backups`, or `.upriv/vaults`, which holds every
- * vault's, for the app's list and a vault being created.
+ * vault's `upriv-backups/<id>` beside `.upriv`, or `upriv-backups`, which
+ * holds every vault's, for the app's list and a vault being created.
  */
 export function dataFolderBackupsFolder(
   system: DeviceSystem,
   dataFolder: string,
   vaultId: string | null,
 ): string {
-  const vaults = joinFolder(system, joinFolder(system, dataFolder, ".upriv"), "vaults");
-  return vaultId ? joinFolder(system, joinFolder(system, vaults, vaultId), "backups") : vaults;
+  const container = joinFolder(system, dataFolder, SHARED_BACKUPS_CONTAINER);
+  return vaultId ? joinFolder(system, container, vaultId) : container;
 }
 
 /**
@@ -46,6 +52,16 @@ export function selectionFolder<F extends string>(
  */
 export function appUnlockedFixedFolders(system: DeviceSystem, dataFolder: string | null): string[] {
   return dataFolder ? [dataFolder, besideFolder(system, dataFolder)] : [];
+}
+
+/**
+ * The folders the app backup list's fixed choice names here (core
+ * `app_fixed_backup_folders`): the data folder in use, whose
+ * `upriv-backups` holds each vault's zips, and that folder, where a row
+ * would write beside them. None while the data folder is not known.
+ */
+export function appBackupFixedFolders(system: DeviceSystem, dataFolder: string | null): string[] {
+  return dataFolder ? [dataFolder, dataFolderBackupsFolder(system, dataFolder, null)] : [];
 }
 
 /**

@@ -23,6 +23,7 @@ export {
   useDataFolderExportJob,
   type DataFolderExportJob,
   type DataFolderExportJobEvents,
+  type DataFolderExportWritten,
 } from "./useDataFolderExportJob";
 export { JOB_PROGRESS_POLL_MS, useJobProgress, type JobTrack } from "./useJobProgress";
 export {

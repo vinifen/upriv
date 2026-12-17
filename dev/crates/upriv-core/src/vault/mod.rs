@@ -89,7 +89,9 @@ pub use data_folder_delete::{
     data_folder_backup_trees, data_folder_delete_probe, delete_data_folder,
     DataFolderDeleteOutcome, DataFolderDeleteProbe,
 };
-pub use data_folder_export::{export_data_folder, DataFolderExport};
+#[cfg(test)]
+pub(crate) use data_folder_export::export_data_folder_at;
+pub use data_folder_export::{export_data_folder, DataFolderExport, DataFolderExportInclude};
 pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
 pub use embedded_settings::EmbeddedVaultSettings;
 pub use erase::DeleteMode;
@@ -628,10 +630,20 @@ pub fn vault_disk_usage(root: &DataFolder, vault_id: &str) -> Result<VaultDiskUs
     })
 }
 
-/// The bytes of every file in the data folder's `.upriv`, for Info: links are
-/// not followed, and file contents are not read. See [`sum_regular_file_bytes`].
+/// The bytes of every file in the data folder's `.upriv` and in the
+/// `upriv-backups/` beside it, for Info: links are not followed, and file
+/// contents are not read. A missing `upriv-backups/` counts 0. See
+/// [`sum_regular_file_bytes`].
 pub fn data_folder_size(root: &DataFolder) -> Result<u64> {
-    sum_regular_file_bytes(&root.upriv_dir())
+    let upriv = sum_regular_file_bytes(&root.upriv_dir())?;
+    let container = root.backups_container();
+    let backups = match crate::host_fs::symlink_metadata(&container) {
+        Ok(meta) if meta.host_is_dir() => sum_regular_file_bytes(&container)?,
+        Ok(_) => 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(upriv + backups)
 }
 
 /// The files of the data folder that did not parse and were renamed aside
@@ -895,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn the_data_folder_size_counts_every_file_of_upriv_and_follows_no_link() {
+    fn the_data_folder_size_counts_upriv_and_the_backups_beside_it_and_follows_no_link() {
         let (tmp, root) = data_folder_with(&[]);
         let before = data_folder_size(&root).unwrap();
         assert!(before > 0, "settings.toml is in it");
@@ -908,11 +920,14 @@ mod tests {
         .unwrap();
         crate::host_fs::create_dir_all(upriv.join("logs")).unwrap();
         crate::host_fs::write(upriv.join("logs").join("one.log"), vec![2u8; 40]).unwrap();
-        // Beside `.upriv`, not in it.
+        // The backups beside `.upriv` count; nothing else beside it does.
+        let backups = root.backups_dir("a").unwrap();
+        crate::host_fs::create_dir_all(backups.join("saves")).unwrap();
+        crate::host_fs::write(backups.join("saves").join("b.zip"), vec![4u8; 70]).unwrap();
         crate::host_fs::write(tmp.path().join("outside.bin"), vec![3u8; 9_000]).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(tmp.path().join("outside.bin"), upriv.join("link.bin")).unwrap();
-        assert_eq!(data_folder_size(&root).unwrap(), before + 300 + 40);
+        assert_eq!(data_folder_size(&root).unwrap(), before + 300 + 40 + 70);
 
         crate::host_fs::remove_dir_all(&upriv).unwrap();
         assert!(data_folder_size(&root).is_err(), "a folder gone is no size");
@@ -1547,5 +1562,46 @@ mode = "encrypted"
         let state = crate::runtime_state::load_runtime_state(&root).unwrap();
         assert!(state.vaults.contains_key("work-notes"));
         assert!(!state.vaults.contains_key("notes"));
+    }
+
+    #[test]
+    fn a_folder_renamed_outside_upriv_takes_its_backups_along_unless_its_new_id_has_some() {
+        let (_tmp, root) = data_folder_with(&[]);
+        for (id, name) in [("notes", "My Notes"), ("diary", "Diary")] {
+            create_vault(&root, sample_config(id, name), b"pass-word-ok", FAST_KDF).unwrap();
+            let backups = root.backups_dir(id).unwrap();
+            crate::host_fs::create_dir_all(&backups).unwrap();
+            crate::host_fs::write(backups.join(format!("{id}.zip")), id).unwrap();
+        }
+        let theirs = root.backups_dir("travel").unwrap();
+        crate::host_fs::create_dir_all(&theirs).unwrap();
+        std::fs::rename(
+            root.vault_dir("notes").unwrap(),
+            root.vaults_dir().join("Work Notes"),
+        )
+        .unwrap();
+        std::fs::rename(
+            root.vault_dir("diary").unwrap(),
+            root.vaults_dir().join("travel"),
+        )
+        .unwrap();
+        let listed = list_vaults(&root).unwrap();
+        let mut ids: Vec<&str> = listed.iter().map(|item| item.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["travel", "work-notes"]);
+
+        let moved = root.backups_dir("work-notes").unwrap();
+        assert_eq!(
+            crate::host_fs::read(moved.join("notes.zip")).unwrap(),
+            b"notes"
+        );
+        assert!(!root.backups_dir("notes").unwrap().exists());
+        // `travel` already had a folder there: both stay as they are.
+        assert!(root
+            .backups_dir("diary")
+            .unwrap()
+            .join("diary.zip")
+            .is_file());
+        assert_eq!(crate::host_fs::read_dir(&theirs).unwrap().count(), 0);
     }
 }

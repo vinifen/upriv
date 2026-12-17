@@ -12,6 +12,7 @@ use crate::host_fs::HostFsQuery;
 mod distribution;
 pub(crate) mod fs_env;
 mod init;
+mod landing;
 mod relocate;
 pub(crate) mod reserved;
 mod resolve;
@@ -29,6 +30,10 @@ pub use init::{
     initialize_data_folder, initialize_data_folder_with_bootstrap, inspect_data_folder_at,
     open_or_initialize_data_folder, validate_data_folder, DataFolderBootstrapPrefs,
     DataFolderContent, OpenedDataFolder,
+};
+pub use landing::{folder_name, is_upriv_name, land, LandError, LandMode, Landing, UPRIV_FOLDER};
+pub(crate) use landing::{
+    is_upriv_readme, upriv_readme_bytes, write_upriv_readme, UPRIV_README_NAME,
 };
 pub use relocate::{copy_data_folder_into, relocate_upriv_dir, UprivDirRelocate};
 pub use reserved::is_content_uri;
@@ -50,6 +55,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::error::{Result, UprivError};
+use crate::folder_list::SHARED_BACKUPS_CONTAINER;
 
 #[cfg(test)]
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -94,6 +100,7 @@ pub const DATA_FOLDER_SETTINGS_REL: &str = ".upriv/settings.toml";
 const UPRIV_DIR_REL: &str = ".upriv";
 const SETTINGS_REL: &str = DATA_FOLDER_SETTINGS_REL;
 const VAULTS_DIR_REL: &str = ".upriv/vaults";
+const VAULTS_DIR_NAME: &str = "vaults";
 const STATE_FILE_REL: &str = ".upriv/state.json";
 const LOGS_DIR_REL: &str = ".upriv/logs";
 const RUNTIME_DIR_REL: &str = ".upriv/runtime";
@@ -929,6 +936,36 @@ impl DataFolder {
             .join(RUNTIME_DIR_REL)
             .join(format!("{}.lock", vault_id_component(vault_id)?)))
     }
+
+    /// `upriv-backups/` beside `.upriv`: one folder per vault, made with its
+    /// first zip.
+    pub fn backups_container(&self) -> PathBuf {
+        self.root.join(SHARED_BACKUPS_CONTAINER)
+    }
+
+    /// `upriv-backups/<id>/`: where the vault's backups go in the Data
+    /// folder choice of its backup list, with their `saves/`.
+    pub fn backups_dir(&self, vault_id: &str) -> Result<PathBuf> {
+        Ok(self.backups_container().join(vault_id_component(vault_id)?))
+    }
+}
+
+/// [`DataFolder::backups_dir`] of the vault whose folder is `vault_dir`, for
+/// code that holds only that folder: `<data folder>/upriv-backups/<id>/` for
+/// `<data folder>/.upriv/vaults/<id>/`. A folder outside that layout keeps
+/// them beside itself, so nothing reaches above it.
+pub fn data_folder_backups_of(vault_dir: &Path) -> PathBuf {
+    let id = vault_dir.file_name().unwrap_or_default();
+    let vaults = vault_dir.parent();
+    let upriv = vaults
+        .filter(|vaults| vaults.file_name() == Some(std::ffi::OsStr::new(VAULTS_DIR_NAME)))
+        .and_then(Path::parent)
+        .filter(|upriv| upriv.file_name() == Some(std::ffi::OsStr::new(UPRIV_DIR_REL)));
+    let root = match upriv.and_then(Path::parent) {
+        Some(root) => root,
+        None => vaults.unwrap_or(vault_dir),
+    };
+    root.join(SHARED_BACKUPS_CONTAINER).join(id)
 }
 
 /// Reject `..`, empty, separators, Windows reserved names / illegal chars, and controls

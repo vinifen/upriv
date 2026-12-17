@@ -11,17 +11,12 @@ use std::time::Duration;
 
 use crate::config::{load_app_settings_at, load_vault_config};
 use crate::device::{this_device, DeviceSystem};
-use crate::folder_list::backup::{
-    self, AppBackupFolders, BackupPlace, VaultBackupChoice, DATA_FOLDER_BACKUPS_DIR,
-};
+use crate::folder_list::backup::{self, AppBackupFolders, BackupPlace, VaultBackupChoice};
 use crate::folder_list::{path_issue, DeviceGroups, ListKind};
 use crate::folder_probe::{probe_writable, room_for, within_limit, FolderState};
 use crate::paths::DataFolder;
 
 use super::persistence::load_vault_persistence;
-
-/// `backups/` of a vault folder in the data folder.
-pub(super) const BACKUPS_DIR: &str = DATA_FOLDER_BACKUPS_DIR;
 
 /// The lists that decide where a vault's backups go. A file that cannot be
 /// read means the data folder, the one place that always exists.
@@ -118,7 +113,8 @@ fn wrote_here(vault_dir: &Path, dir: &Path) -> bool {
 
 /// Whether `target` can take a zip of `needed` bytes now, within `limit`. The
 /// folder of a row is never made; the vault's folder in it is made by the
-/// write.
+/// write, as `upriv-backups/<id>/` is beside the data folder's `.upriv`:
+/// until it is there, the folder that will hold it is checked.
 pub(super) fn check_target(
     vault_dir: &Path,
     target: &BackupTarget,
@@ -133,10 +129,10 @@ pub(super) fn check_target(
         return FolderState::Refused;
     }
     let dir = target.dir.clone();
-    let base = target
-        .place
-        .row_folder()
-        .unwrap_or_else(|| vault_dir.to_path_buf());
+    let base = target.place.row_folder().unwrap_or_else(|| {
+        // The folder that holds `.upriv`, where `upriv-backups/` is made.
+        dir.ancestors().nth(2).unwrap_or(&dir).to_path_buf()
+    });
     let away_if_missing = !target.is_data_folder() && wrote_here(vault_dir, &dir);
     let recorded = load_vault_persistence(vault_dir)
         .ok()

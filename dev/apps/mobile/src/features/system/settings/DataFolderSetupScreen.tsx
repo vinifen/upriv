@@ -293,7 +293,7 @@ export function DataFolderSetupScreen({
           busy={busy}
           blocked={continueBlocked}
           confirmOpen={confirmOpen}
-          noteKeys={hasStagedDeletes ? [] : list.gate.confirmNotes}
+          notes={hasStagedDeletes ? [] : list.gate.confirmNotes}
           extraNotes={
             hasStagedDeletes
               ? [

@@ -78,14 +78,14 @@ export function isAbsoluteOsFilesystemPath(path: string): boolean {
 const PHONE_STORAGE_VOLUMES = new Set(["primary", "home"]);
 
 /**
- * A folder as a list shows it. A phone's storage-access tree reads as where
- * it is: its folder in the phone's own storage (`Documents/Upriv`), or on
- * another volume, such as a memory card, that volume's id first
+ * A folder as a list shows it. A phone's storage-access folder reads as
+ * where it is: its folder in the phone's own storage (`Download/Upriv`), or
+ * on another volume, such as a memory card, that volume's id first
  * (`1234-5678/Upriv`). Any other path shows as typed.
  */
 export function folderShownName(path: string): string {
   const trimmed = path.trim();
-  const id = contentTreeId(trimmed);
+  const id = contentFolderId(trimmed);
   if (id === null) return trimmed;
   const colon = id.indexOf(":");
   const volume = colon < 0 ? id : id.slice(0, colon);
@@ -94,14 +94,32 @@ export function folderShownName(path: string): string {
   return PHONE_STORAGE_VOLUMES.has(volume) ? folder : `${volume}/${folder}`;
 }
 
-/** The decoded document id a tree address names (`primary:Documents/Upriv`), or `null`. */
-function contentTreeId(uri: string): string | null {
-  if (!isContentUri(uri)) return null;
-  const marker = "/tree/";
-  const start = uri.indexOf(marker);
-  if (start < 0) return null;
-  const raw = uri.slice(start + marker.length).split("/")[0] ?? "";
-  return raw ? percentDecoded(raw) : null;
+/**
+ * The decoded id of the folder a storage-access address names
+ * (`primary:Download/Upriv`): its document id, else its tree id. `null` for
+ * any other path.
+ */
+function contentFolderId(uri: string): string | null {
+  return contentFolder(uri)?.id ?? null;
+}
+
+/**
+ * A storage-access address taken apart: its decoded authority, and the id
+ * of the folder it names, its document id when it has one
+ * (`…/tree/<tree id>/document/<document id>`), else its tree id. Split
+ * before decoding: an id escapes its own `/`.
+ */
+function contentFolder(uri: string): { authority: string; id: string } | null {
+  const trimmed = uri.trim();
+  if (!isContentUri(trimmed)) return null;
+  const rest = trimmed.slice("content://".length);
+  const treeAt = rest.indexOf("/tree/");
+  if (treeAt < 0) return null;
+  const tree = rest.slice(treeAt + "/tree/".length);
+  const documentAt = tree.indexOf("/document/");
+  const raw = documentAt < 0 ? tree : tree.slice(documentAt + "/document/".length);
+  if (!raw) return null;
+  return { authority: percentDecoded(rest.slice(0, treeAt)), id: percentDecoded(raw) };
 }
 
 /** `upriv-backups`, or a vault's own `upriv-<folder id>-backups`. */
@@ -198,18 +216,18 @@ function windowsParts(path: string): PathParts | null {
   };
 }
 
-/** `content://<authority>/tree/<volume>:<path>`, compared on its decoded volume and path. */
+/**
+ * A storage-access folder, `content://<authority>/tree/<volume>:<path>` or a
+ * folder inside such a tree (`…/document/<volume>:<path>`), compared on the
+ * decoded volume and path of the folder it names.
+ */
 function treeParts(path: string): PathParts | null {
-  if (!isContentUri(path)) return null;
-  const decoded = percentDecoded(path);
-  const rest = decoded.slice("content://".length);
-  const treeAt = rest.indexOf("/tree/");
-  if (treeAt < 0) return null;
-  const authority = rest.slice(0, treeAt);
-  const tree = rest.slice(treeAt + "/tree/".length);
-  const colon = tree.indexOf(":");
-  const volume = colon < 0 ? tree : tree.slice(0, colon);
-  const inside = colon < 0 ? "" : tree.slice(colon + 1);
+  const folder = contentFolder(path);
+  if (!folder) return null;
+  const { authority, id } = folder;
+  const colon = id.indexOf(":");
+  const volume = colon < 0 ? id : id.slice(0, colon);
+  const inside = colon < 0 ? "" : id.slice(colon + 1);
   if (!authority || !volume) return null;
   return { root: `${authority}/${volume}`, segments: splitSegments(inside, /\//, false) };
 }

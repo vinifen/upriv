@@ -117,8 +117,8 @@ pub(crate) use unclaimed::{
     unclaimed_dir, unclaimed_disk_bytes,
 };
 pub(crate) use unlock::{
-    key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, OpenedHeader,
-    PendingChange, PendingSide, Unlock,
+    key_copy_opens, newest_key_copy, open_index_under, restore_header, unlock, vault_identity,
+    OpenedHeader, PendingChange, PendingSide, Unlock,
 };
 
 pub(crate) use tree::require_parent_dir;

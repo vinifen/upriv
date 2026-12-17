@@ -1,7 +1,8 @@
 import { useId } from "react";
 import { ExportFolderField } from "@/components/ExportFolderField";
+import { Icon } from "@/components/icons";
 import { SettingsField, settingsControlClass } from "@/components/settings";
-import { JobProgressBar, SwitchRow } from "@/components/ui";
+import { Button, JobProgressBar, JobStopButton, SwitchRow } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
@@ -10,53 +11,92 @@ import {
   dataFolderZipNameIssue,
   dataFolderZipNameIssueI18nKey,
   fileNameOfPath,
+  type DataFolderExportTarget,
 } from "@upriv/shared";
 import type {
   DataFolderExportControls,
   DataFolderExportDestination,
 } from "./dataFolderExportTypes";
-import { startDataFolderExport } from "./startDataFolderExport";
+import { dataFolderExportReady, startDataFolderExport } from "./startDataFolderExport";
 
 interface DataFolderExportPanelProps {
   controls: DataFolderExportControls;
   destination: DataFolderExportDestination;
+  /** The choice of the data folder list whose data folder this panel copies. */
+  target: DataFolderExportTarget;
+  /** Other work of the window runs (Apply, a data folder delete): Export waits. */
+  blocked: boolean;
+  onClose: () => void;
 }
 
 /**
- * Body of the Export a copy option in Data folder: what the zip is called and
- * where it goes, then the running copy, and a saved line once this window saw
- * the zip written. The window footer starts and stops it.
+ * Export, inside a data folder choice's card (its ⋯ menu): what the zip is
+ * called, where it goes, and what it holds, then the running copy with Stop
+ * export, and a saved line once this window saw the zip written.
  */
-export function DataFolderExportPanel({ controls, destination }: DataFolderExportPanelProps) {
-  const { job, written } = controls;
+export function DataFolderExportPanel({
+  controls,
+  destination,
+  target,
+  blocked,
+  onClose,
+}: DataFolderExportPanelProps) {
+  const { job, written, onStop } = controls;
   const { t } = useTranslation();
   const nameId = useId();
+  const running = job !== null && job.target.row === target.row;
+  const ready = !blocked && dataFolderExportReady(controls, destination, target);
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
+  const saved = written !== null && written.target.row === target.row ? written : null;
+  const start = () => {
+    if (ready) startDataFolderExport(controls, destination, target);
+  };
 
   /** Enter in the name: on to the folder while it is missing, then Export. */
   const nameEntered = () => {
     if (nameIssue) return;
     if (destination.folder.chooseIfMissing()) return;
-    startDataFolderExport(controls, destination);
+    start();
   };
 
   return (
-    <div className="space-y-3">
+    <div className="mt-3 space-y-3 border-t border-outline-variant pt-3">
+      <div className="flex items-center gap-2 text-on-surface">
+        <Icon name="download" size={15} className="shrink-0 text-on-surface-variant" aria-hidden />
+        <h4 className="text-sm font-medium leading-snug">{t("modal.data_folder_export.action")}</h4>
+      </div>
       <p className="text-xs leading-relaxed text-on-surface-variant">
-        {t("modal.data_folder_export.hold_note")}
+        {t("modal.data_folder_export.body")}
       </p>
-      {job ? (
+      <p className="text-xs leading-relaxed text-on-surface-variant">
+        {t(
+          target.inUse
+            ? "modal.data_folder_export.hold_note"
+            : "modal.data_folder_export.hold_note_other",
+        )}
+      </p>
+      {running ? (
         <div className="space-y-2">
           <JobProgressBar
             progress={job.progress}
             startedAt={job.startedAt}
-            label={t("modal.data_folder_export.title")}
+            label={t("modal.data_folder_export.action")}
             copy={DATA_FOLDER_EXPORT_PROGRESS_COPY}
           />
           <p className="text-xs leading-relaxed text-on-surface-variant">
             {t("modal.data_folder_export.background_note")}
           </p>
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <JobStopButton
+              size="sm"
+              stoppingSince={job.stoppingSince}
+              stoppable={job.progress?.stoppable ?? true}
+              onStop={onStop}
+              label={t("modal.data_folder_export.stop")}
+              stoppingLabel={t("modal.data_folder_export.stopping")}
+            />
+          </div>
         </div>
       ) : (
         <>
@@ -97,18 +137,25 @@ export function DataFolderExportPanel({ controls, destination }: DataFolderExpor
             label={t("modal.data_folder_export.include_backups")}
             hint={t("modal.data_folder_export.include_backups_help")}
           />
-          {controls.outsideBackups > 0 ? (
-            <p className="text-xs leading-relaxed text-on-surface-variant">
-              {t("modal.data_folder_export.outside_backups", {
-                count: String(controls.outsideBackups),
-              })}
-            </p>
-          ) : null}
-          {written ? (
+          <SwitchRow
+            checked={destination.includeLogs}
+            onChange={destination.setIncludeLogs}
+            label={t("modal.data_folder_export.include_logs")}
+            hint={t("modal.data_folder_export.include_logs_help")}
+          />
+          {saved ? (
             <p className="text-sm text-vault-open" role="status">
-              {t("modal.data_folder_export.done", { name: fileNameOfPath(written.path) })}
+              {t("modal.data_folder_export.done", { name: fileNameOfPath(saved.path) })}
             </p>
           ) : null}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              {t("action.cancel")}
+            </Button>
+            <Button variant="primary" size="sm" disabled={!ready} onClick={start}>
+              {t("modal.data_folder_export.confirm")}
+            </Button>
+          </div>
         </>
       )}
     </div>

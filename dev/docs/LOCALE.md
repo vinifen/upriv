@@ -31,6 +31,10 @@ dev/apps/shared/locales/
 
 Electron main does not load these files. Its one dialog, the quit prompt while a vault is unlocked, carries the text of `warning.vault_unlocked_on_exit*` in `apps/electron/src/quitCopy.ts`, and `quitCopy.test.ts` fails when that text differs from any locale file.
 
+### The product name
+
+Upriv is a name: no locale translates it, and every text writes it Upriv (capital U, the rest lowercase). Lowercase `upriv` appears only inside technical names (`.upriv`, `upriv-unlocked`, `upriv-backups`, `com.upriv.*`), which every locale keeps as they are.
+
 ### Key naming
 
 - Dot-separated, lowercase: `vault.status.unlocked`, `action.lock`, `modal.backup.title`

@@ -181,28 +181,28 @@ describe("createVaultChoosesStoreSettings", () => {
         source: "import",
         importKind: "backup",
         importFileName: "20260528120000-cold-storage.zip",
-        importFilePath: "vaults/cold-storage/backups/20260528120000-cold-storage.zip",
+        importFilePath: "backup:cold-storage/20260528120000-cold-storage.zip",
       }),
     ).toBe(false);
     expect(
       createVaultChoosesStoreSettings({
         source: "import",
         importFileName: "Notes.7z",
-        importFilePath: "vaults/cold-storage/backups/Notes.7z",
+        importFilePath: "backup:cold-storage/Notes.7z",
       }),
     ).toBe(true);
     expect(
       createVaultChoosesStoreSettings({
         source: "import",
         importFileName: "Notes.7z",
-        importFilePath: "vaults/notes/backups/Notes.7z",
+        importFilePath: "backup:notes/Notes.7z",
       }),
     ).toBe(true);
     expect(
       createVaultChoosesStoreSettings({
         source: "import",
         importFileName: "Notes.zip",
-        importFilePath: "vaults/notes/backups/Notes.zip",
+        importFilePath: "backup:notes/Notes.zip",
         zipLayout: "files",
       }),
     ).toBe(true);

@@ -73,13 +73,14 @@ export {
 } from "./changes";
 export { encryptedFolderOn, encryptedFolderUnchosen } from "./unlocked";
 export {
+  appBackupFixedFolders,
   appUnlockedFixedFolders,
   besideFolder,
   dataFolderBackupsFolder,
   dataFolderFixedFolders,
   selectionFolder,
 } from "./fixed";
-export type { RowProblem } from "./changes";
+export type { LandsAt, RowProblem } from "./changes";
 export {
   parseChoiceName,
   parseFolderState,
@@ -89,9 +90,16 @@ export {
   uniqueSwitches,
 } from "./switches";
 export type { ChoiceName, FolderState, FolderSwitch, SwitchList } from "./switches";
-export { parseDataFolderStatus, parseFolderStatus } from "./status";
+export {
+  PHONE_DEFAULT_DATA_FOLDER,
+  UPRIV_FOLDER_NAME,
+  landedFolderShown,
+  parseDataFolderStatus,
+  parseFolderStatus,
+} from "./status";
 export type {
   DataFolderContent,
+  DataFolderLanding,
   DataFolderStatus,
   FolderStatus,
   FolderStatusDetails,

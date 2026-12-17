@@ -136,7 +136,7 @@ encrypted / plain_text:
 | 4 | Plaintext temp when exporting `.7z` | Pack in process with `sevenz-rust2`; never stage a decrypted tree |
 | 5 | Swap/hibernation | **Minimize** swap of sensitive buffers (`mlock`, RAM buffers); do not promise 100% on all OSes |
 | 6 | External apps (Word, etc.) | An encrypted vault's unlocked folder switch decides. Off keeps the files in Upriv. On is a folder on this computer, and apps that can see that path can read the files |
-| 7 | Encrypted traces on SSD | Ciphertext in `store/` / `backups/`; `plain_text` wipe is best-effort on flash |
+| 7 | Encrypted traces on SSD | Ciphertext in `store/` / `upriv-backups/`; `plain_text` wipe is best-effort on flash |
 | 8 | Two PCs on same HD | `runtime/<id>.lock` + warning; simultaneous use remains user responsibility |
 | 9 | `plain_text` mode | Strong UI warning; wipe on close (documented SSD limits) |
 | 10 | Custom crypto | Standard primitives (Argon2id + AEAD); universality/portability via **`.7z`** |
@@ -161,7 +161,7 @@ encrypted / plain_text:
 ### UC-1 — Portable on an external HD (no install)
 
 1. User copies the portable app to the HD root: `Upriv-<version>-portable-x64.exe` (Windows) and/or `Upriv-<version>-linux-<arch>.AppImage` (Linux) (§3.5.1).
-2. Runs it from the HD. The first run creates `.upriv/` beside the file; later runs, on this or another computer, open the same one.
+2. Runs it from the HD. The first run creates `Upriv/.upriv/` beside the file; later runs, on this or another computer, open the same one.
 3. Enters password → the vault opens in the in-app file manager, and in its unlocked folder when that is on → edits files. On Windows an exFAT or FAT drive cannot hold an encrypted vault's unlocked folder, so Upriv uses the next folder of the list that can; with none, the in-app file manager still works.
 4. **Close vault** → the session is flushed into `store/` and the unlocked folder goes away; only ciphertext persists. `.zip` / `.7z` export is a separate action.
 5. On another computer, the same data folder finds that computer's own unlocked folders and backup folders, kept per device; a computer Upriv has not seen uses the defaults.
@@ -169,7 +169,7 @@ encrypted / plain_text:
 ### UC-2 — Installed app, or a data folder elsewhere
 
 1. App installed (`.deb`, Windows setup) — the data folder is the user-data folder — or portable anywhere.
-2. **⋯ → Data folder** → add a folder to this device's list and Apply: one that already holds `.upriv/settings.toml` opens as-is; an empty one gets a new `.upriv/`. The list keeps every folder added, top first; when the selected one does not answer (a drive left unplugged at launch, or pulled while Upriv runs), Upriv opens the next one that does and says so.
+2. **⋯ → Data folder** → add a folder to this device's list and Apply: one that already holds a `.upriv/` (or a folder named Upriv holding one) opens as-is; any other gets a folder named Upriv with a new `.upriv/` in it. The list keeps every folder added, top first; when the selected one does not answer (a drive left unplugged at launch, or pulled while Upriv runs), Upriv opens the next one that does and says so.
 3. Same open/close flow.
 
 ### UC-3 — Recovery after crash
@@ -225,7 +225,7 @@ encrypted / plain_text:
 | RF-11 | **Multiple vaults** per HD: one `vaults/<id>/` folder per vault (`config.toml` + encrypted `store/`) | P1 |
 | RF-12 | **Unlocked folders** while open: `{folder}/upriv-unlocked/{display_name}/`, from a list per device: the app's (rows, then Beside the data folder) and each vault's (rows, then As System settings). A failing selection hands over to the next folder that works, with a toast. Not created at init. See `.agent/AGENT.md`. | P0 |
 | RF-12b | **Devices:** each list keeps one group per device (machine or phone, keyed by an ID derived from the OS machine ID, and shown with a data-folder nickname or a system label and stable number, followed by a short ID tag), so a data folder carried between machines finds each machine's own folders. Other devices' groups show collapsed, with Copy and text edits, only when another device has a group in that list. A group stays when its folders are deleted; Remove device takes it, and only that list's setting goes: the device keeps working with the defaults | P1 |
-| RF-12c | Desktop writers use `~` for the account home and, on Linux, `/media/~` or `/run/media/~` for the account component. The owning device resolves its own markers for use. Foreign rows remain text until explicitly copied. A marker alone grants no access. Folder names below it, nicknames and device tags can identify a person. Logs omit nicknames and OS details. Whole-folder ZIPs keep the session log directory empty and exclude their own pending operation. Existing archives and custom files can contain personal information. | P1 |
+| RF-12c | Desktop writers use `~` for the account home and, on Linux, `/media/~` or `/run/media/~` for the account component. The owning device resolves its own markers for use. Foreign rows remain text until explicitly copied. A marker alone grants no access. Folder names below it, nicknames and device tags can identify a person. Logs omit nicknames and OS details. Whole-folder ZIPs keep the session log directory empty unless Include logs is on, and exclude their own pending operation. Existing archives and custom files can contain personal information. | P1 |
 | RF-13 | Discover vaults by listing `.upriv/vaults/<id>/config.toml` | P0 |
 | RF-14 | Open/close vaults **independently** (several open at once) | P1 |
 | RF-15 | **Unique `vault_id`:** normalized slug for `vaults/<vault_id>/` and the vault folder inside an export; `display_name` for UI / export file name / the vault's folder under `upriv-unlocked/` | P0 |
@@ -375,13 +375,13 @@ For a user who does not want to install anything: one file runs Upriv, and the d
 | ID | Requirement | Priority |
 |----|-------------|----------|
 | RF-P01 | Windows ships a portable `.exe` (`Upriv-<version>-portable-x64.exe`) and Linux an AppImage (`Upriv-<version>-linux-<arch>.AppImage`). Each runs from wherever it is copied — an external HD included — with no installer and no admin rights | P0 |
-| RF-P02 | The data folder (`.upriv/`) is created beside that file on first run, or opened as-is when it is already there. Moving the drive to another computer and running the same file opens the same vaults | P0 |
-| RF-P03 | The portable `.exe` and the AppImage can sit side by side at the root of one drive and share the same `.upriv/` | P0 |
+| RF-P02 | The data folder is created on first run in a folder named Upriv beside that file (`Upriv/.upriv/`), or opened as-is when a `.upriv/` is already beside the file or in that Upriv folder. Moving the drive to another computer and running the same file opens the same vaults | P0 |
+| RF-P03 | The portable `.exe` and the AppImage can sit side by side at the root of one drive and share the same data folder | P0 |
 | RF-P04 | A folder that cannot be written (read-only drive) falls back to the user-data folder of that computer | P1 |
 | RF-P05 | The portable `.exe` carries the WinFsp installer, as the setup does; it asks only when encrypted vaults' unlocked folders are turned on, or when an encrypted vault's unlocked folder finds the driver missing | P1 |
 | RF-P06 | macOS has no portable build: the `.app` is always installed, with data under Application Support | — |
 
-The installed packages (`.deb`, Windows setup) keep the data folder in the user-data folder instead. Either kind can switch to another folder in **⋯ → Data folder**. Uninstall deletes the Windows install folder, so a `.upriv/` found there (a portable copy installed over) is moved to the user-data folder at launch. When the user-data folder already has one, both stay and a notice names the folder left behind. A move that fails keeps the install folder for that launch, warns, and runs again on the next launch.
+The installed packages (`.deb`, Windows setup) keep the data folder in the user-data folder instead. Either kind can switch to another folder in **⋯ → Data folder**. Uninstall deletes the Windows install folder, so a data folder found there (a portable copy installed over: `.upriv/` beside the program or in its Upriv folder) is moved, with its backups, to where a new install keeps it at launch: the user-data folder itself, which on Windows is named Upriv (never an Upriv folder inside it). When the user-data folder already has one, both stay and a notice names the folder left behind. A move that fails keeps the install folder for that launch, warns, and runs again on the next launch.
 
 The Linux packages run on glibc 2.28 and newer (Debian 10, Ubuntu 20.04, RHEL 8, and later). The `.deb` keeps Chromium's sandbox everywhere. The AppImage keeps it where the system lets a user create user namespaces; on Ubuntu 23.10 and later (24.04 LTS included), whose AppArmor blocks them, the AppImage runs without Chromium's sandbox, so the `.deb` is the package to install there.
 
@@ -543,25 +543,27 @@ The password string stays in the app after a successful unlock, until lock or qu
 ├── Upriv-<version>-portable-x64.exe        # portable Windows app (§3.5.1), when used
 ├── Upriv-<version>-linux-<arch>.AppImage   # portable Linux app, when used
 ├── .upriv-data-folders.toml                # the data folder list (app home), once it differs from Default
-├── upriv-unlocked/                         # unlocked folders while open (Beside the data folder)
-│   ├── .upriv-unlocked-id
-│   └── <display name>/
-└── .upriv/
-    ├── settings.toml                       # app settings (format_version = 1)
-    ├── state.json                          # open sessions (volatile)
-    ├── vault_groups.toml                   # vault list groups
-    ├── logs/                               # app logs (no vault content)
-    ├── runtime/<id>.lock                   # one open per vault
-    └── vaults/<id>/
-        ├── config.toml                     # [vault] id = folder name, display_name, …
-        ├── persistence.json                # what the last close recorded
-        ├── store/                          # ciphertext: header/, index/, data/
-        └── backups/<stamp>-<id>.zip        # Stored zip of store/ in <id>/ + .upriv-meta/ (pins in backups/saves/)
+└── Upriv/                                  # the data folder Upriv makes (a `.upriv` beside the app opens as well)
+    ├── README.md                           # what the data folder holds and how to move it
+    ├── upriv-unlocked/                     # unlocked folders while open (Beside the data folder)
+    │   ├── .upriv-unlocked-id
+    │   └── <display name>/
+    ├── upriv-backups/<id>/                 # a vault's backups: Stored zips of store/ in <id>/ + .upriv-meta/ (pins in saves/)
+    └── .upriv/
+        ├── settings.toml                   # app settings (format_version = 1)
+        ├── state.json                      # open sessions (volatile)
+        ├── vault_groups.toml               # vault list groups
+        ├── logs/                           # app logs (no vault content)
+        ├── runtime/<id>.lock               # one open per vault
+        └── vaults/<id>/
+            ├── config.toml                 # [vault] id = folder name, display_name, …
+            ├── persistence.json            # what the last close recorded
+            └── store/                      # ciphertext: header/, index/, data/
 ```
 
-**Clean data folder:** the user sees the portable app files (when used), `upriv-unlocked/` while a vault is open beside the data folder, and `.upriv/`; everything else is under `.upriv/`. Folders Upriv makes inside a folder the person added start with `upriv-` (`upriv-unlocked`, `upriv-backups`, `upriv-<id>-backups`). Passwords are never stored.
+**Clean data folder:** beside the portable app files (when used) the user sees one folder, Upriv, holding `README.md`, `.upriv/`, `upriv-backups/` once a vault has a backup there, and `upriv-unlocked/` while a vault is open beside the data folder. A folder the person picks gets its data folder in a folder named Upriv inside it (one that already holds a `.upriv` opens as it is), and Upriv never makes a folder of another name. Folders Upriv makes inside a folder the person added start with `upriv-` (`upriv-unlocked`, `upriv-backups`, `upriv-<id>-backups`). Passwords are never stored.
 
-**Desktop:** working folder = contains `.upriv/settings.toml`.
+**Desktop:** the data folder is the folder that holds `.upriv/` (a folder, or a link to one).
 
 **Android:** the data folder is identified by the **SAF URI** of its tree; app installed separately from APK.
 
@@ -598,7 +600,7 @@ The password string stays in the app after a successful unlock, until lock or qu
 | `store/` differs from the last close | `content_hash` in `persistence.json` → recovery A (RF-47–48) |
 | User ejects HD with vault open | Warning + recovery; lockfile; encrypted store preserves data |
 | Wrong password after reboot | Unlock goes through Argon2id; a wrong password does not write `store/` |
-| Corruption on close | Flush `store/` only after the index seal succeeds; optional `backups/` |
+| Corruption on close | Flush `store/` only after the index seal succeeds; optional backup zip |
 | Poorly implemented virtual unlocked folder | RF-49 + integration tests |
 | `.7z` export RAM | RF-50 (in-process pack, or fail — no plaintext temp) |
 | Swap leaks session | RF-51 (minimize; document limit) |
@@ -631,7 +633,7 @@ The password string stays in the app after a successful unlock, until lock or qu
 - Vault list UI + dark theme (RF-UI-01–10; §3.7)
 
 ### v0.2
-- Backup zips in `vaults/<id>/backups/` or a backup folder from the device's lists (`keep_last` / `keep_all`)
+- Backup zips in the data folder's `upriv-backups/<id>/` or a backup folder from the device's lists (`keep_last` / `keep_all`)
 - Per-device folder lists for the data folder, the unlocked folders, and the backup folders, with failover
 - Settings UI
 

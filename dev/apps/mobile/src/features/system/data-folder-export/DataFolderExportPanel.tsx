@@ -1,4 +1,4 @@
-import { useRef, type RefObject } from "react";
+import { useRef } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
@@ -7,10 +7,12 @@ import {
   dataFolderZipNameIssue,
   dataFolderZipNameIssueI18nKey,
   fileNameOfPath,
+  type DataFolderExportTarget,
 } from "@upriv/shared";
 import { ExportFolderField } from "@/components/ExportFolderField";
+import { Icon } from "@/components/icons";
 import { FieldHint, FieldLabel, SwitchRow, ThemedInput } from "@/components/settings";
-import { JobProgressBar } from "@/components/ui";
+import { Button, JobProgressBar, JobStopButton } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
@@ -23,26 +25,38 @@ import { dataFolderExportReady, startDataFolderExport } from "./startDataFolderE
 interface DataFolderExportPanelProps {
   controls: DataFolderExportControls;
   destination: DataFolderExportDestination;
-  nameInputRef?: RefObject<TextInput>;
+  /** The choice of the data folder list whose data folder this panel copies. */
+  target: DataFolderExportTarget;
+  /** Other work of the window runs (Apply, a data folder delete): Export waits. */
+  blocked: boolean;
+  onClose: () => void;
 }
 
 /**
- * Body of the Export a copy option in Data folder: what the zip is called and
- * where it goes, then the running copy, and a saved line once this window saw
- * the zip written. The window footer starts and stops it.
+ * Export, inside a data folder choice's card (its ⋯ menu): what the zip is
+ * called, where it goes, and what it holds, then the running copy with Stop
+ * export, and a saved line once this window saw the zip written. On a phone
+ * every export holds every vault, so its note is always the same.
  */
 export function DataFolderExportPanel({
   controls,
   destination,
-  nameInputRef,
+  target,
+  blocked,
+  onClose,
 }: DataFolderExportPanelProps) {
-  const { job, written } = controls;
+  const { job, written, onStop } = controls;
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
+  const running = job !== null && job.target.row === target.row;
+  const ready = !blocked && dataFolderExportReady(controls, destination);
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
-  const fallbackNameRef = useRef<TextInput>(null);
-  const nameRef = nameInputRef ?? fallbackNameRef;
+  const saved = written !== null && written.target.row === target.row ? written : null;
+  const nameRef = useRef<TextInput>(null);
+  const start = () => {
+    if (ready) startDataFolderExport(controls, destination, target);
+  };
 
   /** Return in the name: on to the folder picker while no folder is picked, then Export. */
   const nameEntered = () => {
@@ -51,21 +65,38 @@ export function DataFolderExportPanel({
       nameRef.current?.blur();
       return;
     }
-    startDataFolderExport(controls, destination);
+    start();
   };
 
   return (
-    <View style={styles.body}>
+    <View style={[styles.panel, { borderTopColor: colors.outlineVariant }]}>
+      <View style={styles.header}>
+        <Icon name="download" size={16} color={colors.onSurfaceVariant} />
+        <Text style={[typography.body, styles.heading, { color: colors.onSurface }]}>
+          {t("modal.data_folder_export.action")}
+        </Text>
+      </View>
+      <Text style={typography.caption}>{t("modal.data_folder_export.body")}</Text>
       <Text style={typography.caption}>{t("modal.data_folder_export.hold_note")}</Text>
-      {job ? (
+      {running ? (
         <View style={styles.group}>
           <JobProgressBar
             progress={job.progress}
             startedAt={job.startedAt}
-            label={t("modal.data_folder_export.title")}
+            label={t("modal.data_folder_export.action")}
             copy={DATA_FOLDER_EXPORT_PROGRESS_COPY}
           />
           <Text style={typography.caption}>{t("modal.data_folder_export.background_note")}</Text>
+          <View style={styles.actions}>
+            <JobStopButton
+              size="sm"
+              stoppingSince={job.stoppingSince}
+              stoppable={job.progress?.stoppable ?? true}
+              onStop={onStop}
+              label={t("modal.data_folder_export.stop")}
+              stoppingLabel={t("modal.data_folder_export.stopping")}
+            />
+          </View>
         </View>
       ) : (
         <>
@@ -84,7 +115,7 @@ export function DataFolderExportPanel({
                 autoCorrect={false}
                 spellCheck={false}
                 onChangeText={destination.setZipName}
-                returnKeyType={dataFolderExportReady(controls, destination) ? "go" : "next"}
+                returnKeyType={ready ? "go" : "next"}
                 onSubmitEditing={nameEntered}
                 style={styles.nameInput}
               />
@@ -106,21 +137,30 @@ export function DataFolderExportPanel({
             label={t("modal.data_folder_export.include_backups")}
             hint={t("modal.data_folder_export.include_backups_help")}
           />
-          {controls.outsideBackups > 0 ? (
-            <Text style={typography.caption}>
-              {t("modal.data_folder_export.outside_backups", {
-                count: String(controls.outsideBackups),
-              })}
-            </Text>
-          ) : null}
-          {written ? (
+          <SwitchRow
+            value={destination.includeLogs}
+            onValueChange={destination.setIncludeLogs}
+            label={t("modal.data_folder_export.include_logs")}
+            hint={t("modal.data_folder_export.include_logs_help")}
+          />
+          {saved ? (
             <Text
               accessibilityRole="text"
               style={[typography.body, { color: colors.vaultStatusOpen }]}
             >
-              {t("modal.data_folder_export.done", { name: fileNameOfPath(written.path) })}
+              {t("modal.data_folder_export.done", { name: fileNameOfPath(saved.path) })}
             </Text>
           ) : null}
+          <View style={styles.actions}>
+            <Button label={t("action.cancel")} variant="ghost" size="sm" onPress={onClose} />
+            <Button
+              label={t("modal.data_folder_export.confirm")}
+              variant="primary"
+              size="sm"
+              disabled={!ready}
+              onPress={start}
+            />
+          </View>
         </>
       )}
     </View>
@@ -128,8 +168,21 @@ export function DataFolderExportPanel({
 }
 
 const styles = StyleSheet.create({
-  body: { gap: spacing.sm },
+  panel: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: spacing.md,
+  },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  heading: { fontWeight: "500", flex: 1 },
   group: { gap: spacing.sm },
   nameRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   nameInput: { flex: 1, minWidth: 0 },
+  actions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: spacing.sm,
+  },
 });

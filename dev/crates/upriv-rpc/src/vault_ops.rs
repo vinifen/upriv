@@ -987,6 +987,7 @@ pub(super) fn vault_delete(params: Value) -> RpcResponse {
     let choice = VaultDeletingSection {
         outside_backups: parsed.outside_backups,
         overwrite: parsed.mode,
+        identity: None,
     };
     let deleted = delete_vault(&root, parsed.id.trim(), choice, parsed.now, &parsed.job);
     match deleted {

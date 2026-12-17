@@ -1,5 +1,13 @@
+import type { DeviceSystem } from "../device";
 import { parseFolderClass, type PlainFolderClass } from "../vault-plain";
+import { folderShownName, joinFolder } from "./paths";
 import { parseFolderState, type FolderState } from "./switches";
+
+/** The folder Upriv makes, and looks for, in a folder of the data folder list. */
+export const UPRIV_FOLDER_NAME = "Upriv";
+
+/** Default on a phone: the Upriv folder in the Documents grant. */
+export const PHONE_DEFAULT_DATA_FOLDER = `Documents/${UPRIV_FOLDER_NAME}`;
 
 /**
  * A row's status, for its line in a list: whether the folder answers and
@@ -33,6 +41,19 @@ export interface FolderStatus {
  */
 export type DataFolderContent = "valid" | "deleting" | "empty" | "unrecognized" | "unreadable";
 
+/**
+ * Where a choice lands in the folder it names: the data folder there, else
+ * one in its Upriv folder, else a new Upriv folder (core's rule).
+ */
+export interface DataFolderLanding {
+  /** The Upriv folder of a row's folder that it opens; `null` for the folder itself and for Default. */
+  inside: string | null;
+  /** The folder does not exist yet: choosing it makes it. */
+  newFolder: boolean;
+  /** The other data folders the row's folder holds beside the one used. */
+  others: number;
+}
+
 export interface DataFolderStatus {
   state: FolderState;
   content: DataFolderContent | null;
@@ -40,6 +61,8 @@ export interface DataFolderStatus {
   details: { vaults: number; sizeBytes: number } | null;
   /** Where the folder lives (`local`, `removable`, `network`, `cloud`) when it answers. */
   class?: PlainFolderClass | null;
+  /** Where the rule landed; `null` when it did not run (a refused path, a failed check). */
+  lands?: DataFolderLanding | null;
 }
 
 function num(raw: unknown): number {
@@ -93,5 +116,37 @@ export function parseDataFolderStatus(raw: unknown): DataFolderStatus {
     content,
     details: details ? { vaults: num(details.vaults), sizeBytes: num(details.sizeBytes) } : null,
     class: parseFolderClass(body.class),
+    lands: parseLanding(body.lands),
   };
+}
+
+function parseLanding(raw: unknown): DataFolderLanding | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const body = raw as Record<string, unknown>;
+  return {
+    inside: typeof body.inside === "string" && body.inside !== "" ? body.inside : null,
+    newFolder: body.newFolder === true,
+    others: num(body.others),
+  };
+}
+
+/**
+ * The folder a choice of the data folder list opens, as its row shows it:
+ * Default's landed folder (`defaultFolder` on a computer, Documents/Upriv on
+ * a phone), or the row's folder with the Upriv folder it landed in.
+ */
+export function landedFolderShown(
+  system: DeviceSystem,
+  rowPath: string | null,
+  defaultFolder: string | null,
+  lands: DataFolderLanding | null | undefined,
+): string | null {
+  const phone = system === "android";
+  if (rowPath === null) return phone ? PHONE_DEFAULT_DATA_FOLDER : defaultFolder;
+  const inside = lands?.inside ?? null;
+  if (phone) {
+    const shown = folderShownName(rowPath);
+    return inside ? `${shown}/${inside}` : shown;
+  }
+  return inside ? joinFolder(system, rowPath, inside) : rowPath;
 }

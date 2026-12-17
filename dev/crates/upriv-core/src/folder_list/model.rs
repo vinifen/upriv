@@ -264,6 +264,18 @@ impl<F: FixedChoice> DeviceGroups<F> {
         }
     }
 
+    /// Set the path of this device's row `number`, when there is one.
+    pub(crate) fn set_row_path_here(&mut self, device: &ThisDevice, number: u32, path: String) {
+        let row = device
+            .id
+            .as_ref()
+            .and_then(|id| self.0.get_mut(id))
+            .and_then(|group| group.rows.iter_mut().find(|row| row.number == number));
+        if let Some(row) = row {
+            row.path = path;
+        }
+    }
+
     /// The groups of the other devices.
     pub fn others<'a>(
         &'a self,
@@ -596,7 +608,11 @@ fn apply_group_change<F: FixedChoice>(
 }
 
 /// Paths repeat neither inside a group nor against a fixed choice's folder.
-fn refuse_duplicates(system: DeviceSystem, rows: &[Row], fixed: &[String]) -> Result<()> {
+pub(crate) fn refuse_duplicates(
+    system: DeviceSystem,
+    rows: &[Row],
+    fixed: &[String],
+) -> Result<()> {
     for (index, row) in rows.iter().enumerate() {
         let repeated = rows[..index]
             .iter()

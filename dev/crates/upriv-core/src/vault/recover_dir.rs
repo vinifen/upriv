@@ -2,9 +2,11 @@
 //! when that is safe.
 //!
 //! - A folder renamed outside Upriv takes the id of its name (a name that is
-//!   no vault id is renamed to the id it slugs to), and the vault's group,
-//!   last-opened pointer, `persistence.json`, and `state.json` records follow
-//!   that id.
+//!   no vault id is renamed to the id it slugs to, which no other vault
+//!   holds and no entry of `upriv-backups/` is named), and the vault's group,
+//!   last-opened pointer, `persistence.json`, `state.json` records, and its
+//!   backups beside `.upriv` (`upriv-backups/<id>/`, unless a folder of the
+//!   new id is already there) follow that id.
 //! - A missing `config.toml` is written with the defaults: `encrypted`,
 //!   its unlocked folder off. One that cannot be salvaged is
 //!   quarantined as `config.toml.corrupt.<stamp>` first, and the defaults
@@ -29,7 +31,7 @@ use crate::config::vault_config::{
     default_recovered_config, marks_in_text, normalize_and_validate_display_name,
     read_vault_config_file, vault_config_path, ConfigFile, VaultConfig,
 };
-use crate::config::{known_vault_ids, remap_grouped_vault_id, save_vault_config};
+use crate::config::{remap_grouped_vault_id, save_vault_config, taken_vault_ids};
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{display_name_to_vault_id, slug_id_is_valid, DataFolder, STORE_DIR_NAME};
@@ -196,7 +198,7 @@ fn settle_folder(root: &DataFolder, vault_dir: &Path, dir_name: &str) -> Result<
     if slug_id_is_valid(dir_name) {
         return Ok((vault_dir.to_path_buf(), dir_name.to_string()));
     }
-    let taken: Vec<String> = known_vault_ids(root)?.into_iter().collect();
+    let taken: Vec<String> = taken_vault_ids(root)?.into_iter().collect();
     let id = display_name_to_vault_id(dir_name, &taken);
     let target = root.vault_dir(&id)?;
     crate::host_fs::rename_no_replace(vault_dir, &target)?;
@@ -276,9 +278,23 @@ fn recovered_display_name(saved: Option<&VaultPersistence>, dir_name: &str, id: 
         .unwrap_or_else(|| id.to_string())
 }
 
+/// Move `upriv-backups/<from>` to `upriv-backups/<to>` when the first is
+/// there and the second is not; otherwise both stay.
+fn follow_backups(root: &DataFolder, from: &str, to: &str) -> Result<()> {
+    let (Ok(source), Ok(target)) = (root.backups_dir(from), root.backups_dir(to)) else {
+        return Ok(());
+    };
+    if !source.host_is_dir() || target.host_exists() {
+        return Ok(());
+    }
+    crate::host_fs::rename_no_replace(&source, &target)?;
+    Ok(())
+}
+
 /// Everything that names the vault by `from` names it by `to`: its own
-/// `persistence.json`, its group, the last-opened pointer, and its records in
-/// `state.json`. Each goes on its own; one that fails is logged.
+/// `persistence.json`, its group, the last-opened pointer, its records in
+/// `state.json`, and its backups beside `.upriv` ([`follow_backups`]). Each
+/// goes on its own; one that fails is logged.
 fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
     let persistence = load_vault_persistence(dir).and_then(|saved| match saved {
         Some(mut saved) => {
@@ -292,6 +308,7 @@ fn follow_id(root: &DataFolder, dir: &Path, from: &str, to: &str) {
         remap_grouped_vault_id(root, from, to),
         super::rename::patch_last_opened(root, from, to).map(|_| ()),
         crate::runtime_state::move_vault_records(root, from, to),
+        follow_backups(root, from, to),
     ];
     let failed = steps.iter().filter(|step| step.is_err()).count();
     log_event(

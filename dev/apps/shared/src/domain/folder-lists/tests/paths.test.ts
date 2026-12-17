@@ -44,8 +44,13 @@ describe("folderShownName", () => {
     expect(folderShownName(`${tree}1234-5678%3A`)).toBe("1234-5678");
   });
 
-  it("reads the tree, not a document inside it", () => {
-    expect(folderShownName(`${tree}primary%3ADCIM/document/primary%3ADCIM%2FCamera`)).toBe("DCIM");
+  it("names a folder inside a tree by that folder", () => {
+    expect(folderShownName(`${tree}primary%3ADownload/document/primary%3ADownload%2FUpriv`)).toBe(
+      "Download/Upriv",
+    );
+    expect(folderShownName(`${tree}1234-5678%3A/document/1234-5678%3AUpriv`)).toBe(
+      "1234-5678/Upriv",
+    );
   });
 
   it("shows any other path as typed", () => {

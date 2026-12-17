@@ -836,6 +836,9 @@ path = "relative/backups"
             deleting: Some(VaultDeletingSection {
                 outside_backups: true,
                 overwrite: crate::vault::DeleteMode::None,
+                identity: Some(uuid::Uuid::from_u128(
+                    0x0123_4567_89ab_cdef_0123_4567_89ab_cdef,
+                )),
             }),
             importing: Some(VaultImportingSection {
                 started_at: "2026-11-24T00:20:46.000Z".into(),
@@ -881,6 +884,18 @@ path = "relative/backups"
                 "{field} must be serialized, got:\n{raw}"
             );
         }
+    }
+
+    /// A delete's recorded identity that does not read is absent, and the
+    /// mark with its other values stays.
+    #[test]
+    fn a_deleting_identity_that_does_not_read_is_absent() {
+        let cfg = parse(
+            "[vault]\nid = \"notes\"\ndisplay_name = \"Notes\"\n[deleting]\noverwrite = \"all\"\nidentity = \"not-a-uuid\"\n",
+        );
+        let deleting = cfg.deleting.expect("the mark stays");
+        assert_eq!(deleting.overwrite, crate::vault::DeleteMode::All);
+        assert_eq!(deleting.identity, None);
     }
 
     /// The Overwriting setting reads as `keys` when it is absent or names a

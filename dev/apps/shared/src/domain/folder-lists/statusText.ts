@@ -1,7 +1,7 @@
 import type { I18nKey } from "../../i18n/catalog";
 import { formatBytes } from "../format/bytes";
 import { choiceNameLabel, type ListTranslate } from "./labels";
-import type { DataFolderStatus, FolderStatus } from "./status";
+import { UPRIV_FOLDER_NAME, type DataFolderStatus, type FolderStatus } from "./status";
 import { uniqueSwitches, type FolderSwitch, type SwitchList } from "./switches";
 
 /** A row's status line: what to say, and whether it is a problem. */
@@ -64,7 +64,11 @@ export function folderStatusLine(
   return { tone: "ok", text: parts.length > 0 ? parts.join(" · ") : t("folder_list.status.ok") };
 }
 
-/** The status line of a folder of the data folder list. `null` while its check runs. */
+/**
+ * The status line of a folder of the data folder list, with where the rule
+ * landed in it: the Upriv folder it opens, a folder it makes, and the other
+ * data folders it holds. `null` while its check runs.
+ */
 export function dataFolderStatusLine(
   status: DataFolderStatus | null,
   t: ListTranslate,
@@ -72,25 +76,44 @@ export function dataFolderStatusLine(
   if (!status) return CHECKING(t);
   if (status.state !== "ok")
     return { tone: "problem", text: t(`folder_list.status.${status.state}`) };
+  const inside = status.lands?.inside ?? null;
+  const others = status.lands?.others ?? 0;
+  const line = (tone: StatusLine["tone"], parts: string[]): StatusLine => {
+    if (others > 0) {
+      parts.push(
+        others === 1
+          ? t("folder_list.data_folder.others_one")
+          : t("folder_list.data_folder.others", { count: others }),
+      );
+    }
+    return { tone, text: parts.join(" · ") };
+  };
   switch (status.content) {
-    case "valid":
-      return {
-        tone: "ok",
-        text: !status.details
-          ? t("folder_list.data_folder.valid")
-          : status.details.vaults === 1
-            ? t("folder_list.data_folder.valid_details_one", {
-                size: formatBytes(status.details.sizeBytes),
-              })
-            : t("folder_list.data_folder.valid_details", {
-                count: status.details.vaults,
-                size: formatBytes(status.details.sizeBytes),
-              }),
-      };
+    case "valid": {
+      const parts = [t("folder_list.data_folder.valid")];
+      if (status.details) {
+        const size = formatBytes(status.details.sizeBytes);
+        parts.push(
+          status.details.vaults === 1
+            ? t("folder_list.data_folder.valid_details_one", { size })
+            : t("folder_list.data_folder.valid_details", { count: status.details.vaults, size }),
+        );
+      }
+      if (inside) parts.push(t("folder_list.data_folder.in_child", { name: inside }));
+      return line("ok", parts);
+    }
     case "deleting":
       return { tone: "problem", text: t("folder_list.data_folder.deleting") };
     case "empty":
-      return { tone: "ok", text: t("folder_list.data_folder.empty") };
+      if (status.lands?.newFolder) {
+        const name = inside ?? UPRIV_FOLDER_NAME;
+        return line("ok", [t("folder_list.data_folder.new_folder", { name })]);
+      }
+      return line("ok", [
+        inside
+          ? t("folder_list.data_folder.empty_child", { name: inside })
+          : t("folder_list.data_folder.empty"),
+      ]);
     case "unrecognized":
       return { tone: "problem", text: t("folder_list.data_folder.unrecognized") };
     case "unreadable":

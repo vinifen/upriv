@@ -26,6 +26,8 @@ function notImplemented(what: string): never {
 
 export interface LiveVaultRpc {
   listVaults: () => Promise<VaultListItem[]>;
+  /** The taken ids of the last `listVaults` answer; omitted adapters take none. */
+  takenIds?: () => readonly string[];
   createVault: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
   getSettings: (vaultId: string) => Promise<VaultSettingsConfig | undefined>;
   /**
@@ -92,6 +94,7 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
     canImportInto,
 
     listVaults: () => rpc.listVaults(),
+    takenIds: () => rpc.takenIds?.() ?? [],
     async createVault(input, job) {
       if (input.importPackage?.kind === "store_zip") {
         if (!rpc.importZip) notImplemented("Vault zip import");

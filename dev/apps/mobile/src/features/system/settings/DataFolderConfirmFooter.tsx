@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import type { I18nKey, DataFolderConfirmAction } from "@upriv/shared";
+import type { I18nKey, DataFolderConfirmAction, DataFolderConfirmNote } from "@upriv/shared";
 import { Button, ElapsedTime, JobStopButton } from "@/components/ui";
 import { ModalFooterActions } from "@/components/ui/ModalFooterActions";
 import { useOperationLimit } from "@upriv/shared/react";
@@ -14,9 +14,9 @@ interface DataFolderConfirmFooterProps {
   /** The selected folder still misses its step (a check, a path, …), or nothing changed. */
   blocked: boolean;
   confirmOpen: boolean;
-  /** Side-effect reminders shown only while confirming. */
-  noteKeys?: readonly I18nKey[];
-  /** Extra already-translated warning lines shown alongside `noteKeys` while confirming. */
+  /** Side-effect reminders shown only while confirming, with the folder each names. */
+  notes?: readonly DataFolderConfirmNote[];
+  /** Extra already-translated warning lines shown alongside `notes` while confirming. */
   extraNotes?: readonly string[];
   /**
    * The Gate's Setup uses Continue; the Data folder window uses Apply.
@@ -48,7 +48,7 @@ export function DataFolderConfirmFooter({
   busy,
   blocked,
   confirmOpen,
-  noteKeys = [],
+  notes = [],
   extraNotes = [],
   primaryAction = "continue",
   idleStatusKey,
@@ -105,9 +105,9 @@ export function DataFolderConfirmFooter({
                   : "modal.data_folder_gate.continue_confirm",
               )}
             </Text>
-            {noteKeys.map((key) => (
-              <Text key={key} style={[typography.caption, { color: colors.onErrorContainer }]}>
-                {t(key)}
+            {notes.map((note) => (
+              <Text key={note.key} style={[typography.caption, { color: colors.onErrorContainer }]}>
+                {t(note.key, note.params)}
               </Text>
             ))}
             {extraNotes.map((note) => (

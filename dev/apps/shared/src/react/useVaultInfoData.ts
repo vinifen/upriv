@@ -3,7 +3,9 @@ import {
   shouldBumpDataFolderEpoch,
   dataFolderPathOf,
   dataFolderGoneRpcError,
+  dataFolderOpenPath,
   dataFolderUprivOpenPath,
+  SHARED_BACKUPS_CONTAINER,
   vaultStoreDisplayPaths,
   type DeviceRegistry,
   type TooNewFile,
@@ -193,7 +195,7 @@ export function useVaultInfoData({
           storePath: shown.storePath,
           backupsPath: shown.backupsPath,
           storeOpenPath: dataFolderUprivOpenPath(base, `vaults/${current.id}/store`),
-          backupsOpenPath: dataFolderUprivOpenPath(base, `vaults/${current.id}/backups`),
+          backupsOpenPath: dataFolderOpenPath(base, `${SHARED_BACKUPS_CONTAINER}/${current.id}`),
         },
       });
     }, fail);

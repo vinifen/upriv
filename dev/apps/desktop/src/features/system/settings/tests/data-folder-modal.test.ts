@@ -5,6 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import {
   createDefaultAppSettings,
   type DataFolderApplied,
+  type DataFolderExportInclude,
+  type DataFolderExportTarget,
   type DataFolderListView,
   type DataFolderStatus,
   type TooNewFile,
@@ -86,7 +88,8 @@ vi.mock("@/platform/services", () => {
 
 const DEFAULT_TITLE = "folder_list.choice.default";
 const ROW_TITLE = "Other";
-const EXPORT_TITLE = "modal.data_folder_export.title";
+const EXPORT = "modal.data_folder_export.action";
+const NAME_LABEL = "modal.data_folder_export.name_label";
 
 function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExportControls {
   return {
@@ -94,7 +97,6 @@ function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExpo
     job: null,
     written: null,
     clearWritten: vi.fn(),
-    outsideBackups: 0,
     onStart: vi.fn(() => true),
     onStop: vi.fn(),
     ...patch,
@@ -103,6 +105,7 @@ function controls(patch: Partial<DataFolderExportControls> = {}): DataFolderExpo
 
 const running: DataFolderExportJob = {
   id: "job-running",
+  target: { row: null, inUse: true },
   startedAt: Date.now(),
   progress: null,
   stoppingSince: null,
@@ -196,111 +199,109 @@ afterEach(() => {
 });
 
 function nameInput(): HTMLInputElement {
-  return screen.getByLabelText("modal.data_folder_export.name_label");
+  return screen.getByLabelText(NAME_LABEL);
 }
 
 function folderInput(): HTMLInputElement {
   return screen.getByLabelText("modal.export_folder.label");
 }
 
-/** Disabled by itself or by the option's fieldset. */
-function inactive(element: HTMLElement): boolean {
-  return element.matches(":disabled");
-}
-
-/** The option's card wears the attention border: chosen and a step is left. */
-function needsStep(title: string): boolean {
-  const card = screen.getByText(title).closest("label");
-  return card?.className.includes("vault-status-recovery") ?? false;
-}
-
 const DEFAULT_NAME = /^upriv-\d{4}-\d{2}-\d{2}-\d{6}$/;
+const IN_USE: DataFolderExportTarget = { row: null, inUse: true };
+const OTHER: DataFolderExportTarget = { row: 1, inUse: false };
+const ALL: DataFolderExportInclude = { backups: true, logs: false };
 
-describe("DataFolderModal export choice", () => {
-  it("swaps Apply for Export, and a folder option brings Apply back", async () => {
+/** Opens a choice's ⋯ menu (Default first, then the rows) and picks Export. */
+async function openExport(index: 0 | 1) {
+  await screen.findByText(ROW_TITLE);
+  await waitFor(() => expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2));
+  fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[index]);
+  fireEvent.click(menuItem(EXPORT));
+}
+
+/** An item of the open ⋯ menu. */
+function menuItem(label: string): HTMLButtonElement {
+  return screen.getByText(label).closest("button") as HTMLButtonElement;
+}
+
+function exportButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: "modal.data_folder_export.confirm" });
+}
+
+describe("DataFolderModal export", () => {
+  it("keeps Apply alone in the footer and offers Export in each data folder's menu", async () => {
     show(controls());
-    await screen.findByText(ROW_TITLE);
+    await openExport(0);
     expect(footerButton("action.apply")).not.toBeNull();
-
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
-    expect(footerButton("action.apply")).toBeNull();
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", true);
-
-    fireEvent.click(screen.getByText(DEFAULT_TITLE));
-    await waitFor(() => expect(footerButton("action.apply")).not.toBeNull());
-    expect(footerButton("modal.data_folder_export.confirm")).toBeNull();
-  });
-
-  it("drops a folder draft when Export a copy is chosen", async () => {
-    const onDirtyChange = vi.fn();
-    show(controls(), { onDirtyChange });
-
-    fireEvent.click(await screen.findByText(ROW_TITLE));
-    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
-
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
-    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
-    expect(footerButton("modal.data_folder_export.confirm")).not.toBeNull();
-  });
-
-  it("shows Export a copy's fields before it is chosen, inactive until then", () => {
-    show(controls());
-    expect(inactive(nameInput())).toBe(true);
-    expect(inactive(folderInput())).toBe(true);
-    expect(inactive(screen.getByRole("button", { name: "modal.export_folder.choose" }))).toBe(true);
-
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
-    expect(inactive(nameInput())).toBe(false);
-    expect(inactive(folderInput())).toBe(false);
-  });
-
-  it("opens nothing when Export a copy is chosen, and marks it until a folder is set", () => {
-    show(controls());
-
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
+    expect(screen.queryByRole("radio", { name: new RegExp(EXPORT) })).toBeNull();
+    expect(nameInput().value).toMatch(DEFAULT_NAME);
     expect(pickFolder).not.toHaveBeenCalled();
-    expect(needsStep(EXPORT_TITLE)).toBe(true);
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", true);
+    expect(exportButton().disabled).toBe(true);
+  });
 
+  it("exports the data folder in use with what it holds", async () => {
+    const exportControls = controls();
+    show(exportControls);
+    await openExport(0);
+    fireEvent.change(folderInput(), { target: { value: " /media/usb " } });
+    fireEvent.change(nameInput(), { target: { value: " trip copy.zip " } });
+
+    act(() => exportButton().click());
+    expect(exportControls.onStart).toHaveBeenCalledWith(IN_USE, "/media/usb", "trip copy", ALL);
+  });
+
+  it("exports another data folder while vault work holds the one in use", async () => {
+    const exportControls = controls({ canStart: false });
+    show(exportControls, { vaultActivityBlocksChange: true });
+    await openExport(1);
+    expect(screen.getByText("modal.data_folder_export.hold_note_other")).toBeDefined();
     fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
-    expect(needsStep(EXPORT_TITLE)).toBe(false);
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", false);
+
+    act(() => exportButton().click());
+    expect(exportControls.onStart).toHaveBeenCalledWith(
+      OTHER,
+      "/media/usb",
+      expect.stringMatching(DEFAULT_NAME),
+      ALL,
+    );
+  });
+
+  it("offers no Export of the data folder in use while vault work holds it", async () => {
+    show(controls({ canStart: false }));
+    await screen.findByText(ROW_TITLE);
+    await waitFor(() =>
+      expect(screen.getAllByText("folder_list.data_folder.valid")).toHaveLength(2),
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "action.row_options" })[0]);
+    expect(menuItem(EXPORT).disabled).toBe(true);
+  });
+
+  it("closes the panel from Cancel", async () => {
+    show(controls());
+    await openExport(0);
+    fireEvent.click(screen.getByRole("button", { name: "action.cancel" }));
+    await waitFor(() => expect(screen.queryByLabelText(NAME_LABEL)).toBeNull());
   });
 
   it("takes a folder from Choose folder or typed, and refuses a relative one", async () => {
     pickFolder.mockResolvedValue("/media/usb");
     show(controls());
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
+    await openExport(0);
 
     fireEvent.click(screen.getByRole("button", { name: "modal.export_folder.choose" }));
     await waitFor(() => expect(folderInput().value).toBe("/media/usb"));
+    expect(exportButton().disabled).toBe(false);
 
     fireEvent.change(folderInput(), { target: { value: "Downloads" } });
     expect(screen.getByText("modal.export_folder.not_absolute")).toBeDefined();
-    expect(needsStep(EXPORT_TITLE)).toBe(true);
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", true);
-  });
-
-  it("exports the named zip into the chosen folder from the footer", () => {
-    const exportControls = controls();
-    show(exportControls);
-
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
-    expect(nameInput().value).toMatch(DEFAULT_NAME);
-    fireEvent.change(folderInput(), { target: { value: " /media/usb " } });
-    fireEvent.change(nameInput(), { target: { value: " trip copy.zip " } });
-
-    act(() => {
-      footerButton("modal.data_folder_export.confirm")?.click();
-    });
-    expect(exportControls.onStart).toHaveBeenCalledWith("/media/usb", "trip copy", true);
+    expect(exportButton().disabled).toBe(true);
   });
 
   it("goes from the name to the folder picker on Enter, then exports", async () => {
     pickFolder.mockResolvedValue("/media/usb");
     const exportControls = controls();
     show(exportControls);
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
+    await openExport(0);
 
     // A name that cannot be used keeps Enter in its field.
     fireEvent.change(nameInput(), { target: { value: "trip/copy" } });
@@ -312,70 +313,38 @@ describe("DataFolderModal export choice", () => {
     expect(pickFolder).toHaveBeenCalledWith(null, "modal.data_folder_export.picker_title");
     expect(document.activeElement).toBe(folderInput());
     expect(exportControls.onStart).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", false),
-    );
-    expect(folderInput().value).toBe("/media/usb");
+    await waitFor(() => expect(exportButton().disabled).toBe(false));
 
     fireEvent.keyDown(nameInput(), { key: "Enter" });
-    expect(exportControls.onStart).toHaveBeenCalledWith("/media/usb", "trip copy", true);
+    expect(exportControls.onStart).toHaveBeenCalledWith(IN_USE, "/media/usb", "trip copy", ALL);
     expect(pickFolder).toHaveBeenCalledOnce();
   });
 
-  it("keeps the folder after an export, while the name starts over", () => {
-    const exportControls = controls();
-    const view = show(exportControls);
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
-    fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
-    fireEvent.change(nameInput(), { target: { value: "trip copy" } });
-    act(() => {
-      footerButton("modal.data_folder_export.confirm")?.click();
-    });
-
-    view.rerender(
-      createElement(DataFolderModal, {
-        open: true,
-        onClose: () => {},
-        exportControls: {
-          ...exportControls,
-          written: { path: "/media/usb/trip copy.zip", size: 1 },
-        },
-      }),
-    );
-    expect(folderInput().value).toBe("/media/usb");
-    expect(nameInput().value).toMatch(DEFAULT_NAME);
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", false);
-  });
-
-  it("turns Export off and says why while the name cannot be used", () => {
+  it("turns Export off and says why while the name cannot be used", async () => {
     show(controls());
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
+    await openExport(0);
     fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", false);
+    expect(exportButton().disabled).toBe(false);
 
     fireEvent.change(nameInput(), { target: { value: "trip/copy" } });
-    expect(needsStep(EXPORT_TITLE)).toBe(true);
     expect(screen.getByText("error.data_folder_export_name_invalid")).toBeDefined();
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", true);
+    expect(exportButton().disabled).toBe(true);
 
     fireEvent.change(nameInput(), { target: { value: "" } });
     expect(screen.queryByText("error.data_folder_export_name_invalid")).toBeNull();
-    expect(footerButton("modal.data_folder_export.confirm")).toHaveProperty("disabled", true);
+    expect(exportButton().disabled).toBe(true);
   });
 
-  it("starts a fresh name after an export, and keeps a typed one after a failure", () => {
+  it("keeps the folder after an export and says the zip was saved by name, while the name starts over", async () => {
     const exportControls = controls();
     const view = show(exportControls);
-    fireEvent.click(screen.getByText(EXPORT_TITLE));
+    await openExport(0);
+    fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
     fireEvent.change(nameInput(), { target: { value: "trip copy" } });
 
-    // A failed export ends with nothing written.
+    // A failed export ends with nothing written, and keeps what was typed.
     view.rerender(
-      createElement(DataFolderModal, {
-        open: true,
-        onClose: () => {},
-        exportControls: { ...exportControls },
-      }),
+      createElement(DataFolderModal, { open: true, onClose: () => {}, exportControls }),
     );
     expect(nameInput().value).toBe("trip copy");
 
@@ -385,17 +354,42 @@ describe("DataFolderModal export choice", () => {
         onClose: () => {},
         exportControls: {
           ...exportControls,
-          written: { path: "/media/usb/trip copy.zip", size: 1 },
+          written: { path: "/media/usb/trip copy.zip", size: 1, target: IN_USE },
         },
       }),
     );
+    expect(folderInput().value).toBe("/media/usb");
     expect(nameInput().value).toMatch(DEFAULT_NAME);
-  });
-
-  it("says the zip was saved by name, without its path", () => {
-    show(controls({ written: { path: "/media/usb/trip copy.zip", size: 1 } }));
     expect(screen.getByText("modal.data_folder_export.done")).toBeDefined();
     expect(screen.queryByDisplayValue("/media/usb/trip copy.zip")).toBeNull();
+  });
+
+  it("starts Include logs off at each opening and keeps Include backups", async () => {
+    const exportControls = controls();
+    const view = show(exportControls);
+    await openExport(0);
+    fireEvent.click(
+      screen.getByRole("switch", { name: /modal\.data_folder_export\.include_logs$/ }),
+    );
+    fireEvent.click(
+      screen.getByRole("switch", { name: /modal\.data_folder_export\.include_backups$/ }),
+    );
+
+    view.rerender(
+      createElement(DataFolderModal, { open: false, onClose: () => {}, exportControls }),
+    );
+    view.rerender(
+      createElement(DataFolderModal, { open: true, onClose: () => {}, exportControls }),
+    );
+    await openExport(0);
+    fireEvent.change(folderInput(), { target: { value: "/media/usb" } });
+    act(() => exportButton().click());
+    expect(exportControls.onStart).toHaveBeenCalledWith(
+      IN_USE,
+      "/media/usb",
+      expect.stringMatching(DEFAULT_NAME),
+      { backups: false, logs: false },
+    );
   });
 
   it("drops the saved line when the window opens and when it closes", () => {
@@ -409,20 +403,21 @@ describe("DataFolderModal export choice", () => {
     expect(exportControls.clearWritten).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps Export a copy chosen while it runs and offers Stop", async () => {
-    const exportControls = controls({ canStart: false, job: running });
-    show(exportControls, { vaultActivityBlocksChange: true });
+  it("opens the running copy in its choice's card with Stop, and locks the list", async () => {
+    const exportControls = controls({ job: { ...running, target: OTHER } });
+    show(exportControls);
+    await screen.findByText(ROW_TITLE);
 
-    fireEvent.click(await screen.findByText(DEFAULT_TITLE));
-    expect(footerButton("action.apply")).toBeNull();
-
-    const stop = footerButton("modal.data_folder_export.stop");
-    expect(stop).not.toBeNull();
-    act(() => pressStop(stop as HTMLElement));
+    const stop = await screen.findByRole("button", { name: "modal.data_folder_export.stop" });
+    expect(screen.getByText("modal.data_folder_export.hold_note_other")).toBeDefined();
+    expect(
+      screen.getAllByRole("radio").find((radio) => !radio.matches(":disabled")) ?? null,
+    ).toBeNull();
+    act(() => pressStop(stop));
     expect(exportControls.onStop).toHaveBeenCalledTimes(1);
   });
 
-  it("says what the running copy is doing", () => {
+  it("says what the running copy is doing", async () => {
     const lines = [
       "modal.data_folder_export.measuring",
       "modal.data_folder_export.progress",
@@ -436,7 +431,7 @@ describe("DataFolderModal export choice", () => {
         exportControls: controls({ canStart: false, job: { ...running, progress } }),
       });
     const view = render(at(null), { wrapper: DeleteProviderWrapper });
-    expect(shown()).toEqual(["modal.data_folder_export.measuring"]);
+    await waitFor(() => expect(shown()).toEqual(["modal.data_folder_export.measuring"]));
     view.rerender(at({ bytesDone: 10, bytesTotal: 40, stoppable: true }));
     expect(shown()).toEqual(["modal.data_folder_export.progress"]);
     view.rerender(at({ bytesDone: 40, bytesTotal: 40, stoppable: false }));
@@ -447,19 +442,6 @@ describe("DataFolderModal export choice", () => {
     show(controls());
     await screen.findByText(ROW_TITLE);
     expect(screen.getAllByText("folder_list.badge.in_use")).toHaveLength(1);
-  });
-
-  it("titles Export a copy apart from the folder list, with a subtitle", async () => {
-    show(controls());
-    const defaultOption = await screen.findByText(DEFAULT_TITLE);
-    const heading = screen.getByRole("heading", { name: "modal.data_folder.copy_heading" });
-    const hint = screen.getByText("modal.data_folder.copy_hint");
-    const exportOption = screen.getByText(EXPORT_TITLE);
-    const follows = (before: Node, after: Node) =>
-      Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(defaultOption, heading)).toBe(true);
-    expect(follows(heading, hint)).toBe(true);
-    expect(follows(hint, exportOption)).toBe(true);
   });
 });
 

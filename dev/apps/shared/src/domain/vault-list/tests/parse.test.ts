@@ -126,6 +126,13 @@ describe("parseVaultListResult", () => {
     expect(parseVaultListResult({ vaults: [] }).fileNotices).toEqual([]);
   });
 
+  it("keeps the ids taken by backups with no row, and none when the answer names none", () => {
+    expect(parseVaultListResult({ vaults: [], takenIds: ["work", 3, "notes-2"] }).takenIds).toEqual(
+      ["work", "notes-2"],
+    );
+    expect(parseVaultListResult({ vaults: [] }).takenIds).toEqual([]);
+  });
+
   it("rejects a missing vaults array", () => {
     expect(() => parseVaultListResult({})).toThrow(RpcError);
   });

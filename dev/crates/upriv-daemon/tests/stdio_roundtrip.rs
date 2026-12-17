@@ -345,7 +345,7 @@ fn closed_vault_backups(root: &std::path::Path) -> usize {
     );
     let state = std::fs::read_to_string(upriv.join("state.json")).expect("read state");
     assert!(!state.contains("left-open"), "still recorded open: {state}");
-    std::fs::read_dir(upriv.join("vaults/left-open/backups"))
+    std::fs::read_dir(root.join("upriv-backups/left-open"))
         .map(|backups| {
             backups
                 .flatten()
@@ -1010,8 +1010,10 @@ fn stdio_delete_active_default_leaves_no_logs_and_allows_setup_again() {
         "needs_setup"
     );
     assert!(!home.path().join(".upriv").exists());
+    // Setup again lands where the rule does: the anchor holds no data folder
+    // and is not named Upriv, so it makes `Upriv/` in it.
     call(5, "data_folder_apply", bootstrap);
-    assert!(home.path().join(".upriv/settings.toml").is_file());
+    assert!(home.path().join("Upriv/.upriv/settings.toml").is_file());
     child.kill().unwrap();
     child.wait().unwrap();
 }

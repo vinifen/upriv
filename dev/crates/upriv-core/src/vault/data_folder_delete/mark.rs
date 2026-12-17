@@ -3,8 +3,10 @@
 //! Written first, removed last, and never quarantined. The filename alone
 //! marks the folder as deleting so every other read or open refuses it without
 //! parsing the file; the delete job and its probe read the body to learn the
-//! recorded overwrite mode and outside-backups choice for Continue.
+//! recorded overwrite mode, outside-backups choice, and each vault's content
+//! identity for Continue.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -21,26 +23,24 @@ const MARK_FORMAT_VERSION: u32 = 1;
 
 /// Recorded choices of a data folder delete, kept in `.upriv/deleting.json`
 /// until the folder is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DataFolderDeleteMark {
     pub overwrite: DeleteMode,
     pub outside_backups: bool,
-}
-
-impl Default for DataFolderDeleteMark {
-    fn default() -> Self {
-        Self {
-            overwrite: DeleteMode::Keys,
-            outside_backups: false,
-        }
-    }
+    /// Each vault's content identity when the delete began, by the name of
+    /// its folder in `vaults/`: only zips that hold it are its backups in
+    /// `upriv-backups/<id>/`, also once its store is gone. A vault with none
+    /// is read again.
+    pub identities: BTreeMap<String, uuid::Uuid>,
 }
 
 #[derive(Serialize)]
-struct StoredMark {
+struct StoredMark<'a> {
     format_version: u32,
     overwrite: DeleteMode,
     outside_backups: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    identities: &'a BTreeMap<String, uuid::Uuid>,
 }
 
 /// Path to `.upriv/deleting.json` inside `upriv_dir`.
@@ -50,11 +50,12 @@ pub(crate) fn mark_path(upriv_dir: &Path) -> PathBuf {
 
 /// Atomically write `.upriv/deleting.json`, owner-only, and flush `.upriv`.
 /// Failure aborts the delete before any file is erased.
-pub(crate) fn write_mark(upriv_dir: &Path, mark: DataFolderDeleteMark) -> Result<()> {
+pub(crate) fn write_mark(upriv_dir: &Path, mark: &DataFolderDeleteMark) -> Result<()> {
     let body = serde_json::to_vec(&StoredMark {
         format_version: MARK_FORMAT_VERSION,
         overwrite: mark.overwrite,
         outside_backups: mark.outside_backups,
+        identities: &mark.identities,
     })
     .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
     crate::paths::write_bytes_atomic_existing_parent(&mark_path(upriv_dir), &body)
@@ -64,7 +65,8 @@ pub(crate) fn write_mark(upriv_dir: &Path, mark: DataFolderDeleteMark) -> Result
 ///
 /// The filename itself is the mark: an unreadable body, a `format_version`
 /// above [`MARK_FORMAT_VERSION`], or an absent/unknown field falls back to
-/// `overwrite: keys` and `outside_backups: false`. Never quarantines the file.
+/// `overwrite: keys`, `outside_backups: false`, and no identity; an identity
+/// that does not read is absent. Never quarantines the file.
 pub(crate) fn read_mark(upriv_dir: &Path) -> Result<Option<DataFolderDeleteMark>> {
     let path = mark_path(upriv_dir);
     let bytes = match crate::config::tolerant::read_bytes(&path) {
@@ -104,9 +106,20 @@ fn parse_mark(bytes: &[u8]) -> DataFolderDeleteMark {
         .get("outside_backups")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let identities = object
+        .get("identities")
+        .and_then(|v| v.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(folder, identity)| {
+            let identity = uuid::Uuid::parse_str(identity.as_str()?).ok()?;
+            Some((folder.clone(), identity))
+        })
+        .collect();
     DataFolderDeleteMark {
         overwrite,
         outside_backups,
+        identities,
     }
 }
 
@@ -126,11 +139,28 @@ mod tests {
                 let mark = DataFolderDeleteMark {
                     overwrite: mode,
                     outside_backups: outside,
+                    identities: BTreeMap::from([("notes".into(), uuid::Uuid::new_v4())]),
                 };
-                write_mark(&upriv, mark).unwrap();
+                write_mark(&upriv, &mark).unwrap();
                 assert_eq!(read_mark(&upriv).unwrap(), Some(mark));
             }
         }
+    }
+
+    #[test]
+    fn an_identity_that_does_not_read_is_absent_and_the_rest_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let identity = uuid::Uuid::new_v4();
+        let body = format!(
+            r#"{{"format_version":1,"overwrite":"all","identities":{{"notes":"{identity}","work":"not-a-uuid","old":7}}}}"#
+        );
+        crate::host_fs::write(mark_path(tmp.path()), body).unwrap();
+        let mark = read_mark(tmp.path()).unwrap().unwrap();
+        assert_eq!(mark.overwrite, DeleteMode::All);
+        assert_eq!(
+            mark.identities,
+            BTreeMap::from([("notes".to_string(), identity)])
+        );
     }
 
     #[cfg(unix)]

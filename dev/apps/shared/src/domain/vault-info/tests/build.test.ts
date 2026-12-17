@@ -19,7 +19,7 @@ function entry(fileName: string, createdAt: string, sizeBytes: number): VaultBac
     createdAt,
     sizeBytes,
     saved: false,
-    path: `/data/.upriv/vaults/notes/backups/${fileName}`,
+    path: `/data/upriv-backups/notes/${fileName}`,
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
@@ -34,7 +34,7 @@ function dataFolder(
   return {
     folder: "data",
     kind: "data_folder",
-    path: "/data/.upriv/vaults/notes/backups",
+    path: "/data/upriv-backups/notes",
     device: null,
     status: "ok",
     entries,
@@ -78,9 +78,9 @@ function snapshot(overrides: Partial<VaultInfoSnapshot> = {}): VaultInfoSnapshot
     keyStatus: { filesWaiting: 0, keyCopiesDue: false, keyCopiesUpdating: false },
     paths: {
       storePath: "/data/.upriv/vaults/notes/store/",
-      backupsPath: "/data/.upriv/vaults/notes/backups/",
+      backupsPath: "/data/upriv-backups/notes/",
       storeOpenPath: "/data/.upriv/vaults/notes/store",
-      backupsOpenPath: "/data/.upriv/vaults/notes/backups",
+      backupsOpenPath: "/data/upriv-backups/notes",
     },
     quarantinedFiles: [],
     tooNew: [],
@@ -183,7 +183,7 @@ describe("buildVaultInfoSections", () => {
       "/data/.upriv/vaults/notes/store",
     );
     expect(storage.find((entry) => entry.id === "backups_path")?.openPath).toBe(
-      "/data/.upriv/vaults/notes/backups",
+      "/data/upriv-backups/notes",
     );
   });
 

@@ -12,6 +12,14 @@ export function groupIdContainingVault(
 }
 
 /**
+ * The locator core reads a backup by (`parse_backup_import_path`):
+ * `backup:<vault id>/<key>`, the vault whose backup it is and its key.
+ */
+function backupLocator(vaultId: string, key: string): string {
+  return `backup:${vaultId}/${key}`;
+}
+
+/**
  * Seed for the create-vault wizard when the person picks a backup (a new
  * vault, never an in-place restore). Uses the backup's display name when it
  * has one, otherwise `<vault> backup`.
@@ -36,7 +44,7 @@ export function createDraftFromBackup(
     source: "import",
     importKind: "backup",
     importFileName: backup.fileName,
-    importFilePath: `vaults/${sourceVaultId}/backups/${backup.key}`,
+    importFilePath: backupLocator(sourceVaultId, backup.key),
     displayName,
     groupMode: groupId ? "existing" : "none",
     groupId,

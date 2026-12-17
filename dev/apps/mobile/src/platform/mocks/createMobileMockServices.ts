@@ -165,7 +165,7 @@ function mockBackup(
     createdAt: `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(8, 10)}:${stamp.slice(10, 12)}:${stamp.slice(12, 14)}.000Z`,
     sizeBytes,
     saved,
-    path: `${MOCK_DATA_FOLDER_URI}/.upriv/vaults/${vaultId}/backups/${place}`,
+    path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}/${place}`,
     weakerUnlock: false,
     strongerUnlock: false,
     differentPassword: false,
@@ -188,7 +188,7 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
       {
         folder: "data",
         kind: "data_folder",
-        path: `${MOCK_DATA_FOLDER_URI}/.upriv/vaults/${vaultId}/backups`,
+        path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}`,
         device: null,
         status: "ok",
         entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
@@ -340,6 +340,7 @@ export function createMobileMockServices(): AppServices {
       canExportVault: true,
       // A mock vault holds no store to stream files into.
       canImportInto: false,
+      takenIds: () => [],
       async listVaults() {
         return [...listMockVaultSeedRows(), ...extraCreatedVaults].map((v) => {
           const settings = getMockVaultSettings(v.id);
@@ -491,7 +492,6 @@ export function createMobileMockServices(): AppServices {
         if (!dataFolderConfigured) {
           return {
             status: "needs_setup",
-            defaultDataFolderAnchor: MOCK_DEFAULT_ANCHOR,
             distribution: "installed",
             ended: [],
             fileNotices: [],

@@ -432,6 +432,33 @@ fn header_identity(store_dir: &Path) -> Option<uuid::Uuid> {
         })
 }
 
+/// The vault's content identity, read without the password: a header file
+/// that parses gives it, else the first key copy of `data/` whose prefix
+/// reads. Only when no header parses are blobs read, 76 bytes each, until
+/// one answers; a key copy that does not read, or that a newer Upriv wrote,
+/// is skipped. `None` when nothing of the store names one.
+pub(crate) fn vault_identity(store_dir: &Path) -> Option<uuid::Uuid> {
+    if let Some(identity) = header_identity(store_dir) {
+        return Some(identity);
+    }
+    let shards = crate::host_fs::read_dir(store_dir.join(DATA_DIR_NAME)).ok()?;
+    for shard in shards.flatten() {
+        let Ok(blobs) = crate::host_fs::read_dir(shard.path()) else {
+            continue;
+        };
+        for blob in blobs.flatten() {
+            let path = blob.path();
+            if super::chunk::blob_file_id(&path).is_none() {
+                continue;
+            }
+            if let Ok(Some(prefix)) = read_prefix(&path) {
+                return Some(prefix.identity);
+            }
+        }
+    }
+    None
+}
+
 /// The newest key copy of a blob of this vault in `data/`, read in full: its
 /// generation and path. Every blob is read, not a sample: a rebuild must not
 /// seal a tree under a header older than one file.
@@ -630,6 +657,30 @@ mod tests {
         ));
         assert!(too_new(restore_header(&dir, PW).map(|_| ())));
         assert_eq!(crate::host_fs::read(&blob).unwrap(), bytes);
+    }
+
+    /// The identity comes from a header file that parses, else from the
+    /// first blob whose key copy reads, and is absent with neither.
+    #[test]
+    fn the_identity_reads_from_a_header_else_from_a_key_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("vault").join(crate::paths::STORE_DIR_NAME);
+        create_empty_store(&dir, PW, FAST_KDF).unwrap();
+        let mut opened = open_store(&dir, PW).unwrap();
+        write_logical_file(&dir, &opened.keys, &mut opened.index, "a.txt", b"body").unwrap();
+        flush_index(&dir, &mut opened).unwrap();
+        let identity = opened.header.content_identity;
+        assert_eq!(vault_identity(&dir), Some(identity));
+
+        crate::host_fs::remove_file(VaultHeader::path(&dir)).unwrap();
+        crate::host_fs::write(VaultHeader::copy_path(&dir), b"torn").unwrap();
+        assert_eq!(vault_identity(&dir), Some(identity));
+
+        let (blob, _) = crate::store::record::list_blobs(&dir).unwrap().remove(0);
+        let mut bytes = crate::host_fs::read(&blob).unwrap();
+        bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
+        crate::host_fs::write(&blob, &bytes).unwrap();
+        assert_eq!(vault_identity(&dir), None);
     }
 
     /// A header and an index that open together repair the other files:

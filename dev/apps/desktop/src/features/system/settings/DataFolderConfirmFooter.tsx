@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { I18nKey, DataFolderConfirmAction } from "@upriv/shared";
+import type { I18nKey, DataFolderConfirmAction, DataFolderConfirmNote } from "@upriv/shared";
 import { Button } from "@/components/ui";
 import { useOperationLimit } from "@upriv/shared/react";
 import { useTranslation } from "@/i18n";
@@ -9,9 +9,9 @@ interface DataFolderConfirmFooterProps {
   /** A folder check is pending, the folder cannot be used, or the draft is unchanged. */
   blocked: boolean;
   confirmOpen: boolean;
-  /** Side-effect reminders shown only while confirming. */
-  noteKeys?: readonly I18nKey[];
-  /** Extra already-translated warning lines shown alongside `noteKeys` while confirming. */
+  /** Side-effect reminders shown only while confirming, with the folder each names. */
+  notes?: readonly DataFolderConfirmNote[];
+  /** Extra already-translated warning lines shown alongside `notes` while confirming. */
   extraNotes?: readonly string[];
   /**
    * The Gate's Setup uses Continue; the Data folder window uses Apply.
@@ -40,7 +40,7 @@ export function DataFolderConfirmFooter({
   busy,
   blocked,
   confirmOpen,
-  noteKeys = [],
+  notes = [],
   extraNotes = [],
   primaryAction = "continue",
   idleStatusKey,
@@ -83,9 +83,9 @@ export function DataFolderConfirmFooter({
                   : "modal.data_folder_gate.continue_confirm",
               )}
             </p>
-            {noteKeys.map((key) => (
-              <p key={key} className="text-on-error-container">
-                {t(key)}
+            {notes.map((note) => (
+              <p key={note.key} className="text-on-error-container">
+                {t(note.key, note.params)}
               </p>
             ))}
             {extraNotes.map((note) => (

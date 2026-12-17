@@ -670,6 +670,39 @@ pub(crate) fn directory_identity(path: &Path) -> io::Result<Vec<u8>> {
     }
 }
 
+/// The address a storage-access folder is known by: its document's URI, a
+/// folder inside its picked tree reached through that tree's grant.
+pub(crate) fn document_address(path: &Path) -> io::Result<String> {
+    if !is_bridge_path(path) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a storage-access folder",
+        ));
+    }
+    String::from_utf8(directory_identity(path)?)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+}
+
+/// Serve [`SAF_DATA_FOLDER`] from the folder at `address` from now on: the
+/// bridge of the data folder binds itself to it. A phone's apply binds the
+/// data folder to the Upriv folder it landed on inside the picked tree.
+pub(crate) fn rebind_data_folder(address: &str) -> io::Result<()> {
+    let bridge = mount_lock()
+        .as_ref()
+        .map(|Mounted::Bridge(bridge)| Bridged {
+            bridge: bridge.clone(),
+            data_folder: true,
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "storage-access data folder is not mounted",
+            )
+        })?;
+    bridge_call(&bridge, "rebind", serde_json::json!({ "uri": address }))?;
+    Ok(())
+}
+
 fn stat_bridge(bridge: &Bridged, rel: &str) -> io::Result<NodeStat> {
     let value = bridge_call(bridge, "stat", serde_json::json!({ "rel": rel }))?;
     let kind = match value
@@ -2015,48 +2048,46 @@ impl std::os::unix::fs::OpenOptionsExt for OpenOptions {
     }
 }
 
+/// A stand-in for the phone's storage-access bridge, over a folder of the
+/// disk, for tests here and in the modules that reach a phone's trees.
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_bridge {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
-    static TEST_MOUNT: Mutex<()> = Mutex::new(());
+    use super::SafBridge;
 
-    use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_DATA_FOLDER};
-
-    /// A tree is reached at the folder its key names, and `state.json` keeps
-    /// such paths across launches (an unfinished export's file), so the key
-    /// is pinned to a value computed apart from this code.
-    #[test]
-    fn a_tree_key_is_the_start_of_sha256_of_its_trimmed_uri() {
-        let uri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
-        assert_eq!(tree_key(uri), "8794949a00b779d72d48b1b1d78ad769");
-        assert_eq!(tree_key(&format!(" {uri}\n")), tree_key(uri));
-    }
-
-    #[test]
-    fn free_bytes_reports_a_number_for_a_missing_leaf() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(free_bytes(&tmp.path().join("missing/leaf")).is_some_and(|bytes| bytes > 0));
-    }
+    /// Held by every test that mounts a bridge as the data folder, which is
+    /// one for the whole process.
+    pub(crate) static MOUNT_LOCK: Mutex<()> = Mutex::new(());
 
     /// Local stand-in for `SafFs`. Rename replaces an existing file, as the
     /// Android bridge does.
-    struct TempBridge {
-        root: PathBuf,
+    pub(crate) struct TempBridge {
+        /// The folder every address names a place in: `content://test/<path
+        /// in base>`, the same for every bridge over it.
+        base: PathBuf,
+        /// The folder `rel` starts from; `rebind` moves it.
+        root: Mutex<PathBuf>,
         /// Every op answers `unavailable`, like a pulled drive.
-        unreachable: AtomicBool,
-        stats: AtomicU32,
-        opens: AtomicU32,
+        pub(crate) unreachable: AtomicBool,
+        pub(crate) stats: AtomicU32,
+        pub(crate) opens: AtomicU32,
         /// Truncating opens of a file that already existed.
-        truncated_in_place: AtomicU32,
+        pub(crate) truncated_in_place: AtomicU32,
     }
 
     impl TempBridge {
-        fn new(root: &Path) -> Self {
+        pub(crate) fn new(root: &Path) -> Self {
+            Self::at(root, "")
+        }
+
+        /// A bridge of the folder `content://test/<rel>` in `base`.
+        pub(crate) fn at(base: &Path, rel: &str) -> Self {
             Self {
-                root: root.to_path_buf(),
+                base: base.to_path_buf(),
+                root: Mutex::new(address_path(base, rel)),
                 unreachable: AtomicBool::new(false),
                 stats: AtomicU32::new(0),
                 opens: AtomicU32::new(0),
@@ -2064,12 +2095,29 @@ mod tests {
             }
         }
 
-        fn path(&self, rel: &str) -> PathBuf {
+        pub(crate) fn path(&self, rel: &str) -> PathBuf {
+            let root = self.root.lock().unwrap().clone();
             if rel.is_empty() {
-                self.root.clone()
+                root
             } else {
-                self.root.join(rel)
+                root.join(rel)
             }
+        }
+
+        /// The address of what `path` names.
+        fn address(&self, path: &Path) -> String {
+            let rel = path.strip_prefix(&self.base).unwrap_or(path);
+            format!("content://test/{}", rel.display())
+        }
+    }
+
+    /// The folder of `base` that `content://test/<rel>` names.
+    fn address_path(base: &Path, rel: &str) -> PathBuf {
+        let rel = rel.trim_matches('/');
+        if rel.is_empty() {
+            base.to_path_buf()
+        } else {
+            base.join(rel)
         }
     }
 
@@ -2099,7 +2147,7 @@ mod tests {
                     // As the phone's bridge: the document's URI, only when asked.
                     let with_identity = |mut body: serde_json::Value| {
                         if value["identity"] == true {
-                            body["identity"] = serde_json::json!(format!("content://test/{rel}"));
+                            body["identity"] = serde_json::json!(self.address(&path));
                         }
                         ok(body)
                     };
@@ -2159,7 +2207,15 @@ mod tests {
                         Err(error) => Err(error),
                     }
                 }
-                "space" => ok(serde_json::json!({ "free": free_bytes(&self.root) })),
+                "space" => ok(serde_json::json!({ "free": super::free_bytes(&self.base) })),
+                "rebind" => {
+                    let uri = value["uri"].as_str().unwrap_or("");
+                    let Some(rel) = uri.strip_prefix("content://test/") else {
+                        return err("invalid_input");
+                    };
+                    *self.root.lock().unwrap() = address_path(&self.base, rel);
+                    ok(serde_json::json!({}))
+                }
                 "list" => {
                     let mut entries = Vec::new();
                     for entry in std::fs::read_dir(&path)? {
@@ -2246,6 +2302,32 @@ mod tests {
                 _ => err("other"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+
+    use super::test_bridge::{TempBridge, MOUNT_LOCK as TEST_MOUNT};
+    use super::{free_bytes, mount_bridge, tree_key, unmount, SafBridge, SAF_DATA_FOLDER};
+
+    /// A tree is reached at the folder its key names, and `state.json` keeps
+    /// such paths across launches (an unfinished export's file), so the key
+    /// is pinned to a value computed apart from this code.
+    #[test]
+    fn a_tree_key_is_the_start_of_sha256_of_its_trimmed_uri() {
+        let uri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments";
+        assert_eq!(tree_key(uri), "8794949a00b779d72d48b1b1d78ad769");
+        assert_eq!(tree_key(&format!(" {uri}\n")), tree_key(uri));
+    }
+
+    #[test]
+    fn free_bytes_reports_a_number_for_a_missing_leaf() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(free_bytes(&tmp.path().join("missing/leaf")).is_some_and(|bytes| bytes > 0));
     }
 
     struct Mounted {
@@ -2805,6 +2887,25 @@ mode = "encrypted"
         assert!(super::create_dir_all(super::SAF_TREE_PREFIX).is_err());
     }
 
+    /// A phone's apply binds the data folder to the Upriv folder it landed
+    /// on, which it names by its document's address.
+    #[test]
+    fn the_data_folder_binds_to_a_folder_inside_its_tree_by_address() {
+        let _guard = TEST_MOUNT.lock().unwrap();
+        let mounted = Mounted::new();
+        std::fs::create_dir(mounted.root().join("Upriv")).unwrap();
+        std::fs::write(mounted.root().join("Upriv/inside.txt"), b"in").unwrap();
+        let landed = Path::new(SAF_DATA_FOLDER).join("Upriv");
+        let address = super::document_address(&landed).unwrap();
+        assert_eq!(address, "content://test/Upriv");
+        super::rebind_data_folder(&address).unwrap();
+        assert_eq!(
+            super::read(Path::new(SAF_DATA_FOLDER).join("inside.txt")).unwrap(),
+            b"in"
+        );
+        assert!(super::document_address(Path::new("/home")).is_err());
+    }
+
     #[test]
     fn a_tree_is_reached_at_a_root_named_by_its_uri() {
         let root = super::tree_root(DOWNLOAD_TREE);
@@ -2899,8 +3000,18 @@ mode = "encrypted"
         let job = crate::test_support::test_job_id();
         let export = TreeMounted::new(DOWNLOAD_TREE);
 
-        let written =
-            crate::export_data_folder(&root, &export.root, "phone-copy", true, &job).unwrap();
+        let written = crate::vault::export_data_folder_at(
+            &root,
+            false,
+            &export.root,
+            "phone-copy",
+            crate::vault::DataFolderExportInclude {
+                backups: true,
+                logs: false,
+            },
+            &job,
+        )
+        .unwrap();
         let name = "phone-copy.zip";
         assert_eq!(written.path, export.root.join(name));
         assert_eq!(export.names(), vec![name.to_string()]);
@@ -2930,7 +3041,17 @@ mode = "encrypted"
         std::fs::write(export.dir.path().join("phone-copy.zip"), b"kept").unwrap();
 
         assert!(matches!(
-            crate::export_data_folder(&root, &export.root, "phone-copy", true, &job),
+            crate::vault::export_data_folder_at(
+                &root,
+                false,
+                &export.root,
+                "phone-copy",
+                crate::vault::DataFolderExportInclude {
+                    backups: true,
+                    logs: false,
+                },
+                &job,
+            ),
             Err(crate::UprivError::DataFolderExportNameTaken(_))
         ));
         assert_eq!(
@@ -2954,7 +3075,17 @@ mode = "encrypted"
             "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FUpriv%2F.upriv",
         );
         assert!(matches!(
-            crate::export_data_folder(&root, &export.root, "phone-copy", true, &job),
+            crate::vault::export_data_folder_at(
+                &root,
+                false,
+                &export.root,
+                "phone-copy",
+                crate::vault::DataFolderExportInclude {
+                    backups: true,
+                    logs: false,
+                },
+                &job,
+            ),
             Err(crate::UprivError::ExportDestinationReserved(_))
         ));
         assert!(export.names().is_empty());
@@ -2996,7 +3127,17 @@ mode = "encrypted"
         }
         let _unmount = Unmount;
 
-        match crate::export_data_folder(&root, &tree, "phone-copy", true, &job) {
+        match crate::vault::export_data_folder_at(
+            &root,
+            false,
+            &tree,
+            "phone-copy",
+            crate::vault::DataFolderExportInclude {
+                backups: true,
+                logs: false,
+            },
+            &job,
+        ) {
             Err(crate::UprivError::Io(error)) => {
                 assert_eq!(error.to_string(), "gone");
                 assert!(!super::is_unreachable(&error));

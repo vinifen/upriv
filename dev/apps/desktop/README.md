@@ -121,7 +121,7 @@ Each feature folder under `features/vaults/*` and `features/system/*` has **one*
 | `vaults/backups/`            | `@/features/vaults/backups`            | `VaultBackupsModal`                                                                                                          |
 | `vaults/file-manager/`       | `@/features/vaults/file-manager`       | `FileManagerProvider`, `useFileManager`, `FileManagerLayer`                                                                  |
 | `system/settings/`           | `@/features/system/settings`           | `AppSettingsModal`, `AppSettingsProvider`, `useAppSettingsContext`, `DataFolderGate`, `DataFolderModal`, bulk-export helpers |
-| `system/data-folder-export/` | `@/features/system/data-folder-export` | `DataFolderExportPanel`, `DataFolderExportFooter`, `useDataFolderExportDestination`, `DataFolderExportControls`              |
+| `system/data-folder-export/` | `@/features/system/data-folder-export` | `DataFolderExportPanel`, `useDataFolderExportDestination`, `DataFolderExportControls`, `DataFolderExportDestination`         |
 | `system/refresh/`            | `@/features/system/refresh`            | `useAppRefresh`                                                                                                              |
 | `system/logs/`               | `@/features/system/logs`               | `LogsModal`                                                                                                                  |
 | `system/help/`               | `@/features/system/help`               | `HelpModal`                                                                                                                  |
