@@ -205,3 +205,4 @@ export {
 
 export { ConfirmStopContext, useJobStop } from "./useJobStop";
 export { useVaultSearch } from "./useVaultSearch";
+export { useVaultLinks } from "./useVaultLinks";

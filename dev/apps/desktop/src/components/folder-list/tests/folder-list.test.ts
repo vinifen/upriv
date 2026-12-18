@@ -449,7 +449,7 @@ describe("OtherDevices", () => {
     expect(within(drive).queryByText("folder_list.action.copy")).toBeNull();
     fireEvent.click(item(drive, "folder_list.action.copy_path"));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("D:\\Backups"));
-    expect(await screen.findByText("toast.path_copied")).toBeDefined();
+    expect(await screen.findByText("toast.path_copied D:\\Backups")).toBeDefined();
     // Nothing copies a device's folders into this one.
     expect(screen.queryByRole("button", { name: /copy_all/ })).toBeNull();
 

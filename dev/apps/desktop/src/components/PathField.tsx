@@ -71,8 +71,10 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
           .filter(Boolean)
           .join(" ")}
       />
-      <CopyPathButton path={value} inset />
-      <RevealPathButton path={openPath ?? value} inset />
+      <div className="flex shrink-0 gap-0.5">
+        <CopyPathButton path={value} inset />
+        <RevealPathButton path={openPath ?? value} inset />
+      </div>
     </div>
   );
 });

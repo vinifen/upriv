@@ -35,6 +35,9 @@ declare global {
       quitNow?(id?: number, confirmed?: boolean): void;
       /** The window took Quit now request `id` and waits for the person. */
       quitNowTaken?(id: number): void;
+      onVaultLink?(
+        callback: (id: string, url: string, label: string, open: () => void) => void,
+      ): () => void;
     };
   }
 }

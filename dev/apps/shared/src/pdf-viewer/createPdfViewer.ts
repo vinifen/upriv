@@ -56,7 +56,7 @@ export interface PdfViewerOptions {
   onPassword: (wrong: boolean) => void;
   onFailed: (failure: PdfViewerFailure) => void;
   /** A link of the PDF to a web page or an email address was chosen; `url` passed `markdownLinkHref`. */
-  onLink: (url: string) => void;
+  onLink?: (url: string) => void;
 }
 
 /** What the viewer reads of a link annotation (pdf.js types annotations as `any`). */
@@ -597,6 +597,7 @@ class PdfViewerCore implements PdfViewer {
       link.style.height = `${(Math.abs(y2 - y1) / viewport.height) * 100}%`;
       if (url) {
         link.href = url;
+        if (!this.#options.onLink) link.target = "_blank";
         link.title = url;
         link.rel = "noopener noreferrer";
         link.setAttribute("aria-label", url);
@@ -606,7 +607,7 @@ class PdfViewerCore implements PdfViewer {
       }
       link.addEventListener("click", (event) => {
         event.preventDefault();
-        if (url) this.#options.onLink(url);
+        if (url) this.#options.onLink?.(url);
         else this.goToPage(target as number);
       });
       div.append(link);

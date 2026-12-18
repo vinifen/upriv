@@ -277,7 +277,7 @@ class UprivCoreModule : Module() {
 
     /** A PDF of an open vault in pdf.js, read by range from core (`UprivPdfView`). */
     View(UprivPdfView::class) {
-      Events("onDocument", "onPage", "onZoom", "onPassword", "onFailed")
+      Events("onLink", "onDocument", "onPage", "onZoom", "onPassword", "onFailed")
       Prop("vaultId") { view: UprivPdfView, value: String -> view.vaultId = value }
       Prop("path") { view: UprivPdfView, value: String -> view.path = value }
       Prop("options") { view: UprivPdfView, value: String -> view.options = value }

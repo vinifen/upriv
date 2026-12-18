@@ -122,6 +122,7 @@ export function nativeProcessorCount(): number {
 
 /** What `UprivPdfView` reports, each as `nativeEvent`. */
 export interface UprivPdfViewEvents {
+  onLink: { url: string };
   onDocument: { pages: number };
   onPage: { page: number };
   /** `zoom` is `fit` or a scale as text; `scale` is what it shows (1 is 100%). */

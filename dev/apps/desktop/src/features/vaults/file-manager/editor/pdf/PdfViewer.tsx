@@ -117,8 +117,6 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
             onPage: (page) => propsRef.current.onPage(page),
             onZoom: (zoom, scale) => propsRef.current.onZoom(zoom, scale),
             onPassword: (wrong) => setState({ kind: "password", wrong }),
-            // Electron's window-open gate checks it again and hands it to the system browser.
-            onLink: (url) => void window.open(url, "_blank", "noopener,noreferrer"),
             onFailed: (failure) => {
               if (failure.kind === "read") propsRef.current.onReadFailed(failure.error);
               end({ kind: failure.kind === "read" ? "read_failed" : "invalid" });

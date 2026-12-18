@@ -1,5 +1,4 @@
 import type { I18nKey } from "../../i18n/catalog";
-import type { PolicyRadioBadge } from "../vault-settings/policyRadioBadge";
 
 /**
  * How a delete removes its files (core `DeleteMode`), for a vault and for
@@ -59,17 +58,3 @@ export const DELETE_MODE_I18N = {
   DeleteMode,
   { title: I18nKey; description: I18nKey; dataFolder: I18nKey; setting: I18nKey; step: I18nKey }
 >;
-
-/**
- * The badges a mode wears wherever the three show (vault settings, Delete
- * vault): Recommended on `keys`, Not recommended on `all`, which wears SSDs
- * and flash drives without reaching every copy, and In use on `inUse`, the
- * vault's Overwriting setting, where the window names it.
- */
-export function deleteModeBadges(mode: DeleteMode, inUse?: DeleteMode): PolicyRadioBadge[] {
-  const badges: PolicyRadioBadge[] = [];
-  if (mode === "keys") badges.push("recommended");
-  if (mode === "all") badges.push("not-recommended");
-  if (mode === inUse) badges.push("in-use");
-  return badges;
-}

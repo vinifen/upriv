@@ -17,7 +17,9 @@ export function useCopyPath() {
   const copyable = (path: string | null | undefined): path is string =>
     Boolean(path?.trim()) && !isContentUri(path ?? "");
   const copy = async (path: string) => {
-    show(t((await copyPlainText(path)) ? "toast.path_copied" : "toast.path_copy_failed"));
+    show(
+      (await copyPlainText(path)) ? t("toast.path_copied", { path }) : t("toast.path_copy_failed"),
+    );
   };
   return { copyable, copy, toast: <Toast toast={toast} onDismiss={dismiss} /> };
 }
@@ -48,14 +50,14 @@ export function CopyPathButton({
           aria-label={label}
           title={label}
           onClick={copy}
-          className="inline-flex w-10 shrink-0 items-center justify-center text-on-surface-variant outline-none hover:bg-surface-container-high hover:text-on-surface active:bg-surface-container-high"
+          className="inline-flex w-9 shrink-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent items-center justify-center text-on-surface-variant outline-none hover:bg-surface-container-high hover:text-on-surface active:bg-surface-container-high"
         >
           <Icon name="copy" size={18} />
         </button>
       ) : row ? (
         <IconButton
           label={label}
-          size="row"
+          size="path"
           variant="row-action"
           className="text-on-surface-variant hover:bg-accent/15 hover:text-accent"
           onClick={copy}
@@ -63,7 +65,7 @@ export function CopyPathButton({
           <Icon name="copy" size={18} />
         </IconButton>
       ) : (
-        <IconButton label={label} size="md" variant="ghost" onClick={copy}>
+        <IconButton label={label} size="path" variant="ghost" onClick={copy}>
           <Icon name="copy" size={18} />
         </IconButton>
       )}

@@ -67,9 +67,43 @@ export interface UprivDesktopApi {
   quitNow(id?: number, confirmed?: boolean): void;
   /** The window took Quit now request `id` and waits for the person. */
   quitNowTaken(id: number): void;
+  onVaultLink(
+    callback: (id: string, url: string, label: string, open: () => void) => void,
+  ): () => void;
 }
 
+// Only the isolated preload can mint an opener. Its URL is fixed at the
+// trusted activation and cannot be changed by the renderer during a prompt.
+const listeners = new Set<Parameters<UprivDesktopApi["onVaultLink"]>[0]>();
+function activateLink(event: MouseEvent) {
+  if (!event.isTrusted || event.button !== (event.type === "auxclick" ? 1 : 0)) return;
+  const link = event
+    .composedPath()
+    .find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
+  if (!link || link.target !== "_blank") return;
+  event.preventDefault();
+  const url = link.href;
+  const vault = link.closest<HTMLElement>("[data-vault-links]")?.dataset.vaultLinks;
+  let used = false;
+  const open = () => {
+    if (used) return;
+    used = true;
+    ipcRenderer.send("upriv-open-link", url);
+  };
+  if (vault) {
+    for (const listener of listeners) listener(vault, url, link.textContent ?? "", open);
+  } else open();
+}
+window.addEventListener("click", activateLink, true);
+window.addEventListener("auxclick", activateLink, true);
+
 const api: UprivDesktopApi = {
+  onVaultLink(callback) {
+    listeners.add(callback);
+    return () => {
+      listeners.delete(callback);
+    };
+  },
   async invoke(method, params, timeoutMs) {
     return (await ipcRenderer.invoke(
       "upriv-invoke",

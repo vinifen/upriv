@@ -63,6 +63,7 @@ interface DataFolderListSectionProps {
    * Export data folder, with where its zip goes: each choice holding a data
    * folder offers Export in its menu. Only the Data folder window passes it.
    */
+  onExportPanelChange?: (open: boolean) => void;
   exportControls?: DataFolderExportControls;
   exportDestination?: DataFolderExportDestination;
   selectionSwitching?: boolean;
@@ -95,6 +96,7 @@ export function DataFolderListSection({
   fromGate = false,
   primaryAction,
   canDelete,
+  onExportPanelChange,
   exportControls,
   exportDestination,
   selectionSwitching = false,
@@ -137,6 +139,12 @@ export function DataFolderListSection({
     const draftRow = draftHere?.rows.find((row) => row.number === choice);
     return Boolean(savedRow && draftRow && savedRow.path.trim() === draftRow.path.trim());
   };
+  const exportOpen = openPanel?.kind === "export";
+  useEffect(() => {
+    onExportPanelChange?.(exportOpen);
+    return () => onExportPanelChange?.(false);
+  }, [exportOpen, onExportPanelChange]);
+
   const openPanelValid =
     openPanel === null ||
     (!listTooNew &&

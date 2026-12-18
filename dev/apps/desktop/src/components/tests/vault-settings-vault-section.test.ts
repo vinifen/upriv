@@ -26,7 +26,7 @@ function show(
       onChange: vi.fn(),
       displayNameLocked: options.displayNameLocked,
       editHold: options.editHold,
-      fileManager: { confirm_delete: true },
+      fileManager: { confirm_delete: true, confirm_suspicious_links: true },
       onFileManagerChange: vi.fn(),
     }),
   );

@@ -155,12 +155,7 @@ function VaultDeleteWindow({
           {hold ? (
             <p className="text-sm text-on-surface-variant">{t(VAULT_DELETE_HOLD_I18N_KEY[hold])}</p>
           ) : null}
-          <DeleteModeChoice
-            value={mode}
-            onChange={setMode}
-            inUse={inUse}
-            disabled={hold !== null}
-          />
+          <DeleteModeChoice value={mode} onChange={setMode} disabled={hold !== null} />
           <SwitchRow
             checked={hasOutsideBackups && removeOutsideBackups}
             disabled={hold !== null || !hasOutsideBackups}

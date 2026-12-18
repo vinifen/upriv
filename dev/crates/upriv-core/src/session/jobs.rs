@@ -542,6 +542,10 @@ impl Job {
         self.state.ends_as_stopped.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn backup_skipped(&self) -> bool {
+        self.state.backup_skip.load(Ordering::Relaxed)
+    }
+
     /// The job is stopped, or the backup it writes now was ([`Job::backup_step`]).
     pub(crate) fn halted(&self) -> bool {
         self.is_stopped()
@@ -846,6 +850,11 @@ impl<W: Seek> Seek for JobWriter<'_, W> {
 pub(crate) struct JobWatch(Arc<JobState>);
 
 impl JobWatch {
+    /// A close writes one backup. Its skip may arrive before backup_step opens.
+    pub(super) fn skip_close_backup(&self) {
+        self.0.backup_skip.store(true, Ordering::Relaxed);
+    }
+
     /// Stop the backup zip its job writes now, and nothing after it: rotation
     /// goes on. `false` when no zip is being written ([`Job::backup_step`]).
     pub(super) fn stop_backup(&self) -> bool {

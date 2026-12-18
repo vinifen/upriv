@@ -68,8 +68,10 @@ export function OtherDevices<F extends string>({
   const others = otherGroups(groups, saved, here?.id ?? null, useDeviceRegistry());
   const { toast, show, dismiss } = useToast();
   if (others.length === 0) return null;
-  const copyPath = (path: string) =>
-    show(t(copyPlainText(path.trim()) ? "toast.path_copied" : "toast.path_copy_failed"));
+  const copyPath = (value: string) => {
+    const path = value.trim();
+    show(copyPlainText(path) ? t("toast.path_copied", { path }) : t("toast.path_copy_failed"));
+  };
   return (
     <View style={styles.section} accessibilityLabel={t("folder_list.other_devices")}>
       <ListOverline>{t("folder_list.other_devices")}</ListOverline>

@@ -458,6 +458,11 @@ export function buildVaultInfoSections(
             : t("modal.info.value.clipboard_on_lock"),
       },
       {
+        id: "file_manager_confirm_suspicious_links",
+        label: t("modal.settings.field.file_manager.confirm_suspicious_links"),
+        value: (read) => yesNo(t, read.file_manager.confirm_suspicious_links),
+      },
+      {
         id: "file_manager_confirm_delete",
         label: t("modal.settings.field.file_manager.confirm_delete"),
         value: (read) => yesNo(t, read.file_manager.confirm_delete),

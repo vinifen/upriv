@@ -29,12 +29,7 @@ import { QuitNowRequests, type VaultsOpen } from "./quitNowRequest";
 import { shouldReloadRenderer } from "./rendererReload";
 import { retrievePortalTransferPaths } from "./portalFileTransfer";
 import { isAbsoluteOsPath, revealOsPathInFileManager } from "./revealInFileManager";
-import {
-  appPageKey,
-  createLinkGestureGate,
-  externalNavigationUrl,
-  isSameAppPage,
-} from "./externalNavigation";
+import { appPageKey, externalNavigationUrl, isSameAppPage } from "./externalNavigation";
 import {
   runBundledWinFspInstaller,
   winfspInstallSucceeded,
@@ -516,13 +511,7 @@ async function createWindow(): Promise<void> {
 
   hardenProductionWindow(mainWindow);
 
-  const linkGesture = createLinkGestureGate();
-  mainWindow.webContents.on("input-event", (_event, input) => linkGesture.note(input.type));
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    const allowed = externalNavigationUrl(url);
-    if (allowed && linkGesture.take()) void opener.openExternal(allowed).catch(() => undefined);
-    return { action: "deny" };
-  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const rendererEntryPath = path.join(__dirname, "../renderer/index.html");
   let appPage = appPageKey(isDev ? "http://localhost:1420" : pathToFileURL(rendererEntryPath).href);
   const blockUnexpectedNavigation = (event: Electron.Event, url: string): void => {
@@ -614,6 +603,19 @@ ipcMain.on("upriv-work", (_event, report: unknown) => {
 ipcMain.on("upriv-quit-now-taken", (event, id: unknown) => {
   if (event.sender !== mainWindow?.webContents) return;
   quitNowRequests.took(id);
+});
+
+ipcMain.on("upriv-open-link", (event, url: unknown) => {
+  if (
+    quitting ||
+    !mainWindow ||
+    event.sender !== mainWindow.webContents ||
+    event.senderFrame !== mainWindow.webContents.mainFrame ||
+    typeof url !== "string"
+  )
+    return;
+  const allowed = externalNavigationUrl(url);
+  if (allowed) void opener.openExternal(allowed).catch(() => undefined);
 });
 
 ipcMain.on("upriv-quit-now", (event, id: unknown, confirmed: unknown) => {

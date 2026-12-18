@@ -302,7 +302,10 @@ export function parseEmbeddedVaultSettings(
         when_busy: whenBusy,
       },
       clipboard: normalizeVaultClipboardSection(clipboard),
-      file_manager: { confirm_delete: confirmDelete },
+      file_manager: {
+        confirm_delete: confirmDelete,
+        confirm_suspicious_links: settings.file_manager.confirm_suspicious_links !== false,
+      },
       seven_zip: {
         encrypt_file_names: encryptNames,
         compression: parseCompressionPreset(settings.seven_zip.compression),

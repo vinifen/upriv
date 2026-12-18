@@ -39,7 +39,7 @@ function settings(patch: Partial<CarriedVaultSettings> = {}): CarriedVaultSettin
       enabled: false,
       clear_minutes: 10,
     },
-    file_manager: { confirm_delete: false },
+    file_manager: { confirm_delete: false, confirm_suspicious_links: false },
     seven_zip: {
       encrypt_file_names: false,
       compression: "medium",
@@ -77,6 +77,7 @@ describe("applyEmbeddedVaultSettings", () => {
     expect(next.clipboard).toEqual({ enabled: false, clear_minutes: 10 });
     expect(next.seven_zip.compression).toBe("medium");
     expect(next.file_manager.confirm_delete).toBe(false);
+    expect(next.file_manager.confirm_suspicious_links).toBe(false);
     expect(kdfCostFromChoice(next.kdf)).toEqual({ memoryMib: 2048, passes: 3 });
     expect(next.kdf.memory.radio).toBeNull();
     expect(next.archiveKdf).toEqual({ memoryMib: 2048, passes: 3 });

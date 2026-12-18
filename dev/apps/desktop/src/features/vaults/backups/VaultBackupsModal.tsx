@@ -861,7 +861,7 @@ function BackupSection({
       }
     >
       {section.folder ? (
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex min-w-0 items-center gap-0.5">
           <p
             className="min-w-0 flex-1 truncate font-mono text-[11px] text-on-surface-variant/80"
             title={section.folder}
@@ -1201,6 +1201,7 @@ function BackupRow({
     {
       id: "export",
       label: t("modal.backup.export"),
+      checked: Boolean(exportPanel),
       icon: <Icon name="download" size={16} />,
       disabled: held,
       onSelect: onExport,

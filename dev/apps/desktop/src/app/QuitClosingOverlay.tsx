@@ -6,6 +6,7 @@ import { CloseNowModal } from "@/features/vaults/lifecycle";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useDesktopEvent } from "@/lib/useDesktopEvent";
 import { quitCloseRuns, useQuitClose, type QuitCloseStage } from "@/lib/quitClose";
+import { rpcVaultCloseHurry } from "@/lib/rpc";
 import { saveThenQuit } from "@/lib/quitNow";
 import { useRunningWork } from "@/lib/runningWork";
 
@@ -18,6 +19,32 @@ const QUIT_STAGE_LABEL: Record<QuitCloseStage, I18nKey> = {
   backup: "vault.status.backing_up",
   closed: "vault.status.locked",
 };
+
+/** Keep a queued skip on its own row through the lock and backup phases. */
+function QuitBackupStop({ id, stage }: { id: string; stage: QuitCloseStage }) {
+  const { t } = useTranslation();
+  const [requested, setRequested] = useState<number | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  if (stage === "closed" || stage === "rotate") return null;
+  if (accepted && stage !== "backup") {
+    return <span className="text-xs text-on-surface-variant">{t("quit.backup_skipped")}</span>;
+  }
+  return (
+    <JobStopButton
+      size="sm"
+      label={t(stage === "backup" ? "action.stop" : "quit.skip_backup")}
+      stoppingSince={requested}
+      stoppable
+      onStop={() => {
+        setRequested(Date.now());
+        void rpcVaultCloseHurry(id, true).then(
+          (ok) => (ok ? setAccepted(true) : setRequested(null)),
+          () => setRequested(null),
+        );
+      }}
+    />
+  );
+}
 
 /** The quit dialog's Quit now: `vaultsOpen` is `null` when main could not tell in time. */
 interface QuitNowRequest {
@@ -123,7 +150,7 @@ export function QuitClosingOverlay() {
         titleIcon={waiting ? "clock" : quittingOnly ? "close" : "lock"}
         onClose={() => {}}
         dismissible={false}
-        panelClassName="max-w-md"
+        panelClassName={!waiting && vaultsOpen ? "max-w-xl" : "max-w-md"}
         rootClassName="z-[240]"
         footer={
           now || (quittingOnly && !lingering) ? undefined : (
@@ -185,6 +212,7 @@ export function QuitClosingOverlay() {
                   {quitCloseRuns(vault.stage) ? (
                     <ElapsedTime startedAt={vault.startedAt} layout="inline" />
                   ) : null}
+                  {!now && <QuitBackupStop id={vault.vaultId} stage={vault.stage} />}
                 </li>
               ))}
             </ul>

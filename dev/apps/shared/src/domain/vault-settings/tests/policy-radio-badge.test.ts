@@ -8,6 +8,6 @@ describe("policyRadioBadgeList", () => {
 
   it("wraps one badge and keeps the order of several", () => {
     expect(policyRadioBadgeList("default")).toEqual(["default"]);
-    expect(policyRadioBadgeList(["in-use", "default"])).toEqual(["in-use", "default"]);
+    expect(policyRadioBadgeList(["recommended", "default"])).toEqual(["recommended", "default"]);
   });
 });

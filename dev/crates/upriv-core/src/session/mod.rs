@@ -521,10 +521,35 @@ pub fn vault_close_step_at(vault_dir: &Path) -> Option<CloseStep> {
         })
 }
 
+/// A quit closes vaults in sequence. Hold requests for the ones still open
+/// under the same lock order as ClosingGuard::enter.
+static SKIP_ON_QUIT: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(crate) fn skip_quit_backup(vault_dir: &Path) -> bool {
+    let mut queued = lock_table(&SKIP_ON_QUIT);
+    let open = is_vault_open_at(vault_dir);
+    let closes = lock_table(&CLOSING);
+    if let Some(close) = closes.get(vault_dir) {
+        if close.phase == ClosePhase::Rotate {
+            return false;
+        }
+        close.backup.skip_close_backup();
+    } else if open {
+        queued.insert(vault_dir.to_path_buf());
+    } else {
+        return false;
+    }
+    true
+}
+
 /// Make the close running for this vault finish the Close now way, or with
 /// `backup_only` stop only the zip it writes now. False when no close runs,
 /// or with `backup_only` when that close writes no zip now.
 pub(crate) fn hurry_close_at(vault_dir: &Path, backup_only: bool) -> bool {
+    if backup_only && is_quitting() {
+        return skip_quit_backup(vault_dir);
+    }
     let closes = lock_table(&CLOSING);
     let Some(closing) = closes.get(vault_dir) else {
         return false;
@@ -841,6 +866,10 @@ impl ClosingGuard {
         let hurry = Arc::new(AtomicBool::new(false));
         // Close now ends the backup.
         let backup = Job::stopped_by(Arc::clone(&hurry));
+        let mut queued = lock_table(&SKIP_ON_QUIT);
+        if queued.remove(vault_dir) {
+            backup.watch().skip_close_backup();
+        }
         lock_table(&CLOSING).insert(
             vault_dir.to_path_buf(),
             Closing {

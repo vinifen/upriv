@@ -56,7 +56,6 @@ function policyRadioBadgeColors(
 ): { backgroundColor: string; color: string } {
   switch (badge) {
     case "more-secure":
-    case "in-use":
       return {
         backgroundColor: colorAlpha(colors.vaultStatusOpen, 0.2),
         color: colors.vaultStatusOpen,

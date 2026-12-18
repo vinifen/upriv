@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  appPageKey,
-  createLinkGestureGate,
-  externalNavigationUrl,
-  isSameAppPage,
-  LINK_GESTURE_WINDOW_MS,
-} from "../externalNavigation";
+import { appPageKey, externalNavigationUrl, isSameAppPage } from "../externalNavigation";
 
 describe("externalNavigationUrl", () => {
   it("allows http, https, and mailto", () => {
@@ -70,48 +64,5 @@ describe("appPageKey and isSameAppPage", () => {
     expect(appPageKey(stream)).toBeNull();
     expect(isSameAppPage(stream, prod)).toBe(false);
     expect(externalNavigationUrl(stream)).toBeNull();
-  });
-});
-
-describe("createLinkGestureGate", () => {
-  function clock(start = 1_000) {
-    let at = start;
-    return { now: () => at, advance: (ms: number) => (at += ms) };
-  }
-
-  it("opens no link before the person presses anything", () => {
-    expect(createLinkGestureGate(clock().now).take()).toBe(false);
-  });
-
-  it("opens one link for each click or key press", () => {
-    const time = clock();
-    const gate = createLinkGestureGate(time.now);
-    gate.note("mouseDown");
-    gate.note("mouseUp");
-    expect(gate.take()).toBe(true);
-    expect(gate.take()).toBe(false);
-    gate.note("rawKeyDown");
-    expect(gate.take()).toBe(true);
-    gate.note("touchEnd");
-    expect(gate.take()).toBe(true);
-  });
-
-  it("does not count a move, a wheel, or a key release", () => {
-    const gate = createLinkGestureGate(clock().now);
-    gate.note("mouseMove");
-    gate.note("mouseWheel");
-    gate.note("keyUp");
-    expect(gate.take()).toBe(false);
-  });
-
-  it("lets a press open a link for as long as the window lasts", () => {
-    const time = clock();
-    const gate = createLinkGestureGate(time.now);
-    gate.note("mouseDown");
-    time.advance(LINK_GESTURE_WINDOW_MS);
-    expect(gate.take()).toBe(true);
-    gate.note("mouseDown");
-    time.advance(LINK_GESTURE_WINDOW_MS + 1);
-    expect(gate.take()).toBe(false);
   });
 });

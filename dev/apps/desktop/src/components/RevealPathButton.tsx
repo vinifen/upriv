@@ -53,22 +53,22 @@ export function RevealPathButton({
           type="button"
           aria-label={label}
           onClick={open}
-          className="inline-flex w-10 shrink-0 items-center justify-center text-on-surface-variant outline-none hover:bg-surface-container-high hover:text-on-surface active:bg-surface-container-high"
+          className="inline-flex w-9 shrink-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent items-center justify-center text-on-surface-variant outline-none hover:bg-surface-container-high hover:text-on-surface active:bg-surface-container-high"
         >
           <Icon name="file-manager" size={18} />
         </button>
       ) : row ? (
         <IconButton
           label={label}
-          size="row"
+          size="path"
           variant="row-action"
-          className="-mr-1 text-on-surface-variant hover:bg-accent/15 hover:text-accent"
+          className="text-on-surface-variant hover:bg-accent/15 hover:text-accent"
           onClick={open}
         >
           <Icon name="file-manager" size={18} />
         </IconButton>
       ) : (
-        <IconButton label={label} size="md" variant="ghost" onClick={open}>
+        <IconButton label={label} size="path" variant="ghost" onClick={open}>
           <Icon name="file-manager" size={18} />
         </IconButton>
       )}

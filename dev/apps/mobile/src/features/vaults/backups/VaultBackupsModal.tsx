@@ -1250,6 +1250,7 @@ function BackupRow({
             <MenuActionItem
               icon="download"
               label={t("modal.backup.export")}
+              selected={Boolean(exportPanel)}
               disabled={held}
               onPress={onExport}
             />

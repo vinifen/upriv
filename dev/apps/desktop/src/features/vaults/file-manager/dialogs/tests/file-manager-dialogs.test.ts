@@ -305,3 +305,32 @@ describe("FileManagerDialogs unclaimed data", () => {
     expect(fm.showToast).toHaveBeenCalledWith("Put back as /report.txt.");
   });
 });
+
+it("lists every warning and identifies both domains in the link dialog", async () => {
+  const fm = {
+    workspace: { deleteTargets: [], unsavedPrompt: null },
+    unclaimed: NO_UNCLAIMED,
+    importBlocked: NO_IMPORT_REPORT,
+    links: {
+      url: "http://example.com/document",
+      warnings: [
+        { reason: "mismatch", params: { displayed: "example.org", host: "example.com" } },
+        { reason: "http" },
+      ],
+      skip: false,
+      cancel: vi.fn(),
+      confirm: vi.fn(),
+    },
+  } as unknown as FileManagerApi;
+  render(
+    createElement(I18nProvider, {
+      locale: "en",
+      children: createElement(FileManagerDialogs, { fm }),
+    }),
+  );
+  const items = await screen.findAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "The text shows example.org, but the link goes to example.com.",
+    "The link uses HTTP, which does not encrypt the connection.",
+  ]);
+});

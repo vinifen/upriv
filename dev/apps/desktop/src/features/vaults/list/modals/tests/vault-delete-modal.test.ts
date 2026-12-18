@@ -99,26 +99,14 @@ describe("Delete vault window", () => {
     const radios = screen.getAllByRole("radio") as HTMLInputElement[];
     expect(radios.map((radio) => radio.value)).toEqual(["keys", "none", "all"]);
     expect(modeRadio("keys").checked).toBe(true);
-    expect(modeRadio("keys").closest("label")?.textContent).toContain(
-      "modal.settings.badge.recommended",
-    );
-    expect(modeRadio("keys").closest("label")?.textContent).toContain(
-      "modal.settings.badge.in_use",
-    );
-    expect(modeRadio("all").closest("label")?.textContent).toContain(
-      "modal.settings.badge.not_recommended",
-    );
+    expect(screen.queryByText(/^modal\.settings\.badge\./)).toBeNull();
     expect(screen.getByText("modal.delete_mode.note")).not.toBeNull();
   });
 
-  it("starts on the vault's Overwriting mode, which wears In use, and sends another chosen", () => {
+  it("starts on the vault's Overwriting mode, and sends another chosen", () => {
     const { onDelete } = show({ ...CLOSED, overwrite: "all" });
     expect(modeRadio("all").checked).toBe(true);
-    expect(screen.getAllByText("modal.settings.badge.in_use")).toHaveLength(1);
-    expect(modeRadio("all").closest("label")?.textContent).toContain("modal.settings.badge.in_use");
-    expect(modeRadio("keys").closest("label")?.textContent).not.toContain(
-      "modal.settings.badge.in_use",
-    );
+    expect(screen.queryByText(/^modal\.settings\.badge\./)).toBeNull();
     fireEvent.click(modeRadio("none"));
     fireEvent.change(confirmField(), { target: { value: "notes" } });
     fireEvent.click(deleteButton());

@@ -119,7 +119,10 @@ export function DataFolderModal({
   const openRef = useRef(open);
   openRef.current = open;
   const appliedHideRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hasListChanges = !vaultActivityBlocksChange && list.dirty;
+  // Export holds Apply, but owns no part of the list draft.
+  const [exportOpen, setExportOpen] = useState(false);
+  const exporting = exportControls?.job != null;
+  const hasListChanges = (!vaultActivityBlocksChange || exporting) && list.dirty;
   const hasStagedDeletes = stagedDeletes.length > 0;
   const stagedInUseDelete = stagedDeletes.some((item) => item.target.inUse);
   const draftDirty = hasListChanges || hasStagedDeletes;
@@ -159,13 +162,14 @@ export function DataFolderModal({
 
   // Vault work started: the list goes back to how it is saved, and Android drops staged deletes.
   useEffect(() => {
+    if (exporting) return;
     if (!vaultActivityBlocksChange && canDeleteDataFolder) return;
     setConfirmOpen(false);
     setDiscardConfirmOpen(false);
     if (vaultActivityBlocksChange) resetList();
     setStagedDeletes(EMPTY_STAGED);
     setError(null);
-  }, [canDeleteDataFolder, resetList, vaultActivityBlocksChange]);
+  }, [canDeleteDataFolder, exporting, resetList, vaultActivityBlocksChange]);
 
   const dismissFooterConfirm = useCallback(() => {
     setConfirmOpen(false);
@@ -252,6 +256,7 @@ export function DataFolderModal({
     hasStagedDeletes &&
     (!canDeleteDataFolder || (stagedInUseDelete && hasListChanges && list.switching));
   const applyBlocked =
+    exporting ||
     dataFolderDeleting ||
     (!hasListChanges && !hasStagedDeletes) ||
     (hasListChanges && list.blocksPrimary) ||
@@ -381,7 +386,7 @@ export function DataFolderModal({
         />
       </ModalFooterActions>
     </View>
-  ) : (
+  ) : exporting || (exportOpen && !draftDirty && !appliedVisible) ? null : (
     <DataFolderConfirmFooter
       busy={busy || appliedVisible}
       blocked={applyBlocked}
@@ -434,6 +439,7 @@ export function DataFolderModal({
           applyBusy={busy || appliedVisible}
           primaryAction="apply"
           canDelete={canDeleteDataFolder}
+          onExportPanelChange={setExportOpen}
           exportControls={exportControls}
           exportDestination={exportDestination}
           selectionSwitching={hasListChanges && list.switching}

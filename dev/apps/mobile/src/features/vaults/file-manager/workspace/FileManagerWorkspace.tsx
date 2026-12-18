@@ -1,3 +1,5 @@
+import { Linking } from "react-native";
+import { VaultLinkContext } from "./VaultLinkContext";
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
 import type { FileManagerEntry, VaultWorkspaceAction } from "@upriv/shared";
@@ -119,7 +121,13 @@ function OpenFileManagerWorkspace({
   };
 
   return (
-    <>
+    <VaultLinkContext.Provider
+      value={(url, label = "") =>
+        fm.links.request(url, label, (href) => {
+          void Linking.openURL(href).catch(() => undefined);
+        })
+      }
+    >
       <View
         collapsable={false}
         pointerEvents={active ? "auto" : "none"}
@@ -173,7 +181,7 @@ function OpenFileManagerWorkspace({
         </View>
       </View>
       <FileManagerDialogs fm={fm} promptsOpen={active} />
-    </>
+    </VaultLinkContext.Provider>
   );
 }
 

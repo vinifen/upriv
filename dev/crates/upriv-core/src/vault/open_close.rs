@@ -693,6 +693,9 @@ fn write_close_backup(
     config: std::result::Result<&VaultConfig, &UprivError>,
     leave_out: &HashSet<PathBuf>,
 ) -> CloseBackupReport {
+    if closing.backup_job().backup_skipped() {
+        return CloseBackupReport::default();
+    }
     let CloseBackupNeed::Write(reason) = close_backup_need(root, vault_id, &due) else {
         return CloseBackupReport::default();
     };
@@ -1945,6 +1948,21 @@ mode = "encrypted"
             ending.join().unwrap(),
             "quit tells a running close to hurry"
         );
+    }
+
+    #[test]
+    fn queued_skip_only_omits_that_vaults_backup() {
+        let (_tmp, root) = data_folder_with(&[]);
+        for id in ["notes", "photos"] {
+            create_vault(&root, sample_config(id, id), b"pass-word-ok", FAST_KDF).unwrap();
+            open_vault(&root, id, b"pass-word-ok").unwrap();
+        }
+        assert!(crate::session::skip_quit_backup(
+            &root.vault_dir("notes").unwrap()
+        ));
+        assert_eq!(close_all_vaults(&root).unwrap().len(), 2);
+        assert!(list_backups(&root, "notes").unwrap().is_empty());
+        assert_eq!(list_backups(&root, "photos").unwrap().len(), 1);
     }
 
     #[test]

@@ -30,7 +30,7 @@ export function InfoFieldList({ fields }: InfoFieldListProps) {
             className="grid grid-cols-1 gap-0.5 sm:grid-cols-[minmax(9rem,38%)_1fr] sm:gap-x-4"
           >
             <dt className="text-xs text-on-surface-variant">{field.label}</dt>
-            <dd className="flex min-w-0 items-start gap-1">
+            <dd className="flex min-w-0 items-start gap-0.5">
               {field.loading ? (
                 <span
                   role="status"

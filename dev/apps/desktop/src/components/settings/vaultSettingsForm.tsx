@@ -242,6 +242,13 @@ export function VaultSettingsVaultSection({
         label={t("modal.settings.field.file_manager.confirm_delete")}
         hint={t("modal.settings.field.file_manager.confirm_delete_help")}
       />
+      <SwitchRow
+        id={confirmDeleteId + "-links"}
+        checked={fileManager.confirm_suspicious_links}
+        onChange={(confirm_suspicious_links) => onFileManagerChange({ confirm_suspicious_links })}
+        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
+        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
+      />
     </SettingsFormGrid>
   );
 }
@@ -963,8 +970,6 @@ const POLICY_RADIO_BADGE_CLASS: Record<PolicyRadioBadge, string> = {
   recommended:
     "rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent",
   "more-secure":
-    "rounded bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-vault-open",
-  "in-use":
     "rounded bg-[color-mix(in_srgb,var(--vault-status-open)_20%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-vault-open",
   default:
     "rounded bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent",

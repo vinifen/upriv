@@ -89,7 +89,7 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
       hide_sizes: true,
     },
     seven_zip: { ...DEFAULT_SEVEN_ZIP },
-    file_manager: { confirm_delete: true },
+    file_manager: { confirm_delete: true, confirm_suspicious_links: true },
     order: defaultOrderAtEnd(existingOrders),
     hidden: false,
     groupMode: "none",

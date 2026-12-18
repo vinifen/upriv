@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDefaultAppSettings, LOADING_APPEAR_DELAY_MS } from "@upriv/shared";
@@ -7,6 +7,7 @@ import { publishQuitClose } from "@/lib/quitClose";
 import { publishRunningWork } from "@/lib/runningWork";
 
 const events = vi.hoisted(() => ({
+  hurry: vi.fn(async (_id: string, _only: boolean) => true),
   request: null as null | ((payload: unknown) => void),
   modal: null as null | {
     target: unknown;
@@ -19,6 +20,10 @@ const events = vi.hoisted(() => ({
   patchSettings: vi.fn(async (_patch: unknown) => true),
 }));
 
+vi.mock("@/lib/rpc", async (original) => ({
+  ...(await original<typeof import("@/lib/rpc")>()),
+  rpcVaultCloseHurry: events.hurry,
+}));
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/features/system/settings", () => ({
   useAppSettingsContext: () => {
@@ -70,6 +75,33 @@ describe("QuitClosingOverlay", () => {
       publishQuitClose([]);
       publishRunningWork({ items: [], closing: 0 });
     });
+  });
+
+  it("keeps Stop independent as queued vaults start their backups", async () => {
+    vi.useFakeTimers();
+    render(createElement(QuitClosingOverlay));
+    const publish = (next: boolean) =>
+      act(() =>
+        publishQuitClose([
+          { vaultId: "a", name: "A", stage: next ? "closed" : "backup", startedAt: 1 },
+          { vaultId: "b", name: "B", stage: next ? "backup" : "waiting", startedAt: null },
+          { vaultId: "c", name: "C", stage: "waiting", startedAt: null },
+        ]),
+      );
+    publish(false);
+    startQuit();
+    await act(() => vi.advanceTimersByTime(1000));
+    for (const id of ["a", "b", "c"]) {
+      if (id === "b") publish(true);
+      const button = screen.getByText(id === "c" ? "quit.skip_backup" : "action.stop");
+      fireEvent.click(button);
+      await act(() => vi.advanceTimersByTime(500));
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(events.hurry).toHaveBeenLastCalledWith(id, true);
+    }
+    expect(screen.getByText("quit.backup_skipped")).toBeDefined();
   });
 
   it("takes the quit dialog's request, then answers it with Cancel or Quit now", async () => {

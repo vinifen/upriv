@@ -319,6 +319,8 @@ describe("VaultBackupsModal export", () => {
 
     fireEvent.click(rowAction(PLAIN, "modal.backup.export"));
     const field = await within(row(PLAIN)).findByLabelText("modal.export_folder.label");
+    expect(rowAction(PLAIN, "modal.backup.export").getAttribute("aria-checked")).toBe("true");
+    fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(pickFolder).toHaveBeenCalledOnce());
     fireEvent.change(field, { target: { value: "/media/typed" } });
     fireEvent.click(rowButton(PLAIN, "modal.backup.export_confirm"));
