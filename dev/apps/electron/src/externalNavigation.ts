@@ -38,6 +38,52 @@ export function externalNavigationUrl(raw: string): string | null {
 }
 
 /**
+ * How long after a click or a key press a link it opens may still go to the
+ * browser: Chromium's own user activation lasts as long.
+ */
+export const LINK_GESTURE_WINDOW_MS = 5_000;
+
+/**
+ * The input of the person that may open a link: a press, a release, or a tap.
+ * Electron main sees these as the window receives them (`input-event`), and no
+ * script of the page can make one.
+ */
+const LINK_GESTURE_INPUTS: ReadonlySet<string> = new Set([
+  "mouseDown",
+  "mouseUp",
+  "rawKeyDown",
+  "keyDown",
+  "touchEnd",
+  "gestureTap",
+]);
+
+export interface LinkGestureGate {
+  /** Notes one input event of the window, by its type. */
+  note(inputType: string): void;
+  /** True when the person's last press is recent and has opened no link yet; uses it up. */
+  take(): boolean;
+}
+
+/**
+ * The window-open gate's second check: a link goes to the browser only right
+ * after the person clicked or pressed a key, one link for each press, so the
+ * page's scripts cannot open one on their own.
+ */
+export function createLinkGestureGate(now: () => number = Date.now): LinkGestureGate {
+  let pressedAt: number | null = null;
+  return {
+    note(inputType) {
+      if (LINK_GESTURE_INPUTS.has(inputType)) pressedAt = now();
+    },
+    take() {
+      if (pressedAt === null || now() - pressedAt > LINK_GESTURE_WINDOW_MS) return false;
+      pressedAt = null;
+      return true;
+    },
+  };
+}
+
+/**
  * Canonical page identity (scheme + authority + pathname, without query or hash)
  * used to lock renderer navigation (`will-navigate`, `will-redirect`) to the
  * app's own entry document.

@@ -2,10 +2,10 @@
 
 | File | Use |
 |------|-----|
-| `Upriv-wordmark.svg` | Header / splash — transparent, `currentColor` |
+| `Upriv-wordmark.svg` | Header / splash — white on transparent |
 | `Upriv-wordmark-{white,black,navy}.svg` / `.png` | Fixed-color wordmark exports |
 | `Upriv.svg` / `Upriv.png` | App icon, 512×512 PNG |
-| `Upriv-icon.svg` / `Upriv-icon.png` | Monogram **U** (favicon, tray) |
+| `Upriv-icon.svg` / `Upriv-icon.png` | `U` with a blue line in place of priv (favicon, tray) |
 
 PNG files are rasterized from SVG (`cairosvg`). Documented in **SDD §8.2.1** and **PRD §3.7**. The apps carry their own copies: `dev/apps/desktop/assets/`, `dev/apps/desktop/public/`, `dev/apps/mobile/assets/brand/`, and `dev/apps/electron/build/icons/`.
 

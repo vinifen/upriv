@@ -29,7 +29,12 @@ import { QuitNowRequests, type VaultsOpen } from "./quitNowRequest";
 import { shouldReloadRenderer } from "./rendererReload";
 import { retrievePortalTransferPaths } from "./portalFileTransfer";
 import { isAbsoluteOsPath, revealOsPathInFileManager } from "./revealInFileManager";
-import { appPageKey, externalNavigationUrl, isSameAppPage } from "./externalNavigation";
+import {
+  appPageKey,
+  createLinkGestureGate,
+  externalNavigationUrl,
+  isSameAppPage,
+} from "./externalNavigation";
 import {
   runBundledWinFspInstaller,
   winfspInstallSucceeded,
@@ -488,6 +493,8 @@ async function createWindow(): Promise<void> {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // No text of the window goes to a spellchecker, Chromium's or the system's.
+      spellcheck: false,
     },
   });
 
@@ -509,9 +516,11 @@ async function createWindow(): Promise<void> {
 
   hardenProductionWindow(mainWindow);
 
+  const linkGesture = createLinkGestureGate();
+  mainWindow.webContents.on("input-event", (_event, input) => linkGesture.note(input.type));
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const allowed = externalNavigationUrl(url);
-    if (allowed) void opener.openExternal(allowed).catch(() => undefined);
+    if (allowed && linkGesture.take()) void opener.openExternal(allowed).catch(() => undefined);
     return { action: "deny" };
   });
   const rendererEntryPath = path.join(__dirname, "../renderer/index.html");
@@ -906,6 +915,10 @@ function sendPower(payload: "suspend" | "resume"): void {
 }
 
 app.whenReady().then(() => {
+  // First, before the session's own startup task: with no language, Chromium
+  // downloads no Hunspell dictionary from its servers (Linux and Windows).
+  // `spellcheck: false` on the window does not stop that download.
+  session.defaultSession.setSpellCheckerLanguages([]);
   if (!gotSingleInstanceLock) return;
   // Before any vault opens: the window's processes, and those they start, keep
   // their memory out of a crash dump.

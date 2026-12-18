@@ -1198,7 +1198,7 @@ export function VaultListScreen() {
         }}
       >
         <View style={styles.headerInner}>
-          <UprivWordmark height={24} style={styles.brand} />
+          <UprivWordmark height={26} style={styles.brand} />
           <View style={styles.headerActions}>
             {showHeaderMore ? (
               <DropdownPanel
