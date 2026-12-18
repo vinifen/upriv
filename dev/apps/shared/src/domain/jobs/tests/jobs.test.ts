@@ -142,7 +142,7 @@ describe("jobProgressLine", () => {
   it("shows the bytes done of the total, then finishing", () => {
     expect(jobProgressLine({ bytesDone: 512, bytesTotal: 2048 }, copy)).toEqual({
       key: copy.copying,
-      params: { done: "512 B", total: "2.0 KB" },
+      params: { done: "512 B", total: "2.0 kB" },
     });
     expect(jobProgressLine({ bytesDone: 2048, bytesTotal: 2048 }, copy)).toEqual({
       key: copy.finishing,

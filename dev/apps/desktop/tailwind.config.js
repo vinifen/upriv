@@ -34,6 +34,11 @@ export default {
         "error-container": themeColor("--error-container"),
         "on-error-container": themeColor("--on-error-container"),
         vault: {
+          lifecycle: themeColor("--vault-status-lifecycle"),
+          intake: themeColor("--vault-status-intake"),
+          outbound: themeColor("--vault-status-outbound"),
+          keys: themeColor("--vault-status-keys"),
+          erase: themeColor("--vault-status-erase"),
           open: themeColor("--vault-status-open"),
           closed: themeColor("--vault-status-closed"),
           recovery: themeColor("--vault-status-recovery"),

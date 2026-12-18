@@ -6,12 +6,12 @@ import {
   createVaultErrorMessage,
   createVaultErrorsForField,
   createVaultImportNeedsArchivePassword,
-  createVaultImportNeedsRename,
   createVaultImportSelectionPatch,
   createVaultSetsPassword,
   createVaultSettingsLocked,
   importExtractApplies,
   importExtractEnabled,
+  importKeepBackupsApplies,
   importKeepFolderListsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
@@ -96,8 +96,6 @@ interface StepProps extends Partial<CreateVaultStepFocusProps> {
   includeHidden?: boolean;
   /** The folder lists of a new vault: the app's lists and this device; nothing saved yet. */
   lists?: VaultListsContext;
-  /** Display names already on the vault list, so a picked file can take `name 2`. */
-  existingDisplayNames?: readonly string[];
 }
 
 /** Says why fields are locked and where to go. Shows only while they are. */
@@ -184,7 +182,7 @@ function FieldErrors({
   );
 }
 
-function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames = [] }: StepProps) {
+function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const createVaultService = useCreateVaultService();
@@ -206,7 +204,7 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
   };
 
   const applyPicked = (picked: { path: string; fileName: string; shape: "file" | "directory" }) => {
-    onChange(createVaultImportSelectionPatch(picked, draft.importFilePath, existingDisplayNames));
+    onChange(createVaultImportSelectionPatch(picked, draft.importFilePath));
   };
 
   const acceptPicked = (
@@ -340,6 +338,14 @@ function CreateVaultSourceStep({ draft, errors, onChange, existingDisplayNames =
           onValueChange={(importKeepFolderLists) => onChange({ importKeepFolderLists })}
         />
       ) : null}
+      {importKeepBackupsApplies(draft) ? (
+        <SwitchRow
+          label={t("vault.create.keep_backups", { count: draft.importBackupCount })}
+          hint={t("vault.create.keep_backups_hint")}
+          value={draft.importKeepBackups}
+          onValueChange={(importKeepBackups) => onChange({ importKeepBackups })}
+        />
+      ) : null}
       {draft.source === "import" && draft.importShape === "directory" ? (
         <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
           {t("vault.create.option.import_folder_note")}
@@ -445,20 +451,14 @@ function CreateVaultIdentityStep({
 }: StepProps) {
   const { t } = useTranslation();
   const { typography } = useTheme();
-  const importNeedsRename = createVaultImportNeedsRename(draft);
   const locked = createVaultSettingsLocked(draft);
   return (
     <View style={styles.fields}>
       <Text style={typography.bodyMuted}>{t("vault.create.identity_intro")}</Text>
-      {importNeedsRename ? (
-        <Text style={typography.bodyMuted}>{t("vault.import.rename_prompt")}</Text>
-      ) : null}
       <SettingsLockedNotice draft={draft} />
       <SettingsLockedFields draft={draft}>
         <View style={styles.fields}>
-          <FieldLabel>
-            {importNeedsRename ? t("vault.import.suggested_name") : t("vault.name.label")}
-          </FieldLabel>
+          <FieldLabel>{t("vault.name.label")}</FieldLabel>
           <FieldHint>{t("vault.create.name_help")}</FieldHint>
           <ThemedInput
             ref={bindFieldRef?.("displayName")}

@@ -9,7 +9,6 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { accountMarker, type DeviceGroup } from "../domain";
 import type { DeviceRegistry, DeviceSystem, DeviceLabel, FolderListKind } from "../domain";
 import type { AppSettingsService } from "../services";
 import { useOperationLimit } from "./useOperationLimit";
@@ -56,63 +55,6 @@ export function usePathPreview(path: string, local: boolean) {
     };
   }, [path, local, service]);
   return !local ? { stored: path, resolved: null } : preview?.path === path ? preview : null;
-}
-
-/** Only the draft of a local copy gets an expanded address. */
-export function useCopyPreview<F extends string>(
-  group: DeviceGroup<F>,
-  target: DeviceSystem | null,
-) {
-  const { service, activation } = useContext(Context);
-  const [result, setResult] = useState<{
-    group: DeviceGroup<F>;
-    activation?: string | null;
-    target: DeviceSystem;
-    paths: string[];
-  }>();
-  useEffect(() => {
-    const preview = service?.previewPath;
-    if (!target || !preview || !group.rows.some((r) => accountMarker(group.system, r.path))) return;
-    let current = true;
-    void Promise.all(
-      group.rows.map(async (row) => {
-        const marker = accountMarker(group.system, row.path);
-        if (!marker) return row.path;
-        if (marker === "media" && target !== "linux") return "";
-        const path = group.system === "windows" ? row.path.split("\\").join("/") : row.path;
-        if (group.system !== "windows" && target === "windows" && path.includes("\\")) return "";
-        try {
-          const answer = await preview(path);
-          return answer.stored ? (answer.resolved ?? "") : "";
-        } catch {
-          return "";
-        }
-      }),
-    ).then((paths) => {
-      if (current) setResult({ group, target, activation, paths });
-    });
-    return () => {
-      current = false;
-    };
-  }, [group, service, target, activation]);
-  const paths =
-    result?.group === group && result.activation === activation && result.target === target
-      ? result.paths
-      : null;
-  const pending =
-    !!target &&
-    !!service?.previewPath &&
-    !paths &&
-    group.rows.some((row) => accountMarker(group.system, row.path));
-  return {
-    pending,
-    local: {
-      ...group,
-      rows: group.rows.map((row, i) =>
-        accountMarker(group.system, row.path) ? { ...row, path: paths?.[i] ?? "" } : row,
-      ),
-    },
-  };
 }
 
 export interface DeviceEditorProps {

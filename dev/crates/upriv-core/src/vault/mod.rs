@@ -7,6 +7,7 @@ mod backup;
 mod backup_delete;
 mod backup_folder;
 mod backup_meta;
+mod carried_backups;
 mod closed_store;
 mod create;
 mod data_folder;
@@ -95,7 +96,9 @@ pub use data_folder_export::{export_data_folder, DataFolderExport, DataFolderExp
 pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
 pub use embedded_settings::EmbeddedVaultSettings;
 pub use erase::DeleteMode;
-pub use export::{export_logical_seven_zip, export_plain_zip, export_store_zip};
+pub use export::{
+    export_logical_seven_zip, export_plain_zip, export_store_zip, StoreExportInclude,
+};
 pub use export_folder::ExportedFile;
 pub use files_zip::{
     import_logical_files_zip, import_logical_files_zip_path, probe_import_zip_bytes,
@@ -135,7 +138,7 @@ pub use os_import::{
     abort_import_vault, finish_import_session, import_logical_os_path, import_room,
     ingest_import_reader, open_import_session, BlockedItems, ImportUnreadable,
 };
-pub use partial::{hurry_partial_wipes, wait_for_partial_wipes};
+pub use partial::{hurry_partials, saf_cleanup_pending, wait_for_partials};
 pub use password_change::{
     change_vault_password, finish_password_change, PasswordChangeFinishResult, PasswordChangeResult,
 };

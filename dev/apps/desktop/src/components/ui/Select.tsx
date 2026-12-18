@@ -13,6 +13,8 @@ export interface SelectOption<T extends string | number> {
 interface SelectProps<T extends string | number> {
   value: T;
   options: readonly SelectOption<T>[];
+  /** What the closed button shows in place of the chosen option's label. */
+  triggerLabel?: string;
   onChange: (value: T) => void;
   disabled?: boolean;
   id?: string;
@@ -61,6 +63,7 @@ function indexOfValue<T extends string | number>(
 export function Select<T extends string | number>({
   value,
   options,
+  triggerLabel,
   onChange,
   disabled,
   id,
@@ -202,7 +205,7 @@ export function Select<T extends string | number>({
               : "rounded-xl",
         ].join(" ")}
       >
-        <span className="min-w-0 flex-1 truncate">{selectedLabel}</span>
+        <span className="min-w-0 flex-1 truncate">{triggerLabel ?? selectedLabel}</span>
         <Icon
           name="chevron-down"
           size={compact ? 14 : 16}

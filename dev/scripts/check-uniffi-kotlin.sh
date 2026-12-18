@@ -50,6 +50,8 @@ if [[ ! -f "$GENERATED" ]]; then
   exit 1
 fi
 
+node scripts/normalize-uniffi-kotlin.mjs "$GENERATED"
+
 if ! diff -u "$COMMITTED" "$GENERATED"; then
   echo "error: committed UniFFI Kotlin is stale vs crates/upriv-ffi." >&2
   echo "Regenerate with the host command in apps/mobile/src/native/README.md" >&2

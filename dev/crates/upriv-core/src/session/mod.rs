@@ -521,13 +521,19 @@ pub fn vault_close_step_at(vault_dir: &Path) -> Option<CloseStep> {
         })
 }
 
-/// Make the close running for this vault finish the Close now way. False when
-/// none is running.
-pub(crate) fn hurry_close_at(vault_dir: &Path) -> bool {
-    lock_table(&CLOSING)
-        .get(vault_dir)
-        .map(|closing| closing.hurry.store(true, Ordering::Relaxed))
-        .is_some()
+/// Make the close running for this vault finish the Close now way, or with
+/// `backup_only` stop only the zip it writes now. False when no close runs,
+/// or with `backup_only` when that close writes no zip now.
+pub(crate) fn hurry_close_at(vault_dir: &Path, backup_only: bool) -> bool {
+    let closes = lock_table(&CLOSING);
+    let Some(closing) = closes.get(vault_dir) else {
+        return false;
+    };
+    if backup_only {
+        return closing.phase == ClosePhase::Backup && closing.backup.stop_backup();
+    }
+    closing.hurry.store(true, Ordering::Relaxed);
+    true
 }
 
 /// True while a close of this vault runs and was told to finish the Close now
@@ -790,6 +796,8 @@ pub enum ClosePhase {
     Erase,
     /// Writing the close backup zip.
     Backup,
+    /// Removing backups selected by retention.
+    Rotate,
 }
 
 /// Where a running close stands: its step, and how far its backup got while
@@ -807,6 +815,7 @@ impl ClosePhase {
             ClosePhase::Flush => "flush",
             ClosePhase::Erase => "erase",
             ClosePhase::Backup => "backup",
+            ClosePhase::Rotate => "rotate",
         }
     }
 }
@@ -1098,6 +1107,31 @@ mod tests {
         assert!(vault_activity_blocks_root_switch());
         drop(held);
         assert!(!is_vault_preparing_at(&dir));
+    }
+
+    #[test]
+    fn backup_stop_does_not_hurry_another_phase() {
+        let tmp = tempfile::tempdir().unwrap();
+        let guard = ClosingGuard::enter(tmp.path());
+        assert!(!hurry_close_at(tmp.path(), true));
+        guard.set_phase(ClosePhase::Backup);
+        let job = guard.backup_job();
+        let (halted, skipped) = job.backup_step(|| {
+            assert!(hurry_close_at(tmp.path(), true));
+            job.halted()
+        });
+        assert!(halted && skipped);
+        assert!(!guard.hurry().load(Ordering::Relaxed));
+        assert!(!job.halted());
+        // The zip ended before rotation began: a stop then is refused, not
+        // taken and ignored.
+        assert!(!hurry_close_at(tmp.path(), true));
+        let ((), skipped) = job.backup_step(|| ());
+        assert!(!skipped);
+        guard.set_phase(ClosePhase::Rotate);
+        assert!(!hurry_close_at(tmp.path(), true));
+        assert!(!guard.backup_job().is_stopped());
+        assert!(hurry_close_at(tmp.path(), false));
     }
 
     #[test]

@@ -238,14 +238,25 @@ fn end_unfinished_fill(
 /// sees them (not the paths the vault keeps for itself, such as its seed);
 /// `None` when its session is not open.
 fn imported_files(root: &DataFolder, vault_id: &str) -> Option<usize> {
+    imported_counts(root, vault_id).map(|(files, _)| files)
+}
+
+fn imported_counts(root: &DataFolder, vault_id: &str) -> Option<(usize, usize)> {
     let vault_dir = root.vault_dir(vault_id).ok()?;
     with_open_session(&vault_dir, |session| {
-        Ok(session
-            .index
-            .nodes()
-            .iter()
-            .filter(|node| node.as_file().is_some() && !is_reserved_logical(&node.path))
-            .count())
+        let mut files = 0;
+        let mut folders = 0;
+        for node in session.index.nodes() {
+            if is_reserved_logical(&node.path) || node.path.is_empty() {
+                continue;
+            }
+            if node.as_file().is_some() {
+                files += 1;
+            } else {
+                folders += 1;
+            }
+        }
+        Ok((files, folders))
     })
     .ok()
 }
@@ -274,13 +285,26 @@ pub(crate) fn close_filled_vault(
     if end != ImportEnd::Failed {
         end_import_mark(root, vault_id);
     }
+    let counts = imported_counts(root, vault_id);
     let closed = close_vault(root, vault_id)?;
     let event = match end {
         ImportEnd::Whole => "vault_imported",
         ImportEnd::Stopped => "vault_import_stopped",
         ImportEnd::Failed => "vault_import_failed",
     };
-    log_event(LogLevel::Info, event, &[("id", vault_id)]);
+    if let Some((files, folders)) = counts {
+        log_event(
+            LogLevel::Info,
+            event,
+            &[
+                ("id", vault_id),
+                ("files", &files.to_string()),
+                ("folders", &folders.to_string()),
+            ],
+        );
+    } else {
+        log_event(LogLevel::Info, event, &[("id", vault_id)]);
+    }
     Ok(closed)
 }
 

@@ -102,6 +102,8 @@ export type CreateVaultWizardAction =
       /** The probe failed because a newer Upriv wrote the zip's store. */
       tooNew?: boolean;
       carriesWorkspace?: boolean;
+      /** How many backups a store copy carries. */
+      backupCount?: number;
     }
   | { type: "discardConfirmRequested" }
   | { type: "weaknessNoticeRequested" }
@@ -191,6 +193,8 @@ function forgetChosenFile(
     importCarriesWorkspace: false,
     importCarriesSettings: false,
     importCarriesFolderLists: false,
+    importKeepBackups: true,
+    importBackupCount: 0,
     importSettingsTooNew: false,
   };
 }
@@ -287,6 +291,7 @@ export function createVaultWizardReducer(
         importZipProbeFailed: action.probeFailed === true,
         importZipTooNew: action.tooNew === true,
         importCarriesWorkspace: action.carriesWorkspace === true,
+        importBackupCount: action.backupCount ?? 0,
       };
       return {
         ...state,

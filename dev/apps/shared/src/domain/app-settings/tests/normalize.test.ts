@@ -119,3 +119,14 @@ describe("normalizeAppSettings", () => {
     expect(normalizeAppSettings(settings).ui.file_manager_dock_expanded).toBe(true);
   });
 });
+
+it("keeps the quit warning independent of locking and clears session-only search", () => {
+  const settings = createDefaultAppSettings();
+  expect(settings.ui.vault_list_keep_search).toBe(true);
+  settings.ui.vault_list_keep_search = false;
+  settings.ui.vault_list_search = "private";
+  settings.ui.lifecycle_confirm_close_now = false;
+  const { ui } = normalizeAppSettings(settings);
+  expect(ui.vault_list_search).toBe("");
+  expect(ui.lifecycle_confirm_quit_now).toBe(true);
+});

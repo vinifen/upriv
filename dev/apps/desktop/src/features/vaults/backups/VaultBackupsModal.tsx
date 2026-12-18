@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useBackupService } from "@/platform/services";
 import { Icon } from "@/components/icons";
+import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton, useRevealFolder } from "@/components/RevealPathButton";
 import {
   Button,
@@ -867,6 +868,7 @@ function BackupSection({
           >
             {section.folder}
           </p>
+          <CopyPathButton path={section.folder} row />
           {reachable ? <RevealPathButton path={section.folder} row /> : null}
         </div>
       ) : null}

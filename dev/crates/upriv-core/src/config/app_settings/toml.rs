@@ -181,6 +181,8 @@ pub(super) struct UiToml {
     pub(super) lifecycle_keep_open_on_wake: bool,
     /// Close now asks first. Default true.
     pub(super) lifecycle_confirm_close_now: bool,
+    pub(super) lifecycle_confirm_quit_now: bool,
+    pub(super) vault_list_keep_search: bool,
     /// Stop everywhere needs a second press. Default true.
     pub(super) lifecycle_confirm_stop: bool,
     /// Lock on a vault row needs a second click. Default false.
@@ -212,6 +214,8 @@ impl Default for UiToml {
             lifecycle_open_file_manager_on_open: false,
             lifecycle_keep_open_on_wake: false,
             lifecycle_confirm_close_now: true,
+            lifecycle_confirm_quit_now: true,
+            vault_list_keep_search: true,
             lifecycle_confirm_stop: true,
             lifecycle_confirm_lock: false,
         }
@@ -227,7 +231,11 @@ fn ui_toml_from_settings(ui: &UiSettings) -> UiToml {
         vault_list_sort: ui.vault_list_sort.clone(),
         vault_list_sort_direction: ui.vault_list_sort_direction.clone(),
         vault_list_view: ui.vault_list_view.clone(),
-        vault_list_search: ui.vault_list_search.clone(),
+        vault_list_search: if ui.vault_list_keep_search {
+            ui.vault_list_search.clone()
+        } else {
+            String::new()
+        },
         vault_list_show_drag: ui.vault_list_show_drag,
         vault_list_allow_drag_into_group: ui.vault_list_allow_drag_into_group,
         vault_list_show_create_button: ui.vault_list_show_create_button,
@@ -242,6 +250,8 @@ fn ui_toml_from_settings(ui: &UiSettings) -> UiToml {
         lifecycle_open_file_manager_on_open: ui.lifecycle_open_file_manager_on_open,
         lifecycle_keep_open_on_wake: ui.lifecycle_keep_open_on_wake,
         lifecycle_confirm_close_now: ui.lifecycle_confirm_close_now,
+        lifecycle_confirm_quit_now: ui.lifecycle_confirm_quit_now,
+        vault_list_keep_search: ui.vault_list_keep_search,
         lifecycle_confirm_stop: ui.lifecycle_confirm_stop,
         lifecycle_confirm_lock: ui.lifecycle_confirm_lock,
     }
@@ -270,7 +280,11 @@ pub(super) fn ui_settings_from_toml(ui: &UiToml) -> UiSettings {
         vault_list_sort: ui.vault_list_sort.clone(),
         vault_list_sort_direction: ui.vault_list_sort_direction.clone(),
         vault_list_view: ui.vault_list_view.clone(),
-        vault_list_search: ui.vault_list_search.clone(),
+        vault_list_search: if ui.vault_list_keep_search {
+            ui.vault_list_search.clone()
+        } else {
+            String::new()
+        },
         vault_list_show_create_button: ui.vault_list_show_create_button,
         vault_list_show_search_button: ui.vault_list_show_search_button,
         vault_list_show_sort_button: ui.vault_list_show_sort_button,
@@ -287,6 +301,8 @@ pub(super) fn ui_settings_from_toml(ui: &UiToml) -> UiSettings {
         lifecycle_open_file_manager_on_open: ui.lifecycle_open_file_manager_on_open,
         lifecycle_keep_open_on_wake: ui.lifecycle_keep_open_on_wake,
         lifecycle_confirm_close_now: ui.lifecycle_confirm_close_now,
+        lifecycle_confirm_quit_now: ui.lifecycle_confirm_quit_now,
+        vault_list_keep_search: ui.vault_list_keep_search,
         lifecycle_confirm_stop: ui.lifecycle_confirm_stop,
         lifecycle_confirm_lock: ui.lifecycle_confirm_lock,
     }
@@ -487,6 +503,8 @@ last_opened_vault = "kept"
         assert!(!settings.ui.lifecycle_open_file_manager_on_open);
         assert!(!settings.ui.lifecycle_keep_open_on_wake);
         assert!(settings.ui.lifecycle_confirm_close_now);
+        assert!(settings.ui.lifecycle_confirm_quit_now);
+        assert!(settings.ui.vault_list_keep_search);
         assert!(settings.ui.lifecycle_confirm_stop);
         assert!(!settings.ui.lifecycle_confirm_lock);
         assert_eq!(settings.logging.level, "warn");
@@ -505,6 +523,8 @@ lifecycle_close_modal_on_submit = true
 lifecycle_open_file_manager_on_open = true
 lifecycle_keep_open_on_wake = true
 lifecycle_confirm_close_now = false
+lifecycle_confirm_quit_now = false
+vault_list_keep_search = false
 lifecycle_confirm_stop = false
 lifecycle_confirm_lock = true
 "#;
@@ -513,6 +533,8 @@ lifecycle_confirm_lock = true
         assert!(settings.ui.lifecycle_open_file_manager_on_open);
         assert!(settings.ui.lifecycle_keep_open_on_wake);
         assert!(!settings.ui.lifecycle_confirm_close_now);
+        assert!(!settings.ui.lifecycle_confirm_quit_now);
+        assert!(!settings.ui.vault_list_keep_search);
         assert!(!settings.ui.lifecycle_confirm_stop);
         assert!(settings.ui.lifecycle_confirm_lock);
         let written = serialize_settings_toml_str(&settings).unwrap();
@@ -520,6 +542,8 @@ lifecycle_confirm_lock = true
         assert!(written.contains("lifecycle_open_file_manager_on_open = true"));
         assert!(written.contains("lifecycle_keep_open_on_wake = true"));
         assert!(written.contains("lifecycle_confirm_close_now = false"));
+        assert!(written.contains("lifecycle_confirm_quit_now = false"));
+        assert!(written.contains("vault_list_keep_search = false"));
         assert!(written.contains("lifecycle_confirm_lock = true"));
     }
 
@@ -570,6 +594,17 @@ vault_list_show_vault_settings_button = false
             out.contains("Unlocked folders: where an open vault's files appear"),
             "unlocked folders comment missing: {out}"
         );
+    }
+
+    #[test]
+    fn session_search_is_neither_loaded_nor_saved() {
+        let mut settings =
+            parse("[ui]\nvault_list_keep_search = false\nvault_list_search = 'private'");
+        assert!(settings.ui.vault_list_search.is_empty());
+        settings.ui.vault_list_search = "private".into();
+        assert!(!serialize_settings_toml_str(&settings)
+            .unwrap()
+            .contains("private"));
     }
 
     #[test]

@@ -222,7 +222,7 @@ describe("buildSystemInfoSections", () => {
 
   it("shows the size of the data folder in use, loading on its own while it is measured", () => {
     const sized = fields(buildSystemInfoSections(snapshot(), t));
-    expect(sized.data_folder_size.value).toBe("3.00 GB");
+    expect(sized.data_folder_size.value).toBe("3.22 GB");
 
     const measuring = fields(
       buildSystemInfoSections(snapshot({ dataFolderBytes: "measuring" }), t),

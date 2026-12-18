@@ -3,7 +3,7 @@ import {
   closeNowApplies,
   closeNowNeedsConfirm,
   closeNowNoticeKeys,
-  closeNowQuitNoticeKeys,
+  quitNowNoticeKeys,
 } from "../closeNow";
 
 const encrypted = { storageMode: "encrypted" as const };
@@ -37,21 +37,31 @@ describe("closeNowNoticeKeys", () => {
 
   it("names only the work and vaults the quit affects", () => {
     const vaults = [
-      "modal.lock_now.quit_no_backup",
-      "modal.lock_now.quit_changes_lost",
-      "modal.lock_now.quit_not_wiped",
-      "modal.lock_now.quit_not_erased",
+      "modal.quit_now.no_backup",
+      "modal.quit_now.changes_lost",
+      "modal.quit_now.not_wiped",
+      "modal.quit_now.not_erased",
     ];
-    const work = "modal.lock_now.quit_stops_work";
-    expect(closeNowQuitNoticeKeys({ vaultsOpen: true, workRunning: true })).toEqual([
-      work,
-      ...vaults,
-    ]);
-    expect(closeNowQuitNoticeKeys({ vaultsOpen: true, workRunning: false })).toEqual(vaults);
-    expect(closeNowQuitNoticeKeys({ vaultsOpen: false, workRunning: true })).toEqual([work]);
-    expect(closeNowQuitNoticeKeys({ vaultsOpen: false, workRunning: false })).toEqual([
+    const work = "modal.quit_now.stops_work";
+    expect(quitNowNoticeKeys({ vaultsOpen: true, workRunning: true })).toEqual([work, ...vaults]);
+    expect(quitNowNoticeKeys({ vaultsOpen: true, workRunning: false })).toEqual(vaults);
+    expect(quitNowNoticeKeys({ vaultsOpen: false, workRunning: true })).toEqual([work]);
+    expect(quitNowNoticeKeys({ vaultsOpen: false, workRunning: false })).toEqual([
       "modal.quit_now.wipe_later",
     ]);
+  });
+
+  it("speaks of vaults that may be open when the quit could not tell in time", () => {
+    expect(quitNowNoticeKeys({ vaultsOpen: null, workRunning: false })).toEqual([
+      "modal.quit_now.vaults_unknown",
+      "modal.quit_now.no_backup",
+      "modal.quit_now.changes_lost",
+      "modal.quit_now.not_wiped",
+      "modal.quit_now.not_erased",
+    ]);
+    expect(quitNowNoticeKeys({ vaultsOpen: null, workRunning: true })[0]).toBe(
+      "modal.quit_now.stops_work",
+    );
   });
 });
 

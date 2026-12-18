@@ -31,8 +31,10 @@ declare global {
       logicalProcessors?(): number;
       /** Running jobs and closing vaults: main asks before quit and keeps the computer awake. */
       reportWork?(report: { jobs: number; closing: number }): void;
-      /** Close now from the quit overlay. */
-      quitNow?(): void;
+      /** Answers Quit now request `id` (`confirmed` quits, `false` cancels); no id: the quit window's Quit now. */
+      quitNow?(id?: number, confirmed?: boolean): void;
+      /** The window took Quit now request `id` and waits for the person. */
+      quitNowTaken?(id: number): void;
     };
   }
 }

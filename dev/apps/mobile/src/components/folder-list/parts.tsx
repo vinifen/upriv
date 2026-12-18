@@ -97,19 +97,6 @@ export function ListBadge({ kind }: { kind: BadgeKind }) {
   );
 }
 
-/** This device's heading in a list: what it is to the list, and its name (`deviceName`). */
-export function DeviceHeading({ heading, name }: { heading: string; name: string }) {
-  const { colors, typography } = useTheme();
-  return (
-    <View style={styles.deviceHeading}>
-      <Text style={[typography.caption, styles.overline, { color: colors.onSurfaceVariant }]}>
-        {heading.toLocaleUpperCase()}
-      </Text>
-      <Text style={[typography.body, styles.strong, { color: colors.onSurface }]}>{name}</Text>
-    </View>
-  );
-}
-
 /** A small uppercase heading over part of a list (Other devices). */
 export function ListOverline({ children }: { children: string }) {
   const { colors, typography } = useTheme();
@@ -254,7 +241,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.25,
     includeFontPadding: false,
   },
-  deviceHeading: { gap: 2 },
   overline: { fontWeight: "600", letterSpacing: 0.5 },
   strong: { fontWeight: "500" },
   text: { flex: 1, minWidth: 0, gap: 2 },

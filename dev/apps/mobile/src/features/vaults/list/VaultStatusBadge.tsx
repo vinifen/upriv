@@ -1,27 +1,25 @@
 import { Animated, Text } from "react-native";
-import type { VaultDisplayStatus } from "@upriv/shared";
-import { isVaultPipelineDisplayBusy, vaultStatusI18nKey } from "@upriv/shared";
+import { vaultToneRuns, type VaultStatusTone } from "@upriv/shared";
 import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { useTranslation, type I18nKey } from "@/i18n";
 import { useTheme } from "@/theme";
 import { radii } from "@/theme/tokens";
-import { vaultStatusBadgeColors } from "@/theme/vault-status";
+import { vaultToneBadgeColors } from "@/theme/vault-status";
 
 interface VaultStatusBadgeProps {
-  status: VaultDisplayStatus;
-  /** Overrides the status label (e.g. a closing vault in its backup phase). */
-  labelKey?: I18nKey;
+  tone: VaultStatusTone;
+  /** The row's status words (`VaultRowPresentation.labelKey`). */
+  labelKey: I18nKey;
 }
 
 /**
- * Uppercase mono chip — desktop `VaultStatusBadge`. Work in flight pulses; a
- * delete wears the recovery color instead, as it may not be running.
+ * Uppercase mono chip — desktop `VaultStatusBadge`. The indicator pulses independently of the text.
  */
-export function VaultStatusBadge({ status, labelKey }: VaultStatusBadgeProps) {
+export function VaultStatusBadge({ labelKey, tone: kind }: VaultStatusBadgeProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const tone = vaultStatusBadgeColors(status, colors);
-  const pulse = usePulseOpacity(isVaultPipelineDisplayBusy(status) && status !== "deleting");
+  const tone = vaultToneBadgeColors(kind, colors);
+  const pulse = usePulseOpacity(vaultToneRuns(kind));
 
   return (
     <Animated.View
@@ -32,9 +30,22 @@ export function VaultStatusBadge({ status, labelKey }: VaultStatusBadgeProps) {
         paddingHorizontal: 8,
         paddingVertical: 2,
         flexShrink: 0,
-        opacity: pulse,
+        flexDirection: "row",
+        alignItems: "center",
       }}
     >
+      {vaultToneRuns(kind) ? (
+        <Animated.View
+          style={{
+            opacity: pulse,
+            backgroundColor: tone.foreground,
+            width: 6,
+            height: 6,
+            borderRadius: 3,
+            marginRight: 4,
+          }}
+        />
+      ) : null}
       <Text
         style={{
           color: tone.foreground,
@@ -47,7 +58,7 @@ export function VaultStatusBadge({ status, labelKey }: VaultStatusBadgeProps) {
           includeFontPadding: false,
         }}
       >
-        {t(labelKey ?? (vaultStatusI18nKey[status] as I18nKey)).toLocaleUpperCase()}
+        {t(labelKey).toLocaleUpperCase()}
       </Text>
     </Animated.View>
   );

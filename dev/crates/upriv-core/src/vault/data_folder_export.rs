@@ -48,7 +48,7 @@ use super::data_folder::data_folder_target;
 use super::export_folder::{
     check_export_folder, name_taken_as, unreachable_folder_as_io, ExportFile, PART_SUFFIX,
 };
-use super::partial::{discard_partial, PartialWork};
+use super::partial::{clear_export, PartialWork};
 use super::persistence::{export_copy, persistence_path, PERSISTENCE_FILE_NAME};
 use super::unfinished::{forget_file, reserve_file};
 use super::zip_io::{
@@ -387,8 +387,12 @@ fn write_data_folder_zip(
             .map_err(|error| name_taken_as(error, taken))
     })();
     let partial_gone = installed.is_ok()
-        || (record.owns(&target.partial)
-            && discard_partial(&target.partial, PartialWork::DataFolderExport));
+        || clear_export(
+            root,
+            &target.partial,
+            PartialWork::DataFolderExport,
+            &record,
+        );
     if partial_gone {
         forget_file(root, &record);
     }
@@ -1445,6 +1449,7 @@ mod tests {
             ),
             Err(UprivError::JobStopped)
         ));
+        crate::vault::wait_for_partials();
         assert_eq!(entry_count(dest.path()), 0);
         drop(held);
         drop(job);
@@ -1466,6 +1471,40 @@ mod tests {
         ensure_data_folder_idle(root.root()).unwrap();
         open_vault(&root, "notes", PASSWORD).unwrap();
         close_vault(&root, "notes").unwrap();
+    }
+
+    #[test]
+    fn a_stopped_export_answers_while_its_file_is_still_being_removed() {
+        let _job_slot = crate::test_support::data_folder_job_lock();
+        let (_tmp, root) = notes_root();
+        let dest = tempfile::tempdir().unwrap();
+        // A drive that takes long to free a file: the stop answers first.
+        let hold = crate::vault::partial::held::hold_removals_under(dest.path());
+        let id = test_job_id();
+        let running = Job::start(&id).unwrap();
+        stop_job(&id).unwrap();
+        assert!(matches!(
+            running.settle(export_in(
+                &root,
+                false,
+                dest.path(),
+                NAME,
+                include(true),
+                &running
+            )),
+            Err(UprivError::JobStopped)
+        ));
+        assert_eq!(entry_count(dest.path()), 1);
+        let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+        assert_eq!(state.unfinished_files.len(), 1, "kept while its file goes");
+        // Nothing waits for the removal: the vaults are free again.
+        ensure_data_folder_idle(root.root()).unwrap();
+
+        drop(hold);
+        crate::vault::wait_for_partials();
+        assert_eq!(entry_count(dest.path()), 0);
+        let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+        assert!(state.unfinished_files.is_empty());
     }
 
     #[test]

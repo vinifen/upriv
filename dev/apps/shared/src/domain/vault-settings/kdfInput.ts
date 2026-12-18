@@ -4,13 +4,17 @@
  * is typed, what it saves, and what it says about it. Pure, with no React,
  * shared by desktop and mobile.
  *
- * The memory input reads its unit from the number. The memory goes from
- * 32 MiB to 8 GiB, so the two units never overlap: up to 31 is GiB (as MiB it
- * would be under the minimum), and 32 and up is MiB (as GiB it would be over
- * the maximum). Either separator, comma or dot, is the decimal one, and the
- * result is rounded to a whole MiB. A number beyond a limit becomes that
- * limit when the input is left, and an empty input goes back to the number it
- * held; what the line under the input says always matches what is saved.
+ * Another amount has a unit select beside its input: Auto, MiB, or GiB. It
+ * starts on Auto each time its window opens and is never saved. Auto reads
+ * the unit from the number: the memory goes from 32 MiB to 8 GiB, so up to 31
+ * is GiB (as MiB it would be under the minimum) and 32 and up is MiB (as GiB
+ * it would be over the maximum). MiB or GiB reads the number in that unit, and
+ * a change of unit keeps the number, changing only how it is read. Either
+ * separator, comma or dot, is the decimal one, and the result is rounded to a
+ * whole MiB. A number beyond a limit becomes that limit when the input is
+ * left, written in GiB when GiB is chosen and in MiB otherwise, and an empty
+ * input goes back to the number it held; what the line under the input says
+ * always matches what is saved.
  */
 
 import type { I18nKey } from "../../i18n/catalog";
@@ -33,6 +37,19 @@ const GIB_BELOW = 32;
 const MIB_PER_GIB = 1024;
 
 export type KdfMemoryUnit = "GiB" | "MiB";
+/** What the unit select beside Another amount's input holds: Auto reads the unit from the number. */
+export type KdfMemoryUnitChoice = KdfMemoryUnit | "auto";
+
+/** The unit select's options, in the order it lists them. */
+export const KDF_MEMORY_UNIT_CHOICES: readonly KdfMemoryUnitChoice[] = ["auto", "MiB", "GiB"];
+
+/** The label of each unit, in the select's list and on its button. */
+export const KDF_MEMORY_UNIT_LABEL: Record<KdfMemoryUnitChoice, I18nKey> = {
+  auto: "modal.settings.kdf.unit_auto",
+  MiB: "modal.settings.kdf.unit_mib",
+  GiB: "modal.settings.kdf.unit_gib",
+};
+
 /** The limit a number beyond the range becomes, when it was beyond one. */
 export type KdfLimit = "max" | "min" | null;
 
@@ -83,9 +100,15 @@ export interface KdfField {
   last: number;
 }
 
+/** Memory to unlock: an effort field whose Another amount has a unit select. */
+export interface KdfMemoryField extends KdfField {
+  /** How Another's input is read; held by its window, never saved. */
+  unit: KdfMemoryUnitChoice;
+}
+
 /** Both effort fields, as the create wizard and the Unlock effort screen hold them. */
 export interface KdfChoice {
-  memory: KdfField;
+  memory: KdfMemoryField;
   passes: KdfField;
 }
 
@@ -109,13 +132,16 @@ export function cleanPassesInput(text: string): string {
   return text.replace(/\D/g, "");
 }
 
-/** How Upriv reads the memory input; `null` when it holds no number. */
-export function readMemoryInput(text: string): KdfMemoryReading | null {
+/** How Upriv reads the memory input in `choice`'s unit; `null` when it holds no number. */
+export function readMemoryInput(
+  text: string,
+  choice: KdfMemoryUnitChoice = "auto",
+): KdfMemoryReading | null {
   const cleaned = cleanMemoryInput(text);
   if (!/\d/.test(cleaned)) return null;
   const typed = Number(cleaned.replace(",", "."));
   if (!Number.isFinite(typed)) return null;
-  const unit: KdfMemoryUnit = typed < GIB_BELOW ? "GiB" : "MiB";
+  const unit: KdfMemoryUnit = choice === "auto" ? (typed < GIB_BELOW ? "GiB" : "MiB") : choice;
   const amount = unit === "GiB" ? typed * MIB_PER_GIB : typed;
   const mib = Math.round(amount);
   const exact = Math.abs(amount - mib) < 1e-9;
@@ -146,12 +172,18 @@ function decimals(value: number, digits: number, locale: string): string {
 /**
  * The line under the memory input: how the number was read and what will be
  * saved, with both units from 1 GiB, "=" when exact and "≈" when rounded.
- * `last` is the number an empty input goes back to.
+ * `last` is the number an empty input goes back to. GiB chosen shows every
+ * decimal a limit is written with (32 MiB is 0.03125 GiB).
  */
-export function memoryLine(text: string, last: number, locale: string): KdfText {
-  const read = readMemoryInput(text);
+export function memoryLine(
+  text: string,
+  last: number,
+  locale: string,
+  choice: KdfMemoryUnitChoice = "auto",
+): KdfText {
+  const read = readMemoryInput(text, choice);
   if (!read) return { key: "modal.settings.kdf.read.memory_empty", params: { last: String(last) } };
-  const value = decimals(read.typed, 3, locale);
+  const value = decimals(read.typed, choice === "GiB" ? 10 : 3, locale);
   const gib = read.unit === "GiB";
   if (read.limit === "max") {
     return {
@@ -273,13 +305,20 @@ export function passesRange(passes: number, locale: string): KdfRange {
 
 /**
  * The memory input once it is left: a number beyond a limit becomes that
- * limit in MiB, an empty input its last number, and a number in range stays
- * as typed, with its separator, without leading zeros.
+ * limit, an empty input its last number, both written exactly in GiB when GiB
+ * is chosen and in MiB otherwise, and a number in range stays as typed, with
+ * its separator, without leading zeros.
  */
-export function leaveMemoryInput(text: string, last: number): string {
-  const read = readMemoryInput(text);
-  if (!read) return String(last);
-  if (read.limit) return String(read.mib);
+export function leaveMemoryInput(
+  text: string,
+  last: number,
+  choice: KdfMemoryUnitChoice = "auto",
+): string {
+  const read = readMemoryInput(text, choice);
+  if (!read || read.limit) {
+    const mib = read?.mib ?? last;
+    return String(choice === "GiB" ? mib / MIB_PER_GIB : mib);
+  }
   return cleanMemoryInput(text).replace(/^0+(?=\d)/, "");
 }
 
@@ -303,22 +342,51 @@ export function fieldFromValue(
     : { radio: null, text: String(value), last: value };
 }
 
-/** Both fields showing `cost`, each as its radio when one has the number. */
+/**
+ * Both fields showing `cost`, each as its radio when one has the number, the
+ * memory's unit select on Auto.
+ */
 export function kdfChoiceFromCost(cost: KdfCost): KdfChoice {
   return {
-    memory: fieldFromValue(cost.memoryMib, KDF_MEMORY_RADIOS, KDF_MEMORY_OTHER_START),
+    memory: {
+      ...fieldFromValue(cost.memoryMib, KDF_MEMORY_RADIOS, KDF_MEMORY_OTHER_START),
+      unit: "auto",
+    },
     passes: fieldFromValue(cost.passes, KDF_PASSES_RADIOS, KDF_PASSES_OTHER_START),
   };
 }
 
+/**
+ * What the unit select's button shows: the chosen unit, or on Auto the unit
+ * the input's number reads as, and Auto itself while the input holds none.
+ */
+export function memoryUnitShown(field: KdfMemoryField): KdfMemoryUnitChoice {
+  if (field.unit !== "auto") return field.unit;
+  return readMemoryInput(field.text, "auto")?.unit ?? "auto";
+}
+
 /** The memory a field saves: its radio's, or what its input reads, or its last number. */
-export function memoryOfField(field: KdfField): number {
-  return field.radio ?? readMemoryInput(field.text)?.mib ?? field.last;
+export function memoryOfField(field: KdfMemoryField): number {
+  return field.radio ?? memoryOfInput(field);
+}
+
+/**
+ * The memory Another's input stands for, whichever option is chosen: what it
+ * reads in its unit, or its last number while it is empty. Another's lines
+ * describe this, never the chosen radio.
+ */
+export function memoryOfInput(field: KdfMemoryField): number {
+  return readMemoryInput(field.text, field.unit)?.mib ?? field.last;
 }
 
 /** The passes a field saves: its radio's, or what its input reads, or its last number. */
 export function passesOfField(field: KdfField): number {
-  return field.radio ?? readPassesInput(field.text)?.passes ?? field.last;
+  return field.radio ?? passesOfInput(field);
+}
+
+/** The passes Another's input stands for, whichever option is chosen, as `memoryOfInput`. */
+export function passesOfInput(field: KdfField): number {
+  return readPassesInput(field.text)?.passes ?? field.last;
 }
 
 /** The cost a choice saves, always within the limits. */
@@ -327,7 +395,7 @@ export function kdfCostFromChoice(choice: KdfChoice): KdfCost {
 }
 
 /** The memory field after its input was typed in: Another chosen, the text cleaned. */
-export function typeMemory(field: KdfField, text: string): KdfField {
+export function typeMemory(field: KdfMemoryField, text: string): KdfMemoryField {
   return { ...field, radio: null, text: cleanMemoryInput(text) };
 }
 
@@ -337,9 +405,9 @@ export function typePasses(field: KdfField, text: string): KdfField {
 }
 
 /** The memory field once its input is left: the limits applied, and the number it holds kept as its last. */
-export function leaveMemoryField(field: KdfField): KdfField {
-  const text = leaveMemoryInput(field.text, field.last);
-  return { ...field, text, last: readMemoryInput(text)?.mib ?? field.last };
+export function leaveMemoryField(field: KdfMemoryField): KdfMemoryField {
+  const text = leaveMemoryInput(field.text, field.last, field.unit);
+  return { ...field, text, last: readMemoryInput(text, field.unit)?.mib ?? field.last };
 }
 
 /** The passes field once its input is left, as `leaveMemoryField` does. */

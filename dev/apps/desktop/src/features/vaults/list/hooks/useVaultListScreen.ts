@@ -20,7 +20,6 @@ import {
   DEFAULT_DELETE_MODE,
   RpcError,
   VAULT_ERROR_CODES,
-  VAULT_LIST_SEARCH_PERSIST_MS,
   createDraftForImportSource,
   createDraftForScratchSource,
   createDraftFromBackup,
@@ -57,7 +56,6 @@ import {
   rollbackPendingCreateGroupEffect,
   filterVisibleVaults,
   filterVaultListRowsBySearch,
-  normalizeVaultListSearch,
   shouldBumpDataFolderEpoch,
   isDataFolderGoneError,
   switchesMessage,
@@ -145,6 +143,9 @@ export function useVaultListScreen() {
   );
   const {
     settings,
+    listSearch,
+    setListSearch,
+    flushListSearch,
     patchSettings,
     reloadSettings,
     showHiddenVaultsSession,
@@ -152,6 +153,7 @@ export function useVaultListScreen() {
     settingsOnDisk,
     dataFolderEpoch,
   } = useAppSettingsContext();
+  useEffect(() => flushListSearch, [flushListSearch]);
   const showHiddenVaults = settings.ui.always_show_hidden_vaults || showHiddenVaultsSession;
   const {
     toast: toastState,
@@ -192,41 +194,6 @@ export function useVaultListScreen() {
       settings.ui.vault_list_view,
     ],
   );
-
-  const [listSearch, setListSearch] = useState(() =>
-    normalizeVaultListSearch(settings.ui.vault_list_search),
-  );
-  const knownPersistedSearch = useRef(normalizeVaultListSearch(settings.ui.vault_list_search));
-  const listSearchRef = useRef(listSearch);
-  listSearchRef.current = listSearch;
-
-  useEffect(() => {
-    const incoming = normalizeVaultListSearch(settings.ui.vault_list_search);
-    if (incoming === knownPersistedSearch.current) return;
-    if (listSearchRef.current === knownPersistedSearch.current) {
-      setListSearch(incoming);
-    }
-    knownPersistedSearch.current = incoming;
-  }, [settings.ui.vault_list_search]);
-
-  useEffect(() => {
-    const next = normalizeVaultListSearch(listSearch);
-    if (next === knownPersistedSearch.current) return;
-    const timer = window.setTimeout(() => {
-      knownPersistedSearch.current = next;
-      void patchSettings({ ui: { vault_list_search: next } });
-    }, VAULT_LIST_SEARCH_PERSIST_MS);
-    return () => window.clearTimeout(timer);
-  }, [listSearch, patchSettings]);
-
-  useEffect(() => {
-    return () => {
-      const next = normalizeVaultListSearch(listSearchRef.current);
-      if (next === knownPersistedSearch.current) return;
-      knownPersistedSearch.current = next;
-      void patchSettings({ ui: { vault_list_search: next } });
-    };
-  }, [patchSettings]);
 
   const applyGroupListResultRef = useRef<(groups: VaultGroup[]) => void>(() => {});
 
@@ -432,8 +399,7 @@ export function useVaultListScreen() {
     () => filterVaultListRowsBySearch(displayRows, listSearch),
     [displayRows, listSearch],
   );
-  const searchNoMatches =
-    searchActive && listRows.length === 0 && (vaults.length > 0 || groups.length > 0);
+  const searchNoMatches = searchActive && listRows.length === 0 && displayRows.length > 0;
 
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -1095,6 +1061,21 @@ export function useVaultListScreen() {
         stoppingSince: job.stoppingSince,
       });
     }
+    if (changeBackup) {
+      rowWork[changeBackup.vaultId] = vaultRowJobWork({
+        startedAt: changeBackup.startedAt,
+        stoppable: changeBackup.progress.stoppable,
+        stoppingSince: changeBackup.stoppingSince,
+      });
+    }
+    if (importInto.rotatingId) {
+      rowWork[importInto.rotatingId] = {
+        startedAt: importIntoJob?.startedAt ?? null,
+        timed: true,
+        stop: null,
+        stoppingSince: null,
+      };
+    }
     if (importCloseBackup) {
       rowWork[importCloseBackup.vaultId] = vaultRowJobWork({
         startedAt: importCloseBackup.startedAt,
@@ -1123,6 +1104,11 @@ export function useVaultListScreen() {
           ...(lifecycle.pipelineListStatus.closingVaultIds ?? []),
           ...quitClose.closingVaultIds,
         ]),
+      ],
+      rotatingVaultIds: [
+        ...(lifecycle.pipelineListStatus.rotatingVaultIds ?? []),
+        ...quitClose.rotatingVaultIds,
+        ...(importInto.rotatingId ? [importInto.rotatingId] : []),
       ],
       erasingVaultIds: [
         ...new Set([
@@ -1161,6 +1147,8 @@ export function useVaultListScreen() {
   }, [
     backupExport.job,
     backupNowJob,
+    changeBackup,
+    importInto.rotatingId,
     changeBackupVaultId,
     dataFolderExportHolds,
     deletePipeline,
@@ -1197,6 +1185,9 @@ export function useVaultListScreen() {
         }
         return;
       }
+      if (changeBackupVaultId === vaultId) return passwordChange.skipBackup();
+      if (lifecycle.pipeline.closeBackup?.vaultId === vaultId)
+        return lifecycle.hurryRunningClose(vaultId, true);
       if (passwordJob?.vaultId === vaultId) passwordChange.stop();
       else if (kdfJob?.vaultId === vaultId) kdfChange.stop();
       else if (storageJob?.vaultId === vaultId) storageChange.stop();
@@ -1207,6 +1198,7 @@ export function useVaultListScreen() {
       else if (!orphanedJobs.stop(vaultId)) lifecycle.stopVaultWork(vaultId);
     },
     [
+      changeBackupVaultId,
       backupJob,
       backupNowJob,
       cancelDelete,
@@ -1595,13 +1587,12 @@ export function useVaultListScreen() {
       openCreateVaultWithDraft(
         createDraftFromImportPackage(source.fileName, existingOrders, {
           filePath: source.absolutePath,
-          existingDisplayNames,
           shape: source.shape,
         }),
         "source",
       );
     },
-    [existingDisplayNames, existingOrders, openCreateVaultWithDraft, showToast, t],
+    [existingOrders, openCreateVaultWithDraft, showToast, t],
   );
 
   const blockingUiOpen = Boolean(
@@ -1920,7 +1911,10 @@ export function useVaultListScreen() {
     closeBackup !== null && closeBackup.vaultId === backupsVaultId
       ? {
           ...closeBackup,
-          stoppingSince: lifecycle.closeNowAskedAt.get(closeBackup.vaultId) ?? null,
+          stoppingSince:
+            lifecycle.backupStop?.id === closeBackup.vaultId
+              ? lifecycle.backupStop.at
+              : (lifecycle.closeNowAskedAt.get(closeBackup.vaultId) ?? null),
         }
       : null;
   const importCloseBackupShown =
@@ -1970,7 +1964,7 @@ export function useVaultListScreen() {
         }
       },
       showCloseAllVaults:
-        vaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open").length > 1,
+        visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open").length > 1,
       onCloseAllVaults: () => {
         lifecycle.closeAllOpenVaults();
       },
@@ -1993,7 +1987,6 @@ export function useVaultListScreen() {
         openCreateVaultWithDraft(createDraftForScratchSource(existingOrders), "source");
       },
       pipelineListStatus,
-      allVaultsHidden: !searchActive && vaults.length > 0 && visibleVaults.length === 0,
       searchNoMatches,
       canReorder,
       vaultListShowDrag,
@@ -2182,7 +2175,7 @@ export function useVaultListScreen() {
       closeBackup: closeBackupShown ?? importCloseBackupShown,
       onStopSave: backupJob.stop,
       onStopCloseBackup: () => {
-        if (closeBackupShown) lifecycle.hurryRunningClose(closeBackupShown.vaultId);
+        if (closeBackupShown) lifecycle.hurryRunningClose(closeBackupShown.vaultId, true);
         else if (importCloseBackupShown) importInto.stopBackup();
       },
       changeBackup:

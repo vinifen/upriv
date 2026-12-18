@@ -134,6 +134,12 @@ pub fn mount_saf_fs(callback: Box<dyn SafFsCallback>) {
     upriv_core::host_fs::mount_bridge(std::sync::Arc::new(SafFsAdapter(callback)));
 }
 
+/// Pending workers keep the corresponding storage-access grant and binding.
+#[uniffi::export]
+pub fn saf_cleanup_pending(tree_uri: Option<String>) -> bool {
+    upriv_core::vault::saf_cleanup_pending(tree_uri.as_deref())
+}
+
 /// Drop the mounted storage-access data folder.
 #[uniffi::export]
 pub fn unmount_saf_fs() {

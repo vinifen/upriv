@@ -23,6 +23,7 @@ export function RowEditor({
   pickStart = null,
   pickFolder,
   pathHeld = null,
+  storedAs,
   onName,
   onPath,
 }: {
@@ -33,11 +34,14 @@ export function RowEditor({
   pickFolder?: (start: string | null) => Promise<string | null>;
   /** Why the path cannot change now; `null` when it can. */
   pathHeld?: string | null;
+  /** What Save writes when the field shows a shorter form (a phone's address). */
+  storedAs?: string;
   onName: (name: string) => void;
   onPath: (path: string) => void;
 }) {
   const { t } = useTranslation();
   const preview = usePathPreview(path, !!pickFolder);
+  const stored = storedAs ?? preview?.stored;
   /** Why the last pick failed; `null` once a pick answers. */
   const [pickError, setPickError] = useState<I18nKey | null>(null);
   const nameId = useId();
@@ -118,8 +122,7 @@ export function RowEditor({
         ) : null}
       </div>
       <p className="text-xs text-on-surface-variant">
-        {t("folder_list.privacy")}{" "}
-        {preview?.stored ? t("folder_list.stored", { path: preview.stored }) : null}{" "}
+        {t("folder_list.privacy")} {stored ? t("folder_list.stored", { path: stored }) : null}{" "}
         {preview?.resolved && preview.resolved !== path.trim()
           ? t("folder_list.resolved", { path: preview.resolved })
           : null}

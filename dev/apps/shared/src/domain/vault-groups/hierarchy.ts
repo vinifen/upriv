@@ -128,7 +128,7 @@ export function applyVaultListHierarchySort(
       }
       inGroupOrder.push(vault);
     }
-    if (group.hidden && !showHidden) {
+    if (!showHidden && (group.hidden || (hiddenVaultCount > 0 && inGroupOrder.length === 0))) {
       continue;
     }
     groupRows.push({

@@ -19,6 +19,7 @@ import { useDesktopEvent } from "@/lib/useDesktopEvent";
 interface QuitCloseRows {
   closingVaultIds: readonly string[];
   erasingVaultIds: readonly string[];
+  rotatingVaultIds: readonly string[];
   backingUpVaultIds: readonly string[];
   rowWork: Readonly<Record<string, VaultRowWork>>;
 }
@@ -33,6 +34,7 @@ const NO_ROWS: QuitCloseRows = {
   closingVaultIds: [],
   erasingVaultIds: [],
   backingUpVaultIds: [],
+  rotatingVaultIds: [],
   rowWork: {},
 };
 
@@ -160,6 +162,9 @@ export function useQuitCloseProgress(
       closingVaultIds: closing.map((vault) => vault.vaultId),
       erasingVaultIds: closing
         .filter((vault) => vault.stage === "erase")
+        .map((vault) => vault.vaultId),
+      rotatingVaultIds: closing
+        .filter((vault) => vault.stage === "rotate")
         .map((vault) => vault.vaultId),
       backingUpVaultIds: closing
         .filter((vault) => vault.stage === "backup")

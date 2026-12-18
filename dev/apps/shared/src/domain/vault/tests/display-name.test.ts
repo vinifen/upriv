@@ -2,40 +2,14 @@ import { describe, expect, it } from "vitest";
 import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../constants";
 import {
   backupVaultDisplayName,
-  displayNameFromImportFilename,
   displayNameTaken,
   displayNameToVaultId,
-  importDisplayNameFromFilename,
   uniqueDisplayName,
   suggestValidDisplayName,
   validateDisplayName,
   liveDisplayNameError,
   vaultDisplayLetters,
 } from "..";
-
-describe("displayNameFromImportFilename", () => {
-  it("strips .7z extension case-insensitively", () => {
-    expect(displayNameFromImportFilename("Notes.7z")).toBe("Notes");
-    expect(displayNameFromImportFilename("backup.7Z")).toBe("backup");
-    expect(displayNameFromImportFilename("  spaced.7z  ")).toBe("spaced");
-  });
-
-  it("strips .zip and .7z extensions", () => {
-    expect(displayNameFromImportFilename("Notes.zip")).toBe("Notes");
-    expect(displayNameFromImportFilename("Notes.ZIP")).toBe("Notes");
-    expect(displayNameFromImportFilename("Notes.7z")).toBe("Notes");
-  });
-
-  it("uses the path basename, not the directory", () => {
-    expect(displayNameFromImportFilename("/home/user/Downloads/My Notes.zip")).toBe("My Notes");
-    expect(displayNameFromImportFilename(String.raw`C:\Users\me\Notes.7z`)).toBe("Notes");
-  });
-
-  it("returns empty for a bare extension", () => {
-    expect(displayNameFromImportFilename(".7z")).toBe("");
-    expect(displayNameFromImportFilename(".zip")).toBe("");
-  });
-});
 
 describe("suggestValidDisplayName", () => {
   it("keeps a valid name", () => {
@@ -48,22 +22,6 @@ describe("suggestValidDisplayName", () => {
 
   it("falls back to vault for reserved names", () => {
     expect(suggestValidDisplayName("CON")).toBe("vault");
-  });
-});
-
-describe("importDisplayNameFromFilename", () => {
-  it("does not flag a valid basename", () => {
-    expect(importDisplayNameFromFilename("Notes.zip")).toEqual({
-      displayName: "Notes",
-      needsChoice: false,
-    });
-  });
-
-  it("suggests a valid name when the basename is illegal", () => {
-    expect(importDisplayNameFromFilename("Notes: 2026.zip")).toEqual({
-      displayName: "Notes_ 2026",
-      needsChoice: true,
-    });
   });
 });
 

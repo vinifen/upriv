@@ -3,19 +3,13 @@ import { Icon } from "@/components/icons";
 import { ElapsedTime } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
-  vaultRowControls,
-  resolveVaultListStatus,
-  isVaultDeleteUnfinished,
-  isVaultOpenResumeTarget,
   vaultDisplayLetters,
   vaultLastAccessedLabel,
-  vaultRowButtonRole,
   vaultRowButtonTwoStep,
   vaultRowChrome,
-  vaultRowClick,
   vaultRowClickLabelKey,
+  vaultRowPresentation,
   vaultRowWorkClock,
-  vaultStatusLabelKey,
   type VaultListViewMode,
   type PlainRecordForget,
   type VaultListItem,
@@ -23,7 +17,7 @@ import {
 } from "@upriv/shared";
 import { useRowArming } from "@upriv/shared/react";
 import type { VaultPipelineListStatus } from "./VaultList";
-import { vaultStatusIconClass, vaultStatusRowClass } from "@/theme";
+import { vaultToneIconClass, vaultToneRowClass } from "@/theme";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import { vaultListDropOverClass } from "../lib/dropOverClass";
 import { vaultListDropKeyProps } from "../lib/listDropKey";
@@ -114,9 +108,8 @@ export function VaultRow({
 }: VaultRowProps) {
   const { t, locale } = useTranslation();
   const { settings: appSettings } = useAppSettingsContext();
-  const status = resolveVaultListStatus(vault, pipelineListStatus);
-  const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
-  const controls = vaultRowControls(vault, pipelineListStatus);
+  const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
+    vaultRowPresentation(vault, pipelineListStatus);
   const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
   const density =
@@ -130,20 +123,11 @@ export function VaultRow({
   const comfortable = vaultRowChrome(rowWidth) === "comfortable";
   const lastAccessedWhen = vaultLastAccessedLabel(vault, locale);
   const lastAccessedLabel = t("vault.last_accessed", { when: lastAccessedWhen });
-  const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
-  const role = vaultRowButtonRole(
-    status,
-    work,
-    isVaultDeleteUnfinished(vault, pipelineListStatus),
-    controls.tooNew,
-  );
-  const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
+  const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
 
-  const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus, controls.tooNew);
   const activateRow = () => {
-    if (isReorderActive || isDragging || rowClick === null) return;
-    runVaultRowClick(rowClick, vault, {
+    if (isReorderActive || isDragging || click === null) return;
+    runVaultRowClick(click, vault, {
       onOpenFileManager,
       onUnlockVault,
       onOpenSettings,
@@ -155,7 +139,7 @@ export function VaultRow({
       pressUnlock: arming.press,
     });
   };
-  const rowLabelKey = vaultRowClickLabelKey(rowClick);
+  const rowLabelKey = vaultRowClickLabelKey(click);
 
   return (
     <article
@@ -167,7 +151,7 @@ export function VaultRow({
         "pr-4 sm:pr-6",
         rowGap,
         density.article,
-        vaultStatusRowClass[status],
+        vaultToneRowClass[tone],
         rowLabelKey ? "cursor-pointer" : "",
         isDragging ? "opacity-45" : "",
         vaultListDropOverClass(isDragOver, isDropBlocked),
@@ -204,7 +188,7 @@ export function VaultRow({
               className={[
                 "flex shrink-0 items-center justify-center rounded-full",
                 density.icon,
-                vaultStatusIconClass[status],
+                vaultToneIconClass[tone],
               ].join(" ")}
               aria-hidden
             >
@@ -229,7 +213,7 @@ export function VaultRow({
               </span>
             </h3>
             <div className="flex min-w-0 items-center gap-2">
-              <VaultStatusBadge status={status} labelKey={statusLabelKey} />
+              <VaultStatusBadge tone={tone} labelKey={labelKey} />
               <ElapsedTime
                 startedAt={vaultRowWorkClock(work)}
                 layout="inline"
@@ -280,13 +264,13 @@ export function VaultRow({
           onDeleteWork={onDeleteWork}
         />
         <VaultLockButton
+          statusLabelKey={labelKey}
           vaultId={vault.id}
-          status={status}
           role={role}
           armed={arming.armed}
           press={arming.press}
           appearance={comfortable ? "label" : "icon"}
-          resumeUnlock={resumeOpen}
+          resumeUnlock={resumeUnlock}
           onLock={() => onLockVault(vault)}
           onUnlock={() => onUnlockVault(vault)}
           onStop={() => onStopWork(vault)}

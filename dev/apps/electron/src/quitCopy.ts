@@ -1,52 +1,35 @@
-/** Quit dialog text shown by Electron main while a vault is unlocked or work runs. */
+/** Native dialog copy, checked against the shared locales. */
 export interface QuitCopy {
   message: string;
-  /** No vault is unlocked, but an export, an import, or other work still runs. */
-  workMessage: string;
-  workConfirm: string;
-  workNow: string;
-  confirm: string;
+  detail: string;
+  wait: string;
   now: string;
   cancel: string;
 }
 
-/**
- * The `warning.vault_unlocked_on_exit*` and `warning.work_running_on_exit*` keys of
- * the shared locales. Main is not bundled with them, so the text lives here
- * and a test holds it equal.
- */
 export const QUIT_COPY: Record<string, QuitCopy> = {
   en: {
-    message:
-      "A vault is still unlocked. Lock and quit saves everything and writes the backup. Lock now quits in seconds, with no backup and no overwrite of plain-text folders, and loses changes not saved yet.",
-    workMessage:
-      "Work is still running. Wait and quit waits for it to end, and you can stop each one. Quit now stops it all and quits in seconds; nothing it started is kept.",
-    workConfirm: "Wait and quit",
-    workNow: "Quit now",
-    confirm: "Lock and quit",
-    now: "Lock now",
+    message: "Upriv is still working.",
+    detail:
+      "Wait and quit lets tasks finish and locks open vaults with their configured backups. Quit now stops work and skips pending backups and overwrites. Unsaved changes may be lost.",
+    wait: "Wait and quit",
+    now: "Quit now",
     cancel: "Cancel",
   },
   "pt-BR": {
-    message:
-      "Um cofre ainda está desbloqueado. Bloquear e sair salva tudo e grava o backup. Bloquear agora sai em segundos, sem backup e sem sobrescrever pastas de texto puro, e perde as alterações ainda não salvas.",
-    workMessage:
-      "Ainda há trabalho em andamento. Esperar e sair espera terminar, e você pode parar cada um. Sair agora para tudo e sai em segundos; nada do que começou é mantido.",
-    workConfirm: "Esperar e sair",
-    workNow: "Sair agora",
-    confirm: "Bloquear e sair",
-    now: "Bloquear agora",
+    message: "O Upriv ainda está trabalhando.",
+    detail:
+      "Esperar e sair permite concluir as tarefas e bloqueia os cofres abertos com os backups configurados. Sair agora interrompe as tarefas e pula backups e sobrescritas pendentes. Você pode perder alterações não salvas.",
+    wait: "Esperar e sair",
+    now: "Sair agora",
     cancel: "Cancelar",
   },
   es: {
-    message:
-      "Una bóveda sigue desbloqueada. Bloquear y salir guarda todo y escribe la copia de seguridad. Bloquear ahora sale en segundos, sin copia de seguridad y sin sobrescribir carpetas en texto plano, y pierde los cambios aún no guardados.",
-    workMessage:
-      "Todavía hay trabajo en curso. Esperar y salir espera a que termine, y puedes detener cada uno. Salir ahora lo detiene todo y sale en segundos; no se conserva nada de lo que empezó.",
-    workConfirm: "Esperar y salir",
-    workNow: "Salir ahora",
-    confirm: "Bloquear y salir",
-    now: "Bloquear ahora",
+    message: "Upriv sigue trabajando.",
+    detail:
+      "Esperar y salir permite terminar las tareas y bloquea las bóvedas abiertas con las copias configuradas. Salir ahora interrumpe las tareas y omite copias y sobrescrituras pendientes. Puedes perder cambios sin guardar.",
+    wait: "Esperar y salir",
+    now: "Salir ahora",
     cancel: "Cancelar",
   },
 };

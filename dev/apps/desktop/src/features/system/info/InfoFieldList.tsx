@@ -1,5 +1,6 @@
 import type { InfoField } from "@upriv/shared";
 import { useToast } from "@upriv/shared/react";
+import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton } from "@/components/RevealPathButton";
 import { Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
@@ -55,6 +56,7 @@ export function InfoFieldList({ fields }: InfoFieldListProps) {
                       field.value
                     )}
                   </span>
+                  <CopyPathButton path={field.openPath} />
                   <RevealPathButton path={field.openPath} />
                 </>
               )}

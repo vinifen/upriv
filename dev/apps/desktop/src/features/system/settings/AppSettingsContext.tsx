@@ -1,3 +1,4 @@
+import { useVaultSearch } from "@upriv/shared/react";
 import {
   createContext,
   useCallback,
@@ -95,6 +96,11 @@ interface AppSettingsContextValue {
   leaveDeletedDataFolder: (options: { reset: boolean }) => void;
   /** Latest settings including in-flight patch results (sync; bypasses React render lag). */
   getSettingsSnapshot: () => AppSettingsConfig;
+  /** The vault list's search for this session, saved only while Keep the vault search is on. */
+  listSearch: string;
+  setListSearch: (text: string) => void;
+  /** Saves a search still waiting for its pause now: when the list screen goes. */
+  flushListSearch: () => void;
   /** Session-only — not saved to settings.toml; resets when the app restarts. */
   showHiddenVaultsSession: boolean;
   setShowHiddenVaultsSession: (value: boolean) => void;
@@ -312,7 +318,10 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
           return NO_LISTS_SAVED;
         }
 
+        const ticket = generation.current;
         const saved = await appSettingsService.save(normalized, options?.lists);
+        // A lost root or newer load supersedes this response.
+        if (ticket !== generation.current) return saved;
         if (!saved.wrote) {
           // `wrote: false` is only the first run with no data folder. After
           // onDisk it is an integrity failure.
@@ -392,6 +401,42 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
 
   const getSettingsSnapshot = useCallback(() => settingsRef.current, []);
 
+  /**
+   * Saves the vault search typed under the settings load `ticket`, after the
+   * saves queued before it. A newer load or a lost data folder drops it, so
+   * a search never reaches another data folder, and so does Keep the vault
+   * search turned off meanwhile.
+   */
+  const saveListSearch = useCallback(
+    (search: string, ticket: number) =>
+      enqueuePersist(async () => {
+        const current = settingsRef.current;
+        if (ticket !== generation.current || !current.ui.vault_list_keep_search) return false;
+        if (current.ui.vault_list_search === search) return true;
+        try {
+          await persistUnlocked(
+            normalizeAppSettings({
+              ...current,
+              ui: { ...current.ui, vault_list_search: search },
+            }),
+          );
+          return true;
+        } catch {
+          // persistUnlocked already reloaded and signaled toast
+          return false;
+        }
+      }),
+    [enqueuePersist, persistUnlocked],
+  );
+
+  const { listSearch, setListSearch, flushListSearch } = useVaultSearch({
+    epoch: dataFolderEpoch,
+    saved: settings.ui.vault_list_search,
+    keep: settings.ui.vault_list_keep_search,
+    save: saveListSearch,
+    generation,
+  });
+
   const value = useMemo(
     () => ({
       settings,
@@ -407,6 +452,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       holdIntegrityReports,
       leaveDeletedDataFolder,
       getSettingsSnapshot,
+      listSearch,
+      setListSearch,
+      flushListSearch,
       showHiddenVaultsSession,
       setShowHiddenVaultsSession,
     }),
@@ -424,6 +472,9 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
       holdIntegrityReports,
       leaveDeletedDataFolder,
       getSettingsSnapshot,
+      listSearch,
+      setListSearch,
+      flushListSearch,
       showHiddenVaultsSession,
     ],
   );

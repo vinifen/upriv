@@ -82,22 +82,30 @@ pub fn store_zip_readme(created_stamp: &str, store_bytes: u64) -> Result<String>
         .replace("{{size}}", &size))
 }
 
-/// Same rounding as a backup size in the app: exact bytes under 1 KB, one
-/// decimal for KB and MB, two decimals for GB.
+/// A size in decimal units, as the app shows a file size (`formatBytes`):
+/// exact bytes under 1 kB, then kB and MB with one decimal, GB and TB with
+/// two, in the first unit whose rounded number stays under 1000, so a size
+/// never reads as "1000.0 kB".
 pub(crate) fn format_backup_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * 1024;
-    const GB: u64 = 1024 * 1024 * 1024;
-    if bytes < KB {
+    const UNITS: [(&str, f64, usize); 4] = [
+        ("kB", 1e3, 1),
+        ("MB", 1e6, 1),
+        ("GB", 1e9, 2),
+        ("TB", 1e12, 2),
+    ];
+    if bytes < 1000 {
         return format!("{bytes} B");
     }
-    if bytes < MB {
-        return format!("{:.1} KB", bytes as f64 / KB as f64);
+    let mut shown = String::new();
+    for (name, size, decimals) in UNITS {
+        let number = format!("{:.*}", decimals, bytes as f64 / size);
+        let fits = number.parse::<f64>().is_ok_and(|value| value < 1000.0);
+        shown = format!("{number} {name}");
+        if fits {
+            break;
+        }
     }
-    if bytes < GB {
-        return format!("{:.1} MB", bytes as f64 / MB as f64);
-    }
-    format!("{:.2} GB", bytes as f64 / GB as f64)
+    shown
 }
 
 /// The settings a carried `config.toml` holds. The effort is the caller's to
@@ -317,10 +325,29 @@ idle_minutes = 30
         assert!(readme.contains("`store/` only, rounded."));
         assert!(readme.contains("config.toml"));
         assert!(!readme.contains("{{"));
-        assert_eq!(format_backup_bytes(2048), "2.0 KB");
-        assert_eq!(format_backup_bytes(5 * 1024 * 1024), "5.0 MB");
-        assert_eq!(format_backup_bytes(2 * 1024 * 1024 * 1024), "2.00 GB");
         assert!(store_zip_readme("not-a-stamp", 0).is_err());
+    }
+
+    /// The same sizes as the app's `formatBytes` (`bytes.test.ts`).
+    #[test]
+    fn a_store_size_reads_in_decimal_units_and_never_as_1000_of_one() {
+        for (bytes, shown) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (1000, "1.0 kB"),
+            (2048, "2.0 kB"),
+            (999_949, "999.9 kB"),
+            (999_999, "1.0 MB"),
+            (5 * 1024 * 1024, "5.2 MB"),
+            (999_960_000, "1.00 GB"),
+            (2 * 1024 * 1024 * 1024, "2.15 GB"),
+            (2_214_592_512, "2.21 GB"),
+            (999_996_000_000, "1.00 TB"),
+            (1_000_000_000_000, "1.00 TB"),
+            (3_500_000_000_000_000, "3500.00 TB"),
+        ] {
+            assert_eq!(format_backup_bytes(bytes), shown, "{bytes}");
+        }
     }
 
     #[test]

@@ -1,10 +1,5 @@
 import { Animated, Pressable, Text, View } from "react-native";
-import {
-  isVaultOpenCredentialResumeStatus,
-  type VaultDisplayStatus,
-  type VaultRowButtonRole,
-  vaultStatusI18nKey,
-} from "@upriv/shared";
+import { type VaultRowButtonRole } from "@upriv/shared";
 import { Icon, type IconName } from "@/components/icons";
 import { usePulseOpacity } from "@/hooks/usePulseOpacity";
 import { useTranslation, type I18nKey } from "@/i18n";
@@ -16,7 +11,8 @@ const LOCK_HEIGHT = 44;
 const LOCK_ICON_SIZE = 44;
 
 interface VaultLockButtonProps {
-  status: VaultDisplayStatus;
+  /** The badge's words, which the button repeats while it is busy. */
+  statusLabelKey: I18nKey;
   role: VaultRowButtonRole;
   /** The first tap armed the button; the next one runs it. */
   armed: boolean;
@@ -26,7 +22,7 @@ interface VaultLockButtonProps {
   /** Compact / small screens — glyph instead of the 9rem label. */
   appearance?: "label" | "icon";
   /** Waiting open can reopen the password dialog. A queued close cannot. */
-  resumeUnlock?: boolean;
+  resumeUnlock: boolean;
   onLock?: () => void;
   onUnlock?: () => void;
   /** Stop the row's work, or cancel its waiting delete. */
@@ -38,7 +34,7 @@ interface VaultLockButtonProps {
 function roleCopy(
   role: VaultRowButtonRole,
   armed: boolean,
-  status: VaultDisplayStatus,
+  labelKey: I18nKey,
 ): { icon: IconName; label: I18nKey; hint: I18nKey | null } {
   switch (role) {
     case "stop":
@@ -64,7 +60,7 @@ function roleCopy(
     case "too_new":
       return { icon: "warning", label: "vault.status.too_new", hint: null };
     case "busy":
-      return { icon: "lock-open", label: vaultStatusI18nKey[status] as I18nKey, hint: null };
+      return { icon: "lock-open", label: labelKey, hint: null };
   }
 }
 
@@ -77,7 +73,7 @@ function roleCopy(
  * red and pulses.
  */
 export function VaultLockButton({
-  status,
+  statusLabelKey,
   role,
   armed,
   press,
@@ -93,9 +89,8 @@ export function VaultLockButton({
   const { colors } = useTheme();
   const pulse = usePulseOpacity(armed);
   const iconOnly = appearance === "icon" && layout !== "block";
-  const copy = roleCopy(role, armed, status);
-  const resumeOpenCredential =
-    role === "busy" && (resumeUnlock ?? isVaultOpenCredentialResumeStatus(status));
+  const copy = roleCopy(role, armed, statusLabelKey);
+  const resumeOpenCredential = role === "busy" && resumeUnlock;
   const inert =
     role === "stop_final" ||
     role === "stopping" ||

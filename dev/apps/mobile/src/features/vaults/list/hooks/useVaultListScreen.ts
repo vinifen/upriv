@@ -168,6 +168,9 @@ export function useVaultListScreen() {
   const logService = useLogService();
   const {
     settings,
+    listSearch,
+    setListSearch,
+    flushListSearch,
     patchSettings,
     reloadSettings,
     showHiddenVaultsSession,
@@ -176,6 +179,7 @@ export function useVaultListScreen() {
     settingsReady,
     dataFolderEpoch,
   } = useAppSettingsContext();
+  useEffect(() => flushListSearch, [flushListSearch]);
   const insets = useSafeAreaInsets();
   const headerHeightFallback = insets.top + spacing.lg * 2 + CONTROL_HEIGHT_MD;
   const [measuredHeaderHeight, setMeasuredHeaderHeight] = useState<number | null>(null);
@@ -190,12 +194,9 @@ export function useVaultListScreen() {
     refreshAll,
   } = useFileManager();
 
-  const state = useVaultListState(
-    settings.ui.vault_list_search,
-    useCallback((patch) => patchSettings(patch), [patchSettings]),
-  );
+  const state = useVaultListState(listSearch, setListSearch);
   const modals = useVaultListModals();
-  const { listSearch, vaults, setVaults, groups, setGroups, setRefreshing } = state;
+  const { vaults, setVaults, groups, setGroups, setRefreshing } = state;
   /** Why the groups did not load; `null` once a list of them landed. */
   const [groupsUnavailable, setGroupsUnavailable] = useState<VaultGroupsUnavailable | null>(null);
   const groupsRef = useRef(groups);
@@ -373,8 +374,7 @@ export function useVaultListScreen() {
   const displayRowsRef = useRef(displayRows);
   displayRowsRef.current = displayRows;
 
-  const searchNoMatches =
-    searchActive && displayRows.length === 0 && (vaults.length > 0 || groups.length > 0);
+  const searchNoMatches = searchActive && displayRows.length === 0 && hierarchyRows.length > 0;
 
   const flatRows = useMemo(() => flattenHierarchyRows(displayRows), [displayRows]);
 
@@ -382,7 +382,6 @@ export function useVaultListScreen() {
     () => filterVisibleVaults(vaults, showHidden),
     [showHidden, vaults],
   );
-  const allVaultsHidden = !searchActive && vaults.length > 0 && visibleVaults.length === 0;
 
   const sessionWritesRef = useRef(new Map<string, number>());
   const settingsPersistVaultIdsRef = useRef(new Set<string>());
@@ -1022,6 +1021,21 @@ export function useVaultListScreen() {
         stoppingSince: job.stoppingSince,
       });
     }
+    if (changeBackup) {
+      rowWork[changeBackup.vaultId] = vaultRowJobWork({
+        startedAt: changeBackup.startedAt,
+        stoppable: changeBackup.progress.stoppable,
+        stoppingSince: changeBackup.stoppingSince,
+      });
+    }
+    if (importInto.rotatingId) {
+      rowWork[importInto.rotatingId] = {
+        startedAt: importIntoJob?.startedAt ?? null,
+        timed: true,
+        stop: null,
+        stoppingSince: null,
+      };
+    }
     if (importIntoCloseBackup) {
       rowWork[importIntoCloseBackup.vaultId] = vaultRowJobWork({
         startedAt: importIntoCloseBackup.startedAt,
@@ -1035,6 +1049,10 @@ export function useVaultListScreen() {
     return {
       openingVaultIds: [...lifecycle.openingVaultIds],
       closingVaultIds: [...lifecycle.closingVaultIds],
+      rotatingVaultIds: [
+        ...(lifecycle.rotatingVaultIds ?? []),
+        ...(importInto.rotatingId ? [importInto.rotatingId] : []),
+      ],
       erasingVaultIds: [...lifecycle.erasingVaultIds],
       backingUpVaultIds: [...lifecycle.backingUpVaultIds],
       exportingVaultIds: exportJob ? [exportJob.vaultId] : [],
@@ -1082,6 +1100,7 @@ export function useVaultListScreen() {
     lifecycle.closeNowVaultIds,
     lifecycle.closingVaultIds,
     lifecycle.creatingVaultIds,
+    lifecycle.rotatingVaultIds,
     lifecycle.erasingVaultIds,
     lifecycle.importingVaultIds,
     lifecycle.plainLeftoverRemoveJob,
@@ -1089,6 +1108,8 @@ export function useVaultListScreen() {
     orphanedJobs.rowWork,
     backupExport.job,
     backupNowJob,
+    changeBackup,
+    importInto.rotatingId,
     changeBackupVaultId,
     contentImportsFillingIds,
     dataFolderExportJob,
@@ -1120,6 +1141,9 @@ export function useVaultListScreen() {
         }
         return;
       }
+      if (changeBackupVaultId === vaultId) return passwordChange.skipBackup();
+      if (lifecycle.closeBackup?.vaultId === vaultId)
+        return lifecycle.hurryRunningClose(vaultId, true);
       if (exportJob?.vaultId === vaultId) vaultExport.stop();
       else if (passwordJob?.vaultId === vaultId) passwordChange.stop();
       else if (kdfJob?.vaultId === vaultId) kdfChange.stop();
@@ -1131,6 +1155,8 @@ export function useVaultListScreen() {
       else if (!orphanedJobs.stop(vaultId)) stopVaultWork(vaultId);
     },
     [
+      changeBackupVaultId,
+      lifecycle,
       backupJob,
       backupNowJob,
       cancelDelete,
@@ -1238,7 +1264,10 @@ export function useVaultListScreen() {
     closeBackup !== null && closeBackup.vaultId === backupsVaultId
       ? {
           ...closeBackup,
-          stoppingSince: lifecycle.closeNowAskedAt.get(closeBackup.vaultId) ?? null,
+          stoppingSince:
+            lifecycle.backupStop?.id === closeBackup.vaultId
+              ? lifecycle.backupStop.at
+              : (lifecycle.closeNowAskedAt.get(closeBackup.vaultId) ?? null),
         }
       : null;
   const importCloseBackup =
@@ -1255,7 +1284,7 @@ export function useVaultListScreen() {
   const { stopBackup: stopImportCloseBackup } = importInto;
   const handleCloseBackupStop = useCallback(() => {
     if (lifecycleCloseBackupShown && closeBackupVaultId !== null) {
-      hurryRunningClose(closeBackupVaultId);
+      hurryRunningClose(closeBackupVaultId, true);
     } else if (importCloseBackupShown) {
       stopImportCloseBackup();
     }
@@ -2069,7 +2098,6 @@ export function useVaultListScreen() {
     displayRowsRef,
     searchNoMatches,
     visibleVaults,
-    allVaultsHidden,
     lifecycle,
     refresh,
     forgetPlainRecord,

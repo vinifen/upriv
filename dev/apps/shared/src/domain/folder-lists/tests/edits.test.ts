@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   addRow,
-  copyAll,
-  copyRefusal,
-  copyRow,
   deleteRow,
   displayFolderRows,
   hasOtherDevices,
@@ -11,7 +8,9 @@ import {
   normalizeRowName,
   otherGroups,
   removeGroup,
+  removedGroups,
   removedSavedRows,
+  restoreGroup,
   restoreRow,
   selectHere,
   updateRow,
@@ -50,11 +49,11 @@ describe("folder list edits", () => {
   it("sorts by numeric reservations before unnumbered devices, independently of names", () => {
     const group = withRows(["/home/a"])[here.id];
     const groups = { [phone]: group, [here.id]: group, [laptop]: group };
-    const ordered = otherGroups(groups, null, {
+    const ordered = otherGroups(groups, {}, null, {
       [laptop]: { system: "linux", number: 2, name: "Z" },
       [here.id]: { system: "linux", number: 10, name: "A" },
     });
-    expect(ordered.map(([id]) => id)).toEqual([laptop, here.id, phone]);
+    expect(ordered.map(({ id }) => id)).toEqual([laptop, here.id, phone]);
   });
 
   it("numbers rows once and selects a row added here", () => {
@@ -130,7 +129,11 @@ describe("folder list edits", () => {
       ["d".repeat(32)]: { ...one, system: "android" as const },
       [here.id]: one,
     };
-    expect(otherGroups(groups, here.id).map(([id]) => id)).toEqual(["d".repeat(32), laptop, phone]);
+    expect(otherGroups(groups, {}, here.id).map(({ id }) => id)).toEqual([
+      "d".repeat(32),
+      laptop,
+      phone,
+    ]);
   });
 
   it("caps a row name", () => {
@@ -148,71 +151,46 @@ describe("folder list edits", () => {
   });
 });
 
-describe("copy between devices", () => {
-  const groups: DeviceGroups<"default"> = parseDeviceGroups(
+describe("removing another device", () => {
+  const saved: DeviceGroups<"default"> = parseDeviceGroups(
     {
+      [here.id]: { system: "linux", next_number: 2, rows: [{ number: 1, name: "", path: "/a" }] },
       [laptop]: {
-        system: "linux",
-        selected: 2,
-        next_number: 3,
-        rows: [
-          { number: 1, name: "USB", path: "/media/usb" },
-          { number: 2, name: "", path: "/home/me/Upriv" },
-        ],
-      },
-      [phone]: {
-        system: "android",
-        next_number: 2,
-        rows: [{ number: 1, name: "", path: "content://x/tree/primary%3AUpriv" }],
-      },
-      ["d".repeat(32)]: {
         system: "windows",
         next_number: 2,
-        rows: [{ number: 1, name: "", path: "D:\\Upriv" }],
+        rows: [{ number: 1, name: "", path: "D:\\U" }],
       },
+      [phone]: { system: "android", next_number: 1, rows: [] },
     },
     DATA_FOLDER_LIST,
   );
 
-  it("copies one row with its name and selects it", () => {
-    const copied = copyRow(groups, laptop, 1, here, DATA_FOLDER_LIST);
-    expect(copied[here.id].rows).toEqual([{ number: 1, name: "USB", path: "/media/usb" }]);
-    expect(copied[here.id].selected).toBe(1);
+  it("marks a saved device until Save, in its place, and Undo brings it back as saved", () => {
+    const draft = removeGroup(saved, laptop);
+    expect(removedGroups(saved, draft, here.id)).toEqual([laptop]);
+    const cards = otherGroups(draft, saved, here.id);
+    expect(cards.map(({ id, removed }) => [id, removed])).toEqual([
+      [phone, false],
+      [laptop, true],
+    ]);
+    expect(cards[1].group).toBe(saved[laptop]);
+    const undone = restoreGroup(draft, saved, laptop);
+    expect(undone[laptop]).toBe(saved[laptop]);
+    expect(removedGroups(saved, undone, here.id)).toEqual([]);
   });
 
-  it("copies everything and selects what that device selected", () => {
-    const copied = copyAll(groups, laptop, here, DATA_FOLDER_LIST);
-    expect(copied[here.id].rows.map((row) => row.path)).toEqual(["/media/usb", "/home/me/Upriv"]);
-    expect(copied[here.id].selected).toBe(2);
-    // A path already here is skipped, and its selection follows it.
-    const again = copyAll(copied, laptop, here, DATA_FOLDER_LIST);
-    expect(again[here.id].rows).toHaveLength(2);
-    expect(again[here.id].selected).toBe(2);
+  it("lets a device made in this draft just go, and never marks this device", () => {
+    const added = { ...saved, ["d".repeat(32)]: saved[phone] };
+    const draft = removeGroup(added, "d".repeat(32));
+    expect(removedGroups(saved, draft, here.id)).toEqual([]);
+    expect(otherGroups(draft, saved, here.id).some(({ removed }) => removed)).toBe(false);
+    const withoutHere = removeGroup(saved, here.id);
+    expect(removedGroups(saved, withoutHere, here.id)).toEqual([]);
   });
 
-  it("keeps the local selection when the selected source path cannot be resolved", () => {
-    const source = groups[laptop];
-    const partial = {
-      ...groups,
-      [laptop]: { ...source, rows: [source.rows[0], { ...source.rows[1], path: "" }] },
-    };
-    const copied = copyAll(partial, laptop, here, DATA_FOLDER_LIST);
-    expect(copied[here.id].selected).toBe("default");
-    expect(copied[here.id].rows).toHaveLength(1);
-  });
-
-  it("refuses what this device cannot hold", () => {
-    const fromPhone = groups[phone];
-    expect(copyRefusal(groups, fromPhone, fromPhone.rows[0], here, DATA_FOLDER_LIST)).toBe(
-      "phone_row",
-    );
-    const work = groups["d".repeat(32)];
-    expect(copyRefusal(groups, work, work.rows[0], here, DATA_FOLDER_LIST)).toBe("not_valid_here");
-    const onPhone: HereDevice = { id: "e".repeat(32), system: "android" };
-    const fromLaptop = groups[laptop];
-    expect(copyRefusal(groups, fromLaptop, fromLaptop.rows[0], onPhone, DATA_FOLDER_LIST)).toBe(
-      "phone_here",
-    );
+  it("leaves a group already in the draft as it is on Undo", () => {
+    const edited = { ...saved, [laptop]: { ...saved[laptop], selected: 1 } };
+    expect(restoreGroup(edited, saved, laptop)).toBe(edited);
   });
 });
 

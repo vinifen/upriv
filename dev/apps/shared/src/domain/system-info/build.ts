@@ -320,6 +320,11 @@ export function buildSystemInfoSections(
           value: t(VIEW_MODE_KEYS[ui.vault_list_view]),
         },
         {
+          id: "vault_list_keep_search",
+          label: t("modal.info.field.vault_list_keep_search"),
+          value: yesNo(t, ui.vault_list_keep_search),
+        },
+        {
           id: "search_query",
           label: t("modal.info.field.search_query"),
           value: emptyDash(ui.vault_list_search),
@@ -398,6 +403,11 @@ export function buildSystemInfoSections(
           id: "lifecycle_confirm_close_now",
           label: t("modal.info.field.lifecycle_confirm_close_now"),
           value: yesNo(t, ui.lifecycle_confirm_close_now),
+        },
+        {
+          id: "lifecycle_confirm_quit_now",
+          label: t("modal.info.field.lifecycle_confirm_quit_now"),
+          value: yesNo(t, ui.lifecycle_confirm_quit_now),
         },
         {
           id: "lifecycle_confirm_stop",

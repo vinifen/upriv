@@ -165,7 +165,8 @@ export function DataFolderListSection({
   }, [openPanel]);
 
   const pickFolder = useCallback(
-    () => dataFolder.pickFolder(null, t("modal.data_folder_setup.pick_folder_title")),
+    (initial: string | null = null) =>
+      dataFolder.pickFolder(initial, t("modal.data_folder_setup.pick_folder_title")),
     [t, dataFolder],
   );
 

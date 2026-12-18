@@ -27,24 +27,27 @@ export function closeNowNoticeKeys(
 }
 
 /**
- * What the quit's Close now gives up, for every vault and the work still
- * running. With neither, a stopped export's wipe can still hold the quit.
+ * What the quit's Quit now gives up, for every vault and the work still
+ * running. `vaultsOpen` is `null` when the quit could not tell in time: the
+ * vault notices then apply to any vault that is open. With neither vaults nor
+ * work, a stopped export's wipe can still hold the quit.
  */
-export function closeNowQuitNoticeKeys({
+export function quitNowNoticeKeys({
   vaultsOpen,
   workRunning,
 }: {
-  vaultsOpen: boolean;
+  vaultsOpen: boolean | null;
   workRunning: boolean;
 }): readonly I18nKey[] {
   const notices: I18nKey[] = [];
-  if (workRunning) notices.push("modal.lock_now.quit_stops_work");
-  if (vaultsOpen) {
+  if (workRunning) notices.push("modal.quit_now.stops_work");
+  if (vaultsOpen === null) notices.push("modal.quit_now.vaults_unknown");
+  if (vaultsOpen !== false) {
     notices.push(
-      "modal.lock_now.quit_no_backup",
-      "modal.lock_now.quit_changes_lost",
-      "modal.lock_now.quit_not_wiped",
-      "modal.lock_now.quit_not_erased",
+      "modal.quit_now.no_backup",
+      "modal.quit_now.changes_lost",
+      "modal.quit_now.not_wiped",
+      "modal.quit_now.not_erased",
     );
   }
   return notices.length ? notices : ["modal.quit_now.wipe_later"];

@@ -20,7 +20,7 @@ use upriv_core::{
     read_import_zip_settings, save_backup, save_backup_now, seven_zip_export_available,
     sweep_unfinished, vault_list_item, BlockedItems, ChosenItem, DataFolder, DeleteMode,
     ExportInclude, FsDeleted, ImportExtras, ImportZipProbe, ImportedVault, KdfCost, OsFolder,
-    PreviewKind, VaultConfig, ZipImportClass,
+    PreviewKind, StoreExportInclude, VaultConfig, ZipImportClass,
 };
 
 use super::secret::{secret_bytes, SecretString};
@@ -261,6 +261,9 @@ struct VaultExportParams {
     /// (a store zip's always carries the settings; the others' only with them).
     #[serde(default)]
     include_folder_lists: bool,
+    /// A store zip carries every backup of the vault beside its vault folder.
+    #[serde(default)]
+    include_backups: bool,
     /// The folder the export file goes into, named after the vault and what it holds.
     dest_dir: String,
     /// Names this export for `job_status` and `job_stop`.
@@ -283,6 +286,9 @@ struct VaultImportZipParams {
     content_b64: Option<String>,
     #[serde(default)]
     archive_path: Option<String>,
+    /// The backups the zip carries join the new vault's backups.
+    #[serde(default)]
+    keep_backups: bool,
     job: String,
 }
 
@@ -402,7 +408,7 @@ struct AppShutdownParams {
 /// Returns at once; the quit already running finishes the Close now way.
 pub fn hurry_shutdown() {
     stop_jobs_for_quit();
-    upriv_core::hurry_partial_wipes();
+    upriv_core::hurry_partials();
     if let Ok(Some(root)) = optional_data_folder() {
         upriv_core::hurry_quit(&root);
     }
@@ -456,9 +462,9 @@ pub(super) fn app_shutdown(params: Value) -> RpcResponse {
     // not, also at the core's exit: what the wipe has not reached keeps its
     // record for the next launch.
     if now {
-        upriv_core::hurry_partial_wipes();
+        upriv_core::hurry_partials();
     } else {
-        upriv_core::wait_for_partial_wipes();
+        upriv_core::wait_for_partials();
     }
     response
 }
@@ -1120,7 +1126,10 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
         _ => export_store_zip(
             &root,
             parsed.id.trim(),
-            parsed.include_folder_lists,
+            StoreExportInclude {
+                folder_lists: parsed.include_folder_lists,
+                backups: parsed.include_backups,
+            },
             &dest_dir,
             &parsed.job,
         ),
@@ -1158,10 +1167,22 @@ pub(super) fn vault_import_zip(params: Value) -> RpcResponse {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        import_store_from_archive_path(&root, parsed.settings, path, &parsed.job)
+        import_store_from_archive_path(
+            &root,
+            parsed.settings,
+            path,
+            parsed.keep_backups,
+            &parsed.job,
+        )
     } else {
         match load_archive_bytes(parsed.content_b64.as_deref()) {
-            Ok(bytes) => import_store_zip(&root, parsed.settings, &bytes, &parsed.job),
+            Ok(bytes) => import_store_zip(
+                &root,
+                parsed.settings,
+                &bytes,
+                parsed.keep_backups,
+                &parsed.job,
+            ),
             Err(response) => return response,
         }
     };
@@ -1506,7 +1527,7 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
             };
             probe_logical_seven_zip(&root, &bytes, archive_pw, job)
         }
-        .map(|probe| (probe.settings, probe.vault_name))
+        .map(|probe| (probe.settings, probe.vault_name, 0))
     } else if let Some(path) = path {
         if parse_backup_import_path(path).is_none() {
             match probe_import_zip_path(Path::new(path)) {
@@ -1517,7 +1538,8 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
                 Err(error) => return map_core_err(error),
             }
         }
-        read_import_zip_settings(&root, path).map(|store| (store.settings, store.vault_name))
+        read_import_zip_settings(&root, path)
+            .map(|store| (store.settings, store.vault_name, store.backups))
     } else {
         let bytes = match load_archive_bytes(parsed.content_b64.as_deref()) {
             Ok(bytes) => bytes,
@@ -1528,12 +1550,18 @@ pub(super) fn vault_import_probe(params: Value) -> RpcResponse {
                 return ok(files_zip_probe_body(&probe))
             }
             Ok(_) => read_import_zip_bytes_settings(&bytes)
-                .map(|store| (store.settings, store.vault_name)),
+                .map(|store| (store.settings, store.vault_name, store.backups)),
             Err(error) => return map_core_err(error),
         }
     };
     match probed {
-        Ok((settings, vault_name)) => ok(probe_ok_body(kind, &settings, vault_name.as_deref())),
+        Ok((settings, vault_name, backups)) => {
+            let mut body = probe_ok_body(kind, &settings, vault_name.as_deref());
+            if backups > 0 {
+                body["backupCount"] = json!(backups);
+            }
+            ok(body)
+        }
         Err(upriv_core::UprivError::WrongPassword) => ok(json!({ "ok": false, "kind": kind })),
         Err(error @ upriv_core::UprivError::FileTooNew { .. }) => map_core_err(error),
         Err(error) if kind == "seven_zip" => map_core_err(error),

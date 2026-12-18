@@ -1,24 +1,27 @@
 import { useTranslation, type I18nKey } from "@/i18n";
-import type { VaultDisplayStatus } from "@upriv/shared";
-import { vaultStatusBadgeClass, vaultStatusI18nKey } from "@/theme";
+import { vaultToneRuns, type VaultStatusTone } from "@upriv/shared";
+import { vaultToneBadgeClass } from "@/theme";
 
 interface VaultStatusBadgeProps {
-  status: VaultDisplayStatus;
-  /** Overrides the status label (e.g. a closing vault in its backup phase). */
-  labelKey?: I18nKey;
+  tone: VaultStatusTone;
+  /** The row's status words (`VaultRowPresentation.labelKey`). */
+  labelKey: I18nKey;
 }
 
-export function VaultStatusBadge({ status, labelKey }: VaultStatusBadgeProps) {
+export function VaultStatusBadge({ tone, labelKey }: VaultStatusBadgeProps) {
   const { t } = useTranslation();
 
   return (
     <span
       className={[
         "inline-flex shrink-0 rounded px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wide",
-        vaultStatusBadgeClass[status],
+        vaultToneBadgeClass[tone],
       ].join(" ")}
     >
-      {t(labelKey ?? vaultStatusI18nKey[status])}
+      {vaultToneRuns(tone) ? (
+        <span className="mr-1 h-1.5 w-1.5 self-center rounded-full bg-current motion-safe:animate-pulse" />
+      ) : null}
+      {t(labelKey)}
     </span>
   );
 }

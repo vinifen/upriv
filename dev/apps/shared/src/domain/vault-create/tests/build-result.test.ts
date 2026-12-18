@@ -43,7 +43,7 @@ describe("buildCreateVaultResult", () => {
     const result = buildCreateVaultResult(
       createVaultDraftFixture([], {
         kdf: {
-          memory: { radio: null, text: "1,5", last: 512 },
+          memory: { radio: null, text: "1,5", last: 512, unit: "auto" },
           passes: { radio: null, text: "100", last: 12 },
         },
       }),

@@ -186,7 +186,7 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
         format: "store_zip",
-        include: { workspace: true, settings: true, folderLists: false },
+        include: { workspace: true, settings: true, folderLists: false, backups: false },
       }),
       "/media/usb",
     );
@@ -196,10 +196,35 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
         format: "store_zip",
-        include: { workspace: true, settings: true, folderLists: true },
+        include: { workspace: true, settings: true, folderLists: true, backups: false },
       }),
       "/media/usb",
     );
+  });
+
+  it("takes the .zip's backups along only when its switch is on, off by default", async () => {
+    const onConfirm = show();
+    await capabilitiesLoaded();
+    const backups = includeSwitch(ZIP_TITLE, "vault.export.dialog.include_backups");
+    expect(backups.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
+    fireEvent.click(backups);
+    fireEvent.click(exportButton());
+    expect(onConfirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        format: "store_zip",
+        include: { workspace: true, settings: true, folderLists: false, backups: true },
+      }),
+      "/media/usb",
+    );
+  });
+
+  it("offers the backups only on the .zip of the store", async () => {
+    show();
+    await capabilitiesLoaded();
+    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
+    expect(screen.getAllByText("vault.export.dialog.include_backups")).toHaveLength(1);
   });
 
   it("holds the folder lists' switch off while the settings stay out", async () => {
@@ -223,7 +248,9 @@ describe("ExportVaultModal", () => {
     fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({ include: { workspace: true, settings: true, folderLists: true } }),
+      expect.objectContaining({
+        include: { workspace: true, settings: true, folderLists: true, backups: false },
+      }),
       "/media/sevens",
     );
   });
@@ -500,7 +527,7 @@ describe("ExportVaultModal", () => {
       expect.objectContaining({
         format: "plain_zip",
         password: "vault password",
-        include: { workspace: true, settings: true, folderLists: false },
+        include: { workspace: true, settings: true, folderLists: false, backups: false },
       }),
       "/media/plain",
     );
@@ -520,7 +547,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        include: { workspace: false, settings: true, folderLists: false },
+        include: { workspace: false, settings: true, folderLists: false, backups: false },
       }),
       "/media/sevens",
     );
@@ -532,7 +559,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        include: { workspace: true, settings: false, folderLists: false },
+        include: { workspace: true, settings: false, folderLists: false, backups: false },
       }),
       "/media/plain",
     );

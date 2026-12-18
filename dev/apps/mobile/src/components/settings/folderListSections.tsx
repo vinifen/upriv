@@ -69,7 +69,8 @@ function usePickFolder() {
   const { t } = useTranslation();
   const dataFolder = useDataFolderService();
   return useCallback(
-    () => dataFolder.pickFolder(null, t("modal.app_settings.action.choose_folder")),
+    (initial: string | null = null) =>
+      dataFolder.pickFolder(initial, t("modal.app_settings.action.choose_folder")),
     [t, dataFolder],
   );
 }

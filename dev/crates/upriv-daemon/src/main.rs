@@ -446,7 +446,7 @@ fn run() -> io::Result<()> {
     // the quit stopped began after `app_shutdown` answered, and after Close
     // now any other. Electron stops the core once its grace runs out, and the
     // next launch finishes what is left.
-    upriv_core::wait_for_partial_wipes();
+    upriv_core::wait_for_partials();
 
     upriv_core::logging::flush_logging_session();
     Ok(())

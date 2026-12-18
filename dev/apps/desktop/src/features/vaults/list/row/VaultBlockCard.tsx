@@ -1,25 +1,19 @@
 import { ElapsedTime } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 import {
-  vaultRowControls,
-  resolveVaultListStatus,
-  isVaultDeleteUnfinished,
-  isVaultOpenResumeTarget,
   vaultDisplayLetters,
   vaultLastAccessedLabel,
-  vaultRowButtonRole,
   vaultRowButtonTwoStep,
-  vaultRowClick,
   vaultRowClickLabelKey,
+  vaultRowPresentation,
   vaultRowWorkClock,
-  vaultStatusLabelKey,
   type PlainRecordForget,
   type VaultListItem,
   type VaultSettingsAreaId,
 } from "@upriv/shared";
 import { useRowArming } from "@upriv/shared/react";
 import type { VaultPipelineListStatus } from "./VaultList";
-import { vaultStatusIconClass, vaultStatusRowClass } from "@/theme";
+import { vaultToneIconClass, vaultToneRowClass } from "@/theme";
 import { vaultListDropOverClass } from "../lib/dropOverClass";
 import { vaultListDropKeyProps } from "../lib/listDropKey";
 import { VaultDragHandle } from "./VaultDragHandle";
@@ -101,25 +95,15 @@ export function VaultBlockCard({
 }: VaultBlockCardProps) {
   const { t, locale } = useTranslation();
   const { settings: appSettings } = useAppSettingsContext();
-  const status = resolveVaultListStatus(vault, pipelineListStatus);
-  const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
-  const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
-  const controls = vaultRowControls(vault, pipelineListStatus);
-  const role = vaultRowButtonRole(
-    status,
-    work,
-    isVaultDeleteUnfinished(vault, pipelineListStatus),
-    controls.tooNew,
-  );
-  const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
+  const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
+    vaultRowPresentation(vault, pipelineListStatus);
+  const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const dragHeld = controls.dragBlocked;
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
 
-  const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const cardClick = vaultRowClick(status, vault.id, pipelineListStatus, controls.tooNew);
   const activateCard = () => {
-    if (isReorderActive || isDragging || cardClick === null) return;
-    runVaultRowClick(cardClick, vault, {
+    if (isReorderActive || isDragging || click === null) return;
+    runVaultRowClick(click, vault, {
       onOpenFileManager,
       onUnlockVault,
       onOpenSettings,
@@ -131,14 +115,14 @@ export function VaultBlockCard({
       pressUnlock: arming.press,
     });
   };
-  const cardLabelKey = vaultRowClickLabelKey(cardClick);
+  const cardLabelKey = vaultRowClickLabelKey(click);
 
   return (
     <article
       {...vaultListDropKeyProps(dropKey)}
       className={[
         "vault-row relative z-0 flex min-h-0 min-w-0 w-full flex-col gap-2.5 overflow-visible rounded-xl p-3.5 transition-[opacity,box-shadow,background-color] sm:gap-3 sm:p-4",
-        vaultStatusRowClass[status],
+        vaultToneRowClass[tone],
         cardLabelKey ? "cursor-pointer" : "",
         isDragging ? "opacity-45" : "",
         vaultListDropOverClass(isDragOver, isDropBlocked),
@@ -174,7 +158,7 @@ export function VaultBlockCard({
             <div
               className={[
                 "flex h-9 w-9 shrink-0 items-center justify-center rounded-full sm:h-10 sm:w-10",
-                vaultStatusIconClass[status],
+                vaultToneIconClass[tone],
               ].join(" ")}
               aria-hidden
             >
@@ -191,7 +175,7 @@ export function VaultBlockCard({
             </h3>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            <VaultStatusBadge status={status} labelKey={statusLabelKey} />
+            <VaultStatusBadge tone={tone} labelKey={labelKey} />
             <ElapsedTime
               startedAt={vaultRowWorkClock(work)}
               layout="inline"
@@ -237,13 +221,13 @@ export function VaultBlockCard({
         onKeyDown={(event) => event.stopPropagation()}
       >
         <VaultLockButton
+          statusLabelKey={labelKey}
           vaultId={vault.id}
-          status={status}
           role={role}
           armed={arming.armed}
           press={arming.press}
           layout="block"
-          resumeUnlock={resumeOpen}
+          resumeUnlock={resumeUnlock}
           onLock={() => onLockVault(vault)}
           onUnlock={() => onUnlockVault(vault)}
           onStop={() => onStopWork(vault)}

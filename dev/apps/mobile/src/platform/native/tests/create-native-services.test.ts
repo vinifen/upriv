@@ -21,6 +21,8 @@ const state = {
   documentsGrant: DOCUMENTS as string | null,
   /** Trees that are away: mounting one at the root throws. */
   away: new Set<string>(),
+  /** A removal still writes in a storage-access folder: the root stays as it is. */
+  removing: false,
   list: { groups: {}, defaultFolder: null, explicit: null } as DataFolderListView,
 };
 
@@ -61,7 +63,7 @@ const bridge = vi.hoisted(() => ({
   mountSafRoot: vi.fn(),
   unmountSafRoot: vi.fn(),
   mountTree: vi.fn((uri: string) => `/upriv-saf-tree/${uri.length}`),
-  unmountTree: vi.fn(),
+  unmountTree: vi.fn(() => true),
   checkTree: vi.fn(),
   safPersist: vi.fn(),
   safReleaseImportTree: vi.fn(),
@@ -84,10 +86,12 @@ vi.mock("@/platform/native/safDataFolder", () => ({
   mountSafRoot: (uri: string) => {
     bridge.mountSafRoot(uri);
     if (state.away.has(uri)) throw new RpcError("data_folder_unreachable", "away");
+    if (state.removing) throw new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "removing");
     state.root = uri;
   },
   unmountSafRoot: () => {
     bridge.unmountSafRoot();
+    if (state.removing) throw new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "removing");
     state.root = null;
   },
   mountTree: bridge.mountTree,
@@ -106,6 +110,7 @@ beforeEach(() => {
   state.root = null;
   state.documentsGrant = DOCUMENTS;
   state.away = new Set();
+  state.removing = false;
   state.list = { groups: phoneGroups(1), defaultFolder: null, explicit: null };
   rpc.rpcDeviceInfo.mockResolvedValue({ id: HERE, system: "android" });
   rpc.rpcDeviceTrees.mockResolvedValue([ROW]);
@@ -197,6 +202,27 @@ describe("deleting a data folder on the phone", () => {
 });
 
 describe("the phone's data folder", () => {
+  it("keeps what the root serves, and core's refusal, while a removal still writes", async () => {
+    state.list = { ...state.list, groups: phoneGroups("default") };
+    const { dataFolder } = await services();
+    await dataFolder.resolve(RESOLVE);
+    expect(state.root).toBe(DOCUMENTS);
+
+    state.removing = true;
+    state.list = { ...state.list, groups: phoneGroups(1) };
+    await expect(dataFolder.resolve(RESOLVE)).resolves.toMatchObject({ status: "found" });
+    expect(state.root).toBe(DOCUMENTS);
+
+    rpc.rpcDataFolderApply.mockRejectedValueOnce(
+      new RpcError(DATA_FOLDER_ERROR_CODES.BUSY, "a removal still writes"),
+    );
+    const changes = { groups: { [HERE]: { selected: 1 as const } } };
+    await expect(dataFolder.apply({ changes, bootstrap: { locale: "en" } })).rejects.toMatchObject({
+      code: DATA_FOLDER_ERROR_CODES.BUSY,
+    });
+    expect(state.root).toBe(DOCUMENTS);
+  });
+
   it("mounts the row the list selects at the data folder root, and shows its tree", async () => {
     const { dataFolder } = await services();
     await expect(dataFolder.resolve(RESOLVE)).resolves.toEqual({

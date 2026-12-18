@@ -994,12 +994,16 @@ fn search(job: &Job) -> Result<DataFolderSearch> {
 }
 
 /// Before a switch: no vault of the lost data folder may stay open, and a
-/// close or an open still running on one (it fails on its own) is waited
-/// for as long as the job runs.
+/// close or an open still running on one (it fails on its own), or a
+/// removal still queued in a phone's storage-access folder, is waited for as
+/// long as the job runs.
 fn wait_until_root_idle(job: &Job, ended: &mut Vec<String>) -> Result<()> {
     loop {
         *ended = end_lost_sessions();
-        if !lost_work_runs() && !crate::session::is_data_folder_delete_running() {
+        if !lost_work_runs()
+            && !crate::session::is_data_folder_delete_running()
+            && !super::saf_cleanup_pending(None)
+        {
             return Ok(());
         }
         if job.is_stopped() {

@@ -30,6 +30,8 @@ export interface SelectOption<T extends string | number> {
 interface SelectProps<T extends string | number> {
   value: T;
   options: readonly SelectOption<T>[];
+  /** What the closed button shows in place of the chosen option's label. */
+  triggerLabel?: string;
   onChange: (value: T) => void;
   disabled?: boolean;
   /** Field label above the control. */
@@ -77,6 +79,7 @@ function optionFill(
 export function Select<T extends string | number>({
   value,
   options,
+  triggerLabel,
   onChange,
   disabled,
   label,
@@ -477,7 +480,7 @@ export function Select<T extends string | number>({
             ]}
             numberOfLines={1}
           >
-            {selected}
+            {triggerLabel ?? selected}
           </Text>
           <Icon name="chevron-down" size={compact ? 14 : 18} color={colors.onSurfaceVariant} />
         </Pressable>

@@ -62,18 +62,19 @@ export function selectionLabel<F extends string>(
 const APP_LISTS: readonly FolderListPolicy<string>[] = [APP_UNLOCKED_LIST, APP_BACKUP_LIST];
 
 /**
- * The question before Remove device. Only the setting for that device goes,
- * never the device: it keeps working with the list's default.
+ * The line under a device Remove device marked: what Save takes. Only the
+ * setting for that device goes, never the device: it keeps working with the
+ * list's default.
  */
-export function removeDeviceQuestion<F extends string>(
+export function removeDeviceLine<F extends string>(
   policy: FolderListPolicy<F>,
   device: string,
   t: ListTranslate,
 ): string {
   return t(
     APP_LISTS.includes(policy)
-      ? "folder_list.remove_device_confirm_app"
-      : "folder_list.remove_device_confirm",
+      ? "folder_list.remove_device_marked_app"
+      : "folder_list.remove_device_marked",
     { device },
   );
 }

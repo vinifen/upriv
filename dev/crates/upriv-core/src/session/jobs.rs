@@ -226,6 +226,10 @@ struct JobState {
     backup_open: AtomicBool,
     /// [`skip_job_backup`] stopped that backup: it ends, and the job goes on.
     backup_skip: AtomicBool,
+    /// Held while the backup step opens or ends, and while a stop of it is
+    /// asked ([`JobState::stop_backup`]), so a stop is either seen by the step
+    /// or refused.
+    backup_gate: Mutex<()>,
     /// Delete now ([`hurry_job`]): the job removes what it has not
     /// overwritten yet, with no overwrite.
     hurry: AtomicBool,
@@ -254,6 +258,7 @@ impl JobState {
             step: AtomicU8::new(0),
             backup_open: AtomicBool::new(false),
             backup_skip: AtomicBool::new(false),
+            backup_gate: Mutex::new(()),
             hurry: AtomicBool::new(false),
             close_of: OnceLock::new(),
             ends_as_stopped: AtomicBool::new(false),
@@ -261,6 +266,18 @@ impl JobState {
             kind,
             vault_id,
         }
+    }
+
+    /// Stop the backup this job writes now, and only it: `false` when none is
+    /// being written (not yet, or no longer), so a stop that comes as the
+    /// backup ends is refused rather than taken and then ignored.
+    fn stop_backup(&self) -> bool {
+        let _gate = super::lock_table(&self.backup_gate);
+        if !self.backup_open.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.backup_skip.store(true, Ordering::Relaxed);
+        true
     }
 }
 
@@ -488,12 +505,15 @@ impl Job {
     /// person may stop alone ([`skip_job_backup`]) while the job goes on.
     /// Answers what `write` returned, and whether that stop came: its reads
     /// and writes fail from then on, as a job's do after a stop, but the job
-    /// itself is not stopped. The step ends under the registry lock, so a
+    /// itself is not stopped. The step opens and ends under its gate, so a
     /// stop that comes as it ends is either seen here or refused.
     pub(crate) fn backup_step<T>(&self, write: impl FnOnce() -> T) -> (T, bool) {
-        self.state.backup_open.store(true, Ordering::Relaxed);
+        {
+            let _gate = super::lock_table(&self.state.backup_gate);
+            self.state.backup_open.store(true, Ordering::Relaxed);
+        }
         let written = write();
-        let _jobs = self.listed.as_ref().map(|(registry, _)| lock(registry));
+        let _gate = super::lock_table(&self.state.backup_gate);
         self.state.backup_open.store(false, Ordering::Relaxed);
         (
             written,
@@ -537,7 +557,7 @@ impl Job {
 
     /// A checkpoint between steps: fails once a stop was asked for.
     pub(crate) fn ensure_running(&self) -> Result<()> {
-        if self.is_stopped() {
+        if self.halted() {
             return Err(UprivError::JobStopped);
         }
         Ok(())
@@ -826,6 +846,12 @@ impl<W: Seek> Seek for JobWriter<'_, W> {
 pub(crate) struct JobWatch(Arc<JobState>);
 
 impl JobWatch {
+    /// Stop the backup zip its job writes now, and nothing after it: rotation
+    /// goes on. `false` when no zip is being written ([`Job::backup_step`]).
+    pub(super) fn stop_backup(&self) -> bool {
+        self.0.stop_backup()
+    }
+
     pub(crate) fn status(&self) -> JobStatus {
         status_of(&self.0)
     }
@@ -959,14 +985,10 @@ fn skip_backup_in(registry: Registry, id: &str) -> Result<bool> {
         return Err(UprivError::JobIdInvalid);
     }
     let jobs = lock(registry);
-    let Some(state) = jobs.running.get(id) else {
-        return Ok(false);
-    };
-    if !state.backup_open.load(Ordering::Relaxed) {
-        return Ok(false);
-    }
-    state.backup_skip.store(true, Ordering::Relaxed);
-    Ok(true)
+    Ok(jobs
+        .running
+        .get(id)
+        .is_some_and(|state| state.stop_backup()))
 }
 
 /// Delete now for the job `id`: from its next check it removes what it has

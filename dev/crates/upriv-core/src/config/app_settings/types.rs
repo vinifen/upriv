@@ -101,6 +101,10 @@ pub struct UiSettings {
     /// Close now asks first. Default true.
     #[serde(default = "default_true")]
     pub lifecycle_confirm_close_now: bool,
+    #[serde(default = "default_true")]
+    pub lifecycle_confirm_quit_now: bool,
+    #[serde(default = "default_true")]
+    pub vault_list_keep_search: bool,
     /// Stop everywhere needs a second press. Default true.
     #[serde(default = "default_true")]
     pub lifecycle_confirm_stop: bool,
@@ -219,6 +223,8 @@ impl Default for AppSettings {
                 lifecycle_open_file_manager_on_open: false,
                 lifecycle_keep_open_on_wake: false,
                 lifecycle_confirm_close_now: true,
+                lifecycle_confirm_quit_now: true,
+                vault_list_keep_search: true,
                 lifecycle_confirm_stop: true,
                 lifecycle_confirm_lock: false,
             },

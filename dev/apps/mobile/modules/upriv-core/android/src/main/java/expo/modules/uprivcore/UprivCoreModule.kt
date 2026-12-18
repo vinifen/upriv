@@ -26,6 +26,7 @@ import uniffi.upriv_ffi.mountSafFs
 import uniffi.upriv_ffi.mountSafTreeFs
 import uniffi.upriv_ffi.mountedSafTrees
 import uniffi.upriv_ffi.probeSafFs
+import uniffi.upriv_ffi.safCleanupPending
 import uniffi.upriv_ffi.setClipboard
 import uniffi.upriv_ffi.unmountSafFs
 import uniffi.upriv_ffi.unmountSafTreeFs
@@ -86,6 +87,11 @@ class UprivCoreModule : Module() {
 
     // ---- SAF (Android Storage Access Framework) ---------------------
 
+    /** Whether this phone holds a read/write grant on the tree of a `content://` address. */
+    AsyncFunction("safHasGrant") { treeUri: String ->
+      SafDataFolder.hasGrant(requireContext(), treeUri)
+    }
+
     /**
      * Take persistable read/write permission for a `content://` tree URI so
      * the app can access it across restarts. Idempotent.
@@ -142,6 +148,10 @@ class UprivCoreModule : Module() {
           }
           throw SafException("saf_unreachable", "data folder is not reachable")
         }
+        if (safCleanupPending(null)) {
+          // Core refuses the switch for the same reason (`data_folder_apply`).
+          throw SafException("data_folder_switch_busy", "a removal still writes in the data folder")
+        }
         SafFs.bind(ctx, trimmed)
         mountSafFs(
           object : SafFsCallback {
@@ -158,6 +168,9 @@ class UprivCoreModule : Module() {
 
     /** Drop the Rust mount. The persistable grant stays until it is released. */
     Function("unmountSafRoot") {
+      if (safCleanupPending(null)) {
+        throw SafCodedException("data_folder_switch_busy", "a removal still writes in the data folder")
+      }
       unmountSafFs()
       SafFs.clear()
     }
@@ -184,10 +197,18 @@ class UprivCoreModule : Module() {
       root
     }
 
-    /** Drop a tree's mount. Its grant stays until it is released. */
+    /**
+     * Drop a tree's mount. Its grant stays until it is released. `false` while
+     * a removal of a stopped export's file still writes there: the mount stays.
+     */
     Function("unmountTree") { uri: String ->
-      unmountSafTreeFs(uri.trim())
-      SafTrees.unbind(uri)
+      if (safCleanupPending(uri.trim())) {
+        false
+      } else {
+        unmountSafTreeFs(uri.trim())
+        SafTrees.unbind(uri)
+        true
+      }
     }
 
     /** The trees Rust reaches now. */

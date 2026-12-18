@@ -831,9 +831,12 @@ export async function rpcVaultRebuild(
 }
 
 /** Tell the close running for this vault to finish the Close now way. False when none runs. */
-export async function rpcVaultCloseHurry(id: string): Promise<boolean> {
+export async function rpcVaultCloseHurry(id: string, backupOnly = false): Promise<boolean> {
   return parseVaultCloseHurry(
-    await nativeInvokeProbeRaw(CORE_RPC_COMMANDS.VAULT_CLOSE_HURRY, { id }),
+    await nativeInvokeProbeRaw(
+      CORE_RPC_COMMANDS.VAULT_CLOSE_HURRY,
+      backupOnly ? { id, backupOnly } : { id },
+    ),
   );
 }
 
@@ -972,6 +975,7 @@ export async function rpcVaultExportToFolder(
     includeWorkspace: request.include?.workspace,
     includeSettings: request.include?.settings,
     includeFolderLists: request.include?.folderLists,
+    includeBackups: request.include?.backups,
     destDir,
     job,
   });
@@ -1007,6 +1011,7 @@ export async function rpcVaultImportZip(
     settings: input.settings,
     archivePath: pkg?.archivePath,
     contentB64: pkg?.contentB64,
+    keepBackups: pkg?.keepBackups,
     job,
   });
   return parseVaultResult(raw, "vault_import_zip");
@@ -1118,6 +1123,7 @@ export async function rpcVaultImportProbe(params: {
   carriesWorkspace: boolean;
   vaultName: string | null;
   settingsTooNew: boolean;
+  backupCount: number;
 }> {
   const raw = await nativeInvokeRaw(
     CORE_RPC_COMMANDS.VAULT_IMPORT_PROBE,
@@ -1132,6 +1138,10 @@ export async function rpcVaultImportProbe(params: {
     carriesWorkspace: record.carriesWorkspace === true,
     vaultName: typeof record.vaultName === "string" ? record.vaultName : null,
     settingsTooNew: record.settingsTooNew === true,
+    backupCount:
+      typeof record.backupCount === "number" && Number.isInteger(record.backupCount)
+        ? Math.max(0, record.backupCount)
+        : 0,
   };
 }
 

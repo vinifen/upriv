@@ -81,7 +81,6 @@ export type { VaultPipelineListStatus } from "@upriv/shared";
 interface VaultListProps {
   rows: VaultListRootRow[];
   pipelineListStatus?: VaultPipelineListStatus;
-  allVaultsHidden?: boolean;
   searchNoMatches?: boolean;
   viewMode: VaultListViewMode;
   canReorder: boolean;
@@ -124,7 +123,6 @@ interface VaultListProps {
 export function VaultList({
   rows,
   pipelineListStatus = {},
-  allVaultsHidden = false,
   searchNoMatches = false,
   viewMode,
   canReorder,
@@ -263,7 +261,6 @@ export function VaultList({
   if (rows.length === 0) {
     return (
       <VaultListEmptyState
-        allVaultsHidden={allVaultsHidden}
         searchNoMatches={searchNoMatches}
         onCreateFromScratch={onCreateFromScratch}
         onImportPackage={onImportPackage}

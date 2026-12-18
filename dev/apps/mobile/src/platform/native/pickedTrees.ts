@@ -19,7 +19,8 @@ export interface PickedTreeIo {
   checkTree(treeUri: string): void;
   /** Mount the tree and return the root Rust reaches it at. */
   mountTree(treeUri: string): string;
-  unmountTree(treeUri: string): void;
+  /** False while core holds the tree for queued or running cleanup. */
+  unmountTree(treeUri: string): boolean;
   /** Drop the access the folder picker took. */
   releaseTree(treeUri: string): void;
   /** A row of this phone names the tree: its mount and grant stay. */
@@ -61,6 +62,7 @@ function timer(ms: number): Promise<void> {
 export function createPickedTrees(io: PickedTreeIo): PickedTrees {
   const wait = io.wait ?? timer;
   const holds = new Map<string, number>();
+  const retries = new Set<string>();
   const using = new Map<string, number>();
 
   const count = (map: Map<string, number>, uri: string, delta: number) => {
@@ -71,7 +73,16 @@ export function createPickedTrees(io: PickedTreeIo): PickedTrees {
 
   const letGoIfUnused = (uri: string) => {
     if (holds.has(uri) || using.has(uri) || io.isListed(uri)) return;
-    io.unmountTree(uri);
+    if (retries.has(uri)) return;
+    if (!io.unmountTree(uri)) {
+      // The job already answered. Do not hold its caller behind storage I/O.
+      retries.add(uri);
+      void wait(SETTLE_POLL_MS).then(() => {
+        retries.delete(uri);
+        letGoIfUnused(uri);
+      });
+      return;
+    }
     io.releaseTree(uri);
   };
 

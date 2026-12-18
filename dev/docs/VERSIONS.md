@@ -12,13 +12,13 @@
 - Android releases: keep `versionName` synced with `VERSION`, and always bump the integer `expo.android.versionCode` in `dev/apps/mobile/app.json` monotonically for every published APK (`expo prebuild` writes it into the generated `android/`).
 - Release branches and Git tags: see [`docs/gitflow/README.md`](../../docs/gitflow/README.md#versioning).
 
-**Last reviewed:** 2026-12-06 (Electron 45.6.1, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
+**Last reviewed:** 2026-12-18 (Electron 45.8.2, electron-builder 26.18.0, `@electron/fuses` 1.8.0; Vite 6.4.6, `@vitejs/plugin-react` 4.7.0, PostCSS 8.5.34, `fflate` 0.8.3; every npm package pinned exact; the Linux packages built with zig and `cargo-zigbuild` on a glibc 2.28 floor.)
 
 ## System
 
 | Tool | Version | Notes |
 |------|---------|--------|
-| Node.js | **22.13+** (`.nvmrc`: `22.23.5`) | Matches `engines` in `package.json`, `electron/package.json`, and `mobile/package.json`; `pdfjs-dist` asks for 22.13 |
+| Node.js | **26.15.1** (`.nvmrc`: `26.15.1`) | All project manifests pin `engines.node` to `.nvmrc`. CI checks the running version and rejects ranges in direct npm dependencies. |
 | Rust | **1.94.0** (`rust-toolchain.toml`) | `rustup` installs this channel in `dev/` |
 | `workspace.package.rust-version` | **1.94.0** (`Cargo.toml`) | MSRV field — keep aligned with toolchain |
 | glibc floor (Linux packages) | **2.28** | Debian 10, Ubuntu 20.04, RHEL 8, and later. `npm run daemon:build:linux` (`scripts/build-linux-daemon.sh`, run by `electron:build`) links `upriv-daemon` and `libupriv_fuse.so` against it and stops when either needs a newer glibc; the `.deb` depends on `libc6 (>= 2.28)` |
@@ -38,7 +38,7 @@
 | `postcss` | **8.5.34** | CSS pipeline |
 | `fflate` | **0.8.3** | The zip of log files the Logs window downloads (`zipSync` only); the phone pins the same for its share |
 | `autoprefixer` | **10.4.21** | CSS pipeline |
-| `electron` | **45.6.1** | Desktop shell (Chromium 156, Node 24) |
+| `electron` | **45.8.2** | Desktop shell (Chromium 156, embedded Node 24.24.0) |
 | `electron-builder` | **26.18.0** | AppImage / `.deb` / NSIS / DMG packaging; the AppImage toolset pinned to `0.0.0` (`build.toolsets.appimage`) |
 | `@electron/fuses` | **1.8.0** | Flips Electron's fuses in `scripts/afterPack.cjs` (`RunAsNode`, `EnableNodeOptionsEnvironmentVariable`, `EnableNodeCliInspectArguments` off) |
 

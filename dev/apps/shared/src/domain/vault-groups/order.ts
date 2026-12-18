@@ -83,8 +83,9 @@ export function hiddenUngroupedRootVaults(
 }
 
 /**
- * Hidden groups omitted from `visibleRows` (when “show hidden” is off).
- * Sorted by current `order` so their relative sequence stays stable at the tail.
+ * The groups `visibleRows` leaves out while hidden vaults are not shown: a
+ * hidden group, and a group whose vaults are all hidden. Sorted by current
+ * `order` so their relative sequence stays stable at the tail.
  */
 export function hiddenOmittedRootGroups(
   groups: readonly VaultGroup[],
@@ -94,7 +95,7 @@ export function hiddenOmittedRootGroups(
     visibleRows.filter((row) => row.kind === "group").map((row) => row.group.id),
   );
   return groups
-    .filter((group) => group.hidden && !visibleGroupIds.has(group.id))
+    .filter((group) => !visibleGroupIds.has(group.id))
     .sort((a, b) => {
       const orderDiff = a.order - b.order;
       if (orderDiff !== 0) return orderDiff;

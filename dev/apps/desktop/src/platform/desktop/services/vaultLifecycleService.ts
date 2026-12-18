@@ -2,6 +2,7 @@ import {
   CLOSING_BACKUP_STEP,
   CLOSING_DONE_STEP,
   CLOSING_ERASE_STEP,
+  CLOSING_ROTATE_STEP,
   CLOSING_FLUSH_STEP,
   LIVE_CLOSING_PIPELINE_STEP_COUNT,
   LIVE_OPENING_PIPELINE_STEP_COUNT,
@@ -51,6 +52,7 @@ export const desktopVaultLifecycleService: VaultLifecycleService = {
       () => rpcVaultClosePhase(vaultId),
       {
         onErase: () => onStep(CLOSING_ERASE_STEP),
+        onRotate: () => onStep(CLOSING_ROTATE_STEP),
         onBackup: (progress) => onStep(CLOSING_BACKUP_STEP, progress),
       },
     );
@@ -58,8 +60,8 @@ export const desktopVaultLifecycleService: VaultLifecycleService = {
     return outcome;
   },
 
-  hurryClose(vaultId) {
-    return rpcVaultCloseHurry(vaultId);
+  hurryClose(vaultId, backupOnly) {
+    return rpcVaultCloseHurry(vaultId, backupOnly);
   },
 
   attachUnlockedFolder(vaultId, job, decision) {

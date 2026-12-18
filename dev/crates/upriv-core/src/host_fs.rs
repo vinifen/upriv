@@ -687,6 +687,9 @@ pub(crate) fn document_address(path: &Path) -> io::Result<String> {
 /// bridge of the data folder binds itself to it. A phone's apply binds the
 /// data folder to the Upriv folder it landed on inside the picked tree.
 pub(crate) fn rebind_data_folder(address: &str) -> io::Result<()> {
+    if crate::vault::saf_cleanup_pending(None) {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
     let bridge = mount_lock()
         .as_ref()
         .map(|Mounted::Bridge(bridge)| Bridged {

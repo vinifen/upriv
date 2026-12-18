@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createEmptyCreateVaultDraft,
   formatBytes,
+  formatMemoryBytes,
   NO_IMPORT_PACKAGE_PROBE,
   ROW_ROLE_GUARD_MS,
   RpcError,
@@ -241,7 +242,7 @@ describe("useCreateVaultWizard / a .7z test that cannot tell", () => {
     expect(result.current.draft.archivePasswordValidated).toBe(false);
     expect(result.current.draft.archivePasswordTestError).toEqual({
       key: "error.insufficient_ram_import_free",
-      params: { needed: formatBytes(64_000_000), available: formatBytes(1_000_000) },
+      params: { needed: formatMemoryBytes(64_000_000), available: formatMemoryBytes(1_000_000) },
     });
     act(() => result.current.handleNext());
     expect(result.current.currentStep).toBe("password");

@@ -22,6 +22,8 @@ export interface VaultImportPackage {
   archivePassword?: string;
   /** A `.7z` or `.zip` of files: keep the file manager layout it carries. */
   keepWorkspace?: boolean;
+  /** A store `.zip`: the backups it carries join the new vault's backups. */
+  keepBackups?: boolean;
   /**
    * A file or folder (`os_tree`): import without the items that cannot be
    * imported, as the person chose after the import named them.

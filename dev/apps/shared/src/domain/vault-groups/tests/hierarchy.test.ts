@@ -46,6 +46,13 @@ describe("applyVaultListHierarchySort", () => {
     expect(work?.kind === "group" ? work.hiddenVaultCount : -1).toBe(1);
   });
 
+  it("hides a group containing only hidden vaults while keeping genuinely empty groups", () => {
+    const vaults = [vaultListItemFixture({ id: "secret", displayName: "Secret", hidden: true })];
+    const groups = [group({ id: "work", vaults: ["secret"] }), group({ id: "empty", vaults: [] })];
+    const rows = applyVaultListHierarchySort(vaults, groups, DEFAULT_VAULT_LIST_SORT);
+    expect(rows).toMatchObject([{ kind: "group", group: { id: "empty" } }]);
+  });
+
   it("omits hidden groups while still claiming their vaults", () => {
     const vaults = [vaultListItemFixture({ id: "notes", displayName: "Notes", order: 1 })];
     const groups = [group({ id: "secrets", vaults: ["notes"], order: 1, hidden: true })];

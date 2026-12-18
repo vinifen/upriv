@@ -50,6 +50,8 @@ export function createEmptyCreateVaultDraft(existingOrders: readonly number[]): 
     importCarriesWorkspace: false,
     importCarriesSettings: false,
     importCarriesFolderLists: false,
+    importKeepBackups: true,
+    importBackupCount: 0,
     importSettingsTooNew: false,
     importFileName: "",
     importFilePath: "",

@@ -52,6 +52,8 @@ export function createDefaultAppSettings(): AppSettingsConfig {
       lifecycle_open_file_manager_on_open: false,
       lifecycle_keep_open_on_wake: false,
       lifecycle_confirm_close_now: true,
+      lifecycle_confirm_quit_now: true,
+      vault_list_keep_search: true,
       lifecycle_confirm_stop: true,
       lifecycle_confirm_lock: false,
     },
@@ -85,7 +87,10 @@ export function normalizeAppSettings(config: AppSettingsConfig): AppSettingsConf
     ...config,
     ui: {
       ...config.ui,
-      vault_list_search: normalizeVaultListSearch(config.ui.vault_list_search),
+      vault_list_search:
+        config.ui.vault_list_keep_search === false
+          ? ""
+          : normalizeVaultListSearch(config.ui.vault_list_search),
       vault_list_show_create_button: config.ui.vault_list_show_create_button !== false,
       vault_list_show_search_button: config.ui.vault_list_show_search_button !== false,
       vault_list_show_sort_button: config.ui.vault_list_show_sort_button !== false,
@@ -103,6 +108,8 @@ export function normalizeAppSettings(config: AppSettingsConfig): AppSettingsConf
       lifecycle_open_file_manager_on_open: config.ui.lifecycle_open_file_manager_on_open === true,
       lifecycle_keep_open_on_wake: config.ui.lifecycle_keep_open_on_wake === true,
       lifecycle_confirm_close_now: config.ui.lifecycle_confirm_close_now !== false,
+      lifecycle_confirm_quit_now: config.ui.lifecycle_confirm_quit_now !== false,
+      vault_list_keep_search: config.ui.vault_list_keep_search !== false,
       lifecycle_confirm_stop: config.ui.lifecycle_confirm_stop !== false,
       lifecycle_confirm_lock: config.ui.lifecycle_confirm_lock === true,
     },

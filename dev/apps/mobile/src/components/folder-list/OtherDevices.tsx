@@ -1,15 +1,20 @@
-import { accountMarker } from "@upriv/shared";
-import { DeviceEditor } from "./DeviceEditor";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
+  accountMarker,
   appendRow,
   deleteRow,
   deviceName,
+  displayFolderRows,
+  isPhoneSystem,
   moveRow,
   otherGroups,
-  removeDeviceQuestion,
+  phoneFolderAddress,
+  phoneFolderInput,
+  removeDeviceLine,
   removeGroup,
+  restoreGroup,
+  restoreRow,
   rowLabel,
   rowProblems,
   rowUnsaved,
@@ -21,25 +26,27 @@ import {
   type FolderListPolicy,
   type HereDevice,
 } from "@upriv/shared";
-import { useDeviceRegistry } from "@upriv/shared/react";
-import { Button, Collapse, DisclosureChevron, MenuActionItem } from "@/components/ui";
+import { useDeviceEditor, useDeviceRegistry, useToast } from "@upriv/shared/react";
+import { Button, Collapse, DisclosureChevron, MenuActionItem, Toast } from "@/components/ui";
 import { useTranslation } from "@/i18n";
+import { copyPlainText } from "@/lib/plainClipboard";
 import { useTheme } from "@/theme";
 import { radii, spacing } from "@/theme/tokens";
-import { ListBadge, ListOverline, RowConfirm, RowMenu, RowText } from "./parts";
+import { DeviceNameInput } from "./DeviceName";
+import { ListBadge, ListOverline, RowMenu, RowText } from "./parts";
 import { problemKey } from "./problems";
 import { RowEditor } from "./RowEditor";
 import { shownPath } from "./shownPath";
 
 /**
  * The other devices of a list, one collapsed card each, named by the device
- * and what it selects (desktop `OtherDevices` parity). Opened, a device
- * shows its rows, the one it selects marked, each with its ⋯ menu and text
- * edits checked against that device's own system. Nothing copies into a
- * phone, so no copy shows: the line under the heading says to pick the
- * folder here instead. A device stays when its folders are deleted; Remove
- * device takes its setting from the list, and that device keeps working
- * with the list's default.
+ * and what it selects (desktop `OtherDevices` parity). The card's ⋯ menu
+ * renames the device in place and removes it. Opened, a device shows its
+ * rows, the one it selects marked, each with its ⋯ menu: Copy path for a
+ * computer's folder, and text edits checked against that device's own
+ * system. A deleted row, and a removed device, stay marked until Save, with
+ * Undo; Remove device takes only this list's setting for it, and that
+ * device keeps working with the list's default.
  */
 export function OtherDevices<F extends string>({
   policy,
@@ -58,29 +65,96 @@ export function OtherDevices<F extends string>({
   onChange: (groups: DeviceGroups<F>) => void;
 }) {
   const { t } = useTranslation();
-  const { colors, typography } = useTheme();
-  const others = otherGroups(groups, here?.id ?? null, useDeviceRegistry());
+  const others = otherGroups(groups, saved, here?.id ?? null, useDeviceRegistry());
+  const { toast, show, dismiss } = useToast();
   if (others.length === 0) return null;
+  const copyPath = (path: string) =>
+    show(t(copyPlainText(path.trim()) ? "toast.path_copied" : "toast.path_copy_failed"));
   return (
     <View style={styles.section} accessibilityLabel={t("folder_list.other_devices")}>
-      <View style={styles.sectionHead}>
-        <ListOverline>{t("folder_list.other_devices")}</ListOverline>
-        <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
-          {t("folder_list.copy.phone_here")}
+      <ListOverline>{t("folder_list.other_devices")}</ListOverline>
+      {others.map(({ id, group, removed }) =>
+        removed ? (
+          <RemovedDevice
+            key={id}
+            id={id}
+            group={group}
+            policy={policy}
+            onUndo={() => onChange(restoreGroup(groups, saved, id))}
+          />
+        ) : (
+          <OtherDevice
+            key={id}
+            id={id}
+            group={group}
+            policy={policy}
+            groups={groups}
+            saved={saved}
+            markUnsaved={markUnsaved}
+            onCopyPath={copyPath}
+            onChange={onChange}
+          />
+        ),
+      )}
+      <Toast toast={toast} onDismiss={dismiss} />
+    </View>
+  );
+}
+
+/** A device Remove device marked: Save drops this list's setting for it, Undo keeps it. */
+function RemovedDevice<F extends string>({
+  id,
+  group,
+  policy,
+  onUndo,
+}: {
+  id: DeviceId;
+  group: DeviceGroup<F>;
+  policy: FolderListPolicy<F>;
+  onUndo: () => void;
+}) {
+  const { t } = useTranslation();
+  const { colors, typography } = useTheme();
+  const name = deviceName(id, group.system, useDeviceRegistry(), t);
+  return (
+    <View
+      style={[
+        styles.device,
+        styles.removed,
+        { backgroundColor: colors.surfaceContainer, borderColor: colors.outlineVariant },
+      ]}
+    >
+      <View style={styles.removedHead}>
+        <Text
+          style={[
+            typography.body,
+            styles.strong,
+            styles.strikethrough,
+            styles.shrink,
+            { color: colors.onSurface },
+          ]}
+          numberOfLines={1}
+        >
+          {name}
         </Text>
-      </View>
-      {others.map(([id, group]) => (
-        <OtherDevice
-          key={id}
-          id={id}
-          group={group}
-          policy={policy}
-          groups={groups}
-          saved={saved}
-          markUnsaved={markUnsaved}
-          onChange={onChange}
+        <ListBadge kind="removing" />
+        <Button
+          label={t("folder_list.action.undo_remove")}
+          onPress={onUndo}
+          size="sm"
+          variant="ghost"
+          style={styles.footerEnd}
         />
-      ))}
+      </View>
+      <Text
+        style={[
+          typography.caption,
+          styles.removedLine,
+          { color: colors.onSurfaceVariant, borderTopColor: colors.outlineVariant },
+        ]}
+      >
+        {removeDeviceLine(policy, name, t)}
+      </Text>
     </View>
   );
 }
@@ -92,6 +166,7 @@ function OtherDevice<F extends string>({
   groups,
   saved,
   markUnsaved,
+  onCopyPath,
   onChange,
 }: {
   id: DeviceId;
@@ -100,6 +175,7 @@ function OtherDevice<F extends string>({
   groups: DeviceGroups<F>;
   saved: DeviceGroups<F>;
   markUnsaved: boolean;
+  onCopyPath: (path: string) => void;
   onChange: (groups: DeviceGroups<F>) => void;
 }) {
   const { t } = useTranslation();
@@ -107,7 +183,14 @@ function OtherDevice<F extends string>({
   const { colors, typography } = useTheme();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const device = { id, system: group.system, kind: policy.kind };
+  const rename = useDeviceEditor(device);
+  const phone = isPhoneSystem(group.system);
+  const visible = displayFolderRows(saved[id]?.rows ?? [], group.rows);
+  const remove = () => {
+    setEditing(null);
+    onChange(removeGroup(groups, id));
+  };
   const name = deviceName(id, group.system, deviceRegistry, t);
   const summary = t("folder_list.selected_there", {
     choice: selectionLabel(group.selected, group, t),
@@ -127,33 +210,89 @@ function OtherDevice<F extends string>({
         },
       ]}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
-        accessibilityLabel={name}
-        accessibilityHint={summary}
-        onPress={() => setOpen((value) => !value)}
-        style={({ pressed }) => [styles.deviceHeader, pressed ? styles.pressed : null]}
-      >
-        <DisclosureChevron open={open} size={16} color={colors.onSurfaceVariant} />
-        <View style={styles.deviceTitle}>
-          <Text
-            style={[typography.body, styles.strong, { color: colors.onSurface }]}
-            numberOfLines={1}
-          >
-            {name}
-          </Text>
-          <Text style={[typography.caption, { color: colors.onSurfaceVariant }]} numberOfLines={1}>
-            {summary}
-          </Text>
+      {rename.editing ? (
+        <View style={styles.renaming}>
+          <DeviceNameInput edit={rename} device={device} />
         </View>
-      </Pressable>
+      ) : (
+        <View style={styles.deviceHead}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            accessibilityLabel={name}
+            accessibilityHint={summary}
+            onPress={() => setOpen((value) => !value)}
+            style={({ pressed }) => [
+              styles.deviceHeader,
+              { flex: 1 },
+              pressed ? styles.pressed : null,
+            ]}
+          >
+            <DisclosureChevron open={open} size={16} color={colors.onSurfaceVariant} />
+            <View style={styles.deviceTitle}>
+              <Text
+                style={[typography.body, styles.strong, { color: colors.onSurface }]}
+                numberOfLines={1}
+              >
+                {name}
+              </Text>
+              <Text
+                style={[typography.caption, { color: colors.onSurfaceVariant }]}
+                numberOfLines={1}
+              >
+                {summary}
+              </Text>
+            </View>
+          </Pressable>
+          <RowMenu name={name}>
+            {rename.canEdit ? (
+              <MenuActionItem
+                icon="pencil"
+                label={t("folder_list.rename")}
+                onPress={rename.start}
+              />
+            ) : null}
+            <MenuActionItem
+              icon="trash"
+              label={t("folder_list.action.remove_device")}
+              danger
+              onPress={remove}
+            />
+          </RowMenu>
+        </View>
+      )}
       <Collapse open={open}>
         <View style={[styles.deviceBody, divider]}>
-          <DeviceEditor id={id} system={group.system} kind={policy.kind} />
-          {group.rows.length > 0 ? (
+          {visible.length > 0 ? (
             <View style={styles.rows}>
-              {group.rows.map((row, index) => {
+              {visible.map(({ row, removed }) => {
+                const index = group.rows.findIndex((item) => item.number === row.number);
+                const restore = () => onChange(restoreRow(groups, saved, id, row.number, policy));
+                if (removed)
+                  return (
+                    <View
+                      key={row.number}
+                      style={[
+                        styles.row,
+                        styles.removed,
+                        styles.top,
+                        { borderColor: colors.outlineVariant },
+                      ]}
+                    >
+                      <RowText
+                        title={rowLabel(row, t)}
+                        strikethrough
+                        badges={<ListBadge kind="removing" />}
+                        folder={shownPath(row.path) || t("folder_list.row.no_path")}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onPress={restore}
+                        label={t("folder_list.action.undo_remove")}
+                      />
+                    </View>
+                  );
                 const problem = problems.get(row.number) ?? null;
                 const rowName = rowLabel(row, t);
                 const shown = shownPath(row.path);
@@ -200,6 +339,14 @@ function OtherDevice<F extends string>({
                         ) : null}
                       </RowText>
                       <RowMenu name={rowName}>
+                        {/* A phone's folder is a storage-access address no app can use as text. */}
+                        {!phone && row.path.trim() ? (
+                          <MenuActionItem
+                            icon="copy"
+                            label={t("folder_list.action.copy_path")}
+                            onPress={() => onCopyPath(row.path)}
+                          />
+                        ) : null}
                         <MenuActionItem
                           icon="pencil"
                           label={t("folder_list.action.edit")}
@@ -237,9 +384,20 @@ function OtherDevice<F extends string>({
                         }
                         folder={{
                           kind: "typed",
-                          path: row.path,
+                          path: phone ? phoneFolderInput(row.path) : row.path,
+                          storedAs: phone ? row.path : undefined,
                           onPath: (path) =>
-                            onChange(updateRow(groups, id, row.number, { path }, policy)),
+                            onChange(
+                              updateRow(
+                                groups,
+                                id,
+                                row.number,
+                                {
+                                  path: phone ? phoneFolderAddress(path) : path,
+                                },
+                                policy,
+                              ),
+                            ),
                         }}
                       />
                     </Collapse>
@@ -252,13 +410,12 @@ function OtherDevice<F extends string>({
               {t("folder_list.device_no_folders")}
             </Text>
           )}
+          {phone ? (
+            <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
+              {t("folder_list.phone_typed_hint")}
+            </Text>
+          ) : null}
           <View style={styles.footer}>
-            <Button
-              label={t("folder_list.action.remove_device")}
-              size="sm"
-              variant="ghost"
-              onPress={() => setRemoving(true)}
-            />
             <Button
               label={t("folder_list.action.add")}
               size="sm"
@@ -272,14 +429,6 @@ function OtherDevice<F extends string>({
               style={styles.footerEnd}
             />
           </View>
-          <Collapse open={removing}>
-            <RowConfirm
-              question={removeDeviceQuestion(policy, name, t)}
-              confirmLabel={t("folder_list.action.remove_device")}
-              onConfirm={() => onChange(removeGroup(groups, id))}
-              onCancel={() => setRemoving(false)}
-            />
-          </Collapse>
         </View>
       </Collapse>
     </View>
@@ -288,8 +437,24 @@ function OtherDevice<F extends string>({
 
 const styles = StyleSheet.create({
   section: { gap: spacing.sm, marginTop: spacing.xs },
-  sectionHead: { gap: 2 },
   device: { borderRadius: radii.md },
+  deviceHead: { flexDirection: "row", alignItems: "center", paddingRight: spacing.md },
+  renaming: { padding: spacing.md },
+  removed: { borderWidth: 1, borderStyle: "dashed" },
+  removedHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  removedLine: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  strikethrough: { textDecorationLine: "line-through" },
+  shrink: { flexShrink: 1 },
   deviceHeader: {
     flexDirection: "row",
     alignItems: "center",

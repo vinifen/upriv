@@ -26,12 +26,27 @@ export type ThemePalette = {
   accent: string;
   accentForeground: string;
   vaultStatusOpen: string;
+  vaultStatusLifecycle: string;
+  vaultStatusIntake: string;
+  vaultStatusOutbound: string;
+  vaultStatusKeys: string;
+  vaultStatusErase: string;
   vaultStatusClosed: string;
   vaultStatusRecovery: string;
   vaultOpenBadgeBg: string;
   vaultOpenIconBg: string;
   vaultRecoveryBadgeBg: string;
   vaultRecoveryIconBg: string;
+  vaultLifecycleBadgeBg: string;
+  vaultLifecycleIconBg: string;
+  vaultIntakeBadgeBg: string;
+  vaultIntakeIconBg: string;
+  vaultOutboundBadgeBg: string;
+  vaultOutboundIconBg: string;
+  vaultKeysBadgeBg: string;
+  vaultKeysIconBg: string;
+  vaultEraseBadgeBg: string;
+  vaultEraseIconBg: string;
   vaultOpenGlow: string;
   editorGutterMuted: string;
   errorContainer: string;
@@ -66,12 +81,27 @@ const DARK: ThemePalette = {
   accent: "#6b8cff",
   accentForeground: "#0f172a",
   vaultStatusOpen: "#3dd68c",
+  vaultStatusLifecycle: "#22d3ee",
+  vaultStatusIntake: "#b4a0fc",
+  vaultStatusOutbound: "#f472b6",
+  vaultStatusKeys: "#c3e64a",
+  vaultStatusErase: "#f87171",
   vaultStatusClosed: "#6b8cff",
   vaultStatusRecovery: "#f5a623",
   vaultOpenBadgeBg: hexWithAlpha("#3dd68c", 0.1),
   vaultOpenIconBg: hexWithAlpha("#3dd68c", 0.22),
   vaultRecoveryBadgeBg: hexWithAlpha("#f5a623", 0.12),
   vaultRecoveryIconBg: hexWithAlpha("#f5a623", 0.22),
+  vaultLifecycleBadgeBg: hexWithAlpha("#22d3ee", 0.1),
+  vaultLifecycleIconBg: hexWithAlpha("#22d3ee", 0.22),
+  vaultIntakeBadgeBg: hexWithAlpha("#b4a0fc", 0.1),
+  vaultIntakeIconBg: hexWithAlpha("#b4a0fc", 0.22),
+  vaultOutboundBadgeBg: hexWithAlpha("#f472b6", 0.1),
+  vaultOutboundIconBg: hexWithAlpha("#f472b6", 0.22),
+  vaultKeysBadgeBg: hexWithAlpha("#c3e64a", 0.1),
+  vaultKeysIconBg: hexWithAlpha("#c3e64a", 0.22),
+  vaultEraseBadgeBg: hexWithAlpha("#f87171", 0.1),
+  vaultEraseIconBg: hexWithAlpha("#f87171", 0.22),
   vaultOpenGlow: hexWithAlpha("#3dd68c", 0.45),
   editorGutterMuted: "#8b8b8b",
   errorContainer: "#93000a",
@@ -103,14 +133,29 @@ const NEUTRAL: ThemePalette = {
   onPrimary: "#252b38",
   accent: "#6888dc",
   accentForeground: "#0f172a",
-  vaultStatusOpen: "#42de9a",
+  vaultStatusOpen: "#78f5b5",
+  vaultStatusLifecycle: "#7ae8f6",
+  vaultStatusIntake: "#dfd1ff",
+  vaultStatusOutbound: "#ffc6ef",
+  vaultStatusKeys: "#cdf07e",
+  vaultStatusErase: "#ffc7b9",
   vaultStatusClosed: "#6888dc",
-  vaultStatusRecovery: "#f0b84a",
-  vaultOpenBadgeBg: hexWithAlpha("#42de9a", 0.18),
-  vaultOpenIconBg: hexWithAlpha("#42de9a", 0.24),
-  vaultRecoveryBadgeBg: hexWithAlpha("#f0b84a", 0.2),
-  vaultRecoveryIconBg: hexWithAlpha("#f0b84a", 0.24),
-  vaultOpenGlow: hexWithAlpha("#42de9a", 0.44),
+  vaultStatusRecovery: "#ffda87",
+  vaultOpenBadgeBg: hexWithAlpha("#78f5b5", 0.1),
+  vaultOpenIconBg: hexWithAlpha("#78f5b5", 0.24),
+  vaultRecoveryBadgeBg: hexWithAlpha("#ffda87", 0.1),
+  vaultRecoveryIconBg: hexWithAlpha("#ffda87", 0.24),
+  vaultLifecycleBadgeBg: hexWithAlpha("#7ae8f6", 0.1),
+  vaultLifecycleIconBg: hexWithAlpha("#7ae8f6", 0.24),
+  vaultIntakeBadgeBg: hexWithAlpha("#dfd1ff", 0.1),
+  vaultIntakeIconBg: hexWithAlpha("#dfd1ff", 0.24),
+  vaultOutboundBadgeBg: hexWithAlpha("#ffc6ef", 0.1),
+  vaultOutboundIconBg: hexWithAlpha("#ffc6ef", 0.24),
+  vaultKeysBadgeBg: hexWithAlpha("#cdf07e", 0.1),
+  vaultKeysIconBg: hexWithAlpha("#cdf07e", 0.24),
+  vaultEraseBadgeBg: hexWithAlpha("#ffc7b9", 0.1),
+  vaultEraseIconBg: hexWithAlpha("#ffc7b9", 0.24),
+  vaultOpenGlow: hexWithAlpha("#78f5b5", 0.44),
   editorGutterMuted: "#9aa3b0",
   errorContainer: "#a82028",
   onErrorContainer: "#ffe8e4",
@@ -141,14 +186,29 @@ const LIGHT: ThemePalette = {
   onPrimary: "#f4f7fb",
   accent: "#4a62b8",
   accentForeground: "#ffffff",
-  vaultStatusOpen: "#1f8560",
+  vaultStatusOpen: "#116446",
+  vaultStatusLifecycle: "#0b6073",
+  vaultStatusIntake: "#6b26d8",
+  vaultStatusOutbound: "#a3134f",
+  vaultStatusKeys: "#3f6208",
+  vaultStatusErase: "#a81d1d",
   vaultStatusClosed: "#4a62b8",
-  vaultStatusRecovery: "#a67c0a",
-  vaultOpenBadgeBg: hexWithAlpha("#1f8560", 0.14),
-  vaultOpenIconBg: hexWithAlpha("#1f8560", 0.2),
-  vaultRecoveryBadgeBg: hexWithAlpha("#a67c0a", 0.14),
-  vaultRecoveryIconBg: hexWithAlpha("#a67c0a", 0.2),
-  vaultOpenGlow: hexWithAlpha("#1f8560", 0.2),
+  vaultStatusRecovery: "#754e00",
+  vaultOpenBadgeBg: hexWithAlpha("#116446", 0.14),
+  vaultOpenIconBg: hexWithAlpha("#116446", 0.2),
+  vaultRecoveryBadgeBg: hexWithAlpha("#754e00", 0.14),
+  vaultRecoveryIconBg: hexWithAlpha("#754e00", 0.2),
+  vaultLifecycleBadgeBg: hexWithAlpha("#0b6073", 0.14),
+  vaultLifecycleIconBg: hexWithAlpha("#0b6073", 0.2),
+  vaultIntakeBadgeBg: hexWithAlpha("#6b26d8", 0.14),
+  vaultIntakeIconBg: hexWithAlpha("#6b26d8", 0.2),
+  vaultOutboundBadgeBg: hexWithAlpha("#a3134f", 0.14),
+  vaultOutboundIconBg: hexWithAlpha("#a3134f", 0.2),
+  vaultKeysBadgeBg: hexWithAlpha("#3f6208", 0.14),
+  vaultKeysIconBg: hexWithAlpha("#3f6208", 0.2),
+  vaultEraseBadgeBg: hexWithAlpha("#a81d1d", 0.14),
+  vaultEraseIconBg: hexWithAlpha("#a81d1d", 0.2),
+  vaultOpenGlow: hexWithAlpha("#116446", 0.2),
   editorGutterMuted: "#687488",
   errorContainer: "#edd8d4",
   onErrorContainer: "#721218",

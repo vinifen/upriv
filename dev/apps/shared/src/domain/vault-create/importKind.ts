@@ -1,5 +1,4 @@
 import { RpcError } from "../core-rpc/errors";
-import { suggestedImportDisplayName } from "../vault/displayName";
 import { VAULT_ERROR_CODES } from "../vault/errors/codes";
 import { isAbsoluteOsFilesystemPath, isContentUri } from "../folder-lists";
 import { CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED } from "./defaults";
@@ -17,6 +16,8 @@ export type CreateVaultImportDraft = Pick<
   | "importCarriesWorkspace"
   | "importCarriesSettings"
   | "importCarriesFolderLists"
+  | "importKeepBackups"
+  | "importBackupCount"
   | "importSettingsTooNew"
   | "importFileName"
   | "zipLayout"
@@ -123,6 +124,16 @@ export function importUsesCarriedFolderLists(draft: ImportDecision): boolean {
   return draft.importKeepFolderLists === true && importUsesCarriedSettings(draft);
 }
 
+/** The switch that brings the backups a store `.zip` carries shows when it carries some. */
+export function importKeepBackupsApplies(draft: ImportDecision): boolean {
+  return (
+    draft.source === "import" &&
+    draft.importKind !== "backup" &&
+    isStoreZip(draft) &&
+    (draft.importBackupCount ?? 0) > 0
+  );
+}
+
 /**
  * The fields a `.7z` may fill wait for its password test: until then the wizard
  * cannot read the file, so an edit could lose to a value nobody has seen. Other
@@ -210,6 +221,7 @@ export function createVaultImportPackage(
       archivePath?: string;
       archivePassword?: string;
       keepWorkspace?: boolean;
+      keepBackups?: boolean;
     }
   | undefined {
   if (result.source !== "import") return undefined;
@@ -229,6 +241,7 @@ export function createVaultImportPackage(
       kind === "seven_zip" || kind === "files_zip"
         ? result.importKeepWorkspace === true
         : undefined,
+    keepBackups: importKeepBackupsApplies(result) ? result.importKeepBackups !== false : undefined,
   };
 }
 
@@ -236,7 +249,6 @@ export function createVaultImportPackage(
 export function createVaultImportSelectionPatch(
   picked: { path: string; fileName: string; shape: CreateVaultImportShape },
   previousPath: string,
-  existingDisplayNames: readonly string[] = [],
 ): Partial<CreateVaultDraft> {
   return {
     source: "import",
@@ -244,7 +256,7 @@ export function createVaultImportSelectionPatch(
     importExtract: true,
     importFileName: picked.fileName,
     importFilePath: picked.path,
-    displayName: suggestedImportDisplayName(picked.fileName, existingDisplayNames),
+    displayName: "",
     password: "",
     passwordConfirm: "",
     ...CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,

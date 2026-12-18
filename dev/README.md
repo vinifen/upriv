@@ -23,13 +23,13 @@ dev/
 ├── js-lint/            # ESLint + Prettier only (shared/desktop/electron/mobile). Rust: cargo fmt/clippy.
 ├── docs/               # PRD, SDD, ARCHITECTURE, VERSIONS, LOCALE
 ├── Cargo.toml          # Rust workspace
-├── .nvmrc              # Node 22.13+ (see docs/VERSIONS.md)
+├── .nvmrc              # Node 26.15.1 (see docs/VERSIONS.md)
 └── rust-toolchain.toml
 ```
 
 ## Prerequisites
 
-1. **Node.js 22.13+** — `nvm use` in this folder (see `.nvmrc`)
+1. **Node.js 26.15.1** — `nvm use` in this folder (see `.nvmrc`)
 2. **Rust 1.94.0** — `cd dev` (rustup reads `rust-toolchain.toml`) or `rustup toolchain install 1.94.0`
 3. **Linux vault mount (optional):** the mount helper (`upriv-fuse`) builds and runs with no FUSE library: it mounts through `fusermount3` and `/dev/fuse`. The app and `upriv-daemon` start without `fuse3`. Turning encrypted vaults' unlocked folders on, or opening an encrypted vault whose unlocked folder is on, looks for `fusermount3` and `/dev/fuse`, then asks once to install the distro `fuse3` package. Declining leaves the switch unchanged, or the vault in the in-app file manager. The in-app file manager works either way. **Windows unlocked folder while developing:** install [WinFsp](https://winfsp.dev/) once on this PC, or turn unlocked folders on after `apps/electron/scripts/fetch-winfsp.cjs` has the MSI. The Windows setup and the portable app carry that installer and ask at those same moments. Without the driver the app still runs and the in-app file manager is the folder. WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp
 
@@ -142,7 +142,7 @@ Artifacts: `dev/target/release/bundle/electron/` — e.g. `Upriv-0.2.2-beta-linu
 | **NSIS setup** (`*-setup-*.exe`)  | Installed        | Per-user default: `%LOCALAPPDATA%\Programs\Upriv`; data under `%LOCALAPPDATA%\Upriv\Upriv` (`installed`). |
 | **Portable** (`*-portable-*.exe`) | USB / no install | Data in the Upriv folder beside the exe (or a `.upriv` beside it) when that folder is writable (`portable`). |
 
-Build **on Windows** (Node 22 + Rust + VS Build Tools / MSVC, then `npm run electron:build:win`).  
+Build **on Windows** (Node 26.15.1 + Rust + VS Build Tools / MSVC, then `npm run electron:build:win`).
 Cross-building Windows installers from Linux needs Wine + a Windows Rust target — **not** set up by default on the Linux workspace.
 
 **Full walkthrough** (prerequisites, vcvars, icon embed, troubleshooting, CI/VM notes): **[`docs/WINDOWS-BUILD.md`](docs/WINDOWS-BUILD.md)**.

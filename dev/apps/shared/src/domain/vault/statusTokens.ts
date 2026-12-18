@@ -1,28 +1,49 @@
 import type { I18nKey } from "../../i18n/catalog";
 import type { VaultDeleteHold, VaultDisplayStatus, VaultPipelineListStatus } from "../vault/types";
 
-/** CSS custom property names — single source for vault row/dot colors (SDD §8.2). */
-export const vaultStatusColorVar = {
-  open: "--vault-status-open",
-  closed: "--vault-status-closed",
-  recovery: "--vault-status-recovery",
-  recovering: "--vault-status-closed",
-  closing: "--vault-status-closed",
-  opening: "--vault-status-closed",
-  creating: "--vault-status-closed",
-  importing: "--vault-status-closed",
-  queued: "--vault-status-closed",
-  exporting: "--vault-status-closed",
-  backing_up: "--vault-status-closed",
-  changing_password: "--vault-status-closed",
-  changing_kdf: "--vault-status-closed",
-  changing_storage: "--vault-status-closed",
-  deleting: "--vault-status-closed",
-  deleting_backups: "--vault-status-closed",
+const tones = {
+  open: "open",
+  closed: "closed",
+  recovery: "recovery",
+  recovering: "recovering",
+  closing: "lifecycle",
+  opening: "lifecycle",
+  creating: "intake",
+  importing: "intake",
+  queued: "waiting",
+  exporting: "outbound",
+  backing_up: "outbound",
+  changing_password: "keys",
+  changing_kdf: "keys",
+  changing_storage: "keys",
+  deleting: "erase",
+  deleting_backups: "erase",
 } as const satisfies Record<VaultDisplayStatus, string>;
 
+export type VaultStatusTone = (typeof tones)[VaultDisplayStatus];
+
+export function vaultStatusTone(
+  status: VaultDisplayStatus,
+  id: string,
+  pipeline: VaultPipelineListStatus,
+  row: VaultStatusRowFlags,
+): VaultStatusTone {
+  const work = pipeline.rowWork?.[id];
+  if (work?.startedAt === null) return "waiting";
+  if (status === "deleting" && row.deleteUnfinished && !pipeline.deletingVaultIds?.includes(id))
+    return "recovery";
+  if (pipeline.rotatingVaultIds?.includes(id) || pipeline.erasingVaultIds?.includes(id))
+    return "erase";
+  if (pipeline.backingUpVaultIds?.includes(id)) return "outbound";
+  return tones[status];
+}
+
+export function vaultToneRuns(tone: VaultStatusTone) {
+  return tone !== "closed" && tone !== "open" && tone !== "recovery";
+}
+
 /** i18n keys for status labels — maps display status → catalog key. */
-export const vaultStatusI18nKey = {
+const vaultStatusI18nKey = {
   open: "vault.status.unlocked",
   closed: "vault.status.locked",
   recovery: "vault.status.recovery",
@@ -69,6 +90,7 @@ export function vaultStatusLabelKey(
   if (work?.stop === "stopping") return "vault.status.stopping";
   // A job waiting for its lane has not started: it says so, and counts nothing.
   if (work && work.startedAt === null) return "vault.status.queued";
+  if (pipeline.rotatingVaultIds?.includes(vaultId)) return "vault.status.deleting_backups";
   if (status === "closing" && pipeline.erasingVaultIds?.includes(vaultId)) {
     return "vault.status.erasing";
   }

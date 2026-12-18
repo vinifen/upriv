@@ -67,6 +67,7 @@ cargo run -p upriv-ffi --features=cli --bin uniffi-bindgen -- generate \
   --library target/debug/libupriv_ffi.so \
   --language kotlin \
   --out-dir apps/mobile/modules/upriv-core/android/src/main/java
+node scripts/normalize-uniffi-kotlin.mjs apps/mobile/modules/upriv-core/android/src/main/java/uniffi/upriv_ffi/upriv_ffi.kt
 ```
 
 ## TS entry

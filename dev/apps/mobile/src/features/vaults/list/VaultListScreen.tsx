@@ -308,7 +308,6 @@ export function VaultListScreen() {
     displayRowsRef,
     searchNoMatches,
     visibleVaults,
-    allVaultsHidden,
     lifecycle,
     refresh,
     forgetPlainRecord,
@@ -1178,7 +1177,6 @@ export function VaultListScreen() {
             }
             ListEmptyComponent={
               <VaultListEmptyState
-                allVaultsHidden={allVaultsHidden}
                 searchNoMatches={searchNoMatches}
                 onCreateFromScratch={() =>
                   openCreate(createDraftForScratchSource(existingOrders), "source")
@@ -1217,8 +1215,8 @@ export function VaultListScreen() {
                   />
                 }
               >
-                {vaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open").length >
-                1 ? (
+                {visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open")
+                  .length > 1 ? (
                   <MenuActionItem
                     icon="lock"
                     label={t("app.menu.lock_all_vaults")}

@@ -35,6 +35,8 @@ export {
   accountMarker,
   folderPathIssue,
   folderShownName,
+  phoneFolderInput,
+  phoneFolderAddress,
   isAbsoluteAddress,
   isAbsoluteOsFilesystemPath,
   isContentUri,
@@ -46,9 +48,6 @@ export { parseDeviceGroups, parseSelection } from "./normalize";
 export {
   addRow,
   appendRow,
-  copyAll,
-  copyRefusal,
-  copyRow,
   deleteRow,
   displayFolderRows,
   groupHere,
@@ -57,13 +56,15 @@ export {
   normalizeRowName,
   otherGroups,
   removeGroup,
+  removedGroups,
   removedSavedRows,
+  restoreGroup,
   restoreRow,
   selectHere,
   selectionHere,
   updateRow,
 } from "./edits";
-export type { CopyRefusal, DisplayFolderRow, HereDevice } from "./edits";
+export type { DisplayFolderRow, HereDevice, OtherGroup } from "./edits";
 export {
   isEmptyListChanges,
   listChanges,
@@ -121,7 +122,7 @@ export type { AttachAnswer, AttachDecision, OsFolderAnswer, UnlockedFolderInfo }
 export {
   choiceNameLabel,
   fixedChoiceLabel,
-  removeDeviceQuestion,
+  removeDeviceLine,
   rowLabel,
   selectionLabel,
 } from "./labels";

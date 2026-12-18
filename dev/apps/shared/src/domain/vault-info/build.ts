@@ -2,7 +2,7 @@ import type { VaultBackupEntry, VaultBackupSection } from "../backups";
 import { DELETE_MODE_I18N } from "../delete-mode";
 import { deviceName, type DeviceRegistry } from "../device";
 import { choiceNameLabel, fixedChoiceLabel } from "../folder-lists";
-import { formatBytes } from "../format/bytes";
+import { formatBytes, formatMemoryBytes } from "../format/bytes";
 import { formatIsoDate } from "../format/datetime";
 import { vaultLastAccessedLabel } from "../vault-list/lastAccessed";
 import {
@@ -205,7 +205,7 @@ export function buildVaultInfoSections(
     {
       id: "session_ram",
       label: t("modal.info.field.session_ram"),
-      value: formatBytes(runtime.sessionRamBytes ?? undefined),
+      value: formatMemoryBytes(runtime.sessionRamBytes ?? undefined),
     },
     {
       id: "unlock_memory",

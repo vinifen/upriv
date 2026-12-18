@@ -1,4 +1,3 @@
-import { importDisplayNameFromFilename, suggestedImportDisplayName } from "../vault/displayName";
 import { createEmptyCreateVaultDraft } from "./defaults";
 import type { CreateVaultDraft, CreateVaultImportShape } from "./types";
 
@@ -14,7 +13,6 @@ export function createDraftFromImportPackage(
   existingOrders: readonly number[],
   options?: {
     filePath?: string;
-    existingDisplayNames?: readonly string[];
     shape?: CreateVaultImportShape;
   },
 ): CreateVaultDraft {
@@ -29,19 +27,8 @@ export function createDraftFromImportPackage(
     importShape: options?.shape ?? "file",
     importFileName: trimmedName,
     importFilePath: path,
-    displayName: suggestedImportDisplayName(trimmedName, options?.existingDisplayNames ?? []),
+    displayName: "",
   };
-}
-
-/** True when the import filename cannot be used as a display name as-is. */
-export function createVaultImportNeedsRename(draft: {
-  source: CreateVaultDraft["source"];
-  importFileName: string;
-}): boolean {
-  if (draft.source !== "import" || !draft.importFileName.trim()) {
-    return false;
-  }
-  return importDisplayNameFromFilename(draft.importFileName).needsChoice;
 }
 
 /** Open wizard on Import with nothing chosen yet (empty-state Import CTA). */

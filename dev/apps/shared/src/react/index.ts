@@ -195,7 +195,6 @@ export {
   useDeviceRegistry,
   useDeviceEditor,
   usePathPreview,
-  useCopyPreview,
   type DeviceEditorProps,
 } from "./DeviceNames";
 export { hereDevice, useDeviceInfo } from "./useDeviceInfo";
@@ -205,3 +204,4 @@ export {
 } from "./useDataFolderDeleteForm";
 
 export { ConfirmStopContext, useJobStop } from "./useJobStop";
+export { useVaultSearch } from "./useVaultSearch";

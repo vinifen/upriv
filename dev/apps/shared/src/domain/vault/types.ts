@@ -97,6 +97,11 @@ export type VaultPipelineListStatus = {
    * Still displays `closing`.
    */
   erasingVaultIds?: readonly string[];
+  /**
+   * Active close that core reports is deleting old backups, its rotation
+   * after the zip. Still displays `closing`.
+   */
+  rotatingVaultIds?: readonly string[];
   /** Active close that core reports is writing the close backup. Still displays `closing`. */
   backingUpVaultIds?: readonly string[];
   /** Running or waiting closes already told to finish the Close now way. */
@@ -241,7 +246,8 @@ export function vaultCloseNowOffered(
   vaultId: string,
   pipeline: VaultPipelineListStatus = {},
 ): boolean {
-  if (pipeline.closeNowVaultIds?.includes(vaultId)) return false;
+  if (pipeline.backingUpVaultIds?.includes(vaultId) || pipeline.closeNowVaultIds?.includes(vaultId))
+    return false;
   return status === "closing" || isVaultCloseQueued(vaultId, pipeline);
 }
 

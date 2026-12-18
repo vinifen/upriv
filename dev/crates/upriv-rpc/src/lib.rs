@@ -1341,6 +1341,7 @@ pub(crate) fn unreadable_json(unreadable: &upriv_core::ImportUnreadable) -> Valu
 pub(crate) fn close_outcome_json(outcome: &upriv_core::CloseVaultOutcome) -> Value {
     json!({
         "backupFailed": outcome.backup_failed,
+        "backupStopped": outcome.backup_stopped,
         "backupFailure": outcome.backup_failure,
         "backupSwitches": outcome.backup_switches,
         "backupReason": outcome.backup_reason,
@@ -1398,7 +1399,14 @@ fn vault_close_phase(params: Value) -> RpcResponse {
 /// Close now on a close that is already running. Light: it must answer while
 /// that close holds its lane.
 fn vault_close_hurry(params: Value) -> RpcResponse {
-    let parsed: VaultIdParams = match serde_json::from_value(params) {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct HurryParams {
+        id: String,
+        #[serde(default)]
+        backup_only: bool,
+    }
+    let parsed: HurryParams = match serde_json::from_value(params) {
         Ok(value) => value,
         Err(error) => return err("invalid_request", error.to_string()),
     };
@@ -1406,7 +1414,7 @@ fn vault_close_hurry(params: Value) -> RpcResponse {
         Ok(root) => root,
         Err(response) => return response,
     };
-    match hurry_close(&root, parsed.id.trim()) {
+    match hurry_close(&root, parsed.id.trim(), parsed.backup_only) {
         Ok(running) => ok(json!({ "running": running })),
         Err(error) => map_core_err(error),
     }

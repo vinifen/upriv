@@ -16,7 +16,7 @@ import {
 } from "@upriv/shared";
 import { DeviceNamesProvider } from "@upriv/shared/react";
 import { FolderList, type FolderListProps } from "../FolderList";
-import { DeviceEditor } from "../DeviceEditor";
+import { DeviceHeading } from "../DeviceName";
 import { RowEditor } from "../RowEditor";
 
 vi.mock("@/i18n", () => ({
@@ -416,7 +416,9 @@ describe("FolderList", () => {
 
 describe("OtherDevices", () => {
   function expand(label: RegExp) {
-    fireEvent.click(screen.getByRole("button", { name: label }));
+    fireEvent.click(
+      screen.getByRole("button", { name: new RegExp("^device\\.name.*" + label.source) }),
+    );
   }
 
   it("names each device by its data folder label", () => {
@@ -429,86 +431,48 @@ describe("OtherDevices", () => {
         children: createElement(Harness, { initial: WITH_OTHERS }),
       }),
     );
-    expect(screen.getByRole("button", { name: /Work.*bbbbb/ })).toBeDefined();
+    expect(screen.getByRole("button", { name: /^device.name.*Work.*bbbbb/ })).toBeDefined();
     expect(screen.getByText(/Home.*aaaaa/)).toBeDefined();
     expect(screen.queryByText(/Ubuntu 22\.04/)).toBeNull();
     // A device that wrote no name is named by its system.
-    expect(screen.getByRole("button", { name: /device\.system\.android.*ccccc/ })).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: /^device.name.*device\.system\.android.*ccccc/ }),
+    ).toBeDefined();
   });
 
-  it("waits for the selected marker before copying a mixed list", async () => {
-    let finish!: (value: { stored: string; resolved: string }) => void;
-    const pending = new Promise<{ stored: string; resolved: string }>((resolve) => {
-      finish = resolve;
-    });
-    const initial: DeviceGroups<AppBackupChoice> = {
-      ...HERE_ONLY,
-      [DESK]: {
-        system: "linux",
-        selected: 2,
-        next_number: 3,
-        rows: [
-          { number: 1, name: "Shared", path: "/mnt/shared" },
-          { number: 2, name: "Docs", path: "~/Docs" },
-        ],
-      },
-    };
-    render(
-      createElement(DeviceNamesProvider, {
-        names: {},
-        service: { load: vi.fn(), save: vi.fn(), previewPath: () => pending },
-        children: createElement(Harness, { initial }),
-      }),
-    );
-    expand(/bbbbb/);
-    const button = screen.getByRole<HTMLButtonElement>("button", {
-      name: /folder_list.action.copy_all/,
-    });
-    expect(button.disabled).toBe(true);
-    finish({ stored: "~/Docs", resolved: "/home/local/Docs" });
-    await waitFor(() => expect(button.disabled).toBe(false));
-    fireEvent.click(button);
-    expect(radio("Docs").checked).toBe(true);
-    expect(radio("Shared").checked).toBe(false);
-  });
-
-  it("copies a row into this device, selected, keeping its name", () => {
-    const linuxDesk: DeviceGroups<AppBackupChoice> = {
-      ...HERE_ONLY,
-      [DESK]: {
-        system: "linux",
-        selected: 1,
-        next_number: 2,
-        rows: [{ number: 1, name: "Shared", path: "/mnt/shared" }],
-      },
-    };
-    render(createElement(Harness, { initial: linuxDesk }));
-    expand(/bbbbb/);
-    choose("Shared", "folder_list.action.copy");
-    expect(radio("Shared").checked).toBe(true);
-  });
-
-  it("refuses a copy of a path this device cannot hold, and offers none from a phone", () => {
+  it("offers Copy path for a computer's rows and none for a phone's, and no copy here", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(createElement(Harness, { initial: WITH_OTHERS }));
     expand(/bbbbb/);
     const drive = openMenu("Drive");
-    expect(item(drive, "folder_list.action.copy").disabled).toBe(true);
-    expect(within(drive).getByText("folder_list.copy.not_valid_here")).toBeDefined();
+    expect(within(drive).queryByText("folder_list.action.copy")).toBeNull();
+    fireEvent.click(item(drive, "folder_list.action.copy_path"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("D:\\Backups"));
+    expect(await screen.findByText("toast.path_copied")).toBeDefined();
+    // Nothing copies a device's folders into this one.
+    expect(screen.queryByRole("button", { name: /copy_all/ })).toBeNull();
 
     expand(/ccccc/);
     // A phone's tree shows where it is, not its address.
     expect(screen.getByText("1234-5678/Upriv")).toBeDefined();
-    expect(screen.getByText("folder_list.copy.phone_row")).toBeDefined();
-    expect(within(openMenu("Card")).queryByText("folder_list.action.copy")).toBeNull();
-    expect(screen.queryAllByRole("button", { name: /folder_list.action.copy_all/ })).toHaveLength(
-      1,
-    );
+    expect(screen.getByText("folder_list.phone_typed_hint")).toBeDefined();
+    expect(within(openMenu("Card")).queryByText("folder_list.action.copy_path")).toBeNull();
+  });
+
+  it("says when the path could not be copied", async () => {
+    const writeText = vi.fn(async () => Promise.reject(new Error("denied")));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(createElement(Harness, { initial: HERE_ONLY }));
+    choose("First", "folder_list.action.copy_path");
+    expect(await screen.findByText("toast.path_copy_failed")).toBeDefined();
   });
 
   it("marks another device whose row holds the save, collapsed or not", () => {
     render(createElement(Harness, { initial: WITH_OTHERS }));
     const device = () =>
-      screen.getByRole("button", { name: /bbbbb/ }).parentElement?.className ?? "";
+      screen.getByRole("button", { name: /^device.name.*bbbbb/ }).parentElement?.parentElement
+        ?.className ?? "";
     expect(device()).not.toContain("vault-status-recovery");
     expand(/bbbbb/);
     choose("Drive", "folder_list.action.edit");
@@ -526,27 +490,32 @@ describe("OtherDevices", () => {
     render(createElement(Harness, { initial: WITH_OTHERS }));
     expand(/bbbbb/);
     choose("Drive", "folder_list.action.delete");
-    const desk = screen.getByRole("button", { name: /bbbbb/ });
+    const desk = screen.getByRole("button", { name: /^device.name.*bbbbb/ });
     expect(desk.textContent).toContain("folder_list.selected_there folder_list.choice.data_folder");
-    expect(screen.getByText("folder_list.device_no_folders")).toBeDefined();
+    expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
+    expect(screen.getByText("Drive")).toBeDefined();
   });
 
-  it("removes another device from the list after asking, naming the vaults' lists", () => {
+  it("marks removal of another device in its place until Save, with Undo and no question", () => {
     render(createElement(Harness, { initial: WITH_OTHERS }));
-    expand(/bbbbb/);
-    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.remove_device" }));
+    const order = () =>
+      within(screen.getByRole("region", { name: "folder_list.other_devices" }))
+        .getAllByText(/^device\.name/)
+        .map((element) => element.textContent);
+    const before = order();
+    choose("device.name device.system.windows bbbbb", "folder_list.action.remove_device");
     // An app list's removal reaches every vault's own list.
-    const question = screen.getByText(/folder_list.remove_device_confirm_app/);
-    const strip = question.parentElement;
-    if (!strip) throw new Error("no confirmation");
-    fireEvent.click(
-      within(strip).getByRole("button", { name: "folder_list.action.remove_device" }),
-    );
-    expect(screen.queryByRole("button", { name: /bbbbb/ })).toBeNull();
+    expect(screen.getByText(/folder_list.remove_device_marked_app/)).toBeDefined();
+    expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
+    expect(screen.queryByRole("button", { name: /^device.name.*bbbbb/ })).toBeNull();
+    expect(order()).toEqual(before);
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
+    expect(screen.getByRole("button", { name: /^device.name.*bbbbb/ })).toBeDefined();
   });
 });
 
-describe("DeviceEditor", () => {
+describe("DeviceHeading", () => {
   it("discards drafts and late replies when the label changes", async () => {
     const onChange = vi.fn();
     const label = { system: "windows" as const, name: "Desk" };
@@ -564,22 +533,66 @@ describe("DeviceEditor", () => {
         activation,
         onChange,
         service: { load: vi.fn(), save: vi.fn(), renameDevice },
-        children: createElement(DeviceEditor, { id: DESK, system: "windows", kind: "backup" }),
+        children: createElement(DeviceHeading, {
+          device: { id: DESK, system: "windows", kind: "backup" },
+          name: "Desk",
+          withOthers: true,
+          editable: true,
+        }),
       });
     const { rerender } = render(editor(2));
-    fireEvent.click(screen.getByText("folder_list.rename"));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.rename" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Late" } });
-    fireEvent.click(screen.getByText("modal.settings.save"));
+    fireEvent.click(screen.getByRole("button", { name: "modal.settings.save" }));
     expect(renameDevice).toHaveBeenCalledTimes(1);
     rerender(editor(3));
     expect(screen.queryByRole("textbox")).toBeNull();
     finish();
     await renameDevice.mock.results[0]!.value;
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("folder_list.rename"));
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.rename" }));
     expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Desk");
     rerender(editor(3, "B"));
     expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  function heading(withOthers: boolean, renameDevice = vi.fn(async () => ({}))) {
+    return render(
+      createElement(DeviceNamesProvider, {
+        names: { [HERE.id]: { system: "linux", number: 1, name: "" } },
+        activation: "A",
+        service: { load: vi.fn(), save: vi.fn(), renameDevice },
+        children: createElement(DeviceHeading, {
+          device: { id: HERE.id, system: "linux", kind: "backup", local: true },
+          name: "Linux · aaaaa",
+          withOthers,
+          editable: true,
+        }),
+      }),
+    );
+  }
+
+  it("renames in place: Enter saves, Escape cancels, and the tag stays beside the input", () => {
+    const renameDevice = vi.fn(async () => ({}));
+    heading(true, renameDevice);
+    expect(screen.getByText("folder_list.this_device")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.rename" }));
+    const input = screen.getByRole("textbox");
+    expect(screen.getByText("· aaaaa")).toBeDefined();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(renameDevice).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "folder_list.rename" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Laptop" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(renameDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it("is one compact line with the pencil while this device is alone in the list", () => {
+    heading(false);
+    expect(screen.queryByText("folder_list.this_device")).toBeNull();
+    expect(screen.getByText("folder_list.this_device_line Linux · aaaaa")).toBeDefined();
+    expect(screen.getByRole("button", { name: "folder_list.rename" })).toBeDefined();
   });
 });
 

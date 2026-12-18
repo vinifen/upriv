@@ -4,13 +4,13 @@ import {
   createDraftForImportSource,
   createDraftForScratchSource,
   createDraftFromImportPackage,
-  createVaultImportNeedsRename,
 } from "../createDraftFromImportPackage";
 import {
   createVaultImportNeedsArchivePassword,
   createVaultImportPackage,
   createVaultSettingsLocked,
   importExtractApplies,
+  importKeepBackupsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
   importUsesCarriedSettings,
@@ -68,22 +68,14 @@ describe("createDraftFromBackup", () => {
 });
 
 describe("createDraftFromImportPackage", () => {
-  it("strips the package extension for the display name", () => {
+  it("leaves the vault name empty until the probe identifies a package", () => {
     const draft = createDraftFromImportPackage("Notes.zip", [3], {
       filePath: "/tmp/Notes.zip",
     });
     expect(draft.source).toBe("import");
     expect(draft.importKind).toBe("file");
-    expect(draft.displayName).toBe("Notes");
+    expect(draft.displayName).toBe("");
     expect(draft.importFilePath).toBe("/tmp/Notes.zip");
-    expect(createVaultImportNeedsRename(draft)).toBe(false);
-  });
-
-  it("suffixes a display name that already exists", () => {
-    const draft = createDraftFromImportPackage("Notes.zip", [], {
-      existingDisplayNames: ["Notes", "notes 2"],
-    });
-    expect(draft.displayName).toBe("Notes 3");
   });
 
   it("does not treat the filename as a filesystem path", () => {
@@ -101,13 +93,12 @@ describe("createDraftFromImportPackage", () => {
     expect(draft.importShape).toBe("directory");
     expect(draft.importFileName).toBe("Photos");
     expect(draft.importFilePath).toBe("/tmp/Photos");
-    expect(draft.displayName).toBe("Photos");
+    expect(draft.displayName).toBe("");
   });
 
-  it("flags illegal import filenames for a rename", () => {
+  it("keeps a nonportable filename out of the vault name", () => {
     const draft = createDraftFromImportPackage("Notes: 2026.zip", []);
-    expect(createVaultImportNeedsRename(draft)).toBe(true);
-    expect(draft.displayName).toBe("Notes_ 2026");
+    expect(draft.displayName).toBe("");
   });
 });
 
@@ -313,6 +304,7 @@ describe("importZipClassificationFromProbe", () => {
     kind: string,
     vaultName: string | null = null,
     settingsTooNew = false,
+    backupCount = 0,
   ) => ({
     ok,
     kind,
@@ -320,6 +312,7 @@ describe("importZipClassificationFromProbe", () => {
     carriesWorkspace: false,
     vaultName,
     settingsTooNew,
+    backupCount,
   });
 
   it("treats a files zip as documents and a store zip as a copy", () => {
@@ -329,6 +322,7 @@ describe("importZipClassificationFromProbe", () => {
       carriesWorkspace: false,
       vaultName: null,
       settingsTooNew: false,
+      backupCount: 0,
     });
     expect(importZipClassificationFromProbe(probed(true, "store_zip", "Notes"))).toEqual({
       embedded: null,
@@ -336,6 +330,7 @@ describe("importZipClassificationFromProbe", () => {
       carriesWorkspace: false,
       vaultName: "Notes",
       settingsTooNew: false,
+      backupCount: 0,
     });
     expect(importZipClassificationFromProbe(probed(false, "store_zip", "Notes"))).toEqual({
       embedded: null,
@@ -343,6 +338,7 @@ describe("importZipClassificationFromProbe", () => {
       carriesWorkspace: false,
       vaultName: null,
       settingsTooNew: false,
+      backupCount: 0,
     });
     expect(importZipClassificationFromProbe(probed(false, "files_zip"))).toBe(null);
   });
@@ -356,6 +352,18 @@ describe("importZipClassificationFromProbe", () => {
     ).toBe(true);
   });
 
+  it("counts the backups only a store copy carries", () => {
+    expect(
+      importZipClassificationFromProbe(probed(true, "store_zip", "Notes", false, 3))?.backupCount,
+    ).toBe(3);
+    expect(
+      importZipClassificationFromProbe(probed(false, "store_zip", null, false, 3))?.backupCount,
+    ).toBe(0);
+    expect(
+      importZipClassificationFromProbe(probed(true, "files_zip", null, false, 3))?.backupCount,
+    ).toBe(0);
+  });
+
   it("keeps what a plain-text zip carries and the name of its vault folder", () => {
     const embedded = { settings: vaultSettingsFixture(), kdf: null, folderLists: null };
     expect(
@@ -366,6 +374,7 @@ describe("importZipClassificationFromProbe", () => {
         carriesWorkspace: true,
         vaultName: "test",
         settingsTooNew: false,
+        backupCount: 0,
       }),
     ).toEqual({
       embedded,
@@ -373,6 +382,7 @@ describe("importZipClassificationFromProbe", () => {
       carriesWorkspace: true,
       vaultName: "test",
       settingsTooNew: false,
+      backupCount: 0,
     });
   });
 });
@@ -423,6 +433,27 @@ describe("the .upriv-meta switches", () => {
     expect(
       createVaultImportPackage({ ...plainZip, zipLayout: "store" }, "secret")?.keepWorkspace,
     ).toBeUndefined();
+  });
+
+  it("offers the carried backups only on a store copy that carries some", () => {
+    const store = { ...plainZip, zipLayout: "store" as const, importBackupCount: 2 };
+    expect(importKeepBackupsApplies(store)).toBe(true);
+    expect(importKeepBackupsApplies({ ...store, importBackupCount: 0 })).toBe(false);
+    expect(importKeepBackupsApplies({ ...plainZip, importBackupCount: 2 })).toBe(false);
+    expect(importKeepBackupsApplies({ ...sevenZip, importBackupCount: 2 })).toBe(false);
+    expect(importKeepBackupsApplies({ ...store, importKind: "backup" })).toBe(false);
+  });
+
+  it("sends the backups choice only with a store copy that carries some, on by default", () => {
+    const store = { ...plainZip, zipLayout: "store" as const, importBackupCount: 2 };
+    expect(createVaultImportPackage(store, undefined)?.keepBackups).toBe(true);
+    expect(
+      createVaultImportPackage({ ...store, importKeepBackups: false }, undefined)?.keepBackups,
+    ).toBe(false);
+    expect(
+      createVaultImportPackage({ ...store, importBackupCount: 0 }, undefined)?.keepBackups,
+    ).toBeUndefined();
+    expect(createVaultImportPackage(plainZip, "secret")?.keepBackups).toBeUndefined();
   });
 
   it("keeps a store copy on its settings with no switch to turn off", () => {

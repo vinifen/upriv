@@ -59,8 +59,14 @@ export interface UprivDesktopApi {
    * before quitting, waits for the jobs, and keeps the computer awake.
    */
   reportWork(report: { jobs: number; closing: number }): void;
-  /** Close now from the quit overlay. */
-  quitNow(): void;
+  /**
+   * The answer to the quit dialog's Quit now request `id`: `confirmed` quits
+   * now, `false` cancels it. With no id, the quit window's Quit now during a
+   * normal quit.
+   */
+  quitNow(id?: number, confirmed?: boolean): void;
+  /** The window took Quit now request `id` and waits for the person. */
+  quitNowTaken(id: number): void;
 }
 
 const api: UprivDesktopApi = {
@@ -118,8 +124,11 @@ const api: UprivDesktopApi = {
   reportWork(report) {
     ipcRenderer.send("upriv-work", report);
   },
-  quitNow() {
-    ipcRenderer.send("upriv-quit-now");
+  quitNow(id?: number, confirmed = true) {
+    ipcRenderer.send("upriv-quit-now", id, confirmed);
+  },
+  quitNowTaken(id) {
+    ipcRenderer.send("upriv-quit-now-taken", id);
   },
 };
 

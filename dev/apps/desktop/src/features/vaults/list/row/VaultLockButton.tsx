@@ -1,12 +1,7 @@
 import { Icon, type IconName } from "@/components/icons";
 import { useTranslation } from "@/i18n";
 import type { I18nKey } from "@/i18n/types";
-import {
-  isVaultOpenCredentialResumeStatus,
-  type VaultDisplayStatus,
-  type VaultRowButtonRole,
-} from "@upriv/shared";
-import { vaultStatusI18nKey } from "@/theme";
+import { type VaultRowButtonRole } from "@upriv/shared";
 import { ROW_ARM_ATTR } from "@/hooks/useRowArmingDismiss";
 
 /** Fixed control size — all vault rows (Lock / Unlock / Stop). */
@@ -21,7 +16,8 @@ const ARMED_SURFACE_CLASS = "bg-error-container text-on-error-container motion-s
 
 interface VaultLockButtonProps {
   vaultId: string;
-  status: VaultDisplayStatus;
+  /** The badge's words, which the button repeats while it is busy. */
+  statusLabelKey: I18nKey;
   role: VaultRowButtonRole;
   /** The first press armed the button; the next one runs it. */
   armed: boolean;
@@ -32,7 +28,7 @@ interface VaultLockButtonProps {
   /** Compact / small screens — glyph instead of the 9rem label. */
   appearance?: "label" | "icon";
   /** Waiting open can reopen the password dialog. A queued close cannot. */
-  resumeUnlock?: boolean;
+  resumeUnlock: boolean;
   onLock?: () => void;
   onUnlock?: () => void;
   /** Stop the row's work, or cancel its waiting delete. */
@@ -44,7 +40,7 @@ interface VaultLockButtonProps {
 function roleCopy(
   role: VaultRowButtonRole,
   armed: boolean,
-  status: VaultDisplayStatus,
+  labelKey: I18nKey,
 ): { icon: IconName; label: I18nKey; aria: I18nKey } {
   switch (role) {
     case "stop":
@@ -72,8 +68,8 @@ function roleCopy(
     case "busy":
       return {
         icon: "lock-open",
-        label: vaultStatusI18nKey[status],
-        aria: vaultStatusI18nKey[status],
+        label: labelKey,
+        aria: labelKey,
       };
   }
 }
@@ -87,7 +83,7 @@ function roleCopy(
  */
 export function VaultLockButton({
   vaultId,
-  status,
+  statusLabelKey,
   role,
   armed,
   press,
@@ -107,11 +103,10 @@ export function VaultLockButton({
       ? "inline-flex h-10 w-full items-center justify-center"
       : LOCK_CONTROL_CLASS;
   const labelClass = "truncate font-mono text-sm font-medium";
-  const copy = roleCopy(role, armed, status);
+  const copy = roleCopy(role, armed, statusLabelKey);
 
   // Work without a row Stop: the button says what runs. A waiting open can reopen its password.
-  const resumeOpenCredential =
-    role === "busy" && (resumeUnlock ?? isVaultOpenCredentialResumeStatus(status));
+  const resumeOpenCredential = role === "busy" && resumeUnlock;
   const inert =
     role === "stop_final" ||
     role === "stopping" ||

@@ -856,6 +856,7 @@ export function createMobileMockServices(): AppServices {
           carriesWorkspace: false,
           vaultName: null,
           settingsTooNew: false,
+          backupCount: 0,
         };
       },
       async selectImportPackageForProbe() {

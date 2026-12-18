@@ -286,7 +286,6 @@ export function CreateVaultModal({
           groups,
           groupsUnavailable,
           includeHidden,
-          existingDisplayNames,
           lists,
           onTestImportPassword: handleTestImportPassword,
           onStopTestImportPassword: stopTestImportPassword,

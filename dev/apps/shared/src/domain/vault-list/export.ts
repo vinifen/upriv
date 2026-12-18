@@ -26,7 +26,7 @@ export const VAULT_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 
 /**
  * What `.upriv-meta/` carries in a `.7z` or a plain-text `.zip`. A store zip
- * always carries its settings, so it reads only `folderLists`.
+ * always carries its settings, so it reads only `folderLists` and `backups`.
  */
 export interface VaultExportInclude {
   /** The file manager layout (`.upriv-workspace.json`). */
@@ -38,17 +38,24 @@ export interface VaultExportInclude {
    * device. Read only with `settings`, whose file holds them.
    */
   folderLists: boolean;
+  /**
+   * A store zip carries every backup of the vault the Backups window lists,
+   * as they are, beside its vault folder. Read only on a store zip.
+   */
+  backups: boolean;
 }
 
 /**
  * An export carries the layout and the settings until a toggle turns one off.
  * The folder lists stay out until a toggle keeps them: another computer or
- * phone may not have those folders.
+ * phone may not have those folders. The backups stay out until a toggle
+ * takes them: the file grows by their size.
  */
 export const DEFAULT_VAULT_EXPORT_INCLUDE: VaultExportInclude = {
   workspace: true,
   settings: true,
   folderLists: false,
+  backups: false,
 };
 
 /** What a vault export wrote. */
@@ -87,7 +94,7 @@ export function vaultExportUnreadableNames(unreadable: readonly string[]): strin
   return unreadable.length > UNREADABLE_NAMES_SHOWN ? `${names.join(", ")}, …` : names.join(", ");
 }
 
-/** Format + options for `exportToFolder`. A store zip uses only `include.folderLists`. */
+/** Format + options for `exportToFolder`. A store zip uses only `include.folderLists` and `include.backups`. */
 export interface VaultExportRequest {
   format: VaultExportFormat;
   sevenZip?: VaultSettingsConfig["seven_zip"];
@@ -173,7 +180,7 @@ export interface VaultExportRun {
   startedAt: number | null;
   /** `null` until core first answers `job_status`. */
   progress: JobProgress | null;
-  /** When Stop export was pressed; the export call has not settled yet. `null` until then. */
+  /** When Stop copy was pressed; the export call has not settled yet. `null` until then. */
   stoppingSince: number | null;
 }
 

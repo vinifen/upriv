@@ -10,7 +10,7 @@
   "desktopName": "upriv-electron.desktop",
   "type": "commonjs",
   "engines": {
-    "node": ">=22.13.0"
+    "node": "26.15.1"
   },
   "scripts": {
     "build:main": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
@@ -30,9 +30,9 @@
   },
   "devDependencies": {
     "@electron/fuses": "1.8.0",
-    "@types/node": "22.15.3",
+    "@types/node": "24.19.5",
     "concurrently": "9.1.2",
-    "electron": "45.6.1",
+    "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "rcedit": "5.0.2",
     "typescript": "5.7.3",

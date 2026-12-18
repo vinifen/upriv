@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { closeNowNoticeKeys, closeNowQuitNoticeKeys, type VaultListItem } from "@upriv/shared";
+import { closeNowNoticeKeys, quitNowNoticeKeys, type VaultListItem } from "@upriv/shared";
 import { Button, Modal } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 
@@ -11,7 +11,12 @@ export type CloseNowTarget =
       /** An editor tab in this vault has unsaved changes. */
       unsaved: boolean;
     }
-  | { kind: "quit"; vaultsOpen: boolean; workRunning: boolean };
+  | {
+      kind: "quit";
+      /** `null` when the quit could not tell in time whether a vault is open. */
+      vaultsOpen: boolean | null;
+      workRunning: boolean;
+    };
 
 interface CloseNowModalProps {
   target: CloseNowTarget | null;
@@ -25,7 +30,7 @@ interface CloseNowModalProps {
 
 /**
  * What Close now skips, before it runs: the one window for a vault's Close now
- * and the quit's, with the same "Don't ask again" (`lifecycle_confirm_close_now`).
+ * and the quit's, each with its own confirmation setting.
  */
 export function CloseNowModal({
   target,
@@ -43,19 +48,14 @@ export function CloseNowModal({
   }, [targetKey]);
 
   const quit = target?.kind === "quit";
-  const quitOnly = quit && !target.vaultsOpen;
-  const title = quit ? "modal.lock_now.quit_title" : "modal.lock_now.title";
-  const notices = quit
-    ? closeNowQuitNoticeKeys(target)
-    : target
-      ? closeNowNoticeKeys(target.vault)
-      : [];
+  const title = quit ? "modal.quit_now.title" : "modal.lock_now.title";
+  const notices = quit ? quitNowNoticeKeys(target) : target ? closeNowNoticeKeys(target.vault) : [];
 
   return (
     <Modal
       open={target !== null}
-      title={t(quitOnly ? "modal.quit_now.title" : title)}
-      titleIcon={quitOnly ? "close" : "lock"}
+      title={t(title)}
+      titleIcon={quit ? "close" : "lock"}
       contextTitle={target?.kind === "vault" ? target.vault.displayName : undefined}
       onClose={onCancel}
       panelClassName="max-w-md"
@@ -66,7 +66,7 @@ export function CloseNowModal({
             {t("action.cancel")}
           </Button>
           <Button variant="danger" size="sm" onClick={() => onConfirm(dontAskAgain)}>
-            {t(quitOnly ? "quit.quit_now" : "modal.lock_now.confirm")}
+            {t(quit ? "quit.quit_now" : "modal.lock_now.confirm")}
           </Button>
         </div>
       }
@@ -74,7 +74,7 @@ export function CloseNowModal({
       {target ? (
         <div className="flex flex-col gap-3">
           <p className="text-sm leading-relaxed text-on-surface-variant">
-            {t(quit ? "modal.lock_now.quit_intro" : "modal.lock_now.intro")}
+            {t(quit ? "modal.quit_now.intro" : "modal.lock_now.intro")}
           </p>
           <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm leading-relaxed text-on-surface-variant">
             {notices.map((key) => (
