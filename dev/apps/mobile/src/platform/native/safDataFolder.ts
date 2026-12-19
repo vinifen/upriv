@@ -128,15 +128,18 @@ export function mountSafRoot(treeUri: string): void {
   }
 }
 
-/** Drop the Rust mount. The persistable grant is left in place. */
+/**
+ * Drop the Rust mount. The persistable grant is left in place. Refused
+ * (`data_folder_switch_busy`) while a removal still writes in a picked tree
+ * or the data folder: the mount stays.
+ */
 export function unmountSafRoot(): void {
-  dataFolderTree = null;
-  const native = getUprivCoreNative();
   try {
-    native?.unmountSafRoot();
-  } catch {
-    /* already unmounted */
+    getUprivCoreNative()?.unmountSafRoot();
+  } catch (error) {
+    throw toSafRpcError(error, dataFolderTree ?? "");
   }
+  dataFolderTree = null;
 }
 
 /**
@@ -188,20 +191,28 @@ export function checkTree(treeUri: string): void {
   }
 }
 
-/** Drop a tree's mount. Its grant stays until it is released. */
-export function unmountTree(treeUri: string): void {
+/**
+ * Drop a tree's mount. Its grant stays until it is released. `false` while a
+ * removal of a stopped export's file still writes there: the mount stays.
+ */
+export function unmountTree(treeUri: string): boolean {
+  const uri = treeUri.trim();
+  if (requireNative().unmountTree(uri) === false) return false;
   for (const [root, tree] of pickedRoots) {
-    if (tree === treeUri.trim()) pickedRoots.delete(root);
+    if (tree === uri) pickedRoots.delete(root);
   }
-  try {
-    getUprivCoreNative()?.unmountTree(treeUri.trim());
-  } catch {
-    /* already unmounted */
-  }
+  return true;
 }
 
 /** Starting URI for the data-folder screen (Documents). Null without the native module. */
 export function safDocumentsInitialUri(): string | null {
   const uri = getUprivCoreNative()?.safDocumentsInitialUri().trim();
   return uri && uri.length > 0 ? uri : null;
+}
+
+/** Permission is independent of a removable volume being online. */
+export async function safHasGrant(uri: string): Promise<boolean | null> {
+  if (!isSafTreeUri(uri)) return null;
+  const native = getUprivCoreNative();
+  return native ? native.safHasGrant(uri) : null;
 }

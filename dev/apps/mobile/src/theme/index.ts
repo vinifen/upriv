@@ -9,8 +9,4 @@ export {
 } from "./tokens";
 export type { ThemeColors } from "./tokens";
 export { ThemeProvider, ThemeScope, useTheme } from "./ThemeContext";
-export {
-  vaultStatusBadgeColors,
-  vaultStatusIconColors,
-  vaultStatusRowSurface,
-} from "./vault-status";
+export { vaultToneBadgeColors, vaultToneIconColors, vaultToneRowSurface } from "./vault-status";

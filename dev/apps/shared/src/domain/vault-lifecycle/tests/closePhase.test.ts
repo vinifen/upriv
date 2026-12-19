@@ -84,6 +84,13 @@ describe("parseVaultCloseState", () => {
     expect(parseVaultCloseState({ state: "closed", phase: null })).toEqual({ state: "closed" });
   });
 
+  it("reads the rotation after the zip with no zip progress", () => {
+    expect(parseVaultCloseState({ state: "closing", phase: "rotate", progress })).toEqual({
+      state: "closing",
+      phase: "rotate",
+    });
+  });
+
   it("refuses anything else", () => {
     expect(parseVaultCloseState({ state: "closing", phase: null })).toBeNull();
     expect(parseVaultCloseState({ state: "closing", phase: "other" })).toBeNull();
@@ -125,6 +132,29 @@ describe("waitForClose", () => {
     const reads = readProgress.mock.calls.length;
     await vi.advanceTimersByTimeAsync(500);
     expect(readProgress.mock.calls.length).toBe(reads);
+  });
+
+  it("reports the rotation after the zip at each read while it runs", async () => {
+    const work = deferred<void>();
+    const rotate: VaultCloseState = { state: "closing", phase: "rotate" };
+    const answers: VaultCloseState[] = [backup, rotate, rotate];
+    const onBackup = vi.fn();
+    const onRotate = vi.fn();
+
+    const watched = waitForClose(
+      work.promise,
+      async () => answers.shift() ?? null,
+      { onBackup, onRotate },
+      100,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onBackup).toHaveBeenCalledTimes(1);
+    expect(onRotate).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(onRotate).toHaveBeenCalledTimes(2);
+    expect(onBackup).toHaveBeenCalledTimes(1);
+    work.resolve();
+    await watched;
   });
 
   it("reports the erase step at each read while it runs, and a watcher may leave it out", async () => {

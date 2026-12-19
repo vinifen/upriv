@@ -295,6 +295,14 @@ function VaultSection({
         value={fileManager.confirm_delete}
         onValueChange={(confirm_delete) => onFileManagerChange({ confirm_delete })}
       />
+      <SwitchRow
+        label={t("modal.settings.field.file_manager.confirm_suspicious_links")}
+        hint={t("modal.settings.field.file_manager.confirm_suspicious_links_help")}
+        value={fileManager.confirm_suspicious_links}
+        onValueChange={(confirm_suspicious_links) =>
+          onFileManagerChange({ confirm_suspicious_links })
+        }
+      />
     </View>
   );
 }

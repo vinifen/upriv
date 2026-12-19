@@ -58,6 +58,7 @@ describe("useQuitCloseProgress", () => {
       { state: "closing", phase: "flush" },
       { state: "closing", phase: "erase" },
       { state: "closing", phase: "backup", progress: null },
+      { state: "closing", phase: "rotate" },
       { state: "closed" },
     ]);
     const setRuntime = vi.fn();
@@ -85,6 +86,11 @@ describe("useQuitCloseProgress", () => {
     await poll();
     expect(result.current.erasingVaultIds).toEqual([]);
     expect(result.current.backingUpVaultIds).toEqual(["notes"]);
+
+    await poll();
+    expect(result.current.backingUpVaultIds).toEqual([]);
+    expect(result.current.rotatingVaultIds).toEqual(["notes"]);
+    expect(result.current.rowWork.notes.stop).toBeNull();
 
     await poll();
     expect(result.current.closingVaultIds).toEqual([]);

@@ -1,4 +1,4 @@
-import { DeviceEditor } from "./DeviceEditor";
+import { DeviceHeading } from "./DeviceName";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
   NOTHING_SELECTED,
@@ -25,18 +25,11 @@ import {
 } from "@upriv/shared";
 import { useDeviceRegistry } from "@upriv/shared/react";
 import { Icon } from "@/components/icons";
+import { useCopyPath } from "@/components/CopyPathButton";
 import { useRevealFolder } from "@/components/RevealPathButton";
 import { Button, Collapse, type DropdownMenuItem } from "@/components/ui";
 import { useTranslation, type I18nKey } from "@/i18n";
-import {
-  DeviceHeading,
-  ListBadge,
-  ROW_INSET_CLASS,
-  RowConfirm,
-  RowMenu,
-  RowText,
-  rowCardClass,
-} from "./parts";
+import { ListBadge, ROW_INSET_CLASS, RowConfirm, RowMenu, RowText, rowCardClass } from "./parts";
 import { OtherDevices } from "./OtherDevices";
 import { RowEditor } from "./RowEditor";
 
@@ -182,6 +175,7 @@ export function FolderList<F extends string>({
   const deviceRegistry = useDeviceRegistry();
   const radioName = useId();
   const reveal = useRevealFolder();
+  const paths = useCopyPath();
   const [editing, setEditing] = useState<number | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
 
@@ -201,7 +195,7 @@ export function FolderList<F extends string>({
   const problems = group
     ? rowProblems(savedHere, group, policy, fixedFolders, landsAt)
     : new Map<number, RowProblem>();
-  const showDevices = hasOtherDevices(groups, hereId);
+  const showDevices = hasOtherDevices({ ...saved, ...groups }, hereId);
   const missing = selectionMissing !== null;
   /**
    * A card's border: a row's own problem, which holds the save whether it is
@@ -271,6 +265,16 @@ export function FolderList<F extends string>({
             },
           ]
         : []),
+      ...(paths.copyable(row.path)
+        ? [
+            {
+              id: "copy_path",
+              label: t("folder_list.action.copy_path"),
+              icon: <Icon name="copy" size={16} />,
+              onSelect: () => void paths.copy(row.path),
+            },
+          ]
+        : []),
       {
         id: "up",
         label: t("folder_list.action.move_up"),
@@ -320,14 +324,13 @@ export function FolderList<F extends string>({
           {lockedHint}
         </p>
       ) : null}
-      {showDevices && here ? (
+      {here ? (
         <DeviceHeading
-          heading={t("folder_list.this_device")}
+          device={{ id: here.id, system: here.system, kind: policy.kind, local: true }}
           name={deviceName(here.id, here.system, deviceRegistry, t)}
+          withOthers={showDevices}
+          editable={!locked}
         />
-      ) : null}
-      {here && !locked ? (
-        <DeviceEditor id={here.id} system={here.system} local kind={policy.kind} />
       ) : null}
       <div role="radiogroup" aria-label={label} className="grid gap-2">
         {fixed.map((option) => {
@@ -552,6 +555,7 @@ export function FolderList<F extends string>({
         />
       ) : null}
       {reveal.toast}
+      {paths.toast}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import type { I18nKey } from "../../../i18n/catalog";
 import type { I18nParams } from "../../../i18n/types";
 import { isRpcError } from "../../core-rpc/errors";
-import { formatBytes } from "../../format/bytes";
+import { formatMemoryBytes } from "../../format/bytes";
 import { VAULT_ERROR_CODES } from "./codes";
 
 /**
@@ -81,11 +81,11 @@ export function insufficientRamMessage(
   if (!sizes) return null;
   const imported = isRpcError(error) && error.code === VAULT_ERROR_CODES.INSUFFICIENT_RAM_IMPORT;
   const keys = imported ? IMPORT_KEYS : lower ? LOWER_KEYS : OPEN_KEYS;
-  const needed = formatBytes(sizes.needed);
+  const needed = formatMemoryBytes(sizes.needed);
   if (sizes.available === null) {
     return { key: keys.unread, params: { needed } };
   }
-  return { key: keys.free, params: { needed, available: formatBytes(sizes.available) } };
+  return { key: keys.free, params: { needed, available: formatMemoryBytes(sizes.available) } };
 }
 
 /**

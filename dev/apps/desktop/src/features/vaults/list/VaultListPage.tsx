@@ -89,7 +89,6 @@ export function VaultListPage() {
         <VaultList
           rows={list.displayRows}
           pipelineListStatus={list.pipelineListStatus}
-          allVaultsHidden={list.allVaultsHidden}
           searchNoMatches={list.searchNoMatches}
           viewMode={list.viewMode}
           canReorder={list.canReorder}

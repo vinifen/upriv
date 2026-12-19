@@ -94,9 +94,13 @@ pub(super) fn apply(params: Value) -> RpcResponse {
     };
     // Vaults of a data folder a resolve found lost can never close: any still
     // open end, so only work that still runs holds the switch (`root_idle`).
-    // While a data folder is in use nothing ends here.
+    // While a data folder is in use nothing ends here. A removal still
+    // queued in a phone's storage-access folder holds it too: the data
+    // folder's address must not move under it.
     let ended = upriv_core::end_lost_sessions();
-    if upriv_core::vault_activity_blocks_root_switch() {
+    if upriv_core::vault_activity_blocks_root_switch()
+        || upriv_core::vault::saf_cleanup_pending(None)
+    {
         return map_core_err(upriv_core::UprivError::DataFolderSwitchBusy);
     }
     let from_path = current_root_path_for_log();

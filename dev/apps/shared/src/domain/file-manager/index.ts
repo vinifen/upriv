@@ -134,6 +134,7 @@ export { yieldToPaint } from "./yieldToPaint";
 export { markdownLinkHref } from "./markdownLink";
 export { breadcrumbShrink, pathBreadcrumbs } from "./pathBreadcrumbs";
 export {
+  inlineText as markdownInlineText,
   createMarkdownParser,
   MARKDOWN_PREVIEW_MAX_CHARS,
   parseMarkdownNote,

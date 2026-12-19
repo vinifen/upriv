@@ -105,7 +105,10 @@ export function DataFolderModal({
   const openRef = useRef(open);
   openRef.current = open;
   const appliedHideRef = useRef<ReturnType<typeof setTimeout>>();
-  const hasListChanges = !vaultActivityBlocksChange && list.dirty;
+  // Export holds Apply, but owns no part of the list draft.
+  const [exportOpen, setExportOpen] = useState(false);
+  const exporting = exportControls?.job != null;
+  const hasListChanges = (!vaultActivityBlocksChange || exporting) && list.dirty;
   const hasStagedDeletes = stagedDeletes.length > 0;
   const stagedInUseDelete = stagedDeletes.some((item) => item.target.inUse);
   const draftDirty = hasListChanges || hasStagedDeletes;
@@ -145,6 +148,7 @@ export function DataFolderModal({
 
   // Vault work started: the list goes back to how it is saved, and any staged in-use delete drops.
   useEffect(() => {
+    if (exporting) return;
     if (!vaultActivityBlocksChange) return;
     setConfirmOpen(false);
     setDiscardConfirmOpen(false);
@@ -154,7 +158,7 @@ export function DataFolderModal({
       return kept.length === current.length ? current : kept;
     });
     setError(null);
-  }, [resetList, vaultActivityBlocksChange]);
+  }, [exporting, resetList, vaultActivityBlocksChange]);
 
   const dismissFooterConfirm = useCallback(() => {
     setConfirmOpen(false);
@@ -240,6 +244,7 @@ export function DataFolderModal({
   const stagedDeleteBlocked =
     stagedInUseDelete && (!canDeleteInUse || (hasListChanges && list.switching));
   const applyBlocked =
+    exporting ||
     dataFolderDeleting ||
     (!hasListChanges && !hasStagedDeletes) ||
     (hasListChanges && list.blocksPrimary) ||
@@ -353,7 +358,7 @@ export function DataFolderModal({
         </Button>
       </div>
     </div>
-  ) : (
+  ) : exporting || (exportOpen && !draftDirty && !appliedVisible) ? null : (
     <DataFolderConfirmFooter
       busy={busy || appliedVisible}
       blocked={applyBlocked}
@@ -416,6 +421,7 @@ export function DataFolderModal({
           applyBusy={busy || appliedVisible}
           primaryAction="apply"
           canDeleteInUse={canDeleteInUse}
+          onExportPanelChange={setExportOpen}
           exportControls={exportControls}
           exportDestination={exportDestination}
           selectionSwitching={hasListChanges && list.switching}

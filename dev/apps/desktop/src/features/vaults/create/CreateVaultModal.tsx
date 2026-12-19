@@ -215,7 +215,6 @@ export function CreateVaultModal({
             groups,
             groupsUnavailable,
             includeHidden,
-            existingDisplayNames,
             here,
             appUnlocked: appSettings.unlocked_folders,
             appBackups: appSettings.backups,

@@ -44,6 +44,7 @@ cargo run -p upriv-ffi --features=cli --bin uniffi-bindgen --locked -- generate 
   --library target/release/libupriv_ffi.so \
   --language kotlin \
   --out-dir apps/mobile/modules/upriv-core/android/src/main/java
+node scripts/normalize-uniffi-kotlin.mjs apps/mobile/modules/upriv-core/android/src/main/java/uniffi/upriv_ffi/upriv_ffi.kt
 
 echo "Done. jniLibs → $FFI_OUT"
 find "$FFI_OUT" -name 'libupriv_ffi.so' -print

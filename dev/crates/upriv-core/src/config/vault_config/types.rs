@@ -206,12 +206,16 @@ pub struct VaultFileManagerSection {
     /// Ask before deleting a file or folder. Default true.
     #[serde(default = "default_true")]
     pub confirm_delete: bool,
+    /// Ask before opening suspicious external links in this vault.
+    #[serde(default = "default_true")]
+    pub confirm_suspicious_links: bool,
 }
 
 impl Default for VaultFileManagerSection {
     fn default() -> Self {
         Self {
             confirm_delete: true,
+            confirm_suspicious_links: true,
         }
     }
 }

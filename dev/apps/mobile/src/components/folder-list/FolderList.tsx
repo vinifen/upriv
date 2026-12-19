@@ -1,4 +1,5 @@
-import { DeviceEditor } from "./DeviceEditor";
+import { ConfirmFolder } from "./ConfirmFolder";
+import { DeviceHeading } from "./DeviceName";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
@@ -31,7 +32,6 @@ import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
 import { OtherDevices } from "./OtherDevices";
 import {
-  DeviceHeading,
   ListBadge,
   RadioMark,
   ROW_INSET,
@@ -124,7 +124,7 @@ export interface FolderListProps<F extends string> {
   /** Called when a row's own inline panel (Edit or Delete from list) opens. */
   onRowPanelOpen?: () => void;
   /** Pick a folder on this phone: a storage-access grant, or `null` when cancelled. */
-  pickFolder: () => Promise<string | null>;
+  pickFolder: (initial?: string) => Promise<string | null>;
   /** A picked folder that is a fixed choice's own folder selects that choice. */
   pickedChoice?: (picked: string) => F | null;
   onChange: (groups: DeviceGroups<F>) => void;
@@ -191,16 +191,16 @@ export function FolderList<F extends string>({
   const selected = group?.selected ?? policy.fallback;
   const locked = disabled || !here || lockedHint !== null;
   const problems = group ? rowProblems(savedHere, group, policy) : new Map<number, RowProblem>();
-  const showDevices = hasOtherDevices(groups, hereId);
+  const showDevices = hasOtherDevices({ ...saved, ...groups }, hereId);
 
   const select = (selection: Selection<F>) => {
     if (!here || locked || choiceDisabled?.(selection)) return;
     onChange(selectHere(groups, here, policy, selection));
   };
 
-  const pick = (apply: (picked: string) => void) => {
+  const pick = (apply: (picked: string) => void, initial?: string) => {
     setPickError(null);
-    void pickFolder()
+    void pickFolder(initial)
       .then((picked) => {
         if (picked?.trim()) apply(picked.trim());
       })
@@ -242,14 +242,13 @@ export function FolderList<F extends string>({
       {lockedHint ? (
         <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>{lockedHint}</Text>
       ) : null}
-      {showDevices && here ? (
+      {here ? (
         <DeviceHeading
-          heading={t("folder_list.this_device")}
+          device={{ id: here.id, system: here.system, kind: policy.kind, local: true }}
           name={deviceName(here.id, here.system, deviceRegistry, t)}
+          withOthers={showDevices}
+          editable={!locked}
         />
-      ) : null}
-      {here && !locked ? (
-        <DeviceEditor id={here.id} system={here.system} local kind={policy.kind} />
       ) : null}
       <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.choices}>
         {fixed.map((option) => {
@@ -490,6 +489,16 @@ export function FolderList<F extends string>({
                   />
                 </View>
               </Collapse>
+              {hereId && !locked && !held && !blockedReason ? (
+                <ConfirmFolder
+                  key={row.path}
+                  path={row.path}
+                  pick={pick}
+                  accept={(path) =>
+                    onChange(updateRow(groups, hereId, row.number, { path }, policy))
+                  }
+                />
+              ) : null}
               {hereId ? (
                 <Collapse open={editing === row.number}>
                   <View style={styles.inset}>

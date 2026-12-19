@@ -42,6 +42,7 @@ export type PersistenceSkipped = "too_new" | "io_error";
 
 export interface CloseVaultOutcome {
   backupFailed: boolean;
+  backupStopped?: boolean;
   /** Why the close backup was not written. Null when it succeeded or was skipped. */
   backupFailure: BackupFailureReason | null;
   /** The backup folder selections this close's backup switched because a folder failed. */
@@ -83,6 +84,7 @@ function parseCloseBackupReason(value: unknown): CloseBackupReason | null {
 export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
   const body = (typeof raw === "object" && raw !== null ? raw : {}) as {
     backupFailed?: unknown;
+    backupStopped?: unknown;
     backupFailure?: unknown;
     backupSwitches?: unknown;
     backupReason?: unknown;
@@ -95,6 +97,7 @@ export function parseCloseVaultOutcome(raw: unknown): CloseVaultOutcome {
   const backupFailed = body.backupFailed === true;
   return {
     backupFailed,
+    ...(body.backupStopped === true ? { backupStopped: true } : {}),
     backupFailure: backupFailed ? (parseBackupFailure(body.backupFailure) ?? "other") : null,
     backupSwitches: parseSwitches(body.backupSwitches),
     backupReason: parseCloseBackupReason(body.backupReason),
@@ -174,7 +177,7 @@ export interface VaultLifecycleService {
     reason?: VaultCloseReason,
   ): Promise<CloseVaultOutcome>;
   /** Tell the close running for this vault to finish the Close now way. False when none runs. */
-  hurryClose(vaultId: string): Promise<boolean>;
+  hurryClose(vaultId: string, backupOnly?: boolean): Promise<boolean>;
 
   /**
    * Mount an open encrypted vault's unlocked folder, as the job `job`, walking

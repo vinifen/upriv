@@ -12,9 +12,11 @@
 //!    import answers `ImportBlocked` with nothing unlocked or written; a
 //!    chosen item that is itself blocked always refuses it. The data folder's
 //!    drive must then hold the rest (`ImportSpaceShort`).
-//! 2. The vault is unlocked under the full unlock rule. Its close writes a
-//!    backup when the person asked for one (Back up when it ends), whatever
-//!    the vault's backup settings say, and none otherwise.
+//! 2. The vault is unlocked under the full unlock rule. An import that ends
+//!    whole closes it with a standard backup when the person asked for one
+//!    (Back up when it ends), whatever the vault's backup settings say, and
+//!    with none when they did not; files it left out or could not read do
+//!    not change that. A stop or a failure closes it with no backup.
 //! 3. The chosen item lands in the vault's top folder under its own name (or
 //!    the one its picker gave, [`ChosenItem::name`]) made portable, or the
 //!    next free one (`Photos_2`): nothing is merged into or replaced. Every
@@ -30,10 +32,10 @@
 //!    `unreadable`; one before any file got in first takes out the folders
 //!    the import made ([`drop_landed`]). A failure, the chosen item no
 //!    longer answering among them (`ImportSourceGone`), ends it the same way
-//!    and answers the error. A seal
-//!    that fails lets the session go as a crash would, so the next unlock
-//!    finds unclaimed, named, what no seal named. A stop from a quit leaves the close to
-//!    the quit's close of every vault.
+//!    and answers the error. A seal that fails lets the session go as a crash
+//!    would, so the next unlock finds unclaimed, named, what no seal named. A
+//!    quit, whatever ended the copy, leaves the close to the quit's close of
+//!    every vault.
 //!
 //! Nothing is deleted: the vault keeps the files that got in, and it never
 //! takes an `[importing]` mark, which belongs to a vault an import makes.
@@ -132,6 +134,8 @@ pub fn import_into_vault(
         let renamed = planned.renamed();
         job.ensure_running()?;
         let opened = open_vault_for_ingest(root, vault_id, password)?;
+        let destination = super::import_job::ImportDestination::capture(root, vault_id)
+            .inspect_err(|_| leave_for_recovery(root, vault_id))?;
         // From here the import's session holds the vault: every end below
         // seals what got in and closes it, or lets the session go.
         let mut name = None;
@@ -156,14 +160,15 @@ pub fn import_into_vault(
             renamed,
             storage_reset: opened.storage_reset,
         };
-        end_import(
+        destination.check(root, vault_id, job)?;
+        job.import_write(end_import(
             root,
             vault_id,
             landed,
             job.settle(filled),
             is_quitting(),
             job,
-        )
+        ))
     })
 }
 
@@ -178,9 +183,11 @@ struct Landed {
 }
 
 /// End an import into a closed vault whose session holds the vault, once its
-/// copy `ended`: every file in or named, the person's stop, a quit's stop, or
-/// a failure (module documentation, step 5). A stop that the copy answered
-/// carries the files it had already failed to read.
+/// copy `ended`: every file in or named, the person's stop, or a failure
+/// (module documentation, step 5). A stop that the copy answered carries the
+/// files it had already failed to read. While Upriv is `quitting`, a copy that
+/// did not finish leaves the vault to the quit's close, which seals what the
+/// session holds, and answers what ended it.
 fn end_import(
     root: &DataFolder,
     vault_id: &str,
@@ -204,22 +211,35 @@ fn end_import(
             let _ = job.final_step();
             (unreadable, false, 0)
         }
-        Err(UprivError::JobStopped) if quitting => {
+        Err(error) if quitting => {
             log_event(LogLevel::Info, "vault_import_cut_off", &[("id", vault_id)]);
-            return Err(UprivError::JobStopped);
+            return Err(error);
         }
         Err(UprivError::JobStopped) => (ImportUnreadable::default(), true, 0),
         Err(error) => {
+            let imported = root
+                .vault_dir(vault_id)
+                .map(|vault_dir| files_under(&vault_dir, &landed.name))
+                .unwrap_or(0);
             // The failure is what the person needs to hear; a close that
             // fails too leaves the session for the quit or the next launch.
-            if seal_and_close(root, vault_id).is_err() {
+            if seal_and_close(root, vault_id, false).is_err() {
                 log_event(
                     LogLevel::Warn,
                     "vault_import_failed_close_failed",
                     &[("id", vault_id)],
                 );
             }
-            log_event(LogLevel::Info, "vault_import_failed", &[("id", vault_id)]);
+            log_event(
+                LogLevel::Info,
+                "vault_import_failed",
+                &[
+                    ("id", vault_id),
+                    ("files", imported.to_string().as_str()),
+                    ("left_out", landed.left_out.to_string().as_str()),
+                    ("renamed", landed.renamed.to_string().as_str()),
+                ],
+            );
             return Err(error);
         }
     };
@@ -228,7 +248,7 @@ fn end_import(
     if stopped && imported == 0 {
         drop_landed(root, vault_id, &landed.name);
     }
-    let closed = seal_and_close(root, vault_id)?;
+    let closed = seal_and_close(root, vault_id, !stopped)?;
     if stopped {
         job.end_as_stopped();
     }
@@ -241,7 +261,7 @@ fn end_import(
         },
         &[
             ("id", vault_id),
-            ("imported", imported.to_string().as_str()),
+            ("files", imported.to_string().as_str()),
             ("left_out", landed.left_out.to_string().as_str()),
             ("renamed", landed.renamed.to_string().as_str()),
             ("unreadable", unreadable.count.to_string().as_str()),
@@ -319,9 +339,16 @@ fn files_under(vault_dir: &Path, name: &str) -> usize {
     .unwrap_or(0)
 }
 
-/// Seal what the import staged and close the vault, with the backup its
-/// session says. A seal that fails lets the session go as a crash would.
-fn seal_and_close(root: &DataFolder, vault_id: &str) -> Result<CloseVaultOutcome> {
+/// Seal what the import staged and close the vault: with the backup Back up
+/// when it ends chose once the import ended `whole`, with none otherwise. A
+/// seal that fails lets the session go as a crash would.
+fn seal_and_close(root: &DataFolder, vault_id: &str, whole: bool) -> Result<CloseVaultOutcome> {
+    if !whole {
+        with_open_session(&root.vault_dir(vault_id)?, |session| {
+            session.close_backup = CloseBackup::Never;
+            Ok(())
+        })?;
+    }
     if let Err(error) = fs_seal_staged_imports(root, vault_id) {
         leave_for_recovery(root, vault_id);
         return Err(error);
@@ -346,7 +373,7 @@ mod tests {
     use crate::vault::create::{create_vault_with_welcome, NewVault};
     use crate::vault::fs::{fs_ensure_folder_path_staged, fs_read_file, fs_write_staged};
     use crate::vault::{
-        attach_unlocked_folder, close_all_vaults, list_backups, list_vaults, open_vault,
+        attach_unlocked_folder, close_all_vaults_now, list_backups, list_vaults, open_vault,
         AttachAnswer,
     };
 
@@ -767,6 +794,11 @@ mod tests {
     fn a_stop_keeps_the_files_that_got_in_and_closes_the_vault() {
         let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
         staged(&root, &["a.txt", "b.txt"]);
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.close_backup = CloseBackup::Always;
+            Ok(())
+        })
+        .unwrap();
         let job = Job::untracked();
         let stopped = end_import(
             &root,
@@ -780,6 +812,7 @@ mod tests {
         assert_eq!((stopped.imported, stopped.stopped), (2, true));
         assert!(job.ends_as_stopped());
         assert_eq!(session(&root), None);
+        assert!(list_backups(&root, "notes").unwrap().is_empty());
         assert_eq!(held_paths(&root), ["Album", "Album/a.txt", "Album/b.txt"]);
     }
 
@@ -845,6 +878,11 @@ mod tests {
     fn a_failure_keeps_the_files_that_got_in_closes_the_vault_and_answers_the_error() {
         let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
         staged(&root, &["a.txt"]);
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.close_backup = CloseBackup::Always;
+            Ok(())
+        })
+        .unwrap();
         let failed = end_import(
             &root,
             "notes",
@@ -858,27 +896,60 @@ mod tests {
             "{failed:?}"
         );
         assert_eq!(session(&root), None, "closed, and not in recovery");
+        assert!(list_backups(&root, "notes").unwrap().is_empty());
         assert_eq!(held_paths(&root), ["Album", "Album/a.txt"]);
     }
 
+    /// The unlock gives a store that lost its `data/` the folder back, empty,
+    /// so an import into it goes in.
+    #[test]
+    fn an_import_goes_into_a_vault_whose_store_lost_its_data_folder() {
+        let (tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        let data = root
+            .vault_store_dir("notes")
+            .unwrap()
+            .join(crate::store::DATA_DIR_NAME);
+        fs::remove_dir_all(&data).unwrap();
+        let imported = import(&root, &album(&tmp), BlockedItems::Refuse, false).unwrap();
+        assert_eq!(imported.imported, 2);
+        assert!(data.host_is_dir());
+        open_vault(&root, "notes", PW).unwrap();
+        assert_eq!(
+            fs_read_file(&root, "notes", "/Album/sub/b.txt").unwrap(),
+            b"beta"
+        );
+        close_vault(&root, "notes").unwrap();
+    }
+
+    /// A quit leaves the vault to its own close, Close now's, whatever ended
+    /// the copy: that close seals the files that got in.
     #[test]
     fn a_quit_leaves_the_close_to_the_quit_s_close_of_every_vault() {
-        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
-        staged(&root, &["a.txt"]);
-        let cut = end_import(
-            &root,
-            "notes",
-            album_landed(),
-            Err(UprivError::JobStopped),
-            true,
-            &Job::untracked(),
-        );
-        assert!(matches!(cut, Err(UprivError::JobStopped)), "{cut:?}");
-        assert_eq!(session(&root), Some("importing"));
+        let endings: [fn() -> UprivError; 2] =
+            [|| UprivError::JobStopped, crate::test_support::short_of_ram];
+        for ending in endings {
+            let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+            staged(&root, &["a.txt"]);
+            let cut = end_import(
+                &root,
+                "notes",
+                album_landed(),
+                Err(ending()),
+                true,
+                &Job::untracked(),
+            )
+            .unwrap_err();
+            assert_eq!(
+                std::mem::discriminant(&cut),
+                std::mem::discriminant(&ending()),
+                "the answer is what ended the copy"
+            );
+            assert_eq!(session(&root), Some("importing"));
 
-        assert_eq!(close_all_vaults(&root).unwrap(), ["notes"]);
-        assert_eq!(session(&root), None);
-        assert_eq!(held_paths(&root), ["Album", "Album/a.txt"]);
+            assert_eq!(close_all_vaults_now(&root).unwrap(), ["notes"]);
+            assert_eq!(session(&root), None);
+            assert_eq!(held_paths(&root), ["Album", "Album/a.txt"]);
+        }
     }
 
     #[cfg(unix)]
@@ -976,6 +1047,45 @@ mod tests {
             .filter(|name| name.ends_with(".blob"))
             .count();
         assert!(blobs >= 2, "the imported files are in it: {blobs}");
+    }
+
+    #[test]
+    fn a_whole_import_with_files_it_could_not_read_still_writes_its_backup() {
+        let (_tmp, root) = closed_vault(quiet_config("notes", "Notes"));
+        staged(&root, &["a.txt"]);
+        with_open_session(&root.vault_dir("notes").unwrap(), |session| {
+            session.close_backup = CloseBackup::Always;
+            Ok(())
+        })
+        .unwrap();
+        let unreadable = ImportUnreadable {
+            count: 1,
+            items: vec![crate::error::ImportBlockedItem {
+                path: "Album/b.txt".into(),
+                reason: crate::error::ImportBlockReason::Permission,
+                files: None,
+            }],
+        };
+        let mut landed = album_landed();
+        landed.left_out = 2;
+        let whole = end_import(
+            &root,
+            "notes",
+            landed,
+            Ok(Ingested {
+                unreadable: unreadable.clone(),
+                stopped: false,
+                not_reached: 0,
+            }),
+            false,
+            &Job::untracked(),
+        )
+        .unwrap();
+        assert!(!whole.stopped);
+        assert_eq!(whole.unreadable, unreadable);
+        assert_eq!(whole.left_out, 2);
+        assert!(whole.closed.backup_folder.is_some());
+        assert_eq!(list_backups(&root, "notes").unwrap().len(), 1);
     }
 
     #[test]

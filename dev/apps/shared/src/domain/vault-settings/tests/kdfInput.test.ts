@@ -6,6 +6,8 @@ import {
   cleanMemoryInput,
   cleanPassesInput,
   fieldFromValue,
+  KDF_MEMORY_UNIT_CHOICES,
+  KDF_MEMORY_UNIT_LABEL,
   kdfChoiceFromCost,
   kdfCostFromChoice,
   leaveKdfChoice,
@@ -15,14 +17,20 @@ import {
   leavePassesInput,
   memoryLine,
   memoryOfField,
+  memoryOfInput,
   memoryRange,
+  memoryUnitShown,
   passesLine,
   passesOfField,
+  passesOfInput,
   passesRange,
   readMemoryInput,
   readPassesInput,
   typeMemory,
   typePasses,
+  type KdfField,
+  type KdfMemoryField,
+  type KdfMemoryUnitChoice,
   type KdfText,
 } from "../kdfInput";
 
@@ -31,6 +39,11 @@ function say(catalog: Record<string, string>, text: KdfText): string {
 }
 
 const enLine = (text: string, last = 512) => say(en, memoryLine(text, last, "en"));
+const enLineIn = (text: string, unit: KdfMemoryUnitChoice, last = 512) =>
+  say(en, memoryLine(text, last, "en", unit));
+
+/** A memory field with its unit select on Auto. */
+const auto = (field: KdfField): KdfMemoryField => ({ ...field, unit: "auto" });
 
 describe("cleaning what is typed", () => {
   it("keeps digits and the first comma or dot in the memory input", () => {
@@ -256,36 +269,47 @@ describe("the fields", () => {
       last: 2048,
     });
     expect(kdfChoiceFromCost({ memoryMib: 256, passes: 8 })).toEqual({
-      memory: { radio: 256, text: "512", last: 512 },
+      memory: { radio: 256, text: "512", last: 512, unit: "auto" },
       passes: { radio: 8, text: "12", last: 12 },
     });
     expect(kdfChoiceFromCost({ memoryMib: 1536, passes: 3 })).toEqual({
-      memory: { radio: null, text: "1536", last: 1536 },
+      memory: { radio: null, text: "1536", last: 1536, unit: "auto" },
       passes: { radio: null, text: "3", last: 3 },
     });
   });
 
   it("save the radio, or what the input reads, or the last number", () => {
-    expect(memoryOfField({ radio: 128, text: "9", last: 512 })).toBe(128);
-    expect(memoryOfField({ radio: null, text: "1,5", last: 512 })).toBe(1536);
-    expect(memoryOfField({ radio: null, text: "16", last: 512 })).toBe(8192);
-    expect(memoryOfField({ radio: null, text: "", last: 700 })).toBe(700);
+    expect(memoryOfField(auto({ radio: 128, text: "9", last: 512 }))).toBe(128);
+    expect(memoryOfField(auto({ radio: null, text: "1,5", last: 512 }))).toBe(1536);
+    expect(memoryOfField(auto({ radio: null, text: "16", last: 512 }))).toBe(8192);
+    expect(memoryOfField(auto({ radio: null, text: "", last: 700 }))).toBe(700);
     expect(passesOfField({ radio: 16, text: "3", last: 12 })).toBe(16);
     expect(passesOfField({ radio: null, text: "100", last: 12 })).toBe(64);
     expect(passesOfField({ radio: null, text: "", last: 12 })).toBe(12);
     expect(
       kdfCostFromChoice({
-        memory: { radio: null, text: "2", last: 512 },
+        memory: auto({ radio: null, text: "2", last: 512 }),
         passes: { radio: 4, text: "12", last: 12 },
       }),
     ).toEqual({ memoryMib: 2048, passes: 4 });
   });
 
+  it("let Another's lines describe its own input while a radio is chosen", () => {
+    expect(memoryOfInput(auto({ radio: 256, text: "512", last: 512 }))).toBe(512);
+    expect(memoryOfInput(auto({ radio: 256, text: "", last: 700 }))).toBe(700);
+    expect(memoryOfInput({ radio: 256, text: "1,5", last: 512, unit: "GiB" })).toBe(1536);
+    expect(passesOfInput({ radio: 16, text: "12", last: 8 })).toBe(12);
+    expect(passesOfInput({ radio: 16, text: "", last: 8 })).toBe(8);
+    expect(memoryOfField(auto({ radio: 256, text: "512", last: 512 }))).toBe(256);
+    expect(passesOfField({ radio: 16, text: "12", last: 8 })).toBe(16);
+  });
+
   it("choose Another once its input is typed in, with the text cleaned", () => {
-    expect(typeMemory({ radio: 256, text: "512", last: 512 }, "1,5x")).toEqual({
+    expect(typeMemory(auto({ radio: 256, text: "512", last: 512 }), "1,5x")).toEqual({
       radio: null,
       text: "1,5",
       last: 512,
+      unit: "auto",
     });
     expect(typePasses({ radio: 8, text: "12", last: 12 }, "2a0")).toEqual({
       radio: null,
@@ -295,20 +319,23 @@ describe("the fields", () => {
   });
 
   it("keep the number an input held once it is left", () => {
-    expect(leaveMemoryField({ radio: null, text: "2", last: 700 })).toEqual({
+    expect(leaveMemoryField(auto({ radio: null, text: "2", last: 700 }))).toEqual({
       radio: null,
       text: "2",
       last: 2048,
+      unit: "auto",
     });
-    expect(leaveMemoryField({ radio: null, text: "16", last: 700 })).toEqual({
+    expect(leaveMemoryField(auto({ radio: null, text: "16", last: 700 }))).toEqual({
       radio: null,
       text: "8192",
       last: 8192,
+      unit: "auto",
     });
-    expect(leaveMemoryField({ radio: null, text: "", last: 700 })).toEqual({
+    expect(leaveMemoryField(auto({ radio: null, text: "", last: 700 }))).toEqual({
       radio: null,
       text: "700",
       last: 700,
+      unit: "auto",
     });
     expect(leavePassesField({ radio: null, text: "100", last: 12 })).toEqual({
       radio: null,
@@ -317,12 +344,83 @@ describe("the fields", () => {
     });
     expect(
       leaveKdfChoice({
-        memory: { radio: null, text: "0", last: 512 },
+        memory: auto({ radio: null, text: "0", last: 512 }),
         passes: { radio: 8, text: "", last: 12 },
       }),
     ).toEqual({
-      memory: { radio: null, text: "32", last: 32 },
+      memory: { radio: null, text: "32", last: 32, unit: "auto" },
       passes: { radio: 8, text: "12", last: 12 },
     });
+  });
+});
+
+describe("the unit select", () => {
+  it("lists Auto, MiB and GiB, each with its label", () => {
+    expect(KDF_MEMORY_UNIT_CHOICES).toEqual(["auto", "MiB", "GiB"]);
+    for (const unit of KDF_MEMORY_UNIT_CHOICES) {
+      expect((en as Record<string, string>)[KDF_MEMORY_UNIT_LABEL[unit]]).toBeTruthy();
+    }
+  });
+
+  it("shows the unit Auto reads, Auto while the input holds no number, and a fixed unit as it is", () => {
+    expect(memoryUnitShown(auto({ radio: null, text: "4", last: 512 }))).toBe("GiB");
+    expect(memoryUnitShown(auto({ radio: null, text: "512", last: 512 }))).toBe("MiB");
+    expect(memoryUnitShown(auto({ radio: null, text: "", last: 512 }))).toBe("auto");
+    expect(memoryUnitShown({ radio: null, text: "4", last: 512, unit: "MiB" })).toBe("MiB");
+    expect(memoryUnitShown({ radio: null, text: "", last: 512, unit: "GiB" })).toBe("GiB");
+  });
+
+  it("reads the number in MiB, held to the limits and rounded to a whole MiB", () => {
+    expect(readMemoryInput("4", "MiB")).toMatchObject({ unit: "MiB", mib: 32, limit: "min" });
+    expect(readMemoryInput("31", "MiB")).toMatchObject({ mib: 32, limit: "min" });
+    expect(readMemoryInput("32", "MiB")).toMatchObject({ mib: 32, exact: true, limit: null });
+    expect(readMemoryInput("512,4", "MiB")).toMatchObject({ mib: 512, exact: false });
+    expect(readMemoryInput("512.6", "MiB")).toMatchObject({ mib: 513, exact: false });
+    expect(readMemoryInput("8192", "MiB")).toMatchObject({ mib: 8192, limit: null });
+    expect(readMemoryInput("8193", "MiB")).toMatchObject({ mib: 8192, limit: "max" });
+    expect(readMemoryInput("", "MiB")).toBeNull();
+  });
+
+  it("reads the number in GiB, held to the limits and rounded to a whole MiB", () => {
+    expect(readMemoryInput("64", "GiB")).toMatchObject({ unit: "GiB", mib: 8192, limit: "max" });
+    expect(readMemoryInput("8", "GiB")).toMatchObject({ mib: 8192, exact: true, limit: null });
+    expect(readMemoryInput("0,03125", "GiB")).toMatchObject({ mib: 32, exact: true, limit: null });
+    expect(readMemoryInput("0.03", "GiB")).toMatchObject({ mib: 32, limit: "min" });
+    expect(readMemoryInput("0,5", "GiB")).toMatchObject({ mib: 512, exact: true });
+    expect(readMemoryInput("2.3", "GiB")).toMatchObject({ mib: 2355, exact: false });
+    expect(readMemoryInput("abc", "GiB")).toBeNull();
+  });
+
+  it("writes a limit and an empty input's number exactly in the chosen unit", () => {
+    expect(leaveMemoryInput("4", 512, "MiB")).toBe("32");
+    expect(leaveMemoryInput("9999", 512, "MiB")).toBe("8192");
+    expect(leaveMemoryInput("", 700, "MiB")).toBe("700");
+    expect(leaveMemoryInput("0", 512, "GiB")).toBe("0.03125");
+    expect(leaveMemoryInput("64", 512, "GiB")).toBe("8");
+    expect(leaveMemoryInput("", 512, "GiB")).toBe("0.5");
+    expect(leaveMemoryInput("1,5", 512, "GiB")).toBe("1,5");
+    expect(leaveMemoryInput("0512", 512, "MiB")).toBe("512");
+  });
+
+  it("keeps the number when the unit changes, changing only how it reads", () => {
+    const typed = auto({ radio: null, text: "512", last: 256 });
+    const inGib: KdfMemoryField = { ...typed, unit: "GiB" };
+    expect(inGib.text).toBe("512");
+    expect(memoryOfField(inGib)).toBe(8192);
+    expect(enLineIn("512", "GiB")).toBe(
+      "Read as 512 GiB: over the maximum, becomes 8 GiB (8192 MiB)",
+    );
+    expect(leaveMemoryField(inGib)).toEqual({ ...inGib, text: "8", last: 8192 });
+    expect(memoryOfField({ ...typed, text: "4", unit: "MiB" })).toBe(32);
+  });
+
+  it("says what the number reads as in the chosen unit", () => {
+    expect(enLineIn("4", "MiB")).toBe("Read as 4 MiB: under the minimum, becomes 32 MiB");
+    expect(enLineIn("2048", "MiB")).toBe("Read as 2048 MiB = 2 GiB");
+    expect(enLineIn("0.03125", "GiB")).toBe("Read as 0.03125 GiB = 32 MiB");
+    expect(enLineIn("40", "GiB")).toBe(
+      "Read as 40 GiB: over the maximum, becomes 8 GiB (8192 MiB)",
+    );
+    expect(enLineIn("", "GiB")).toBe("Empty: goes back to 512 MiB");
   });
 });

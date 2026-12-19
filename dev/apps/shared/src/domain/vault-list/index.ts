@@ -39,6 +39,8 @@ export {
   vaultRowClick,
   vaultRowClickLabelKey,
 } from "./rowArming";
+export type { VaultRowPresentation } from "./rowPresentation";
+export { vaultRowPresentation } from "./rowPresentation";
 export { sortVaultsByOrder } from "./order";
 export type {
   VaultExportRequest,

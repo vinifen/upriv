@@ -1,4 +1,5 @@
 import { forwardRef } from "react";
+import { CopyPathButton } from "@/components/CopyPathButton";
 import { RevealPathButton } from "@/components/RevealPathButton";
 
 interface PathFieldProps {
@@ -17,9 +18,9 @@ interface PathFieldProps {
 }
 
 /**
- * One path rectangle with the file-manager button inside it.
- * The button is a flex sibling, so it stays inside the rounded box. The ref
- * is the text input.
+ * One path rectangle with Copy path and the file-manager button inside it,
+ * while it holds a path. The buttons are flex siblings, so they stay inside
+ * the rounded box. The ref is the text input.
  */
 export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function PathField(
   {
@@ -70,7 +71,10 @@ export const PathField = forwardRef<HTMLInputElement, PathFieldProps>(function P
           .filter(Boolean)
           .join(" ")}
       />
-      <RevealPathButton path={openPath ?? value} inset />
+      <div className="flex shrink-0 gap-0.5">
+        <CopyPathButton path={value} inset />
+        <RevealPathButton path={openPath ?? value} inset />
+      </div>
     </div>
   );
 });

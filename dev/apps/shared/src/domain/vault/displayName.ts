@@ -9,12 +9,6 @@ const TRAILING_INVALID = /[ .]$/;
 export type DisplayNameValidationCode =
   "empty" | "invalid_chars" | "trailing" | "reserved" | "too_long";
 
-/** Suggested vault name from an import `.zip` / `.7z` (basename only). */
-export function displayNameFromImportFilename(filename: string): string {
-  const leaf = filename.trim().split(/[\\/]/).pop() ?? "";
-  return normalizeStoredName(leaf.replace(/\.zip$/i, "").replace(/\.7z$/i, ""));
-}
-
 const FORBIDDEN_CHARS_GLOBAL = new RegExp(FORBIDDEN_CHARS.source, "g");
 
 /**
@@ -32,19 +26,6 @@ export function suggestValidDisplayName(raw: string): string {
   }
   if (!validateDisplayName(next)) return next;
   return "vault";
-}
-
-/** Seed the create-vault name field from an import filename. */
-export function importDisplayNameFromFilename(filename: string): {
-  displayName: string;
-  needsChoice: boolean;
-} {
-  const fromFile = displayNameFromImportFilename(filename);
-  const needsChoice = validateDisplayName(fromFile) !== null;
-  return {
-    displayName: needsChoice ? suggestValidDisplayName(fromFile) : fromFile,
-    needsChoice,
-  };
 }
 
 /**
@@ -124,17 +105,6 @@ export function backupVaultDisplayName(
     stem = normalizeStoredName(stem.slice(0, Math.max(1, room)).replace(/[ .]+$/u, "")) || "vault";
   }
   return uniqueDisplayName(`${stem}${suffix}`, existing);
-}
-
-/** Filename suggestion, with ` N` when a vault already has that name. */
-export function suggestedImportDisplayName(
-  filename: string,
-  existingDisplayNames: readonly string[] = [],
-): string {
-  return uniqueDisplayName(
-    importDisplayNameFromFilename(filename).displayName,
-    existingDisplayNames,
-  );
 }
 
 export function validateDisplayName(name: string): DisplayNameValidationCode | null {

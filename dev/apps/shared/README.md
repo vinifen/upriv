@@ -65,5 +65,5 @@ cd dev/apps/desktop && npm ci
 ## Desktop-only (not here)
 
 - React components, modals, RN shadow objects
-- Tailwind class maps (`logLevelClass`, `vaultStatusRowClass`)
+- Tailwind class maps (`logLevelClass`, `vaultToneRowClass`)
 - Browser download (`downloadZip`), desktop RPC

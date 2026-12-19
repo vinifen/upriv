@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { kdfChoiceFromCost, type KdfChoice } from "@upriv/shared";
 import { KdfCostFields, VaultSettingsKdfSection } from "@/components/settings";
 
@@ -45,6 +45,16 @@ function input(label: string): HTMLInputElement {
 const MEMORY = "modal.settings.field.kdf.memory";
 const PASSES = "modal.settings.field.kdf.passes";
 
+beforeAll(() => {
+  window.matchMedia = vi
+    .fn()
+    .mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  // jsdom lays nothing out: without a box in the viewport, the Select popover
+  // reads its trigger as scrolled away and closes.
+  HTMLElement.prototype.getBoundingClientRect = () =>
+    ({ top: 100, left: 100, right: 200, bottom: 130, width: 100, height: 30 }) as DOMRect;
+});
+
 afterEach(cleanup);
 
 describe("KdfCostFields", () => {
@@ -69,16 +79,53 @@ describe("KdfCostFields", () => {
       expect(field.className).toContain("min-w-0");
       expect(field.className).not.toContain("max-w-");
     }
-    const unit = within(group(MEMORY)).getByText("modal.settings.kdf.unit_mib");
-    expect(unit.parentElement).toBe(memoryInput.parentElement);
-    expect(unit.parentElement?.className).toContain("flex");
-    expect(unit.className).toContain("shrink-0");
+    const unit = within(group(MEMORY)).getByRole("combobox");
+    expect(memoryInput.parentElement?.contains(unit)).toBe(true);
+    expect(unit.textContent).toContain("modal.settings.kdf.unit_mib");
   });
 
   it("chooses a radio, keeping what Another's input holds", () => {
     const changes = show();
     fireEvent.click(radios(MEMORY)[2]);
-    expect(changes.at(-1)?.memory).toEqual({ radio: 1024, text: "512", last: 512 });
+    expect(changes.at(-1)?.memory).toEqual({ radio: 1024, text: "512", last: 512, unit: "auto" });
+  });
+
+  it("reads the number in the unit chosen, keeping it, and holds it to the limits once both are left", () => {
+    const changes = show(kdfChoiceFromCost({ memoryMib: 2048, passes: 8 }));
+    const memory = input(MEMORY);
+    const unit = within(group(MEMORY)).getByRole("combobox");
+    expect(screen.getByText("modal.settings.option.kdf.memory_other_desc")).toBeTruthy();
+
+    // Auto reads 16 as GiB, over the maximum.
+    fireEvent.change(memory, { target: { value: "16" } });
+    expect(unit.textContent).toContain("modal.settings.kdf.unit_gib");
+    // Focus moving from the input to its unit select applies no limit yet.
+    fireEvent.blur(memory, { relatedTarget: unit });
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "16", last: 2048, unit: "auto" });
+
+    fireEvent.click(unit);
+    fireEvent.click(screen.getByRole("option", { name: "modal.settings.kdf.unit_mib" }));
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "16", last: 2048, unit: "MiB" });
+    expect(memory.value).toBe("16");
+    expect(unit.textContent).toContain("modal.settings.kdf.unit_mib");
+    expect(
+      screen.getByText('modal.settings.kdf.read.memory_under_mib{"value":"16","mib":"32"}'),
+    ).toBeTruthy();
+    // Auto's rule is no longer the one that reads the number.
+    expect(screen.queryByText("modal.settings.option.kdf.memory_other_desc")).toBeNull();
+
+    fireEvent.blur(unit, { relatedTarget: null });
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "32", last: 32, unit: "MiB" });
+  });
+
+  it("writes a limit in GiB when GiB is chosen", () => {
+    const changes = show(kdfChoiceFromCost({ memoryMib: 2048, passes: 8 }));
+    const memory = input(MEMORY);
+    fireEvent.click(within(group(MEMORY)).getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "modal.settings.kdf.unit_gib" }));
+    fireEvent.change(memory, { target: { value: "0" } });
+    fireEvent.blur(memory, { relatedTarget: null });
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "0.03125", last: 32, unit: "GiB" });
   });
 
   it("reads what is typed in Another, says how, and holds it to the limits when left", () => {
@@ -87,11 +134,13 @@ describe("KdfCostFields", () => {
     expect(memory.matches(":disabled")).toBe(false);
 
     fireEvent.change(memory, { target: { value: "1,5 GiB" } });
-    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "1,5", last: 2048 });
+    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "1,5", last: 2048, unit: "auto" });
     expect(
       screen.getByText('modal.settings.kdf.read.memory_gib_exact{"value":"1.5","mib":"1536"}'),
     ).toBeTruthy();
-    expect(within(group(MEMORY)).getByText("modal.settings.kdf.unit_gib")).toBeTruthy();
+    expect(within(group(MEMORY)).getByRole("combobox").textContent).toContain(
+      "modal.settings.kdf.unit_gib",
+    );
 
     fireEvent.change(memory, { target: { value: "16" } });
     expect(
@@ -100,7 +149,12 @@ describe("KdfCostFields", () => {
       ),
     ).toBeTruthy();
     fireEvent.blur(memory);
-    expect(changes.at(-1)?.memory).toEqual({ radio: null, text: "8192", last: 8192 });
+    expect(changes.at(-1)?.memory).toEqual({
+      radio: null,
+      text: "8192",
+      last: 8192,
+      unit: "auto",
+    });
     expect(memory.value).toBe("8192");
   });
 

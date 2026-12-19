@@ -36,7 +36,7 @@ use crate::session::{job_status, Job};
 use super::backup::vault_id_log_field;
 use super::export_folder::PART_SUFFIX;
 use super::open_close::delete_failed_import;
-use super::partial::{discard_partial, is_wiping, wipe_partial_behind, PartialWork};
+use super::partial::{discard_partial, is_leaving, wipe_partial_behind, PartialWork};
 use super::persistence::persistence_path;
 
 /// Marker file placed inside a new vault directory while a create or store
@@ -45,7 +45,7 @@ use super::persistence::persistence_path;
 /// treated as an unfinished create or deleted by the launch sweep.
 const CREATING_MARKER_FILE: &str = ".upriv-creating";
 
-fn creating_marker_path(vault_dir: &Path) -> PathBuf {
+pub(super) fn creating_marker_path(vault_dir: &Path) -> PathBuf {
     vault_dir.join(CREATING_MARKER_FILE)
 }
 
@@ -117,7 +117,7 @@ pub(super) fn forget_file(root: &DataFolder, record: &UnfinishedFileRecord) {
 /// Mark the new vault folder `vault_dir` and record `vault_id` before a create
 /// or store copy writes its store: the vault is not whole until the create or
 /// copy lands and drops both the marker and the record.
-pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<()> {
+pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path) -> Result<String> {
     let token = Uuid::new_v4().simple().to_string();
     let marker = creating_marker_path(vault_dir);
     crate::host_fs::write(&marker, token.as_bytes())?;
@@ -125,7 +125,7 @@ pub(super) fn record_import(root: &DataFolder, vault_id: &str, vault_dir: &Path)
         let _ = crate::host_fs::remove_file(&marker);
         return Err(error);
     }
-    Ok(())
+    Ok(token)
 }
 
 /// The vault is whole, or gone. Drops the creating marker (if still present as
@@ -261,6 +261,23 @@ fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
             continue;
         }
         let fields: Vec<_> = vault_id_log_field(&vault_id).into_iter().collect();
+        if has_matching_creating_marker(&vault_dir, &record.token) {
+            // Never discard the recovery record when the two locations
+            // disagree about completion. A later sweep can retry safely.
+            if !vault_has_persistence(&vault_dir) && vault_has_backups(&vault_dir) {
+                continue;
+            }
+            // Persistence commits the store. A crash may still have left
+            // the backups beside their destination, or their marker inside it.
+            if super::carried_backups::recover_staged(root, &vault_id, &record.token).is_err() {
+                log_event(
+                    LogLevel::Warn,
+                    "vault_import_unfinished_recovery_failed",
+                    &fields,
+                );
+                continue;
+            }
+        }
         if !vault_dir.host_exists() {
             let _ = remove_unfinished_create(root, &vault_id);
             continue;
@@ -317,7 +334,7 @@ fn sweep_files(root: &DataFolder) -> Result<bool> {
             continue;
         };
         let path = Path::new(&expanded);
-        if !path.is_absolute() || is_wiping(path) || record.tree != tree_uri_of(path) {
+        if !path.is_absolute() || is_leaving(path) || record.tree != tree_uri_of(path) {
             continue;
         }
         if !record.owns(path) {
@@ -408,7 +425,7 @@ mod tests {
         std::fs::rename(&path, tmp.path().join("moved")).unwrap();
         crate::host_fs::write(&path, b"replacement").unwrap();
         sweep_unfinished(&root).unwrap();
-        crate::vault::wait_for_partial_wipes();
+        crate::vault::wait_for_partials();
         assert_eq!(crate::host_fs::read(&path).unwrap(), b"replacement");
         assert_eq!(unfinished_files_here(&root).unwrap(), vec![original]);
     }
@@ -428,7 +445,7 @@ mod tests {
 
         assert_eq!(sweep_unfinished(&root).unwrap(), SweepOutcome::default());
         // The sweep answers at once; the wipe forgets the record when done.
-        crate::vault::wait_for_partial_wipes();
+        crate::vault::wait_for_partials();
         assert!(!partial.host_exists());
         #[cfg(unix)]
         assert_ne!(kept.read(), b"readable");
@@ -455,7 +472,7 @@ mod tests {
         crate::host_fs::write(root.state_path(), body.to_string().as_bytes()).unwrap();
 
         assert_eq!(sweep_unfinished(&root).unwrap(), SweepOutcome::default());
-        crate::vault::wait_for_partial_wipes();
+        crate::vault::wait_for_partials();
         assert_eq!(crate::host_fs::read(&partial).unwrap(), b"readable");
     }
 
@@ -598,20 +615,96 @@ mode = "encrypted"
     }
 
     #[test]
+    fn a_blocked_staging_cleanup_keeps_the_record_for_retry() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let dir = cut_off_create(&root);
+        let staging = super::super::carried_backups::staging_dir(&root, "notes").unwrap();
+        crate::host_fs::create_dir_all_private(root.backups_container()).unwrap();
+        crate::host_fs::write(&staging, b"unrelated").unwrap();
+        assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
+        assert!(dir.host_is_dir());
+        crate::host_fs::remove_file(staging).unwrap();
+        assert_eq!(
+            sweep_unfinished(&root).unwrap().removed_vaults,
+            vec!["notes"]
+        );
+    }
+
+    #[test]
     fn a_sweep_deletes_the_vault_a_crash_cut_off_mid_import() {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = cut_off_create(&root);
         assert!(dir.host_is_dir());
+        // The backups its copy staged, which never joined a vault.
+        let staging = super::super::carried_backups::staging_dir(&root, "notes").unwrap();
+        crate::host_fs::create_dir_all_private(&staging).unwrap();
+        let token = crate::host_fs::read(creating_marker_path(&dir)).unwrap();
+        crate::host_fs::write(creating_marker_path(&staging), token).unwrap();
+        crate::host_fs::write(staging.join("a.zip"), b"staged").unwrap();
 
         assert_eq!(
             sweep_unfinished(&root).unwrap().removed_vaults,
             vec!["notes"]
         );
         assert!(!dir.host_exists());
+        assert!(!staging.host_exists());
         assert!(load_runtime_state(&root)
             .unwrap()
             .unfinished_creates
             .is_empty());
+    }
+
+    #[test]
+    fn staging_cleanup_requires_both_markers_to_match_the_record() {
+        for replace_vault_marker in [true, false] {
+            let (_tmp, root) = data_folder_with(&[]);
+            let dir = cut_off_create(&root);
+            let staging = super::super::carried_backups::staging_dir(&root, "notes").unwrap();
+            crate::host_fs::create_dir_all_private(&staging).unwrap();
+            let token = crate::host_fs::read(creating_marker_path(&dir)).unwrap();
+            crate::host_fs::write(creating_marker_path(&staging), token).unwrap();
+            let other = if replace_vault_marker { &dir } else { &staging };
+            crate::host_fs::write(creating_marker_path(other), b"different").unwrap();
+            crate::host_fs::write(staging.join("unrelated"), b"keep").unwrap();
+            sweep_unfinished(&root).unwrap();
+            assert_eq!(
+                crate::host_fs::read(staging.join("unrelated")).unwrap(),
+                b"keep"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sweep_finishes_publication_on_either_side_of_the_backup_rename() {
+        for renamed in [false, true] {
+            let (_tmp, root) = data_folder_with(&[]);
+            create_notes(&root);
+            let dir = root.vault_dir("notes").unwrap();
+            let token = record_import(&root, "notes", &dir).unwrap();
+            let staging = super::super::carried_backups::staging_dir(&root, "notes").unwrap();
+            let target = root.backups_dir("notes").unwrap();
+            crate::host_fs::create_dir_all_private(&staging).unwrap();
+            crate::host_fs::write(creating_marker_path(&staging), token.as_bytes()).unwrap();
+            crate::host_fs::write(staging.join("a.zip"), b"staged").unwrap();
+            if renamed {
+                crate::host_fs::rename_no_replace(&staging, &target).unwrap();
+            }
+            for _ in 0..2 {
+                assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
+                assert!(persistence_path(&dir).host_is_file());
+                assert_eq!(
+                    crate::host_fs::read(target.join("a.zip")).unwrap(),
+                    b"staged"
+                );
+                assert!(!creating_marker_path(&dir).host_exists());
+                assert!(!creating_marker_path(&target).host_exists());
+                assert!(!staging.host_exists());
+                assert!(load_runtime_state(&root)
+                    .unwrap()
+                    .unfinished_creates
+                    .is_empty());
+            }
+        }
     }
 
     #[test]
@@ -918,6 +1011,12 @@ mode = "encrypted"
 
         assert!(sweep_unfinished(&root).unwrap().removed_vaults.is_empty());
         assert!(dir.host_is_dir());
+        assert!(has_creating_marker(&dir));
+        assert_eq!(
+            load_runtime_state(&root).unwrap().unfinished_creates.len(),
+            1
+        );
+        assert!(backups.join("backup.zip").host_is_file());
     }
 
     #[cfg(unix)]

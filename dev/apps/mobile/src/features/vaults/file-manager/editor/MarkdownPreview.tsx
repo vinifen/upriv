@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useContext,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -8,11 +9,12 @@ import {
   type ForwardedRef,
   type ReactNode,
 } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { VaultLinkContext } from "../workspace/VaultLinkContext";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   activeOutlineIndex,
   MARKDOWN_COPY_DOUBLE_TAP_MS,
-  markdownLinkHref,
+  markdownInlineText,
   previewSearchMatches,
   SECRET_FENCE_MASK,
   toggleMarkdownTask,
@@ -683,6 +685,7 @@ function Inline({
   copyKey: string;
   actions: PreviewActions;
 }) {
+  const openLink = useContext(VaultLinkContext);
   const { colors } = actions;
   switch (node.type) {
     case "text":
@@ -711,7 +714,7 @@ function Inline({
       return (
         <Text
           key={copyKey}
-          onPress={() => openLink(node.href)}
+          onPress={() => openLink(node.href, markdownInlineText(node.children))}
           style={{ color: colors.accent, textDecorationLine: "underline" }}
         >
           <Inlines nodes={node.children} actions={actions} keyPrefix={`${copyKey}-a`} />
@@ -769,12 +772,6 @@ function Inline({
     default:
       return null;
   }
-}
-
-function openLink(href: string) {
-  const allowed = markdownLinkHref(href);
-  if (!allowed) return;
-  void Linking.openURL(allowed).catch(() => undefined);
 }
 
 const styles = StyleSheet.create({

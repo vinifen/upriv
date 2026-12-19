@@ -53,10 +53,10 @@ describe("insufficientRam", () => {
 describe("the message with sizes", () => {
   it("names the memory needed and what is free", () => {
     expect(insufficientRamText(short, t)).toBe(
-      "Unlocking this vault takes 320.0 MB of free memory, and 200.0 MB is free now. Close other programs and try again.",
+      "Unlocking this vault takes 320.0 MiB of free memory, and 200.0 MiB is free now. Close other programs and try again.",
     );
     expect(insufficientRamText(unread, t)).toBe(
-      "Unlocking this vault takes 320.0 MB of free memory, and this device could not give it. Close other programs and try again.",
+      "Unlocking this vault takes 320.0 MiB of free memory, and this device could not give it. Close other programs and try again.",
     );
   });
 
@@ -72,11 +72,11 @@ describe("the message with sizes", () => {
 
   it("says a .7z import needs the memory, which the person does not choose", () => {
     expect(insufficientRamText(importShort, t, { lower: true })).toBe(
-      "Importing this .7z takes 96.0 MB of free memory, and 40.0 MB is free now. Close other programs and try again.",
+      "Importing this .7z takes 96.0 MiB of free memory, and 40.0 MiB is free now. Close other programs and try again.",
     );
     expect(insufficientRamMessage(importUnread)).toEqual({
       key: "error.insufficient_ram_import_unread",
-      params: { needed: "96.0 MB" },
+      params: { needed: "96.0 MiB" },
     });
   });
 
@@ -90,7 +90,7 @@ describe("sizedErrorMessage", () => {
   it("gives a refusal for lack of RAM its sizes, and any other error its key", () => {
     expect(sizedErrorMessage(short, "error.insufficient_ram")).toEqual({
       key: "error.insufficient_ram_free",
-      params: { needed: "320.0 MB", available: "200.0 MB" },
+      params: { needed: "320.0 MiB", available: "200.0 MiB" },
     });
     expect(sizedErrorMessage(unread, "error.insufficient_ram", { lower: true }).key).toBe(
       "error.insufficient_ram_unread_lower",

@@ -1,17 +1,11 @@
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import {
-  vaultRowControls,
-  resolveVaultListStatus,
-  isVaultDeleteUnfinished,
-  isVaultOpenResumeTarget,
   vaultDisplayLetters,
   vaultLastAccessedLabel,
-  vaultRowButtonRole,
   vaultRowButtonTwoStep,
-  vaultRowClick,
   vaultRowClickLabelKey,
+  vaultRowPresentation,
   vaultRowWorkClock,
-  vaultStatusLabelKey,
   VAULT_ROW_DENSITY,
   type PlainRecordForget,
   type VaultListItem,
@@ -26,7 +20,7 @@ import { claimRowArmTouch } from "@/hooks/useRowArmingDismiss";
 import { useTheme } from "@/theme";
 import { radii, spacing, vaultRowBoxShadow } from "@/theme/tokens";
 import { useVaultRowChrome } from "@/hooks/useVaultRowChrome";
-import { vaultStatusIconColors, vaultStatusRowSurface } from "@/theme/vault-status";
+import { vaultToneIconColors, vaultToneRowSurface } from "@/theme/vault-status";
 import { DropOverRing } from "./DropOverRing";
 import { VaultDragHandle } from "./VaultDragHandle";
 import { VaultHiddenIndicator } from "./VaultHiddenIndicator";
@@ -124,8 +118,8 @@ export function VaultRow({
   const { t, locale } = useTranslation();
   const { colors, typography, theme } = useTheme();
   const { settings: appSettings } = useAppSettingsContext();
-  const status = resolveVaultListStatus(vault, pipelineListStatus);
-  const statusLabelKey = vaultStatusLabelKey(status, vault.id, pipelineListStatus, vault);
+  const { tone, labelKey, work, controls, role, click, resumeUnlock, armingKey } =
+    vaultRowPresentation(vault, pipelineListStatus);
   const isLastOpened = appSettings.app.last_opened_vault.trim() === vault.id;
   const density = VAULT_ROW_DENSITY[viewMode === "blocks" ? "default" : viewMode];
   const blockTitleSize = VAULT_ROW_DENSITY.blocks.titleSize;
@@ -137,21 +131,11 @@ export function VaultRow({
   const lastAccessedLabel = t("vault.last_accessed", { when: lastAccessedWhen });
   const lastAccessedText =
     variant === "block" || comfortable ? lastAccessedLabel : lastAccessedWhen;
-  const work = pipelineListStatus.rowWork?.[vault.id] ?? null;
-  const controls = vaultRowControls(vault, pipelineListStatus);
-  const role = vaultRowButtonRole(
-    status,
-    work,
-    isVaultDeleteUnfinished(vault, pipelineListStatus),
-    controls.tooNew,
-  );
-  const arming = useRowArming(vault.id, role, vaultRowButtonTwoStep(role, appSettings.ui));
+  const arming = useRowArming(vault.id, armingKey, vaultRowButtonTwoStep(role, appSettings.ui));
   const claimTouch = () => claimRowArmTouch(vault.id);
-  const resumeOpen = isVaultOpenResumeTarget(status, vault.id, pipelineListStatus);
-  const rowClick = vaultRowClick(status, vault.id, pipelineListStatus, controls.tooNew);
   const activateRow = () => {
-    if (isDragging || rowClick === null) return;
-    switch (rowClick) {
+    if (isDragging || click === null) return;
+    switch (click) {
       case "file_manager":
         onOpenFileManager(vault);
         return;
@@ -187,7 +171,7 @@ export function VaultRow({
         return;
     }
   };
-  const rowLabelKey = vaultRowClickLabelKey(rowClick);
+  const rowLabelKey = vaultRowClickLabelKey(click);
   // The work's elapsed time takes the last-accessed text's place.
   const lastAccessedOrElapsed = (
     <ElapsedTime
@@ -202,7 +186,7 @@ export function VaultRow({
   );
   const showGrip = dragEnabled;
   const gripDisabled = controls.dragBlocked;
-  const iconTone = vaultStatusIconColors(status, colors);
+  const iconTone = vaultToneIconColors(tone, colors);
   const letters = vaultDisplayLetters(vault.displayName);
   const avatarSize = variant === "block" ? 36 : density.icon;
   const avatarLetters = variant === "block" ? 13 : density.iconLetters;
@@ -273,7 +257,7 @@ export function VaultRow({
         </View>
       </View>
       <View style={styles.metaRow}>
-        <VaultStatusBadge status={status} labelKey={statusLabelKey} />
+        <VaultStatusBadge tone={tone} labelKey={labelKey} />
         <View style={styles.metaWhen} accessible accessibilityLabel={lastAccessedLabel}>
           {!comfortable ? <Icon name="clock" size={12} color={colors.onSurfaceVariant} /> : null}
           {lastAccessedOrElapsed}
@@ -305,7 +289,7 @@ export function VaultRow({
         </View>
       </View>
       <View style={styles.blockMetaRow}>
-        <VaultStatusBadge status={status} labelKey={statusLabelKey} />
+        <VaultStatusBadge tone={tone} labelKey={labelKey} />
         <View style={styles.metaWhen} accessible accessibilityLabel={lastAccessedLabel}>
           {lastAccessedOrElapsed}
         </View>
@@ -321,13 +305,13 @@ export function VaultRow({
   const lockButton = (layout: "inline" | "block") => (
     <View onTouchStart={claimTouch} style={layout === "block" ? styles.blockLock : null}>
       <VaultLockButton
-        status={status}
+        statusLabelKey={labelKey}
         role={role}
         armed={arming.armed}
         press={arming.press}
         layout={layout}
         appearance={layout === "block" || comfortable ? "label" : "icon"}
-        resumeUnlock={resumeOpen}
+        resumeUnlock={resumeUnlock}
         onLock={() => onLock(vault)}
         onUnlock={() => onUnlock(vault)}
         onStop={() => onStopWork(vault)}
@@ -356,7 +340,7 @@ export function VaultRow({
         style={[
           styles.blockCard,
           { boxShadow: vaultRowBoxShadow(theme) },
-          vaultStatusRowSurface(status, colors),
+          vaultToneRowSurface(tone, colors),
           isDragging ? { opacity: 0.45 } : null,
         ]}
       >
@@ -396,7 +380,7 @@ export function VaultRow({
           paddingLeft: showGrip ? Math.max(density.paddingX - 8, spacing.sm) : density.paddingX,
           boxShadow: vaultRowBoxShadow(theme),
         },
-        vaultStatusRowSurface(status, colors),
+        vaultToneRowSurface(tone, colors),
         isDragging ? { opacity: 0.45 } : null,
       ]}
     >

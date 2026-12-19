@@ -658,6 +658,12 @@ function GeneralFields({
         onValueChange={(lifecycle_confirm_close_now) => onChange({ lifecycle_confirm_close_now })}
       />
       <SwitchRow
+        label={t("modal.app_settings.field.lifecycle_confirm_quit_now")}
+        hint={t("modal.app_settings.field.lifecycle_confirm_quit_now_help_phone")}
+        value={config.lifecycle_confirm_quit_now}
+        onValueChange={(lifecycle_confirm_quit_now) => onChange({ lifecycle_confirm_quit_now })}
+      />
+      <SwitchRow
         label={t("modal.app_settings.field.lifecycle_confirm_stop")}
         hint={t("modal.app_settings.field.lifecycle_confirm_stop_help")}
         value={config.lifecycle_confirm_stop}
@@ -704,6 +710,12 @@ function VaultListFields({
         onValueChange={(vault_list_show_search_button) =>
           onChange({ vault_list_show_search_button })
         }
+      />
+      <SwitchRow
+        label={t("modal.app_settings.field.vault_list_keep_search")}
+        value={config.vault_list_keep_search}
+        onValueChange={(vault_list_keep_search) => onChange({ vault_list_keep_search })}
+        hint={t("modal.app_settings.field.vault_list_keep_search_help")}
       />
       <SwitchRow
         label={t("modal.app_settings.field.vault_list_show_sort_button")}

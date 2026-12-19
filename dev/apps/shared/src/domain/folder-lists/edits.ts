@@ -1,5 +1,4 @@
 import type { DeviceSystem } from "../device";
-import { folderPathIssue, sameFolderPath } from "./paths";
 import {
   ROW_NAME_MAX_CHARS,
   type DeviceGroup,
@@ -56,22 +55,47 @@ export function hasOtherDevices<F extends string>(
   return Object.keys(groups).some((id) => id !== hereId);
 }
 
-/** The other devices' groups, by system, reserved number, then ID. */
+/** Another device's card: its group, or its saved group while Remove device marks it. */
+export interface OtherGroup<F extends string> {
+  id: DeviceId;
+  group: DeviceGroup<F>;
+  /** Remove device marked it: Save drops this list's setting for it. */
+  removed: boolean;
+}
+
+/**
+ * The other devices of the draft, with every saved one the draft removed, by
+ * system, reserved number, then ID, so a marked card keeps its place.
+ */
 export function otherGroups<F extends string>(
   groups: DeviceGroups<F>,
+  saved: DeviceGroups<F>,
   hereId: DeviceId | null,
   labels: import("../device").DeviceRegistry = {},
-): Array<[DeviceId, DeviceGroup<F>]> {
+): OtherGroup<F>[] {
   const order = (id: string, system: DeviceSystem) =>
     labels[id]?.system === system ? labels[id].number : Infinity;
-  return Object.entries(groups)
-    .filter(([id]) => id !== hereId)
-    .sort(
-      ([aId, a], [bId, b]) =>
-        a.system.localeCompare(b.system) ||
-        order(aId, a.system) - order(bId, b.system) ||
-        aId.localeCompare(bId),
-    );
+  const removed = removedGroups(saved, groups, hereId);
+  return [
+    ...Object.entries(groups)
+      .filter(([id]) => id !== hereId)
+      .map(([id, group]) => ({ id, group, removed: false })),
+    ...removed.map((id) => ({ id, group: saved[id], removed: true })),
+  ].sort(
+    (a, b) =>
+      a.group.system.localeCompare(b.group.system) ||
+      order(a.id, a.group.system) - order(b.id, b.group.system) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
+/** Saved groups of other devices that the draft removed. */
+export function removedGroups<F extends string>(
+  saved: DeviceGroups<F>,
+  draft: DeviceGroups<F>,
+  hereId: DeviceId | null,
+): DeviceId[] {
+  return Object.keys(saved).filter((id) => id !== hereId && !draft[id]);
 }
 
 /** Rows, or a selection other than the list's default: what a group is made for. */
@@ -357,7 +381,9 @@ export function selectHere<F extends string>(
 /**
  * Remove device: drop another device's group, its rows and its selection.
  * Only this list's setting goes; that device keeps working with the list's
- * default. The current device's group is never removed here.
+ * default. A saved group stays marked until Save (`otherGroups`), and Undo
+ * brings it back (`restoreGroup`); one made in this draft just goes. The
+ * current device's group is never removed here.
  */
 export function removeGroup<F extends string>(
   groups: DeviceGroups<F>,
@@ -368,83 +394,12 @@ export function removeGroup<F extends string>(
   return next;
 }
 
-/** Why a row of another device cannot be copied here. */
-export type CopyRefusal =
-  /** Nothing copies into a phone: its rows are picked, so they hold a grant. */
-  | "phone_here"
-  /** A phone's row holds that phone's grant. */
-  | "phone_row"
-  /** The path is not one this device can hold. */
-  | "not_valid_here"
-  | "already_here";
-
-function isPhone(system: DeviceSystem): boolean {
-  return system === "android" || system === "ios";
-}
-
-/** Why `row` of `from` cannot be copied into this device's group, or `null`. */
-export function copyRefusal<F extends string>(
+/** Undo of Remove device: the group comes back as it was saved. */
+export function restoreGroup<F extends string>(
   groups: DeviceGroups<F>,
-  from: DeviceGroup<F>,
-  row: FolderRow,
-  here: HereDevice,
-  policy: FolderListPolicy<F>,
-): CopyRefusal | null {
-  if (isPhone(here.system)) return "phone_here";
-  if (isPhone(from.system)) return "phone_row";
-  if (folderPathIssue(here.system, policy.kind, row.path)) return "not_valid_here";
-  const mine = groupHere(groups, here, policy);
-  if (mine.rows.some((own) => sameFolderPath(here.system, own.path, row.path))) {
-    return "already_here";
-  }
-  return null;
-}
-
-/** Copy one row of another device here, keeping its name, and select it. */
-export function copyRow<F extends string>(
-  groups: DeviceGroups<F>,
-  fromId: DeviceId,
-  number: number,
-  here: HereDevice,
-  policy: FolderListPolicy<F>,
+  saved: DeviceGroups<F>,
+  id: DeviceId,
 ): DeviceGroups<F> {
-  const from = groups[fromId];
-  const row = from?.rows.find((candidate) => candidate.number === number);
-  if (!from || !row || copyRefusal(groups, from, row, here, policy)) return groups;
-  return addRow(groups, here, policy, row.path, row.name).groups;
-}
-
-/**
- * Copy every row of another device that can be copied, and select what that
- * device selected, a fixed choice included. A path already here is not
- * copied again; a selection of it selects the row already here.
- */
-export function copyAll<F extends string>(
-  groups: DeviceGroups<F>,
-  fromId: DeviceId,
-  here: HereDevice,
-  policy: FolderListPolicy<F>,
-): DeviceGroups<F> {
-  const from = groups[fromId];
-  if (!from) return groups;
-  let next = groups;
-  let selected: Selection<F> | null = typeof from.selected === "number" ? null : from.selected;
-  for (const row of from.rows) {
-    const refusal = copyRefusal(next, from, row, here, policy);
-    if (refusal === "already_here" && from.selected === row.number) {
-      const own = groupHere(next, here, policy).rows.find((candidate) =>
-        sameFolderPath(here.system, candidate.path, row.path),
-      );
-      selected = own?.number ?? null;
-    }
-    if (refusal) continue;
-    const added = addRow(next, here, policy, row.path, row.name);
-    next = added.groups;
-    if (from.selected === row.number) selected = added.number;
-  }
-  if (selected === null || (selected === "none" && !policy.allowsNothing)) {
-    if (next === groups) return groups;
-    selected = groupHere(groups, here, policy).selected;
-  }
-  return selectHere(next, here, policy, selected);
+  const group = saved[id];
+  return group && !groups[id] ? { ...groups, [id]: group } : groups;
 }

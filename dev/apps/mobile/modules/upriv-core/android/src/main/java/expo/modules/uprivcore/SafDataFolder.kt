@@ -116,6 +116,7 @@ internal object SafDataFolder {
     }
   }
 
+  /** Whether a persisted read/write grant covers the tree of `treeUri`. */
   fun hasGrant(context: Context, treeUri: String): Boolean =
     context.contentResolver.persistedUriPermissions.any {
       it.isReadPermission && it.isWritePermission && sameTreeUri(it.uri.toString(), treeUri)

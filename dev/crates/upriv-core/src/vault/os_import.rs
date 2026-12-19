@@ -787,6 +787,8 @@ pub(super) fn ingest_planned(
         if let Err(error) = streamed.end {
             if matches!(error, UprivError::JobStopped) {
                 cancelled = true;
+            } else if !matches!(error, UprivError::ImportSourceGone) {
+                return job.import_write(Err(error));
             } else if real.is_none() {
                 real = Some(error);
             }
@@ -823,7 +825,7 @@ pub(super) fn ingest_planned(
             stopped: true,
         });
     }
-    fs_seal_staged_imports(root, vault_id)?;
+    job.import_write(fs_seal_staged_imports(root, vault_id))?;
     Ok(Ingested {
         unreadable: unreadable_lines(planned, &retried.lost),
         stopped: false,
@@ -863,7 +865,7 @@ fn try_again(
         match ingest_file(root, vault_id, planned, &planned.files[index], job) {
             Ok(None) => {
                 imported += 1;
-                fs_seal_staged_wave(root, vault_id)?;
+                job.import_write(fs_seal_staged_wave(root, vault_id))?;
             }
             Ok(Some(reason)) => {
                 lost.push((index, reason));
@@ -871,6 +873,9 @@ fn try_again(
                 note_left_out(job);
             }
             Err(error) => {
+                if !matches!(error, UprivError::JobStopped | UprivError::ImportSourceGone) {
+                    return job.import_write(Err(error));
+                }
                 if is_quitting() {
                     return Err(UprivError::JobStopped);
                 }
@@ -903,7 +908,7 @@ fn make_folders(root: &DataFolder, vault_id: &str, planned: &PlannedOs, job: &Jo
     for folder in top.iter().chain(&planned.folders) {
         job.ensure_running()?;
         fs_ensure_folder_path_staged(root, vault_id, &planned.target(folder), &mut made)?;
-        fs_seal_staged_wave(root, vault_id)?;
+        job.import_write(fs_seal_staged_wave(root, vault_id))?;
     }
     Ok(())
 }
@@ -1011,19 +1016,20 @@ fn ingest_file(
     let reason = match open_source(&file.source) {
         Ok(source) => {
             let mut reader = SourceReader {
-                inner: source,
+                inner: job.progress_reader(source),
                 failed: None,
             };
             let written = fs_write_staged(
                 root,
                 vault_id,
                 &format!("/{}", planned.target(&file.logical)),
-                &mut job.progress_reader(&mut reader),
+                &mut reader,
                 file.size,
             );
             match reader.failed {
+                Some(_) if job.is_stopped() => return Err(UprivError::JobStopped),
                 Some(reason) => reason,
-                None => return written.map(|_| None),
+                None => return job.import_write(written).map(|_| None),
             }
         }
         Err(reason) => reason,
@@ -1270,6 +1276,10 @@ pub fn ingest_import_reader(
             job.progress_reader(reader),
         )
         .map(|(path, _)| path)
+        .or_else(|error| match error {
+            UprivError::ImportSourceUnreadable { .. } => Err(error),
+            _ => job.import_write(Err(error)),
+        })
     })
 }
 

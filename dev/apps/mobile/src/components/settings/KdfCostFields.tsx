@@ -1,113 +1,125 @@
 import { useRef } from "react";
-import { StyleSheet, Text, type TextInput, View } from "react-native";
+import { StyleSheet, type TextInput, View } from "react-native";
 import {
   fieldFromValue,
   KDF_MEMORY_OTHER_START,
   KDF_MEMORY_RADIO_META,
   KDF_MEMORY_RADIOS,
+  KDF_MEMORY_UNIT_CHOICES,
+  KDF_MEMORY_UNIT_LABEL,
   KDF_PASSES_OTHER_START,
   KDF_PASSES_RADIO_META,
   KDF_PASSES_RADIOS,
   leaveMemoryField,
   leavePassesField,
   memoryLine,
-  memoryOfField,
+  memoryOfInput,
   memoryRange,
+  memoryUnitShown,
   passesLine,
-  passesOfField,
+  passesOfInput,
   passesRange,
-  readMemoryInput,
   typeMemory,
   typePasses,
   type KdfChoice,
   type KdfField,
+  type KdfMemoryField,
+  type KdfMemoryUnitChoice,
   type KdfRadioMeta,
   type KdfRange,
   type KdfText,
 } from "@upriv/shared";
 import { useTranslation, type I18nKey } from "@/i18n";
-import { useTheme } from "@/theme";
 import { spacing } from "@/theme/tokens";
+import { Select } from "../ui/Select";
 import { PolicyRadioOption } from "./PolicyRadioOption";
 import { FieldHint, FieldLabel, RadioGroup, ThemedInput } from "./settingsFields";
 
 /** What sets one effort field apart (desktop `KdfCostFields` parity). */
-interface EffortSpec {
+interface EffortSpec<F extends KdfField> {
   radios: readonly number[];
   meta: Record<number, KdfRadioMeta>;
-  /** What Another's input holds while nothing is known. */
-  otherStart: number;
+  /** What the field shows while nothing is known: Another holding its start. */
+  blank: F;
   label: I18nKey;
   hint?: I18nKey;
   otherTitle: I18nKey;
-  otherDesc: I18nKey;
+  /** Another's description, which says how its input reads; none when the field says it. */
+  otherDesc: (field: F) => I18nKey | undefined;
   keyboardType: "decimal-pad" | "number-pad";
-  type: (field: KdfField, text: string) => KdfField;
-  leave: (field: KdfField) => KdfField;
-  line: (field: KdfField, locale: string) => KdfText;
-  range: (field: KdfField, locale: string) => KdfRange;
-  /** The unit beside the input, read from its number; `null` for none. */
-  unit: (field: KdfField) => I18nKey | null;
+  type: (field: F, text: string) => F;
+  leave: (field: F) => F;
+  line: (field: F, locale: string) => KdfText;
+  range: (field: F, locale: string) => KdfRange;
+  /** The unit select beside Another's input, for a field that has one. */
+  unit?: {
+    shown: (field: F) => KdfMemoryUnitChoice;
+    chosen: (field: F) => KdfMemoryUnitChoice;
+    choose: (field: F, unit: KdfMemoryUnitChoice) => F;
+  };
 }
 
-const MEMORY: EffortSpec = {
+const MEMORY: EffortSpec<KdfMemoryField> = {
   radios: KDF_MEMORY_RADIOS,
   meta: KDF_MEMORY_RADIO_META,
-  otherStart: KDF_MEMORY_OTHER_START,
+  blank: { ...fieldFromValue(KDF_MEMORY_OTHER_START, [], KDF_MEMORY_OTHER_START), unit: "auto" },
   label: "modal.settings.field.kdf.memory",
   otherTitle: "modal.settings.option.kdf.memory_other",
-  otherDesc: "modal.settings.option.kdf.memory_other_desc",
+  otherDesc: (field) =>
+    field.unit === "auto" ? "modal.settings.option.kdf.memory_other_desc" : undefined,
   keyboardType: "decimal-pad",
   type: typeMemory,
   leave: leaveMemoryField,
-  line: (field, locale) => memoryLine(field.text, field.last, locale),
-  range: (field) => memoryRange(memoryOfField(field)),
-  unit: (field) =>
-    readMemoryInput(field.text)?.unit === "GiB"
-      ? "modal.settings.kdf.unit_gib"
-      : "modal.settings.kdf.unit_mib",
+  line: (field, locale) => memoryLine(field.text, field.last, locale, field.unit),
+  range: (field) => memoryRange(memoryOfInput(field)),
+  unit: {
+    shown: memoryUnitShown,
+    chosen: (field) => field.unit,
+    choose: (field, unit) => ({ ...field, unit }),
+  },
 };
 
-const PASSES: EffortSpec = {
+const PASSES: EffortSpec<KdfField> = {
   radios: KDF_PASSES_RADIOS,
   meta: KDF_PASSES_RADIO_META,
-  otherStart: KDF_PASSES_OTHER_START,
+  blank: fieldFromValue(KDF_PASSES_OTHER_START, [], KDF_PASSES_OTHER_START),
   label: "modal.settings.field.kdf.passes",
   hint: "modal.settings.field.kdf.passes_intro",
   otherTitle: "modal.settings.option.kdf_passes.other",
-  otherDesc: "modal.settings.option.kdf_passes.other_desc",
+  otherDesc: () => "modal.settings.option.kdf_passes.other_desc",
   keyboardType: "number-pad",
   type: typePasses,
   leave: leavePassesField,
   line: (field) => passesLine(field.text, field.last),
-  range: (field, locale) => passesRange(passesOfField(field), locale),
-  unit: () => null,
+  range: (field, locale) => passesRange(passesOfInput(field), locale),
 };
 
 /**
  * One effort field: three radios, then Another, whose input always shows,
  * with the line saying how its number is read and what that number means.
+ * A tap on the unit select keeps the input focused, so a unit chosen right
+ * after typing reads the number as typed; the limits apply when it is left.
  */
-function EffortChoice({
+function EffortChoice<F extends KdfField>({
   spec,
   field,
   disabled,
   onChange,
 }: {
-  spec: EffortSpec;
+  spec: EffortSpec<F>;
   /** `null` checks no option: a file whose effort is not known. */
-  field: KdfField | null;
+  field: F | null;
   disabled: boolean;
-  onChange: (field: KdfField) => void;
+  onChange: (field: F) => void;
 }) {
   const { t, locale } = useTranslation();
-  const { colors, typography } = useTheme();
   const inputRef = useRef<TextInput>(null);
-  const shown = field ?? fieldFromValue(spec.otherStart, [], spec.otherStart);
+  const shown = field ?? spec.blank;
   const otherChosen = field !== null && field.radio === null;
   const line = spec.line(shown, locale);
   const range = spec.range(shown, locale);
-  const unit = spec.unit(shown);
+  const otherDesc = spec.otherDesc(shown);
+  const unitSpec = spec.unit;
 
   return (
     <View style={styles.field}>
@@ -136,7 +148,7 @@ function EffortChoice({
           checked={otherChosen}
           disabled={disabled}
           title={t(spec.otherTitle)}
-          description={t(spec.otherDesc)}
+          description={otherDesc ? t(otherDesc) : undefined}
           badge={otherChosen ? range.badge : undefined}
           tone={otherChosen ? range.tone : undefined}
           onSelect={() => {
@@ -165,10 +177,21 @@ function EffortChoice({
                   mono
                   style={styles.input}
                 />
-                {unit ? (
-                  <Text style={[typography.body, styles.unit, { color: colors.onSurfaceVariant }]}>
-                    {t(unit)}
-                  </Text>
+                {unitSpec ? (
+                  <Select<KdfMemoryUnitChoice>
+                    size="sm"
+                    disabled={disabled}
+                    accessibilityLabel={t("modal.settings.kdf.unit_select")}
+                    value={unitSpec.chosen(shown)}
+                    triggerLabel={t(KDF_MEMORY_UNIT_LABEL[unitSpec.shown(shown)])}
+                    options={KDF_MEMORY_UNIT_CHOICES.map((unit) => ({
+                      value: unit,
+                      label: t(KDF_MEMORY_UNIT_LABEL[unit]),
+                    }))}
+                    onChange={(unit) => {
+                      if (field) onChange(unitSpec.choose(field, unit));
+                    }}
+                  />
                 ) : null}
               </View>
               <FieldHint>{t(line.key, line.params)}</FieldHint>
@@ -219,5 +242,4 @@ const styles = StyleSheet.create({
   footer: { gap: spacing.xs },
   inputRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   input: { flex: 1, minWidth: 0 },
-  unit: { flexShrink: 0 },
 });

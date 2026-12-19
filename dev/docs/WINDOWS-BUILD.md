@@ -40,7 +40,7 @@ Install once on the machine that will run the Windows build.
 
 | Tool | Why | Notes |
 |------|-----|--------|
-| **Node.js 22.13+** | Renderer + Electron + electron-builder | Match `engines` / `.nvmrc` (`22.23.5`) |
+| **Node.js 26.15.1** | Renderer + Electron + electron-builder | Match `engines` / `.nvmrc` (`26.15.1`) |
 | **Rust via rustup** | `upriv-daemon.exe` | Channel pinned by `dev/rust-toolchain.toml` (e.g. **1.94.0**) |
 | **VS 2022 Build Tools** (C++ / MSVC) | Link Rust `*-msvc` target | Workload: “Desktop development with C++” or Build Tools + MSVC + Windows SDK |
 | **Git** | Clone / line endings | Prefer LF in this repo; Windows casing rules still apply (see below) |
@@ -236,7 +236,7 @@ That path is **not** set up in this repo by default. Prefer a **Windows PC, Wind
 
 Same prerequisites as a physical Windows host. In CI:
 
-1. Use an image with Node 22 + rustup + VS Build Tools (or `ilammy/msvc-dev-cmd` / equivalent).  
+1. Use an image with Node 26.15.1 + rustup + VS Build Tools (or `ilammy/msvc-dev-cmd` / equivalent).
 2. `npm ci` in `apps/shared`, `apps/desktop`, and `apps/electron`.  
 3. Run `npm run electron:build:win` from `dev/` with MSVC env.  
 4. Upload `target/release/bundle/electron/*-setup-*.exe` and `*-portable-*.exe` as artifacts.  
@@ -250,7 +250,7 @@ DMG only, **on a Mac** (`electron-builder --mac`). Not produced by `electron:bui
 
 ## Checklist for the next Windows build
 
-- [ ] Node 22.13+, rustup toolchain, VS Build Tools installed  
+- [ ] Node 26.15.1, rustup toolchain, VS Build Tools installed
 - [ ] `vcvars64` / x64 Native Tools shell active  
 - [ ] `npm ci` in `apps/shared`, `apps/desktop`, and `apps/electron`  
 - [ ] `cd dev` → `npm run electron:build:win`  

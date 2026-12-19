@@ -395,7 +395,7 @@ describe("buildVaultInfoSections", () => {
       { ...base, runtime: { ...base.runtime, unclaimedBytes: 2048 } },
       t,
     );
-    expect(field(sections, "unclaimed_size")).toBe("2.0 KB");
+    expect(field(sections, "unclaimed_size")).toBe("2.0 kB");
   });
 
   it("shows what waits to be erased only while something does", () => {
@@ -413,7 +413,7 @@ describe("buildVaultInfoSections", () => {
       t,
     );
     expect(field(sections, "erasing")).toBe(
-      `modal.info.value.erasing:${JSON.stringify({ count: 3, size: "2.0 KB" })}`,
+      `modal.info.value.erasing:${JSON.stringify({ count: 3, size: "2.0 kB" })}`,
     );
   });
 

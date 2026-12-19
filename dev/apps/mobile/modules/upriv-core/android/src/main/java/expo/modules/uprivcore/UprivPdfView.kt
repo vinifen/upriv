@@ -2,7 +2,6 @@ package expo.modules.uprivcore
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -61,6 +60,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   private val onPage by EventDispatcher()
   private val onZoom by EventDispatcher()
   private val onPassword by EventDispatcher()
+  private val onLink by EventDispatcher()
   private val onFailed by EventDispatcher()
 
   /** Props: the open vault and the file to read. [load] keeps the pair it opens. */
@@ -213,9 +213,7 @@ class UprivPdfView(context: Context, appContext: AppContext) : ExpoView(context,
   private fun openLink(url: String) {
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
     if (uri.scheme !in LINK_SCHEMES || !uri.userInfo.isNullOrEmpty()) return
-    runCatching {
-      context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
+    onLink(mapOf("url" to url))
   }
 
   private inner class Client : WebViewClient() {

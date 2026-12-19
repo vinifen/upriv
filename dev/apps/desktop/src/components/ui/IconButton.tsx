@@ -1,6 +1,6 @@
 import { type ButtonHTMLAttributes, forwardRef } from "react";
 
-type IconButtonSize = "sm" | "md" | "row";
+type IconButtonSize = "sm" | "md" | "row" | "path";
 /** `row-action` = vault row icons; hover uses a step above row hover so it stays visible. */
 type IconButtonVariant = "default" | "ghost" | "row-action";
 
@@ -11,6 +11,7 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 }
 
 const sizeClass: Record<IconButtonSize, string> = {
+  path: "h-7 w-7 rounded-md",
   sm: "h-9 w-9 rounded-md",
   /** Match Button `size="md"` / `CONTROL_HEIGHT_MD`. */
   md: "h-[var(--control-height-md)] w-[var(--control-height-md)] min-h-[var(--control-height-md)] min-w-[var(--control-height-md)] rounded-xl",

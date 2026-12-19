@@ -5,7 +5,6 @@ import { spacing } from "@/theme/tokens";
 import { Button } from "@/components/ui";
 
 interface VaultListEmptyStateProps {
-  allVaultsHidden?: boolean;
   searchNoMatches?: boolean;
   onCreateFromScratch: () => void;
   onImportPackage: () => void;
@@ -13,21 +12,12 @@ interface VaultListEmptyStateProps {
 
 /** Empty vault list — create / import CTAs (desktop `VaultListEmptyState` parity). */
 export function VaultListEmptyState({
-  allVaultsHidden = false,
   searchNoMatches = false,
   onCreateFromScratch,
   onImportPackage,
 }: VaultListEmptyStateProps) {
   const { t } = useTranslation();
   const { typography } = useTheme();
-
-  if (allVaultsHidden) {
-    return (
-      <View style={styles.wrap}>
-        <Text style={[typography.bodyMuted, styles.center]}>{t("empty.vaults_all_hidden")}</Text>
-      </View>
-    );
-  }
 
   if (searchNoMatches) {
     return (

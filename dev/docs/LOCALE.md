@@ -29,7 +29,7 @@ dev/apps/shared/locales/
 └── README.md
 ```
 
-Electron main does not load these files. Its one dialog, the quit prompt while a vault is unlocked, carries the text of `warning.vault_unlocked_on_exit*` in `apps/electron/src/quitCopy.ts`, and `quitCopy.test.ts` fails when that text differs from any locale file.
+Electron main keeps native quit copy in `apps/electron/src/quitCopy.ts`. The locale tests check it against the shared translations. The renderer uses the shared strings for Quit now confirmation.
 
 ### The product name
 

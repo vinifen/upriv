@@ -54,6 +54,59 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
 
   return (
     <>
+      {promptsOpen && fm.links?.url ? (
+        <Modal
+          open
+          title={t("modal.file_manager.link.title")}
+          onClose={fm.links.cancel}
+          panelClassName="max-w-md"
+          footer={
+            <ModalFooterActions layout="dialog">
+              <Button
+                label={t("action.cancel")}
+                variant="ghost"
+                size="sm"
+                onPress={fm.links.cancel}
+              />
+              <Button
+                label={t("modal.file_manager.link.open")}
+                variant="primary"
+                size="sm"
+                onPress={fm.links.confirm}
+              />
+            </ModalFooterActions>
+          }
+        >
+          <View style={{ gap: 12 }}>
+            <Text style={[typography.mono, { color: colors.onSurface }]}>{fm.links.url}</Text>
+            <View style={{ gap: 6 }}>
+              {fm.links.warnings.map(({ reason, params }) => (
+                <View key={reason} style={{ flexDirection: "row", gap: 8 }}>
+                  <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>•</Text>
+                  <Text style={[typography.body, { flex: 1, color: colors.onSurfaceVariant }]}>
+                    {t(`modal.file_manager.link.reason.${reason}`, params)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            <Text style={[typography.body, { color: colors.onSurfaceVariant }]}>
+              {t("modal.file_manager.link.body")}
+            </Text>
+            <Pressable
+              onPress={() => fm.links.setSkip((prev) => !prev)}
+              style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: fm.links.skip }}
+              accessibilityLabel={t("modal.file_manager.link.skip")}
+            >
+              <Checkbox checked={fm.links.skip} interactive={false} />
+              <Text style={[typography.body, { color: colors.onSurfaceVariant, flex: 1 }]}>
+                {t("modal.file_manager.link.skip")}
+              </Text>
+            </Pressable>
+          </View>
+        </Modal>
+      ) : null}
       <Modal
         open={promptsOpen && deleteTargets.length > 0}
         title={t("modal.file_manager.delete.title")}

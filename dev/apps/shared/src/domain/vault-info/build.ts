@@ -2,7 +2,7 @@ import type { VaultBackupEntry, VaultBackupSection } from "../backups";
 import { DELETE_MODE_I18N } from "../delete-mode";
 import { deviceName, type DeviceRegistry } from "../device";
 import { choiceNameLabel, fixedChoiceLabel } from "../folder-lists";
-import { formatBytes } from "../format/bytes";
+import { formatBytes, formatMemoryBytes } from "../format/bytes";
 import { formatIsoDate } from "../format/datetime";
 import { vaultLastAccessedLabel } from "../vault-list/lastAccessed";
 import {
@@ -205,7 +205,7 @@ export function buildVaultInfoSections(
     {
       id: "session_ram",
       label: t("modal.info.field.session_ram"),
-      value: formatBytes(runtime.sessionRamBytes ?? undefined),
+      value: formatMemoryBytes(runtime.sessionRamBytes ?? undefined),
     },
     {
       id: "unlock_memory",
@@ -456,6 +456,11 @@ export function buildVaultInfoSections(
                 minutes: String(read.clipboard.clear_minutes),
               })
             : t("modal.info.value.clipboard_on_lock"),
+      },
+      {
+        id: "file_manager_confirm_suspicious_links",
+        label: t("modal.settings.field.file_manager.confirm_suspicious_links"),
+        value: (read) => yesNo(t, read.file_manager.confirm_suspicious_links),
       },
       {
         id: "file_manager_confirm_delete",

@@ -81,6 +81,13 @@ export interface CreateVaultDraft {
   /** The chosen file's settings carry folder lists, which a `.zip` says when it is read. */
   importCarriesFolderLists: boolean;
   /**
+   * Bring the backups a store `.zip` carries into the new vault's backups.
+   * Defaults on: the file holds them because the person chose to.
+   */
+  importKeepBackups: boolean;
+  /** How many backups the chosen store `.zip` carries, which it says when it is read. */
+  importBackupCount: number;
+  /**
    * The vault settings the chosen file carries are a newer Upriv's: they are
    * not used, and Use this file's vault settings stays off.
    */
@@ -163,6 +170,8 @@ export interface CreateVaultResult {
   importShape: CreateVaultImportShape;
   importExtract: boolean;
   importKeepWorkspace: boolean;
+  importKeepBackups: boolean;
+  importBackupCount: number;
   zipLayout: ZipImportLayout | null;
   importFilePath?: string;
   importFileName?: string;

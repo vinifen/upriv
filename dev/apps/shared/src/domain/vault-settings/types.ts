@@ -189,6 +189,7 @@ export interface VaultSettingsConfig {
   file_manager: {
     /** Ask before deleting a file or folder. "Don't ask again" turns it off. */
     confirm_delete: boolean;
+    confirm_suspicious_links: boolean;
   };
   seven_zip: {
     encrypt_file_names: boolean;

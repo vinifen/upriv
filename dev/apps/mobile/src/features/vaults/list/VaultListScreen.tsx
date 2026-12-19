@@ -308,7 +308,6 @@ export function VaultListScreen() {
     displayRowsRef,
     searchNoMatches,
     visibleVaults,
-    allVaultsHidden,
     lifecycle,
     refresh,
     forgetPlainRecord,
@@ -1178,7 +1177,6 @@ export function VaultListScreen() {
             }
             ListEmptyComponent={
               <VaultListEmptyState
-                allVaultsHidden={allVaultsHidden}
                 searchNoMatches={searchNoMatches}
                 onCreateFromScratch={() =>
                   openCreate(createDraftForScratchSource(existingOrders), "source")
@@ -1200,7 +1198,7 @@ export function VaultListScreen() {
         }}
       >
         <View style={styles.headerInner}>
-          <UprivWordmark height={24} style={styles.brand} />
+          <UprivWordmark height={26} style={styles.brand} />
           <View style={styles.headerActions}>
             {showHeaderMore ? (
               <DropdownPanel
@@ -1217,8 +1215,8 @@ export function VaultListScreen() {
                   />
                 }
               >
-                {vaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open").length >
-                1 ? (
+                {visibleVaults.filter((vault) => resolveVaultDisplayStatus(vault) === "open")
+                  .length > 1 ? (
                   <MenuActionItem
                     icon="lock"
                     label={t("app.menu.lock_all_vaults")}

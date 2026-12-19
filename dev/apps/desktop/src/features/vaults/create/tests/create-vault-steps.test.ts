@@ -285,6 +285,17 @@ describe("the import switches", () => {
     expect(screen.queryByLabelText("vault.create.keep_workspace")).toBeNull();
     expect(screen.queryByLabelText("vault.create.keep_settings")).toBeNull();
     expect(screen.queryByLabelText("vault.create.keep_folder_lists")).toBeNull();
+    expect(screen.queryByLabelText("vault.create.keep_backups")).toBeNull();
+  });
+
+  it("offers the backups an encrypted vault zip carries, on by default", () => {
+    const onChange = show(
+      "source",
+      sevenZip({ importFileName: "Notes.zip", zipLayout: "store", importBackupCount: 2 }),
+    );
+    expect(switchOn("vault.create.keep_backups")).toBe(true);
+    fireEvent.click(input("vault.create.keep_backups"));
+    expect(onChange).toHaveBeenCalledWith({ importKeepBackups: false });
   });
 });
 

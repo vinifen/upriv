@@ -65,18 +65,6 @@ export function ListBadge({ kind }: { kind: BadgeKind }) {
   );
 }
 
-/** This device's heading in a list: what it is to the list, and its name (`deviceName`). */
-export function DeviceHeading({ heading, name }: { heading: string; name: string }) {
-  return (
-    <div>
-      <span className="block text-[11px] font-semibold uppercase tracking-wide text-on-surface-variant">
-        {heading}
-      </span>
-      <span className="text-sm font-medium text-on-surface">{name}</span>
-    </div>
-  );
-}
-
 /**
  * What a choice says: its name with its badges, a description, its folder
  * (as a list shows it, the address it stands for on hover), then any lines

@@ -92,6 +92,7 @@ export function AppSettingsGeneralSection({ config, onChange }: SectionPatchProp
   const openFileManagerOnOpenId = useId();
   const keepOpenOnWakeId = useId();
   const confirmCloseNowId = useId();
+  const confirmQuitNowId = useId();
   const confirmStopId = useId();
   const confirmLockId = useId();
 
@@ -164,6 +165,13 @@ export function AppSettingsGeneralSection({ config, onChange }: SectionPatchProp
         onChange={(lifecycle_confirm_close_now) => onChange({ lifecycle_confirm_close_now })}
         label={t("modal.app_settings.field.lifecycle_confirm_close_now")}
         hint={t("modal.app_settings.field.lifecycle_confirm_close_now_help")}
+      />
+      <SwitchRow
+        id={confirmQuitNowId}
+        checked={config.lifecycle_confirm_quit_now}
+        onChange={(lifecycle_confirm_quit_now) => onChange({ lifecycle_confirm_quit_now })}
+        label={t("modal.app_settings.field.lifecycle_confirm_quit_now")}
+        hint={t("modal.app_settings.field.lifecycle_confirm_quit_now_help")}
       />
       <SwitchRow
         id={confirmStopId}
@@ -267,6 +275,7 @@ export function AppSettingsVaultListSection({ config, onChange }: SectionPatchPr
   const vaultListShowDragId = useId();
   const showCreateId = useId();
   const showSearchId = useId();
+  const keepSearchId = useId();
   const showSortId = useId();
   const showViewId = useId();
   const showVaultMoreId = useId();
@@ -296,6 +305,13 @@ export function AppSettingsVaultListSection({ config, onChange }: SectionPatchPr
         checked={config.vault_list_show_search_button}
         onChange={(vault_list_show_search_button) => onChange({ vault_list_show_search_button })}
         label={t("modal.app_settings.field.vault_list_show_search_button")}
+      />
+      <SwitchRow
+        id={keepSearchId}
+        checked={config.vault_list_keep_search}
+        onChange={(vault_list_keep_search) => onChange({ vault_list_keep_search })}
+        label={t("modal.app_settings.field.vault_list_keep_search")}
+        hint={t("modal.app_settings.field.vault_list_keep_search_help")}
       />
       <SwitchRow
         id={showSortId}

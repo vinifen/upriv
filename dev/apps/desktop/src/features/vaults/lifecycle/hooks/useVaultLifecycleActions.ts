@@ -230,6 +230,7 @@ export function useVaultLifecycleActions({
     unsaved: boolean;
   } | null>(null);
   /** Running or waiting closes told to finish the Close now way. */
+  const [backupStop, setBackupStop] = useState<{ id: string; at: number } | null>(null);
   const closeNowAskedRef = useRef(new Set<string>());
   /** When each of those closes was told, so a Stop shows how long it waits. */
   const [closeNowAskedAt, setCloseNowAskedAt] = useState<ReadonlyMap<string, number>>(
@@ -316,7 +317,7 @@ export function useVaultLifecycleActions({
    */
   const backupReasonRef = useRef<Pick<
     CloseVaultOutcome,
-    "backupReason" | "backupFolder" | "backupKept" | "persistenceSkipped"
+    "backupStopped" | "backupReason" | "backupFolder" | "backupKept" | "persistenceSkipped"
   > | null>(null);
   const [placeVaultId, setPlaceVaultId] = useState<string | null>(null);
   const [placeSubmitting, setPlaceSubmitting] = useState(false);
@@ -425,12 +426,22 @@ export function useVaultLifecycleActions({
     const run = pipeline.runWork;
     const runKind = pipeline.run?.kind;
     if (run && runKind === "close") {
-      work[run.vaultId] = {
-        startedAt: run.startedAt,
-        timed: true,
-        stop: null,
-        stoppingSince: null,
-      };
+      const backup = pipeline.closeBackup;
+      work[run.vaultId] = backup
+        ? vaultRowJobWork({
+            startedAt: backup.startedAt,
+            stoppable: backup.progress?.stoppable ?? true,
+            stoppingSince:
+              backupStop?.id === run.vaultId
+                ? backupStop.at
+                : (closeNowAskedAt.get(run.vaultId) ?? null),
+          })
+        : {
+            startedAt: run.startedAt,
+            timed: true,
+            stop: null,
+            stoppingSince: null,
+          };
     } else if (run) {
       // An encrypted unlock is short by nature; filling a plain-text folder is not.
       const mode = vaults.find((vault) => vault.id === run.vaultId)?.storageMode;
@@ -454,6 +465,9 @@ export function useVaultLifecycleActions({
     }
     return work;
   }, [
+    backupStop,
+    closeNowAskedAt,
+    pipeline.closeBackup,
     pipeline.queued,
     pipeline.run?.kind,
     pipeline.runWork,
@@ -466,6 +480,7 @@ export function useVaultLifecycleActions({
     () => ({
       openingVaultIds: pipeline.openingVaultIds,
       closingVaultIds: [...new Set([...pipeline.closingVaultIds, ...closingHold.holdIds])],
+      rotatingVaultIds: pipeline.rotatingVaultIds,
       erasingVaultIds: pipeline.erasingVaultIds,
       backingUpVaultIds: pipeline.backingUpVaultIds,
       exportingVaultIds: exportJobVaultId ? [exportJobVaultId] : [],
@@ -484,6 +499,7 @@ export function useVaultLifecycleActions({
       pipeline.backingUpVaultIds,
       pipeline.closingVaultIds,
       pipeline.creatingVaultIds,
+      pipeline.rotatingVaultIds,
       pipeline.erasingVaultIds,
       pipeline.importingVaultIds,
       pipeline.openingVaultIds,
@@ -999,6 +1015,7 @@ export function useVaultLifecycleActions({
   );
 
   const forgetCloseNow = useCallback((vaultId: string): boolean => {
+    setBackupStop((current) => (current?.id === vaultId ? null : current));
     const asked = closeNowAskedRef.current.delete(vaultId);
     if (asked) {
       setCloseNowAskedAt((current) => {
@@ -1011,7 +1028,18 @@ export function useVaultLifecycleActions({
   }, []);
 
   const hurryRunningClose = useCallback(
-    (vaultId: string) => {
+    (vaultId: string, backupOnly = false) => {
+      if (backupOnly) {
+        const request = { id: vaultId, at: Date.now() };
+        setBackupStop(request);
+        void lifecycleService
+          .hurryClose(vaultId, true)
+          .catch(() => false)
+          .then((heard) => {
+            if (!heard) setBackupStop((current) => (current === request ? null : current));
+          });
+        return;
+      }
       closeNowAskedRef.current.add(vaultId);
       setCloseNowAskedAt((current) =>
         current.has(vaultId) ? current : new Map(current).set(vaultId, Date.now()),
@@ -1149,6 +1177,13 @@ export function useVaultLifecycleActions({
               if (backupFailure) {
                 showToast(
                   t(backupCloseFailureToastKey(backupFailure), { name: vault.displayName }),
+                  BACKUP_CLOSE_TOAST_MS,
+                );
+                return;
+              }
+              if (backupReason?.backupStopped) {
+                showToast(
+                  t("toast.lock_backup_stopped", { name: vault.displayName }),
                   BACKUP_CLOSE_TOAST_MS,
                 );
                 return;
@@ -1921,6 +1956,7 @@ export function useVaultLifecycleActions({
     handleCloseNow,
     /** Tell this vault's running or waiting close to finish the Close now way. */
     hurryRunningClose,
+    backupStop,
     closeNowAskedAt,
     closeNowVault,
     closeNowUnsaved: closeNowPrompt?.unsaved === true,

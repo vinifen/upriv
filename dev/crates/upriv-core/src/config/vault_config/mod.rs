@@ -517,6 +517,7 @@ display_name = "X"
     fn a_missing_file_manager_section_asks_before_deleting() {
         let section: VaultFileManagerSection = toml::from_str("").unwrap();
         assert!(section.confirm_delete);
+        assert!(section.confirm_suspicious_links);
     }
 
     #[test]
@@ -828,6 +829,7 @@ path = "relative/backups"
             },
             file_manager: VaultFileManagerSection {
                 confirm_delete: false,
+                confirm_suspicious_links: false,
             },
             seven_zip: VaultSevenZipSection {
                 encrypt_file_names: false,

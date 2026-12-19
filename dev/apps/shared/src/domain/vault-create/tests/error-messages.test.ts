@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RpcError } from "../../core-rpc/errors";
-import { formatBytes } from "../../format/bytes";
+import { formatBytes, formatMemoryBytes } from "../../format/bytes";
 import { VAULT_DISPLAY_NAME_MAX_LENGTH } from "../../vault/constants";
 import { VAULT_ERROR_CODES } from "../../vault/errors/codes";
 import { archiveTestErrorMessage, createVaultErrorMessage } from "../errorMessages";
@@ -26,7 +26,7 @@ describe("archiveTestErrorMessage", () => {
     });
     expect(archiveTestErrorMessage(ram, appKey)).toEqual({
       key: "error.insufficient_ram_import_free",
-      params: { needed: formatBytes(64_000_000), available: formatBytes(1_000_000) },
+      params: { needed: formatMemoryBytes(64_000_000), available: formatMemoryBytes(1_000_000) },
     });
     const unread = new RpcError(VAULT_ERROR_CODES.INSUFFICIENT_RAM_IMPORT, "ram", {
       needed: 64_000_000,
@@ -34,7 +34,7 @@ describe("archiveTestErrorMessage", () => {
     });
     expect(archiveTestErrorMessage(unread, appKey)).toEqual({
       key: "error.insufficient_ram_import_unread",
-      params: { needed: formatBytes(64_000_000) },
+      params: { needed: formatMemoryBytes(64_000_000) },
     });
   });
 

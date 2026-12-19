@@ -17,7 +17,10 @@ function io(patch: Partial<PickedTreeIo> = {}) {
       calls.push(`mount ${uri}`);
       return ROOT;
     },
-    unmountTree: (uri) => calls.push(`unmount ${uri}`),
+    unmountTree: (uri) => {
+      calls.push(`unmount ${uri}`);
+      return true;
+    },
     releaseTree: (uri) => calls.push(`release ${uri}`),
     isListed: () => false,
     wait: async () => undefined,
@@ -27,6 +30,24 @@ function io(patch: Partial<PickedTreeIo> = {}) {
 }
 
 describe("picked trees", () => {
+  it("keeps the grant after job completion until the last cleanup lets go", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const unmountTree = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const { bridge, calls } = io({ unmountTree, wait: () => pending });
+    const trees = createPickedTrees(bridge);
+    await trees.withPickedFolder(PICKED, "job", async () => undefined);
+    trees.forget(PICKED);
+    expect(calls).not.toContain(`release ${PICKED}`);
+    expect(unmountTree).toHaveBeenCalledTimes(1);
+    finish();
+    await pending;
+    expect(unmountTree).toHaveBeenCalledTimes(2);
+    expect(calls.at(-1)).toBe(`release ${PICKED}`);
+  });
+
   it("hands a path over as it is, with no tree", async () => {
     const { bridge, calls } = io();
     const trees = createPickedTrees(bridge);

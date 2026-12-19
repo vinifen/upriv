@@ -1,7 +1,7 @@
 import { configEditGateAllows } from "../edit-policy/policy";
 import type { VaultDisplayStatus } from "../vault/types";
 import { kdfCostIsWeaker, kdfCostsEqual, type KdfCost } from "./kdf";
-import { kdfCostFromChoice, type KdfField } from "./kdfInput";
+import { kdfCostFromChoice, type KdfField, type KdfMemoryField } from "./kdfInput";
 import type { VaultStorage } from "./types";
 
 export interface ChangePasswordFieldsState {
@@ -19,7 +19,7 @@ export const EMPTY_CHANGE_PASSWORD_FIELDS: ChangePasswordFieldsState = {
 /** The Unlock effort screen: the password, then Memory to unlock and Passes. */
 export interface ChangeKdfFieldsState {
   password: string;
-  memory: KdfField;
+  memory: KdfMemoryField;
   passes: KdfField;
 }
 

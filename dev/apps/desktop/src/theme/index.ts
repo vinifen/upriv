@@ -1,8 +1,2 @@
-export {
-  vaultStatusBadgeClass,
-  vaultStatusColorVar,
-  vaultStatusI18nKey,
-  vaultStatusIconClass,
-  vaultStatusRowClass,
-} from "./vault-status";
+export { vaultToneBadgeClass, vaultToneIconClass, vaultToneRowClass } from "./vault-status";
 export { applyDocumentTheme } from "./applyTheme";

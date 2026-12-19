@@ -51,6 +51,46 @@ export function FileManagerDialogs({ fm, promptsOpen = true }: FileManagerDialog
 
   return (
     <>
+      {promptsOpen && fm.links?.url ? (
+        <Modal
+          open
+          title={t("modal.file_manager.link.title")}
+          onClose={fm.links.cancel}
+          panelClassName="max-w-md"
+          rootClassName="z-[120]"
+          footer={
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={fm.links.cancel}>
+                {t("action.cancel")}
+              </Button>
+              <Button variant="primary" size="sm" onClick={fm.links.confirm}>
+                {t("modal.file_manager.link.open")}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <p dir="ltr" className="max-h-40 overflow-y-auto break-all font-mono text-sm">
+              {fm.links.url}
+            </p>
+            <ul className="list-disc space-y-1.5 break-words pl-5 text-sm leading-relaxed text-on-surface-variant">
+              {fm.links.warnings.map(({ reason, params }) => (
+                <li key={reason}>{t(`modal.file_manager.link.reason.${reason}`, params)}</li>
+              ))}
+            </ul>
+            <p className="text-sm text-on-surface-variant">{t("modal.file_manager.link.body")}</p>
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-on-surface-variant">
+              <input
+                type="checkbox"
+                checked={fm.links.skip}
+                onChange={(event) => fm.links.setSkip(event.target.checked)}
+                className="h-4 w-4 shrink-0 rounded border-outline-variant/50 bg-surface-container-high text-accent focus:ring-accent/40"
+              />
+              {t("modal.file_manager.link.skip")}
+            </label>
+          </div>
+        </Modal>
+      ) : null}
       <Modal
         open={promptsOpen && deleteTargets.length > 0}
         title={t("modal.file_manager.delete.title")}

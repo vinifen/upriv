@@ -4,13 +4,13 @@ import { useTranslation } from "@/i18n";
 import { useTheme } from "@/theme";
 
 interface UprivWordmarkProps {
-  /** Rendered height in dp (desktop header uses ~20 on compact). */
+  /** Rendered height in dp. */
   height?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-/** Intrinsic SVG aspect: 300×72. Content ink ends near x≈255. */
-const VB_W = 300;
+/** Intrinsic SVG aspect: 229×72. */
+const VB_W = 229;
 const VB_H = 72;
 
 /**
@@ -20,7 +20,7 @@ const VB_H = 72;
 export function UprivWordmark({ height = 20, style }: UprivWordmarkProps) {
   const { t } = useTranslation();
   const { theme } = useTheme();
-  const width = Math.round((VB_W / VB_H) * height);
+  const width = (VB_W / VB_H) * height;
   const ink = theme === "light" ? "#0B0E1E" : "#ffffff";
 
   return (
@@ -36,15 +36,16 @@ export function UprivWordmark({ height = 20, style }: UprivWordmarkProps) {
         viewBox={`0 0 ${VB_W} ${VB_H}`}
         preserveAspectRatio="xMinYMid meet"
       >
-        <G fill="none" stroke={ink} strokeWidth={11} strokeLinecap="round" strokeLinejoin="round">
-          <Path d="M 17 17 L 5 17" />
-          <Path d="M 17 17 L 17 51 Q 17 64 31.5 64 Q 46 64 46 51 L 46 17" />
-          <Path d="M 70 17 L 70 63" />
-          <Path d="M 70 30 Q 70 17 88 17 Q 106 17 106 35 Q 106 53 88 53 Q 70 53 70 35" />
-          <Path d="M 124 17 L 124 63 M 124 30 L 144 30" />
-          <Circle cx={168} cy={11} r={5.5} fill={ink} stroke="none" />
-          <Path d="M 168 24 L 168 63" />
-          <Path d="M 198 17 L 213.5 55 Q 217 63 223 63 Q 229 63 232.5 55 L 248 17" />
+        <G fill="none" stroke={ink} strokeWidth={10} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M10 13H15V45.5C15 66.5 45 66.5 45 45.5V13" />
+          <G transform="translate(3.125 5.925) scale(0.95)">
+            <Path d="M73 19.5V58.5" />
+            <Path strokeWidth={9.5} d="M73 35C73 14 102 14 102 35S73 56 73 35" />
+            <Path d="M128 19.5V58.5M128 37Q128 26 139 26H146" />
+            <Circle cx={171} cy={20} r={5.5} fill={ink} stroke="none" />
+            <Path d="M171 34V58.5" />
+            <Path strokeWidth={9.5} d="M195 19.25L211 57.75Q212.5 59.75 214 57.75L230 19.25" />
+          </G>
         </G>
       </Svg>
     </View>

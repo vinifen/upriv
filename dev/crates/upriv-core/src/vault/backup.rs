@@ -39,6 +39,7 @@ use super::backup_delete::{
 use super::backup_folder::{
     check_readable, check_target, targets, zip_bytes_of, BackupTarget, Targets,
 };
+use super::carried_backups::{CarriedBackup, CarriedNames};
 use super::embedded_settings::snapshot_settings_bytes;
 use super::erase::{DeleteMode, Eraser, Reach};
 use super::export_folder::{
@@ -1408,7 +1409,9 @@ pub(crate) fn close_backup_place(
 
 /// Write this vault's close backup where its backups go, then rotate that
 /// folder ([`apply_retention`]), by `config`, the vault config the close read,
-/// as `job`, which the close's Close now stops. A switch is saved and logged.
+/// as `job`, which the close's Close now stops. While `config` keeps every
+/// backup the zip goes to `saves/`, which no rotation touches. A switch is
+/// saved and logged.
 /// The close decides whether a zip is due (its `[backup]` settings, or a
 /// session that always backs up); this writes it, with no file of
 /// `leave_out` (paths below `store/`): the blobs the vault let go of that are
@@ -1419,16 +1422,21 @@ pub(crate) fn backup_on_close(
     config: &VaultConfig,
     leave_out: &HashSet<PathBuf>,
     job: &Job,
+    rotate: impl FnOnce(),
 ) -> Result<WrittenBackup> {
     let vault_dir = root.vault_dir(vault_id)?;
-    let mut written = job.settle(write_backup(
-        root,
-        vault_id,
-        &vault_dir,
-        BackupDir::Standard,
-        leave_out,
-        job,
-    ))?;
+    let into = if config.backup.retention == VaultBackupRetention::KeepAll {
+        BackupDir::CloseSave
+    } else {
+        BackupDir::Standard
+    };
+    let (written, skipped) =
+        job.backup_step(|| write_backup(root, vault_id, &vault_dir, into, leave_out, job));
+    // Installation wins a late Stop. Retention follows only a full Close now.
+    let mut written = match written {
+        Err(_) if skipped => return Err(UprivError::JobStopped),
+        other => job.settle(other)?,
+    };
     let _ = with_vault_dir_lock(&vault_dir, || {
         written.save_switches(root, &vault_dir);
         Ok(())
@@ -1440,6 +1448,7 @@ pub(crate) fn backup_on_close(
         &written.path,
         config,
         job,
+        rotate,
     );
     written.kept = kept;
     match rotated {
@@ -1473,7 +1482,7 @@ pub(crate) fn close_backup_zip(
     job: &Job,
 ) -> Result<WrittenBackup> {
     let config = load_vault_config(root.vault_dir(vault_id)?)?;
-    backup_on_close(root, vault_id, &config, &HashSet::new(), job)
+    backup_on_close(root, vault_id, &config, &HashSet::new(), job, || {})
 }
 
 /// Zip this closed vault's `store/` straight into `saves/` where its backups
@@ -1600,7 +1609,7 @@ fn write_to(
     leave_out: &HashSet<PathBuf>,
     job: &Job,
 ) -> Try<(String, PathBuf), UprivError> {
-    if job.is_stopped() {
+    if job.halted() {
         return Try::Stop(UprivError::JobStopped);
     }
     let state = check_target(vault_dir, target, needed, FOLDER_SWITCH_CHECK_LIMIT);
@@ -1610,7 +1619,7 @@ fn write_to(
     discard_listed_partials(vault_dir, &target.dir);
     match write_backup_zip(vault_dir, vault_id, &target.dir, into, leave_out, job) {
         Ok(written) => Try::Works(written),
-        Err(_) if job.is_stopped() => Try::Stop(UprivError::JobStopped),
+        Err(_) if job.halted() => Try::Stop(UprivError::JobStopped),
         Err(UprivError::JobStopped) => Try::Stop(UprivError::JobStopped),
         Err(error) if target.is_data_folder() => Try::Stop(error),
         Err(error) => {
@@ -1787,6 +1796,9 @@ pub(crate) fn copy_before_rebuild(
 enum BackupDir {
     /// The folder itself, rotated by retention.
     Standard,
+    /// `saves/`, a close's zip while the vault keeps every backup: kept like
+    /// a save, so a later Keep last never deletes it; one step of the close.
+    CloseSave,
     /// `saves/`, kept until the person deletes it: Back up now, whose zip is
     /// the whole of its job.
     Saves,
@@ -1844,6 +1856,9 @@ fn discard_listed_partials(vault_dir: &Path, place: &Path) {
             (place.join(SAVES_DIR), PartialWork::BackupWrite),
         ] {
             let partial = dir.join(format!("{}.partial", written.name));
+            if super::partial::is_leaving(&partial) {
+                continue;
+            }
             if proof.matches(&dir.join(&written.name)) {
                 finished.push(written);
             } else if (proof.matches(&partial) && discard_partial(&partial, work))
@@ -1903,21 +1918,59 @@ fn list_written_zip(
     })
 }
 
-/// Drop the pending reservation for a `.partial` that was already removed.
-fn unrecord_pending_zip(
+fn clear_backup_partial(
     vault_dir: &Path,
-    vault_id: &str,
+    partial: &Path,
+    work: PartialWork,
     proof: &crate::runtime_state::PartialIdentity,
+    recorded: bool,
 ) {
-    let _ = update_vault_persistence(vault_dir, vault_id, |persistence| {
-        let before = persistence.backups_written.len();
-        persistence
-            .backups_written
-            .retain(|written| written.pending.as_ref() != Some(proof));
-        if persistence.backups_written.len() != before {
-            persistence.drop_empty_folders();
+    {
+        let dir = vault_dir.to_owned();
+        let identity = proof.clone();
+        let pending = proof.clone();
+        if super::partial::remove_partial_behind(
+            partial,
+            work,
+            move |p| identity.matches(p),
+            move || {
+                if recorded {
+                    let _ = with_vault_dir_lock(&dir, || {
+                        // A close owns its persistence snapshot through rotation.
+                        // A later sweep reconciles absent files in a busy vault.
+                        if !crate::session::is_vault_closing_at(&dir)
+                            && !crate::session::is_vault_open_at(&dir)
+                        {
+                            unrecord_pending_zip(&dir, &pending);
+                        }
+                        Ok(())
+                    });
+                }
+            },
+        ) {
+            return;
         }
-    });
+    }
+    if proof.matches(partial) && discard_partial(partial, work) && recorded {
+        unrecord_pending_zip(vault_dir, proof);
+    }
+}
+
+/// A renamed or replaced vault may no longer own this reservation.
+fn unrecord_pending_zip(vault_dir: &Path, proof: &crate::runtime_state::PartialIdentity) {
+    let Ok(Some(mut saved)) = super::persistence::load_vault_persistence_readonly(vault_dir) else {
+        return;
+    };
+    let Some(index) = saved
+        .backups_written
+        .iter()
+        .position(|zip| zip.pending.as_ref() == Some(proof))
+    else {
+        return;
+    };
+    saved.backups_written.remove(index);
+    saved.drop_empty_folders();
+    let _ = super::persistence::save_vault_persistence(vault_dir, &saved);
 }
 
 /// Write the zip as `<name>.partial`, with no file of `leave_out`, check it,
@@ -1964,6 +2017,7 @@ fn write_backup_zip(
             &settings,
             &stamp,
             true,
+            &[],
             &partial,
             file,
             leave_out,
@@ -1987,9 +2041,7 @@ fn write_backup_zip(
         PartialWork::Backup
     };
     if let Err(error) = checked {
-        if proof.matches(&partial) && discard_partial(&partial, work) && recorded_pending {
-            unrecord_pending_zip(vault_dir, vault_id, &proof);
-        }
+        clear_backup_partial(vault_dir, &partial, work, &proof, recorded_pending);
         return Err(error);
     }
     let target = InstallTarget {
@@ -2004,9 +2056,7 @@ fn write_backup_zip(
     let dest = match install_zip(&target, &partial, &stamp) {
         Ok(dest) => dest,
         Err(error) => {
-            if proof.matches(&partial) && discard_partial(&partial, work) {
-                unrecord_pending_zip(vault_dir, vault_id, &proof);
-            }
+            clear_backup_partial(vault_dir, &partial, work, &proof, true);
             return Err(error);
         }
     };
@@ -2108,6 +2158,7 @@ fn apply_retention(
     newest: &Path,
     config: &VaultConfig,
     job: &Job,
+    rotate: impl FnOnce(),
 ) -> (usize, Result<()>) {
     if job.is_stopped() {
         return (0, Ok(()));
@@ -2115,6 +2166,9 @@ fn apply_retention(
     let picked = with_vault_dir_lock(vault_dir, || {
         let rotation = rotation_targets(vault_dir, vault_id, folder, newest, config)?;
         let kept = keep_lost_data(vault_dir, vault_id, folder, &rotation.keep);
+        if !rotation.targets.is_empty() {
+            rotate();
+        }
         set_targets_aside(&rotation.targets)?;
         Ok((rotation.targets, kept))
     });
@@ -3478,6 +3532,53 @@ struct BackupExportSource {
     vault_id: String,
 }
 
+/// Every backup of `vault_id` the Backups window lists, held so no delete,
+/// pin, rename, or rotation takes one while a vault export copies it, with
+/// the name each takes there ([`CarriedNames`]).
+pub(super) fn carry_backups(
+    root: &DataFolder,
+    vault_id: &str,
+) -> Result<(BackupReadGuard, Vec<CarriedBackup>)> {
+    let listed = list_backups(root, vault_id)?;
+    let vault_dir = root.vault_dir(vault_id)?;
+    // Under the lock delete, pin, and rename hold, so none is halfway through.
+    with_vault_dir_lock(&vault_dir, || {
+        refuse_if_held_elsewhere(root, vault_id)?;
+        let mut names = CarriedNames::new();
+        let mut seen = HashSet::new();
+        let mut carried = Vec::new();
+        for entry in &listed {
+            // One deleted or renamed since the listing is not carried.
+            let Ok(path) = locate_backup_zip(root, vault_id, &entry.key) else {
+                continue;
+            };
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            carried.push(CarriedBackup {
+                member: names.member(entry.saved, &entry.file_name),
+                path,
+            });
+        }
+        let zips = carried.iter().map(|item| item.path.clone()).collect();
+        Ok((BackupReadGuard::enter(&vault_dir, zips)?, carried))
+    })
+}
+
+/// Whether the zip at `path` holds a backup of the vault whose store is
+/// `store_dir`: a backup (`zip_io::backup_written`) whose header reads and names
+/// that store's identity. Stricter than [`ZipsOf::holds`], which keeps a zip
+/// whose header no longer reads: a file brought in from outside proves it.
+pub(super) fn holds_backup_of(path: &Path, store_dir: &Path) -> bool {
+    let Some(identity) = ZipsOf::of(store_dir).identity else {
+        return false;
+    };
+    matches!(
+        backup_zip_meta(path),
+        Ok(Some(ZipMeta { header: Some(header), .. })) if header.content_identity == identity
+    )
+}
+
 /// Each backup to export once, with the `-backup.zip` name it takes in a
 /// bundle and its internal vault id. Zips that share a name are told apart by
 /// their folder (`saves-<stem>.zip` when the same file sits in standard and
@@ -3834,6 +3935,7 @@ mode = "encrypted"
         let copied = backup_before_password_change(&root, "notes", 0, &job).unwrap();
         assert_eq!(copied, CopyBefore::Skipped(BackupSkip::Stopped));
         job.ensure_running().expect("the change goes on");
+        crate::vault::wait_for_partials();
         let saves = root.backups_dir("notes").unwrap().join(SAVES_DIR);
         let left: Vec<_> = crate::host_fs::read_dir(&saves)
             .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
@@ -4246,6 +4348,9 @@ mode = "encrypted"
         ));
 
         let vault_dir = root.vault_dir("notes").unwrap();
+        let saves = data_folder_backups_of(&vault_dir).join("saves");
+        // A drive that takes long to free a file: the stop answers first.
+        let hold = crate::vault::partial::held::hold_removals_under(&saves);
         let id = test_job_id();
         let running = Job::start(&id).unwrap();
         crate::session::stop_job(&id).unwrap();
@@ -4260,8 +4365,21 @@ mode = "encrypted"
             )),
             Err(UprivError::JobStopped)
         ));
-        let saves = data_folder_backups_of(&vault_dir).join("saves");
+        assert_eq!(crate::host_fs::read_dir(&saves).unwrap().count(), 1);
+        let pending = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert!(
+            pending
+                .backups_written
+                .iter()
+                .all(|zip| zip.pending.is_some()),
+            "the record stays until its file is gone"
+        );
+        assert_eq!(pending.backups_written.len(), 1);
+        drop(hold);
+        crate::vault::wait_for_partials();
         assert_eq!(crate::host_fs::read_dir(&saves).unwrap().count(), 0);
+        let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert!(saved.backups_written.is_empty());
         assert!(list_backups(&root, "notes").unwrap().is_empty());
         assert!(
             save_backup_now(&root, "notes", &test_job_id())
@@ -4642,7 +4760,7 @@ mode = "encrypted"
     fn vault_with_two_backups() -> (tempfile::TempDir, DataFolder, String, String) {
         let (tmp, root) = data_folder_with(&[]);
         let mut config = sample_config("notes", "Notes");
-        config.backup.retention = VaultBackupRetention::KeepAll;
+        config.backup.keep_last = 50;
         create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
         let first = close_backup_zip(&root, "notes", &Job::untracked())
             .unwrap()
@@ -4727,6 +4845,7 @@ mode = "encrypted"
             &root,
             sample_config("from-export", "From export"),
             &bytes,
+            false,
             &test_job_id(),
         )
         .unwrap();
@@ -4872,6 +4991,7 @@ mode = "encrypted"
             &root,
             sample_config("from-export", "From export"),
             &kept,
+            false,
             &test_job_id(),
         )
         .unwrap();
@@ -4954,6 +5074,8 @@ mode = "encrypted"
             Err(UprivError::JobStopped)
         ));
 
+        // A drive that takes long to free a file: each stop answers first.
+        let hold = crate::vault::partial::held::hold_removals_under(out.path());
         for stamps in [vec![first.clone()], vec![first.clone(), second.clone()]] {
             let id = test_job_id();
             let running = Job::start(&id).unwrap();
@@ -4963,7 +5085,14 @@ mode = "encrypted"
                 Err(UprivError::JobStopped)
             ));
         }
+        assert_eq!(crate::host_fs::read_dir(out.path()).unwrap().count(), 2);
+        let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+        assert_eq!(state.unfinished_files.len(), 2, "kept while their files go");
+        drop(hold);
+        crate::vault::wait_for_partials();
         assert_eq!(crate::host_fs::read_dir(out.path()).unwrap().count(), 0);
+        let state = crate::runtime_state::load_runtime_state(&root).unwrap();
+        assert!(state.unfinished_files.is_empty());
     }
 
     #[test]
@@ -5078,6 +5207,7 @@ mode = "encrypted"
             &newest,
             &config,
             &Job::untracked(),
+            || {},
         );
         rotated
     }
@@ -5105,6 +5235,7 @@ mode = "encrypted"
                 &latest,
                 &config,
                 &Job::untracked(),
+                || {},
             )
             .1
             .unwrap();
@@ -6174,6 +6305,51 @@ mode = "encrypted"
         std::fs::set_permissions(&first.path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
+    /// While the vault keeps every backup, each close's zip goes to `saves/`,
+    /// so a Keep last chosen later rotates only the zips written after it.
+    #[test]
+    fn keeping_every_backup_puts_each_close_zip_in_saves_beyond_any_later_rotation() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let mut config = sample_config("notes", "Notes");
+        config.backup.retention = VaultBackupRetention::KeepAll;
+        create_vault(&root, config, b"pass-word-ok", FAST_KDF).unwrap();
+        let vault_dir = root.vault_dir("notes").unwrap();
+        let saves = data_folder_backups_of(&vault_dir).join(SAVES_DIR);
+        let kept: Vec<PathBuf> = (0..2)
+            .map(|_| {
+                close_backup_zip(&root, "notes", &Job::untracked())
+                    .unwrap()
+                    .path
+            })
+            .collect();
+        for path in &kept {
+            assert_eq!(path.parent(), Some(saves.as_path()));
+        }
+
+        let mut config = load_vault_config(&vault_dir).unwrap();
+        config.backup.retention = VaultBackupRetention::KeepLast;
+        config.backup.keep_last = 1;
+        crate::config::save_vault_config(&vault_dir, &config).unwrap();
+        let first = close_backup_zip(&root, "notes", &Job::untracked())
+            .unwrap()
+            .path;
+        let second = close_backup_zip(&root, "notes", &Job::untracked())
+            .unwrap()
+            .path;
+        assert_eq!(
+            first.parent(),
+            Some(data_folder_backups_of(&vault_dir).as_path())
+        );
+        assert!(!first.host_exists(), "a standard zip still rotates");
+        assert!(second.host_is_file());
+        for path in &kept {
+            assert!(
+                path.host_is_file(),
+                "a zip kept while every backup was kept stays"
+            );
+        }
+    }
+
     /// In Count mode, a non-backup file or an unreadable zip under a recorded
     /// name within `keep_last` does not count toward `keep_last`, so real
     /// backups stay: the non-backup stays on disk and drops its record, while
@@ -6555,6 +6731,7 @@ mode = "encrypted"
         let (_keep, root) = vault_with_rows(&[drive.path()], 1);
         let vault_dir = root.vault_dir("notes").unwrap();
         let backups = drive.path().join("upriv-notes-backups");
+        let hold = crate::vault::partial::held::hold_removals_under(&backups);
         let id = test_job_id();
         let job = Job::start(&id).unwrap();
         crate::session::stop_job(&id).unwrap();
@@ -6569,7 +6746,16 @@ mode = "encrypted"
             ))
             .unwrap_err();
         assert!(matches!(err, UprivError::JobStopped), "{err:?}");
+        let pending = load_vault_persistence(&vault_dir).unwrap().unwrap();
+        assert_eq!(pending.backups_written.len(), 1, "kept while its file goes");
+        assert_eq!(pending.backup_folders.len(), 1);
+        assert!(
+            !pending.has_outside_backups(),
+            "a zip not written yet counts as none"
+        );
 
+        drop(hold);
+        crate::vault::wait_for_partials();
         let saved = load_vault_persistence(&vault_dir).unwrap().unwrap();
         assert!(saved.backups_written.is_empty());
         assert!(saved.backup_folders.is_empty());

@@ -393,6 +393,15 @@ fn open_unlocked_session(
                 log_event(LogLevel::Info, "vault_import_kept", &[("id", vault_id)]);
             }
             drop_unused_keys(&mut store);
+            // Every blob of the session goes under `data/`, which imports
+            // anchor to from the session's start: a store that lost the
+            // folder gets it back, empty. A disk that refuses writes still
+            // opens.
+            let _ = crate::host_fs::create_dir_private(
+                vault_dir
+                    .join(crate::paths::STORE_DIR_NAME)
+                    .join(crate::store::DATA_DIR_NAME),
+            );
             let opened = OpenedStore {
                 header: store.header,
                 keys: store.keys,
@@ -546,6 +555,7 @@ impl CloseKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloseVaultOutcome {
     pub backup_failed: bool,
+    pub backup_stopped: bool,
     /// `disk_full`, `permission`, or `other` when the close backup was not written.
     pub backup_failure: Option<&'static str>,
     /// Selections the close backup switched because a backup folder failed.
@@ -622,6 +632,7 @@ struct BackupDue {
 /// How the backup of a close that sealed ended.
 #[derive(Default)]
 struct CloseBackupReport {
+    stopped: bool,
     failure: Option<&'static str>,
     switches: Vec<Switch>,
     /// Why files that did not change got a zip.
@@ -682,6 +693,9 @@ fn write_close_backup(
     config: std::result::Result<&VaultConfig, &UprivError>,
     leave_out: &HashSet<PathBuf>,
 ) -> CloseBackupReport {
+    if closing.backup_job().backup_skipped() {
+        return CloseBackupReport::default();
+    }
     let CloseBackupNeed::Write(reason) = close_backup_need(root, vault_id, &due) else {
         return CloseBackupReport::default();
     };
@@ -690,7 +704,14 @@ fn write_close_backup(
         Err(error) => return backup_failed(vault_id, error),
     };
     closing.set_phase(ClosePhase::Backup);
-    match backup_on_close(root, vault_id, config, leave_out, closing.backup_job()) {
+    match backup_on_close(
+        root,
+        vault_id,
+        config,
+        leave_out,
+        closing.backup_job(),
+        || closing.set_phase(ClosePhase::Rotate),
+    ) {
         Ok(written) => {
             let mut outside_backups = None;
             let recorded = update_vault_persistence(vault_dir, vault_id, |persistence| {
@@ -708,6 +729,7 @@ fn write_close_backup(
                 log_event(LogLevel::Warn, "backup_unrecorded", &[("id", vault_id)]);
             }
             CloseBackupReport {
+                stopped: false,
                 failure: None,
                 folder: written
                     .path
@@ -719,8 +741,13 @@ fn write_close_backup(
                 outside_backups,
             }
         }
-        // Close now ended it; the next normal close writes it.
-        Err(UprivError::JobStopped) => CloseBackupReport::default(),
+        // The person's Stop of the zip alone, or Close now, ended it; the
+        // next normal close writes it. Only the Stop is told as such: Close
+        // now skips the zip by its own choice.
+        Err(UprivError::JobStopped) => CloseBackupReport {
+            stopped: !closing.hurry().load(Ordering::Relaxed),
+            ..CloseBackupReport::default()
+        },
         Err(error) => backup_failed(vault_id, &error),
     }
 }
@@ -924,8 +951,8 @@ pub fn close_state(root: &DataFolder, vault_id: &str) -> Result<CloseState> {
 /// Make the close running for this vault finish the way [`close_vault_now`]
 /// does: the closing pass, the backup, and the overwrite stop where they are.
 /// Sealing the index still finishes. False when no close is running.
-pub fn hurry_close(root: &DataFolder, vault_id: &str) -> Result<bool> {
-    Ok(hurry_close_at(&root.vault_dir(vault_id)?))
+pub fn hurry_close(root: &DataFolder, vault_id: &str, backup_only: bool) -> Result<bool> {
+    Ok(hurry_close_at(&root.vault_dir(vault_id)?, backup_only))
 }
 
 fn close_vault_inner(
@@ -1277,6 +1304,7 @@ fn close_vault_inner(
     );
     Ok(CloseVaultOutcome {
         backup_failed: report.failure.is_some(),
+        backup_stopped: report.stopped,
         backup_failure: report.failure,
         backup_switches: report.switches,
         backup_reason: report.reason,
@@ -1554,7 +1582,7 @@ mode = "encrypted"
         assert!(locked(crate::vault::export_store_zip(
             &root,
             "notes",
-            false,
+            Default::default(),
             out.path(),
             &job()
         )));
@@ -1585,7 +1613,8 @@ mode = "encrypted"
         assert!(root.vault_dir("notes").unwrap().host_is_dir());
 
         drop(previous);
-        crate::vault::export_store_zip(&root, "notes", false, out.path(), &job()).unwrap();
+        crate::vault::export_store_zip(&root, "notes", Default::default(), out.path(), &job())
+            .unwrap();
         crate::vault::rename_vault(&root, "notes", "Renamed").unwrap();
     }
 
@@ -1709,7 +1738,7 @@ mode = "encrypted"
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let at = root.clone();
         at_close_backup(move || {
-            assert!(hurry_close(&at, "notes").unwrap());
+            assert!(hurry_close(&at, "notes", false).unwrap());
         });
         let outcome = close_vault(&root, "notes").unwrap();
         assert!(!outcome.backup_failed);
@@ -1858,10 +1887,10 @@ mode = "encrypted"
             FAST_KDF,
         )
         .unwrap();
-        assert!(!hurry_close(&root, "notes").unwrap());
+        assert!(!hurry_close(&root, "notes", false).unwrap());
         let vault_dir = root.vault_dir("notes").unwrap();
         let closing = ClosingGuard::enter(&vault_dir);
-        assert!(hurry_close(&root, "notes").unwrap());
+        assert!(hurry_close(&root, "notes", false).unwrap());
         assert!(closing.hurry().load(Ordering::Relaxed));
     }
 
@@ -1919,6 +1948,21 @@ mode = "encrypted"
             ending.join().unwrap(),
             "quit tells a running close to hurry"
         );
+    }
+
+    #[test]
+    fn queued_skip_only_omits_that_vaults_backup() {
+        let (_tmp, root) = data_folder_with(&[]);
+        for id in ["notes", "photos"] {
+            create_vault(&root, sample_config(id, id), b"pass-word-ok", FAST_KDF).unwrap();
+            open_vault(&root, id, b"pass-word-ok").unwrap();
+        }
+        assert!(crate::session::skip_quit_backup(
+            &root.vault_dir("notes").unwrap()
+        ));
+        assert_eq!(close_all_vaults(&root).unwrap().len(), 2);
+        assert!(list_backups(&root, "notes").unwrap().is_empty());
+        assert_eq!(list_backups(&root, "photos").unwrap().len(), 1);
     }
 
     #[test]

@@ -259,3 +259,23 @@ export function joinFolder(system: DeviceSystem, folder: string, name: string): 
   const separator = system === "windows" ? "\\" : "/";
   return `${folder.trim().replace(/[\\/]+$/, "")}${separator}${name}`;
 }
+
+const PRIMARY_TREE = "content://com.android.externalstorage.documents/tree/primary%3A";
+
+/** A relative path identifies primary storage. Keep pasted SAF addresses intact. */
+export function phoneFolderAddress(text: string): string {
+  if (!text || text.startsWith("content:") || text.includes("://")) return text;
+  const path = text.replace(/^\//, "");
+  if (path.split("/").some((part) => !part || part === "." || part === "..")) return text;
+  try {
+    return PRIMARY_TREE + encodeURIComponent(path);
+  } catch {
+    return text;
+  }
+}
+
+/** Only abbreviate an editable address when the exact URI round-trips. */
+export function phoneFolderInput(address: string): string {
+  const shown = folderShownName(address);
+  return phoneFolderAddress(shown) === address ? shown : address;
+}

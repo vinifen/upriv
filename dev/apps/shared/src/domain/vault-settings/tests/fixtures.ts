@@ -45,7 +45,7 @@ export function vaultSettingsFixture(
       clear_minutes: 2,
       ...overrides.clipboard,
     },
-    file_manager: { confirm_delete: true },
+    file_manager: { confirm_delete: true, confirm_suspicious_links: true },
     seven_zip: {
       encrypt_file_names: true,
       compression: "none",

@@ -26,6 +26,8 @@ export type UprivCoreNativeModule = {
    */
   invokeProbe(method: string, paramsJson: string): Promise<string>;
 
+  /** Whether this phone holds a read/write grant on the tree of a `content://` address. */
+  safHasGrant(treeUri: string): Promise<boolean>;
   /** `takePersistableUriPermission(READ|WRITE)`. Idempotent — safe to call after picker. */
   safPersistPermission(treeUri: string): void;
   /**
@@ -56,8 +58,11 @@ export type UprivCoreNativeModule = {
    * I/O, so a drive that is away fails on its first use.
    */
   mountTree(treeUri: string): string;
-  /** Drop a tree's mount. Its grant stays until it is released. */
-  unmountTree(treeUri: string): void;
+  /**
+   * Drop a tree's mount. Its grant stays until it is released. `false` while
+   * a removal of a stopped export's file still writes there: the mount stays.
+   */
+  unmountTree(treeUri: string): boolean;
   /** The trees Rust reaches now. */
   mountedTrees(): string[];
   /**
@@ -117,6 +122,7 @@ export function nativeProcessorCount(): number {
 
 /** What `UprivPdfView` reports, each as `nativeEvent`. */
 export interface UprivPdfViewEvents {
+  onLink: { url: string };
   onDocument: { pages: number };
   onPage: { page: number };
   /** `zoom` is `fit` or a scale as text; `scale` is what it shows (1 is 100%). */

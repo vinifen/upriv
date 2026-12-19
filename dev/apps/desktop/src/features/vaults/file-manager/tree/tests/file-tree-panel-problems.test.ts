@@ -236,7 +236,7 @@ describe("FileTreePanel unclaimed data", () => {
       }),
     );
     expect(screen.getByRole("status").textContent).toContain(
-      "2.0 KB of unclaimed data that can't be read.",
+      "2.0 kB of unclaimed data that can't be read.",
     );
   });
 });

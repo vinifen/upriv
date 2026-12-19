@@ -121,7 +121,7 @@ describe("useImportIntoJob", () => {
     expect(hook.result.current.closeBackup).toMatchObject({ vaultId: "notes", progress });
     act(() => hook.result.current.stopBackup());
     expect(hook.result.current.closeBackup?.stoppingSince).not.toBeNull();
-    await waitFor(() => expect(hurryClose).toHaveBeenCalledWith("notes"));
+    await waitFor(() => expect(hurryClose).toHaveBeenCalledWith("notes", true));
 
     await act(async () => runs[0].answer.resolve(parseImportedInto({ name: "Photos" })));
     expect(hook.result.current.closeBackup).toBeNull();

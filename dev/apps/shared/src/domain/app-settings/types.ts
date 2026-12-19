@@ -100,6 +100,8 @@ export interface AppSettingsConfig {
      * asked about either way.
      */
     lifecycle_confirm_close_now: boolean;
+    lifecycle_confirm_quit_now: boolean;
+    vault_list_keep_search: boolean;
     /**
      * When true, Stop everywhere needs a second press to confirm.
      * Default true, including dialogs.
@@ -165,6 +167,8 @@ export function appSettingsEqual(a: AppSettingsConfig, b: AppSettingsConfig): bo
     a.ui.lifecycle_open_file_manager_on_open === b.ui.lifecycle_open_file_manager_on_open &&
     a.ui.lifecycle_keep_open_on_wake === b.ui.lifecycle_keep_open_on_wake &&
     a.ui.lifecycle_confirm_close_now === b.ui.lifecycle_confirm_close_now &&
+    a.ui.lifecycle_confirm_quit_now === b.ui.lifecycle_confirm_quit_now &&
+    a.ui.vault_list_keep_search === b.ui.vault_list_keep_search &&
     a.ui.lifecycle_confirm_stop === b.ui.lifecycle_confirm_stop &&
     a.ui.lifecycle_confirm_lock === b.ui.lifecycle_confirm_lock &&
     a.passwords.clipboard_clear_seconds === b.passwords.clipboard_clear_seconds &&

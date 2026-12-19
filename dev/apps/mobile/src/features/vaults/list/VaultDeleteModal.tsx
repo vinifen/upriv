@@ -156,12 +156,7 @@ function VaultDeleteWindow({
         <View style={styles.body}>
           <Text style={muted}>{t("modal.delete_vault.help")}</Text>
           {hold ? <Text style={muted}>{t(VAULT_DELETE_HOLD_I18N_KEY[hold])}</Text> : null}
-          <DeleteModeChoice
-            value={mode}
-            onChange={setMode}
-            inUse={inUse}
-            disabled={hold !== null}
-          />
+          <DeleteModeChoice value={mode} onChange={setMode} disabled={hold !== null} />
           <SwitchRow
             label={t("modal.delete_vault.outside_backups")}
             hint={t(

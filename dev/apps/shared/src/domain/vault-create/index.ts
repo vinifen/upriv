@@ -15,6 +15,7 @@ export {
   createVaultSettingsLocked,
   importExtractApplies,
   importExtractEnabled,
+  importKeepBackupsApplies,
   importKeepFolderListsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
@@ -27,7 +28,6 @@ export {
   createDraftForImportSource,
   createDraftForScratchSource,
   createDraftFromImportPackage,
-  createVaultImportNeedsRename,
 } from "./createDraftFromImportPackage";
 export {
   CREATE_VAULT_ARCHIVE_PASSWORD_CLEARED,

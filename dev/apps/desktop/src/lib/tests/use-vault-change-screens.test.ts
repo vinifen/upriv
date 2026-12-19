@@ -245,7 +245,9 @@ describe("useVaultChangeScreens", () => {
     });
     act(() => result.current.kdf.edit({ password: "pw" }));
     expect(result.current.kdf.canSubmit).toBe(false);
-    act(() => result.current.kdf.edit({ memory: { radio: 1024, text: "512", last: 512 } }));
+    act(() =>
+      result.current.kdf.edit({ memory: { radio: 1024, text: "512", last: 512, unit: "auto" } }),
+    );
     expect(result.current.kdf.canSubmit).toBe(true);
     act(() => result.current.kdf.submit());
     expect(opts.kdfChange.change).toHaveBeenCalledWith("notes", "pw", {
@@ -260,7 +262,7 @@ describe("useVaultChangeScreens", () => {
     act(() =>
       result.current.kdf.edit({
         password: "pw",
-        memory: { radio: null, text: "16", last: 512 },
+        memory: { radio: null, text: "16", last: 512, unit: "auto" },
         passes: { radio: null, text: "007", last: 12 },
       }),
     );
@@ -270,7 +272,12 @@ describe("useVaultChangeScreens", () => {
       passes: 7,
     });
     // The inputs show what was sent.
-    expect(result.current.kdf.fields?.memory).toEqual({ radio: null, text: "8192", last: 8192 });
+    expect(result.current.kdf.fields?.memory).toEqual({
+      radio: null,
+      text: "8192",
+      last: 8192,
+      unit: "auto",
+    });
     expect(result.current.kdf.fields?.passes).toEqual({ radio: null, text: "7", last: 7 });
   });
 
@@ -321,7 +328,7 @@ describe("useVaultChangeScreens", () => {
       },
     });
     expect(result.current.kdf.formError).toBe(
-      'error.insufficient_ram_unread_lower{"needed":"4.06 GB"}',
+      'error.insufficient_ram_unread_lower{"needed":"4.06 GiB"}',
     );
   });
 });

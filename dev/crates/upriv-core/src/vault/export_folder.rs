@@ -18,7 +18,7 @@ use crate::paths::DataFolder;
 use crate::runtime_state::UnfinishedWork;
 use crate::session::Job;
 
-use super::partial::discard_partial;
+use super::partial::clear_export;
 use super::unfinished::{forget_file, partial_work, reserve_file};
 
 /// Suffix of an export file that is still being written.
@@ -198,8 +198,8 @@ impl NumberedExportTarget {
         write: impl FnOnce(&Path, crate::host_fs::File) -> Result<u64>,
     ) -> Result<ExportedFile> {
         let removal = partial_work(work);
-        self.write_clearing(root, job, work, write, |partial, _| {
-            discard_partial(partial, removal)
+        self.write_clearing(root, job, work, write, |partial, record| {
+            clear_export(root, partial, removal, record)
         })
     }
 
@@ -404,6 +404,7 @@ mod tests {
                 Ok(4)
             });
         assert!(matches!(stopped, Err(UprivError::JobStopped)));
+        crate::vault::wait_for_partials();
         let names: Vec<String> = crate::host_fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -433,6 +434,7 @@ mod tests {
             )
         }));
         assert!(panicked.is_err());
+        crate::vault::wait_for_partials();
         assert_eq!(crate::host_fs::read_dir(dir.path()).unwrap().count(), 0);
         assert!(crate::runtime_state::load_runtime_state(&root)
             .unwrap()

@@ -19,6 +19,7 @@ use crate::error::{Result, UprivError};
 use crate::session::Job;
 
 use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
+use super::carried_backups::{count_carried_backups, CarriedBackup, CARRIED_BACKUPS_DIR};
 use super::embedded_settings::{
     carried_with_folder_lists, store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY,
 };
@@ -814,12 +815,14 @@ fn read_zip_entry_checked(
 ///
 /// The warning file already in `store/` is copied with the tree, and each
 /// byte copied from `store/` counts toward `job`.
+#[allow(clippy::too_many_arguments)]
 fn write_zip_with_config<W: Write + std::io::Seek>(
     tree: &ZipTree<'_>,
     envelope: &StoreEnvelope,
     config_toml: &[u8],
     readme: &str,
     backup: Option<&str>,
+    carried: &[CarriedBackup],
     writer: W,
     job: &Job,
 ) -> Result<W> {
@@ -846,7 +849,45 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
     zip.add_directory(format!("{}/", envelope.member(STORE_DIR_NAME)), options)
         .map_err(|e| zip_err(src, e))?;
     tree.write(&mut zip, options, job)?;
+    write_carried_backups(&mut zip, envelope.package(), carried, options, job)?;
     zip.finish().map_err(|e| zip_err(src, e))
+}
+
+/// Each backup of `carried` byte for byte under `.upriv-meta/backups/` of
+/// `package`, beside its vault folder.
+fn write_carried_backups<W: Write + Seek>(
+    zip: &mut ZipWriter<W>,
+    package: &Package,
+    carried: &[CarriedBackup],
+    options: FileOptions,
+    job: &Job,
+) -> Result<()> {
+    if carried.is_empty() {
+        return Ok(());
+    }
+    let base = format!("{META_DIR}/{CARRIED_BACKUPS_DIR}");
+    let mut folders = vec![META_DIR.to_string(), base.clone()];
+    if carried.iter().any(CarriedBackup::saved) {
+        folders.push(format!("{base}/{}", super::backup::SAVES_DIR));
+    }
+    for folder in folders {
+        zip.add_directory(format!("{}/", package.beside(&folder)), options)
+            .map_err(|e| zip_err(Path::new(&folder), e))?;
+    }
+    let mut buf = vec![0u8; ZIP_COPY_BUFFER];
+    for backup in carried {
+        job.ensure_running()?;
+        let (input, metadata) = open_regular_nofollow(&backup.path)?;
+        let large = entry_uses_large_file(metadata.len());
+        zip.start_file(
+            package.beside(&backup.package_path()),
+            options.large_file(large),
+        )
+        .map_err(|e| zip_err(&backup.path, e))?;
+        let mut file = job.progress_reader(input);
+        copy_through(&mut file, zip, &mut buf).map_err(|e| zip_err(&backup.path, e))?;
+    }
+    Ok(())
 }
 
 /// Zip of `store/` plus `README.md` and `config.toml` in `envelope`, written
@@ -859,7 +900,9 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
 /// and, for a `backup`, into its `backup.json` as `written_at`: one
 /// stamp, so the two always name the same instant. A backup is Upriv's to
 /// keep, so on Unix it is owner-only; any other zip is an export the person
-/// takes out, made with the mode the system gives a new file.
+/// takes out, made with the mode the system gives a new file. A vault
+/// export carries the backups of `carried` beside its vault folder, and its
+/// progress counts their bytes too.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn zip_store_with_config_to_path(
     store: &Path,
@@ -867,6 +910,7 @@ pub(super) fn zip_store_with_config_to_path(
     config_toml: &[u8],
     created_stamp: &str,
     backup: bool,
+    carried: &[CarriedBackup],
     dest: &Path,
     created: File,
     leave_out: &HashSet<PathBuf>,
@@ -875,11 +919,24 @@ pub(super) fn zip_store_with_config_to_path(
     // One listing gives both the size `README.md` records and what to copy.
     let prefix = PathBuf::from(envelope.member(STORE_DIR_NAME));
     let tree = ZipTree::list(store, &prefix, leave_out)?;
-    job.set_total(tree.bytes);
+    let mut carried_bytes = 0u64;
+    for backup in carried {
+        carried_bytes = carried_bytes.saturating_add(crate::host_fs::metadata(&backup.path)?.len());
+    }
+    job.set_total(tree.bytes.saturating_add(carried_bytes));
     let readme = store_zip_readme(created_stamp, tree.bytes)?;
     let file = store_zip_file(job, PacedFile::new(created))?;
     let backup = backup.then_some(created_stamp);
-    let mut file = write_zip_with_config(&tree, envelope, config_toml, &readme, backup, file, job)?;
+    let mut file = write_zip_with_config(
+        &tree,
+        envelope,
+        config_toml,
+        &readme,
+        backup,
+        carried,
+        file,
+        job,
+    )?;
     // Dropping a buffered writer would discard a failed last flush.
     file.flush()?;
     written_len(file, dest)
@@ -973,10 +1030,12 @@ pub(crate) fn read_store_zip_config<R: Read + Seek>(reader: R) -> Result<StoreZi
     };
     let config = read_envelope_entry(&mut archive, &envelope, ZIP_CONFIG_ENTRY)?;
     let kdf = store_zip_kdf(&mut archive, &envelope)?;
+    let backups = count_carried_backups(&envelope, archive.file_names());
     Ok(StoreZipCarried {
         envelope: Some(envelope),
         config,
         kdf,
+        backups,
     })
 }
 
@@ -989,6 +1048,8 @@ pub(crate) struct StoreZipCarried {
     pub config: Option<Vec<u8>>,
     /// The unlock effort its header names in the clear.
     pub kdf: Option<KdfCost>,
+    /// How many backups it carries beside its vault folder.
+    pub backups: usize,
 }
 
 /// Far above any real header file.
@@ -2155,6 +2216,7 @@ mod tests {
             b"[vault]\n",
             "20260529120000",
             true,
+            &[],
             &out,
             File::create(&out).unwrap(),
             &HashSet::new(),
@@ -2205,6 +2267,7 @@ mod tests {
             b"[vault]\n",
             "20260529120000",
             false,
+            &[],
             &out,
             File::create(&out).unwrap(),
             &HashSet::new(),
@@ -2360,8 +2423,14 @@ mod tests {
                 save_backup_now(&root, "notes", &test_job_id()).unwrap();
                 let backup = start.elapsed();
                 let start = Instant::now();
-                let zip =
-                    export_store_zip(&root, "notes", false, out.path(), &test_job_id()).unwrap();
+                let zip = export_store_zip(
+                    &root,
+                    "notes",
+                    Default::default(),
+                    out.path(),
+                    &test_job_id(),
+                )
+                .unwrap();
                 let export = start.elapsed();
                 let config = quiet_config(&format!("copy{i}"), &format!("Copy {i}"));
                 let start = Instant::now();
@@ -2369,6 +2438,7 @@ mod tests {
                     &root,
                     config,
                     zip.path.to_str().unwrap(),
+                    false,
                     &test_job_id(),
                 )
                 .unwrap();
@@ -2400,6 +2470,7 @@ mod tests {
             b"[vault]\n",
             "20260529120000",
             true,
+            &[],
             &out,
             File::create(&out).unwrap(),
             &HashSet::new(),
@@ -2436,6 +2507,7 @@ mod tests {
                 config,
                 "20260529120000",
                 backup,
+                &[],
                 &out,
                 File::create(&out).unwrap(),
                 &HashSet::new(),
@@ -2680,6 +2752,7 @@ mod tests {
             config,
             "20260529120000",
             true,
+            &[],
             &out,
             File::create(&out).unwrap(),
             &HashSet::new(),

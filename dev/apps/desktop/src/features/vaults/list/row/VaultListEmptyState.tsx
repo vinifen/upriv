@@ -3,7 +3,6 @@ import { Button } from "@/components/ui";
 import { useTranslation } from "@/i18n";
 
 interface VaultListEmptyStateProps {
-  allVaultsHidden?: boolean;
   searchNoMatches?: boolean;
   onCreateFromScratch: () => void;
   onImportPackage: () => void;
@@ -11,20 +10,11 @@ interface VaultListEmptyStateProps {
 
 /** Empty vault list: create / import CTAs (and drop hint) instead of plain copy. */
 export function VaultListEmptyState({
-  allVaultsHidden = false,
   searchNoMatches = false,
   onCreateFromScratch,
   onImportPackage,
 }: VaultListEmptyStateProps) {
   const { t } = useTranslation();
-
-  if (allVaultsHidden) {
-    return (
-      <p className="py-16 text-center font-mono text-sm uppercase tracking-widest text-on-surface-variant">
-        {t("empty.vaults_all_hidden")}
-      </p>
-    );
-  }
 
   if (searchNoMatches) {
     return (

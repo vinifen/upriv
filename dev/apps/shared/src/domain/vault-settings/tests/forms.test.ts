@@ -63,7 +63,7 @@ describe("the Unlock effort form", () => {
     expect(changeKdfFormCost(same)).toEqual(current);
     expect(
       changeKdfFormCost({
-        memory: { radio: null, text: "1,5", last: 512 },
+        memory: { radio: null, text: "1,5", last: 512, unit: "auto" },
         passes: { radio: null, text: "100", last: 12 },
       }),
     ).toEqual({ memoryMib: 1536, passes: 64 });

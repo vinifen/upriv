@@ -56,6 +56,8 @@ export function buildCreateVaultResult(
     importShape: draft.importShape,
     importExtract: draft.importExtract,
     importKeepWorkspace: draft.importKeepWorkspace,
+    importKeepBackups: draft.importKeepBackups,
+    importBackupCount: draft.importBackupCount,
     zipLayout: draft.zipLayout,
     importFilePath: draft.importFilePath,
     importFileName: draft.importFileName,

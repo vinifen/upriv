@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { markdownLinkHref } from "../markdownLink";
+import { linkWarnings, markdownLinkHref } from "../markdownLink";
 import {
   createMarkdownParser,
   MARKDOWN_PREVIEW_MAX_CHARS,
@@ -46,6 +46,39 @@ function hrefs(model: MarkdownPreviewModel): string[] {
   for (const note of model.footnotes) walkBlock(note.children);
   return found;
 }
+
+describe("link warnings for Markdown captions", () => {
+  const url = "https://example.com/document";
+  it.each(["README.md", "manual.pdf", "Annual.Report.PDF (download)", "photo.jpg"])(
+    "does not treat %s as a displayed domain",
+    (label) => {
+      expect(linkWarnings(url, label)).toEqual([]);
+    },
+  );
+  it.each(["example.org (documento)", "https://example.org/path More details"])(
+    "compares the leading address of %s",
+    (label) => {
+      expect(linkWarnings(url, label)).toEqual([
+        { reason: "mismatch", params: { displayed: "example.org", host: "example.com" } },
+      ]);
+    },
+  );
+  it("accepts a matching domain followed by a caption", () => {
+    expect(linkWarnings(url, "https://example.com (documento)")).toEqual([]);
+  });
+  it.each(["https://manual.md", "www.manual.md", "manual.md/path"])(
+    "checks an explicit address even with a file-like suffix in %s",
+    (label) => {
+      expect(linkWarnings(url, label)).toMatchObject([{ reason: "mismatch" }]);
+    },
+  );
+  it("keeps destination warnings for a file label", () => {
+    expect(linkWarnings("http://bit.ly/test", "manual.pdf")).toEqual([
+      { reason: "http" },
+      { reason: "shortener" },
+    ]);
+  });
+});
 
 describe("markdownLinkHref", () => {
   it("allows http, https, and mailto and normalizes them", () => {

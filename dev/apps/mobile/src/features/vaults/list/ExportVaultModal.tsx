@@ -185,6 +185,26 @@ function ExportFolderListsSwitch({ value, disabled, onValueChange }: ExportFolde
   );
 }
 
+interface ExportBackupsSwitchProps {
+  value: boolean;
+  disabled: boolean;
+  onValueChange: (backups: boolean) => void;
+}
+
+/** Take the backups along: a store zip carries every backup of the vault. */
+function ExportBackupsSwitch({ value, disabled, onValueChange }: ExportBackupsSwitchProps) {
+  const { t } = useTranslation();
+  return (
+    <SwitchRow
+      label={t("vault.export.dialog.include_backups")}
+      hint={t("vault.export.dialog.include_backups_hint")}
+      value={value}
+      disabled={disabled}
+      onValueChange={onValueChange}
+    />
+  );
+}
+
 interface ExportVaultModalProps {
   vault: VaultListItem | null;
   open: boolean;
@@ -228,6 +248,7 @@ export function ExportVaultModal({
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
   const [storeFolderLists, setStoreFolderLists] = useState(false);
+  const [storeBackups, setStoreBackups] = useState(false);
   const sevenZipPasswordRef = useRef<TextInput>(null);
   const archivePasswordRef = useRef<TextInput>(null);
   const archiveConfirmRef = useRef<TextInput>(null);
@@ -285,6 +306,7 @@ export function ExportVaultModal({
       cancelArchiveGen();
       setIncludes(DEFAULT_INCLUDES);
       setStoreFolderLists(false);
+      setStoreBackups(false);
       setSevenZipAvailable(false);
     }
     let cancelled = false;
@@ -369,7 +391,11 @@ export function ExportVaultModal({
             : undefined,
         include:
           format === "store_zip"
-            ? { ...DEFAULT_VAULT_EXPORT_INCLUDE, folderLists: storeFolderLists }
+            ? {
+                ...DEFAULT_VAULT_EXPORT_INCLUDE,
+                folderLists: storeFolderLists,
+                backups: storeBackups,
+              }
             : includes[format],
       },
       folder.path.trim(),
@@ -596,6 +622,11 @@ export function ExportVaultModal({
                     value={storeFolderLists}
                     disabled={exporting}
                     onValueChange={setStoreFolderLists}
+                  />
+                  <ExportBackupsSwitch
+                    value={storeBackups}
+                    disabled={exporting}
+                    onValueChange={setStoreBackups}
                   />
                 </View>
               )

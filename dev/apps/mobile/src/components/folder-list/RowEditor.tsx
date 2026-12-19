@@ -19,7 +19,13 @@ export type RowFolderEdit =
       held: string | null;
       onPick: () => void;
     }
-  | { kind: "typed"; path: string; onPath: (path: string) => void };
+  | {
+      kind: "typed";
+      path: string;
+      /** What Save writes when the field shows a shorter form (a phone's address). */
+      storedAs?: string;
+      onPath: (path: string) => void;
+    };
 
 /**
  * A row's name and folder, edited in place under its text (desktop
@@ -41,6 +47,7 @@ export function RowEditor({
 }) {
   const { t } = useTranslation();
   const preview = usePathPreview(folder.path, folder.kind === "picked");
+  const stored = (folder.kind === "typed" ? folder.storedAs : undefined) ?? preview?.stored;
   const { colors, typography } = useTheme();
   const label = [typography.caption, styles.label, { color: colors.onSurfaceVariant }];
 
@@ -96,8 +103,7 @@ export function RowEditor({
         )}
       </View>
       <Text style={label}>
-        {t("folder_list.privacy")}{" "}
-        {preview?.stored ? t("folder_list.stored", { path: preview.stored }) : null}
+        {t("folder_list.privacy")} {stored ? t("folder_list.stored", { path: stored }) : null}
       </Text>
     </View>
   );

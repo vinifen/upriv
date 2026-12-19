@@ -260,6 +260,7 @@ export function useCreateVaultWizard<
           zipLayout: classified.zipLayout,
           rejected: false,
           carriesWorkspace: classified.carriesWorkspace,
+          backupCount: classified.backupCount,
         });
         if (classified.vaultName) {
           dispatch({

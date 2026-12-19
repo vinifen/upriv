@@ -243,7 +243,7 @@ describe("FileManagerDialogs unclaimed data", () => {
     expect(await screen.findByText("report.txt")).toBeTruthy();
     expect(screen.getByText("/docs")).toBeTruthy();
     expect(screen.getByText(/Newer than the file in the vault/)).toBeTruthy();
-    expect(screen.getByText(/1 piece\(s\), 2\.0 KB/)).toBeTruthy();
+    expect(screen.getByText(/1 piece\(s\), 2\.0 kB/)).toBeTruthy();
   });
 
   it("puts a file back and says where it is", async () => {
@@ -278,7 +278,7 @@ describe("FileManagerDialogs unclaimed data", () => {
     expect(unclaimed.remove).toHaveBeenCalledWith(["report"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Delete pieces" }));
-    expect(screen.getByText("Delete 1 piece(s), 2.0 KB, for good?")).toBeTruthy();
+    expect(screen.getByText("Delete 1 piece(s), 2.0 kB, for good?")).toBeTruthy();
     expect(unclaimed.remove).toHaveBeenCalledTimes(1);
     fireEvent.click(confirmDelete());
     expect(unclaimed.remove).toHaveBeenLastCalledWith(["piece"]);
@@ -291,7 +291,7 @@ describe("FileManagerDialogs unclaimed data", () => {
     expect(screen.getByText("2 selected")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
-    expect(screen.getByText("Delete 2 item(s), 2.3 KB, for good?")).toBeTruthy();
+    expect(screen.getByText("Delete 2 item(s), 2.3 kB, for good?")).toBeTruthy();
     expect(unclaimed.remove).not.toHaveBeenCalled();
     fireEvent.click(confirmDelete());
     expect(unclaimed.remove).toHaveBeenCalledWith(["report", "piece"]);
@@ -304,4 +304,33 @@ describe("FileManagerDialogs unclaimed data", () => {
     expect(unclaimed.putBack).toHaveBeenCalledWith(["report"]);
     expect(fm.showToast).toHaveBeenCalledWith("Put back as /report.txt.");
   });
+});
+
+it("lists every warning and identifies both domains in the link dialog", async () => {
+  const fm = {
+    workspace: { deleteTargets: [], unsavedPrompt: null },
+    unclaimed: NO_UNCLAIMED,
+    importBlocked: NO_IMPORT_REPORT,
+    links: {
+      url: "http://example.com/document",
+      warnings: [
+        { reason: "mismatch", params: { displayed: "example.org", host: "example.com" } },
+        { reason: "http" },
+      ],
+      skip: false,
+      cancel: vi.fn(),
+      confirm: vi.fn(),
+    },
+  } as unknown as FileManagerApi;
+  render(
+    createElement(I18nProvider, {
+      locale: "en",
+      children: createElement(FileManagerDialogs, { fm }),
+    }),
+  );
+  const items = await screen.findAllByRole("listitem");
+  expect(items.map((item) => item.textContent)).toEqual([
+    "The text shows example.org, but the link goes to example.com.",
+    "The link uses HTTP, which does not encrypt the connection.",
+  ]);
 });

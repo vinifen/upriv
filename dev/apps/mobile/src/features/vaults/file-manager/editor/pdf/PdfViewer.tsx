@@ -1,4 +1,12 @@
-import { forwardRef, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { VaultLinkContext } from "../../workspace/VaultLinkContext";
+import {
+  forwardRef,
+  useContext,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { clampPdfZoom, type PdfZoom } from "@upriv/shared";
 import { useElapsed } from "@upriv/shared/react";
@@ -54,6 +62,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
   function PdfViewer(props, ref) {
     const { t } = useTranslation();
     const { colors, typography } = useTheme();
+    const openLink = useContext(VaultLinkContext);
     const NativePdfView = getUprivPdfView();
     const nativeRef = useRef<UprivPdfViewHandle>(null);
     const [state, setState] = useState<ViewerState>({ kind: "loading" });
@@ -112,6 +121,7 @@ export const PdfViewer = forwardRef<PdfViewerHandle, PdfViewerProps>(
             vaultId={props.vaultId}
             path={props.path}
             options={options}
+            onLink={({ nativeEvent }) => openLink(nativeEvent.url)}
             onDocument={({ nativeEvent }) => {
               setState({ kind: "shown" });
               props.onDocument(nativeEvent.pages);

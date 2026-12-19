@@ -64,11 +64,8 @@ export {
 export { VAULT_DISPLAY_NAME_MAX_LENGTH } from "./constants";
 export {
   backupVaultDisplayName,
-  displayNameFromImportFilename,
   displayNameTaken,
   displayNameToVaultId,
-  importDisplayNameFromFilename,
-  suggestedImportDisplayName,
   suggestValidDisplayName,
   uniqueDisplayName,
   validateDisplayName,
@@ -80,8 +77,9 @@ export { displayNameErrorI18nKey, DISPLAY_NAME_ERROR_I18N_KEYS } from "./errors/
 export type { DisplayNameErrorI18nKey } from "./errors/nameMessages";
 export {
   VAULT_DELETE_HOLD_I18N_KEY,
-  vaultStatusColorVar,
-  vaultStatusI18nKey,
+  vaultStatusTone,
+  vaultToneRuns,
+  type VaultStatusTone,
   vaultStatusLabelKey,
   type VaultStatusRowFlags,
 } from "./statusTokens";

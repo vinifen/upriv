@@ -782,6 +782,8 @@ internal open class UniffiVTableCallbackInterfaceSafFsCallback(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -796,42 +798,44 @@ internal interface UniffiLib : Library {
                 uniffiCallbackInterfaceSafFsCallback.register(lib)
                 }
         }
-        
+
     }
 
     fun uniffi_upriv_ffi_fn_init_callback_vtable_clipboardcallback(`vtable`: UniffiVTableCallbackInterfaceClipboardCallback,
     ): Unit
     fun uniffi_upriv_ffi_fn_init_callback_vtable_saffscallback(`vtable`: UniffiVTableCallbackInterfaceSafFsCallback,
     ): Unit
-    fun uniffi_upriv_ffi_fn_func_app_version(uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_app_version(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun uniffi_upriv_ffi_fn_func_configure_runtime(`appHome`: RustBuffer.ByValue,`distribution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_configure_runtime(`appHome`: RustBuffer.ByValue,`distribution`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    fun uniffi_upriv_ffi_fn_func_import_content_fd(`vaultId`: RustBuffer.ByValue,`parentPath`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`fd`: Int,`job`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_import_content_fd(`vaultId`: RustBuffer.ByValue,`parentPath`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`fd`: Int,`job`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun uniffi_upriv_ffi_fn_func_invoke(`method`: RustBuffer.ByValue,`paramsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_invoke(`method`: RustBuffer.ByValue,`paramsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun uniffi_upriv_ffi_fn_func_mount_saf_fs(`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_mount_saf_fs(`callback`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    fun uniffi_upriv_ffi_fn_func_mount_saf_tree_fs(`treeUri`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_mount_saf_tree_fs(`treeUri`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun uniffi_upriv_ffi_fn_func_mounted_saf_trees(uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_mounted_saf_trees(uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun uniffi_upriv_ffi_fn_func_probe_saf_fs(uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_probe_saf_fs(uniffi_out_err: UniffiRustCallStatus,
     ): Byte
-    fun uniffi_upriv_ffi_fn_func_set_clipboard(`callback`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_saf_cleanup_pending(`treeUri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
+    ): Byte
+    fun uniffi_upriv_ffi_fn_func_set_clipboard(`callback`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    fun uniffi_upriv_ffi_fn_func_unmount_saf_fs(uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_unmount_saf_fs(uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    fun uniffi_upriv_ffi_fn_func_unmount_saf_tree_fs(`treeUri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun uniffi_upriv_ffi_fn_func_unmount_saf_tree_fs(`treeUri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    fun ffi_upriv_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun ffi_upriv_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
-    fun ffi_upriv_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rustbuffer_free(`buf`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
-    fun ffi_upriv_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rustbuffer_reserve(`buf`: RustBuffer.ByValue,`additional`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun ffi_upriv_ffi_rust_future_poll_u8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -839,7 +843,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_u8(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_u8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     fun ffi_upriv_ffi_rust_future_poll_i8(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -847,7 +851,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_i8(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_i8(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Byte
     fun ffi_upriv_ffi_rust_future_poll_u16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -855,7 +859,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_u16(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_u16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Short
     fun ffi_upriv_ffi_rust_future_poll_i16(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -863,7 +867,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_i16(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_i16(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Short
     fun ffi_upriv_ffi_rust_future_poll_u32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -871,7 +875,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_u32(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_u32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     fun ffi_upriv_ffi_rust_future_poll_i32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -879,7 +883,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_i32(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_i32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Int
     fun ffi_upriv_ffi_rust_future_poll_u64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -887,7 +891,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_u64(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_u64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     fun ffi_upriv_ffi_rust_future_poll_i64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -895,7 +899,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_i64(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_i64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Long
     fun ffi_upriv_ffi_rust_future_poll_f32(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -903,7 +907,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_f32(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_f32(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Float
     fun ffi_upriv_ffi_rust_future_poll_f64(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -911,7 +915,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_f64(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_f64(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Double
     fun ffi_upriv_ffi_rust_future_poll_pointer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -919,7 +923,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_pointer(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_pointer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_pointer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Pointer
     fun ffi_upriv_ffi_rust_future_poll_rust_buffer(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -927,7 +931,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_rust_buffer(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_rust_buffer(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): RustBuffer.ByValue
     fun ffi_upriv_ffi_rust_future_poll_void(`handle`: Long,`callback`: UniffiRustFutureContinuationCallback,`callbackData`: Long,
     ): Unit
@@ -935,7 +939,7 @@ internal interface UniffiLib : Library {
     ): Unit
     fun ffi_upriv_ffi_rust_future_free_void(`handle`: Long,
     ): Unit
-    fun ffi_upriv_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    fun ffi_upriv_ffi_rust_future_complete_void(`handle`: Long,uniffi_out_err: UniffiRustCallStatus,
     ): Unit
     fun uniffi_upriv_ffi_checksum_func_app_version(
     ): Short
@@ -953,6 +957,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_upriv_ffi_checksum_func_probe_saf_fs(
     ): Short
+    fun uniffi_upriv_ffi_checksum_func_saf_cleanup_pending(
+    ): Short
     fun uniffi_upriv_ffi_checksum_func_set_clipboard(
     ): Short
     fun uniffi_upriv_ffi_checksum_func_unmount_saf_fs(
@@ -967,7 +973,7 @@ internal interface UniffiLib : Library {
     ): Short
     fun ffi_upriv_ffi_uniffi_contract_version(
     ): Int
-    
+
 }
 
 private fun uniffiCheckContractApiVersion(lib: UniffiLib) {
@@ -1004,6 +1010,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_probe_saf_fs() != 28953.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_upriv_ffi_checksum_func_saf_cleanup_pending() != 25616.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_upriv_ffi_checksum_func_set_clipboard() != 60495.toShort()) {
@@ -1064,7 +1073,7 @@ inline fun <T : Disposable?, R> T.use(block: (T) -> R) =
         }
     }
 
-/** 
+/**
  * Used to instantiate an interface without an actual pointer, for fakes in tests, mostly.
  *
  * @suppress
@@ -1188,11 +1197,11 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
  * that id, and says whether it did. Neither throws.
  */
 public interface ClipboardCallback {
-    
+
     fun `writeSensitive`(`text`: kotlin.String): kotlin.String
-    
+
     fun `clearIfCurrent`(`mark`: kotlin.String): kotlin.Boolean
-    
+
     companion object
 }
 
@@ -1292,9 +1301,9 @@ public object FfiConverterTypeClipboardCallback: FfiConverterCallbackInterface<C
  * `dispatch` returns JSON. Failures are `{"ok":false,...}`, not thrown.
  */
 public interface SafFsCallback {
-    
+
     fun `dispatch`(`op`: kotlin.String, `payload`: kotlin.String): kotlin.String
-    
+
     companion object
 }
 
@@ -1347,6 +1356,38 @@ public object FfiConverterTypeSafFsCallback: FfiConverterCallbackInterface<SafFs
 /**
  * @suppress
  */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -1378,7 +1419,7 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
-    
+
 
         /**
          * * Pin app home + distribution before CORE RPCs (Android/iOS have no HOME/XDG).
@@ -1386,13 +1427,13 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
          *  * Mirrors Electron setting `UPRIV_DEFAULT_DATA_FOLDER_ANCHOR` / `UPRIV_DISTRIBUTION`.
          *  * Idempotent — later calls with the same values are fine.
          */ fun `configureRuntime`(`appHome`: kotlin.String, `distribution`: kotlin.String)
-        = 
+        =
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_configure_runtime(
         FfiConverterString.lower(`appHome`),FfiConverterString.lower(`distribution`),_status)
 }
-    
-    
+
+
 
         /**
          * Stream one Android content file into the open vault, under `name` made
@@ -1410,7 +1451,7 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
-    
+
 
         /**
          * * Dispatch one CORE RPC method.
@@ -1426,18 +1467,18 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
-    
+
 
         /**
          * Mount `/upriv-saf-root` onto the storage-access tree `callback` addresses.
          */ fun `mountSafFs`(`callback`: SafFsCallback)
-        = 
+        =
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_mount_saf_fs(
         FfiConverterTypeSafFsCallback.lower(`callback`),_status)
 }
-    
-    
+
+
 
         /**
          * Mount another storage-access tree the person picked (a row of a folder
@@ -1451,7 +1492,7 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
-    
+
 
         /**
          * The trees mounted now, so the platform module can drop those nothing names.
@@ -1463,7 +1504,7 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
-    
+
 
         /**
          * True when the mounted folder can store a vault file (write + exclusive lock).
@@ -1475,39 +1516,51 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 }
     )
     }
-    
+
+
+        /**
+         * Pending workers keep the corresponding storage-access grant and binding.
+         */ fun `safCleanupPending`(`treeUri`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_saf_cleanup_pending(
+        FfiConverterOptionalString.lower(`treeUri`),_status)
+}
+    )
+    }
+
 
         /**
          * Send the copies of every vault's file manager to `callback`.
          */ fun `setClipboard`(`callback`: ClipboardCallback)
-        = 
+        =
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_set_clipboard(
         FfiConverterTypeClipboardCallback.lower(`callback`),_status)
 }
-    
-    
+
+
 
         /**
          * Drop the mounted storage-access data folder.
          */ fun `unmountSafFs`()
-        = 
+        =
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_unmount_saf_fs(
         _status)
 }
-    
-    
+
+
 
         /**
          * Drop the tree `tree_uri`. Later I/O under its root fails.
          */ fun `unmountSafTreeFs`(`treeUri`: kotlin.String)
-        = 
+        =
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_upriv_ffi_fn_func_unmount_saf_tree_fs(
         FfiConverterString.lower(`treeUri`),_status)
 }
-    
-    
+
+
 
 

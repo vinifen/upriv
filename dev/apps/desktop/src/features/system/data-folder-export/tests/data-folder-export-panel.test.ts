@@ -136,7 +136,7 @@ describe("DataFolderExportPanel", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the running copy with Stop export in Export's place, and no Cancel", () => {
+  it("shows the running copy with Stop copy in Export copy's place, and no Cancel", () => {
     show({
       target: OTHER,
       panelControls: controls({

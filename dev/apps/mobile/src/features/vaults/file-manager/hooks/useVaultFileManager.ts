@@ -1,3 +1,4 @@
+import { useVaultLinks } from "@upriv/shared/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { nativeProcessorCount } from "upriv-core";
@@ -243,6 +244,9 @@ export function useVaultFileManager({
   const folderPresence = useTreeFolderPresence(tree, syncTree, searchResults.tree);
 
   const { toast, show: showToast, dismiss: dismissToast } = useToast(2800);
+  const links = useVaultLinks(vaultId, active, vaultService, () =>
+    showToast(t("modal.file_manager.toast.link_save_failed")),
+  );
 
   /** Copy `text` out of this vault (`copyFromVault`); rejects when nothing was copied. */
   const copyText = useCallback((text: string) => copyFromVault(fs, vaultId, text), [fs, vaultId]);
@@ -1365,6 +1369,7 @@ export function useVaultFileManager({
     stopSelecting,
     requestDelete,
     confirmDelete,
+    links,
     stopAskingBeforeDelete,
     /** Running deletes, including Delete for good, for the Deleting files… line. */
     deleteWork,

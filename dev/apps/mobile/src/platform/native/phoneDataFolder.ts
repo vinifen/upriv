@@ -77,7 +77,11 @@ function mountAt(next: DataFolderMount): void {
     mounted = next;
   } catch (error) {
     // A drive that is away leaves the root empty: core reports the selection failed.
-    unmountDataFolder();
+    try {
+      unmountDataFolder();
+    } catch {
+      // A removal still writes there: the root keeps what it served.
+    }
     throw error;
   }
 }

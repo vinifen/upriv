@@ -71,18 +71,18 @@ describe("CloseNowModal", () => {
     expect(screen.getByText("modal.quit_now.wipe_later")).toBeTruthy();
     expect(screen.getByRole("button", { name: "quit.quit_now" })).toBeTruthy();
     expect(screen.getByRole("checkbox")).toBeTruthy();
-    expect(screen.queryByText("modal.lock_now.quit_no_backup")).toBeNull();
+    expect(screen.queryByText("modal.quit_now.no_backup")).toBeNull();
   });
 
   it("lists what the quit gives up for every vault and the running work", () => {
     render(modal({ target: QUIT }));
-    expect(screen.getByText("modal.lock_now.quit_title")).toBeTruthy();
-    expect(screen.getByText("modal.lock_now.quit_intro")).toBeTruthy();
+    expect(screen.getByText("modal.quit_now.title")).toBeTruthy();
+    expect(screen.getByText("modal.quit_now.intro")).toBeTruthy();
     for (const key of [
-      "modal.lock_now.quit_stops_work",
-      "modal.lock_now.quit_no_backup",
-      "modal.lock_now.quit_changes_lost",
-      "modal.lock_now.quit_not_wiped",
+      "modal.quit_now.stops_work",
+      "modal.quit_now.no_backup",
+      "modal.quit_now.changes_lost",
+      "modal.quit_now.not_wiped",
     ]) {
       expect(screen.getByText(key)).toBeTruthy();
     }
@@ -118,7 +118,7 @@ describe("CloseNowModal", () => {
     expect(onConfirm).toHaveBeenLastCalledWith(false);
     fireEvent.click(screen.getByRole("checkbox"));
     rerender(modal({ onConfirm, target: QUIT }));
-    confirm();
+    fireEvent.click(screen.getByRole("button", { name: "quit.quit_now" }));
     expect(onConfirm).toHaveBeenLastCalledWith(false);
   });
 });

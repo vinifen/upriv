@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   CLOSING_BACKUP_STEP,
   CLOSING_ERASE_STEP,
+  CLOSING_ROTATE_STEP,
   isJobStopped,
   newJobId,
   type JobProgress,
@@ -334,6 +335,11 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
     return [];
   }, [run]);
 
+  /** Active close in the core rotate phase: it deletes old backups after its zip. */
+  const rotatingVaultIds = useMemo(
+    () => (run?.kind === "close" && run.activeStep === CLOSING_ROTATE_STEP ? [run.vaultId] : []),
+    [run],
+  );
   /** Active close in the core erase phase: it overwrites what the vault let go of. */
   const erasingVaultIds = useMemo(() => {
     if (run?.kind === "close" && run.activeStep === CLOSING_ERASE_STEP) return [run.vaultId];
@@ -411,6 +417,7 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
       getVaultPipelineListStatus,
       openingVaultIds,
       closingVaultIds,
+      rotatingVaultIds,
       erasingVaultIds,
       backingUpVaultIds,
       closeBackup,
@@ -427,6 +434,7 @@ export function useVaultPipelineRun({ errorToI18nKey, jobs, onStopRefused }: Pip
       closingVaultIds,
       creatingVaultIds,
       dismissFailure,
+      rotatingVaultIds,
       erasingVaultIds,
       getVaultPipelineListStatus,
       importingVaultIds,

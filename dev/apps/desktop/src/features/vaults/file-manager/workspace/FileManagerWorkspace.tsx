@@ -82,6 +82,14 @@ function OpenFileManagerWorkspace({
     onTooNew: () => fm.showToast(t("modal.file_manager.workspace_too_new")),
   });
 
+  const requestLink = fm.links.request;
+  useLayoutEffect(() => {
+    if (!active) return;
+    return window.upriv?.onVaultLink?.((id, url, label, open) => {
+      if (id === vaultId) requestLink(url, label, open);
+    });
+  }, [active, requestLink, vaultId]);
+
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -154,7 +162,12 @@ function OpenFileManagerWorkspace({
   return (
     // Every copy and cut in this vault's file manager, its menus and dialogs
     // included, goes through the vault's clipboard; `contents` keeps the layout.
-    <div className="contents" onCopy={clipboard.onCopy} onCut={clipboard.onCut}>
+    <div
+      data-vault-links={vaultId}
+      className="contents"
+      onCopy={clipboard.onCopy}
+      onCut={clipboard.onCut}
+    >
       <div
         ref={containerRef}
         className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-surface-container-high md:flex-row"

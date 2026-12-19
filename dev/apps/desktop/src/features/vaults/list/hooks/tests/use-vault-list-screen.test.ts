@@ -96,6 +96,7 @@ const mocks = vi.hoisted(() => {
       closingVaultIds: [],
       erasingVaultIds: [],
       backingUpVaultIds: [],
+      rotatingVaultIds: [],
       quitStarted: false,
     },
     translation: {
@@ -108,6 +109,8 @@ const mocks = vi.hoisted(() => {
       settings: null as unknown,
       patchSettings: vi.fn(async () => undefined),
       reloadSettings: vi.fn(async () => undefined),
+      listSearch: "",
+      setListSearch: vi.fn(),
       showHiddenVaultsSession: false,
       reportDataFolderIntegrityFailure: vi.fn(),
       settingsOnDisk: true,
@@ -219,6 +222,18 @@ beforeEach(() => {
   mocks.lifecycleService.hurryClose.mockClear();
   mocks.createHooks.length = 0;
   mocks.publishRunningWork.mockClear();
+});
+
+describe("useVaultListScreen: every vault hidden", () => {
+  it("shows the ordinary empty list and hides Lock all for hidden open vaults", async () => {
+    const { result } = await renderScreen([
+      { ...NOTES, hidden: true, session: "open" },
+      { ...NOTES, id: "other", hidden: true, session: "open" },
+    ]);
+    expect(result.current.list.displayRows).toEqual([]);
+    expect(result.current.list.searchNoMatches).toBe(false);
+    expect(result.current.header.showCloseAllVaults).toBe(false);
+  });
 });
 
 describe("useVaultListScreen: a create that did not complete", () => {
@@ -431,7 +446,9 @@ describe("useVaultListScreen: an import into a vault", () => {
       progress: { bytesDone: 2, bytesTotal: 8 },
     });
     act(() => hook.result.current.list.onStopWork(NOTES));
-    await waitFor(() => expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes"));
+    await waitFor(() =>
+      expect(mocks.lifecycleService.hurryClose).toHaveBeenCalledWith("notes", true),
+    );
     expect(mocks.lifecycle.hurryRunningClose).not.toHaveBeenCalled();
   });
 });

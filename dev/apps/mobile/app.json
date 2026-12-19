@@ -34,6 +34,7 @@
       "expo-document-picker",
       "./plugins/withAndroidArchitectures.js",
       "./plugins/withReleaseSigning.js",
+      "./plugins/withReleaseNoInternet.js",
       [
         "expo-splash-screen",
         {

@@ -1,7 +1,7 @@
 /**
  * Same allowlist as `markdownLinkHref` in `@upriv/shared`.
  * Electron main cannot import that module (its compile root is this folder),
- * so the window-open gate repeats the check before `shell.openExternal`.
+ * so main repeats the check before `shell.openExternal`.
  */
 const MAX_URL_LENGTH = 2048;
 

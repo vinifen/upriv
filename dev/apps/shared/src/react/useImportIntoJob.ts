@@ -75,6 +75,7 @@ export function useImportIntoJob(
   jobs: JobService,
   events: ImportIntoJobEvents,
 ) {
+  const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [closeBackup, setCloseBackup] = useState<ImportIntoCloseBackup | null>(null);
   const closeBackupRef = useRef(closeBackup);
   const eventsRef = useRef(events);
@@ -140,10 +141,19 @@ export function useImportIntoJob(
               : { vaultId: target.vaultId, startedAt: Date.now(), progress, stoppingSince: null },
           );
         };
-        return vaults.importInto(target.vaultId, input, id, { onBackup }).finally(() => {
-          runningRef.current = null;
-          commitBackup(null);
-        });
+        return vaults
+          .importInto(target.vaultId, input, id, {
+            onBackup,
+            onRotate: () => {
+              commitBackup(null);
+              setRotatingId(target.vaultId);
+            },
+          })
+          .finally(() => {
+            setRotatingId(null);
+            runningRef.current = null;
+            commitBackup(null);
+          });
       });
       if (started) askedRef.current = { input, choice };
       return started;
@@ -177,10 +187,10 @@ export function useImportIntoJob(
     if (!current || current.stoppingSince !== null) return;
     commitBackup({ ...current, stoppingSince: Date.now() });
     void askCloseToHurry(
-      () => lifecycle.hurryClose(current.vaultId),
-      () => runningRef.current === current.vaultId,
+      () => lifecycle.hurryClose(current.vaultId, true),
+      () => closeBackupRef.current?.vaultId === current.vaultId,
     );
   }, [commitBackup, lifecycle]);
 
-  return { job, closeBackup, importInto, stop, stopBackup };
+  return { job, rotatingId, closeBackup, importInto, stop, stopBackup };
 }

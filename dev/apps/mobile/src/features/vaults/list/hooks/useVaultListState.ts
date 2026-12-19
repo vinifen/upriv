@@ -1,50 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { View, type GestureResponderEvent } from "react-native";
-import {
-  normalizeVaultListSearch,
-  VAULT_LIST_SEARCH_PERSIST_MS,
-  type VaultGroup,
-  type VaultListItem,
-} from "@upriv/shared";
+import { type VaultGroup, type VaultListItem } from "@upriv/shared";
 import type { VaultListSearchHandle } from "../VaultListSearch";
 
-export function useVaultListState(
-  persistedSearch: string,
-  patchSettings: (patch: { ui: { vault_list_search: string } }) => Promise<unknown>,
-) {
-  const [listSearch, setListSearch] = useState(() => normalizeVaultListSearch(persistedSearch));
-  const knownPersistedSearch = useRef(normalizeVaultListSearch(persistedSearch));
-  const listSearchRef = useRef(listSearch);
-  listSearchRef.current = listSearch;
+export function useVaultListState(listSearch: string, setListSearch: (text: string) => void) {
   const vaultListSearchRef = useRef<VaultListSearchHandle>(null);
-
-  useEffect(() => {
-    const incoming = normalizeVaultListSearch(persistedSearch);
-    if (incoming === knownPersistedSearch.current) return;
-    if (listSearchRef.current === knownPersistedSearch.current) {
-      setListSearch(incoming);
-    }
-    knownPersistedSearch.current = incoming;
-  }, [persistedSearch]);
-
-  useEffect(() => {
-    const next = normalizeVaultListSearch(listSearch);
-    if (next === knownPersistedSearch.current) return;
-    const timer = setTimeout(() => {
-      knownPersistedSearch.current = next;
-      void patchSettings({ ui: { vault_list_search: next } });
-    }, VAULT_LIST_SEARCH_PERSIST_MS);
-    return () => clearTimeout(timer);
-  }, [listSearch, patchSettings]);
-
-  useEffect(() => {
-    return () => {
-      const next = normalizeVaultListSearch(listSearchRef.current);
-      if (next === knownPersistedSearch.current) return;
-      knownPersistedSearch.current = next;
-      void patchSettings({ ui: { vault_list_search: next } });
-    };
-  }, [patchSettings]);
 
   const blurVaultListSearchIfOutside = useCallback((event: GestureResponderEvent) => {
     const { pageX, pageY } = event.nativeEvent;

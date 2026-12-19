@@ -229,14 +229,33 @@ function exportButton(): HTMLButtonElement {
 }
 
 describe("DataFolderModal export", () => {
-  it("keeps Apply alone in the footer and offers Export in each data folder's menu", async () => {
+  it("gives the nested export its own action without Apply", async () => {
     show(controls());
     await openExport(0);
-    expect(footerButton("action.apply")).not.toBeNull();
+    expect(footerButton("action.apply")).toBeNull();
     expect(screen.queryByRole("radio", { name: new RegExp(EXPORT) })).toBeNull();
     expect(nameInput().value).toMatch(DEFAULT_NAME);
     expect(pickFolder).not.toHaveBeenCalled();
     expect(exportButton().disabled).toBe(true);
+  });
+
+  it("preserves a pending folder choice through an independent export", async () => {
+    const view = show(controls());
+    fireEvent.click(await screen.findByText(ROW_TITLE));
+    await waitFor(() => expect(footerButton("action.apply")).toHaveProperty("disabled", false));
+    const props = { open: true, onClose: () => {} };
+    view.rerender(
+      createElement(DataFolderModal, {
+        ...props,
+        vaultActivityBlocksChange: true,
+        exportControls: controls({ job: running, canStart: false }),
+      }),
+    );
+    expect(await screen.findByText("modal.data_folder_export.stop")).toBeDefined();
+    expect(footerButton("action.apply")).toBeNull();
+    view.rerender(createElement(DataFolderModal, { ...props, exportControls: controls() }));
+    await waitFor(() => expect(footerButton("action.apply")).toHaveProperty("disabled", false));
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("exports the data folder in use with what it holds", async () => {

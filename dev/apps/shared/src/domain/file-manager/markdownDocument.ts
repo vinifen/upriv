@@ -231,7 +231,7 @@ function headingsFrom(tree: MdNode, ctx: ParseCtx): MarkdownOutlineEntry[] {
   return entries;
 }
 
-function inlineText(nodes: MarkdownInline[]): string {
+export function inlineText(nodes: MarkdownInline[]): string {
   let out = "";
   for (const node of nodes) {
     if (node.type === "text" || node.type === "code") out += node.text;

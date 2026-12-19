@@ -179,6 +179,26 @@ function ExportFolderListsSwitch({ checked, disabled, onChange }: ExportFolderLi
   );
 }
 
+interface ExportBackupsSwitchProps {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (backups: boolean) => void;
+}
+
+/** Take the backups along: a store zip carries every backup of the vault. */
+function ExportBackupsSwitch({ checked, disabled, onChange }: ExportBackupsSwitchProps) {
+  const { t } = useTranslation();
+  return (
+    <SwitchRow
+      checked={checked}
+      disabled={disabled}
+      label={t("vault.export.dialog.include_backups")}
+      hint={t("vault.export.dialog.include_backups_hint")}
+      onChange={onChange}
+    />
+  );
+}
+
 interface ExportVaultModalProps {
   vault: VaultListItem | null;
   open: boolean;
@@ -230,6 +250,7 @@ export function ExportVaultModal({
   const [archiveRevealSignal, setArchiveRevealSignal] = useState(0);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
   const [storeFolderLists, setStoreFolderLists] = useState(false);
+  const [storeBackups, setStoreBackups] = useState(false);
   const [sevenZipAvailable, setSevenZipAvailable] = useState(false);
   const exporting = running !== null;
   const exportingRef = useRef(exporting);
@@ -277,6 +298,7 @@ export function ExportVaultModal({
       cancelArchiveGen();
       setIncludes(DEFAULT_INCLUDES);
       setStoreFolderLists(false);
+      setStoreBackups(false);
       setSevenZipAvailable(false);
     }
     let cancelled = false;
@@ -357,7 +379,11 @@ export function ExportVaultModal({
             : undefined,
         include:
           format === "store_zip"
-            ? { ...DEFAULT_VAULT_EXPORT_INCLUDE, folderLists: storeFolderLists }
+            ? {
+                ...DEFAULT_VAULT_EXPORT_INCLUDE,
+                folderLists: storeFolderLists,
+                backups: storeBackups,
+              }
             : includes[format],
       },
       folder.path.trim(),
@@ -576,6 +602,11 @@ export function ExportVaultModal({
                     checked={storeFolderLists}
                     disabled={exporting}
                     onChange={setStoreFolderLists}
+                  />
+                  <ExportBackupsSwitch
+                    checked={storeBackups}
+                    disabled={exporting}
+                    onChange={setStoreBackups}
                   />
                 </div>
               )

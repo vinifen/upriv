@@ -11,13 +11,11 @@ describe("QUIT_COPY", () => {
     expect(Object.keys(QUIT_COPY).sort()).toEqual(Object.keys(LOCALES).sort());
     for (const [locale, strings] of Object.entries(LOCALES)) {
       expect(QUIT_COPY[locale]).toEqual({
-        message: strings["warning.vault_unlocked_on_exit"],
-        workMessage: strings["warning.work_running_on_exit"],
-        workConfirm: strings["warning.work_running_on_exit_confirm"],
-        workNow: strings["warning.work_running_on_exit_now"],
-        confirm: strings["warning.vault_unlocked_on_exit_confirm"],
-        now: strings["warning.vault_unlocked_on_exit_now"],
-        cancel: strings["warning.vault_unlocked_on_exit_cancel"],
+        message: strings["quit.dialog.message"],
+        detail: strings["quit.dialog.detail"],
+        wait: strings["quit.dialog.wait"],
+        now: strings["quit.dialog.now"],
+        cancel: strings["quit.dialog.cancel"],
       });
     }
   });
