@@ -1563,7 +1563,6 @@ mode = "encrypted"
             &root,
             "notes",
             stamps,
-            false,
             out.path(),
             &job()
         )));
@@ -1646,7 +1645,7 @@ mode = "encrypted"
         .unwrap();
         open_vault(&root, "notes", b"pass-word-ok").unwrap();
         let vault_dir = root.vault_dir("notes").unwrap();
-        let backups = crate::paths::data_folder_backups_of(&vault_dir);
+        let backups = crate::paths::default_backup_path(&vault_dir);
         if backups.host_is_dir() {
             crate::host_fs::remove_dir_all(&backups).unwrap();
         }
@@ -2615,7 +2614,7 @@ mode = "encrypted"
         assert_eq!(closed.backup_folder, None);
         assert!(!is_vault_open_at(&dir));
         assert_eq!(crate::host_fs::read(&path).unwrap(), newer);
-        let backups = crate::paths::data_folder_backups_of(&dir);
+        let backups = crate::paths::default_backup_path(&dir);
         assert!(std::fs::read_dir(&backups).map_or(true, |mut entries| entries.next().is_none()));
 
         assert!(matches!(
@@ -2864,10 +2863,8 @@ mode = "encrypted"
 
         // Its last zip gone: still none.
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::remove_file(
-            crate::paths::data_folder_backups_of(&vault_dir).join(&first[0]),
-        )
-        .unwrap();
+        crate::host_fs::remove_file(crate::paths::default_backup_path(&vault_dir).join(&first[0]))
+            .unwrap();
         open_vault(&root, "notes", b"pass-word-new").unwrap();
         let closed = close_vault(&root, "notes").unwrap();
         assert_eq!(closed.backup_reason, None);
@@ -3039,7 +3036,7 @@ mode = "encrypted"
         let newest = both[0].file_name.clone();
         let older = both[1].file_name.clone();
         let vault_dir = root.vault_dir("notes").unwrap();
-        crate::host_fs::remove_file(crate::paths::data_folder_backups_of(&vault_dir).join(&newest))
+        crate::host_fs::remove_file(crate::paths::default_backup_path(&vault_dir).join(&newest))
             .unwrap();
         let after_delete = list_backups(&root, "notes").unwrap();
         assert_eq!(after_delete.len(), 1);
@@ -3984,7 +3981,7 @@ mod erase_tests {
         )
         .unwrap();
         let name = changed.backup.unwrap();
-        let zip = crate::paths::data_folder_backups_of(&vault_dir(&root))
+        let zip = crate::paths::default_backup_path(&vault_dir(&root))
             .join("saves")
             .join(name);
         assert!(super::super::zip_io::store_zip_ranges(&zip).is_some());

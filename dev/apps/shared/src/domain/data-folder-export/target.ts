@@ -9,7 +9,7 @@ export interface DataFolderExportTarget {
 /** What a data folder copy holds beside its vaults and settings. */
 export interface DataFolderExportInclude {
   /** Each vault's backups in `upriv-backups/`. Off leaves them out. */
-  backups: boolean;
+  backups: import("../vault-list/export").VaultExportInclude["backups"];
   /** The session logs. Off leaves the copy's logs folder empty. */
   logs: boolean;
 }

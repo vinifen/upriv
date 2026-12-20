@@ -145,15 +145,26 @@ fn unlock_closed_store<T>(
     })
 }
 
+/// Which backup folders a store zip reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupScope {
+    #[default]
+    None,
+    InUse,
+    All,
+    /// Explicit permission to omit unavailable folders after the preview.
+    AvailableInUse,
+    AvailableAll,
+}
+
 /// What a store `.zip` export carries beside the vault's ciphertext, which
 /// always carries its settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StoreExportInclude {
-    /// The settings keep the vault's folder lists of every device.
-    pub folder_lists: bool,
-    /// Every backup of the vault the Backups window lists, in
-    /// `.upriv-meta/backups/` beside the vault folder.
-    pub backups: bool,
+    /// Backups from the selected folders, in
+    /// `upriv-backups/` beside the vault folder.
+    pub backups: BackupScope,
 }
 
 /// Zip of `store/` plus `README.md` and `config.toml` (no zip password),
@@ -170,18 +181,18 @@ pub fn export_store_zip(
     let written = Job::run(job_id, JobKind::VaultExport, Some(vault_id), |job| {
         let plan = export_target(root, vault_id, dest_dir, PackageKind::Store)?;
         let hold = hold_closed_vault(root, vault_id, ClosedVaultUse::Store)?;
-        let (_reading, carried) = if include.backups {
-            let (reading, carried) = super::backup::carry_backups(root, vault_id)?;
+        let (_reading, carried) = if include.backups != BackupScope::None {
+            let (reading, carried) = super::backup::carry_backups(root, vault_id, include.backups)?;
             (Some(reading), carried)
         } else {
             (None, Vec::new())
         };
-        let folder_lists = include.folder_lists;
+
         plan.target
             .write(root, job, UnfinishedWork::VaultExport, |partial, file| {
                 with_held_vault(&hold, || {
                     crate::store::ensure_danger_notice(&hold.store)?;
-                    let settings = snapshot_settings_bytes(&hold.vault_dir, folder_lists)?;
+                    let settings = snapshot_settings_bytes(&hold.vault_dir)?;
                     zip_store_with_config_to_path(
                         &hold.store,
                         &StoreEnvelope::export(plan.package.clone()),
@@ -458,12 +469,10 @@ mod tests {
     const EVERYTHING: ExportInclude = ExportInclude {
         workspace: true,
         settings: true,
-        folder_lists: false,
     };
     const VAULT_FILES_ONLY: ExportInclude = ExportInclude {
         workspace: false,
         settings: false,
-        folder_lists: false,
     };
     const KEEP_LAYOUT: ImportExtras<'static> = ImportExtras {
         welcome: None,
@@ -1195,7 +1204,6 @@ mode = "encrypted"
         let only_settings = ExportInclude {
             workspace: false,
             settings: true,
-            folder_lists: false,
         };
         let zip = plain_zip(&root, "notes", only_settings).unwrap();
         assert_eq!(zip_names(&zip), ["docs/", "docs/hi.txt", "empty/"]);
@@ -1206,7 +1214,7 @@ mode = "encrypted"
     }
 
     #[test]
-    fn an_export_keeps_the_folder_lists_only_when_asked() {
+    fn individual_exports_omit_folder_lists() {
         use crate::device::this_device;
         use crate::folder_list::{DeviceGroup, Row, Selection};
         let (_tmp, root) = notes_root();
@@ -1227,17 +1235,12 @@ mode = "encrypted"
             .0
             .insert(here.id.clone().unwrap(), group);
         crate::config::save_vault_config(&vault_dir, &config).unwrap();
-        let saved = crate::config::load_vault_config(&vault_dir).unwrap();
-
-        let store_lists = |folder_lists: bool| {
+        let store_lists = || {
             let out = tempfile::tempdir().unwrap();
             let file = export_store_zip(
                 &root,
                 "notes",
-                StoreExportInclude {
-                    folder_lists,
-                    ..Default::default()
-                },
+                StoreExportInclude::default(),
                 out.path(),
                 &test_job_id(),
             )
@@ -1253,8 +1256,7 @@ mode = "encrypted"
                 .devices
                 .clone()
         };
-        assert!(store_lists(false).is_empty());
-        assert_eq!(store_lists(true), saved.backup.devices);
+        assert!(store_lists().is_empty());
 
         let plain_lists = |include: ExportInclude| {
             let zip = plain_zip(&root, "notes", include).unwrap();
@@ -1269,24 +1271,19 @@ mode = "encrypted"
                         .devices
                 })
         };
-        let with = |settings: bool, folder_lists: bool| ExportInclude {
+        let with = |settings| ExportInclude {
             workspace: false,
             settings,
-            folder_lists,
         };
-        assert!(plain_lists(with(true, false)).unwrap().is_empty());
-        assert_eq!(plain_lists(with(true, true)).unwrap(), saved.backup.devices);
-        // The lists live in the settings file: no settings, no lists.
-        assert_eq!(plain_lists(with(false, true)), None);
+        assert!(plain_lists(with(true)).unwrap().is_empty());
+        assert_eq!(plain_lists(with(false)), None);
     }
-
     #[test]
     fn a_vault_with_no_layout_exports_no_layout_file() {
         let (_tmp, root) = notes_root();
         let only_layout = ExportInclude {
             workspace: true,
             settings: false,
-            folder_lists: false,
         };
         // An empty vault is its package's two folders.
         let zip = plain_zip(&root, "notes", only_layout).unwrap();
@@ -1917,7 +1914,6 @@ mode = "encrypted"
             &root,
             "notes",
             std::slice::from_ref(&backups[0].key),
-            false,
             out.path(),
             &test_job_id(),
         )
@@ -2533,8 +2529,7 @@ mode = "encrypted"
 
         // 1. Store zip re-packed as a single `<vault_id>/` folder without outer wrapper.
         let store_dir = root.vault_store_dir("notes").unwrap();
-        let settings_bytes =
-            snapshot_settings_bytes(&root.vault_dir("notes").unwrap(), false).unwrap();
+        let settings_bytes = snapshot_settings_bytes(&root.vault_dir("notes").unwrap()).unwrap();
         let out = tempfile::tempdir().unwrap();
         let single_store_path = out.path().join("repacked-store.zip");
         zip_store_with_config_to_path(

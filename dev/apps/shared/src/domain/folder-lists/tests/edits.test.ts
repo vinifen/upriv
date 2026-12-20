@@ -40,7 +40,7 @@ const laptop = "b".repeat(32);
 const phone = "c".repeat(32);
 
 function withRows(paths: string[]) {
-  let groups: DeviceGroups<"data_folder"> = {};
+  let groups: DeviceGroups<"default_path"> = {};
   for (const path of paths) groups = addRow(groups, here, APP_BACKUP_LIST, path).groups;
   return groups;
 }
@@ -71,7 +71,7 @@ describe("folder list edits", () => {
     groups = deleteRow(groups, here.id, 2, APP_BACKUP_LIST);
     expect(groups[here.id].selected).toBe(1);
     groups = deleteRow(groups, here.id, 1, APP_BACKUP_LIST);
-    expect(groups[here.id]).toMatchObject({ rows: [], selected: "data_folder", next_number: 3 });
+    expect(groups[here.id]).toMatchObject({ rows: [], selected: "default_path", next_number: 3 });
   });
 
   it("skips folders marked for deletion when removing the selected row", () => {
@@ -79,13 +79,13 @@ describe("folder list edits", () => {
     const next = deleteRow(groups, here.id, 3, APP_BACKUP_LIST, (choice) => choice === 1);
     expect(next[here.id].selected).toBe(2);
     const last = deleteRow(next, here.id, 2, APP_BACKUP_LIST, (choice) => choice === 1);
-    expect(last[here.id].selected).toBe("data_folder");
+    expect(last[here.id].selected).toBe("default_path");
   });
 
   it("keeps a device's group once its rows are deleted", () => {
     const before = { [laptop]: withRows(["/mnt/b"])[here.id] };
     const emptied = deleteRow(before, laptop, 1, APP_BACKUP_LIST);
-    expect(emptied[laptop]).toMatchObject({ rows: [], selected: "data_folder" });
+    expect(emptied[laptop]).toMatchObject({ rows: [], selected: "default_path" });
     expect(removeGroup(emptied, laptop)[laptop]).toBeUndefined();
   });
 
@@ -105,8 +105,8 @@ describe("folder list edits", () => {
   });
 
   it("keeps a fixed choice selected, and the group back at its default", () => {
-    const groups = selectHere({}, here, VAULT_BACKUP_LIST, "data_folder");
-    expect(groups[here.id].selected).toBe("data_folder");
+    const groups = selectHere({}, here, VAULT_BACKUP_LIST, "default_path");
+    expect(groups[here.id].selected).toBe("default_path");
     expect(selectHere(groups, here, VAULT_BACKUP_LIST, "inherit")[here.id]).toMatchObject({
       rows: [],
       selected: "inherit",
@@ -198,9 +198,9 @@ describe("change sets", () => {
   it("sends only the parts that changed", () => {
     const before = withRows(["/mnt/a"]);
     expect(isEmptyListChanges(listChanges(before, before, APP_BACKUP_LIST))).toBe(true);
-    const selected = selectHere(before, here, APP_BACKUP_LIST, "data_folder");
+    const selected = selectHere(before, here, APP_BACKUP_LIST, "default_path");
     expect(listChanges(before, selected, APP_BACKUP_LIST).groups[here.id]).toEqual({
-      selected: "data_folder",
+      selected: "default_path",
     });
   });
 
@@ -211,7 +211,7 @@ describe("change sets", () => {
     });
     const emptied = deleteRow(before, laptop, 1, APP_BACKUP_LIST);
     expect(listChanges(before, emptied, APP_BACKUP_LIST).groups).toEqual({
-      [laptop]: { rows: [], selected: "data_folder" },
+      [laptop]: { rows: [], selected: "default_path" },
     });
   });
 
@@ -276,7 +276,7 @@ describe("change sets", () => {
   it("calls a row unsaved when a save would write it: new, renamed, or moved to another folder", () => {
     const before = withRows(["/mnt/a", "/mnt/b"]);
     const saved = before[here.id];
-    const unsaved = (groups: DeviceGroups<"data_folder">) =>
+    const unsaved = (groups: DeviceGroups<"default_path">) =>
       groups[here.id].rows.filter((row) => rowUnsaved(saved, row)).map((row) => row.number);
 
     expect(unsaved(before)).toEqual([]);

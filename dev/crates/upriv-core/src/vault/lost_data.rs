@@ -12,7 +12,7 @@
 //!
 //! A blob counts as not written since the older zip when its last change on
 //! the disk is [`SETTLED_FOR`] or more before the time that zip's
-//! `backup.json` holds (`super::backup_meta`): a drive moved
+//! `upriv-backup.json` holds (`super::backup_meta`): a drive moved
 //! between machines whose clocks or time zones differ, or a FAT drive that
 //! keeps local time, must never turn the vault's own writes into a finding.
 //! A blob written in that window is not checked, and neither is one whose

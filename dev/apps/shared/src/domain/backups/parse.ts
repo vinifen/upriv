@@ -78,7 +78,7 @@ function parseBackupDeleting(raw: unknown): VaultBackupDeleting {
   };
 }
 
-const SECTION_KINDS = new Set<BackupSectionKind>(["data_folder", "in_use", "other"]);
+const SECTION_KINDS = new Set<BackupSectionKind>(["default_path", "in_use", "other"]);
 
 function parseSection(raw: unknown): VaultBackupSection {
   const record = asRecord(raw, "backup section");
@@ -97,7 +97,6 @@ function parseSection(raw: unknown): VaultBackupSection {
     status: parseFolderState(record.status),
     entries: Array.isArray(record.entries) ? record.entries.map(parseBackupEntry) : [],
     deleting: Array.isArray(record.deleting) ? record.deleting.map(parseBackupDeleting) : [],
-    ...(typeof record.confirmFolder === "string" ? { confirmFolder: record.confirmFolder } : {}),
     tooNewCount:
       typeof record.tooNewCount === "number" && Number.isInteger(record.tooNewCount)
         ? Math.max(0, record.tooNewCount)

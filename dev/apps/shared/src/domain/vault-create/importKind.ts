@@ -12,10 +12,8 @@ export type CreateVaultImportDraft = Pick<
   | "importExtract"
   | "importKeepWorkspace"
   | "importKeepSettings"
-  | "importKeepFolderLists"
   | "importCarriesWorkspace"
   | "importCarriesSettings"
-  | "importCarriesFolderLists"
   | "importKeepBackups"
   | "importBackupCount"
   | "importSettingsTooNew"
@@ -105,23 +103,6 @@ export function importKeepSettingsApplies(draft: ImportDecision): boolean {
 export function importUsesCarriedSettings(draft: ImportDecision): boolean {
   if (draft.importKind === "backup" || draft.zipLayout === "store") return true;
   return importExtractEnabled(draft) && draft.importKeepSettings !== false;
-}
-
-/**
- * The switch that keeps the folder lists a file's settings carry shows when
- * they carry some, and for a `.7z`, which cannot be read before its password,
- * as the settings switch does.
- */
-export function importKeepFolderListsApplies(draft: ImportDecision): boolean {
-  if (draft.importCarriesFolderLists === true) return true;
-  return (
-    importKeepSettingsApplies(draft) && archiveKind(draft.importFileName ?? "") === "seven_zip"
-  );
-}
-
-/** The folder lists a file carries belong in this draft: only when the person keeps them. */
-export function importUsesCarriedFolderLists(draft: ImportDecision): boolean {
-  return draft.importKeepFolderLists === true && importUsesCarriedSettings(draft);
 }
 
 /** The switch that brings the backups a store `.zip` carries shows when it carries some. */

@@ -153,7 +153,7 @@ fn has_matching_creating_marker(vault_dir: &Path, token: &str) -> bool {
 }
 
 fn vault_has_backups(vault_dir: &Path) -> bool {
-    let backups = crate::paths::data_folder_backups_of(vault_dir);
+    let backups = crate::paths::default_backup_path(vault_dir);
     crate::host_fs::read_dir(&backups).is_ok_and(|mut entries| entries.next().is_some())
 }
 
@@ -1005,7 +1005,7 @@ mode = "encrypted"
     fn a_sweep_never_deletes_a_vault_with_backups_even_with_matching_marker() {
         let (_tmp, root) = data_folder_with(&[]);
         let dir = cut_off_create(&root);
-        let backups = crate::paths::data_folder_backups_of(&dir);
+        let backups = crate::paths::default_backup_path(&dir);
         crate::host_fs::create_dir_all(&backups).unwrap();
         crate::host_fs::write(backups.join("backup.zip"), b"zip-bytes").unwrap();
 

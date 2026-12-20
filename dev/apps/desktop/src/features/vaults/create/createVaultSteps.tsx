@@ -23,10 +23,8 @@ import {
   importExtractApplies,
   importExtractEnabled,
   importKeepBackupsApplies,
-  importKeepFolderListsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
-  importUsesCarriedSettings,
   importZipWrapsDocuments,
   isHiddenGroup,
   validateCreateVaultStep,
@@ -280,15 +278,6 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
               : "vault.create.keep_settings_hint",
           )}
           onChange={(importKeepSettings) => onChange({ importKeepSettings })}
-        />
-      ) : null}
-      {importKeepFolderListsApplies(draft) ? (
-        <SwitchRow
-          checked={draft.importKeepFolderLists && importUsesCarriedSettings(draft)}
-          disabled={!importUsesCarriedSettings(draft)}
-          label={t("vault.create.keep_folder_lists")}
-          hint={t("vault.create.keep_folder_lists_hint")}
-          onChange={(importKeepFolderLists) => onChange({ importKeepFolderLists })}
         />
       ) : null}
       {importKeepBackupsApplies(draft) ? (
@@ -706,6 +695,16 @@ function CreateVaultGeneralStep({
       </VaultSettingsSection>
 
       <VaultSettingsSection title={t("modal.settings.section.backup")} defaultOpen>
+        {importKeepBackupsApplies(draft) && draft.importKeepBackups ? (
+          <p className="text-sm text-on-surface-variant" role="status">
+            {t(
+              draft.importBackupCount === 1
+                ? "vault.create.backup_destination_one"
+                : "vault.create.backup_destination",
+              { count: draft.importBackupCount },
+            )}
+          </p>
+        ) : null}
         <SettingsLockedFields draft={draft}>
           {appBackups ? (
             <VaultSettingsBackupSection

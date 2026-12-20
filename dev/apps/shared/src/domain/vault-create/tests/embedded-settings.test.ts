@@ -63,7 +63,7 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const next = applyEmbeddedVaultSettings(
       draft,
-      { settings: settings(), kdf: { memoryMib: 2048, passes: 3 }, folderLists: null },
+      { settings: settings(), kdf: { memoryMib: 2048, passes: 3 } },
       snapshot,
     );
     expect(next.displayName).toBe("Renamed");
@@ -105,7 +105,7 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const next = applyEmbeddedVaultSettings(
       draft,
-      { settings: settings(), kdf: { memoryMib: 1024, passes: 8 }, folderLists: null },
+      { settings: settings(), kdf: { memoryMib: 1024, passes: 8 } },
       snapshot,
     );
     expect(next.backup.retention).toBe("keep_last");
@@ -123,7 +123,7 @@ describe("applyEmbeddedVaultSettings", () => {
     const typed = kdfChoiceFromCost({ memoryMib: 4096, passes: 2 });
     const next = applyEmbeddedVaultSettings(
       { ...snapshot, kdf: typed },
-      { settings: settings(), kdf: { memoryMib: 1024, passes: 8 }, folderLists: null },
+      { settings: settings(), kdf: { memoryMib: 1024, passes: 8 } },
       snapshot,
     );
     expect(next.kdf).toEqual(typed);
@@ -146,7 +146,7 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const applied = applyEmbeddedVaultSettings(
       snapshot,
-      { settings: settings(), kdf: null, folderLists: null },
+      { settings: settings(), kdf: null },
       snapshot,
     );
     expect(applied.backup.devices).toEqual(devices);
@@ -180,7 +180,7 @@ describe("applyEmbeddedVaultSettings", () => {
     };
     const next = applyEmbeddedVaultSettings(
       draft,
-      { settings: settings(), kdf: { memoryMib: 2048, passes: 1 }, folderLists: null },
+      { settings: settings(), kdf: { memoryMib: 2048, passes: 1 } },
       draft,
     );
     expect(next.displayName).toBe("Notes backup");
@@ -197,11 +197,7 @@ describe("applyEmbeddedVaultSettings", () => {
       importFilePath: "/tmp/test-plain-text.zip",
       displayName: "test-plain-text",
     };
-    const next = applyEmbeddedVaultSettings(
-      draft,
-      { settings: settings(), kdf: null, folderLists: null },
-      draft,
-    );
+    const next = applyEmbeddedVaultSettings(draft, { settings: settings(), kdf: null }, draft);
     expect(next.displayName).toBe("test-plain-text");
   });
 });

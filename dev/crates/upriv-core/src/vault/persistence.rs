@@ -30,7 +30,7 @@ pub(crate) const PERSISTENCE_FORMAT_VERSION: u32 = 1;
 
 /// The reference of the data folder's backups: the same folder on every
 /// device, so it names no device.
-pub const DATA_FOLDER_REF: &str = "data";
+pub const DEFAULT_PATH_REF: &str = "data";
 
 /// A folder outside the data folder that holds zips of this vault.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,8 +45,6 @@ pub struct BackupFolderRef {
     pub system: DeviceSystem,
     /// The folder that holds the zips and `saves/`.
     pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub marker: Option<String>,
     /// The person selected this folder's row again: the next backup makes the
     /// vault's folder there when it is missing. Without it, a vault folder
     /// missing from a folder this device wrote to means its drive is away.
@@ -70,18 +68,6 @@ impl BackupFolderRef {
         .then(|| path.to_owned())
     }
 
-    pub(super) fn verified(&self) -> Option<PathBuf> {
-        let path = self.candidate()?;
-        if let Some(expected) = &self.marker {
-            if read_marker(&path).ok()?.as_ref() != Some(expected) {
-                return None;
-            }
-        } else if paths::stored::marker(self.system, &self.path).is_some() {
-            return None;
-        }
-        Some(path)
-    }
-
     fn valid_layout(&self) -> bool {
         let text = if self.system == DeviceSystem::Windows {
             self.path.replace('\\', "/")
@@ -103,93 +89,28 @@ impl BackupFolderRef {
     }
 }
 
-const MARKER: &str = ".upriv-backup-id";
-pub(super) fn read_marker(dir: &Path) -> std::io::Result<Option<String>> {
-    use crate::host_fs as fs;
-    if fs::symlink_metadata(dir)?.file_type().is_symlink() {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    let path = dir.join(MARKER);
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Ok(m) if m.is_file() && m.len() == 32 => {}
-        _ => return Err(std::io::ErrorKind::InvalidData.into()),
-    }
-    let text = fs::read_to_string(path)?;
-    if text.len() != 32 || !text.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
-    Ok(Some(text))
-}
-
-/// Create continuity evidence only for an empty account-relative folder.
-pub(super) fn backup_marker(dir: &Path) -> Result<Option<String>> {
-    use crate::host_fs as fs;
-    let text = dir
-        .to_str()
-        .ok_or(std::io::ErrorKind::InvalidInput)
-        .map_err(std::io::Error::from)?;
-    let stored = paths::stored::stored_here(text)?;
-    if paths::stored::marker(DeviceSystem::current(), &stored).is_none() {
-        return Ok(None);
-    }
-    fs::create_dir_all_private(dir)?;
-    if let Some(marker) = read_marker(dir)? {
-        return Ok(Some(marker));
-    }
-    if fs::read_dir(dir)?.next().is_some() {
-        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
-    }
-    create_backup_marker(dir).map(Some)
-}
-
-pub(super) fn create_backup_marker(dir: &Path) -> Result<String> {
-    let marker = uuid::Uuid::new_v4().simple().to_string();
-    write_marker(dir, &marker)?;
-    Ok(marker)
-}
-
-fn write_marker(dir: &Path, marker: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut f = crate::host_fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(MARKER))?;
-    f.write_all(marker.as_bytes())?;
-    f.sync_all()
-}
-
-/// Remove a backup folder that holds nothing but its ID file, with that
-/// file. A folder that holds anything else, or is a link, stays as it is; when
-/// the folder itself cannot go, its ID goes back in.
 pub(super) fn remove_backup_folder_if_empty(dir: &Path) {
-    use crate::host_fs as fs;
-    if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
-        return;
+    if crate::host_fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
+        let _ = crate::host_fs::remove_dir(dir);
     }
-    let Ok(mut entries) = fs::read_dir(dir) else {
-        return;
-    };
-    if entries.any(|entry| !entry.is_ok_and(|entry| entry.file_name() == MARKER)) {
-        return;
-    }
-    let marker = read_marker(dir).ok().flatten();
-    let _ = fs::remove_file(dir.join(MARKER));
-    if fs::remove_dir(dir).is_err() {
-        if let Some(marker) = marker {
-            let _ = write_marker(dir, &marker);
-        }
-    }
+}
+
+pub(super) fn backup_file_key(path: &Path) -> std::io::Result<[u64; 3]> {
+    let file = paths::open_nofollow(path, paths::NofollowMode::Read)?;
+    Ok(crate::runtime_state::PartialIdentity::capture(path, &file)?.file_key())
 }
 
 /// A zip Upriv wrote, and the folder it is in.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WrittenZip {
+    /// Used only to protect a replacement file against deletion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_key: Option<[u64; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<crate::runtime_state::PartialIdentity>,
     pub name: String,
-    /// [`DATA_FOLDER_REF`] or a [`BackupFolderRef::reference`].
+    /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
 }
 
@@ -199,9 +120,12 @@ pub struct WrittenZip {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DeletingZip {
+    /// Used only to protect a replacement file against deletion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_key: Option<[u64; 3]>,
     /// The zip's file name: `<stamp>-<id>.zip`, or `<name>.zip` once named.
     pub name: String,
-    /// [`DATA_FOLDER_REF`] or a [`BackupFolderRef::reference`].
+    /// [`DEFAULT_PATH_REF`] or a [`BackupFolderRef::reference`].
     pub folder: String,
     /// In the folder's `saves/`: a zip of the same name can sit in the
     /// folder itself, and that one is another backup.
@@ -344,7 +268,7 @@ impl VaultPersistence {
     pub fn has_outside_backups(&self) -> bool {
         self.backups_written
             .iter()
-            .any(|written| written.folder != DATA_FOLDER_REF && written.pending.is_none())
+            .any(|written| written.folder != DEFAULT_PATH_REF && written.pending.is_none())
     }
 
     /// The folder `reference` names, outside the data folder.
@@ -355,13 +279,11 @@ impl VaultPersistence {
     }
 
     /// The reference this device writes to `path` under, made when missing.
-    pub(super) fn folder_ref_for(&mut self, path: &str, marker: Option<String>) -> String {
+    pub(super) fn folder_ref_for(&mut self, path: &str) -> String {
         let device = this_device();
         let key = device.record_key();
         if let Some(found) = self.backup_folders.iter_mut().find(|folder| {
-            folder.candidate().as_deref() == Some(Path::new(path))
-                && folder.device == key
-                && folder.marker == marker
+            folder.candidate().as_deref() == Some(Path::new(path)) && folder.device == key
         }) {
             found.recreate_folder = false;
             return found.reference.clone();
@@ -375,7 +297,6 @@ impl VaultPersistence {
             + 1;
         let reference = format!("f{next}");
         self.backup_folders.push(BackupFolderRef {
-            marker,
             reference: reference.clone(),
             device: key,
             system: device.system,
@@ -474,7 +395,7 @@ impl VaultPersistence {
             .backup_folders
             .iter()
             .map(|folder| folder.reference.clone())
-            .chain([DATA_FOLDER_REF.to_string()])
+            .chain([DEFAULT_PATH_REF.to_string()])
             .collect();
         keep(
             &mut self.backups_written,
@@ -655,9 +576,9 @@ pub(crate) fn export_copy(vault_dir: &Path) -> Result<Option<Vec<u8>>> {
                 return Err(crate::error::UprivError::DataFolderExportInvalidRecord)
             }
         };
-    saved
-        .backups_written
-        .retain(|written| written.folder == DATA_FOLDER_REF);
+    // A transported save never participates in rotation or skip-unchanged.
+    saved.backups_written.clear();
+    saved.last_backups.clear();
     saved.drop_empty_folders();
     Ok(Some(persistence_text(&saved)?.into_bytes()))
 }
@@ -841,6 +762,7 @@ mod tests {
 
     fn written(name: &str, folder: &str) -> WrittenZip {
         WrittenZip {
+            file_key: None,
             pending: None,
             name: name.into(),
             folder: folder.into(),
@@ -859,7 +781,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = notes_dir(&tmp);
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), Some("h".into()));
-        saved.backups_written = vec![written("20260101000000-notes.zip", DATA_FOLDER_REF)];
+        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
         save_vault_persistence(&dir, &saved).unwrap();
         let text = crate::host_fs::read_to_string(persistence_path(&dir)).unwrap();
         assert!(text.starts_with("{\n  \"format_version\": 1,"), "{text}");
@@ -978,8 +900,8 @@ mod tests {
         assert_eq!(
             read.backups_written,
             vec![
-                written("20260101000000-notes.zip", DATA_FOLDER_REF),
-                written("20260103000000-notes.zip", DATA_FOLDER_REF),
+                written("20260101000000-notes.zip", DEFAULT_PATH_REF),
+                written("20260103000000-notes.zip", DEFAULT_PATH_REF),
             ]
         );
         assert!(read.backups_deleting.is_empty(), "never continued");
@@ -1003,7 +925,7 @@ mod tests {
     fn an_update_keeps_what_it_does_not_change() {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        saved.backups_written = vec![written("20260101000000-notes.zip", DATA_FOLDER_REF)];
+        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
         saved.backup_folder_id = Some("notes".into());
         save_vault_persistence(dir.path(), &saved).unwrap();
 
@@ -1022,14 +944,14 @@ mod tests {
     fn a_rewritten_store_marks_every_devices_last_backup_and_keeps_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        saved.backups_written = vec![written("20260101000000-notes.zip", DATA_FOLDER_REF)];
+        saved.backups_written = vec![written("20260101000000-notes.zip", DEFAULT_PATH_REF)];
         for machine in [b"laptop".as_slice(), b"desk"] {
             saved.last_backups.insert(
                 DeviceId::from_machine_id(machine),
                 BackupDeviceRecord {
                     index_hash: Some("hash".into()),
                     name: Some("20260101000000-notes.zip".into()),
-                    folder: Some(DATA_FOLDER_REF.into()),
+                    folder: Some(DEFAULT_PATH_REF.into()),
                     rewritten: false,
                 },
             );
@@ -1048,7 +970,7 @@ mod tests {
                 &BackupDeviceRecord {
                     index_hash: Some("hash".into()),
                     name: Some("20260101000000-notes.zip".into()),
-                    folder: Some(DATA_FOLDER_REF.into()),
+                    folder: Some(DEFAULT_PATH_REF.into()),
                     rewritten: true,
                 }
             );
@@ -1056,35 +978,12 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_cannot_be_replaced_or_reassigned_by_path() {
+    fn backup_cleanup_removes_only_empty_directories() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("upriv-notes-backups");
         std::fs::create_dir(&dir).unwrap();
-        let original = create_backup_marker(&dir).unwrap();
-        assert!(create_backup_marker(&dir).is_err());
-        let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let key = saved.folder_ref_for(dir.to_str().unwrap(), Some(original.clone()));
-        let folder = saved.folder(&key).unwrap();
-        assert_eq!(folder.verified(), Some(dir.clone()));
-        std::fs::rename(&dir, tmp.path().join("original")).unwrap();
-        std::fs::create_dir(&dir).unwrap();
-        assert_eq!(folder.verified(), None);
-        assert_ne!(create_backup_marker(&dir).unwrap(), original);
-        assert_eq!(folder.verified(), None);
-        std::fs::write(dir.join(MARKER), b"invalid").unwrap();
-        assert!(read_marker(&dir).is_err());
-        assert!(create_backup_marker(&dir).is_err());
-    }
-
-    #[test]
-    fn a_backup_folder_left_with_only_its_id_goes_with_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("upriv-notes-backups");
-        std::fs::create_dir(&dir).unwrap();
-        let marker = create_backup_marker(&dir).unwrap();
         std::fs::write(dir.join("other.txt"), b"not ours").unwrap();
         remove_backup_folder_if_empty(&dir);
-        assert_eq!(read_marker(&dir).unwrap(), Some(marker));
         std::fs::remove_file(dir.join("other.txt")).unwrap();
         remove_backup_folder_if_empty(&dir);
         assert!(!dir.exists());
@@ -1094,16 +993,10 @@ mod tests {
     #[test]
     fn a_folder_gets_one_reference_per_device_and_goes_with_its_last_zip() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let first = saved.folder_ref_for("/mnt/b/upriv-backups/notes", None);
+        let first = saved.folder_ref_for("/mnt/b/upriv-backups/notes");
         assert_eq!(first, "f1");
-        assert_eq!(
-            saved.folder_ref_for("/mnt/b/upriv-backups/notes", None),
-            "f1"
-        );
-        assert_eq!(
-            saved.folder_ref_for("/mnt/c/upriv-notes-backups", None),
-            "f2"
-        );
+        assert_eq!(saved.folder_ref_for("/mnt/b/upriv-backups/notes"), "f1");
+        assert_eq!(saved.folder_ref_for("/mnt/c/upriv-notes-backups"), "f2");
         saved.backup_folder_id = Some("notes".into());
         saved.backups_written = vec![written("20260101000000-notes.zip", "f2")];
         let stale = DeviceId::parse(&"1".repeat(32)).unwrap();
@@ -1131,10 +1024,7 @@ mod tests {
         assert!(saved.folder("f1").is_none());
         assert!(saved.folder("f2").is_some());
         assert_eq!(saved.backup_folder_id.as_deref(), Some("notes"));
-        assert_eq!(
-            saved.folder_ref_for("/mnt/b/upriv-backups/notes", None),
-            "f3"
-        );
+        assert_eq!(saved.folder_ref_for("/mnt/b/upriv-backups/notes"), "f3");
         saved.backups_written.clear();
         saved.drop_empty_folders();
         assert!(saved.backup_folders.is_empty());
@@ -1144,8 +1034,9 @@ mod tests {
     #[test]
     fn a_zip_whose_delete_did_not_finish_keeps_its_folder_and_shows_no_outside_backup() {
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
-        let reference = saved.folder_ref_for("/mnt/b/upriv-notes-backups", None);
+        let reference = saved.folder_ref_for("/mnt/b/upriv-notes-backups");
         saved.backups_deleting = vec![DeletingZip {
+            file_key: None,
             name: "20260101000000-notes.zip".into(),
             folder: reference.clone(),
             saved: false,
@@ -1162,6 +1053,7 @@ mod tests {
         let pending =
             crate::runtime_state::PartialIdentity::capture(&partial_path, &partial_file).unwrap();
         saved.backups_written = vec![WrittenZip {
+            file_key: None,
             pending: Some(pending),
             name: "20260102000000-notes.zip".into(),
             folder: reference.clone(),
@@ -1169,7 +1061,7 @@ mod tests {
         assert!(!saved.has_outside_backups(), "a pending write is no backup");
         saved.backups_written = vec![written("20260102000000-notes.zip", &reference)];
         assert!(saved.has_outside_backups());
-        saved.backups_written = vec![written("20260102000000-notes.zip", DATA_FOLDER_REF)];
+        saved.backups_written = vec![written("20260102000000-notes.zip", DEFAULT_PATH_REF)];
         assert!(!saved.has_outside_backups());
     }
 
@@ -1178,8 +1070,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut saved = VaultPersistence::closed("notes".into(), "Notes".into(), None);
         saved.backups_deleting = vec![DeletingZip {
+            file_key: None,
             name: "20260101000000-notes.zip".into(),
-            folder: DATA_FOLDER_REF.into(),
+            folder: DEFAULT_PATH_REF.into(),
             saved: true,
             overwrite: DeleteMode::None,
         }];
@@ -1213,7 +1106,6 @@ mod tests {
     fn a_record_that_could_reach_outside_the_backup_folders_is_left_out() {
         let dir = tempfile::tempdir().unwrap();
         let folder = |reference: &str, path: &str| BackupFolderRef {
-            marker: None,
             reference: reference.into(),
             device: "desk".into(),
             system: DeviceSystem::Linux,
@@ -1221,6 +1113,7 @@ mod tests {
             recreate_folder: false,
         };
         let deleting = |name: &str, folder: &str| DeletingZip {
+            file_key: None,
             name: name.into(),
             folder: folder.into(),
             saved: false,
@@ -1235,24 +1128,24 @@ mod tests {
         saved.backups_written = vec![
             written("20260101000000-notes.zip", "f1"),
             written("20260102000000-notes.zip", "f2"),
-            written("/home/alice/.ssh/id_ed25519", DATA_FOLDER_REF),
+            written("/home/alice/.ssh/id_ed25519", DEFAULT_PATH_REF),
         ];
         saved.backups_deleting = vec![
-            deleting("Trip.zip", DATA_FOLDER_REF),
+            deleting("Trip.zip", DEFAULT_PATH_REF),
             deleting(
                 "20260104000000-notes x/../../../etc/passwd.zip",
-                DATA_FOLDER_REF,
+                DEFAULT_PATH_REF,
             ),
-            deleting("../../20260105000000-notes.zip", DATA_FOLDER_REF),
+            deleting("../../20260105000000-notes.zip", DEFAULT_PATH_REF),
             deleting("20260106000000-notes.zip", "f9"),
             // On Windows a drive-relative name drops the folder it is joined
             // to, a colon names a stream of another file, and a device name
             // is no file at all.
-            deleting("C:x.zip", DATA_FOLDER_REF),
-            deleting("a.zip:b.zip", DATA_FOLDER_REF),
-            deleting("CON.zip", DATA_FOLDER_REF),
-            deleting(".zip", DATA_FOLDER_REF),
-            deleting("notes.txt", DATA_FOLDER_REF),
+            deleting("C:x.zip", DEFAULT_PATH_REF),
+            deleting("a.zip:b.zip", DEFAULT_PATH_REF),
+            deleting("CON.zip", DEFAULT_PATH_REF),
+            deleting(".zip", DEFAULT_PATH_REF),
+            deleting("notes.txt", DEFAULT_PATH_REF),
         ];
         saved.last_backups.insert(
             desk.clone(),
@@ -1284,7 +1177,7 @@ mod tests {
         );
         assert_eq!(
             loaded.backups_deleting,
-            vec![deleting("Trip.zip", DATA_FOLDER_REF)]
+            vec![deleting("Trip.zip", DEFAULT_PATH_REF)]
         );
         assert_eq!(loaded.last_backups[&desk].folder, None);
         assert_eq!(loaded.last_backups[&desk].name, None);

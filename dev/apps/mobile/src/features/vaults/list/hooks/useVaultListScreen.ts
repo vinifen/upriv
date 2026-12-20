@@ -1246,8 +1246,8 @@ export function useVaultListScreen() {
 
   const { start: startBackupExport } = backupExport;
   const handleBackupExport = useCallback(
-    (keys: readonly string[], destDir: string, folderLists: boolean) => {
-      if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir, folderLists);
+    (keys: readonly string[], destDir: string) => {
+      if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir);
     },
     [backupsVaultId, startBackupExport],
   );

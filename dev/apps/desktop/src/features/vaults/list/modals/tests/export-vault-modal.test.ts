@@ -26,6 +26,7 @@ services.dataFolder.pickFolder = pickFolder;
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/hooks/useErrorToast", () => ({ useErrorToast: () => services.toast }));
 vi.mock("@/platform/services", () => ({
+  useBackupService: () => ({}),
   useDataFolderService: () => services.dataFolder,
   useVaultService: () => services.vault,
   useOptionalClipboardService: () => null,
@@ -175,38 +176,11 @@ describe("ExportVaultModal", () => {
     );
   });
 
-  it("keeps the .zip's folder lists only when its switch is on, off by default", async () => {
-    const onConfirm = show();
-    await capabilitiesLoaded();
-    const lists = includeSwitch(ZIP_TITLE, "vault.export.dialog.include_folder_lists");
-    expect(lists.getAttribute("aria-checked")).toBe("false");
-
-    fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
-    fireEvent.click(exportButton());
-    expect(onConfirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        format: "store_zip",
-        include: { workspace: true, settings: true, folderLists: false, backups: false },
-      }),
-      "/media/usb",
-    );
-
-    fireEvent.click(lists);
-    fireEvent.click(exportButton());
-    expect(onConfirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        format: "store_zip",
-        include: { workspace: true, settings: true, folderLists: true, backups: false },
-      }),
-      "/media/usb",
-    );
-  });
-
   it("takes the .zip's backups along only when its switch is on, off by default", async () => {
     const onConfirm = show();
     await capabilitiesLoaded();
-    const backups = includeSwitch(ZIP_TITLE, "vault.export.dialog.include_backups");
-    expect(backups.getAttribute("aria-checked")).toBe("false");
+    const backups = screen.getByText("backup.scope.active");
+    expect(screen.getByText("backup.scope.none")).toBeDefined();
 
     fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
     fireEvent.click(backups);
@@ -214,7 +188,26 @@ describe("ExportVaultModal", () => {
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
         format: "store_zip",
-        include: { workspace: true, settings: true, folderLists: false, backups: true },
+        include: { workspace: true, settings: true, backups: "in_use" },
+      }),
+      "/media/usb",
+    );
+  });
+
+  it("includes other folders only after opting in", async () => {
+    const onConfirm = show();
+    await capabilitiesLoaded();
+    const backups = screen.getByText("backup.scope.active");
+    expect(screen.getByText("backup.scope.none")).toBeDefined();
+
+    fireEvent.change(folderInputs()[0], { target: { value: "/media/usb" } });
+    fireEvent.click(backups);
+    fireEvent.click(screen.getByText("backup.scope.all"));
+    fireEvent.click(exportButton());
+    expect(onConfirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        format: "store_zip",
+        include: { workspace: true, settings: true, backups: "all" },
       }),
       "/media/usb",
     );
@@ -224,35 +217,7 @@ describe("ExportVaultModal", () => {
     show();
     await capabilitiesLoaded();
     fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
-    expect(screen.getAllByText("vault.export.dialog.include_backups")).toHaveLength(1);
-  });
-
-  it("holds the folder lists' switch off while the settings stay out", async () => {
-    const onConfirm = show();
-    await capabilitiesLoaded();
-    const settings = "vault.export.dialog.include_settings";
-    const lists = "vault.export.dialog.include_folder_lists";
-
-    fireEvent.click(screen.getByText(SEVEN_ZIP_TITLE));
-    const listsSwitch = includeSwitch(SEVEN_ZIP_TITLE, lists) as HTMLButtonElement;
-    expect(listsSwitch.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(listsSwitch);
-    expect(listsSwitch.getAttribute("aria-checked")).toBe("true");
-
-    fireEvent.click(includeSwitch(SEVEN_ZIP_TITLE, settings));
-    expect(listsSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(listsSwitch.disabled).toBe(true);
-
-    fireEvent.click(includeSwitch(SEVEN_ZIP_TITLE, settings));
-    fireEvent.change(passwordInput(), { target: { value: "vault password" } });
-    fireEvent.change(folderInputs()[1], { target: { value: "/media/sevens" } });
-    fireEvent.click(exportButton());
-    expect(onConfirm).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        include: { workspace: true, settings: true, folderLists: true, backups: false },
-      }),
-      "/media/sevens",
-    );
+    expect(screen.getAllByText("backup.scope.active")).toHaveLength(1);
   });
 
   it("picks the .zip folder from its own Choose folder button", async () => {
@@ -527,7 +492,7 @@ describe("ExportVaultModal", () => {
       expect.objectContaining({
         format: "plain_zip",
         password: "vault password",
-        include: { workspace: true, settings: true, folderLists: false, backups: false },
+        include: { workspace: true, settings: true, backups: "none" },
       }),
       "/media/plain",
     );
@@ -547,7 +512,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        include: { workspace: false, settings: true, folderLists: false, backups: false },
+        include: { workspace: false, settings: true, backups: "none" },
       }),
       "/media/sevens",
     );
@@ -559,7 +524,7 @@ describe("ExportVaultModal", () => {
     fireEvent.click(exportButton());
     expect(onConfirm).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        include: { workspace: true, settings: false, folderLists: false, backups: false },
+        include: { workspace: true, settings: false, backups: "none" },
       }),
       "/media/plain",
     );

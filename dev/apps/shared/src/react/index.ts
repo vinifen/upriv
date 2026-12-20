@@ -206,3 +206,5 @@ export {
 export { ConfirmStopContext, useJobStop } from "./useJobStop";
 export { useVaultSearch } from "./useVaultSearch";
 export { useVaultLinks } from "./useVaultLinks";
+export { useBackupMove, type BackupMoveProps } from "./useBackupMove";
+export { useBackupScopeOptions } from "./useBackupPreview";

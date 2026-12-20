@@ -3009,7 +3009,7 @@ mode = "encrypted"
             &export.root,
             "phone-copy",
             crate::vault::DataFolderExportInclude {
-                backups: true,
+                backups: crate::BackupScope::InUse,
                 logs: false,
             },
             &job,
@@ -3050,7 +3050,7 @@ mode = "encrypted"
                 &export.root,
                 "phone-copy",
                 crate::vault::DataFolderExportInclude {
-                    backups: true,
+                    backups: crate::BackupScope::InUse,
                     logs: false,
                 },
                 &job,
@@ -3084,7 +3084,7 @@ mode = "encrypted"
                 &export.root,
                 "phone-copy",
                 crate::vault::DataFolderExportInclude {
-                    backups: true,
+                    backups: crate::BackupScope::InUse,
                     logs: false,
                 },
                 &job,
@@ -3136,7 +3136,7 @@ mode = "encrypted"
             &tree,
             "phone-copy",
             crate::vault::DataFolderExportInclude {
-                backups: true,
+                backups: crate::BackupScope::InUse,
                 logs: false,
             },
             &job,

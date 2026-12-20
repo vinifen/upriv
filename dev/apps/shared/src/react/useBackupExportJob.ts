@@ -41,14 +41,13 @@ export function useBackupExportJob(
   });
 
   /**
-   * Start copying the backups `keys` into `destDir`, each with the vault's
-   * folder lists when `folderLists`. False while one runs.
+   * Start copying the backups `keys` into `destDir`. False while one runs.
    */
   const start = useCallback(
-    (vaultId: string, keys: readonly string[], destDir: string, folderLists: boolean): boolean => {
+    (vaultId: string, keys: readonly string[], destDir: string): boolean => {
       if (keys.length === 0) return false;
       return startJob({ vaultId, keys }, (id) =>
-        backupService.exportTo(vaultId, keys, folderLists, destDir, id),
+        backupService.exportTo(vaultId, keys, destDir, id),
       );
     },
     [backupService, startJob],

@@ -61,8 +61,8 @@ impl BackupTarget {
         Self { place, dir }
     }
 
-    pub(super) fn is_data_folder(&self) -> bool {
-        self.place == BackupPlace::DataFolder
+    pub(super) fn is_default_path(&self) -> bool {
+        self.place == BackupPlace::DefaultPath
     }
 }
 
@@ -133,21 +133,9 @@ pub(super) fn check_target(
         // The folder that holds `.upriv`, where `upriv-backups/` is made.
         dir.ancestors().nth(2).unwrap_or(&dir).to_path_buf()
     });
-    let away_if_missing = !target.is_data_folder() && wrote_here(vault_dir, &dir);
-    let recorded = load_vault_persistence(vault_dir)
-        .ok()
-        .flatten()
-        .map(|s| s.backup_folders)
-        .unwrap_or_default();
+    let away_if_missing = !target.is_default_path() && wrote_here(vault_dir, &dir);
     let key = base.clone();
     within_limit(&key, "backup_target", limit, move || {
-        if recorded.iter().any(|f| {
-            f.device == this_device().record_key()
-                && f.candidate().as_ref() == Some(&dir)
-                && f.verified().is_none()
-        }) {
-            return FolderState::Missing;
-        }
         if !base.host_is_dir() {
             return FolderState::Missing;
         }

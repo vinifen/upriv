@@ -17,7 +17,7 @@ pub const PLAIN_RESERVED_PREFIX: &str = ".upriv-plain";
 
 /// Folder beside the vault folder in a package, holding what Upriv keeps about
 /// the file: the settings and file-manager layout of a `.7z` or plain-text
-/// `.zip`, or a backup's `backup.json`. A vault never holds this name,
+/// `.zip`, or a backup's `upriv-backup.json`. A vault never holds this name,
 /// and every import skips it at any depth, so the folder never becomes a
 /// vault file, also when an unpacked export comes in as a folder.
 pub const META_DIR: &str = ".upriv-meta";

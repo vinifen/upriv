@@ -365,7 +365,7 @@ impl VaultDeletePlan {
     fn reach<'a>(&'a self) -> impl Fn(&Path) -> Reach<'a> {
         let inner = vault_reach(&self.dir, self.positions.as_ref());
         let store = self.dir.join(STORE_DIR_NAME);
-        let backups = crate::paths::data_folder_backups_of(&self.dir);
+        let backups = crate::paths::default_backup_path(&self.dir);
         move |path| {
             if self.is_newer || !(path.starts_with(&store) || path.starts_with(&backups)) {
                 Reach::Whole

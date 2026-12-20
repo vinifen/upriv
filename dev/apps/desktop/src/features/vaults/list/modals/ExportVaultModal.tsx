@@ -1,3 +1,4 @@
+import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   Button,
@@ -150,52 +151,7 @@ function ExportIncludeSwitches({ include, disabled, onChange }: ExportIncludeSwi
         hint={t("vault.export.dialog.include_settings_hint")}
         onChange={(settings) => onChange({ ...include, settings })}
       />
-      <ExportFolderListsSwitch
-        checked={include.settings && include.folderLists}
-        disabled={disabled || !include.settings}
-        onChange={(folderLists) => onChange({ ...include, folderLists })}
-      />
     </div>
-  );
-}
-
-interface ExportFolderListsSwitchProps {
-  checked: boolean;
-  disabled: boolean;
-  onChange: (folderLists: boolean) => void;
-}
-
-/** Keep folder lists: the settings carry the vault's unlocked folder and backup lists. */
-function ExportFolderListsSwitch({ checked, disabled, onChange }: ExportFolderListsSwitchProps) {
-  const { t } = useTranslation();
-  return (
-    <SwitchRow
-      checked={checked}
-      disabled={disabled}
-      label={t("vault.export.dialog.include_folder_lists")}
-      hint={t("vault.export.dialog.include_folder_lists_hint")}
-      onChange={onChange}
-    />
-  );
-}
-
-interface ExportBackupsSwitchProps {
-  checked: boolean;
-  disabled: boolean;
-  onChange: (backups: boolean) => void;
-}
-
-/** Take the backups along: a store zip carries every backup of the vault. */
-function ExportBackupsSwitch({ checked, disabled, onChange }: ExportBackupsSwitchProps) {
-  const { t } = useTranslation();
-  return (
-    <SwitchRow
-      checked={checked}
-      disabled={disabled}
-      label={t("vault.export.dialog.include_backups")}
-      hint={t("vault.export.dialog.include_backups_hint")}
-      onChange={onChange}
-    />
   );
 }
 
@@ -249,8 +205,7 @@ export function ExportVaultModal({
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [archiveRevealSignal, setArchiveRevealSignal] = useState(0);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
-  const [storeFolderLists, setStoreFolderLists] = useState(false);
-  const [storeBackups, setStoreBackups] = useState(false);
+  const [storeBackups, setStoreBackups] = useState<VaultExportInclude["backups"]>("none");
   const [sevenZipAvailable, setSevenZipAvailable] = useState(false);
   const exporting = running !== null;
   const exportingRef = useRef(exporting);
@@ -297,8 +252,7 @@ export function ExportVaultModal({
       setArchiveRevealSignal(0);
       cancelArchiveGen();
       setIncludes(DEFAULT_INCLUDES);
-      setStoreFolderLists(false);
-      setStoreBackups(false);
+      setStoreBackups("none");
       setSevenZipAvailable(false);
     }
     let cancelled = false;
@@ -381,7 +335,7 @@ export function ExportVaultModal({
           format === "store_zip"
             ? {
                 ...DEFAULT_VAULT_EXPORT_INCLUDE,
-                folderLists: storeFolderLists,
+
                 backups: storeBackups,
               }
             : includes[format],
@@ -598,13 +552,9 @@ export function ExportVaultModal({
                   <p className="text-xs leading-relaxed text-on-surface-variant">
                     {t("vault.export.dialog.zip_no_compression")}
                   </p>
-                  <ExportFolderListsSwitch
-                    checked={storeFolderLists}
-                    disabled={exporting}
-                    onChange={setStoreFolderLists}
-                  />
-                  <ExportBackupsSwitch
-                    checked={storeBackups}
+                  <BackupScopeOptions
+                    target={vaultId}
+                    scope={storeBackups}
                     disabled={exporting}
                     onChange={setStoreBackups}
                   />

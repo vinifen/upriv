@@ -41,10 +41,10 @@ describe("useDataFolderExportDestination", () => {
 
   it("includes the backups until told otherwise", () => {
     const { result } = renderHook(() => useDataFolderExportDestination());
-    expect(result.current.includeBackups).toBe(true);
+    expect(result.current.includeBackups).toBe("none");
 
-    act(() => result.current.setIncludeBackups(false));
-    expect(result.current.includeBackups).toBe(false);
+    act(() => result.current.setIncludeBackups("all"));
+    expect(result.current.includeBackups).toBe("all");
   });
 
   it("keeps the folder when the name starts over", async () => {

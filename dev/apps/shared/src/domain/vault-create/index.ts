@@ -1,7 +1,6 @@
 export {
   applyEmbeddedVaultSettings,
   parseEmbeddedVaultSettings,
-  type CarriedFolderLists,
   revertEmbeddedVaultSettings,
   type EmbeddedSettingsSnapshot,
   type EmbeddedVaultSettings,
@@ -16,10 +15,8 @@ export {
   importExtractApplies,
   importExtractEnabled,
   importKeepBackupsApplies,
-  importKeepFolderListsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
-  importUsesCarriedFolderLists,
   importUsesCarriedSettings,
   importZipWrapsDocuments,
   createVaultImportPackageKind,

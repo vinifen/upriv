@@ -160,6 +160,12 @@ pub struct PartialIdentity {
 }
 
 impl PartialIdentity {
+    /// File evidence survives a rename. A backup's directory is never part
+    /// of its permanent identity.
+    pub(crate) fn file_key(&self) -> [u64; 3] {
+        self.file
+    }
+
     fn created(meta: &std::fs::Metadata) -> u64 {
         meta.created()
             .ok()

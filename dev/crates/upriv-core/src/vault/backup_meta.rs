@@ -1,4 +1,4 @@
-//! `.upriv-meta/backup.json`: when a backup was written. It sits
+//! `.upriv-meta/upriv-backup.json`: when a backup was written. It sits
 //! beside the vault folder of a backup's package, never inside it, so `<id>/`
 //! holds what the vault's folder holds on the disk (`super::package`). Upriv
 //! writes it once, with the zip, and never again: naming a backup renames
@@ -9,7 +9,7 @@
 //! the stamp of its file name. A field this app does not know is ignored. A
 //! `written_at` that is missing or names no instant makes the file
 //! unreadable, and so does a `format_version` no Upriv writes; a zip whose
-//! `backup.json` does not read is no backup. One whose
+//! `upriv-backup.json` does not read is no backup. One whose
 //! `format_version` is above [`BACKUP_META_FORMAT_VERSION`] is a backup a
 //! newer Upriv wrote, which this one does not read
 //! ([`crate::error::UprivError::FileTooNew`]).
@@ -30,12 +30,12 @@ use crate::error::UprivError;
 use crate::store::META_DIR;
 
 /// Its name in `.upriv-meta/`.
-pub(super) const BACKUP_META_FILE: &str = "backup.json";
+pub(super) const BACKUP_META_FILE: &str = "upriv-backup.json";
 
-/// The `format_version` of `backup.json`.
+/// The `format_version` of `upriv-backup.json`.
 pub(super) const BACKUP_META_FORMAT_VERSION: u32 = 1;
 
-/// The most of a zip's `backup.json` Upriv reads.
+/// The most of a zip's `upriv-backup.json` Upriv reads.
 const BACKUP_META_MAX_BYTES: u64 = 4 * 1024;
 
 #[derive(Deserialize)]
@@ -48,7 +48,7 @@ pub(super) fn backup_meta_path() -> String {
     format!("{META_DIR}/{BACKUP_META_FILE}")
 }
 
-/// The content of the `backup.json` of a zip written at `stamp`, the
+/// The content of the `upriv-backup.json` of a zip written at `stamp`, the
 /// filename stamp of its second.
 pub(super) fn backup_meta_bytes(stamp: &str) -> Vec<u8> {
     let written_at = crate::time::filename_stamp_to_iso_millis(stamp).unwrap_or_default();
@@ -60,7 +60,7 @@ pub(super) fn backup_meta_bytes(stamp: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// When the zip was written, from `bytes`, its `backup.json`: the
+/// When the zip was written, from `bytes`, its `upriv-backup.json`: the
 /// filename stamp of the second its `written_at` names
 /// ([`crate::time::iso_millis_to_filename_stamp`]). `Ok(None)` when it does
 /// not read, [`UprivError::FileTooNew`] when a newer Upriv wrote it.
@@ -84,7 +84,7 @@ pub(super) fn parse_backup_meta(bytes: &[u8]) -> BackupRead<String> {
 }
 
 /// When the zip `archive`, whose store sits in `package`, was written, from
-/// the `backup.json` beside its vault folder. `Ok(None)` when that
+/// the `upriv-backup.json` beside its vault folder. `Ok(None)` when that
 /// file is missing, holds more than [`BACKUP_META_MAX_BYTES`], or does not
 /// parse; `Err` when its read failed or a newer Upriv wrote it.
 pub(super) fn backup_written_in<R: Read + Seek>(

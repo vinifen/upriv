@@ -73,10 +73,10 @@ use crate::store::{
 
 pub(crate) use backup::reuse_selected_backup_folder;
 pub use backup::{
-    backup_listing, confirm_backup_folder, export_backups, forget_backup_folder, list_backups,
-    rename_backup, save_backup, save_backup_now, BackupDeletingEntry, BackupEntry, BackupListing,
-    BackupNameRoom, BackupSection, BackupSkip, SavedBackup, SectionDevice, SectionKind,
-    BACKUP_NAME_MAX_CHARS,
+    backup_destinations, backup_listing, backup_preview, export_backups, forget_backup_folder,
+    list_backups, move_backups, rename_backup, save_backup, save_backup_now, BackupDeletingEntry,
+    BackupEntry, BackupListing, BackupNameRoom, BackupPreview, BackupSection, BackupSkip,
+    SavedBackup, SectionDevice, SectionKind, BACKUP_NAME_MAX_CHARS,
 };
 pub use backup_delete::{delete_backups, BackupDeleteOutcome};
 pub(crate) use create::vault_folder_is_free;
@@ -92,12 +92,14 @@ pub use data_folder_delete::{
 };
 #[cfg(test)]
 pub(crate) use data_folder_export::export_data_folder_at;
-pub use data_folder_export::{export_data_folder, DataFolderExport, DataFolderExportInclude};
+pub use data_folder_export::{
+    data_folder_backup_preview, export_data_folder, DataFolderExport, DataFolderExportInclude,
+};
 pub use delete::{delete_vault, OutsideBackups, VaultDeleteOutcome};
 pub use embedded_settings::EmbeddedVaultSettings;
 pub use erase::DeleteMode;
 pub use export::{
-    export_logical_seven_zip, export_plain_zip, export_store_zip, StoreExportInclude,
+    export_logical_seven_zip, export_plain_zip, export_store_zip, BackupScope, StoreExportInclude,
 };
 pub use export_folder::ExportedFile;
 pub use files_zip::{
@@ -1490,7 +1492,6 @@ mode = "encrypted"
         persistence::update_vault_persistence(&vault_dir, "notes", |saved| {
             saved.backup_folder_id = Some("notes".into());
             saved.backup_folders.push(persistence::BackupFolderRef {
-                marker: None,
                 reference: "row".into(),
                 device: "desk".into(),
                 system: crate::device::DeviceSystem::Linux,
@@ -1498,6 +1499,7 @@ mode = "encrypted"
                 recreate_folder: false,
             });
             saved.backups_written.push(persistence::WrittenZip {
+                file_key: None,
                 pending: None,
                 name: "20261201101500-notes.zip".into(),
                 folder: "row".into(),

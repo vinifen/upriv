@@ -2198,9 +2198,9 @@ export function useVaultListScreen() {
       onCreateVaultFromBackup: handleCreateVaultFromBackup,
       exportFolder: backupExportFolder,
       exportJob: backupExport.job,
-      onExport: (keys: readonly string[], destDir: string, folderLists: boolean) => {
+      onExport: (keys: readonly string[], destDir: string) => {
         const vault = modals.backupVault;
-        if (vault) backupExport.start(vault.id, keys, destDir, folderLists);
+        if (vault) backupExport.start(vault.id, keys, destDir);
       },
       onExportBusy: () => showToast(t("toast.backup_export_busy")),
       onStopExport: backupExport.stop,

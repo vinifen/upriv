@@ -1,3 +1,4 @@
+import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useId } from "react";
 import { ExportFolderField } from "@/components/ExportFolderField";
 import { Icon } from "@/components/icons";
@@ -131,11 +132,11 @@ export function DataFolderExportPanel({
             ) : null}
           </SettingsField>
           <ExportFolderField folder={destination.folder} />
-          <SwitchRow
-            checked={destination.includeBackups}
+          <BackupScopeOptions
+            target={target.row}
+            whole
+            scope={destination.includeBackups}
             onChange={destination.setIncludeBackups}
-            label={t("modal.data_folder_export.include_backups")}
-            hint={t("modal.data_folder_export.include_backups_help")}
           />
           <SwitchRow
             checked={destination.includeLogs}

@@ -1,3 +1,4 @@
+import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useRef } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
@@ -131,11 +132,11 @@ export function DataFolderExportPanel({
             ) : null}
           </View>
           <ExportFolderField folder={destination.folder} />
-          <SwitchRow
-            value={destination.includeBackups}
-            onValueChange={destination.setIncludeBackups}
-            label={t("modal.data_folder_export.include_backups")}
-            hint={t("modal.data_folder_export.include_backups_help")}
+          <BackupScopeOptions
+            target={target.row}
+            whole
+            scope={destination.includeBackups}
+            onChange={destination.setIncludeBackups}
           />
           <SwitchRow
             value={destination.includeLogs}

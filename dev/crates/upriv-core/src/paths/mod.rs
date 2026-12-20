@@ -959,7 +959,7 @@ impl DataFolder {
 /// code that holds only that folder: `<data folder>/upriv-backups/<id>/` for
 /// `<data folder>/.upriv/vaults/<id>/`. A folder outside that layout keeps
 /// them beside itself, so nothing reaches above it.
-pub fn data_folder_backups_of(vault_dir: &Path) -> PathBuf {
+pub fn default_backup_path(vault_dir: &Path) -> PathBuf {
     let id = vault_dir.file_name().unwrap_or_default();
     let vaults = vault_dir.parent();
     let upriv = vaults
@@ -977,7 +977,7 @@ pub fn data_folder_backups_of(vault_dir: &Path) -> PathBuf {
 /// so joins cannot escape the data folder or create invalid OS paths.
 pub(crate) fn vault_id_component(name: &str) -> Result<&str> {
     let trimmed = name.trim();
-    if !slug_id_is_valid(trimmed) {
+    if trimmed == crate::folder_list::SHARED_BACKUPS_CONTAINER || !slug_id_is_valid(trimmed) {
         return Err(UprivError::Io(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             format!("invalid vault id path component: {trimmed}"),

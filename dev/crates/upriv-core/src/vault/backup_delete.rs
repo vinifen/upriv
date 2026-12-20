@@ -49,7 +49,7 @@ use super::erase::{DeleteMode, Eraser, Reach};
 use super::export::{hold_closed_vault, ClosedVaultUse};
 use super::persistence::{
     load_vault_persistence, update_vault_persistence, DeletingZip, VaultPersistence,
-    DATA_FOLDER_REF,
+    DEFAULT_PATH_REF,
 };
 use super::release::overwrite_mode;
 
@@ -66,8 +66,6 @@ pub struct BackupDeleteOutcome {
 /// One zip a delete erases.
 #[derive(Debug, Clone)]
 pub(super) struct Target {
-    /// Captured before recording, checked again before each destructive pass.
-    pub(super) marker: Option<String>,
     /// The backup folder its record names.
     pub(super) base: PathBuf,
     /// Its record: the one on file, or the one this delete writes. Its
@@ -80,16 +78,23 @@ pub(super) struct Target {
 impl Target {
     fn verify(&self) -> Result<()> {
         let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-        if let Some(expected) = &self.marker {
-            if super::persistence::read_marker(&self.base)?.as_ref() != Some(expected) {
-                return Err(invalid().into());
-            }
+        if !crate::host_fs::symlink_metadata(&self.base)?.is_dir() {
+            return Err(invalid().into());
         }
         if self.record.saved {
             match crate::host_fs::symlink_metadata(self.base.join(SAVES_DIR)) {
                 Ok(meta) if meta.host_is_dir() && !meta.file_type().is_symlink() => (),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
                 _ => return Err(invalid().into()),
+            }
+        }
+        if let Some(expected) = self.record.file_key {
+            for path in record_places(&self.base, &self.record) {
+                match super::persistence::backup_file_key(&path) {
+                    Ok(actual) if actual == expected => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    _ => return Err(invalid().into()),
+                }
             }
         }
         Ok(())
@@ -181,7 +186,7 @@ fn folders_away(
         let Ok(parsed) = parse_backup_key(key) else {
             continue;
         };
-        if parsed.folder == DATA_FOLDER_REF || record_of(saved.as_ref(), &parsed).is_none() {
+        if parsed.folder == DEFAULT_PATH_REF || record_of(saved.as_ref(), &parsed).is_none() {
             continue;
         }
         let Ok(base) = key_dir(root, vault_id, vault_dir, saved.as_ref(), parsed.folder) else {
@@ -211,29 +216,6 @@ fn resolve(
     for key in keys {
         let parsed = parse_backup_key(key)?;
         let base = key_dir(root, vault_id, vault_dir, saved.as_ref(), parsed.folder)?;
-        let marker = if parsed.folder == IN_USE_KEY {
-            // An unbound account-relative destination cannot safely receive
-            // a pending delete. Only the original directory may resume it.
-            let raw = base
-                .to_str()
-                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-            let stored = crate::paths::stored::stored_here(raw)?;
-            let marker = super::persistence::read_marker(&base)?;
-            if crate::paths::stored::marker(crate::device::DeviceSystem::current(), &stored)
-                .is_some()
-                && marker.is_none()
-            {
-                return Err(crate::error::UprivError::VaultPathNotFound(
-                    parsed.folder.into(),
-                ));
-            }
-            marker
-        } else {
-            saved
-                .as_ref()
-                .and_then(|s| s.folder(parsed.folder))
-                .and_then(|f| f.marker.clone())
-        };
         if away.contains(&base) {
             continue;
         }
@@ -249,23 +231,29 @@ fn resolve(
         } else {
             base.clone()
         };
-        let (mode, new) = match record_of(saved.as_ref(), &parsed) {
-            Some(record) => (record.overwrite, false),
-            None if parsed.folder == DATA_FOLDER_REF
+        let (mode, new, file_key) = match record_of(saved.as_ref(), &parsed) {
+            Some(record) => (record.overwrite, false, record.file_key),
+            None if parsed.folder == DEFAULT_PATH_REF
                 && dir.join(set_aside_name(parsed.file)).host_is_file() =>
             {
-                (DeleteMode::Keys, true)
+                (
+                    DeleteMode::Keys,
+                    true,
+                    Some(super::persistence::backup_file_key(
+                        &dir.join(set_aside_name(parsed.file)),
+                    )?),
+                )
             }
             None => {
                 let zip = locate_backup_zip(root, vault_id, key)?;
-                ensure_backups_not_read(vault_dir, &[zip])?;
-                (mode, true)
+                ensure_backups_not_read(vault_dir, std::slice::from_ref(&zip))?;
+                (mode, true, Some(super::persistence::backup_file_key(&zip)?))
             }
         };
         targets.push(Target {
-            marker,
             base,
             record: DeletingZip {
+                file_key,
                 name: parsed.file.to_string(),
                 folder: parsed.folder.to_string(),
                 saved: parsed.saved,
@@ -284,8 +272,7 @@ pub(super) fn record_targets(persistence: &mut VaultPersistence, targets: &mut [
     for target in targets.iter_mut().filter(|target| target.new) {
         let record = &mut target.record;
         if record.folder == IN_USE_KEY {
-            record.folder =
-                persistence.folder_ref_for(&target.base.to_string_lossy(), target.marker.clone());
+            record.folder = persistence.folder_ref_for(&target.base.to_string_lossy());
         }
         // The list of written zips names a zip by its folder, in it or in its
         // `saves/`.
@@ -420,11 +407,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().join("drive");
         std::fs::create_dir(&base).unwrap();
-        let marker = super::super::persistence::create_backup_marker(&base).unwrap();
         let target = Target {
-            marker: Some(marker),
             base: base.clone(),
             record: DeletingZip {
+                file_key: None,
                 name: "notes.zip".into(),
                 folder: "f1".into(),
                 saved: false,
@@ -442,11 +428,6 @@ mod tests {
         assert_eq!(std::fs::read(&zip).unwrap(), b"replacement");
         std::fs::rename(&base, tmp.path().join("away")).unwrap();
         assert!(!record_gone(&base, &target.record));
-        std::fs::create_dir(&base).unwrap();
-        super::super::persistence::create_backup_marker(&base).unwrap();
-        std::fs::write(&zip, b"other").unwrap();
-        assert!(set_targets_aside(targets).is_err());
-        assert_eq!(std::fs::read(&zip).unwrap(), b"other");
     }
 
     /// A delete's log line counts its zips by the mode each goes by: a
@@ -454,11 +435,11 @@ mod tests {
     #[test]
     fn the_log_counts_the_zips_of_each_mode() {
         let target = |mode| Target {
-            marker: None,
             base: PathBuf::from("/backups"),
             record: DeletingZip {
+                file_key: None,
                 name: "20260101000000-notes.zip".into(),
-                folder: DATA_FOLDER_REF.into(),
+                folder: DEFAULT_PATH_REF.into(),
                 saved: false,
                 overwrite: mode,
             },
@@ -750,7 +731,7 @@ mod tests {
     fn a_key_that_names_no_backup_fails_before_anything_is_written() {
         let (_tmp, root) = notes(&[]);
         let written = backup(&root);
-        let missing = entry_key(DATA_FOLDER_REF, false, "20000101000000-notes.zip");
+        let missing = entry_key(DEFAULT_PATH_REF, false, "20000101000000-notes.zip");
         assert!(matches!(
             delete(&root, &[key(&written), missing]),
             Err(UprivError::VaultPathNotFound(_))
@@ -829,6 +810,7 @@ mod tests {
         update_vault_persistence(&root.vault_dir("notes").unwrap(), "notes", |persistence| {
             persistence.backups_written.retain(|zip| zip.name != name);
             persistence.backups_deleting.push(DeletingZip {
+                file_key: Some(super::super::persistence::backup_file_key(&written.path).unwrap()),
                 name: name.clone(),
                 folder: written.folder.clone(),
                 saved: false,
@@ -836,6 +818,21 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_replacement_zip_does_not_inherit_an_interrupted_delete() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = notes(&[drive.path()]);
+        let written = backup(&root);
+        record_unrenamed(&root, &written, DeleteMode::All);
+        let old = drive.path().join("original");
+        std::fs::rename(&written.path, &old).unwrap();
+        std::fs::copy(&old, &written.path).unwrap();
+        assert!(delete(&root, &[key(&written)]).is_err());
+        assert_eq!(listed_names(&root), vec![file_name(&written)]);
+        assert!(records(&root).is_empty());
+        assert!(written.path.is_file());
     }
 
     #[test]

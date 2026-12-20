@@ -894,7 +894,6 @@ export async function rpcVaultExportToFolder(
     sevenZip: request.sevenZip,
     includeWorkspace: request.include?.workspace,
     includeSettings: request.include?.settings,
-    includeFolderLists: request.include?.folderLists,
     includeBackups: request.include?.backups,
     destDir,
     job,
@@ -1461,6 +1460,23 @@ export async function rpcBackupDelete(
   );
 }
 
+export const rpcBackupPreview = (target: { id: string } | { row: number | null }) =>
+  desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_PREVIEW, target);
+export async function rpcBackupDestinations(id: string): Promise<string[]> {
+  const paths = await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_DESTINATIONS, { id });
+  if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string"))
+    throw new Error("Invalid backup destinations");
+  return paths;
+}
+export async function rpcBackupMove(
+  id: string,
+  keys: string[],
+  destDir: string,
+  job: string,
+): Promise<void> {
+  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_MOVE, { id, keys, destDir, job });
+}
+
 export async function rpcBackupSave(id: string, key: string): Promise<void> {
   await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_SAVE, { id, key });
 }
@@ -1473,14 +1489,6 @@ export async function rpcBackupRename(
   return parseBackupEntry(
     await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_RENAME, { id, key, name }),
   );
-}
-
-export async function rpcBackupFolderConfirm(
-  id: string,
-  folder: string,
-  activation: string,
-): Promise<void> {
-  await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_FOLDER_CONFIRM, { id, folder, activation });
 }
 
 export async function rpcBackupFolderForget(id: string, folder: string): Promise<void> {
@@ -1544,20 +1552,17 @@ export async function rpcJobSkipBackup(job: string): Promise<boolean> {
 }
 
 /**
- * Copy the backups named by `keys` into `destDir`, as the job `job`. With
- * `folderLists`, each one's settings take the vault's folder lists.
+ * Copy the backups named by `keys` into `destDir`, as the job `job`.
  */
 export async function rpcBackupExport(
   id: string,
   keys: readonly string[],
-  folderLists: boolean,
   destDir: string,
   job: string,
 ): Promise<{ path: string; size: number }> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.BACKUP_EXPORT, {
     id,
     keys: [...keys],
-    includeFolderLists: folderLists,
     destDir,
     job,
   });

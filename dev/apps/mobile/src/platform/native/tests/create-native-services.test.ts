@@ -489,7 +489,7 @@ describe("the phone's data folder", () => {
 });
 
 describe("the phone's exports", () => {
-  const INCLUDE = { backups: true, logs: false };
+  const INCLUDE = { backups: "none" as const, logs: false };
   const exportsInto = () =>
     rpc.rpcDataFolderExport.mockImplementation(async (_row: number | null, dir: string) => ({
       path: `${dir}/copy.zip`,

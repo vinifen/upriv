@@ -57,7 +57,7 @@ pub enum FileKind {
     /// A blob's key copy, read where the header cannot say the store's
     /// number (a failed unlock's sample, the rebuild).
     Blob,
-    /// A backup zip's `.upriv-meta/backup.json`.
+    /// A backup zip's `.upriv-meta/upriv-backup.json`.
     Backup,
     /// The `config.toml` a backup, a store zip, or `.upriv-meta/` carries.
     CarriedConfig,

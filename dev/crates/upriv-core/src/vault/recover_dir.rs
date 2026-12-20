@@ -41,7 +41,7 @@ use crate::session::{
 };
 
 use super::persistence::{
-    load_vault_persistence, save_vault_persistence, VaultPersistence, DATA_FOLDER_REF,
+    load_vault_persistence, save_vault_persistence, VaultPersistence, DEFAULT_PATH_REF,
 };
 
 /// Bring the folder `vault_dir` of `root`, whose `config.toml` did not load,
@@ -183,7 +183,7 @@ fn outside_zips(saved: &VaultPersistence) -> HashSet<(String, String)> {
     saved
         .backups_written
         .iter()
-        .filter(|written| written.folder != DATA_FOLDER_REF)
+        .filter(|written| written.folder != DEFAULT_PATH_REF)
         .filter_map(|written| {
             saved
                 .folder(&written.folder)

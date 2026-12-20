@@ -1,11 +1,5 @@
 import { parseDeleteMode } from "../delete-mode";
-import {
-  ENCRYPTED_FOLDER_SWITCHES,
-  VAULT_BACKUP_LIST,
-  VAULT_UNLOCKED_LIST,
-  parseDeviceGroups,
-  type EncryptedFolderSwitch,
-} from "../folder-lists";
+import { ENCRYPTED_FOLDER_SWITCHES, type EncryptedFolderSwitch } from "../folder-lists";
 import { uniqueDisplayName } from "../vault/displayName";
 import {
   AUTO_CLOSE_WHEN_BUSY,
@@ -21,24 +15,16 @@ import type { CreateVaultDraft } from "./types";
 /**
  * The settings a file carries: every section but the folder lists, which
  * belong to each device and data folder, so a new vault keeps the draft's
- * unless the person keeps the file's ([`CarriedFolderLists`]).
+ * local selections.
  */
 export type CarriedVaultSettings = Omit<VaultSettingsConfig, "unlocked_folder" | "backup"> & {
   unlocked_folder: Omit<VaultSettingsConfig["unlocked_folder"], "devices">;
   backup: Omit<VaultSettingsConfig["backup"], "devices">;
 };
 
-/** The unlocked folder and backup lists of every device a file's settings carry. */
-export interface CarriedFolderLists {
-  unlocked: VaultSettingsConfig["unlocked_folder"]["devices"];
-  backup: VaultSettingsConfig["backup"]["devices"];
-}
-
 /** Settings read from a store zip, a backup zip, a `.7z`, or a plain-text `.zip`. */
 export interface EmbeddedVaultSettings {
   settings: CarriedVaultSettings;
-  /** `null` when the file carries no folder list. */
-  folderLists: CarriedFolderLists | null;
   /** The unlock effort the file names; `null` when it names none. */
   kdf: KdfCost | null;
 }
@@ -115,46 +101,6 @@ export function applyEmbeddedVaultSettings(
     next.kdf = unchanged(draft.kdf, snapshot.kdf, kdfChoiceFromCost(embedded.kdf));
   }
   return next;
-}
-
-/** The folder lists `draft` holds now. */
-export function draftFolderLists(draft: CreateVaultDraft): CarriedFolderLists {
-  return { unlocked: draft.unlocked_folder.devices, backup: draft.backup.devices };
-}
-
-function withFolderLists(draft: CreateVaultDraft, lists: CarriedFolderLists): CreateVaultDraft {
-  return {
-    ...draft,
-    unlocked_folder: { ...draft.unlocked_folder, devices: lists.unlocked },
-    backup: { ...draft.backup, devices: lists.backup },
-  };
-}
-
-/**
- * Put the folder lists a file carries in `draft`, every device's: the person
- * turned on keeping them. They take the place of the draft's lists.
- */
-export function applyCarriedFolderLists(
-  draft: CreateVaultDraft,
-  lists: CarriedFolderLists,
-): CreateVaultDraft {
-  return withFolderLists(draft, lists);
-}
-
-/**
- * Take a file's folder lists back out of `draft`: each list goes back to
- * `before` (what the draft held when they went in) only while it still holds
- * what `applied` put there, so an edit made since stays.
- */
-export function revertCarriedFolderLists(
-  draft: CreateVaultDraft,
-  applied: CarriedFolderLists,
-  before: CarriedFolderLists,
-): CreateVaultDraft {
-  return withFolderLists(draft, {
-    unlocked: unchanged(draft.unlocked_folder.devices, applied.unlocked, before.unlocked),
-    backup: unchanged(draft.backup.devices, applied.backup, before.backup),
-  });
 }
 
 /** Fields `applyEmbeddedVaultSettings` may change, besides `archiveKdf`. */
@@ -261,13 +207,8 @@ export function parseEmbeddedVaultSettings(
   ) {
     return null;
   }
-  const unlockedGroups = parseDeviceGroups(unlocked.devices, VAULT_UNLOCKED_LIST);
-  const backupGroups = parseDeviceGroups(settings.backup.devices, VAULT_BACKUP_LIST);
-  const carriesLists =
-    Object.keys(unlockedGroups).length > 0 || Object.keys(backupGroups).length > 0;
   return {
     kdf: parseKdfCost(record.kdf),
-    folderLists: carriesLists ? { unlocked: unlockedGroups, backup: backupGroups } : null,
     settings: {
       vault: {
         id: str(settings.vault.id) ?? "",

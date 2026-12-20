@@ -30,45 +30,20 @@ pub struct EmbeddedVaultSettings {
 }
 
 /// Serialize a read-only snapshot of the vault's settings, with the standard TOML header.
-/// The folder lists belong to each device and data folder, so a copy carries
-/// none and a vault made from it starts on the app's lists, unless the person
-/// asked to keep them (`keep_folder_lists`): then it carries every device's
-/// unlocked folder and backup groups as the vault holds them. The marks and
-/// the password date belong to this vault, so a copy carries none of them.
-pub(crate) fn snapshot_settings_bytes(
-    vault_dir: &Path,
-    keep_folder_lists: bool,
-) -> Result<Vec<u8>> {
+/// Individual snapshots never carry device folder lists or runtime marks.
+pub(crate) fn snapshot_settings_bytes(vault_dir: &Path) -> Result<Vec<u8>> {
     let path = vault_config_path(vault_dir);
     let mut config =
         crate::config::vault_config::parse_carried_config(&crate::host_fs::read(&path)?, &path)?;
-    if !keep_folder_lists {
-        config.unlocked_folder.devices = Default::default();
-        config.backup.devices = Default::default();
-    }
+
+    config.unlocked_folder.devices = Default::default();
+    config.backup.devices = Default::default();
     config.security.password_changed_at = None;
     config.deleting = None;
     config.importing = None;
     Ok(crate::config::serialize_vault_config_toml(&config)?.into_bytes())
 }
 
-/// A backup's carried `config.toml` with the folder lists of `lists` in place
-/// of its own, for a backup export that keeps them: the rest of the file stays
-/// the backup's. `None` when the carried file does not read, or a newer Upriv
-/// wrote it: then it goes as it is.
-pub(crate) fn carried_with_folder_lists(carried: &[u8], lists: &VaultConfig) -> Option<Vec<u8>> {
-    let mut config = parse_embedded_settings(carried).ok()?.config;
-    config.unlocked_folder.devices = lists.unlocked_folder.devices.clone();
-    config.backup.devices = lists.backup.devices.clone();
-    crate::config::serialize_vault_config_toml(&config)
-        .ok()
-        .map(String::into_bytes)
-}
-
-/// `README.md` for a store zip or a backup. `created_stamp` is UTC `YYYYMMDDHHmmss`.
-///
-/// `store_bytes` is the regular files under `store/`. The README shows that
-/// length with the same rounding as a backup size. It is not the zip's exact length.
 pub fn store_zip_readme(created_stamp: &str, store_bytes: u64) -> Result<String> {
     let created = crate::time::filename_stamp_to_iso(created_stamp).ok_or_else(|| {
         UprivError::VaultStoreInvalid {
@@ -207,7 +182,7 @@ idle_minutes = 30
         config.importing = Some(VaultImportingSection::begun_now());
         crate::config::save_vault_config(&dir, &config).unwrap();
 
-        let carried = snapshot_settings_bytes(&dir, false).unwrap();
+        let carried = snapshot_settings_bytes(&dir).unwrap();
         let text = String::from_utf8(carried.clone()).unwrap();
         assert!(!text.contains("devices"), "{text}");
         let parsed = parse_embedded_settings(&carried).unwrap().config;
@@ -224,98 +199,6 @@ idle_minutes = 30
 
     /// A vault of this device with one backup row and one unlocked folder
     /// row, each under `~`, and another device's backup group.
-    fn vault_with_lists(dir: &Path) -> crate::config::VaultConfig {
-        use crate::device::{this_device, DeviceId, DeviceSystem};
-        use crate::folder_list::{DeviceGroup, Row, Selection};
-        let here = this_device();
-        let id = here.id.clone().unwrap();
-        let home = crate::paths::stored::expand_here("~").unwrap();
-        let row = |name: &str| Row {
-            number: 1,
-            name: name.into(),
-            path: format!("{home}/{name}"),
-        };
-        let mut config = crate::test_support::quiet_config("notes", "Notes");
-        let mut backup = DeviceGroup::for_device(here);
-        backup.rows.push(row("backups"));
-        backup.next_number = 2;
-        backup.selected = Selection::Row(1);
-        config.backup.devices.0.insert(id.clone(), backup);
-        let mut unlocked = DeviceGroup::for_device(here);
-        unlocked.rows.push(row("open"));
-        unlocked.next_number = 2;
-        config.unlocked_folder.devices.0.insert(id, unlocked);
-        let other = DeviceId::parse(&"ab".repeat(16)).unwrap();
-        let mut away = DeviceGroup::for_device(here);
-        away.system = DeviceSystem::Windows;
-        away.rows.push(Row {
-            number: 1,
-            name: "usb".into(),
-            path: "E:\\upriv".into(),
-        });
-        away.next_number = 2;
-        config.backup.devices.0.insert(other, away);
-        crate::config::save_vault_config(dir, &config).unwrap();
-        config
-    }
-
-    #[test]
-    fn a_copy_that_keeps_folder_lists_carries_every_devices_groups_under_home() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("notes");
-        std::fs::create_dir_all(&dir).unwrap();
-        vault_with_lists(&dir);
-        let saved = crate::config::load_vault_config(&dir).unwrap();
-
-        let carried = snapshot_settings_bytes(&dir, true).unwrap();
-        let text = String::from_utf8(carried.clone()).unwrap();
-        let home = crate::paths::stored::expand_here("~").unwrap();
-        assert!(!text.contains(&home), "{text}");
-        assert!(text.contains("~/backups"), "{text}");
-        let parsed = parse_embedded_settings(&carried).unwrap().config;
-        assert_eq!(parsed.backup.devices, saved.backup.devices);
-        assert_eq!(
-            parsed.unlocked_folder.devices,
-            saved.unlocked_folder.devices
-        );
-        assert_eq!(parsed.backup.devices.0.len(), 2);
-    }
-
-    #[test]
-    fn a_backups_settings_take_the_vaults_lists_and_keep_the_rest() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("notes");
-        std::fs::create_dir_all(&dir).unwrap();
-        let lists = vault_with_lists(&dir);
-        let mut old = crate::test_support::quiet_config("notes", "Old notes");
-        old.backup.keep_last = 9;
-        old.storage = crate::store::VaultStorage {
-            mode: crate::store::VaultStorageMode::PlainText,
-            plain_files: crate::store::VaultPlainFiles::Whole,
-        };
-        let old_bytes = crate::config::serialize_vault_config_toml(&old)
-            .unwrap()
-            .into_bytes();
-
-        let merged = carried_with_folder_lists(&old_bytes, &lists).unwrap();
-        let parsed = parse_embedded_settings(&merged).unwrap().config;
-        assert_eq!(parsed.vault.display_name, "Old notes");
-        assert_eq!(parsed.backup.keep_last, 9);
-        assert_eq!(parsed.storage, old.storage);
-        let saved = crate::config::load_vault_config(&dir).unwrap();
-        assert_eq!(parsed.backup.devices, saved.backup.devices);
-        assert_eq!(
-            parsed.unlocked_folder.devices,
-            saved.unlocked_folder.devices
-        );
-
-        assert!(carried_with_folder_lists(b"[vault\n", &lists).is_none());
-        let newer = String::from_utf8(old_bytes)
-            .unwrap()
-            .replace("format_version = 1", "format_version = 99");
-        assert!(carried_with_folder_lists(newer.as_bytes(), &lists).is_none());
-    }
-
     #[test]
     fn readme_records_the_copy_time_and_a_rounded_store_size() {
         let readme = store_zip_readme("20260529120000", 512).unwrap();

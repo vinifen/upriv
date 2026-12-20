@@ -31,7 +31,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
     sections: [
       {
         folder: "data",
-        kind: "data_folder",
+        kind: "default_path",
         path: "/data/upriv-backups/notes",
         device: null,
         status: "ok",
@@ -56,7 +56,7 @@ export function backupServiceStub(overrides: Partial<BackupService> = {}): Backu
       switches: [],
       outsideBackups: false,
     }),
-    exportTo: async (_vaultId, _keys, _folderLists, destDir) => ({ path: destDir, size: 0 }),
+    exportTo: async (_vaultId, _keys, destDir) => ({ path: destDir, size: 0 }),
     ...overrides,
   };
 }

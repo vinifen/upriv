@@ -39,7 +39,7 @@ describe("parseBackupListing", () => {
         },
         {
           folder: "data",
-          kind: "data_folder",
+          kind: "default_path",
           path: "/d",
           device: null,
           status: "ok",
@@ -76,7 +76,7 @@ describe("parseBackupListing", () => {
       sections: [
         {
           folder: "data",
-          kind: "data_folder",
+          kind: "default_path",
           status: "ok",
           entries: [],
           deleting: [row, { ...row, key: "data/x.zip", mode: "shred" }],
@@ -124,7 +124,7 @@ describe("parseBackupWritten", () => {
           level: "vault",
           vault: "notes",
           from: { kind: "row", number: 1, name: "USB" },
-          to: { kind: "fixed", choice: "data_folder" },
+          to: { kind: "fixed", choice: "default_path" },
           reason: "missing",
           saved: true,
         },
@@ -132,7 +132,7 @@ describe("parseBackupWritten", () => {
     });
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);
     expect(saved.switches).toHaveLength(1);
-    expect(saved.switches[0].to).toEqual({ kind: "fixed", choice: "data_folder" });
+    expect(saved.switches[0].to).toEqual({ kind: "fixed", choice: "default_path" });
     expect(saved.outsideBackups).toBe(false);
   });
 

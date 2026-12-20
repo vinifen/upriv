@@ -18,7 +18,7 @@ const FIXED_CHOICE_KEYS: Record<string, I18nKey> = {
   default: "folder_list.choice.default",
   beside_data_folder: "folder_list.choice.beside_data_folder",
   inherit: "folder_list.choice.inherit",
-  data_folder: "folder_list.choice.data_folder",
+  default_path: "folder_list.choice.default_path",
 };
 
 /** A row's label: its name, or "Folder N". */

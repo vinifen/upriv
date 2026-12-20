@@ -1,0 +1,90 @@
+import { SettingsField } from "@/components/settings/vaultSettingsForm";
+import { Button, SwitchRow } from "@/components/ui";
+import { useBackupScopeOptions } from "@upriv/shared/react";
+import { useBackupService } from "@/platform/services";
+import { useId } from "react";
+import type { VaultExportInclude } from "@upriv/shared";
+import { PolicyRadioOption } from "@/components/settings";
+import { useTranslation } from "@/i18n";
+type Scope = VaultExportInclude["backups"];
+
+export function BackupScopeOptions({
+  scope,
+  disabled,
+  onChange,
+  whole = false,
+  target,
+}: {
+  target: string | number | null;
+  scope: Scope;
+  disabled?: boolean;
+  onChange: (scope: Scope) => void;
+  whole?: boolean;
+}) {
+  const { t } = useTranslation();
+  const groupName = useId();
+  const {
+    selected,
+    missing,
+    accepted,
+    toggle,
+    refresh,
+    label,
+    rows,
+    details,
+    labels,
+    expanded,
+    expand,
+    empty,
+    failed,
+  } = useBackupScopeOptions(useBackupService().preview, target, whole, scope, onChange, t);
+  return (
+    <SettingsField label={t("modal.backup.title")}>
+      <div role="radiogroup" aria-label={t("modal.backup.title")} className="grid gap-2">
+        {(["none", "in_use", "all"] as const).map((value) => (
+          <PolicyRadioOption
+            key={value}
+            groupName={groupName}
+            value={value}
+            checked={selected === value}
+            disabled={!!disabled || empty(value)}
+            title={labels[value]}
+            description={details(value)}
+            footer={
+              selected === value && value !== "none" && (failed || rows.length > 0) ? (
+                <div className="grid gap-2">
+                  {missing || failed ? (
+                    <>
+                      {!failed && (
+                        <SwitchRow
+                          label={t("backup.scope.partial")}
+                          checked={accepted}
+                          onChange={toggle}
+                        />
+                      )}
+                      <Button type="button" variant="secondary" onClick={refresh}>
+                        {t("action.retry")}
+                      </Button>
+                    </>
+                  ) : null}
+                  {!failed && (whole || value === "all") ? (
+                    <Button type="button" variant="ghost" onClick={() => expand(!expanded)}>
+                      {label}
+                    </Button>
+                  ) : null}
+                  {expanded ? (
+                    <p className="whitespace-pre-line break-all text-xs">{rows.join("\n")}</p>
+                  ) : null}
+                </div>
+              ) : undefined
+            }
+            onSelect={() => {
+              onChange(value);
+              expand(false);
+            }}
+          />
+        ))}
+      </div>
+    </SettingsField>
+  );
+}

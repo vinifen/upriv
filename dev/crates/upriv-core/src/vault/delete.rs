@@ -51,7 +51,7 @@ use crate::config::{
 use crate::error::{Result, UprivError};
 use crate::logging::{log_event, LogLevel};
 use crate::paths::{
-    data_folder_backups_of, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
+    default_backup_path, DataFolder, ASIDE_MARK, ERASING_DIR_NAME, POSITIONS_FILE_NAME,
     STORE_DIR_NAME, UNCLAIMED_DIR_NAME,
 };
 use crate::session::{
@@ -344,7 +344,7 @@ pub(crate) fn vault_reach<'a>(
         .file_name()
         .map(|name| format!("{}{ASIDE_MARK}", name.to_string_lossy()))
         .unwrap_or_default();
-    let backups = data_folder_backups_of(vault_dir);
+    let backups = default_backup_path(vault_dir);
     move |path: &Path| {
         if path == config {
             Reach::Name
@@ -993,7 +993,7 @@ mod tests {
         let waiting = dir
             .join(ERASING_DIR_NAME)
             .join(format!("{}.blob", uuid::Uuid::new_v4()));
-        let broken = data_folder_backups_of(&dir).join("20260101000000-notes.zip.partial");
+        let broken = default_backup_path(&dir).join("20260101000000-notes.zip.partial");
         let files = [unplaced, unclaimed, waiting, broken];
         for file in &files {
             crate::host_fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1028,7 +1028,7 @@ mod tests {
 
     #[test]
     fn pending_partial_follows_the_reserved_file_and_never_a_replacement() {
-        use crate::vault::persistence::{update_vault_persistence, WrittenZip, DATA_FOLDER_REF};
+        use crate::vault::persistence::{update_vault_persistence, WrittenZip, DEFAULT_PATH_REF};
         let (_tmp, root, completed) = notes_with_backup();
         let vault = root.vault_dir("notes").unwrap();
         let backups = root.backups_dir("notes").unwrap();
@@ -1045,8 +1045,9 @@ mod tests {
         }
         update_vault_persistence(&vault, "notes", |state| {
             state.backups_written.push(WrittenZip {
+                file_key: None,
                 name: name.into(),
-                folder: DATA_FOLDER_REF.into(),
+                folder: DEFAULT_PATH_REF.into(),
                 pending: Some(proof),
             });
         })
@@ -1062,7 +1063,7 @@ mod tests {
 
     #[test]
     fn a_named_backup_partly_erased_is_still_owned_by_its_delete_record() {
-        use crate::vault::persistence::{update_vault_persistence, DeletingZip, DATA_FOLDER_REF};
+        use crate::vault::persistence::{update_vault_persistence, DeletingZip, DEFAULT_PATH_REF};
         let (_tmp, root, _zip) = notes_with_backup();
         let dir = root.backups_dir("notes").unwrap();
         let name = "holiday.zip.deleting";
@@ -1071,8 +1072,9 @@ mod tests {
         std::fs::write(dir.join(name), b"mine").unwrap();
         update_vault_persistence(&root.vault_dir("notes").unwrap(), "notes", |state| {
             state.backups_deleting.push(DeletingZip {
+                file_key: None,
                 name: "holiday.zip".into(),
-                folder: DATA_FOLDER_REF.into(),
+                folder: DEFAULT_PATH_REF.into(),
                 saved: true,
                 overwrite: DeleteMode::Keys,
             });

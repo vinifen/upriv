@@ -7,6 +7,7 @@ import { radii, settingsSectionBoxShadow, spacing } from "@/theme/tokens";
 
 interface SettingsAccordionSectionProps {
   title: string;
+  titleBadge?: ReactNode;
   defaultOpen?: boolean;
   /** When set, expansion is controlled by the parent (desktop `VaultSettingsSection` parity). */
   open?: boolean;
@@ -21,6 +22,7 @@ interface SettingsAccordionSectionProps {
 /** Accordion card matching desktop `VaultSettingsSection` / app-settings sections. */
 export function SettingsAccordionSection({
   title,
+  titleBadge,
   defaultOpen = false,
   open: openProp,
   onOpenChange,
@@ -61,6 +63,7 @@ export function SettingsAccordionSection({
           <Text style={[typography.caption, styles.title, { color: colors.onSurface }]}>
             {title}
           </Text>
+          {titleBadge}
         </Pressable>
         {aside ? <View style={styles.aside}>{aside}</View> : null}
       </View>
@@ -97,7 +100,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
   },
   title: {
-    flex: 1,
+    flexShrink: 1,
     textTransform: "uppercase",
     letterSpacing: 0.6,
     fontWeight: "600",

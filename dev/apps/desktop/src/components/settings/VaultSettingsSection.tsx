@@ -4,6 +4,7 @@ import { DisclosureChevron } from "@/components/ui/DisclosureChevron";
 
 interface VaultSettingsSectionProps {
   title: string;
+  titleBadge?: ReactNode;
   defaultOpen?: boolean;
   /** When set, expansion is controlled by the parent (e.g. help search). */
   open?: boolean;
@@ -15,6 +16,7 @@ interface VaultSettingsSectionProps {
 
 export function VaultSettingsSection({
   title,
+  titleBadge,
   defaultOpen = false,
   open: openProp,
   onOpenChange,
@@ -53,6 +55,7 @@ export function VaultSettingsSection({
           <span className="font-mono text-xs font-medium uppercase tracking-wide text-on-surface">
             {title}
           </span>
+          {titleBadge}
         </button>
         {aside ? (
           <div className="flex shrink-0 items-center gap-2 pr-3 sm:pr-4">{aside}</div>

@@ -1,7 +1,7 @@
 //! Copy a data folder of this device's list, the one in use or another,
 //! into one zip, `<name>.zip`, that unzips to `<name>/Upriv/`: the whole
-//! `.upriv`, the `README.md` an Upriv folder holds, and with Include backups
-//! each vault's backups beside it in `upriv-backups/<id>/`, ready to select
+//! `.upriv`, the Upriv folder’s `README.md`, and optionally
+//! each vault's backups in `upriv-backups/<id>/saves/`, ready to select
 //! as a data folder. The person picks the name, which names the zip and its
 //! outer folder; the window fills in `upriv-<UTC stamp>`.
 //!
@@ -76,9 +76,9 @@ const DATA_FOLDER_ZIP_NAME_MAX_BYTES: usize = 200;
 /// records, and vaults.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DataFolderExportInclude {
-    /// Each vault's backups in `upriv-backups/<id>/`, pins included. Without
+    /// Each vault's backups in `upriv-backups/<id>/saves/`. Without
     /// them a vault of the copy writes a new zip at its next close.
-    pub backups: bool,
+    pub backups: super::BackupScope,
     /// Every file of `.upriv/logs/` as it is, the one being written
     /// included: the copy's first launch writes on into it. Without them the
     /// folder goes in empty.
@@ -105,6 +105,23 @@ pub fn export_data_folder(
         let root = DataFolder::new(&target.folder);
         export_in(&root, require_process_idle, dest_dir, name, include, job)
     })
+}
+
+pub fn data_folder_backup_preview(row: Option<u32>) -> Result<Vec<super::BackupPreview>> {
+    let target = data_folder_target(row, || UprivError::DataFolderExportBusy)?;
+    let root = DataFolder::new(&target.folder);
+    let mut dirs = vault_dirs(&root.vaults_dir())?;
+    dirs.sort();
+    let mut result = Vec::new();
+    for dir in dirs {
+        let Some(id) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if crate::paths::slug_id_is_valid(id) {
+            result.extend(super::backup_preview(&root, id)?);
+        }
+    }
+    Ok(result)
 }
 
 /// [`export_data_folder`] of the data folder at `root`.
@@ -347,6 +364,32 @@ fn write_data_folder_zip(
     // same image. No other pending operation is removed or reinterpreted.
     let snapshot = crate::runtime_state::export_snapshot(root)?;
     let records = persistence_copies(&root.vaults_dir())?;
+    let mut held = Vec::new();
+    let mut backups = Vec::new();
+    if include.backups != super::BackupScope::None {
+        let mut dirs = vault_dirs(&root.vaults_dir())?;
+        dirs.sort();
+        for dir in dirs {
+            job.ensure_running()?;
+            let Some(id) = dir.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !crate::paths::slug_id_is_valid(id) {
+                continue;
+            }
+            let base = root.backups_dir(id)?;
+            if backups_folder_meta(&root.backups_container())?.is_some()
+                && backups_folder_meta(&base)?.is_some()
+            {
+                backups_folder_meta(&base.join(super::backup::SAVES_DIR))?;
+            }
+            let (guard, files) = super::backup::carry_backups(root, id, include.backups)?;
+            held.push(guard);
+            for file in files {
+                backups.push((id.to_owned(), file));
+            }
+        }
+    }
     let tree = DataFolderTree {
         snapshot: snapshot.as_deref(),
         records: &records,
@@ -354,7 +397,7 @@ fn write_data_folder_zip(
         runtime: upriv.join(RUNTIME_DIR_NAME),
         logs: upriv.join(LOGS_DIR_NAME),
         vaults_dir: root.vaults_dir(),
-        backups: root.backups_container(),
+        backups,
         include,
     };
     let mut size = SizeSink::default();
@@ -503,7 +546,7 @@ struct DataFolderTree<'a> {
     logs: PathBuf,
     vaults_dir: PathBuf,
     /// `upriv-backups/` beside `.upriv`.
-    backups: PathBuf,
+    backups: Vec<(String, super::carried_backups::CarriedBackup)>,
     include: DataFolderExportInclude,
 }
 
@@ -531,39 +574,27 @@ impl DataFolderTree<'_> {
         sink.text(&package.member(UPRIV_README_NAME), upriv_readme_bytes())?;
         let upriv = format!("{}/", package.member(UPRIV_DIR_NAME));
         self.walk_dir(self.upriv, &upriv, &meta, sink)?;
-        if self.include.backups {
-            self.walk_backups(package, sink)?;
-        }
-        Ok(())
-    }
-
-    /// Each vault's backups, `upriv-backups/<id>/` beside `.upriv`, under the
-    /// lock its folder in `.upriv` is walked under: only the vaults of the
-    /// copy, so a folder named for no vault stays out. A link fails the
-    /// export, as one in `.upriv` does.
-    fn walk_backups(&self, package: &DataFolderPackage, sink: &mut impl Sink) -> Result<()> {
-        let Some(container_meta) = backups_folder_meta(&self.backups)? else {
-            return Ok(());
-        };
-        let container = format!("{}/", package.member(SHARED_BACKUPS_CONTAINER));
-        let mut listed = false;
-        let mut vaults = vault_dirs(&self.vaults_dir)?;
-        vaults.sort();
-        for vault_dir in vaults {
-            let Some(id) = vault_dir.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            let dir = self.backups.join(id);
-            with_vault_dir_lock(&vault_dir, || {
-                let Some(meta) = backups_folder_meta(&dir)? else {
-                    return Ok(());
-                };
-                if !listed {
-                    sink.dir(&container, &container_meta)?;
-                    listed = true;
+        let base = package.member(SHARED_BACKUPS_CONTAINER);
+        let mut previous = None;
+        for (id, file) in &self.backups {
+            if previous != Some(id) {
+                if previous.is_none() {
+                    sink.dir(&format!("{base}/"), &meta)?;
                 }
-                self.walk_dir(&dir, &format!("{container}{id}/"), &meta, sink)
-            })?;
+                sink.dir(&format!("{base}/{id}/"), &meta)?;
+                sink.dir(&format!("{base}/{id}/saves/"), &meta)?;
+                previous = Some(id);
+            }
+            let metadata = crate::host_fs::symlink_metadata(&file.path)?;
+            if !metadata.is_file() {
+                return Err(refused(&file.path, "backup is not a regular file"));
+            }
+            sink.file(
+                &file.path,
+                &format!("{base}/{id}/saves/{}", file.member),
+                &metadata,
+                None,
+            )?;
         }
         Ok(())
     }
@@ -592,13 +623,6 @@ impl DataFolderTree<'_> {
                 Err(error) => return Err(error.into()),
             };
             if file_type.host_is_dir() {
-                // Only the pins folder belongs below a vault's backup folder.
-                if dir.starts_with(&self.backups)
-                    && (dir.parent() != Some(self.backups.as_path())
-                        || leaf != super::backup::SAVES_DIR)
-                {
-                    continue;
-                }
                 if self.leaves_out(&path) {
                     continue;
                 }
@@ -609,12 +633,6 @@ impl DataFolderTree<'_> {
                     self.walk_dir(&path, &child, &meta, sink)?;
                 }
             } else if file_type.host_is_file() {
-                if dir.starts_with(&self.backups)
-                    && (!super::backup::is_zip_file_name(&leaf)
-                        || super::zip_io::backup_written(&path)?.is_none())
-                {
-                    continue;
-                }
                 if !is_transient_file(&leaf) {
                     let snapshot = if dir == self.upriv && leaf == "state.json" {
                         let Some(bytes) = self.snapshot else { continue };
@@ -843,7 +861,11 @@ mod tests {
     /// What a copy holds besides `.upriv`: the backups or not, no logs.
     fn include(backups: bool) -> DataFolderExportInclude {
         DataFolderExportInclude {
-            backups,
+            backups: if backups {
+                crate::BackupScope::InUse
+            } else {
+                crate::BackupScope::None
+            },
             logs: false,
         }
     }
@@ -1124,7 +1146,7 @@ mod tests {
             format!("{top}/.upriv/logs/"),
             format!("{top}/.upriv/state.json"),
             format!("{top}/.upriv/other/kept.txt"),
-            format!("{top}/upriv-backups/notes/20260101000000-notes.zip"),
+            format!("{top}/upriv-backups/notes/saves/20260101000000-notes.zip"),
         ] {
             assert!(names.contains(&kept), "{kept} missing from {names:?}");
         }
@@ -1144,12 +1166,11 @@ mod tests {
         use crate::vault::erase::DeleteMode;
         use crate::vault::persistence::{
             save_vault_persistence, BackupFolderRef, DeletingZip, VaultPersistence, WrittenZip,
-            DATA_FOLDER_REF,
+            DEFAULT_PATH_REF,
         };
         let (_tmp, root) = notes_root();
         let dir = root.vault_dir("notes").unwrap();
         let folder = |reference: &str, path: &str| BackupFolderRef {
-            marker: None,
             reference: reference.into(),
             device: "desk".into(),
             system: DeviceSystem::Linux,
@@ -1157,6 +1178,7 @@ mod tests {
             recreate_folder: false,
         };
         let written = |name: &str, folder: &str| WrittenZip {
+            file_key: None,
             pending: None,
             name: name.into(),
             folder: folder.into(),
@@ -1167,11 +1189,12 @@ mod tests {
             folder("f2", "/mnt/c/upriv-notes-backups"),
         ];
         saved.backups_written = vec![
-            written("20260101000000-notes.zip", DATA_FOLDER_REF),
+            written("20260101000000-notes.zip", DEFAULT_PATH_REF),
             written("20260102000000-notes.zip", "f1"),
             written("20260103000000-notes.zip", "f2"),
         ];
         saved.backups_deleting = vec![DeletingZip {
+            file_key: None,
             name: "20260100000000-notes.zip".into(),
             folder: "f2".into(),
             saved: false,
@@ -1207,7 +1230,7 @@ mod tests {
                 .map(|item| item[key].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(field("backups_written", "folder"), [DATA_FOLDER_REF]);
+        assert!(copy.get("backups_written").is_none());
         assert_eq!(field("backups_deleting", "folder"), ["f2"]);
         assert_eq!(field("backup_folders", "ref"), ["f2"]);
         assert_eq!(
@@ -1258,7 +1281,7 @@ mod tests {
     }
 
     /// The backups of each vault of the copy go in beside `.upriv` only
-    /// with Include backups, pins included; a folder there named for no
+    /// when requested, pins included; a folder there named for no
     /// vault stays out.
     #[test]
     fn the_backups_beside_the_data_folder_go_in_only_when_included() {
@@ -1289,7 +1312,7 @@ mod tests {
             let names = zip_names(&export.path);
             let held = [
                 format!("{top}/upriv-backups/"),
-                format!("{top}/upriv-backups/notes/20260101000000-notes.zip"),
+                format!("{top}/upriv-backups/notes/saves/20260101000000-notes.zip"),
                 format!("{top}/upriv-backups/notes/saves/20260101000001-notes.zip"),
             ];
             for name in held {
@@ -1311,7 +1334,7 @@ mod tests {
             let dest = tempfile::tempdir().unwrap();
             let job = Job::start(&test_job_id()).unwrap();
             let include = DataFolderExportInclude {
-                backups: false,
+                backups: crate::BackupScope::None,
                 logs: logs_in,
             };
             let export =
@@ -1489,7 +1512,7 @@ mod tests {
                 false,
                 dest.path(),
                 NAME,
-                include(true),
+                include(false),
                 &running
             )),
             Err(UprivError::JobStopped)

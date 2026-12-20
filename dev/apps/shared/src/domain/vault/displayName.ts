@@ -156,7 +156,11 @@ export function displayNameToVaultId(displayName: string, existingIds: readonly 
   let candidate = base;
   let suffix = 2;
 
-  while (existingIds.includes(candidate) || !slugIdIsValid(candidate)) {
+  while (
+    candidate === "upriv-backups" ||
+    existingIds.includes(candidate) ||
+    !slugIdIsValid(candidate)
+  ) {
     const tail = `-${suffix}`;
     let stem = base
       .slice(0, Math.max(1, VAULT_DISPLAY_NAME_MAX_LENGTH - tail.length))

@@ -67,6 +67,7 @@ pub(crate) enum JobKind {
     BackupDelete,
     VaultExport,
     BackupWrite,
+    BackupMove,
     BackupExport,
     DataFolderExport,
     /// The delete of a whole data folder, with the mode the person chose.
@@ -101,6 +102,7 @@ impl JobKind {
             Self::BackupDelete => "backup_delete",
             Self::VaultExport => "vault_export",
             Self::BackupWrite => "backup_write",
+            Self::BackupMove => "backup_move",
             Self::BackupExport => "backup_export",
             Self::DataFolderExport => "data_folder_export",
             Self::DataFolderDelete => "data_folder_delete",

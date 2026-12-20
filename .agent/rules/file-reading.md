@@ -17,7 +17,7 @@ How core reads and writes the files it keeps: settings, records, and proofs. Cod
 - The presence of `.upriv/deleting.json` blocks entry even when its body is damaged. Continue reads `overwrite` (default `keys`), `outside_backups` (default `false`), and `identities` (each vault's identity; an entry that does not read is absent, and that vault's identity is read again from its store). A newer or unreadable body uses the defaults and no identity. Never quarantine this mark.
 - For other records, invalid JSON, including invalid UTF-8 or a wrong file shape, is quarantined with its bytes intact before anything writes it. The file starts empty and a toast says so.
 
-**Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
+**Proofs** — `vault.header`, the index files, the key copies, `positions.json`, `.upriv-meta/upriv-backup.json`, `.upriv-plain`, `.upriv-unlocked-id`, locks.
 - Read strictly: their strictness is the protection (tokens, keys, hashes). Each failure lands on the safe side.
 
 ## Rules for every class
