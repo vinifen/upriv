@@ -1848,7 +1848,7 @@ fn store_entry_allowed(path: &Path, is_dir: bool) -> bool {
 
 /// `README.md` and `config.toml` sit beside `store/`. The warning file is inside
 /// the zipped `store/` and is not ciphertext, so unpack leaves it out. Import
-/// writes the canonical `DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md` into the new
+/// writes the canonical `DANGER-DO-NOT-EDIT.md` into the new
 /// `store/`, and writes its own `config.toml` outside `store/`.
 fn skip_store_unpack_entry(path: &Path) -> bool {
     if path.as_os_str().is_empty() {
@@ -2753,7 +2753,7 @@ mod tests {
         let readme = String::from_utf8(readme).unwrap();
         assert!(readme.contains("Created: 2026-05-29T12:00:00Z"));
         assert!(readme.contains("Size: 18 B"));
-        assert!(readme.contains("The zip file is a little larger."));
+        assert!(readme.contains("The complete ZIP is slightly larger."));
         let dest = tmp.path().join("out");
         unzip_store_bytes(&zipped, &dest, &Job::untracked()).unwrap();
         assert!(!dest.join("config.toml").host_exists());

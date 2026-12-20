@@ -783,11 +783,7 @@ mod tests {
         crate::host_fs::create_dir_all(store.join("data")).unwrap();
         crate::host_fs::write(store.join("header").join("vault.header"), vec![1u8; 10]).unwrap();
         crate::host_fs::write(store.join("data").join("a.blob"), vec![2u8; 25]).unwrap();
-        crate::host_fs::write(
-            store.join("DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md"),
-            b"note",
-        )
-        .unwrap();
+        crate::host_fs::write(store.join("DANGER-DO-NOT-EDIT.md"), b"note").unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/etc/passwd", store.join("data").join("escape")).unwrap();

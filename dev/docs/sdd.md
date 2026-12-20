@@ -301,7 +301,7 @@ In `encrypted`, **logical paths must not appear in plaintext** under `vaults/<id
 
 ```text
 store/
-├── DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md
+├── DANGER-DO-NOT-EDIT.md
 ├── header/vault.header       # format + the keyring: generation, KDF params, key ids, since, wrapped keys; `change` while a password change is pending (no cleartext tree)
 ├── header/vault.header.copy  # same bytes; spare for a damaged primary
 ├── index/root.idx.enc        # encrypted directory tree (paths + metadata, each chunk's offset, version, and key id)
@@ -1119,7 +1119,7 @@ Beside `.upriv`, in the folder that holds it:
 
 | Path | What it is |
 |------|------------|
-| `README.md` | What the data folder holds and how to move it, in several languages (`paths/UPRIV-FOLDER-README.md`). Written with every new data folder; removed by Delete data folder only while its bytes are Upriv's text |
+| `README.md` | What the data folder holds and how to move it, in English (`paths/UPRIV-FOLDER-README.md`). Written with every new data folder; removed by Delete data folder only while its bytes are Upriv's text |
 | `upriv-backups/<id>/` | The vault's backups in the Default path choice of its backup lists, with `saves/` (§2.9). Owner-only, made with the first zip; a rename of the vault moves it |
 | `upriv-unlocked/` | Beside the data folder's unlocked folders while open (§3.5.2) |
 

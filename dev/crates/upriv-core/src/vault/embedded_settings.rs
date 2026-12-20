@@ -204,8 +204,8 @@ idle_minutes = 30
         let readme = store_zip_readme("20260529120000", 512).unwrap();
         assert!(readme.contains("Created: 2026-05-29T12:00:00Z"));
         assert!(readme.contains("Size: 512 B"));
-        assert!(readme.contains("This zip has no zip password."));
-        assert!(readme.contains("`store/` only, rounded."));
+        assert!(readme.contains("The ZIP itself has no password."));
+        assert!(readme.contains("rounded and covers only `store/`"));
         assert!(readme.contains("config.toml"));
         assert!(!readme.contains("{{"));
         assert!(store_zip_readme("not-a-stamp", 0).is_err());

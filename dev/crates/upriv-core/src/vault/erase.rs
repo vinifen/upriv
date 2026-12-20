@@ -1104,10 +1104,7 @@ mod tests {
             ("store/positions.json".into(), positions_json()),
             (format!("store/data/0f/{LISTED}.blob"), blob_bytes()),
             (format!("store/data/7a/{UNLISTED}.blob"), vec![b'e'; 1000]),
-            (
-                "store/DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md".into(),
-                vec![b'x'; 200],
-            ),
+            ("store/DANGER-DO-NOT-EDIT.md".into(), vec![b'x'; 200]),
         ]
         .into_iter()
         .map(|(name, bytes): (String, Vec<u8>)| (format!("notes/{name}"), bytes))
