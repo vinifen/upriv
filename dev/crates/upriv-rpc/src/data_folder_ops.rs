@@ -178,7 +178,7 @@ struct DataFolderExportParams {
     /// which holds the data folder as `Upriv/`.
     name: String,
     /// Each vault's backups beside `.upriv`, in `upriv-backups/<id>/`.
-    include_backups: bool,
+    include_backups: upriv_core::BackupScope,
     /// The files of `.upriv/logs/`; off leaves the folder empty.
     include_logs: bool,
     /// Names this export for `job_status` and `job_stop`.

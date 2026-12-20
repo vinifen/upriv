@@ -26,7 +26,7 @@ export const VAULT_EXPORT_PROGRESS_COPY: JobProgressCopy = {
 
 /**
  * What `.upriv-meta/` carries in a `.7z` or a plain-text `.zip`. A store zip
- * always carries its settings, so it reads only `folderLists` and `backups`.
+ * always carries its settings, so it reads only `backups`.
  */
 export interface VaultExportInclude {
   /** The file manager layout (`.upriv-workspace.json`). */
@@ -34,28 +34,20 @@ export interface VaultExportInclude {
   /** The vault's settings (`config.toml`). */
   settings: boolean;
   /**
-   * The settings keep the vault's unlocked folder and backup lists of every
-   * device. Read only with `settings`, whose file holds them.
-   */
-  folderLists: boolean;
-  /**
-   * A store zip carries every backup of the vault the Backups window lists,
+   * A store zip carries backups from the selected folders,
    * as they are, beside its vault folder. Read only on a store zip.
    */
-  backups: boolean;
+  backups: "none" | "in_use" | "all" | "available_in_use" | "available_all";
 }
 
 /**
  * An export carries the layout and the settings until a toggle turns one off.
- * The folder lists stay out until a toggle keeps them: another computer or
- * phone may not have those folders. The backups stay out until a toggle
- * takes them: the file grows by their size.
+ * Individual exports omit device folder lists. Backups are opt-in.
  */
 export const DEFAULT_VAULT_EXPORT_INCLUDE: VaultExportInclude = {
   workspace: true,
   settings: true,
-  folderLists: false,
-  backups: false,
+  backups: "none",
 };
 
 /** What a vault export wrote. */
@@ -94,7 +86,7 @@ export function vaultExportUnreadableNames(unreadable: readonly string[]): strin
   return unreadable.length > UNREADABLE_NAMES_SHOWN ? `${names.join(", ")}, …` : names.join(", ");
 }
 
-/** Format + options for `exportToFolder`. A store zip uses only `include.folderLists` and `include.backups`. */
+/** Format + options for `exportToFolder`. A store zip uses only `include.backups`. */
 export interface VaultExportRequest {
   format: VaultExportFormat;
   sevenZip?: VaultSettingsConfig["seven_zip"];

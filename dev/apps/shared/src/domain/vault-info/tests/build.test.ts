@@ -33,12 +33,13 @@ function dataFolder(
 ): VaultBackupSection {
   return {
     folder: "data",
-    kind: "data_folder",
+    kind: "default_path",
     path: "/data/upriv-backups/notes",
     device: null,
     status: "ok",
     entries,
     tooNewCount: 0,
+    unreadableCount: 0,
     deleting,
   };
 }
@@ -496,7 +497,7 @@ describe("buildVaultInfoSections", () => {
 
   it("names the backup folder in use and each folder that holds zips", () => {
     expect(field(buildVaultInfoSections(snapshot(), t), "backup_folder_in_use")).toBe(
-      "folder_list.choice.data_folder",
+      "folder_list.choice.default_path",
     );
     const usb: VaultBackupSection = {
       folder: "f1",
@@ -507,6 +508,7 @@ describe("buildVaultInfoSections", () => {
       entries: [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)],
       deleting: [],
       tooNewCount: 0,
+      unreadableCount: 0,
     };
     const sections = buildVaultInfoSections(
       snapshot({

@@ -1,7 +1,7 @@
 //! Zip envelope of a ciphertext `store/` tree (no zip password):
 //! `README.md`, `config.toml`, and `store/`, in the vault folder of a package
 //! (`super::package`): `<id>/` in a backup, `<stem>/<id>/` in an export. A
-//! backup also holds `.upriv-meta/backup.json` beside that folder
+//! backup also holds `.upriv-meta/upriv-backup.json` beside that folder
 //! (`super::backup_meta`), which an export of the vault does not.
 
 use crate::host_fs::File;
@@ -20,12 +20,10 @@ use crate::session::Job;
 
 use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in};
 use super::carried_backups::{count_carried_backups, CarriedBackup, CARRIED_BACKUPS_DIR};
-use super::embedded_settings::{
-    carried_with_folder_lists, store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY,
-};
+use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
 use super::package::Package;
-use super::positions::{hash_index_file, read_valid, PositionsList};
-use crate::config::VaultConfig;
+use super::positions::{hash_index_file, read_bounded, read_valid, PositionsList};
+
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
     blob_file_id, parse_header_bytes, record_chain, slot_ranges, KdfCost, VaultHeader,
@@ -529,13 +527,13 @@ fn zip_holds_no_backup<T>(error: ZipError) -> BackupRead<T> {
 pub(super) struct OpenedBackup {
     pub(super) archive: ZipArchive<SeekBufReader<File>>,
     pub(super) envelope: StoreEnvelope,
-    /// UTC `YYYYMMDDHHmmss`, from its `backup.json`.
+    /// UTC `YYYYMMDDHHmmss`, from its `upriv-backup.json`.
     pub(super) written: String,
 }
 
 /// Open the file at `path` as a backup: a regular file (a symlink at its
 /// final component is none) that holds a store ([`StoreEnvelope`]) and a
-/// `backup.json` beside its vault folder that reads
+/// `upriv-backup.json` beside its vault folder that reads
 /// (`super::backup_meta`). Reads the central directory and that one small
 /// entry, buffered: one zip of a large vault is a few reads, not a seek per
 /// entry.
@@ -559,7 +557,7 @@ pub(super) fn open_backup(path: &Path) -> BackupRead<OpenedBackup> {
     }))
 }
 
-/// When the backup zip at `path` was written, from its `backup.json`
+/// When the backup zip at `path` was written, from its `upriv-backup.json`
 /// ([`open_backup`]).
 pub(crate) fn backup_written(path: &Path) -> BackupRead<String> {
     Ok(open_backup(path)?.map(|opened| opened.written))
@@ -614,10 +612,14 @@ pub(super) fn read_small_zip_entry<R: Read + Seek>(
 /// list is missing, does not read, or was written for another index: then
 /// only the whole overwrite is sure.
 pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
+    store_zip_ranges_with_ram(path, crate::sys_memory::mem_available_bytes())
+}
+
+fn store_zip_ranges_with_ram(path: &Path, available: Option<u64>) -> Option<Vec<(u64, u64)>> {
     let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
     let envelope = StoreEnvelope::find(&archive)?;
-    let list = zip_positions(&mut archive, &envelope)?;
+    let list = zip_positions(&mut archive, &envelope, available)?;
     let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/");
     let index = format!("{STORE_DIR_NAME}/{INDEX_DIR_NAME}/");
     let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
@@ -694,7 +696,11 @@ impl OpenedBackup {
 
     /// Use the same open archive for the comparison and its positions list.
     pub(super) fn positions(&mut self) -> Option<PositionsList> {
-        zip_positions(&mut self.archive, &self.envelope)
+        zip_positions(
+            &mut self.archive,
+            &self.envelope,
+            crate::sys_memory::mem_available_bytes(),
+        )
     }
 }
 
@@ -703,19 +709,19 @@ impl OpenedBackup {
 fn zip_positions<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     envelope: &StoreEnvelope,
+    available: Option<u64>,
 ) -> Option<PositionsList> {
+    let entry = archive
+        .by_name(&envelope.member(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}")))
+        .ok()?;
+    let size = entry.size();
+    let bytes = read_bounded(entry, size, available)?;
     let index = archive
         .by_name(&envelope.member(&format!(
             "{STORE_DIR_NAME}/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}"
         )))
         .ok()?;
     let hash = hash_index_file(index).ok()?;
-    let mut bytes = Vec::new();
-    archive
-        .by_name(&envelope.member(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}")))
-        .ok()?
-        .read_to_end(&mut bytes)
-        .ok()?;
     read_valid(&bytes, &hash)
 }
 
@@ -810,7 +816,7 @@ fn read_zip_entry_checked(
 }
 
 /// The package folders of `envelope`; for a backup written at `backup`, its
-/// `backup.json` beside the vault folder; then `README.md` and
+/// `upriv-backup.json` beside the vault folder; then `README.md` and
 /// `config.toml` beside `store/` in the vault folder.
 ///
 /// The warning file already in `store/` is copied with the tree, and each
@@ -853,7 +859,7 @@ fn write_zip_with_config<W: Write + std::io::Seek>(
     zip.finish().map_err(|e| zip_err(src, e))
 }
 
-/// Each backup of `carried` byte for byte under `.upriv-meta/backups/` of
+/// Each backup of `carried` byte for byte under `upriv-backups/` of
 /// `package`, beside its vault folder.
 fn write_carried_backups<W: Write + Seek>(
     zip: &mut ZipWriter<W>,
@@ -865,15 +871,8 @@ fn write_carried_backups<W: Write + Seek>(
     if carried.is_empty() {
         return Ok(());
     }
-    let base = format!("{META_DIR}/{CARRIED_BACKUPS_DIR}");
-    let mut folders = vec![META_DIR.to_string(), base.clone()];
-    if carried.iter().any(CarriedBackup::saved) {
-        folders.push(format!("{base}/{}", super::backup::SAVES_DIR));
-    }
-    for folder in folders {
-        zip.add_directory(format!("{}/", package.beside(&folder)), options)
-            .map_err(|e| zip_err(Path::new(&folder), e))?;
-    }
+    zip.add_directory(format!("{}/", package.beside(CARRIED_BACKUPS_DIR)), options)
+        .map_err(|e| zip_err(Path::new(CARRIED_BACKUPS_DIR), e))?;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     for backup in carried {
         job.ensure_running()?;
@@ -897,7 +896,7 @@ fn write_carried_backups<W: Write + Seek>(
 /// `store/` copied.
 ///
 /// `created_stamp` is UTC `YYYYMMDDHHmmss` and is written into `README.md`,
-/// and, for a `backup`, into its `backup.json` as `written_at`: one
+/// and, for a `backup`, into its `upriv-backup.json` as `written_at`: one
 /// stamp, so the two always name the same instant. A backup is Upriv's to
 /// keep, so on Unix it is owner-only; any other zip is an export the person
 /// takes out, made with the mode the system gives a new file. A vault
@@ -944,7 +943,7 @@ pub(super) fn zip_store_with_config_to_path(
 
 /// End records, zip64 records, and room for small entries written beside a
 /// tree, such as `README.md`, `config.toml`, and a backup's
-/// `backup.json`, or a log that grows while it is copied.
+/// `upriv-backup.json`, or a log that grows while it is copied.
 pub(super) const ZIP_SLACK: u64 = 1024 * 1024;
 
 /// What one entry adds around its bytes: the local header and the central
@@ -1281,13 +1280,11 @@ fn is_single_zip_segment(name: &str) -> bool {
 /// backups, streamed directly into each entry of `dest` without temp files or
 /// buffering a full archive in RAM. Each `(entry_name, src, vault_id)` becomes
 /// a valid Stored `.zip` holding `<entry_stem>/<vault_id>/{README.md,
-/// config.toml, store/...}` and `<entry_stem>/.upriv-meta/backup.json`
-/// ([`repackage_store_zip_to_path`]), each `config.toml` with the folder
-/// lists of `lists` when given.
+/// config.toml, store/...}` and `<entry_stem>/.upriv-meta/upriv-backup.json`
+/// ([`repackage_store_zip_to_path`]).
 pub(super) fn zip_packaged_backups_to_path(
     bundle_folder: &str,
     entries: &[(String, PathBuf, String)],
-    lists: Option<&VaultConfig>,
     dest: &Path,
     created: File,
     job: &Job,
@@ -1308,7 +1305,7 @@ pub(super) fn zip_packaged_backups_to_path(
             });
         }
         let inner_stem = name.strip_suffix(".zip").unwrap_or(name);
-        let plan = plan_repackaged_store_zip(src, &Package::new(inner_stem, vault_id), lists)?;
+        let plan = plan_repackaged_store_zip(src, &Package::new(inner_stem, vault_id))?;
         total_payload = total_payload.saturating_add(plan.payload_bytes);
         planned.push((name.as_str(), src.as_path(), plan));
     }
@@ -1334,18 +1331,16 @@ pub(super) fn zip_packaged_backups_to_path(
 
 /// Repackage one backup store zip into `dest` inside `package`, streamed
 /// directly with no temp files or plaintext: its vault folder, and the
-/// `.upriv-meta/` beside it, which holds its `backup.json`. With `lists`, its
-/// `config.toml` takes their folder lists ([`carried_with_folder_lists`]).
+/// `.upriv-meta/` beside it, which holds its `upriv-backup.json`.
 /// Its progress counts the payload bytes copied from `src`.
 pub(super) fn repackage_store_zip_to_path(
     src: &Path,
     package: &Package,
-    lists: Option<&VaultConfig>,
     dest: &Path,
     created: File,
     job: &Job,
 ) -> Result<u64> {
-    let plan = plan_repackaged_store_zip(src, package, lists)?;
+    let plan = plan_repackaged_store_zip(src, package)?;
     job.set_total(plan.payload_bytes);
     let mut out = job_zip_file(job, PacedFile::new(created));
     let written = write_repackaged_store_zip(src, &plan, &mut out, job)?;
@@ -1371,9 +1366,6 @@ struct PlannedRepackEntry {
     name: String,
     is_dir: bool,
     src_index: Option<usize>,
-    /// Bytes written in place of the source entry's (a `config.toml` that
-    /// keeps the vault's folder lists).
-    inline: Option<Vec<u8>>,
     crc32: u32,
     size: u64,
     dos_time: u16,
@@ -1389,24 +1381,12 @@ struct RepackPlan {
     total_zip_bytes: u64,
 }
 
-fn plan_repackaged_store_zip(
-    src: &Path,
-    package: &Package,
-    lists: Option<&VaultConfig>,
-) -> Result<RepackPlan> {
+fn plan_repackaged_store_zip(src: &Path, package: &Package) -> Result<RepackPlan> {
     let (file, _) = open_regular_nofollow(src)?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file)?).map_err(|e| zip_err(src, e))?;
     let source_envelope = StoreEnvelope::find(&archive)
         .ok_or_else(|| zip_err(src, "zip holds no store/header/vault.header"))?;
     let dest_envelope = StoreEnvelope::export(package.clone());
-    // The backup's settings with the vault's lists. One that does not read
-    // goes as it is.
-    let mut config = lists.and_then(|lists| {
-        let member = source_envelope.member(ZIP_CONFIG_ENTRY);
-        read_small_zip_entry(&mut archive, &member, CARRIED_CONFIG_MAX)
-            .and_then(|bytes| carried_with_folder_lists(&bytes, lists))
-    });
-
     let mut entries = Vec::with_capacity(archive.len() + 1);
     for folder in dest_envelope.folders() {
         if u16::try_from(folder.len()).is_err() {
@@ -1416,7 +1396,6 @@ fn plan_repackaged_store_zip(
             name: folder,
             is_dir: true,
             src_index: None,
-            inline: None,
             crc32: 0,
             size: 0,
             dos_time: DEFAULT_DOS_TIME,
@@ -1448,22 +1427,16 @@ fn plan_repackaged_store_zip(
         if u16::try_from(dest_name.len()).is_err() {
             return Err(zip_err(src, "zip entry name exceeds 65535 bytes"));
         }
-        let inline = if !is_dir && source_envelope.inside(&name) == Some(ZIP_CONFIG_ENTRY) {
-            config.take()
+        let (size, crc32) = if is_dir {
+            (0, 0)
         } else {
-            None
-        };
-        let (size, crc32) = match &inline {
-            Some(bytes) => (bytes.len() as u64, crc32fast::hash(bytes)),
-            None if is_dir => (0, 0),
-            None => (raw.size(), raw.crc32()),
+            (raw.size(), raw.crc32())
         };
         let dt = raw.last_modified();
         entries.push(PlannedRepackEntry {
             name: dest_name,
             is_dir,
-            src_index: (!is_dir && inline.is_none()).then_some(i),
-            inline,
+            src_index: (!is_dir).then_some(i),
             crc32,
             size,
             dos_time: dt.timepart(),
@@ -1515,9 +1488,6 @@ fn plan_repackaged_store_zip(
     })
 }
 
-/// Far above any real `config.toml`. Only this much of a backup's is read.
-const CARRIED_CONFIG_MAX: u64 = 1024 * 1024;
-
 fn central_zip64_extra_len(size: u64, local_offset: u64) -> u16 {
     let mut fields = 0u16;
     if size >= ZIP64_BYTES_THR {
@@ -1547,10 +1517,7 @@ fn write_repackaged_store_zip<W: Write>(
     for entry in &plan.entries {
         job.ensure_running()?;
         written += write_stored_local_header(out, entry).map_err(|e| zip_err(src, e))?;
-        if let Some(bytes) = &entry.inline {
-            let mut reader = job.progress_reader(bytes.as_slice());
-            written += copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
-        } else if let Some(src_index) = entry.src_index {
+        if let Some(src_index) = entry.src_index {
             let src_entry = archive.by_index(src_index).map_err(|e| zip_err(src, e))?;
             let mut reader = job.progress_reader(src_entry);
             let copied = copy_through(&mut reader, out, &mut buf).map_err(|e| zip_err(src, e))?;
@@ -1721,17 +1688,19 @@ fn write_stored_eocd<W: Write>(
     Ok(written + 22)
 }
 
+/// Return the remaining expansion allowance for carried backups.
 /// Extract a `.zip` of `store/` into `dest`. Rejects path escape. Each read
 /// fails once `job` is asked to stop.
-pub fn unzip_store_bytes(bytes: &[u8], dest: &Path, job: &Job) -> Result<()> {
+pub fn unzip_store_bytes(bytes: &[u8], dest: &Path, job: &Job) -> Result<u64> {
     let len = bytes.len() as u64;
     job.set_total(len);
     unzip_store_reader(job.progress_reader(Cursor::new(bytes)), dest, len)
 }
 
+/// Return the remaining expansion allowance for carried backups.
 /// Extract a zip file into `dest`, copying each entry without a second full
 /// buffer. Each read fails once `job` is asked to stop.
-pub fn unzip_store_path(path: &Path, dest: &Path, job: &Job) -> Result<()> {
+pub fn unzip_store_path(path: &Path, dest: &Path, job: &Job) -> Result<u64> {
     let file =
         File::open(path).map_err(|error| super::import::map_archive_open_error(path, error))?;
     let len = file.metadata()?.len();
@@ -1761,15 +1730,14 @@ fn ensure_created_dir<'a>(
     Ok(())
 }
 
-fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -> Result<()> {
-    let expand_limit = source_len.saturating_mul(ZIP_EXPAND_FACTOR);
+fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -> Result<u64> {
+    let mut remaining = source_len.saturating_mul(ZIP_EXPAND_FACTOR);
     crate::host_fs::create_dir_all_private(dest)?;
     let mut archive = ZipArchive::new(reader).map_err(|e| zip_err(dest, e))?;
     let envelope = StoreEnvelope::find(&archive).ok_or_else(|| UprivError::VaultStoreInvalid {
         path: dest.to_path_buf(),
         detail: "zip holds no store/header/vault.header".into(),
     })?;
-    let mut unpacked: u64 = 0;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut seen_dirs: HashSet<String> = HashSet::new();
@@ -1827,7 +1795,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
             });
         }
         let entry_len = file.size();
-        if unpacked.saturating_add(entry_len) > expand_limit {
+        if entry_len > remaining {
             return Err(UprivError::VaultStoreInvalid {
                 path: dest.to_path_buf(),
                 detail: "zip expands beyond the archive".into(),
@@ -1848,15 +1816,9 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
         // copied as it is, so the rest of the vault still comes back. Its own
         // AEAD tag fails that one file when it is read (recovery B).
         let copied = copy_through(&mut file.take(entry_len), &mut dest_file, &mut buf)?;
-        unpacked = unpacked.saturating_add(copied);
-        if unpacked > expand_limit {
-            return Err(UprivError::VaultStoreInvalid {
-                path: dest.to_path_buf(),
-                detail: "zip expands beyond the archive".into(),
-            });
-        }
+        remaining -= copied;
     }
-    Ok(())
+    Ok(remaining)
 }
 
 fn normalized_store_entry_key(path: &Path) -> String {
@@ -1889,7 +1851,7 @@ fn store_entry_allowed(path: &Path, is_dir: bool) -> bool {
 
 /// `README.md` and `config.toml` sit beside `store/`. The warning file is inside
 /// the zipped `store/` and is not ciphertext, so unpack leaves it out. Import
-/// writes the canonical `DANGER-DO-NOT-EDIT-PERMANENT-DATA-LOSS.md` into the new
+/// writes the canonical `DANGER-DO-NOT-EDIT.md` into the new
 /// `store/`, and writes its own `config.toml` outside `store/`.
 fn skip_store_unpack_entry(path: &Path) -> bool {
     if path.as_os_str().is_empty() {
@@ -1937,12 +1899,18 @@ impl StoreEnvelope {
             .collect();
         let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/{HEADER_FILE_NAME}");
         let holds = |package: &Package| names.contains(&package.member(&header));
-        Package::find_two_folder_in_zip(names.iter().map(String::as_str))
-            .filter(holds)
-            .or_else(|| {
-                Package::find_one_folder_in_zip(names.iter().map(String::as_str)).filter(holds)
-            })
-            .map(Self::export)
+        Package::find_two_folder_in_zip(names.iter().map(String::as_str).filter(|name| {
+            let mut parts = name.split('/');
+            parts.next();
+            parts.next() != Some(CARRIED_BACKUPS_DIR)
+                || parts.next().is_none_or(|file| {
+                    parts.next().is_some()
+                        || (!file.is_empty() && !super::backup::is_zip_file_name(file))
+                })
+        }))
+        .filter(holds)
+        .or_else(|| Package::find_one_folder_in_zip(names.iter().map(String::as_str)).filter(holds))
+        .map(Self::export)
     }
 
     /// Its package. The vault folder is the id of the vault the zip holds,
@@ -2242,7 +2210,10 @@ mod tests {
         ];
         // A backup holds it in one folder named after the vault's id, and
         // when it was written beside that folder, first.
-        let mut backup = vec!["notes/".to_string(), ".upriv-meta/backup.json".to_string()];
+        let mut backup = vec![
+            "notes/".to_string(),
+            ".upriv-meta/upriv-backup.json".to_string(),
+        ];
         backup.extend(envelope.iter().map(|name| format!("notes/{name}")));
         assert_eq!(zip_names(&out), backup);
         let mut archive = ZipArchive::new(File::open(&out).unwrap()).unwrap();
@@ -2620,7 +2591,7 @@ mod tests {
             if entry.is_dir() {
                 continue;
             }
-            // `.upriv-meta/backup.json` sits beside `notes/`: it holds
+            // `.upriv-meta/upriv-backup.json` sits beside `notes/`: it holds
             // no key, so it stays untouched.
             let name = entry.name();
             let name = name.strip_prefix("notes/").unwrap_or(name).to_string();
@@ -2659,6 +2630,20 @@ mod tests {
 
     /// Only the whole overwrite is sure for a zip with no positions list, one
     /// written for another index, or one that does not read.
+    #[test]
+    fn an_over_budget_positions_list_requires_a_whole_backup_overwrite() {
+        let (_tmp, _root, zip) = backup_of_two_files();
+        let size = zip_entries(&zip)
+            .into_iter()
+            .find(|(name, _)| name.ends_with(POSITIONS_FILE_NAME))
+            .unwrap()
+            .1
+            .len() as u64;
+        assert!(store_zip_ranges_with_ram(&zip, Some(size * 32)).is_some());
+        assert!(store_zip_ranges_with_ram(&zip, Some(size * 32 - 1)).is_none());
+        assert!(store_zip_ranges_with_ram(&zip, None).is_none());
+    }
+
     #[test]
     fn a_backup_with_no_list_or_a_stale_one_gives_no_ranges() {
         let (tmp, _root, zip) = backup_of_two_files();
@@ -2785,7 +2770,7 @@ mod tests {
         let readme = String::from_utf8(readme).unwrap();
         assert!(readme.contains("Created: 2026-05-29T12:00:00Z"));
         assert!(readme.contains("Size: 18 B"));
-        assert!(readme.contains("The zip file is a little larger."));
+        assert!(readme.contains("The complete ZIP is slightly larger."));
         let dest = tmp.path().join("out");
         unzip_store_bytes(&zipped, &dest, &Job::untracked()).unwrap();
         assert!(!dest.join("config.toml").host_exists());

@@ -38,9 +38,9 @@ export interface DataFolderExportDestination {
   setZipName: (name: string) => void;
   /** A fresh `upriv-<UTC stamp>`: when the window opens and after each export. */
   resetZipName: () => void;
-  /** Starts on. Off leaves each vault's backups out of the copy. */
-  includeBackups: boolean;
-  setIncludeBackups: (include: boolean) => void;
+  /** Backup scope for this export. */
+  includeBackups: import("@upriv/shared").DataFolderExportInclude["backups"];
+  setIncludeBackups: (include: import("@upriv/shared").DataFolderExportInclude["backups"]) => void;
   /** Starts off. Off leaves the copy's logs folder empty. */
   includeLogs: boolean;
   setIncludeLogs: (include: boolean) => void;

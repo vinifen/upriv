@@ -1,11 +1,10 @@
 //! `.upriv-meta/` of a `.7z` or a plain-text `.zip`: the folder its package
 //! keeps beside the vault folder, so the vault folder holds the vault's own
 //! files and nothing else (`super::package`). A backup keeps its
-//! `backup.json` there (`super::backup_meta`).
+//! `upriv-backup.json` there (`super::backup_meta`).
 //!
 //! An export writes it only when a toggle asks for what it carries: the
-//! settings, `config.toml` (the same bytes a store zip carries, with the
-//! vault's folder lists only when a third toggle keeps them) with
+//! settings, `config.toml` (the same bytes a store zip carries, without device folder lists) with
 //! `export.json` (the unlock effort of the vault's header,
 //! `{"format_version":1,"unlock_effort":{"memory_mib":<n>,"passes":<n>}}`),
 //! and `.upriv-workspace.json` (the file manager workspace, under the name it
@@ -68,9 +67,6 @@ struct UnlockEffort {
 pub struct ExportInclude {
     pub workspace: bool,
     pub settings: bool,
-    /// The settings keep the vault's folder lists of every device. Read only
-    /// with `settings`, whose file holds them.
-    pub folder_lists: bool,
 }
 
 /// One file of `.upriv-meta/`, held in RAM until it is packed.
@@ -108,7 +104,7 @@ pub(crate) fn meta_folder_files(
         }
         files.push(MetaFile {
             name: SETTINGS_FILE,
-            bytes: Zeroizing::new(snapshot_settings_bytes(vault_dir, include.folder_lists)?),
+            bytes: Zeroizing::new(snapshot_settings_bytes(vault_dir)?),
         });
     }
     if include.workspace && index.find(INTERNAL_WORKSPACE_FILE).is_some() {

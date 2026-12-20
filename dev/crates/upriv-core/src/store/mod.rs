@@ -1017,6 +1017,18 @@ mod tests {
     }
 
     #[test]
+    fn danger_notice_is_restored_when_missing_or_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("DANGER-DO-NOT-EDIT.md");
+        let expected = include_bytes!("DANGER-DO-NOT-EDIT.md");
+        header::ensure_danger_notice(dir.path()).unwrap();
+        assert_eq!(crate::host_fs::read(&path).unwrap(), expected.as_slice());
+        crate::host_fs::write(&path, b"edited").unwrap();
+        header::ensure_danger_notice(dir.path()).unwrap();
+        assert_eq!(crate::host_fs::read(&path).unwrap(), expected.as_slice());
+    }
+
+    #[test]
     fn load_header_does_not_rewrite_a_missing_primary() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join(crate::paths::STORE_DIR_NAME);

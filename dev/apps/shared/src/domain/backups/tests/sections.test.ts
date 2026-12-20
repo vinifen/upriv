@@ -26,15 +26,17 @@ function section(
   status: VaultBackupSection["status"] = "ok",
   deleting: VaultBackupSection["deleting"] = [],
   tooNewCount = 0,
+  unreadableCount = 0,
 ): VaultBackupSection {
   return {
     folder,
-    kind: folder === "data" ? "data_folder" : "other",
+    kind: folder === "data" ? "default_path" : "other",
     path: `/x/${folder}`,
     device: null,
     status,
     entries,
     tooNewCount,
+    unreadableCount,
     deleting,
   };
 }
@@ -83,6 +85,15 @@ describe("backupListSections", () => {
     expect(sections.map((one) => one.id)).toEqual(["f1"]);
     expect(sections[0].keys).toEqual([]);
     expect(sections[0].tooNewCount).toBe(2);
+  });
+
+  it("shows a folder that answers with zips whose read failed, with their count", () => {
+    const sections = backupListSections({
+      sections: [section("data", []), section("f1", [], "ok", [], 0, 1)],
+    });
+    expect(sections.map((one) => one.id)).toEqual(["f1"]);
+    expect(sections[0].status).toBe("ok");
+    expect(sections[0].unreadableCount).toBe(1);
   });
 });
 

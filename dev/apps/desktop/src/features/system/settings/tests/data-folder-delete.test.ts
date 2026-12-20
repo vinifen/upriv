@@ -89,6 +89,7 @@ vi.mock("@/platform/services", () => {
   };
   const device = { info: async () => ({ id: HERE, system: "linux" as const }) };
   return {
+    useBackupService: () => ({}),
     useDataFolderService: () => dataFolder,
     useJobService: () => jobs,
     useDeviceService: () => device,

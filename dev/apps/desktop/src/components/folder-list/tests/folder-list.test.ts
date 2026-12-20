@@ -56,7 +56,7 @@ const WITH_OTHERS: DeviceGroups<AppBackupChoice> = {
   },
   [PHONE]: {
     system: "android",
-    selected: "data_folder",
+    selected: "default_path",
     next_number: 2,
     rows: [
       {
@@ -87,7 +87,7 @@ function Harness({
     groups,
     saved: initial,
     here: HERE,
-    fixed: [{ choice: "data_folder", title: "folder_list.choice.data_folder" }],
+    fixed: [{ choice: "default_path", title: "folder_list.choice.default_path" }],
     pickFolder: async () => null,
     onChange: setGroups,
   });
@@ -153,7 +153,7 @@ describe("FolderList", () => {
     expect(radios).toHaveLength(3);
     expect(radio("First").checked).toBe(true);
     expect(radios).toEqual([
-      radio("folder_list.choice.data_folder"),
+      radio("folder_list.choice.default_path"),
       radio("First"),
       radio("Second"),
     ]);
@@ -168,7 +168,7 @@ describe("FolderList", () => {
     };
     render(createElement(Harness, { initial: HERE_ONLY }));
     expect(radio("First").checked).toBe(true);
-    expect(isDefault("folder_list.choice.data_folder")).toBe(true);
+    expect(isDefault("folder_list.choice.default_path")).toBe(true);
     expect(screen.getAllByText("modal.settings.badge.default")).toHaveLength(1);
     cleanup();
 
@@ -182,7 +182,7 @@ describe("FolderList", () => {
         here: HERE,
         fixed: [
           { choice: "inherit", title: "As System settings" },
-          { choice: "data_folder", title: "Data folder" },
+          { choice: "default_path", title: "Data folder" },
         ],
         pickFolder: async () => null,
         onChange: () => {},
@@ -357,7 +357,7 @@ describe("FolderList", () => {
     const follows = (a: Node, b: Node) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     const add = () => screen.getByRole("button", { name: "folder_list.action.add" });
-    expect(follows(radio("folder_list.choice.data_folder"), radio("First"))).toBe(true);
+    expect(follows(radio("folder_list.choice.default_path"), radio("First"))).toBe(true);
     expect(follows(radio("Second"), add())).toBe(true);
 
     fireEvent.click(add());
@@ -491,7 +491,9 @@ describe("OtherDevices", () => {
     expand(/bbbbb/);
     choose("Drive", "folder_list.action.delete");
     const desk = screen.getByRole("button", { name: /^device.name.*bbbbb/ });
-    expect(desk.textContent).toContain("folder_list.selected_there folder_list.choice.data_folder");
+    expect(desk.textContent).toContain(
+      "folder_list.selected_there folder_list.choice.default_path",
+    );
     expect(screen.getByText("folder_list.badge.removing")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "folder_list.action.undo_remove" }));
     expect(screen.getByText("Drive")).toBeDefined();

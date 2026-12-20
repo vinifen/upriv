@@ -192,5 +192,9 @@ export interface VaultService {
    * Answers the ids of the vaults it deleted; core logs the outcome. A vault
    * whose import was cut off is not one: it stays, in recovery.
    */
-  sweepUnfinished(): Promise<{ needsReview: boolean; removedVaults: string[] }>;
+  sweepUnfinished(): Promise<{
+    needsReview: boolean;
+    removedVaults: string[];
+    unconfirmedBackups: string[];
+  }>;
 }

@@ -1,11 +1,6 @@
-//! The backups a vault's store `.zip` export carries when the person asks
-//! for them: each backup zip byte for byte in `.upriv-meta/backups/` beside
-//! the vault folder (a save in `.upriv-meta/backups/saves/`), and how an
-//! import brings them into the new vault's backups in the data folder.
-//!
-//! A store copy keeps the vault's identity, so the zips it brings are that
-//! vault's backups: they are listed in its data folder section, never
-//! recorded as written by it, and so never rotated.
+//! A store export carries backup zips unchanged in a single upriv-backups/
+//! directory beside the vault. Imports validate their vault identity and
+//! publish them as saves, outside automatic rotation.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, Write};
@@ -13,22 +8,20 @@ use std::path::{Path, PathBuf};
 
 use zip::ZipArchive;
 
+use super::package::Package;
 use crate::error::{Result, UprivError};
 use crate::host_fs::HostFsQuery;
 use crate::logging::{log_event, LogLevel};
 use crate::paths::DataFolder;
 use crate::session::Job;
-use crate::store::META_DIR;
 
 use super::backup::{holds_backup_of, is_zip_file_name, SAVES_DIR};
 use super::unfinished::creating_marker_path;
 use super::zip_io::StoreEnvelope;
 
-/// The folder under `.upriv-meta/` that holds the backups an export carries.
-pub(crate) const CARRIED_BACKUPS_DIR: &str = "backups";
+pub(crate) use crate::folder_list::SHARED_BACKUPS_CONTAINER as CARRIED_BACKUPS_DIR;
 
-/// One backup an export carries: the zip at `path`, as `member` under
-/// `.upriv-meta/backups/` (its file name, or `saves/<file>` for a save).
+/// A flat, portable file name and the file to copy.
 #[derive(Debug, Clone)]
 pub(crate) struct CarriedBackup {
     pub(crate) member: String,
@@ -36,22 +29,12 @@ pub(crate) struct CarriedBackup {
 }
 
 impl CarriedBackup {
-    /// Whether it goes in `saves/`.
-    pub(crate) fn saved(&self) -> bool {
-        self.member.starts_with(&format!("{SAVES_DIR}/"))
-    }
-
-    /// Its path relative to the package folder:
-    /// `.upriv-meta/backups/<member>`.
     pub(crate) fn package_path(&self) -> String {
-        format!("{META_DIR}/{CARRIED_BACKUPS_DIR}/{}", self.member)
+        format!("{CARRIED_BACKUPS_DIR}/{}", self.member)
     }
 }
 
-/// The names `(saved, file)` take in an export: each its own file name, or
-/// the next free number (`<stem>_2.zip`) when another backup took it (two
-/// folders can hold zips of the same name). Ignoring case, so the export
-/// unzips the same on every system.
+/// Resolve collisions across all folders and tiers, including case variants.
 pub(crate) struct CarriedNames {
     used: BTreeSet<String>,
 }
@@ -63,36 +46,61 @@ impl CarriedNames {
         }
     }
 
-    pub(crate) fn member(&mut self, saved: bool, file: &str) -> String {
-        let folder = if saved {
-            format!("{SAVES_DIR}/")
-        } else {
-            String::new()
-        };
+    pub(crate) fn member(&mut self, file: &str) -> String {
         let stem = file.strip_suffix(".zip").unwrap_or(file);
         let mut name = file.to_string();
         let mut number = 2u32;
-        while !self.used.insert(format!("{folder}{name}").to_lowercase()) {
-            name = format!("{stem}_{number}.zip");
+        while !self.used.insert(name.to_lowercase()) {
+            name = numbered_name(stem, number);
             number += 1;
         }
-        format!("{folder}{name}")
+        name
     }
 }
 
-/// `(saved, file)` of the carried backup that `rest`, a path under
-/// `.upriv-meta/`, names: `backups/<file>` or `backups/saves/<file>`, with a
-/// zip file name every system holds. `None` for anything else.
-pub(crate) fn carried_backup_name(rest: &str) -> Option<(bool, &str)> {
-    let rest = rest.strip_prefix(CARRIED_BACKUPS_DIR)?.strip_prefix('/')?;
-    let (saved, file) = match rest
-        .strip_prefix(SAVES_DIR)
-        .and_then(|rest| rest.strip_prefix('/'))
-    {
-        Some(file) => (true, file),
-        None => (false, rest),
-    };
-    (!file.contains('/') && is_zip_file_name(file)).then_some((saved, file))
+fn numbered_name(stem: &str, number: u32) -> String {
+    let suffix = format!("_{number}.zip");
+    let end = stem.floor_char_boundary(255 - suffix.len());
+    format!("{}{suffix}", &stem[..end])
+}
+
+/// Resolve names before saving external folder references. Reserve the
+/// other staged names too, so a rename never displaces another import.
+pub(super) fn prepare_external_saves(staging: &Path, target: &Path) -> Result<Vec<String>> {
+    let saves = target.join(SAVES_DIR);
+    let mut names = CarriedNames::new();
+    if real_directory(&saves)? {
+        for entry in crate::host_fs::read_dir(&saves)? {
+            names
+                .used
+                .insert(entry?.file_name().to_string_lossy().to_lowercase());
+        }
+    }
+    let dir = staging.join(SAVES_DIR);
+    let mut files = Vec::new();
+    let mut conflicts = Vec::new();
+    for entry in crate::host_fs::read_dir(&dir)? {
+        let file = entry?
+            .file_name()
+            .into_string()
+            .map_err(|_| UprivError::BackupNameTooLong)?;
+        if names.used.insert(file.to_lowercase()) {
+            files.push(file);
+        } else {
+            conflicts.push(file);
+        }
+    }
+    for file in conflicts {
+        let free = names.member(&file);
+        crate::host_fs::rename_no_replace(dir.join(file), dir.join(&free))?;
+        files.push(free);
+    }
+    Ok(files)
+}
+
+fn carried_backup_name<'a>(package: &Package, name: &'a str) -> Option<&'a str> {
+    let file = package.under(name, CARRIED_BACKUPS_DIR)?;
+    (!file.contains('/') && is_zip_file_name(file)).then_some(file)
 }
 
 /// How many backups the store zip whose entries are `names` carries, in the
@@ -104,8 +112,7 @@ pub(crate) fn count_carried_backups<'a>(
     names
         .into_iter()
         .filter(|name| !name.ends_with('/'))
-        .filter_map(|name| envelope.package().meta(name))
-        .filter(|rest| carried_backup_name(rest).is_some())
+        .filter_map(|name| carried_backup_name(envelope.package(), name))
         .count()
 }
 
@@ -173,6 +180,7 @@ pub(super) fn clear_published_marker(target: &Path, token: &str) -> Result<()> {
 }
 
 pub(super) fn publish_staged(staging: &Path, target: &Path, token: &str) -> Result<()> {
+    super::backup::check_backup_dirs(target)?;
     if !real_directory(staging.parent().expect("backup container"))? || !owned(staging, token)? {
         return Err(UprivError::VaultStoreInvalid {
             path: staging.to_owned(),
@@ -182,13 +190,66 @@ pub(super) fn publish_staged(staging: &Path, target: &Path, token: &str) -> Resu
     place_staged_backups(staging, target)
 }
 
+/// An interrupted store import records external saves before publishing them.
+/// Check their final names and vault identity without writing to the drive.
+pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path) -> bool {
+    let Ok(Some(record)) = super::persistence::load_vault_persistence_readonly(vault) else {
+        return false;
+    };
+    let Some(first) = record.backups_written.first() else {
+        return record.backup_folder_id.is_none();
+    };
+    // All saves of one import share a destination. Never probe another
+    // location just because a persistence record names it.
+    let target = super::backup_folder::targets(root, id, vault).selected;
+    let recorded = record
+        .folder(&first.folder)
+        .and_then(|folder| folder.candidate());
+    if target.is_default_path()
+        || recorded.as_ref() != Some(&target.dir)
+        || super::backup::check_backup_dirs(&target.dir).is_err()
+    {
+        return false;
+    }
+    let store = vault.join(crate::paths::STORE_DIR_NAME);
+    let saves = target.dir.join(SAVES_DIR);
+    record.backups_written.iter().all(|zip| {
+        let path = saves.join(&zip.name);
+        zip.folder == first.folder
+            && crate::host_fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+            && holds_backup_of(&path, &store)
+    })
+}
+
 /// Called only for a matching vault marker and device record.
 pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result<()> {
+    let dir = root.vault_dir(id)?;
+    if dir.join("config.toml").host_is_file() {
+        let target = super::backup_folder::targets(root, id, &dir).selected;
+        if !target.is_default_path() {
+            super::backup::check_backup_dirs(&target.dir)?;
+            let staging = target.dir.join(format!(".{id}.importing"));
+            if real_directory(&target.dir)? && owned(&staging, token)? {
+                if let Some(record) = super::persistence::load_vault_persistence_readonly(&dir)? {
+                    if record
+                        .backup_folders
+                        .iter()
+                        .any(|folder| folder.candidate().as_ref() == Some(&target.dir))
+                    {
+                        return publish_staged(&staging, &target.dir, token);
+                    }
+                    return Err(UprivError::BackupUnavailable(
+                        crate::folder_probe::FolderState::Refused,
+                    ));
+                }
+                return remove_staged(&staging, token);
+            }
+        }
+    }
     let staging = staging_dir(root, id)?;
     if !real_directory(&root.backups_container())? {
         return Ok(());
     }
-    let dir = root.vault_dir(id)?;
     let target = root.backups_dir(id)?;
     if !owned(&staging, token)? {
         return clear_published_marker(&target, token);
@@ -221,6 +282,7 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
     store: &Path,
     staging: &Path,
     token: &str,
+    mut remaining: u64,
     job: &Job,
 ) -> Result<usize> {
     let mut archive = ZipArchive::new(reader).map_err(|error| zip_failed(staging, error))?;
@@ -240,15 +302,10 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
             continue;
         }
         let name = entry.name().replace('\\', "/");
-        let Some((saved, file)) = envelope.package().meta(&name).and_then(carried_backup_name)
-        else {
+        let Some(file) = carried_backup_name(envelope.package(), &name) else {
             continue;
         };
-        let dir = if saved {
-            staging.join(SAVES_DIR)
-        } else {
-            staging.to_path_buf()
-        };
+        let dir = staging.join(SAVES_DIR);
         if !started {
             ensure_directory(staging.parent().expect("backup container"))?;
             crate::host_fs::create_dir_private(staging)?;
@@ -272,9 +329,7 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
             }
             started = true;
         }
-        if saved {
-            ensure_directory(&dir)?;
-        }
+        ensure_directory(&dir)?;
         let out = dir.join(file);
         let mut created = match crate::host_fs::OpenOptions::new()
             .write(true)
@@ -290,6 +345,16 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
             Err(error) => return Err(error.into()),
         };
         let copied = (|| -> Result<()> {
+            // Discarded entries also cost disk writes. Charge them even when
+            // their inner ZIP does not belong to this vault.
+            let mut left = entry.size();
+            if left > remaining {
+                return Err(zip_failed(&out, "zip expands beyond the archive"));
+            }
+            let room = crate::folder_probe::room_for(&dir, left);
+            if !room.is_ok() {
+                return Err(UprivError::BackupUnavailable(room));
+            }
             let mut source = job.progress_reader(&mut entry);
             loop {
                 let read = source
@@ -298,7 +363,14 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
                 if read == 0 {
                     break;
                 }
+                left = left
+                    .checked_sub(read as u64)
+                    .ok_or_else(|| zip_failed(&out, "backup exceeds declared size"))?;
+                remaining -= read as u64;
                 created.write_all(&buf[..read])?;
+            }
+            if left != 0 {
+                return Err(zip_failed(&out, "incomplete backup entry"));
             }
             created.flush()?;
             created.sync_all()?;
@@ -379,7 +451,15 @@ fn merge_or_move(
                     continue;
                 }
                 let from = entry.path();
-                let to = move_free(&from, &to_dir, &file)?;
+                let to = if staging.parent() == Some(target) {
+                    // The external record already names this file. A concurrent
+                    // writer must cause rollback, never a second rename.
+                    let to = to_dir.join(file);
+                    crate::host_fs::rename_no_replace(&from, &to)?;
+                    to
+                } else {
+                    move_free(&from, &to_dir, &file)?
+                };
                 moved_files.push((from, to));
             }
         }
@@ -409,7 +489,7 @@ fn move_free(from: &Path, dir: &Path, file: &str) -> Result<PathBuf> {
         match crate::host_fs::rename_no_replace(from, &to) {
             Ok(()) => return Ok(to),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                name = format!("{stem}_{number}.zip");
+                name = numbered_name(stem, number);
             }
             Err(error) => return Err(error.into()),
         }
@@ -451,8 +531,7 @@ mod tests {
         close_vault(root, "notes").unwrap();
         save_backup_now(root, "notes", &test_job_id()).unwrap();
         let include = StoreExportInclude {
-            backups: true,
-            ..Default::default()
+            backups: crate::BackupScope::InUse,
         };
         export_store_zip(root, "notes", include, out, &test_job_id())
             .unwrap()
@@ -473,11 +552,7 @@ mod tests {
         assert_eq!(listed.len(), 2);
         let names = entry_names(&zip);
         for backup in &listed {
-            let folder = if backup.saved { "saves/" } else { "" };
-            let member = format!(
-                "Notes-upriv/.upriv-meta/backups/{folder}{}",
-                backup.file_name
-            );
+            let member = format!("Notes-upriv/upriv-backups/{}", backup.file_name);
             assert!(names.contains(&member), "{member} in {names:?}");
         }
         // Still a store copy, and its probe counts what it carries.
@@ -499,6 +574,68 @@ mod tests {
             .any(|name| name.contains(".upriv-meta")));
         let read = read_import_zip_settings(&root, plain.to_str().unwrap()).unwrap();
         assert_eq!(read.backups, 0);
+    }
+
+    #[test]
+    fn carried_backups_share_the_package_expansion_limit_and_roll_back() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let out = tempfile::tempdir().unwrap();
+        let zip = exported_with_backups(&root, out.path());
+        let bytes = std::fs::read(&zip).unwrap();
+        let body = vec![0; bytes.len() * 5];
+        let mut writer = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
+        for name in ["one.zip", "two.zip"] {
+            writer
+                .start_file(
+                    format!("Notes-upriv/upriv-backups/{name}"),
+                    zip::write::FileOptions::default()
+                        .compression_method(zip::CompressionMethod::Deflated),
+                )
+                .unwrap();
+            writer.write_all(&body).unwrap();
+        }
+        let package = writer.finish().unwrap().into_inner();
+        assert!(body.len() < package.len() * 8);
+        assert!(body.len() * 2 > package.len() * 8);
+        std::fs::write(&zip, &package).unwrap();
+        for (id, result) in [
+            (
+                "disk",
+                import_store_from_archive_path(
+                    &root,
+                    sample_config("disk", "Disk"),
+                    zip.to_str().unwrap(),
+                    true,
+                    &test_job_id(),
+                ),
+            ),
+            (
+                "memory",
+                super::super::import::import_store_zip(
+                    &root,
+                    sample_config("memory", "Memory"),
+                    &package,
+                    true,
+                    &test_job_id(),
+                ),
+            ),
+        ] {
+            assert!(
+                matches!(result, Err(UprivError::VaultStoreInvalid { ref detail, .. }) if detail.contains("zip expands")),
+                "{result:?}"
+            );
+            assert!(!root.vault_dir(id).unwrap().host_exists());
+            assert!(!root.backups_dir(id).unwrap().host_exists());
+            assert!(!staging_dir(&root, id).unwrap().host_exists());
+        }
+        import_store_from_archive_path(
+            &root,
+            sample_config("only", "Only"),
+            zip.to_str().unwrap(),
+            false,
+            &test_job_id(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -526,7 +663,7 @@ mod tests {
         assert!(!creating_marker_path(&root.backups_dir("copy").unwrap()).exists());
         let brought = list_backups(&root, "copy").unwrap();
         assert_eq!(brought.len(), 2);
-        assert_eq!(brought.iter().filter(|backup| backup.saved).count(), 1);
+        assert_eq!(brought.iter().filter(|backup| backup.saved).count(), 2);
         assert!(brought.iter().all(|backup| backup.key.starts_with("data/")));
         assert!(!staging_dir(&root, "copy").unwrap().host_exists());
         // Never recorded as written by the new vault, so never rotated.
@@ -684,7 +821,7 @@ mod tests {
             }
             writer
                 .start_file(
-                    "Notes-upriv/.upriv-meta/backups/junk.zip",
+                    "Notes-upriv/upriv-backups/junk.zip",
                     zip::write::FileOptions::default(),
                 )
                 .unwrap();
@@ -700,7 +837,7 @@ mod tests {
         )
         .unwrap();
         let folder = root.backups_dir("copy").unwrap();
-        assert!(!folder.join("junk.zip").host_exists());
+        assert!(!folder.join("saves/junk.zip").host_exists());
         assert_eq!(list_backups(&root, "copy").unwrap().len(), 2);
     }
 
@@ -732,23 +869,23 @@ mod tests {
     }
 
     #[test]
-    fn a_carried_backup_is_a_zip_name_in_backups_or_its_saves() {
+    fn carried_backups_are_flat_portable_zip_names() {
+        let package = Package::new("Notes", "notes");
+        let carried_backup_name = |name: &str| {
+            super::carried_backup_name(&package, &format!("Notes/{name}")).map(str::to_owned)
+        };
         assert_eq!(
-            carried_backup_name("backups/20260101120000-notes.zip"),
-            Some((false, "20260101120000-notes.zip"))
-        );
-        assert_eq!(
-            carried_backup_name("backups/saves/Trip.zip"),
-            Some((true, "Trip.zip"))
+            carried_backup_name("upriv-backups/Trip.zip").as_deref(),
+            Some("Trip.zip")
         );
         for refused in [
-            "backups/",
-            "backups/notes.txt",
-            "backups/deeper/notes.zip",
-            "backups/saves/deeper/notes.zip",
-            "backups/CON.zip",
+            "upriv-backups/",
+            "upriv-backups/notes.txt",
+            "upriv-backups/deeper/notes.zip",
+            "upriv-backups/saves/deeper/notes.zip",
+            "upriv-backups/CON.zip",
             "config.toml",
-            "backup.json",
+            "upriv-backup.json",
         ] {
             assert_eq!(carried_backup_name(refused), None, "{refused}");
         }
@@ -757,9 +894,9 @@ mod tests {
     #[test]
     fn two_backups_of_one_name_take_the_next_number_ignoring_case() {
         let mut names = CarriedNames::new();
-        assert_eq!(names.member(false, "a.zip"), "a.zip");
-        assert_eq!(names.member(false, "A.zip"), "A_2.zip");
-        assert_eq!(names.member(false, "a.zip"), "a_3.zip");
-        assert_eq!(names.member(true, "a.zip"), "saves/a.zip");
+        assert_eq!(names.member("a.zip"), "a.zip");
+        assert_eq!(names.member("A.zip"), "A_2.zip");
+        assert_eq!(names.member("a.zip"), "a_3.zip");
+        assert_eq!(names.member("a.zip"), "a_4.zip");
     }
 }

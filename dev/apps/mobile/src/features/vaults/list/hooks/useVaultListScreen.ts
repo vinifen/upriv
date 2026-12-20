@@ -59,7 +59,6 @@ import {
   vaultBlocksColumnCount,
   buildVaultWelcomeFiles,
   createVaultImportPackage,
-  unfinishedVaultsRemovedText,
   createVaultImportPackageKind,
   type CreateVaultDraft,
   type CreateVaultGroupAssignment,
@@ -517,24 +516,12 @@ export function useVaultListScreen() {
     vaultService,
   ]);
 
-  // The vaults whose create or store copy a crash cut off go, and the toast
-  // names them. Core runs inside this app, so no import outlives the screen
-  // that started it.
-  useUnfinishedSweep(
-    vaultService,
-    settingsOnDisk,
-    dataFolderEpoch,
-    (removed) => {
-      const names = removed.map(
-        (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
-      );
-      show(unfinishedVaultsRemovedText(names, t), 8000);
-      void reload();
-    },
-    () => {
-      show(t("toast.export_review"), 8000);
-    },
-  );
+  useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, {
+    nameOf: (id) => vaultsRef.current.find((vault) => vault.id === id)?.displayName ?? id,
+    reload: () => void reload(),
+    show,
+    t,
+  });
 
   /**
    * Refresh from the menu or a pull: sync open vaults' unlocked folders and
@@ -1246,8 +1233,8 @@ export function useVaultListScreen() {
 
   const { start: startBackupExport } = backupExport;
   const handleBackupExport = useCallback(
-    (keys: readonly string[], destDir: string, folderLists: boolean) => {
-      if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir, folderLists);
+    (keys: readonly string[], destDir: string) => {
+      if (backupsVaultId !== null) startBackupExport(backupsVaultId, keys, destDir);
     },
     [backupsVaultId, startBackupExport],
   );

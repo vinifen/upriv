@@ -1,15 +1,8 @@
 import type { ErrorMessage } from "../vault/errors/insufficientRam";
-import type {
-  CarriedFolderLists,
-  EmbeddedSettingsSnapshot,
-  EmbeddedVaultSettings,
-} from "./applyEmbeddedVaultSettings";
+import type { EmbeddedSettingsSnapshot, EmbeddedVaultSettings } from "./applyEmbeddedVaultSettings";
 import {
-  applyCarriedFolderLists,
   applyEmbeddedVaultSettings,
   applyImportVaultName,
-  draftFolderLists,
-  revertCarriedFolderLists,
   revertEmbeddedVaultSettings,
 } from "./applyEmbeddedVaultSettings";
 import {
@@ -17,7 +10,7 @@ import {
   createEmptyCreateVaultDraft,
   createVaultDraftEqual,
 } from "./defaults";
-import { importUsesCarriedFolderLists, importUsesCarriedSettings } from "./importKind";
+import { importUsesCarriedSettings } from "./importKind";
 import { CREATE_VAULT_STEPS } from "./types";
 import type { CreateVaultDraft, CreateVaultStepId, CreateVaultStepStatus } from "./types";
 import {
@@ -43,11 +36,6 @@ interface CarriedSettings {
   snapshot: EmbeddedSettingsSnapshot;
   /** The draft right after they went in. `null` while they are not in it. */
   applied: CreateVaultDraft | null;
-  /**
-   * The draft's folder lists before the file's went in, and the file's. `null`
-   * while the file's are not in it.
-   */
-  lists: { before: CarriedFolderLists; applied: CarriedFolderLists } | null;
 }
 
 export interface CreateVaultWizardState {
@@ -139,11 +127,7 @@ function stepAt(offset: number, from: CreateVaultStepId): CreateVaultStepId | nu
   return CREATE_VAULT_STEPS[index] ?? null;
 }
 
-/**
- * Put the file's settings and folder lists in `draft`, or take them out, to
- * match its switches. The lists come out before the settings and go in after
- * them, so each undoes only what it put there.
- */
+/** Apply only the carried preferences, preserving local folder choices. */
 function settleCarriedSettings(
   carried: CarriedSettings | null,
   draft: CreateVaultDraft,
@@ -152,23 +136,12 @@ function settleCarriedSettings(
   let next = carried;
   let current = draft;
   const wanted = importUsesCarriedSettings(current);
-  const lists = carried.embedded.folderLists;
-  const listsWanted = lists !== null && importUsesCarriedFolderLists(current);
-  if (!listsWanted && next.lists) {
-    current = revertCarriedFolderLists(current, next.lists.applied, next.lists.before);
-    next = { ...next, lists: null };
-  }
   if (wanted && !next.applied) {
     current = applyEmbeddedVaultSettings(current, next.embedded, next.snapshot);
     next = { ...next, applied: current };
   } else if (!wanted && next.applied) {
     current = revertEmbeddedVaultSettings(current, next.applied, next.snapshot);
     next = { ...next, applied: null };
-  }
-  if (lists && listsWanted && !next.lists) {
-    const before = draftFolderLists(current);
-    current = applyCarriedFolderLists(current, lists);
-    next = { ...next, lists: { before, applied: lists } };
   }
   return next === carried ? { carried, draft } : { carried: next, draft: current };
 }
@@ -179,9 +152,6 @@ function forgetChosenFile(
   draft: CreateVaultDraft,
 ): CreateVaultDraft {
   let next = draft;
-  if (carried?.lists) {
-    next = revertCarriedFolderLists(next, carried.lists.applied, carried.lists.before);
-  }
   if (carried?.applied) {
     next = revertEmbeddedVaultSettings(next, carried.applied, carried.snapshot);
   }
@@ -189,10 +159,8 @@ function forgetChosenFile(
     ...next,
     importKeepWorkspace: true,
     importKeepSettings: true,
-    importKeepFolderLists: false,
     importCarriesWorkspace: false,
     importCarriesSettings: false,
-    importCarriesFolderLists: false,
     importKeepBackups: true,
     importBackupCount: 0,
     importSettingsTooNew: false,
@@ -317,12 +285,10 @@ export function createVaultWizardReducer(
           embedded: action.embedded,
           snapshot: action.snapshot,
           applied: null,
-          lists: null,
         },
         {
           ...state.draft,
           importCarriesSettings: true,
-          importCarriesFolderLists: action.embedded.folderLists !== null,
         },
       );
       const baseline = createVaultDraftEqual(state.draft, state.baseline)

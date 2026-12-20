@@ -63,7 +63,7 @@ describe("folder lists on a phone", () => {
     const settings = createDefaultAppSettings();
     const lists = {
       unlockedFolders: { groups: {} },
-      backups: { groups: { ["a".repeat(32)]: { selected: "data_folder" as const } } },
+      backups: { groups: { ["a".repeat(32)]: { selected: "default_path" as const } } },
     };
     const { rpcAppSettingsSave } = await import("../rpc");
 
@@ -145,7 +145,7 @@ describe("data folder export rpc", () => {
         2,
         "/upriv-saf-tree/picked",
         "phone-copy",
-        { backups: false, logs: true },
+        { backups: "none", logs: true },
         "job-1",
       ),
     ).resolves.toEqual({
@@ -158,7 +158,7 @@ describe("data folder export rpc", () => {
         row: 2,
         destDir: "/upriv-saf-tree/picked",
         name: "phone-copy",
-        includeBackups: false,
+        includeBackups: "none",
         includeLogs: true,
         job: "job-1",
       }),
@@ -173,7 +173,7 @@ describe("data folder export rpc", () => {
         null,
         "/upriv-saf-tree/picked",
         "phone-copy",
-        { backups: true, logs: false },
+        { backups: "none" as const, logs: false },
         "job-1",
       ),
     ).rejects.toBeInstanceOf(RpcError);
@@ -286,7 +286,6 @@ describe("job rpc", () => {
       rpcBackupExport(
         "notes",
         ["data/a.zip", "data/saves/b.zip"],
-        true,
         "/upriv-saf-tree/picked",
         "job-4",
       ),
@@ -296,7 +295,6 @@ describe("job rpc", () => {
       JSON.stringify({
         id: "notes",
         keys: ["data/a.zip", "data/saves/b.zip"],
-        includeFolderLists: true,
         destDir: "/upriv-saf-tree/picked",
         job: "job-4",
       }),
@@ -307,7 +305,7 @@ describe("job rpc", () => {
     native.invoke.mockResolvedValueOnce(JSON.stringify({ ok: true, result: { size: 10 } }));
     const { rpcBackupExport } = await import("../rpc");
     await expect(
-      rpcBackupExport("notes", ["a.zip"], false, "/upriv-saf-tree/picked", "job-5"),
+      rpcBackupExport("notes", ["a.zip"], "/upriv-saf-tree/picked", "job-5"),
     ).rejects.toThrow("backup_export: expected path+size");
   });
 });

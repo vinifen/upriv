@@ -13,7 +13,7 @@
     "node": "26.15.1"
   },
   "scripts": {
-    "build:main": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "build:main": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json && node scripts/readme-digest.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "node ../../js-lint/bin/run.mjs eslint . --max-warnings 0",

@@ -79,6 +79,7 @@ vi.mock("@/platform/services", () => {
   };
   const device = { info: async () => ({ id: HERE, system: "linux" }) };
   return {
+    useBackupService: () => ({}),
     useDataFolderService: () => service,
     useJobService: () => jobs,
     useDeviceService: () => device,
@@ -209,7 +210,7 @@ function folderInput(): HTMLInputElement {
 const DEFAULT_NAME = /^upriv-\d{4}-\d{2}-\d{2}-\d{6}$/;
 const IN_USE: DataFolderExportTarget = { row: null, inUse: true };
 const OTHER: DataFolderExportTarget = { row: 1, inUse: false };
-const ALL: DataFolderExportInclude = { backups: true, logs: false };
+const ALL: DataFolderExportInclude = { backups: "none" as const, logs: false };
 
 /** Opens a choice's ⋯ menu (Default first, then the rows) and picks Export. */
 async function openExport(index: 0 | 1) {
@@ -383,16 +384,14 @@ describe("DataFolderModal export", () => {
     expect(screen.queryByDisplayValue("/media/usb/trip copy.zip")).toBeNull();
   });
 
-  it("starts Include logs off at each opening and keeps Include backups", async () => {
+  it("starts Include logs off at each opening and resets backup scope", async () => {
     const exportControls = controls();
     const view = show(exportControls);
     await openExport(0);
     fireEvent.click(
       screen.getByRole("switch", { name: /modal\.data_folder_export\.include_logs$/ }),
     );
-    fireEvent.click(
-      screen.getByRole("switch", { name: /modal\.data_folder_export\.include_backups$/ }),
-    );
+    fireEvent.click(screen.getByText("backup.scope.all"));
 
     view.rerender(
       createElement(DataFolderModal, { open: false, onClose: () => {}, exportControls }),
@@ -407,7 +406,7 @@ describe("DataFolderModal export", () => {
       IN_USE,
       "/media/usb",
       expect.stringMatching(DEFAULT_NAME),
-      { backups: false, logs: false },
+      { backups: "none", logs: false },
     );
   });
 

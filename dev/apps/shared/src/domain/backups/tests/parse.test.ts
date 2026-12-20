@@ -39,12 +39,13 @@ describe("parseBackupListing", () => {
         },
         {
           folder: "data",
-          kind: "data_folder",
+          kind: "default_path",
           path: "/d",
           device: null,
           status: "ok",
           entries: [],
           tooNewCount: 2,
+          unreadableCount: 1,
         },
       ],
     });
@@ -57,10 +58,13 @@ describe("parseBackupListing", () => {
       entries: [WIRE_ENTRY],
       deleting: [],
       tooNewCount: 0,
+      unreadableCount: 0,
     });
-    // The data folder names no device, and counts the zips a newer Upriv wrote.
+    // The data folder names no device, and counts the zips a newer Upriv
+    // wrote and those whose read failed.
     expect(listing.sections[1].device).toBeNull();
     expect(listing.sections[1].tooNewCount).toBe(2);
+    expect(listing.sections[1].unreadableCount).toBe(1);
   });
 
   it("keeps the zips whose delete did not finish apart, a mode it does not know read as keys", () => {
@@ -76,7 +80,7 @@ describe("parseBackupListing", () => {
       sections: [
         {
           folder: "data",
-          kind: "data_folder",
+          kind: "default_path",
           status: "ok",
           entries: [],
           deleting: [row, { ...row, key: "data/x.zip", mode: "shred" }],
@@ -124,7 +128,7 @@ describe("parseBackupWritten", () => {
           level: "vault",
           vault: "notes",
           from: { kind: "row", number: 1, name: "USB" },
-          to: { kind: "fixed", choice: "data_folder" },
+          to: { kind: "fixed", choice: "default_path" },
           reason: "missing",
           saved: true,
         },
@@ -132,7 +136,7 @@ describe("parseBackupWritten", () => {
     });
     expect(saved.backup.key).toBe(WIRE_ENTRY.key);
     expect(saved.switches).toHaveLength(1);
-    expect(saved.switches[0].to).toEqual({ kind: "fixed", choice: "data_folder" });
+    expect(saved.switches[0].to).toEqual({ kind: "fixed", choice: "default_path" });
     expect(saved.outsideBackups).toBe(false);
   });
 

@@ -1333,7 +1333,7 @@ mod tests {
             let start = entry.data_start() as usize;
             let bytes = &raw[start..start + entry.compressed_size() as usize];
             let Some(name) = entry.name().strip_prefix("notes/").map(str::to_string) else {
-                assert_eq!(entry.name(), ".upriv-meta/backup.json");
+                assert_eq!(entry.name(), ".upriv-meta/upriv-backup.json");
                 continue;
             };
             if name.starts_with("store/header/") {

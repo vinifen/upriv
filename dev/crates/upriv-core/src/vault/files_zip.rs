@@ -168,7 +168,7 @@ fn is_upriv_store_entry(name: &str) -> bool {
 /// (`<outer>/<vault>/` + optional `<outer>/.upriv-meta/`) or a re-packed
 /// single-folder package (`<vault>/` + `.upriv-meta/`), when the zip's
 /// comment says it is one, or `.upriv-meta/` sits beside its vault folder
-/// and holds no `backup.json`: a backup, or an export of one, carries
+/// and holds no `upriv-backup.json`: a backup, or an export of one, carries
 /// that folder too (`super::backup_meta`). Its vault folder is the vault's
 /// root. A zip of documents a person packed has no such package, even when
 /// it has the same shape.

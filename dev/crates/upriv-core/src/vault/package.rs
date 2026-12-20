@@ -9,7 +9,7 @@
 //! else. What Upriv keeps about the file, `.upriv-meta/`, sits beside it inside
 //! the outer package folder (`My notes-plain-text/.upriv-meta/`): the settings
 //! and layout a `.7z` or plain-text `.zip` carries, or a backup's
-//! `backup.json`.
+//! `upriv-backup.json`.
 //!
 //! When importing, a package may also appear without its outer folder
 //! (`my-notes/` and optional `.upriv-meta/` at the archive root) when an
@@ -137,7 +137,7 @@ impl Package {
         }
     }
 
-    fn under<'a>(&self, name: &'a str, folder: &str) -> Option<&'a str> {
+    pub(super) fn under<'a>(&self, name: &'a str, folder: &str) -> Option<&'a str> {
         let rest = name.trim_start_matches('/');
         let rest = match &self.outer {
             Some(outer) => rest.strip_prefix(outer.as_str())?.strip_prefix('/')?,

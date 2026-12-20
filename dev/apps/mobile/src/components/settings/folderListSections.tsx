@@ -194,8 +194,8 @@ export function AppBackupsSection({
         here={here}
         fixed={[
           {
-            choice: "data_folder",
-            title: t("folder_list.choice.data_folder"),
+            choice: "default_path",
+            title: t("folder_list.choice.default_path"),
             description: t("modal.settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },
@@ -374,8 +374,8 @@ export function VaultBackupFolderField({
             folder: shownFolder(appFolder),
           },
           {
-            choice: "data_folder",
-            title: t("folder_list.choice.data_folder"),
+            choice: "default_path",
+            title: t("folder_list.choice.default_path"),
             description: t("modal.settings.field.backup.folder_data_desc"),
             folder: shownFolder(folders.dataFolderBackups),
           },

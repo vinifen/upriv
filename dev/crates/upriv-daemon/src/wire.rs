@@ -129,6 +129,7 @@ pub fn is_pack_io_method(method: &str) -> bool {
             | "vault_unfinished_sweep"
             | "vault_plain_leftover_remove"
             | "backup_write"
+            | "backup_move"
             | "backup_export"
     )
 }
@@ -152,6 +153,8 @@ pub fn is_folder_method(method: &str) -> bool {
             | "vault_unlocked_destination"
             | "vault_unlocked_folder_attach"
             | "backup_list"
+            | "backup_preview"
+            | "backup_destinations"
             | "backup_save"
             | "backup_rename"
             | "backup_folder_forget"

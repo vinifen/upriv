@@ -231,9 +231,6 @@ struct BackupKeyParams {
 struct BackupExportParams {
     id: String,
     keys: Vec<String>,
-    /// Each backup's `config.toml` takes the vault's folder lists of every device.
-    #[serde(default)]
-    include_folder_lists: bool,
     dest_dir: String,
     /// Names this export for `job_status` and `job_stop`.
     job: String,
@@ -257,13 +254,9 @@ struct VaultExportParams {
     /// `.upriv-meta/` of a `.7z` or a plain-text `.zip` carries the vault settings.
     #[serde(default)]
     include_settings: bool,
-    /// The carried `config.toml` keeps the vault's folder lists of every device
-    /// (a store zip's always carries the settings; the others' only with them).
+    /// Backup folders to include in the store zip.
     #[serde(default)]
-    include_folder_lists: bool,
-    /// A store zip carries every backup of the vault beside its vault folder.
-    #[serde(default)]
-    include_backups: bool,
+    include_backups: upriv_core::BackupScope,
     /// The folder the export file goes into, named after the vault and what it holds.
     dest_dir: String,
     /// Names this export for `job_status` and `job_stop`.
@@ -1093,7 +1086,6 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
     let include = ExportInclude {
         workspace: parsed.include_workspace,
         settings: parsed.include_settings,
-        folder_lists: parsed.include_folder_lists,
     };
     let exported = match parsed.format.as_deref().unwrap_or("store_zip") {
         "seven_zip" => {
@@ -1127,7 +1119,6 @@ pub(super) fn vault_export(params: Value) -> RpcResponse {
             &root,
             parsed.id.trim(),
             StoreExportInclude {
-                folder_lists: parsed.include_folder_lists,
                 backups: parsed.include_backups,
             },
             &dest_dir,
@@ -1620,6 +1611,7 @@ pub(super) fn vault_unfinished_sweep(_params: Value) -> RpcResponse {
         Ok(swept) => ok(json!({
             "needsReview": swept.needs_review,
             "removedVaults": swept.removed_vaults,
+            "unconfirmedBackups": swept.unconfirmed_backups,
         })),
         Err(error) => map_core_err(error),
     }
@@ -1694,6 +1686,79 @@ pub(super) fn backup_delete(params: Value) -> RpcResponse {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum PreviewTarget {
+    Vault { id: String },
+    Folder { row: Option<u32> },
+}
+
+pub(super) fn backup_preview(params: Value) -> RpcResponse {
+    let preview = match serde_json::from_value(params) {
+        Ok(PreviewTarget::Vault { id }) => {
+            let root = match require_data_folder() {
+                Ok(root) => root,
+                Err(response) => return response,
+            };
+            upriv_core::backup_preview(&root, &id)
+        }
+        Ok(PreviewTarget::Folder { row }) => upriv_core::data_folder_backup_preview(row),
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    match preview {
+        Ok(items) => ok(json!(items)),
+        Err(error) => map_core_err(error),
+    }
+}
+
+pub(super) fn backup_destinations(params: Value) -> RpcResponse {
+    let parsed: VaultIdParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match upriv_core::backup_destinations(&root, parsed.id.trim()) {
+        Ok(paths) => ok(json!(paths)),
+        Err(error) => map_core_err(error),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BackupMoveParams {
+    id: String,
+    keys: Vec<String>,
+    dest_dir: String,
+    job: String,
+}
+
+pub(super) fn backup_move(params: Value) -> RpcResponse {
+    let parsed: BackupMoveParams = match serde_json::from_value(params) {
+        Ok(v) => v,
+        Err(error) => return err("invalid_request", error.to_string()),
+    };
+    if parsed.keys.is_empty() {
+        return err("invalid_request", "keys is required".into());
+    }
+    let root = match require_data_folder() {
+        Ok(root) => root,
+        Err(response) => return response,
+    };
+    match upriv_core::move_backups(
+        &root,
+        parsed.id.trim(),
+        &parsed.keys,
+        std::path::Path::new(&parsed.dest_dir),
+        &parsed.job,
+    ) {
+        Ok(()) => ok(json!(null)),
+        Err(error) => map_core_err(error),
+    }
+}
+
 pub(super) fn backup_save(params: Value) -> RpcResponse {
     let parsed: BackupKeyParams = match serde_json::from_value(params) {
         Ok(v) => v,
@@ -1731,7 +1796,6 @@ pub(super) fn backup_export(params: Value) -> RpcResponse {
         &root,
         parsed.id.trim(),
         &parsed.keys,
-        parsed.include_folder_lists,
         &dest_dir,
         &parsed.job,
     ) {

@@ -35,7 +35,6 @@ import {
   errorOnPasswordField,
   importedIntoText,
   importSpaceShortText,
-  unfinishedVaultsRemovedText,
   fileNameOfPath,
   vaultCanSaveBackupNow,
   vaultConfigEditAllowed,
@@ -605,20 +604,12 @@ export function useVaultListScreen() {
     );
   }, [applyVaultList, showError, vaultService]);
 
-  // The vaults whose create or store copy a crash cut off go, and the toast
-  // names them.
-  useUnfinishedSweep(
-    vaultService,
-    settingsOnDisk,
-    dataFolderEpoch,
-    (removed) => {
-      showToast(unfinishedVaultsRemovedText(removed.map(vaultName), t), 8000);
-      reloadVaults();
-    },
-    () => {
-      showToast(t("toast.export_review"), 8000);
-    },
-  );
+  useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, {
+    nameOf: vaultName,
+    reload: reloadVaults,
+    show: showToast,
+    t,
+  });
 
   const changeSeqRef = useRef(0);
   /** The settings window shows this screen of the vault, so it shows the outcome itself. */
@@ -2198,9 +2189,9 @@ export function useVaultListScreen() {
       onCreateVaultFromBackup: handleCreateVaultFromBackup,
       exportFolder: backupExportFolder,
       exportJob: backupExport.job,
-      onExport: (keys: readonly string[], destDir: string, folderLists: boolean) => {
+      onExport: (keys: readonly string[], destDir: string) => {
         const vault = modals.backupVault;
-        if (vault) backupExport.start(vault.id, keys, destDir, folderLists);
+        if (vault) backupExport.start(vault.id, keys, destDir);
       },
       onExportBusy: () => showToast(t("toast.backup_export_busy")),
       onStopExport: backupExport.stop,

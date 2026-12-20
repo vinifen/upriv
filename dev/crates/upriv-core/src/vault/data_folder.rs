@@ -333,7 +333,7 @@ fn details_of(folder: &Path) -> DataFolderDetails {
             .flatten()
             .and_then(|persistence| persistence.files_bytes)
             .unwrap_or(0);
-        let backups = crate::paths::data_folder_backups_of(&vault_dir);
+        let backups = crate::paths::default_backup_path(&vault_dir);
         let (_, zips) = super::folder_status::count_zips(&backups, false);
         details.size_bytes = details
             .size_bytes

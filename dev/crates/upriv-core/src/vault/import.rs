@@ -94,13 +94,14 @@ fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<St
 /// (its second argument) once the store is whole, while the job can still
 /// stop. Record the complete store before publishing any backups. The
 /// launch sweep can then finish publication after an interruption.
-fn materialize_imported_store(
+fn materialize_imported_store<T>(
     root: &DataFolder,
     mut config: VaultConfig,
     carried: VaultStorage,
+    keep_backups: bool,
     job: &Job,
-    fill_store: impl FnOnce(&Path) -> Result<()>,
-    stage_backups: impl FnOnce(&Path, &Path, &str) -> Result<usize>,
+    fill_store: impl FnOnce(&Path) -> Result<T>,
+    stage_backups: impl FnOnce(&Path, &Path, &str, T) -> Result<usize>,
 ) -> Result<String> {
     config.storage = carried;
     // A copied store is whole once its copy lands; until then the record
@@ -110,8 +111,8 @@ fn materialize_imported_store(
     let dest = root.vault_dir(&id)?;
     crate::host_fs::create_dir_all_private(root.vaults_dir())?;
     let _preparing = claim_new_vault_dir(root, &dest)?;
-    let staging = staging_dir(root, &id)?;
-    let backups = root.backups_dir(&id)?;
+    let mut staging = staging_dir(root, &id)?;
+    let mut backups = root.backups_dir(&id)?;
     with_vault_dir_lock(&dest, || {
         let mut owner = None;
         let mut published = false;
@@ -119,7 +120,7 @@ fn materialize_imported_store(
             let token = record_import(root, &id, &dest)?;
             save_vault_config(&dest, &config)?;
             let store = dest.join(crate::paths::STORE_DIR_NAME);
-            fill_store(&store)?;
+            let allowance = fill_store(&store)?;
             crate::store::ensure_danger_notice(&store)?;
             load_header(&store)?;
             if !store.join(INDEX_DIR_NAME).host_is_dir() {
@@ -129,17 +130,68 @@ fn materialize_imported_store(
                 });
             }
             let token = owner.insert(token);
-            let staged = stage_backups(&store, &staging, token)?;
+            let mut external = false;
+            if keep_backups {
+                // Resolve the wizard's selection directly. Automatic failover
+                // must never redirect an import to an unintended folder.
+                use crate::folder_list::{backup, Selection};
+                let device = crate::device::this_device();
+                let vault = &config.backup.devices;
+                let app = match vault.selection_here(device) {
+                    Selection::Fixed(backup::VaultBackupChoice::Inherit) | Selection::Nothing => {
+                        crate::config::load_app_settings_at(root.root())?
+                            .settings
+                            .backups
+                    }
+                    _ => Default::default(),
+                };
+                let place = backup::checked_selection(&app, vault, device).ok_or(
+                    UprivError::BackupUnavailable(crate::folder_probe::FolderState::Refused),
+                )?;
+                let active = super::backup_folder::BackupTarget::of(place, &dest, &id);
+                if !active.is_default_path() {
+                    let state = super::backup_folder::check_target(
+                        &dest,
+                        &active,
+                        None,
+                        crate::folder_probe::FOLDER_STATUS_CHECK_LIMIT,
+                    );
+                    if !state.is_ok() {
+                        return Err(UprivError::BackupUnavailable(state));
+                    }
+                    backups = active.dir;
+                    super::backup::check_backup_dirs(&backups)?;
+                    crate::host_fs::create_dir_all_private(&backups)?;
+                    super::backup::check_backup_dirs(&backups)?;
+                    if !crate::host_fs::symlink_metadata(&backups)?.is_dir() {
+                        return Err(UprivError::BackupUnavailable(
+                            crate::folder_probe::FolderState::Refused,
+                        ));
+                    }
+                    external = true;
+                    staging = backups.join(format!(".{id}.importing"));
+                }
+            }
+            let staged = stage_backups(&store, &staging, token, allowance)?;
             job.final_step()?;
             let hash = content_hash_hex(&store)?;
-            save_vault_persistence(
-                &dest,
-                &VaultPersistence::closed(
-                    id.clone(),
-                    config.vault.display_name.clone(),
-                    Some(hash),
-                ),
-            )?;
+            let mut record =
+                VaultPersistence::closed(id.clone(), config.vault.display_name.clone(), Some(hash));
+            if external && staged > 0 {
+                record.backup_folder_id = Some(id.clone());
+                let reference = record.folder_ref_for(&backups.to_string_lossy());
+                for name in super::carried_backups::prepare_external_saves(&staging, &backups)? {
+                    record.backups_written.push(super::persistence::WrittenZip {
+                        file_key: Some(super::persistence::backup_file_key(
+                            &staging.join(super::backup::SAVES_DIR).join(&name),
+                        )?),
+                        pending: None,
+                        name,
+                        folder: reference.clone(),
+                    });
+                }
+            }
+            save_vault_persistence(&dest, &record)?;
             if staged > 0 {
                 publish_staged(&staging, &backups, token)?;
                 published = true;
@@ -168,7 +220,7 @@ fn materialize_imported_store(
 
 /// Create a new vault whose `store/` is a ciphertext copy of the zip payload,
 /// as the job `job_id`. With `keep_backups`, the backups the zip carries
-/// join the new vault's backups in the data folder.
+/// join saves/ in the new vault's selected backup folder.
 pub fn import_store_zip(
     root: &DataFolder,
     config: VaultConfig,
@@ -183,12 +235,13 @@ pub fn import_store_zip(
             root,
             config,
             carried,
+            keep_backups,
             job,
             |store| unzip_store_bytes(zip_bytes, store, job),
-            |store, staging, token| {
+            |store, staging, token, remaining| {
                 if keep_backups {
                     let reader = std::io::Cursor::new(zip_bytes);
-                    return stage_carried_backups(reader, store, staging, token, job);
+                    return stage_carried_backups(reader, store, staging, token, remaining, job);
                 }
                 Ok(0)
             },
@@ -213,9 +266,10 @@ fn import_store_zip_path(
         root,
         config,
         carried,
+        keep_backups,
         job,
         |store| unzip_store_path(zip_path, store, job),
-        |store, staging, token| {
+        |store, staging, token, remaining| {
             if keep_backups {
                 let file = File::open(zip_path)
                     .map_err(|error| map_archive_open_error(zip_path, error))?;
@@ -224,6 +278,7 @@ fn import_store_zip_path(
                     store,
                     staging,
                     token,
+                    remaining,
                     job,
                 );
             }
@@ -248,9 +303,10 @@ fn import_store_tree(
         root,
         config,
         VaultStorage::default(),
+        false,
         job,
         |store| copy_ciphertext_tree(src, store, job),
-        |_, _, _| Ok(0),
+        |_, _, _, _| Ok(0),
     )
 }
 
@@ -756,9 +812,10 @@ mode = "encrypted"
             &root,
             sample_config("copy", "Copy"),
             VaultStorage::default(),
+            false,
             &job,
             |store| unzip_store_bytes(&zip, store, &job),
-            |_, _, _| Ok(0),
+            |_, _, _, _| Ok(0),
         )
         .unwrap_err();
         assert!(matches!(
@@ -785,8 +842,7 @@ mode = "encrypted"
         crate::vault::save_backup_now(&root, "notes", &test_job_id()).unwrap();
         let out = tempfile::tempdir().unwrap();
         let include = crate::vault::StoreExportInclude {
-            backups: true,
-            ..Default::default()
+            backups: crate::BackupScope::InUse,
         };
         let exported =
             crate::vault::export_store_zip(&root, "notes", include, out.path(), &test_job_id())
@@ -799,14 +855,16 @@ mode = "encrypted"
             &root,
             sample_config("copy", "Copy"),
             VaultStorage::default(),
+            true,
             &job,
             |store| unzip_store_bytes(&zip, store, &job),
-            |store, staging, token| {
+            |store, staging, token, remaining| {
                 staged.set(stage_carried_backups(
                     std::io::Cursor::new(&zip),
                     store,
                     staging,
                     token,
+                    remaining,
                     &job,
                 )?);
                 crate::session::stop_job(&id).unwrap();

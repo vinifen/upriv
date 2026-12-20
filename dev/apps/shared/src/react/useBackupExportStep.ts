@@ -23,16 +23,15 @@ export interface UseBackupExportStepOptions {
   /** A backup export is running, of any vault. */
   busy: boolean;
   onBusy: () => void;
-  /** Export these backups into `destDir`, with the vault's folder lists when `folderLists`. */
-  onStart: (keys: readonly string[], destDir: string, folderLists: boolean) => void;
+  /** Export these backups into `destDir`. */
+  onStart: (keys: readonly string[], destDir: string) => void;
 }
 
 /**
  * The folder step of a backup export in the Backups window. `begin` shows the
  * step for its backups and, while no folder is kept, opens the picker. A
  * folder from the picker starts the export at once. A kept or typed folder
- * waits for `confirm`, so the person sees where the file goes. Its Keep
- * folder lists switch (`folderLists`) starts off each time the step opens.
+ * waits for `confirm`, so the person sees where the file goes.
  */
 export function useBackupExportStep({
   folder,
@@ -43,12 +42,9 @@ export function useBackupExportStep({
   onStart,
 }: UseBackupExportStepOptions) {
   const [keys, setKeys] = useState<readonly string[] | null>(null);
-  const [folderLists, setFolderLists] = useState(false);
   // A picker can answer after the step was cancelled or replaced.
   const active = useRef(keys);
   active.current = open && !busy && keys?.every((key) => listed.includes(key)) ? keys : null;
-  const folderListsRef = useRef(folderLists);
-  folderListsRef.current = folderLists;
   const folderRef = useRef(folder);
   folderRef.current = folder;
   const onStartRef = useRef(onStart);
@@ -59,7 +55,7 @@ export function useBackupExportStep({
     if (active.current !== chosen) return;
     active.current = null;
     setKeys(null);
-    onStartRef.current(chosen, destDir, folderListsRef.current);
+    onStartRef.current(chosen, destDir);
   }, []);
 
   const begin = useCallback(
@@ -69,7 +65,6 @@ export function useBackupExportStep({
         onBusy();
         return;
       }
-      setFolderLists(false);
       setKeys([...chosen]);
     },
     [busy, onBusy],
@@ -106,5 +101,5 @@ export function useBackupExportStep({
     if (!open || (keys && (busy || keys.some((key) => !listed.includes(key))))) cancel();
   }, [busy, cancel, keys, listed, open]);
 
-  return { keys, folderLists, setFolderLists, begin, confirm, cancel, picked };
+  return { keys, begin, confirm, cancel, picked };
 }

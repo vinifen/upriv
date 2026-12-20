@@ -131,7 +131,7 @@ describe("buildSystemInfoSections", () => {
     const byId = fields(buildSystemInfoSections(snapshot(), t));
     expect(byId.unlocked_folder_in_use.value).toBe("folder_list.choice.beside_data_folder");
     expect(byId.unlocked_folders_when_encrypted.value).toBe("modal.info.value.yes");
-    expect(byId.backup_folder_in_use.value).toBe("folder_list.choice.data_folder");
+    expect(byId.backup_folder_in_use.value).toBe("folder_list.choice.default_path");
   });
 
   it("leaves out the encrypted vaults switch and the WinFsp notice where they do not apply", () => {

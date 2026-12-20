@@ -6,7 +6,7 @@ import type { FolderState, FolderSwitch } from "../folder-lists";
 export interface VaultBackupEntry {
   /** Selects this zip: `<folder>/<file>` or `<folder>/saves/<file>`, never a path. */
   key: string;
-  /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/backup.json`. */
+  /** When it was written, UTC `YYYYMMDDHHmmss`, from its `.upriv-meta/upriv-backup.json`. */
   stamp: string;
   /**
    * On-disk name: `<stamp>-<id>.zip`, or `<name>.zip` once named
@@ -58,8 +58,8 @@ export interface BackupNameRoom {
 
 /** Which folder a section shows. */
 export type BackupSectionKind =
-  | "data_folder"
-  /** The folder this device writes to now, when it is not the data folder. */
+  | "default_path"
+  /** The folder this device writes to now, when it is not the default path. */
   | "in_use"
   /** A folder Upriv no longer writes to or deletes from on its own. */
   | "other";
@@ -70,7 +70,7 @@ export interface VaultBackupSection {
   folder: string;
   kind: BackupSectionKind;
   path: string;
-  /** The device that wrote there; `null` for the data folder. */
+  /** The device that wrote there; `null` for the default path. */
   device: DeviceRef | null;
   status: FolderState;
   /** Its backups. A zip whose delete started is never one of them. */
@@ -78,8 +78,9 @@ export interface VaultBackupSection {
   /** The zips whose delete started there and did not finish. */
   deleting: VaultBackupDeleting[];
   /** The zips there a newer Upriv wrote: counted, never listed. */
-  confirmFolder?: string;
   tooNewCount: number;
+  /** The zips there whose read failed: counted, never listed, and they hold an export back. */
+  unreadableCount: number;
 }
 
 /**
@@ -109,7 +110,7 @@ export interface BackupDeleteOutcome {
   keptFolders: string[];
 }
 
-/** `backup_list`: one section per folder, the data folder first, then the folder in use. */
+/** `backup_list`: one section per folder, the default path first, then the folder in use. */
 export interface VaultBackupListing {
   sections: VaultBackupSection[];
 }
@@ -119,7 +120,7 @@ export interface VaultBackupWritten {
   backup: VaultBackupEntry;
   switches: FolderSwitch[];
   /**
-   * Zips of the vault are recorded outside the data folder once this one is,
+   * Zips of the vault are recorded outside the default path once this one is,
    * as `vault_list` reads it: the row follows it with no reload.
    */
   outsideBackups: boolean;

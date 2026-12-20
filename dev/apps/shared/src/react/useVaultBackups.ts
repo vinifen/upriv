@@ -146,11 +146,6 @@ export function useVaultBackups(
     error,
     save,
     renameBackup,
-    confirmFolder: (folder: string, activation: string) =>
-      change(async (id) => {
-        if (!backupService.confirmFolder) throw new Error("unavailable");
-        await backupService.confirmFolder(id, folder, activation);
-      }),
     forgetFolder,
     resetBackups: reload,
   };

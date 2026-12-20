@@ -65,8 +65,8 @@ export interface FolderListPolicy<F extends string> {
 export type DataFolderChoice = "default";
 export type AppUnlockedChoice = "beside_data_folder";
 export type VaultUnlockedChoice = "inherit";
-export type AppBackupChoice = "data_folder";
-export type VaultBackupChoice = "inherit" | "data_folder";
+export type AppBackupChoice = "default_path";
+export type VaultBackupChoice = "inherit" | "default_path";
 
 export const DATA_FOLDER_LIST: FolderListPolicy<DataFolderChoice> = {
   kind: "data_folder",
@@ -88,13 +88,13 @@ export const VAULT_UNLOCKED_LIST: FolderListPolicy<VaultUnlockedChoice> = {
 };
 export const APP_BACKUP_LIST: FolderListPolicy<AppBackupChoice> = {
   kind: "backup",
-  fixed: ["data_folder"],
-  fallback: "data_folder",
+  fixed: ["default_path"],
+  fallback: "default_path",
   allowsNothing: false,
 };
 export const VAULT_BACKUP_LIST: FolderListPolicy<VaultBackupChoice> = {
   kind: "backup",
-  fixed: ["inherit", "data_folder"],
+  fixed: ["inherit", "default_path"],
   fallback: "inherit",
   allowsNothing: false,
 };

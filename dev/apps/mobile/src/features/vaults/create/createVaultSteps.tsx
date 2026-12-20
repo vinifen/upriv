@@ -12,10 +12,8 @@ import {
   importExtractApplies,
   importExtractEnabled,
   importKeepBackupsApplies,
-  importKeepFolderListsApplies,
   importKeepSettingsApplies,
   importKeepWorkspaceApplies,
-  importUsesCarriedSettings,
   validateCreateVaultStep,
   importZipWrapsDocuments,
   isHiddenGroup,
@@ -329,15 +327,6 @@ function CreateVaultSourceStep({ draft, errors, onChange }: StepProps) {
           onValueChange={(importKeepSettings) => onChange({ importKeepSettings })}
         />
       ) : null}
-      {importKeepFolderListsApplies(draft) ? (
-        <SwitchRow
-          label={t("vault.create.keep_folder_lists")}
-          hint={t("vault.create.keep_folder_lists_hint")}
-          value={draft.importKeepFolderLists && importUsesCarriedSettings(draft)}
-          disabled={!importUsesCarriedSettings(draft)}
-          onValueChange={(importKeepFolderLists) => onChange({ importKeepFolderLists })}
-        />
-      ) : null}
       {importKeepBackupsApplies(draft) ? (
         <SwitchRow
           label={t("vault.create.keep_backups", { count: draft.importBackupCount })}
@@ -600,6 +589,9 @@ function CreateVaultPasswordStep({
                 : t("vault.create.password_scratch_intro")
               : t("vault.create.password_import_copy_intro")}
       </Text>
+      <Text style={[typography.bodyMuted, { color: colors.onErrorContainer }]}>
+        {t("vault.create.password_loss_warning")}
+      </Text>
       {needsArchivePassword ? (
         <>
           <FieldLabel>{t("vault.create.archive_password")}</FieldLabel>
@@ -729,6 +721,16 @@ function CreateVaultGeneralStep({
       </SettingsAccordionSection>
 
       <SettingsAccordionSection title={t("modal.settings.section.backup")} defaultOpen>
+        {importKeepBackupsApplies(draft) && draft.importKeepBackups ? (
+          <Text style={typography.caption}>
+            {t(
+              draft.importBackupCount === 1
+                ? "vault.create.backup_destination_one"
+                : "vault.create.backup_destination",
+              { count: draft.importBackupCount },
+            )}
+          </Text>
+        ) : null}
         <SettingsLockedFields draft={draft}>
           {lists ? (
             <VaultSettingsBackupSection

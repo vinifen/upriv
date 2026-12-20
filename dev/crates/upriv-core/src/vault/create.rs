@@ -206,7 +206,7 @@ pub(crate) fn vault_folder_is_free(dir: &Path) -> bool {
 pub(super) fn claim_new_vault_dir(root: &DataFolder, dest: &Path) -> Result<PreparingGuard> {
     with_vault_registry_lock(|| {
         ensure_data_folder_idle(root.root())?;
-        let backups = crate::paths::data_folder_backups_of(dest);
+        let backups = crate::paths::default_backup_path(dest);
         if crate::host_fs::symlink_metadata(&backups).is_ok() {
             return Err(UprivError::VaultAlreadyExists(dest.to_path_buf()));
         }

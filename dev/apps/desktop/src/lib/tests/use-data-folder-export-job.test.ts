@@ -33,7 +33,7 @@ const written: VaultPathWriteResult = {
 
 const ZIP = "upriv-2026-10-19-101500";
 const TARGET = { row: 2, inUse: false };
-const INCLUDE = { backups: true, logs: false };
+const INCLUDE = { backups: "none" as const, logs: false };
 
 function service(exportTo: DataFolderExportService["exportTo"]): DataFolderExportService {
   return { exportTo };

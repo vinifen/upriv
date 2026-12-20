@@ -205,13 +205,15 @@ export const CORE_RPC_COMMANDS = {
   /** Name a backup, which pins it, or take its name away. */
   BACKUP_RENAME: "backup_rename",
   /** Stop listing a folder of backups that cannot be reached; its files stay. */
-  BACKUP_FOLDER_CONFIRM: "backup_folder_confirm",
   BACKUP_FOLDER_FORGET: "backup_folder_forget",
   /**
    * A job on the delete lane: backups of a closed vault go with the chosen
    * mode. A delete that did not finish goes on with the mode it began with.
    */
   BACKUP_DELETE: "backup_delete",
+  BACKUP_PREVIEW: "backup_preview",
+  BACKUP_DESTINATIONS: "backup_destinations",
+  BACKUP_MOVE: "backup_move",
   BACKUP_SAVE: "backup_save",
   /** Zip the closed vault straight into `saves/` where its backups go. */
   BACKUP_WRITE: "backup_write",

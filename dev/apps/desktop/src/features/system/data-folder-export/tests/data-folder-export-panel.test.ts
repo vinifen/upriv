@@ -10,9 +10,13 @@ import type {
 } from "../dataFolderExportTypes";
 
 vi.mock("@/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock("@/platform/services", () => ({ useDataFolderService: () => ({}) }));
+const service = vi.hoisted(() => ({ preview: undefined as undefined | ReturnType<typeof vi.fn> }));
+vi.mock("@/platform/services", () => ({
+  useBackupService: () => service,
+  useDataFolderService: () => ({}),
+}));
 
-const BACKUPS = "modal.data_folder_export.include_backups";
+const BACKUPS = "backup.scope.all";
 const LOGS = "modal.data_folder_export.include_logs";
 const EXPORT = "modal.data_folder_export.confirm";
 const IN_USE: DataFolderExportTarget = { row: null, inUse: true };
@@ -47,7 +51,7 @@ function destination(
     zipName: "trip copy",
     setZipName: vi.fn(),
     resetZipName: vi.fn(),
-    includeBackups: true,
+    includeBackups: "none",
     setIncludeBackups: vi.fn(),
     includeLogs: false,
     setIncludeLogs: vi.fn(),
@@ -82,31 +86,88 @@ function show({
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
 describe("DataFolderExportPanel", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    service.preview = undefined;
+  });
 
-  it("starts with backups in and logs out, and asks for each change", () => {
+  it("requires an explicit choice to omit offline folders and resets consent on retry", async () => {
+    service.preview = vi.fn().mockResolvedValue([
+      { vault: "notes", path: "/local", active: true, availability: "ready", count: 1, bytes: 12 },
+      {
+        vault: "photos",
+        path: "/drive",
+        active: false,
+        availability: "skippable",
+        count: 0,
+        bytes: 0,
+      },
+    ]);
+    const { panelDestination } = show({
+      target: OTHER,
+      panelDestination: destination({ includeBackups: "all" }),
+    });
+    const consent = await screen.findByLabelText("backup.scope.partial");
+    expect(service.preview).toHaveBeenCalledWith({ row: 2 });
+    expect(consent.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(consent);
+    expect(panelDestination.setIncludeBackups).toHaveBeenLastCalledWith("available_all");
+    fireEvent.click(button("action.retry"));
+    expect(panelDestination.setIncludeBackups).toHaveBeenLastCalledWith("all");
+    expect(service.preview).toHaveBeenCalledTimes(2);
+    await screen.findByLabelText("backup.scope.partial");
+  });
+  it.each([
+    ["refused", "backup.scope.refused"],
+    ["too_new", "vault.status.too_new"],
+  ])(
+    "blocks %s even when some backups were listed and partial export was accepted",
+    async (availability, message) => {
+      service.preview = vi
+        .fn()
+        .mockResolvedValue([
+          { vault: "notes", path: "/drive", active: false, availability, count: 2, bytes: 50 },
+        ]);
+      const { panelControls } = show({
+        panelDestination: destination({ includeBackups: "available_all" }),
+      });
+      await screen.findByText(message);
+      expect(screen.queryByLabelText("backup.scope.partial")).toBeNull();
+      expect(button(EXPORT).disabled).toBe(true);
+      fireEvent.keyDown(screen.getByDisplayValue("trip copy"), { key: "Enter" });
+      expect(panelControls.onStart).not.toHaveBeenCalled();
+    },
+  );
+  it("does not offer partial consent for a failed preview", async () => {
+    service.preview = vi.fn().mockRejectedValue(new Error("offline"));
+    show({ panelDestination: destination({ includeBackups: "in_use" }) });
+    await screen.findByRole("button", { name: "action.retry" });
+    expect(screen.queryByLabelText("backup.scope.partial")).toBeNull();
+  });
+
+  it("starts with backups out and logs out, and asks for each change", () => {
     const { panelDestination } = show();
-    const backups = screen.getByLabelText(BACKUPS);
+    const backups = screen.getByText(BACKUPS);
     const logs = screen.getByLabelText(LOGS);
-    expect(backups.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("backup.scope.none")).toBeDefined();
     expect(logs.getAttribute("aria-checked")).toBe("false");
 
     fireEvent.click(backups);
     fireEvent.click(logs);
-    expect(panelDestination.setIncludeBackups).toHaveBeenCalledWith(false);
+    expect(panelDestination.setIncludeBackups).toHaveBeenCalledWith("all");
     expect(panelDestination.setIncludeLogs).toHaveBeenCalledWith(true);
   });
 
   it("exports its choice with what it holds, from Export and from Enter", () => {
     const { panelControls } = show({
       target: OTHER,
-      panelDestination: destination({ includeBackups: false, includeLogs: true }),
+      panelDestination: destination({ includeBackups: "none", includeLogs: true }),
     });
     fireEvent.click(button(EXPORT));
     fireEvent.keyDown(screen.getByDisplayValue("trip copy"), { key: "Enter" });
     expect(panelControls.onStart).toHaveBeenCalledTimes(2);
     expect(panelControls.onStart).toHaveBeenCalledWith(OTHER, "/media/usb", "trip copy", {
-      backups: false,
+      backups: "none",
       logs: true,
     });
   });

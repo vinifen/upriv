@@ -65,39 +65,47 @@ describe("relocateInstallDirVault", () => {
     }
   });
 
-  it("moves a data folder beside the program, its backups, and the alias into user data", () => {
-    const { root, install, userData } = tree();
-    try {
-      dataFolder(install, "ok\n");
-      fs.mkdirSync(path.join(install, "upriv-backups", "notes"), { recursive: true });
-      fs.writeFileSync(path.join(install, "upriv-backups", "notes", "a.zip"), "zip");
-      const readme = fs.readFileSync(
-        path.resolve(__dirname, "../../../../crates/upriv-core/src/paths/UPRIV-FOLDER-README.md"),
-        "utf8",
-      );
-      fs.writeFileSync(path.join(install, "README.md"), readme);
-      fs.writeFileSync(path.join(install, ".upriv-data-folders.toml"), "status=active\n");
+  it.each(["LF", "CRLF"])(
+    "moves the data folder, backups, alias and %s README into user data",
+    (ending) => {
+      const { root, install, userData } = tree();
+      try {
+        dataFolder(install, "ok\n");
+        fs.mkdirSync(path.join(install, "upriv-backups", "notes"), { recursive: true });
+        fs.writeFileSync(path.join(install, "upriv-backups", "notes", "a.zip"), "zip");
+        const readme = fs
+          .readFileSync(
+            path.resolve(
+              __dirname,
+              "../../../../crates/upriv-core/src/paths/UPRIV-FOLDER-README.md",
+            ),
+            "utf8",
+          )
+          .replace(/\r?\n/g, ending === "CRLF" ? "\r\n" : "\n");
+        fs.writeFileSync(path.join(install, "README.md"), readme);
+        fs.writeFileSync(path.join(install, ".upriv-data-folders.toml"), "status=active\n");
 
-      const result = relocateInstallDirVault(install, userData);
+        const result = relocateInstallDirVault(install, userData);
 
-      expect(result).toEqual({ anchor: path.resolve(userData), notice: null, noticePath: null });
-      // User data is named Upriv: the data folder lands in it, never in Upriv/Upriv.
-      const moved = userData;
-      expect(fs.existsSync(path.join(userData, "Upriv"))).toBe(false);
-      expect(fs.readFileSync(path.join(moved, ".upriv", "settings.toml"), "utf8")).toBe("ok\n");
-      expect(fs.readFileSync(path.join(moved, "upriv-backups", "notes", "a.zip"), "utf8")).toBe(
-        "zip",
-      );
-      expect(fs.readFileSync(path.join(moved, "README.md"), "utf8")).toBe(readme);
-      expect(fs.existsSync(path.join(install, ".upriv"))).toBe(false);
-      expect(fs.existsSync(path.join(install, "upriv-backups"))).toBe(false);
-      expect(fs.readFileSync(path.join(userData, ".upriv-data-folders.toml"), "utf8")).toBe(
-        "status=active\n",
-      );
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
+        expect(result).toEqual({ anchor: path.resolve(userData), notice: null, noticePath: null });
+        // User data is named Upriv: the data folder lands in it, never in Upriv/Upriv.
+        const moved = userData;
+        expect(fs.existsSync(path.join(userData, "Upriv"))).toBe(false);
+        expect(fs.readFileSync(path.join(moved, ".upriv", "settings.toml"), "utf8")).toBe("ok\n");
+        expect(fs.readFileSync(path.join(moved, "upriv-backups", "notes", "a.zip"), "utf8")).toBe(
+          "zip",
+        );
+        expect(fs.readFileSync(path.join(moved, "README.md"), "utf8")).toBe(readme);
+        expect(fs.existsSync(path.join(install, ".upriv"))).toBe(false);
+        expect(fs.existsSync(path.join(install, "upriv-backups"))).toBe(false);
+        expect(fs.readFileSync(path.join(userData, ".upriv-data-folders.toml"), "utf8")).toBe(
+          "status=active\n",
+        );
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("moves the data folder of the program's Upriv folder and removes that folder once empty", () => {
     const { root, install, userData } = tree();

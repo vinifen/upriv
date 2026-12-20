@@ -187,13 +187,14 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
     sections: [
       {
         folder: "data",
-        kind: "data_folder",
+        kind: "default_path",
         path: `${MOCK_DATA_FOLDER_URI}/upriv-backups/${vaultId}`,
         device: null,
         status: "ok",
         entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
         deleting: [],
         tooNewCount: 0,
+        unreadableCount: 0,
       },
     ],
   };
@@ -457,7 +458,7 @@ export function createMobileMockServices(): AppServices {
         return { sevenZip: true };
       },
       async sweepUnfinished() {
-        return { needsReview: false, removedVaults: [] };
+        return { needsReview: false, removedVaults: [], unconfirmedBackups: [] };
       },
     },
 
@@ -632,7 +633,7 @@ export function createMobileMockServices(): AppServices {
           if (feature === "backups")
             runtimeSettings.backups.devices[id] ??= {
               system: "android",
-              selected: "data_folder",
+              selected: "default_path",
               next_number: 1,
               rows: [],
             };
@@ -734,7 +735,7 @@ export function createMobileMockServices(): AppServices {
         MOCK_BACKUPS[vaultId] = [entry, ...(MOCK_BACKUPS[vaultId] ?? [])];
         return { backup: { ...entry }, switches: [], outsideBackups: false };
       },
-      async exportTo(vaultId, keys, _folderLists, destDir) {
+      async exportTo(vaultId, keys, destDir) {
         const chosen = (MOCK_BACKUPS[vaultId] ?? []).filter((entry) => keys.includes(entry.key));
         return {
           path: `${destDir}/${backupExportFilename(chosen, vaultId, 1, keys.length)}`,

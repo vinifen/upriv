@@ -1,3 +1,4 @@
+import "./scripts/readme-digest.mjs";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({

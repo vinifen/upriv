@@ -21,6 +21,7 @@ export interface BackupListSection {
   /** The folder's reference, stable across reloads. */
   id: string;
   kind: BackupSectionKind;
+  inUse: boolean;
   /** The folder, as this device reaches it. */
   folder: string;
   /** The device that wrote there; `null` for the data folder. */
@@ -33,8 +34,9 @@ export interface BackupListSection {
   /** The zips whose delete started there and did not finish. */
   deleting: VaultBackupDeleting[];
   /** The zips there a newer Upriv wrote, which the section only counts. */
-  confirmFolder?: string;
   tooNewCount: number;
+  /** The zips there whose read failed, which the section only counts. */
+  unreadableCount: number;
 }
 
 /** How much of a section is selected, for its select-all box. */
@@ -43,16 +45,18 @@ export type BackupSectionSelection = "none" | "some" | "all";
 /**
  * The sections the window shows, in core's order: the data folder, the
  * folder in use, then the others. A folder shows while it holds a backup, a
- * zip whose delete did not finish, or one a newer Upriv wrote, or while it
- * cannot be reached, so it can be retried or forgotten.
+ * zip whose delete did not finish, one a newer Upriv wrote, or one whose read
+ * failed, or while it cannot be reached, so it can be retried or forgotten.
  */
 export function backupListSections(listing: VaultBackupListing): BackupListSection[] {
+  const defaultInUse = !listing.sections.some((section) => section.kind === "in_use");
   return listing.sections
     .filter(
       (section) =>
         section.entries.length > 0 ||
         section.deleting.length > 0 ||
         section.tooNewCount > 0 ||
+        section.unreadableCount > 0 ||
         section.status !== "ok",
     )
     .map((section) => {
@@ -66,14 +70,15 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
       return {
         id: section.folder,
         kind: section.kind,
+        inUse: section.kind === "in_use" || (defaultInUse && section.kind === "default_path"),
         folder: section.path,
         device: section.device,
         status: section.status,
         groups,
         keys: groups.flatMap((group) => group.keys),
         deleting: section.deleting,
-        ...(section.confirmFolder ? { confirmFolder: section.confirmFolder } : {}),
         tooNewCount: section.tooNewCount,
+        unreadableCount: section.unreadableCount,
       };
     });
 }

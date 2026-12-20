@@ -7,17 +7,21 @@ import type { DataFolderExportDestination } from "../dataFolderExportTypes";
 /**
  * The folder is a path the person types or picks. It stays while the vault
  * list is up, across exports and when the window closes. The name starts as
- * `upriv-<UTC stamp>` and starts over when asked. Include backups starts on,
+ * `upriv-<UTC stamp>` and starts over when asked. Include backups starts off,
  * Include logs off.
  */
 export function useDataFolderExportDestination(): DataFolderExportDestination {
   const { t } = useTranslation();
   const folder = useExportFolder(t("modal.data_folder_export.picker_title"));
   const [zipName, setZipName] = useState(() => dataFolderZipDefaultName(new Date()));
-  const [includeBackups, setIncludeBackups] = useState(true);
+  const [includeBackups, setIncludeBackups] =
+    useState<DataFolderExportDestination["includeBackups"]>("none");
   const [includeLogs, setIncludeLogs] = useState(false);
 
-  const resetZipName = useCallback(() => setZipName(dataFolderZipDefaultName(new Date())), []);
+  const resetZipName = useCallback(() => {
+    setZipName(dataFolderZipDefaultName(new Date()));
+    setIncludeBackups("none");
+  }, []);
 
   return {
     folder,

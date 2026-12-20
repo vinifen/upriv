@@ -59,7 +59,10 @@ pub fn display_name_to_vault_id(display_name: &str, existing_ids: &[String]) -> 
     let base = display_name_to_slug_base(display_name);
     let mut candidate = base.clone();
     let mut suffix = 2u32;
-    while existing_ids.iter().any(|id| id == &candidate) || !slug_id_is_valid(&candidate) {
+    while candidate == crate::folder_list::SHARED_BACKUPS_CONTAINER
+        || existing_ids.iter().any(|id| id == &candidate)
+        || !slug_id_is_valid(&candidate)
+    {
         let tail = format!("-{suffix}");
         let keep = VAULT_NAME_MAX_LEN.saturating_sub(tail.len()).max(1);
         let mut stem: String = base.chars().take(keep).collect();

@@ -1,3 +1,4 @@
+import { BackupScopeOptions } from "@/components/BackupScopeOptions";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import {
@@ -156,52 +157,7 @@ function ExportIncludeSwitches({ include, disabled, onChange }: ExportIncludeSwi
         disabled={disabled}
         onValueChange={(settings) => onChange({ ...include, settings })}
       />
-      <ExportFolderListsSwitch
-        value={include.settings && include.folderLists}
-        disabled={disabled || !include.settings}
-        onValueChange={(folderLists) => onChange({ ...include, folderLists })}
-      />
     </View>
-  );
-}
-
-interface ExportFolderListsSwitchProps {
-  value: boolean;
-  disabled: boolean;
-  onValueChange: (folderLists: boolean) => void;
-}
-
-/** Keep folder lists: the settings carry the vault's unlocked folder and backup lists. */
-function ExportFolderListsSwitch({ value, disabled, onValueChange }: ExportFolderListsSwitchProps) {
-  const { t } = useTranslation();
-  return (
-    <SwitchRow
-      label={t("vault.export.dialog.include_folder_lists")}
-      hint={t("vault.export.dialog.include_folder_lists_hint")}
-      value={value}
-      disabled={disabled}
-      onValueChange={onValueChange}
-    />
-  );
-}
-
-interface ExportBackupsSwitchProps {
-  value: boolean;
-  disabled: boolean;
-  onValueChange: (backups: boolean) => void;
-}
-
-/** Take the backups along: a store zip carries every backup of the vault. */
-function ExportBackupsSwitch({ value, disabled, onValueChange }: ExportBackupsSwitchProps) {
-  const { t } = useTranslation();
-  return (
-    <SwitchRow
-      label={t("vault.export.dialog.include_backups")}
-      hint={t("vault.export.dialog.include_backups_hint")}
-      value={value}
-      disabled={disabled}
-      onValueChange={onValueChange}
-    />
   );
 }
 
@@ -247,8 +203,8 @@ export function ExportVaultModal({
   const [passwords, setPasswords] = useState(NO_PASSWORDS);
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
-  const [storeFolderLists, setStoreFolderLists] = useState(false);
-  const [storeBackups, setStoreBackups] = useState(false);
+  const [backupsBlocked, setBackupsBlocked] = useState(false);
+  const [storeBackups, setStoreBackups] = useState<VaultExportInclude["backups"]>("none");
   const sevenZipPasswordRef = useRef<TextInput>(null);
   const archivePasswordRef = useRef<TextInput>(null);
   const archiveConfirmRef = useRef<TextInput>(null);
@@ -305,8 +261,7 @@ export function ExportVaultModal({
       setArchiveRevealSignal(0);
       cancelArchiveGen();
       setIncludes(DEFAULT_INCLUDES);
-      setStoreFolderLists(false);
-      setStoreBackups(false);
+      setStoreBackups("none");
       setSevenZipAvailable(false);
     }
     let cancelled = false;
@@ -376,7 +331,8 @@ export function ExportVaultModal({
       : (format === "seven_zip" ? sevenZipAvailable : plainAvailable) &&
         passwordPending(format) === null &&
         passwordError === null;
-  const ready = !exporting && !folder.picking && formatReady;
+  const ready =
+    !exporting && !folder.picking && formatReady && (format !== "store_zip" || !backupsBlocked);
 
   const confirm = () => {
     if (!ready) return;
@@ -393,7 +349,7 @@ export function ExportVaultModal({
           format === "store_zip"
             ? {
                 ...DEFAULT_VAULT_EXPORT_INCLUDE,
-                folderLists: storeFolderLists,
+
                 backups: storeBackups,
               }
             : includes[format],
@@ -618,15 +574,12 @@ export function ExportVaultModal({
                   <Text style={[typography.caption, { color: colors.onSurfaceVariant }]}>
                     {t("vault.export.dialog.zip_no_compression")}
                   </Text>
-                  <ExportFolderListsSwitch
-                    value={storeFolderLists}
+                  <BackupScopeOptions
+                    onBlocked={setBackupsBlocked}
+                    target={vaultId}
+                    scope={storeBackups}
                     disabled={exporting}
-                    onValueChange={setStoreFolderLists}
-                  />
-                  <ExportBackupsSwitch
-                    value={storeBackups}
-                    disabled={exporting}
-                    onValueChange={setStoreBackups}
+                    onChange={setStoreBackups}
                   />
                 </View>
               )

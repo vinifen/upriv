@@ -65,20 +65,14 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      expect(result.current.start("vault-a", KEYS, "/media/usb", false)).toBe(true);
+      expect(result.current.start("vault-a", KEYS, "/media/usb")).toBe(true);
     });
     expect(result.current.job).toMatchObject({
       vaultId: "vault-a",
       keys: KEYS,
       stoppingSince: null,
     });
-    expect(exportTo).toHaveBeenCalledWith(
-      "vault-a",
-      KEYS,
-      false,
-      "/media/usb",
-      result.current.job?.id,
-    );
+    expect(exportTo).toHaveBeenCalledWith("vault-a", KEYS, "/media/usb", result.current.job?.id);
 
     await act(async () => {
       run.resolve(WRITTEN);
@@ -102,7 +96,7 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      result.current.start("vault-a", KEYS, "/media/usb", false);
+      result.current.start("vault-a", KEYS, "/media/usb");
     });
     await waitFor(() => expect(result.current.job?.progress).toEqual(progress));
     await act(async () => {
@@ -120,10 +114,10 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      expect(result.current.start("vault-a", KEYS, "/media/usb", false)).toBe(true);
+      expect(result.current.start("vault-a", KEYS, "/media/usb")).toBe(true);
     });
     act(() => {
-      expect(result.current.start("vault-b", KEYS, "/media/usb", false)).toBe(false);
+      expect(result.current.start("vault-b", KEYS, "/media/usb")).toBe(false);
     });
     expect(exportTo).toHaveBeenCalledOnce();
     expect(result.current.job?.vaultId).toBe("vault-a");
@@ -137,7 +131,7 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      expect(result.current.start("vault-a", [], "/media/usb", false)).toBe(false);
+      expect(result.current.start("vault-a", [], "/media/usb")).toBe(false);
     });
     expect(exportTo).not.toHaveBeenCalled();
   });
@@ -150,7 +144,7 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      result.current.start("vault-a", KEYS, "/media/usb", false);
+      result.current.start("vault-a", KEYS, "/media/usb");
     });
     const id = result.current.job?.id;
     act(() => result.current.stop());
@@ -173,7 +167,7 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      result.current.start("vault-a", KEYS, "/media/usb", false);
+      result.current.start("vault-a", KEYS, "/media/usb");
     });
     const error = new Error("io_error");
     await act(async () => {
@@ -192,7 +186,7 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      result.current.start("vault-a", KEYS, "/media/usb", false);
+      result.current.start("vault-a", KEYS, "/media/usb");
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1_000);
@@ -220,7 +214,7 @@ describe("useBackupExportJob", () => {
     const { result } = renderHook(() => useBackupExportJob(service, runner, on));
 
     act(() => {
-      result.current.start("vault-a", KEYS, "/media/usb", false);
+      result.current.start("vault-a", KEYS, "/media/usb");
     });
     await act(async () => {
       await Promise.resolve();
