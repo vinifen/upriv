@@ -589,6 +589,9 @@ function CreateVaultPasswordStep({
                 : t("vault.create.password_scratch_intro")
               : t("vault.create.password_import_copy_intro")}
       </Text>
+      <Text style={[typography.bodyMuted, { color: colors.onErrorContainer }]}>
+        {t("vault.create.password_loss_warning")}
+      </Text>
       {needsArchivePassword ? (
         <>
           <FieldLabel>{t("vault.create.archive_password")}</FieldLabel>

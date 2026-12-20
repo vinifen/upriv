@@ -204,6 +204,7 @@
   "vault.create.name_help": "Avoid a name that spells out what is inside. The vault name is not encrypted — it appears in the vault list, in the vault folder name, and in backups and exports, so anyone unauthorized who opens Upriv or sees your files can read it without the password. A neutral or discreet name avoids giving away what the vault holds.",
   "vault.create.password_import_intro": "Enter the password of the .7z and test it. Then choose the vault's password: the same, or a new one.",
   "vault.create.password_import_copy_intro": "This import copies ciphertext as-is. It keeps the vault's password — no password is needed here.",
+  "vault.create.password_loss_warning": "Keep your vault password somewhere safe. If you lose it, it cannot be recovered.",
   "vault.create.password_scratch_intro": "Choose a new vault password.",
   "vault.create.password_files_intro": "This .zip has no archive password. Choose the password for the new vault.",
   "vault.create.password_wrap_intro": "Choose the password for the new vault.",

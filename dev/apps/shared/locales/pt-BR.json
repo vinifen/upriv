@@ -204,6 +204,7 @@
   "vault.create.name_help": "Evite um nome que deixe explícito o que há dentro. O nome do cofre não é criptografado — ele aparece na lista de cofres, no nome da pasta do cofre e nos backups e exportações, então qualquer pessoa sem autorização que abra o Upriv ou veja seus arquivos consegue lê-lo sem a senha. Um nome neutro ou discreto evita dar dicas sobre o conteúdo do cofre.",
   "vault.create.password_import_intro": "Digite a senha do .7z e teste. Depois escolha a senha do cofre: a mesma ou uma nova.",
   "vault.create.password_import_copy_intro": "Esta importação copia o texto cifrado como está. Ele mantém a senha do cofre — não é preciso informar senha aqui.",
+  "vault.create.password_loss_warning": "Guarde a senha do cofre em um local seguro. Se você a perder, será impossível recuperá-la.",
   "vault.create.password_scratch_intro": "Escolha uma senha nova para o cofre.",
   "vault.create.password_files_intro": "Este .zip não tem senha de arquivo. Escolha a senha do cofre novo.",
   "vault.create.password_wrap_intro": "Escolha a senha do cofre novo.",

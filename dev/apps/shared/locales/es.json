@@ -204,6 +204,7 @@
   "vault.create.name_help": "Evita un nombre que revele explícitamente lo que hay dentro. El nombre de la bóveda no está cifrado: aparece en la lista de bóvedas, en el nombre de la carpeta de la bóveda y en las copias y exportaciones, así que cualquiera sin autorización que abra Upriv o vea tus archivos puede leerlo sin la contraseña. Un nombre neutro o discreto evita dar pistas sobre el contenido de la bóveda.",
   "vault.create.password_import_intro": "Introduce la contraseña del .7z y pruébala. Después elige la contraseña de la bóveda: la misma u otra nueva.",
   "vault.create.password_import_copy_intro": "Esta importación copia el cifrado tal cual. Conserva la contraseña de la bóveda — aquí no hace falta contraseña.",
+  "vault.create.password_loss_warning": "Guarda la contraseña de la bóveda en un lugar seguro. Si la pierdes, será imposible recuperarla.",
   "vault.create.password_scratch_intro": "Elige una contraseña nueva para la bóveda.",
   "vault.create.password_files_intro": "Este .zip no tiene contraseña de archivo. Elige la contraseña de la bóveda nueva.",
   "vault.create.password_wrap_intro": "Elige la contraseña de la bóveda nueva.",
