@@ -23,6 +23,17 @@ pub fn move_backups(
     destination: &Path,
     job_id: &str,
 ) -> Result<()> {
+    move_with_sync(root, id, keys, destination, job_id, sync_dir)
+}
+
+pub(super) fn move_with_sync(
+    root: &DataFolder,
+    id: &str,
+    keys: &[String],
+    destination: &Path,
+    job_id: &str,
+    mut sync: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     Job::run(job_id, JobKind::BackupMove, Some(id), |job| {
         let mut unique = HashSet::new();
         let mut sources = Vec::new();
@@ -45,6 +56,13 @@ pub fn move_backups(
                     .find(|t| t.dir == destination)
                     .ok_or(UprivError::BackupUnavailable(FolderState::Refused))?;
                 let parsed = parse_backup_key(key)?;
+                let source_parent = src.parent().expect("located backup");
+                let source_dir = if parsed.saved {
+                    source_parent.parent().expect("saves folder")
+                } else {
+                    source_parent
+                };
+                check_backup_dirs(source_dir)?;
                 let out = if parsed.saved {
                     destination.join(SAVES_DIR)
                 } else {
@@ -69,22 +87,14 @@ pub fn move_backups(
                 if !status.is_ok() {
                     return Err(UprivError::BackupUnavailable(status));
                 }
-                // Check both tiers before creating a marker or enumerating
-                // names, even for a standard backup.
-                for dir in [destination, &destination.join(SAVES_DIR)] {
-                    match fs::entry_kind(dir) {
-                        Ok(fs::EntryKind::Dir) => (),
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                        Err(e) => return Err(e.into()),
-                        Ok(_) => return Err(UprivError::BackupUnavailable(FolderState::Refused)),
-                    }
-                }
-                fs::create_dir_all_private(&out)?;
-                if !fs::symlink_metadata(&out)?.is_dir()
-                    || !fs::symlink_metadata(destination)?.is_dir()
-                {
+                check_backup_dirs(destination)?;
+                let row = target.place.row_folder();
+                let base = row.as_deref().unwrap_or(root.root());
+                if !out.starts_with(base) {
                     return Err(UprivError::BackupUnavailable(FolderState::Refused));
                 }
+                fs::create_dir_all_private(&out)?;
+                check_backup_dirs(destination)?;
                 let source_id = PartialIdentity::capture(&src, &input)?;
                 let name = free_name(vault, id, destination, parsed.file)?;
                 let partial = out.join(format!("{name}.partial"));
@@ -115,9 +125,17 @@ pub fn move_backups(
                     if !proof.matches(&partial) || !source_id.matches(&src) {
                         return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
                     }
+                    check_backup_dirs(destination)?;
                     fs::rename_no_replace(&partial, &dest)?;
-                    sync_dir(&out)?;
-                    sync_dir(destination)?;
+                    // Each parent holds the name of its child. Include the
+                    // configured base even on retry: an earlier attempt may
+                    // have created directories without flushing their names.
+                    for dir in out.ancestors() {
+                        sync(dir)?;
+                        if dir == base {
+                            break;
+                        }
+                    }
                     update_vault_persistence(vault, id, |saved| {
                         for zip in &mut saved.backups_written {
                             if zip.pending.as_ref() == Some(&proof) {
@@ -128,8 +146,10 @@ pub fn move_backups(
                     if !proof.matches(&dest) || !source_id.matches(&src) {
                         return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
                     }
+                    check_backup_dirs(destination)?;
+                    check_backup_dirs(source_dir)?;
                     fs::remove_file(&src)?;
-                    sync_dir(src.parent().expect("located backup"))?;
+                    sync(source_parent)?;
                     update_vault_persistence(vault, id, |saved| {
                         saved
                             .backups_written

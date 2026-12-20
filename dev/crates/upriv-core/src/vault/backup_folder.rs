@@ -136,6 +136,10 @@ pub(super) fn check_target(
     let away_if_missing = !target.is_default_path() && wrote_here(vault_dir, &dir);
     let key = base.clone();
     within_limit(&key, "backup_target", limit, move || {
+        // A writable probe itself creates a file, so validate the chain first.
+        if super::backup::check_backup_dirs(&dir).is_err() {
+            return FolderState::Refused;
+        }
         if !base.host_is_dir() {
             return FolderState::Missing;
         }

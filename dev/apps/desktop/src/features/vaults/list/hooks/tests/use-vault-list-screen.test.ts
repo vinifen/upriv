@@ -28,7 +28,11 @@ const mocks = vi.hoisted(() => {
     listVaults: vi.fn<() => Promise<VaultListItem[]>>(),
     takenIds: () => [] as string[],
     getSettings: vi.fn(),
-    sweepUnfinished: vi.fn(async () => ({ needsReview: false, removedVaults: [] as string[] })),
+    sweepUnfinished: vi.fn(async () => ({
+      needsReview: false,
+      removedVaults: [] as string[],
+      unconfirmedBackups: [] as string[],
+    })),
     createVault: vi.fn(async (_input: unknown, _job: string) => ({})),
     importInto:
       vi.fn<
@@ -222,6 +226,19 @@ beforeEach(() => {
   mocks.lifecycleService.hurryClose.mockClear();
   mocks.createHooks.length = 0;
   mocks.publishRunningWork.mockClear();
+});
+
+it("shows both export and interrupted backup notices together", async () => {
+  mocks.vaultService.sweepUnfinished.mockResolvedValueOnce({
+    needsReview: true,
+    removedVaults: [],
+    unconfirmedBackups: ["notes"],
+  });
+  const { result } = await renderScreen([]);
+  await waitFor(() =>
+    expect(result.current.toast.toast?.message).toContain("toast.import_backups_review"),
+  );
+  expect(result.current.toast.toast?.message).toContain("toast.export_review");
 });
 
 describe("useVaultListScreen: every vault hidden", () => {

@@ -39,6 +39,7 @@ function dataFolder(
     status: "ok",
     entries,
     tooNewCount: 0,
+    unreadableCount: 0,
     deleting,
   };
 }
@@ -507,6 +508,7 @@ describe("buildVaultInfoSections", () => {
       entries: [entry("20260530120000-notes.zip", "2026-05-30T12:00:00.000Z", 5)],
       deleting: [],
       tooNewCount: 0,
+      unreadableCount: 0,
     };
     const sections = buildVaultInfoSections(
       snapshot({

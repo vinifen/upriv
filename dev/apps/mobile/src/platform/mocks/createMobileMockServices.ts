@@ -194,6 +194,7 @@ function mockBackupListing(vaultId: string): VaultBackupListing {
         entries: (MOCK_BACKUPS[vaultId] ?? []).map((entry) => ({ ...entry })),
         deleting: [],
         tooNewCount: 0,
+        unreadableCount: 0,
       },
     ],
   };
@@ -457,7 +458,7 @@ export function createMobileMockServices(): AppServices {
         return { sevenZip: true };
       },
       async sweepUnfinished() {
-        return { needsReview: false, removedVaults: [] };
+        return { needsReview: false, removedVaults: [], unconfirmedBackups: [] };
       },
     },
 

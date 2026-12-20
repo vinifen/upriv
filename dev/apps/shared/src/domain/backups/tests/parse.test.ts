@@ -45,6 +45,7 @@ describe("parseBackupListing", () => {
           status: "ok",
           entries: [],
           tooNewCount: 2,
+          unreadableCount: 1,
         },
       ],
     });
@@ -57,10 +58,13 @@ describe("parseBackupListing", () => {
       entries: [WIRE_ENTRY],
       deleting: [],
       tooNewCount: 0,
+      unreadableCount: 0,
     });
-    // The data folder names no device, and counts the zips a newer Upriv wrote.
+    // The data folder names no device, and counts the zips a newer Upriv
+    // wrote and those whose read failed.
     expect(listing.sections[1].device).toBeNull();
     expect(listing.sections[1].tooNewCount).toBe(2);
+    expect(listing.sections[1].unreadableCount).toBe(1);
   });
 
   it("keeps the zips whose delete did not finish apart, a mode it does not know read as keys", () => {

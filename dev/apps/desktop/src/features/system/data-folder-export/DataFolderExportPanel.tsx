@@ -1,5 +1,5 @@
 import { BackupScopeOptions } from "@/components/BackupScopeOptions";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { ExportFolderField } from "@/components/ExportFolderField";
 import { Icon } from "@/components/icons";
 import { SettingsField, settingsControlClass } from "@/components/settings";
@@ -46,7 +46,8 @@ export function DataFolderExportPanel({
   const { t } = useTranslation();
   const nameId = useId();
   const running = job !== null && job.target.row === target.row;
-  const ready = !blocked && dataFolderExportReady(controls, destination, target);
+  const [backupsBlocked, setBackupsBlocked] = useState(false);
+  const ready = !backupsBlocked && !blocked && dataFolderExportReady(controls, destination, target);
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
   const saved = written !== null && written.target.row === target.row ? written : null;
@@ -133,6 +134,7 @@ export function DataFolderExportPanel({
           </SettingsField>
           <ExportFolderField folder={destination.folder} />
           <BackupScopeOptions
+            onBlocked={setBackupsBlocked}
             target={target.row}
             whole
             scope={destination.includeBackups}

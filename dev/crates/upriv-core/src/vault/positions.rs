@@ -137,6 +137,32 @@ impl PositionsList {
     }
 }
 
+/// Keep the raw JSON within 1/32 of available RAM. Parsing also allocates
+/// a tree, strings and run vectors, and deletion needs room for its ranges.
+/// Unknown RAM or an unreliable length makes the list unusable.
+pub(super) fn read_bounded(
+    reader: impl Read,
+    declared: u64,
+    available: Option<u64>,
+) -> Option<Vec<u8>> {
+    if declared > available? / 32 {
+        return None;
+    }
+    // One extra byte detects an understated ZIP size and checks EOF/CRC.
+    let limit = declared + 1;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(usize::try_from(limit).ok()?).ok()?;
+    reader.take(limit).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 == declared).then_some(bytes)
+}
+
+fn read_list(store_dir: &Path) -> Option<Vec<u8>> {
+    let file = crate::paths::open_nofollow(&list_path(store_dir), crate::paths::NofollowMode::Read)
+        .ok()?;
+    let len = file.metadata().ok()?.len();
+    read_bounded(file, len, crate::sys_memory::mem_available_bytes())
+}
+
 /// The list `bytes` hold, when it counts for the index file whose hash is
 /// `index_hash`: the store's number, that hash, and every place it holds as
 /// [`Place::fits`] says. Anything else is no list, a list at another number
@@ -191,7 +217,7 @@ pub(crate) fn listed(store_dir: &Path, index_hash: Option<&str>) -> bool {
     let Some(hash) = index_hash else {
         return false;
     };
-    crate::host_fs::read(list_path(store_dir)).is_ok_and(|bytes| read_valid(&bytes, hash).is_some())
+    read_list(store_dir).is_some_and(|bytes| read_valid(&bytes, hash).is_some())
 }
 
 /// Take the list out of the store at `store_dir`, before an open or a job on
@@ -258,7 +284,7 @@ pub(crate) fn assert_lists(store_dir: &Path, index: &VaultIndex, overwrites: boo
 /// The list of the store at `store_dir`, when it counts for the index file
 /// beside it: what a delete with no key reads before it overwrites anything.
 pub(crate) fn read_in(store_dir: &Path) -> Option<PositionsList> {
-    let bytes = crate::host_fs::read(list_path(store_dir)).ok()?;
+    let bytes = read_list(store_dir)?;
     let index = crate::paths::open_nofollow(
         &store_dir.join(INDEX_DIR_NAME).join(INDEX_FILE_NAME),
         crate::paths::NofollowMode::Read,
@@ -270,6 +296,18 @@ pub(crate) fn read_in(store_dir: &Path) -> Option<PositionsList> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positions_need_known_ram_and_an_exact_length() {
+        let bytes = b"1234".as_slice();
+        assert_eq!(read_bounded(bytes, 4, Some(128)).unwrap(), bytes);
+        assert!(read_bounded(bytes, 4, Some(127)).is_none());
+        assert!(read_bounded(bytes, 4, None).is_none());
+        assert!(read_bounded(bytes, 5, Some(1024)).is_none());
+        let mut long = b"123456789".as_slice();
+        assert!(read_bounded(&mut long, 4, Some(1024)).is_none());
+        assert_eq!(long, b"6789");
+    }
 
     /// A list counts only at the store's number, beside the index file it was
     /// written for.

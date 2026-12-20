@@ -1611,6 +1611,7 @@ pub(super) fn vault_unfinished_sweep(_params: Value) -> RpcResponse {
         Ok(swept) => ok(json!({
             "needsReview": swept.needs_review,
             "removedVaults": swept.removed_vaults,
+            "unconfirmedBackups": swept.unconfirmed_backups,
         })),
         Err(error) => map_core_err(error),
     }

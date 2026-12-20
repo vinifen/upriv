@@ -42,17 +42,14 @@ const BACKUPS_CONTAINER = "upriv-backups";
 /** What the data folder holds and how to move it, beside `.upriv`. */
 const README = "README.md";
 
-// The migration runs before core starts. The test checks this digest against
-// core's UPRIV-FOLDER-README.md, including every translation.
+// Only move the README shipped by core. A missing digest leaves the file in place.
 function isUprivReadme(file: string): boolean {
   try {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > 64 * 1024) return false;
     const text = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
-    return (
-      createHash("sha256").update(text).digest("hex") ===
-      "a4be074df18766d15dd0ef4649abbd6d11d60a3de60de9a1d232645c05af1247"
-    );
+    const expected = fs.readFileSync(path.join(__dirname, "../dist/readme.sha256"), "utf8");
+    return createHash("sha256").update(text).digest("hex") === expected;
   } catch {
     return false;
   }

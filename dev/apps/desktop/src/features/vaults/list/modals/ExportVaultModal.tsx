@@ -205,6 +205,7 @@ export function ExportVaultModal({
   const [archiveFields, setArchiveFields] = useState(DEFAULT_SEVEN_ZIP_PASSWORD_FIELDS);
   const [archiveRevealSignal, setArchiveRevealSignal] = useState(0);
   const [includes, setIncludes] = useState(DEFAULT_INCLUDES);
+  const [backupsBlocked, setBackupsBlocked] = useState(false);
   const [storeBackups, setStoreBackups] = useState<VaultExportInclude["backups"]>("none");
   const [sevenZipAvailable, setSevenZipAvailable] = useState(false);
   const exporting = running !== null;
@@ -318,7 +319,8 @@ export function ExportVaultModal({
       : (format !== "seven_zip" || sevenZipAvailable) &&
         passwordPending(format) === null &&
         passwordError === null;
-  const ready = !exporting && !folder.picking && formatReady;
+  const ready =
+    !exporting && !folder.picking && formatReady && (format !== "store_zip" || !backupsBlocked);
 
   const confirm = () => {
     if (!ready) return;
@@ -553,6 +555,7 @@ export function ExportVaultModal({
                     {t("vault.export.dialog.zip_no_compression")}
                   </p>
                   <BackupScopeOptions
+                    onBlocked={setBackupsBlocked}
                     target={vaultId}
                     scope={storeBackups}
                     disabled={exporting}

@@ -160,6 +160,9 @@ pub struct BackupSection {
     pub deleting: Vec<BackupDeletingEntry>,
     /// The zips there a newer Upriv wrote: never listed, never rotated.
     pub too_new_count: usize,
+    /// The zips there whose read failed (an I/O or permission error): never
+    /// listed, and an export of this folder waits until they read.
+    pub unreadable_count: usize,
 }
 
 /// A zip whose delete started and did not finish: set aside as
@@ -540,6 +543,9 @@ fn locate_backup(root: &DataFolder, vault_id: &str, key: &str) -> Result<(PathBu
         return Err(UprivError::VaultPathNotFound(key.into()));
     }
     let dir = key_dir(root, vault_id, &vault_dir, saved.as_ref(), parsed.folder)?;
+    if !check_backup_path(&dir, parsed.saved)? {
+        return Err(UprivError::VaultPathNotFound(key.into()));
+    }
     let dir = if parsed.saved {
         dir.join(SAVES_DIR)
     } else {
@@ -549,7 +555,7 @@ fn locate_backup(root: &DataFolder, vault_id: &str, key: &str) -> Result<(PathBu
     let is_file =
         crate::host_fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().host_is_file());
     let meta = if is_file {
-        backup_zip_meta(&path).ok().flatten()
+        backup_zip_meta(&path)?
     } else {
         None
     };
@@ -602,12 +608,35 @@ pub fn backup_listing(root: &DataFolder, vault_id: &str) -> Result<BackupListing
     scoped_listing(root, vault_id, super::BackupScope::All, true)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ExportAvailability {
+    Ready,
+    Skippable,
+    Refused,
+    TooNew,
+}
+
+impl BackupSection {
+    fn export_availability(&self) -> ExportAvailability {
+        if self.too_new_count > 0 {
+            ExportAvailability::TooNew
+        } else if self.status == FolderState::Refused || self.unreadable_count > 0 {
+            ExportAvailability::Refused
+        } else if self.status.is_ok() || !self.entries.is_empty() {
+            ExportAvailability::Ready
+        } else {
+            ExportAvailability::Skippable
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct BackupPreview {
     vault: String,
     path: PathBuf,
     active: bool,
-    available: bool,
+    availability: ExportAvailability,
     count: usize,
     bytes: u64,
 }
@@ -623,10 +652,10 @@ pub fn backup_preview(root: &DataFolder, id: &str) -> Result<Vec<BackupPreview>>
         .into_iter()
         .map(|s| BackupPreview {
             vault: id.to_owned(),
+            availability: s.export_availability(),
             path: s.path,
             active: s.kind == SectionKind::InUse
                 || (default_active && s.kind == SectionKind::DefaultPath),
-            available: (s.status.is_ok() || !s.entries.is_empty()) && s.too_new_count == 0,
             count: s.entries.len(),
             bytes: s.entries.iter().map(|e| e.size_bytes).sum(),
         })
@@ -969,6 +998,7 @@ fn section(
 ) -> BackupSection {
     let mut entries = Vec::new();
     let mut too_new_count = 0;
+    let mut unreadable_count = 0;
     let mut status = status;
     let readable = matches!(
         status,
@@ -979,19 +1009,23 @@ fn section(
     );
     if readable {
         for saved in [true, false] {
-            let at = if saved {
-                dir.join(SAVES_DIR)
-            } else {
-                dir.to_path_buf()
-            };
-            let listed =
-                collect_backup_dir(&at, &folder, saved, vault, &mut entries, &mut too_new_count);
+            let listed = collect_backup_dir(
+                dir,
+                &folder,
+                saved,
+                vault,
+                &mut entries,
+                &mut too_new_count,
+                &mut unreadable_count,
+            );
             if listed.is_err() {
                 status = FolderState::Refused;
                 log_event(LogLevel::Warn, "backup_folder_list_failed", &[]);
             }
         }
     }
+    // An incomplete listing is not evidence that a recorded file is gone.
+    let readable = readable && status != FolderState::Refused;
     if readable {
         records.retain(|record| {
             if replaced_before_delete(dir, record) {
@@ -1021,6 +1055,7 @@ fn section(
         entries,
         deleting,
         too_new_count,
+        unreadable_count,
     }
 }
 
@@ -1028,7 +1063,9 @@ fn section(
 /// once, for its `upriv-backup.json` and its header, which also checks its unlock
 /// effort and password generation against the vault. A zip whose
 /// `upriv-backup.json` a newer Upriv wrote is counted in `too_new`, whatever vault
-/// it holds: this Upriv reads no further.
+/// it holds: this Upriv reads no further. A zip whose read fails is counted
+/// in `unreadable`, and its siblings are still listed. `Err` only when the
+/// folder itself does not read, or a folder above it is a link.
 fn collect_backup_dir(
     dir: &Path,
     folder: &str,
@@ -1036,16 +1073,19 @@ fn collect_backup_dir(
     vault: ZipsOf,
     out: &mut Vec<BackupEntry>,
     too_new: &mut usize,
+    unreadable: &mut usize,
 ) -> Result<()> {
-    match crate::host_fs::symlink_metadata(dir) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-        Ok(meta) if !meta.is_dir() => {
-            return Err(UprivError::BackupUnavailable(FolderState::Refused))
-        }
-        Ok(_) => {}
+    if !check_backup_path(dir, saved)? {
+        return Ok(());
     }
-    for entry in crate::host_fs::read_dir(dir)? {
+    let at = if saved {
+        dir.join(SAVES_DIR)
+    } else {
+        dir.to_owned()
+    };
+    // A zip removed since the folder was read holds no backup.
+    let failed = |error: &std::io::Error| usize::from(error.kind() != std::io::ErrorKind::NotFound);
+    for entry in crate::host_fs::read_dir(at)? {
         let entry = entry?;
         let Some(file_name) = entry
             .file_name()
@@ -1055,27 +1095,40 @@ fn collect_backup_dir(
         else {
             continue;
         };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if !kind.host_is_file() {
-            continue;
+        match entry.file_type() {
+            Ok(kind) if kind.host_is_file() => {}
+            Ok(_) => continue,
+            Err(error) => {
+                *unreadable += failed(&error);
+                continue;
+            }
         }
         let path = entry.path();
         let meta = match backup_zip_meta(&path) {
             Ok(Some(meta)) => meta,
+            Ok(None) => continue,
             Err(UprivError::FileTooNew { .. }) => {
                 *too_new += 1;
                 continue;
             }
-            Ok(None) | Err(_) => continue,
+            Err(_) => {
+                *unreadable += 1;
+                continue;
+            }
         };
         if !vault.holds(meta.header.as_ref()) {
             continue;
         }
         let size = match entry.known_len() {
-            Some(len) => len,
-            None => entry.metadata()?.len(),
+            Some(len) => Ok(len),
+            None => entry.metadata().map(|meta| meta.len()),
+        };
+        let size = match size {
+            Ok(len) => len,
+            Err(error) => {
+                *unreadable += failed(&error);
+                continue;
+            }
         };
         out.push(backup_entry(
             folder, saved, file_name, meta, size, path, vault,
@@ -1138,7 +1191,9 @@ impl ZipMeta {
 /// When the zip at `path` was written, its header, and its vault folder;
 /// `None` when it is no backup: it holds no store, or its
 /// `upriv-backup.json` does not read. A zip that does not read is the error
-/// of its read, and one a newer Upriv wrote is `FileTooNew`.
+/// of its read, and one a newer Upriv wrote is `FileTooNew`. A header that
+/// does not read (a delete overwrote it, or it is damaged) is no header: the
+/// zip is still a backup ([`ZipsOf::holds`]).
 fn backup_zip_meta(path: &Path) -> BackupRead<ZipMeta> {
     let Some(OpenedBackup {
         mut archive,
@@ -1214,6 +1269,8 @@ fn forget_zips_gone(
                 && sections.iter().any(|section| {
                     section.folder == written.folder
                         && section.status == FolderState::Ok
+                        // A zip whose read failed may be the one recorded.
+                        && section.unreadable_count == 0
                         && section.path.host_is_dir()
                         && !section
                             .entries
@@ -1990,7 +2047,9 @@ fn write_backup_zip(
     } else {
         backups.to_path_buf()
     };
+    check_backup_dirs(backups)?;
     crate::host_fs::create_dir_all_private(&dir)?;
+    check_backup_dirs(backups)?;
     // One stamp across both folders, so a save never shares a name with a backup.
     let listed = listed_stamps(vault_dir);
     let stamp = unused_backup_stamp(backups, &listed, utc_filename_stamp())?;
@@ -3203,23 +3262,42 @@ impl OutsideZips {
 }
 
 /// A no-follow open of a zip protects only its last component. Check each
-/// directory below the selected data folder before listing or erasing.
-fn check_backup_dirs(dir: &Path) -> Result<()> {
-    let saves = dir.join(SAVES_DIR);
-    for path in [dir.parent().expect("backup container"), dir, &saves] {
-        match crate::host_fs::entry_kind(path) {
-            Ok(crate::host_fs::EntryKind::Dir) => {}
-            Ok(_) => {
-                return Err(UprivError::VaultStoreInvalid {
-                    path: path.to_owned(),
-                    detail: "expected a real backup directory".into(),
-                })
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+/// managed directory before probing, writing or erasing backups.
+pub(super) fn check_backup_dirs(dir: &Path) -> Result<()> {
+    check_backup_path(dir, true).map(|_| ())
+}
+
+/// Check the managed components in order. A missing tier is empty on read
+/// and may be created on write. A link or an I/O error stops the operation.
+fn check_backup_path(dir: &Path, saved: bool) -> Result<bool> {
+    let saves = saved.then(|| dir.join(SAVES_DIR));
+    // A vault-specific row can point directly at its own backup directory.
+    let container = dir.parent().filter(|parent| {
+        crate::folder_list::names_folder(parent, crate::folder_list::SHARED_BACKUPS_CONTAINER)
+    });
+    for path in container.into_iter().chain([dir]).chain(saves.as_deref()) {
+        let invalid = || UprivError::VaultStoreInvalid {
+            path: path.to_owned(),
+            detail: "expected a real backup directory".into(),
+        };
+        #[cfg(windows)]
+        let kind = crate::host_fs::symlink_metadata(path).map(|meta| {
+            use std::os::windows::fs::MetadataExt;
+            meta.is_dir()
+                && meta.file_attributes() & crate::host_fs::WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT
+                    == 0
+        });
+        #[cfg(not(windows))]
+        let kind = crate::host_fs::entry_kind(path)
+            .map(|kind| matches!(kind, crate::host_fs::EntryKind::Dir));
+        match kind {
+            Ok(true) => {}
+            Ok(false) => return Err(invalid()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// A vault's backups in the data folder's `upriv-backups/<id>/` and its
@@ -3569,13 +3647,15 @@ pub(super) fn carry_backups(
     };
     let listed = scoped_listing(root, vault_id, scope, false)?;
     for section in &listed.sections {
-        if section.too_new_count > 0 {
-            return Err(UprivError::BackupUnavailable(FolderState::Refused));
-        }
-        if section.status == FolderState::Refused
-            || (!section.status.is_ok() && section.entries.is_empty() && !partial)
-        {
-            return Err(UprivError::BackupUnavailable(section.status));
+        match section.export_availability() {
+            ExportAvailability::Ready => {}
+            ExportAvailability::Skippable if partial => {}
+            ExportAvailability::Skippable => {
+                return Err(UprivError::BackupUnavailable(section.status))
+            }
+            ExportAvailability::Refused | ExportAvailability::TooNew => {
+                return Err(UprivError::BackupUnavailable(FolderState::Refused));
+            }
         }
     }
     let vault_dir = root.vault_dir(vault_id)?;
@@ -5393,11 +5473,7 @@ mode = "encrypted"
         );
     }
 
-    #[test]
-    fn an_app_row_keeps_each_vault_in_its_own_folder() {
-        let drive = tempfile::tempdir().unwrap();
-        let (_tmp, root) = data_folder_with(&[]);
-        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+    fn select_app_backup_row(root: &DataFolder, path: &Path) {
         crate::config::update_app_settings(root.root(), |settings| {
             let device = this_device();
             settings.backups.devices.0.insert(
@@ -5406,7 +5482,7 @@ mode = "encrypted"
                     rows: vec![crate::folder_list::Row {
                         number: 1,
                         name: String::new(),
-                        path: drive.path().display().to_string(),
+                        path: path.display().to_string(),
                     }],
                     selected: Selection::Row(1),
                     next_number: 2,
@@ -5415,6 +5491,61 @@ mode = "encrypted"
             );
         })
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_backup_container_refuses_move_and_import() {
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        let written = close_backup(&root);
+        let original = std::fs::read(&written.path).unwrap();
+        let key = list_backups(&root, "notes").unwrap().remove(0).key;
+        let out = tempfile::tempdir().unwrap();
+        let zip = crate::vault::export_store_zip(
+            &root,
+            "notes",
+            crate::StoreExportInclude {
+                backups: crate::BackupScope::All,
+            },
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let container = drive.path().join("upriv-backups");
+        std::os::unix::fs::symlink(elsewhere.path(), &container).unwrap();
+        select_app_backup_row(&root, drive.path());
+        let target = container.join("notes");
+        assert!(backup_destinations(&root, "notes")
+            .unwrap()
+            .contains(&target));
+        assert!(matches!(
+            move_backups(&root, "notes", &[key], &target, &test_job_id()),
+            Err(UprivError::BackupUnavailable(FolderState::Refused))
+        ));
+        assert_eq!(std::fs::read(&written.path).unwrap(), original);
+        assert!(matches!(
+            crate::vault::import_store_from_archive_path(
+                &root,
+                sample_config("copy", "Copy"),
+                zip.path.to_str().unwrap(),
+                true,
+                &test_job_id()
+            ),
+            Err(UprivError::BackupUnavailable(FolderState::Refused))
+        ));
+        assert!(!root.vault_dir("copy").unwrap().host_exists());
+        assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_app_row_keeps_each_vault_in_its_own_folder() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = data_folder_with(&[]);
+        create_vault(&root, sample_config("notes", "Notes"), PASSWORD, FAST_KDF).unwrap();
+        select_app_backup_row(&root, drive.path());
         let written = close_backup(&root);
         assert_eq!(
             written.path.parent().unwrap(),
@@ -6141,6 +6272,7 @@ mode = "encrypted"
             .find(|section| Some(section.path.as_path()) == newer.path.parent())
             .unwrap();
         assert_eq!(section.too_new_count, 1);
+        assert_eq!(section.export_availability(), ExportAvailability::TooNew);
         assert_eq!(section.entries.len(), 2);
         assert!(section.entries.iter().all(|entry| entry.path != newer.path));
     }
@@ -6812,6 +6944,58 @@ mode = "encrypted"
     }
 
     #[test]
+    fn interrupted_external_import_reports_only_unconfirmed_saves_once() {
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        close_backup(&root);
+        let out = tempfile::tempdir().unwrap();
+        let zip = crate::vault::export_store_zip(
+            &root,
+            "notes",
+            crate::StoreExportInclude {
+                backups: crate::BackupScope::All,
+            },
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        let mut config = sample_config("copy", "Copy");
+        backup_rows(&mut config, &[drive.path()]);
+        crate::vault::import_store_from_archive_path(
+            &root,
+            config,
+            zip.path.to_str().unwrap(),
+            true,
+            &test_job_id(),
+        )
+        .unwrap();
+        let vault = root.vault_dir("copy").unwrap();
+        let backup = list_backups(&root, "copy").unwrap().remove(0).path;
+        let sweep = || {
+            super::super::unfinished::record_import(&root, "copy", &vault).unwrap();
+            crate::vault::sweep_unfinished(&root)
+                .unwrap()
+                .unconfirmed_backups
+        };
+        assert!(sweep().is_empty());
+        let away = drive.path().join("away");
+        let dir = backup.parent().unwrap().parent().unwrap();
+        std::fs::rename(dir, &away).unwrap();
+        assert_eq!(sweep(), ["copy"]);
+        assert!(!dir.exists());
+        assert!(crate::vault::sweep_unfinished(&root)
+            .unwrap()
+            .unconfirmed_backups
+            .is_empty());
+        std::fs::rename(&away, dir).unwrap();
+        std::fs::write(&backup, b"unrelated").unwrap();
+        assert_eq!(sweep(), ["copy"]);
+        assert_eq!(std::fs::read(&backup).unwrap(), b"unrelated");
+        crate::vault::open_vault(&root, "copy", PASSWORD).unwrap();
+        crate::vault::close_vault(&root, "copy").unwrap();
+    }
+
+    #[test]
     fn an_offline_import_destination_never_falls_back_to_default() {
         let (_tmp, root) = vault_with_rows(&[], 5);
         close_backup(&root);
@@ -6840,6 +7024,157 @@ mode = "encrypted"
         ));
         assert!(!root.backups_dir("copy").unwrap().host_exists());
         assert!(!root.vault_dir("copy").unwrap().host_exists());
+    }
+
+    #[test]
+    fn moving_a_save_keeps_the_original_if_the_destination_parent_flush_fails() {
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let save = list_backups(&root, "notes").unwrap().remove(0);
+        let original = crate::host_fs::read(&save.path).unwrap();
+        let drive = tempfile::tempdir().unwrap();
+        select_app_backup_row(&root, drive.path());
+        let container = drive.path().join("upriv-backups");
+        let target = container.join("notes");
+        let saves = target.join(SAVES_DIR);
+        let mut flushed = Vec::new();
+        let result = movement::move_with_sync(
+            &root,
+            "notes",
+            &[save.key],
+            &target,
+            &test_job_id(),
+            |dir| {
+                flushed.push(dir.to_owned());
+                if dir == drive.path() {
+                    return Err(std::io::Error::from(std::io::ErrorKind::Other).into());
+                }
+                sync_dir(dir)
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            flushed,
+            [saves.clone(), target, container, drive.path().to_owned()]
+        );
+        assert_eq!(crate::host_fs::read(&save.path).unwrap(), original);
+        assert_eq!(
+            crate::host_fs::read(saves.join(save.file_name)).unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn moving_to_default_flushes_the_data_folder_before_the_source() {
+        let drive = tempfile::tempdir().unwrap();
+        let (_tmp, root) = vault_with_rows(&[drive.path()], 5);
+        let source = close_backup(&root).path;
+        let target = data_folder(&root);
+        let key = list_backups(&root, "notes").unwrap().remove(0).key;
+        let mut flushed = Vec::new();
+        movement::move_with_sync(&root, "notes", &[key], &target, &test_job_id(), |dir| {
+            flushed.push(dir.to_owned());
+            if dir == root.root() {
+                assert!(source.host_exists());
+            }
+            sync_dir(dir)
+        })
+        .unwrap();
+        assert_eq!(
+            flushed,
+            [
+                target,
+                root.backups_container(),
+                root.root().to_owned(),
+                source.parent().unwrap().to_owned()
+            ]
+        );
+        assert!(!source.host_exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_container_hides_backups_and_refuses_a_previously_listed_key() {
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        close_backup(&root);
+        save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let entries = list_backups(&root, "notes").unwrap();
+        assert_eq!(entries.len(), 2);
+        let container = root.backups_container();
+        let other = root.root().join("elsewhere");
+        std::fs::rename(&container, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &container).unwrap();
+        assert!(list_backups(&root, "notes").unwrap().is_empty());
+        for entry in entries {
+            assert!(locate_backup_zip(&root, "notes", &entry.key).is_err());
+        }
+        assert!(matches!(
+            carry_backups(&root, "notes", crate::BackupScope::AvailableAll),
+            Err(UprivError::BackupUnavailable(FolderState::Refused))
+        ));
+        std::fs::remove_file(&container).unwrap();
+        std::fs::rename(other, container).unwrap();
+        assert_eq!(list_backups(&root, "notes").unwrap().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_unreadable_zip_blocks_export_without_forgetting_the_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        let first = close_backup(&root);
+        save_backup_now(&root, "notes", &test_job_id()).unwrap();
+        let dir = first.path.parent().unwrap();
+        std::fs::write(dir.join("unrelated.zip"), b"not a backup").unwrap();
+        std::fs::set_permissions(&first.path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // The folder still answers: its readable backup stays listed, and the
+        // window counts the one that did not read.
+        let listing = backup_listing(&root, "notes").unwrap();
+        assert_eq!(listing.sections[0].status, FolderState::Ok);
+        assert_eq!(listing.sections[0].unreadable_count, 1);
+        assert_eq!(listing.sections[0].entries.len(), 1);
+        let preview = backup_preview(&root, "notes").unwrap();
+        assert_eq!(preview[0].availability, ExportAvailability::Refused);
+        for scope in [crate::BackupScope::All, crate::BackupScope::AvailableAll] {
+            assert!(matches!(
+                carry_backups(&root, "notes", scope),
+                Err(UprivError::BackupUnavailable(FolderState::Refused))
+            ));
+        }
+        let saved = load_vault_persistence(root.vault_dir("notes").unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.backups_written.len(), 2);
+        std::fs::set_permissions(&first.path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (_guard, items) = carry_backups(&root, "notes", crate::BackupScope::All).unwrap();
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn a_partial_listing_blocks_both_preview_and_export_even_with_consent() {
+        let (_tmp, root) = vault_with_rows(&[], 5);
+        let backup = close_backup(&root);
+        let dir = backup.path.parent().unwrap();
+        let saves = dir.join(SAVES_DIR);
+        if saves.exists() {
+            std::fs::remove_dir(&saves).unwrap();
+        }
+        std::fs::write(&saves, b"not a directory").unwrap();
+        let preview = backup_preview(&root, "notes").unwrap();
+        let row = preview.iter().find(|row| row.path == dir).unwrap();
+        assert_eq!(row.count, 1);
+        assert_eq!(row.availability, ExportAvailability::Refused);
+        for scope in [crate::BackupScope::All, crate::BackupScope::AvailableAll] {
+            assert!(matches!(
+                carry_backups(&root, "notes", scope),
+                Err(UprivError::BackupUnavailable(FolderState::Refused))
+            ));
+        }
+        std::fs::remove_file(&saves).unwrap();
+        assert!(carry_backups(&root, "notes", crate::BackupScope::All).is_ok());
     }
 
     #[test]

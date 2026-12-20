@@ -232,17 +232,18 @@ pub struct SweepOutcome {
     /// The vaults whose create or store copy never finished that it deleted,
     /// by id.
     pub removed_vaults: Vec<String>,
+    /// Interrupted imports whose backup publication could not be confirmed.
+    pub unconfirmed_backups: Vec<String>,
 }
 
 /// Clear what a crash left: delete each vault whose create or store copy
 /// never finished, then remove each unfinished file this computer recorded.
 /// Whatever cannot be removed keeps its record for the next launch.
 pub fn sweep_unfinished(root: &DataFolder) -> Result<SweepOutcome> {
-    let removed_vaults = sweep_unfinished_vaults(root)?;
-    Ok(SweepOutcome {
-        needs_review: sweep_files(root)?,
-        removed_vaults,
-    })
+    let mut outcome = SweepOutcome::default();
+    sweep_unfinished_vaults(root, &mut outcome)?;
+    outcome.needs_review = sweep_files(root)?;
+    Ok(outcome)
 }
 
 /// Each vault whose create or store copy a crash on this device cut off holds
@@ -250,8 +251,7 @@ pub fn sweep_unfinished(root: &DataFolder) -> Result<SweepOutcome> {
 /// matching creating marker and has neither `persistence.json` nor backups. A
 /// vault an import was filling has its own `[importing]` mark instead and
 /// stays, in recovery, for the person.
-fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
-    let mut removed = Vec::new();
+fn sweep_unfinished_vaults(root: &DataFolder, outcome: &mut SweepOutcome) -> Result<()> {
     for record in unfinished_creates_here(root)? {
         let vault_id = record.vault_id;
         let vault_dir = root.vault_dir(&vault_id)?;
@@ -270,12 +270,18 @@ fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
             // Persistence commits the store. A crash may still have left
             // the backups beside their destination, or their marker inside it.
             if super::carried_backups::recover_staged(root, &vault_id, &record.token).is_err() {
+                outcome.unconfirmed_backups.push(vault_id.clone());
                 log_event(
                     LogLevel::Warn,
                     "vault_import_unfinished_recovery_failed",
                     &fields,
                 );
                 continue;
+            }
+            if vault_has_persistence(&vault_dir)
+                && !super::carried_backups::external_saves_confirmed(root, &vault_id, &vault_dir)
+            {
+                outcome.unconfirmed_backups.push(vault_id.clone());
             }
         }
         if !vault_dir.host_exists() {
@@ -298,7 +304,7 @@ fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
         match delete_failed_import(root, &vault_id) {
             Ok(()) => {
                 log_event(LogLevel::Info, "vault_import_unfinished_removed", &fields);
-                removed.push(vault_id);
+                outcome.removed_vaults.push(vault_id);
             }
             Err(_) => log_event(
                 LogLevel::Warn,
@@ -307,7 +313,7 @@ fn sweep_unfinished_vaults(root: &DataFolder) -> Result<Vec<String>> {
             ),
         }
     }
-    Ok(removed)
+    Ok(())
 }
 
 fn sweep_files(root: &DataFolder) -> Result<bool> {

@@ -532,7 +532,7 @@ describe("the phone's exports", () => {
   });
 
   it("reports unverified partials without mounting a picked tree", async () => {
-    const result = { needsReview: true, removedVaults: ["notes"] };
+    const result = { needsReview: true, removedVaults: ["notes"], unconfirmedBackups: ["copy"] };
     rpc.rpcVaultUnfinishedSweep.mockResolvedValueOnce(result);
     const { vault } = await services();
     await expect(vault.sweepUnfinished()).resolves.toEqual(result);

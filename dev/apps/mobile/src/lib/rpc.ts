@@ -992,12 +992,17 @@ export async function rpcVaultExportToFolder(
 export async function rpcVaultUnfinishedSweep(): Promise<{
   needsReview: boolean;
   removedVaults: string[];
+  unconfirmedBackups: string[];
 }> {
   const raw = await nativeInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNFINISHED_SWEEP, {});
   const record = requireRecord(raw, "vault_unfinished_sweep");
   const strings = (value: unknown) =>
     (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string");
-  return { needsReview: record.needsReview === true, removedVaults: strings(record.removedVaults) };
+  return {
+    needsReview: record.needsReview === true,
+    removedVaults: strings(record.removedVaults),
+    unconfirmedBackups: strings(record.unconfirmedBackups),
+  };
 }
 
 /** Each import runs as the job `job`; a stop removes the vault it was making. */

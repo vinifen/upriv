@@ -51,7 +51,11 @@ export interface LiveVaultRpc {
     job: string,
   ) => Promise<VaultExportResult>;
   exportCapabilities?: () => Promise<{ sevenZip: boolean }>;
-  sweepUnfinished?: () => Promise<{ needsReview: boolean; removedVaults: string[] }>;
+  sweepUnfinished?: () => Promise<{
+    needsReview: boolean;
+    removedVaults: string[];
+    unconfirmedBackups: string[];
+  }>;
   importZip?: (input: CreateVaultInput, job: string) => Promise<VaultListItem>;
   import7z?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
   importFilesZip?: (input: CreateVaultInput, job: string) => Promise<CreatedVault>;
@@ -182,6 +186,6 @@ export function createLiveVaultService(rpc: LiveVaultRpc): VaultService {
     sweepUnfinished: () =>
       rpc.sweepUnfinished
         ? rpc.sweepUnfinished()
-        : Promise.resolve({ needsReview: false, removedVaults: [] }),
+        : Promise.resolve({ needsReview: false, removedVaults: [], unconfirmedBackups: [] }),
   };
 }

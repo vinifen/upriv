@@ -933,6 +933,13 @@ function BackupSection({
             : t("modal.backup.too_new", { count: section.tooNewCount })}
         </p>
       ) : null}
+      {section.unreadableCount > 0 ? (
+        <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
+          {section.unreadableCount === 1
+            ? t("modal.backup.unreadable_one")
+            : t("modal.backup.unreadable", { count: section.unreadableCount })}
+        </p>
+      ) : null}
       {reachable ? null : (
         <div className="mt-2 rounded-lg border border-outline-variant/30 px-3 py-2">
           <p className="text-sm text-on-error-container" role="alert">

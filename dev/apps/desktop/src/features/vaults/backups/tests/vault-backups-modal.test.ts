@@ -44,6 +44,7 @@ function folderSection(
     entries,
     deleting: [],
     tooNewCount: 0,
+    unreadableCount: 0,
     ...patch,
   };
 }

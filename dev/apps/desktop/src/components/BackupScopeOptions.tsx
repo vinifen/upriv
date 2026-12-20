@@ -12,12 +12,14 @@ export function BackupScopeOptions({
   scope,
   disabled,
   onChange,
+  onBlocked,
   whole = false,
   target,
 }: {
   target: string | number | null;
   scope: Scope;
   disabled?: boolean;
+  onBlocked: (blocked: boolean) => void;
   onChange: (scope: Scope) => void;
   whole?: boolean;
 }) {
@@ -37,7 +39,16 @@ export function BackupScopeOptions({
     expand,
     empty,
     failed,
-  } = useBackupScopeOptions(useBackupService().preview, target, whole, scope, onChange, t);
+    canExpand,
+  } = useBackupScopeOptions(
+    useBackupService().preview,
+    target,
+    whole,
+    scope,
+    onChange,
+    t,
+    onBlocked,
+  );
   return (
     <SettingsField label={t("modal.backup.title")}>
       <div role="radiogroup" aria-label={t("modal.backup.title")} className="grid gap-2">
@@ -67,7 +78,7 @@ export function BackupScopeOptions({
                       </Button>
                     </>
                   ) : null}
-                  {!failed && (whole || value === "all") ? (
+                  {canExpand && (whole || value === "all") ? (
                     <Button type="button" variant="ghost" onClick={() => expand(!expanded)}>
                       {label}
                     </Button>

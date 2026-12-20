@@ -917,6 +917,13 @@ function BackupSection({
             : t("modal.backup.too_new", { count: section.tooNewCount })}
         </Text>
       ) : null}
+      {section.unreadableCount > 0 ? (
+        <Text style={typography.caption}>
+          {section.unreadableCount === 1
+            ? t("modal.backup.unreadable_one")
+            : t("modal.backup.unreadable", { count: section.unreadableCount })}
+        </Text>
+      ) : null}
       {reachable ? null : (
         <View style={[styles.folderProblem, { borderColor: colors.outlineVariant }]}>
           <Text

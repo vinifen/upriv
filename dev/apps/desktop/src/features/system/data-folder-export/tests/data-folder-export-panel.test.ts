@@ -93,8 +93,15 @@ describe("DataFolderExportPanel", () => {
 
   it("requires an explicit choice to omit offline folders and resets consent on retry", async () => {
     service.preview = vi.fn().mockResolvedValue([
-      { vault: "notes", path: "/local", active: true, available: true, count: 1, bytes: 12 },
-      { vault: "photos", path: "/drive", active: false, available: false, count: 0, bytes: 0 },
+      { vault: "notes", path: "/local", active: true, availability: "ready", count: 1, bytes: 12 },
+      {
+        vault: "photos",
+        path: "/drive",
+        active: false,
+        availability: "skippable",
+        count: 0,
+        bytes: 0,
+      },
     ]);
     const { panelDestination } = show({
       target: OTHER,
@@ -110,6 +117,27 @@ describe("DataFolderExportPanel", () => {
     expect(service.preview).toHaveBeenCalledTimes(2);
     await screen.findByLabelText("backup.scope.partial");
   });
+  it.each([
+    ["refused", "backup.scope.refused"],
+    ["too_new", "vault.status.too_new"],
+  ])(
+    "blocks %s even when some backups were listed and partial export was accepted",
+    async (availability, message) => {
+      service.preview = vi
+        .fn()
+        .mockResolvedValue([
+          { vault: "notes", path: "/drive", active: false, availability, count: 2, bytes: 50 },
+        ]);
+      const { panelControls } = show({
+        panelDestination: destination({ includeBackups: "available_all" }),
+      });
+      await screen.findByText(message);
+      expect(screen.queryByLabelText("backup.scope.partial")).toBeNull();
+      expect(button(EXPORT).disabled).toBe(true);
+      fireEvent.keyDown(screen.getByDisplayValue("trip copy"), { key: "Enter" });
+      expect(panelControls.onStart).not.toHaveBeenCalled();
+    },
+  );
   it("does not offer partial consent for a failed preview", async () => {
     service.preview = vi.fn().mockRejectedValue(new Error("offline"));
     show({ panelDestination: destination({ includeBackups: "in_use" }) });

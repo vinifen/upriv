@@ -94,14 +94,14 @@ fn prepare_imported_id(root: &DataFolder, config: &mut VaultConfig) -> Result<St
 /// (its second argument) once the store is whole, while the job can still
 /// stop. Record the complete store before publishing any backups. The
 /// launch sweep can then finish publication after an interruption.
-fn materialize_imported_store(
+fn materialize_imported_store<T>(
     root: &DataFolder,
     mut config: VaultConfig,
     carried: VaultStorage,
     keep_backups: bool,
     job: &Job,
-    fill_store: impl FnOnce(&Path) -> Result<()>,
-    stage_backups: impl FnOnce(&Path, &Path, &str) -> Result<usize>,
+    fill_store: impl FnOnce(&Path) -> Result<T>,
+    stage_backups: impl FnOnce(&Path, &Path, &str, T) -> Result<usize>,
 ) -> Result<String> {
     config.storage = carried;
     // A copied store is whole once its copy lands; until then the record
@@ -120,7 +120,7 @@ fn materialize_imported_store(
             let token = record_import(root, &id, &dest)?;
             save_vault_config(&dest, &config)?;
             let store = dest.join(crate::paths::STORE_DIR_NAME);
-            fill_store(&store)?;
+            let allowance = fill_store(&store)?;
             crate::store::ensure_danger_notice(&store)?;
             load_header(&store)?;
             if !store.join(INDEX_DIR_NAME).host_is_dir() {
@@ -160,7 +160,9 @@ fn materialize_imported_store(
                         return Err(UprivError::BackupUnavailable(state));
                     }
                     backups = active.dir;
+                    super::backup::check_backup_dirs(&backups)?;
                     crate::host_fs::create_dir_all_private(&backups)?;
+                    super::backup::check_backup_dirs(&backups)?;
                     if !crate::host_fs::symlink_metadata(&backups)?.is_dir() {
                         return Err(UprivError::BackupUnavailable(
                             crate::folder_probe::FolderState::Refused,
@@ -170,7 +172,7 @@ fn materialize_imported_store(
                     staging = backups.join(format!(".{id}.importing"));
                 }
             }
-            let staged = stage_backups(&store, &staging, token)?;
+            let staged = stage_backups(&store, &staging, token, allowance)?;
             job.final_step()?;
             let hash = content_hash_hex(&store)?;
             let mut record =
@@ -236,10 +238,10 @@ pub fn import_store_zip(
             keep_backups,
             job,
             |store| unzip_store_bytes(zip_bytes, store, job),
-            |store, staging, token| {
+            |store, staging, token, remaining| {
                 if keep_backups {
                     let reader = std::io::Cursor::new(zip_bytes);
-                    return stage_carried_backups(reader, store, staging, token, job);
+                    return stage_carried_backups(reader, store, staging, token, remaining, job);
                 }
                 Ok(0)
             },
@@ -267,7 +269,7 @@ fn import_store_zip_path(
         keep_backups,
         job,
         |store| unzip_store_path(zip_path, store, job),
-        |store, staging, token| {
+        |store, staging, token, remaining| {
             if keep_backups {
                 let file = File::open(zip_path)
                     .map_err(|error| map_archive_open_error(zip_path, error))?;
@@ -276,6 +278,7 @@ fn import_store_zip_path(
                     store,
                     staging,
                     token,
+                    remaining,
                     job,
                 );
             }
@@ -303,7 +306,7 @@ fn import_store_tree(
         false,
         job,
         |store| copy_ciphertext_tree(src, store, job),
-        |_, _, _| Ok(0),
+        |_, _, _, _| Ok(0),
     )
 }
 
@@ -812,7 +815,7 @@ mode = "encrypted"
             false,
             &job,
             |store| unzip_store_bytes(&zip, store, &job),
-            |_, _, _| Ok(0),
+            |_, _, _, _| Ok(0),
         )
         .unwrap_err();
         assert!(matches!(
@@ -855,12 +858,13 @@ mode = "encrypted"
             true,
             &job,
             |store| unzip_store_bytes(&zip, store, &job),
-            |store, staging, token| {
+            |store, staging, token, remaining| {
                 staged.set(stage_carried_backups(
                     std::io::Cursor::new(&zip),
                     store,
                     staging,
                     token,
+                    remaining,
                     &job,
                 )?);
                 crate::session::stop_job(&id).unwrap();

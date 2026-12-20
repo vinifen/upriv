@@ -917,13 +917,16 @@ export async function rpcVaultExportToFolder(
 export async function rpcVaultUnfinishedSweep(): Promise<{
   needsReview: boolean;
   removedVaults: string[];
+  unconfirmedBackups: string[];
 }> {
   const raw = await desktopInvokeRaw(CORE_RPC_COMMANDS.VAULT_UNFINISHED_SWEEP, {});
   const record = requireRecord(raw, "vault_unfinished_sweep");
-  const removed = Array.isArray(record.removedVaults) ? record.removedVaults : [];
+  const strings = (value: unknown) =>
+    (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string");
   return {
     needsReview: record.needsReview === true,
-    removedVaults: removed.filter((id): id is string => typeof id === "string"),
+    removedVaults: strings(record.removedVaults),
+    unconfirmedBackups: strings(record.unconfirmedBackups),
   };
 }
 

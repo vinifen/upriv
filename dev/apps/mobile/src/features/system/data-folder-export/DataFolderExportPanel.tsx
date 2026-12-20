@@ -1,5 +1,5 @@
 import { BackupScopeOptions } from "@/components/BackupScopeOptions";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import {
   DATA_FOLDER_EXPORT_PROGRESS_COPY,
@@ -50,7 +50,8 @@ export function DataFolderExportPanel({
   const { t } = useTranslation();
   const { colors, typography } = useTheme();
   const running = job !== null && job.target.row === target.row;
-  const ready = !blocked && dataFolderExportReady(controls, destination);
+  const [backupsBlocked, setBackupsBlocked] = useState(false);
+  const ready = !backupsBlocked && !blocked && dataFolderExportReady(controls, destination);
   const nameIssue = dataFolderZipNameIssue(dataFolderZipNameFromInput(destination.zipName));
   const nameIssueKey = nameIssue ? dataFolderZipNameIssueI18nKey(nameIssue) : null;
   const saved = written !== null && written.target.row === target.row ? written : null;
@@ -133,6 +134,7 @@ export function DataFolderExportPanel({
           </View>
           <ExportFolderField folder={destination.folder} />
           <BackupScopeOptions
+            onBlocked={setBackupsBlocked}
             target={target.row}
             whole
             scope={destination.includeBackups}

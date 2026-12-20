@@ -35,6 +35,8 @@ export interface BackupListSection {
   deleting: VaultBackupDeleting[];
   /** The zips there a newer Upriv wrote, which the section only counts. */
   tooNewCount: number;
+  /** The zips there whose read failed, which the section only counts. */
+  unreadableCount: number;
 }
 
 /** How much of a section is selected, for its select-all box. */
@@ -43,8 +45,8 @@ export type BackupSectionSelection = "none" | "some" | "all";
 /**
  * The sections the window shows, in core's order: the data folder, the
  * folder in use, then the others. A folder shows while it holds a backup, a
- * zip whose delete did not finish, or one a newer Upriv wrote, or while it
- * cannot be reached, so it can be retried or forgotten.
+ * zip whose delete did not finish, one a newer Upriv wrote, or one whose read
+ * failed, or while it cannot be reached, so it can be retried or forgotten.
  */
 export function backupListSections(listing: VaultBackupListing): BackupListSection[] {
   const defaultInUse = !listing.sections.some((section) => section.kind === "in_use");
@@ -54,6 +56,7 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
         section.entries.length > 0 ||
         section.deleting.length > 0 ||
         section.tooNewCount > 0 ||
+        section.unreadableCount > 0 ||
         section.status !== "ok",
     )
     .map((section) => {
@@ -75,6 +78,7 @@ export function backupListSections(listing: VaultBackupListing): BackupListSecti
         keys: groups.flatMap((group) => group.keys),
         deleting: section.deleting,
         tooNewCount: section.tooNewCount,
+        unreadableCount: section.unreadableCount,
       };
     });
 }

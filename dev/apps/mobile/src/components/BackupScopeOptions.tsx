@@ -14,12 +14,14 @@ export function BackupScopeOptions({
   scope,
   disabled,
   onChange,
+  onBlocked,
   whole = false,
   target,
 }: {
   target: string | number | null;
   scope: Scope;
   disabled?: boolean;
+  onBlocked: (blocked: boolean) => void;
   onChange: (scope: Scope) => void;
   whole?: boolean;
 }) {
@@ -40,7 +42,16 @@ export function BackupScopeOptions({
     expand,
     empty,
     failed,
-  } = useBackupScopeOptions(useBackupService().preview, target, whole, scope, onChange, t);
+    canExpand,
+  } = useBackupScopeOptions(
+    useBackupService().preview,
+    target,
+    whole,
+    scope,
+    onChange,
+    t,
+    onBlocked,
+  );
   return (
     <RadioGroup>
       <FieldLabel>{t("modal.backup.title")}</FieldLabel>
@@ -67,7 +78,7 @@ export function BackupScopeOptions({
                     <Button variant="secondary" label={t("action.retry")} onPress={refresh} />
                   </>
                 ) : null}
-                {!failed && (whole || value === "all") ? (
+                {canExpand && (whole || value === "all") ? (
                   <Button variant="secondary" label={label} onPress={() => expand(!expanded)} />
                 ) : null}
                 {expanded ? (

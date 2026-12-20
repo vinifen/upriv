@@ -38,6 +38,7 @@ export function dataFolderListing(entries: VaultBackupEntry[]): VaultBackupListi
         entries,
         deleting: [],
         tooNewCount: 0,
+        unreadableCount: 0,
       },
     ],
   };

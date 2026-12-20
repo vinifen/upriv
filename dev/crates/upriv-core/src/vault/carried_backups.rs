@@ -180,6 +180,7 @@ pub(super) fn clear_published_marker(target: &Path, token: &str) -> Result<()> {
 }
 
 pub(super) fn publish_staged(staging: &Path, target: &Path, token: &str) -> Result<()> {
+    super::backup::check_backup_dirs(target)?;
     if !real_directory(staging.parent().expect("backup container"))? || !owned(staging, token)? {
         return Err(UprivError::VaultStoreInvalid {
             path: staging.to_owned(),
@@ -189,12 +190,44 @@ pub(super) fn publish_staged(staging: &Path, target: &Path, token: &str) -> Resu
     place_staged_backups(staging, target)
 }
 
+/// An interrupted store import records external saves before publishing them.
+/// Check their final names and vault identity without writing to the drive.
+pub(super) fn external_saves_confirmed(root: &DataFolder, id: &str, vault: &Path) -> bool {
+    let Ok(Some(record)) = super::persistence::load_vault_persistence_readonly(vault) else {
+        return false;
+    };
+    let Some(first) = record.backups_written.first() else {
+        return record.backup_folder_id.is_none();
+    };
+    // All saves of one import share a destination. Never probe another
+    // location just because a persistence record names it.
+    let target = super::backup_folder::targets(root, id, vault).selected;
+    let recorded = record
+        .folder(&first.folder)
+        .and_then(|folder| folder.candidate());
+    if target.is_default_path()
+        || recorded.as_ref() != Some(&target.dir)
+        || super::backup::check_backup_dirs(&target.dir).is_err()
+    {
+        return false;
+    }
+    let store = vault.join(crate::paths::STORE_DIR_NAME);
+    let saves = target.dir.join(SAVES_DIR);
+    record.backups_written.iter().all(|zip| {
+        let path = saves.join(&zip.name);
+        zip.folder == first.folder
+            && crate::host_fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+            && holds_backup_of(&path, &store)
+    })
+}
+
 /// Called only for a matching vault marker and device record.
 pub(super) fn recover_staged(root: &DataFolder, id: &str, token: &str) -> Result<()> {
     let dir = root.vault_dir(id)?;
     if dir.join("config.toml").host_is_file() {
         let target = super::backup_folder::targets(root, id, &dir).selected;
         if !target.is_default_path() {
+            super::backup::check_backup_dirs(&target.dir)?;
             let staging = target.dir.join(format!(".{id}.importing"));
             if real_directory(&target.dir)? && owned(&staging, token)? {
                 if let Some(record) = super::persistence::load_vault_persistence_readonly(&dir)? {
@@ -249,6 +282,7 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
     store: &Path,
     staging: &Path,
     token: &str,
+    mut remaining: u64,
     job: &Job,
 ) -> Result<usize> {
     let mut archive = ZipArchive::new(reader).map_err(|error| zip_failed(staging, error))?;
@@ -311,6 +345,16 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
             Err(error) => return Err(error.into()),
         };
         let copied = (|| -> Result<()> {
+            // Discarded entries also cost disk writes. Charge them even when
+            // their inner ZIP does not belong to this vault.
+            let mut left = entry.size();
+            if left > remaining {
+                return Err(zip_failed(&out, "zip expands beyond the archive"));
+            }
+            let room = crate::folder_probe::room_for(&dir, left);
+            if !room.is_ok() {
+                return Err(UprivError::BackupUnavailable(room));
+            }
             let mut source = job.progress_reader(&mut entry);
             loop {
                 let read = source
@@ -319,7 +363,14 @@ pub(crate) fn stage_carried_backups<R: Read + Seek>(
                 if read == 0 {
                     break;
                 }
+                left = left
+                    .checked_sub(read as u64)
+                    .ok_or_else(|| zip_failed(&out, "backup exceeds declared size"))?;
+                remaining -= read as u64;
                 created.write_all(&buf[..read])?;
+            }
+            if left != 0 {
+                return Err(zip_failed(&out, "incomplete backup entry"));
             }
             created.flush()?;
             created.sync_all()?;
@@ -523,6 +574,68 @@ mod tests {
             .any(|name| name.contains(".upriv-meta")));
         let read = read_import_zip_settings(&root, plain.to_str().unwrap()).unwrap();
         assert_eq!(read.backups, 0);
+    }
+
+    #[test]
+    fn carried_backups_share_the_package_expansion_limit_and_roll_back() {
+        let (_tmp, root) = data_folder_with(&[]);
+        let out = tempfile::tempdir().unwrap();
+        let zip = exported_with_backups(&root, out.path());
+        let bytes = std::fs::read(&zip).unwrap();
+        let body = vec![0; bytes.len() * 5];
+        let mut writer = zip::ZipWriter::new_append(std::io::Cursor::new(bytes)).unwrap();
+        for name in ["one.zip", "two.zip"] {
+            writer
+                .start_file(
+                    format!("Notes-upriv/upriv-backups/{name}"),
+                    zip::write::FileOptions::default()
+                        .compression_method(zip::CompressionMethod::Deflated),
+                )
+                .unwrap();
+            writer.write_all(&body).unwrap();
+        }
+        let package = writer.finish().unwrap().into_inner();
+        assert!(body.len() < package.len() * 8);
+        assert!(body.len() * 2 > package.len() * 8);
+        std::fs::write(&zip, &package).unwrap();
+        for (id, result) in [
+            (
+                "disk",
+                import_store_from_archive_path(
+                    &root,
+                    sample_config("disk", "Disk"),
+                    zip.to_str().unwrap(),
+                    true,
+                    &test_job_id(),
+                ),
+            ),
+            (
+                "memory",
+                super::super::import::import_store_zip(
+                    &root,
+                    sample_config("memory", "Memory"),
+                    &package,
+                    true,
+                    &test_job_id(),
+                ),
+            ),
+        ] {
+            assert!(
+                matches!(result, Err(UprivError::VaultStoreInvalid { ref detail, .. }) if detail.contains("zip expands")),
+                "{result:?}"
+            );
+            assert!(!root.vault_dir(id).unwrap().host_exists());
+            assert!(!root.backups_dir(id).unwrap().host_exists());
+            assert!(!staging_dir(&root, id).unwrap().host_exists());
+        }
+        import_store_from_archive_path(
+            &root,
+            sample_config("only", "Only"),
+            zip.to_str().unwrap(),
+            false,
+            &test_job_id(),
+        )
+        .unwrap();
     }
 
     #[test]

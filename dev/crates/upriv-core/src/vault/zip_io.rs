@@ -22,7 +22,7 @@ use super::backup_meta::{backup_meta_bytes, backup_meta_path, backup_written_in}
 use super::carried_backups::{count_carried_backups, CarriedBackup, CARRIED_BACKUPS_DIR};
 use super::embedded_settings::{store_zip_readme, ZIP_CONFIG_ENTRY, ZIP_README_ENTRY};
 use super::package::Package;
-use super::positions::{hash_index_file, read_valid, PositionsList};
+use super::positions::{hash_index_file, read_bounded, read_valid, PositionsList};
 
 use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
@@ -612,10 +612,14 @@ pub(super) fn read_small_zip_entry<R: Read + Seek>(
 /// list is missing, does not read, or was written for another index: then
 /// only the whole overwrite is sure.
 pub(crate) fn store_zip_ranges(path: &Path) -> Option<Vec<(u64, u64)>> {
+    store_zip_ranges_with_ram(path, crate::sys_memory::mem_available_bytes())
+}
+
+fn store_zip_ranges_with_ram(path: &Path, available: Option<u64>) -> Option<Vec<(u64, u64)>> {
     let file = crate::paths::open_nofollow(path, crate::paths::NofollowMode::Read).ok()?;
     let mut archive = ZipArchive::new(buffered_zip_reader(file).ok()?).ok()?;
     let envelope = StoreEnvelope::find(&archive)?;
-    let list = zip_positions(&mut archive, &envelope)?;
+    let list = zip_positions(&mut archive, &envelope, available)?;
     let header = format!("{STORE_DIR_NAME}/{HEADER_DIR_NAME}/");
     let index = format!("{STORE_DIR_NAME}/{INDEX_DIR_NAME}/");
     let data = format!("{STORE_DIR_NAME}/{DATA_DIR_NAME}/");
@@ -692,7 +696,11 @@ impl OpenedBackup {
 
     /// Use the same open archive for the comparison and its positions list.
     pub(super) fn positions(&mut self) -> Option<PositionsList> {
-        zip_positions(&mut self.archive, &self.envelope)
+        zip_positions(
+            &mut self.archive,
+            &self.envelope,
+            crate::sys_memory::mem_available_bytes(),
+        )
     }
 }
 
@@ -701,19 +709,19 @@ impl OpenedBackup {
 fn zip_positions<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     envelope: &StoreEnvelope,
+    available: Option<u64>,
 ) -> Option<PositionsList> {
+    let entry = archive
+        .by_name(&envelope.member(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}")))
+        .ok()?;
+    let size = entry.size();
+    let bytes = read_bounded(entry, size, available)?;
     let index = archive
         .by_name(&envelope.member(&format!(
             "{STORE_DIR_NAME}/{INDEX_DIR_NAME}/{INDEX_FILE_NAME}"
         )))
         .ok()?;
     let hash = hash_index_file(index).ok()?;
-    let mut bytes = Vec::new();
-    archive
-        .by_name(&envelope.member(&format!("{STORE_DIR_NAME}/{POSITIONS_FILE_NAME}")))
-        .ok()?
-        .read_to_end(&mut bytes)
-        .ok()?;
     read_valid(&bytes, &hash)
 }
 
@@ -1680,17 +1688,19 @@ fn write_stored_eocd<W: Write>(
     Ok(written + 22)
 }
 
+/// Return the remaining expansion allowance for carried backups.
 /// Extract a `.zip` of `store/` into `dest`. Rejects path escape. Each read
 /// fails once `job` is asked to stop.
-pub fn unzip_store_bytes(bytes: &[u8], dest: &Path, job: &Job) -> Result<()> {
+pub fn unzip_store_bytes(bytes: &[u8], dest: &Path, job: &Job) -> Result<u64> {
     let len = bytes.len() as u64;
     job.set_total(len);
     unzip_store_reader(job.progress_reader(Cursor::new(bytes)), dest, len)
 }
 
+/// Return the remaining expansion allowance for carried backups.
 /// Extract a zip file into `dest`, copying each entry without a second full
 /// buffer. Each read fails once `job` is asked to stop.
-pub fn unzip_store_path(path: &Path, dest: &Path, job: &Job) -> Result<()> {
+pub fn unzip_store_path(path: &Path, dest: &Path, job: &Job) -> Result<u64> {
     let file =
         File::open(path).map_err(|error| super::import::map_archive_open_error(path, error))?;
     let len = file.metadata()?.len();
@@ -1720,15 +1730,14 @@ fn ensure_created_dir<'a>(
     Ok(())
 }
 
-fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -> Result<()> {
-    let expand_limit = source_len.saturating_mul(ZIP_EXPAND_FACTOR);
+fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -> Result<u64> {
+    let mut remaining = source_len.saturating_mul(ZIP_EXPAND_FACTOR);
     crate::host_fs::create_dir_all_private(dest)?;
     let mut archive = ZipArchive::new(reader).map_err(|e| zip_err(dest, e))?;
     let envelope = StoreEnvelope::find(&archive).ok_or_else(|| UprivError::VaultStoreInvalid {
         path: dest.to_path_buf(),
         detail: "zip holds no store/header/vault.header".into(),
     })?;
-    let mut unpacked: u64 = 0;
     let mut buf = vec![0u8; ZIP_COPY_BUFFER];
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut seen_dirs: HashSet<String> = HashSet::new();
@@ -1786,7 +1795,7 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
             });
         }
         let entry_len = file.size();
-        if unpacked.saturating_add(entry_len) > expand_limit {
+        if entry_len > remaining {
             return Err(UprivError::VaultStoreInvalid {
                 path: dest.to_path_buf(),
                 detail: "zip expands beyond the archive".into(),
@@ -1807,15 +1816,9 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
         // copied as it is, so the rest of the vault still comes back. Its own
         // AEAD tag fails that one file when it is read (recovery B).
         let copied = copy_through(&mut file.take(entry_len), &mut dest_file, &mut buf)?;
-        unpacked = unpacked.saturating_add(copied);
-        if unpacked > expand_limit {
-            return Err(UprivError::VaultStoreInvalid {
-                path: dest.to_path_buf(),
-                detail: "zip expands beyond the archive".into(),
-            });
-        }
+        remaining -= copied;
     }
-    Ok(())
+    Ok(remaining)
 }
 
 fn normalized_store_entry_key(path: &Path) -> String {
@@ -2627,6 +2630,20 @@ mod tests {
 
     /// Only the whole overwrite is sure for a zip with no positions list, one
     /// written for another index, or one that does not read.
+    #[test]
+    fn an_over_budget_positions_list_requires_a_whole_backup_overwrite() {
+        let (_tmp, _root, zip) = backup_of_two_files();
+        let size = zip_entries(&zip)
+            .into_iter()
+            .find(|(name, _)| name.ends_with(POSITIONS_FILE_NAME))
+            .unwrap()
+            .1
+            .len() as u64;
+        assert!(store_zip_ranges_with_ram(&zip, Some(size * 32)).is_some());
+        assert!(store_zip_ranges_with_ram(&zip, Some(size * 32 - 1)).is_none());
+        assert!(store_zip_ranges_with_ram(&zip, None).is_none());
+    }
+
     #[test]
     fn a_backup_with_no_list_or_a_stale_one_gives_no_ranges() {
         let (tmp, _root, zip) = backup_of_two_files();

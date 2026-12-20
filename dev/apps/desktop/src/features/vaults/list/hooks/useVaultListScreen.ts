@@ -35,7 +35,6 @@ import {
   errorOnPasswordField,
   importedIntoText,
   importSpaceShortText,
-  unfinishedVaultsRemovedText,
   fileNameOfPath,
   vaultCanSaveBackupNow,
   vaultConfigEditAllowed,
@@ -605,20 +604,12 @@ export function useVaultListScreen() {
     );
   }, [applyVaultList, showError, vaultService]);
 
-  // The vaults whose create or store copy a crash cut off go, and the toast
-  // names them.
-  useUnfinishedSweep(
-    vaultService,
-    settingsOnDisk,
-    dataFolderEpoch,
-    (removed) => {
-      showToast(unfinishedVaultsRemovedText(removed.map(vaultName), t), 8000);
-      reloadVaults();
-    },
-    () => {
-      showToast(t("toast.export_review"), 8000);
-    },
-  );
+  useUnfinishedSweep(vaultService, settingsOnDisk, dataFolderEpoch, {
+    nameOf: vaultName,
+    reload: reloadVaults,
+    show: showToast,
+    t,
+  });
 
   const changeSeqRef = useRef(0);
   /** The settings window shows this screen of the vault, so it shows the outcome itself. */

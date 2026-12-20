@@ -79,6 +79,8 @@ export interface VaultBackupSection {
   deleting: VaultBackupDeleting[];
   /** The zips there a newer Upriv wrote: counted, never listed. */
   tooNewCount: number;
+  /** The zips there whose read failed: counted, never listed, and they hold an export back. */
+  unreadableCount: number;
 }
 
 /**

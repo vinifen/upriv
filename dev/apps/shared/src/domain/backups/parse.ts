@@ -97,10 +97,8 @@ function parseSection(raw: unknown): VaultBackupSection {
     status: parseFolderState(record.status),
     entries: Array.isArray(record.entries) ? record.entries.map(parseBackupEntry) : [],
     deleting: Array.isArray(record.deleting) ? record.deleting.map(parseBackupDeleting) : [],
-    tooNewCount:
-      typeof record.tooNewCount === "number" && Number.isInteger(record.tooNewCount)
-        ? Math.max(0, record.tooNewCount)
-        : 0,
+    tooNewCount: count(record.tooNewCount) ?? 0,
+    unreadableCount: count(record.unreadableCount) ?? 0,
   };
 }
 
