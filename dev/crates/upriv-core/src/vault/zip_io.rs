@@ -28,7 +28,7 @@ use crate::paths::{POSITIONS_FILE_NAME, STORE_DIR_NAME};
 use crate::store::{
     blob_file_id, parse_header_bytes, record_chain, slot_ranges, KdfCost, VaultHeader,
     DATA_DIR_NAME, HEADER_COPY_FILE_NAME, HEADER_DIR_NAME, HEADER_FILE_NAME, INDEX_COPY_FILE_NAME,
-    INDEX_DIR_NAME, INDEX_FILE_NAME, META_DIR, STORE_DANGER_FILE_NAME,
+    INDEX_DIR_NAME, INDEX_FILE_NAME, META_DIR,
 };
 
 const ZIP_WRITE_BUFFER: usize = 256 * 1024;
@@ -1755,16 +1755,20 @@ fn unzip_store_reader<R: Read + Seek>(reader: R, dest: &Path, source_len: u64) -
                 detail: "zip entry escapes destination".into(),
             });
         };
-        let enclosed = strip_store_envelope(enclosed);
-        if skip_store_unpack_entry(&enclosed) {
-            continue;
-        }
-        if !store_entry_allowed(&enclosed, file.is_dir()) {
-            return Err(UprivError::VaultStoreInvalid {
-                path: dest.join(&enclosed),
-                detail: "zip entry is not part of store/".into(),
-            });
-        }
+        let enclosed = match enclosed.strip_prefix(STORE_DIR_NAME) {
+            // What `store/` holds beside the store's own files (its warning,
+            // or a file a system or a sync tool put there) is no ciphertext:
+            // unpack leaves it out, as the export copied it in.
+            Ok(inner) if !store_entry_allowed(inner, file.is_dir()) => continue,
+            Ok(inner) => inner.to_path_buf(),
+            Err(_) if read_beside_store(&enclosed) => continue,
+            Err(_) => {
+                return Err(UprivError::VaultStoreInvalid {
+                    path: dest.join(&enclosed),
+                    detail: "zip entry is not part of store/".into(),
+                });
+            }
+        };
         let out = dest.join(&enclosed);
         if !out.starts_with(dest) {
             return Err(UprivError::VaultStoreInvalid {
@@ -1831,34 +1835,24 @@ fn normalized_store_entry_key(path: &Path) -> String {
         .join("/")
 }
 
-fn strip_store_envelope(path: PathBuf) -> PathBuf {
-    let mut parts = path.components();
-    if let Some(std::path::Component::Normal(first)) = parts.next() {
-        if first == STORE_DIR_NAME {
-            return parts.collect();
-        }
-    }
-    path
-}
-
 /// A path under `store/` an unpack writes: in its header, index, or data
-/// folder, or its positions list, a file at the store root.
+/// folder, or its positions list, a file at the store root. Import writes
+/// the canonical `DANGER-DO-NOT-EDIT.md` into the new `store/` itself.
 fn store_entry_allowed(path: &Path, is_dir: bool) -> bool {
     let name = path.to_string_lossy().replace('\\', "/");
     let top = name.split('/').next().unwrap_or("");
     matches!(top, "header" | "index" | "data") || (name == POSITIONS_FILE_NAME && !is_dir)
 }
 
-/// `README.md` and `config.toml` sit beside `store/`. The warning file is inside
-/// the zipped `store/` and is not ciphertext, so unpack leaves it out. Import
-/// writes the canonical `DANGER-DO-NOT-EDIT.md` into the new
-/// `store/`, and writes its own `config.toml` outside `store/`.
-fn skip_store_unpack_entry(path: &Path) -> bool {
+/// The vault folder itself, and `README.md` and `config.toml` beside
+/// `store/`: import reads the settings on its own and writes its own
+/// `config.toml` outside `store/`.
+fn read_beside_store(path: &Path) -> bool {
     if path.as_os_str().is_empty() {
         return true;
     }
     let name = path.to_string_lossy().replace('\\', "/");
-    name == ZIP_README_ENTRY || name == ZIP_CONFIG_ENTRY || name == STORE_DANGER_FILE_NAME
+    name == ZIP_README_ENTRY || name == ZIP_CONFIG_ENTRY
 }
 
 /// Where a store zip keeps `README.md`, `config.toml`, and `store/`: the
@@ -1955,6 +1949,7 @@ fn enclosed_path(rest: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use crate::host_fs::HostFsQuery;
+    use crate::store::STORE_DANGER_FILE_NAME;
     use std::io::Write;
 
     use super::*;
@@ -2804,6 +2799,45 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, UprivError::VaultStoreInvalid { .. }));
+    }
+
+    #[test]
+    fn unzip_leaves_out_what_the_store_root_holds_beside_the_store() {
+        let mut cursor = Cursor::new(Vec::new());
+        let mut zip = ZipWriter::new(&mut cursor);
+        let options = FileOptions::default().compression_method(CompressionMethod::Stored);
+        zip.start_file("notes/store/header/vault.header", options)
+            .unwrap();
+        zip.write_all(b"header-bytes").unwrap();
+        zip.start_file(format!("notes/store/{POSITIONS_FILE_NAME}"), options)
+            .unwrap();
+        zip.write_all(b"positions").unwrap();
+        for stray in [
+            "notes/store/WARNING-OF-ANOTHER-NAME.md",
+            "notes/store/.DS_Store",
+            "notes/store/positions.json.tmp.1.2",
+            "notes/store/@eaDir/header",
+        ] {
+            zip.start_file(stray, options).unwrap();
+            zip.write_all(b"not ciphertext").unwrap();
+        }
+        zip.add_directory("notes/store/.stfolder/", options)
+            .unwrap();
+        zip.finish().unwrap();
+        drop(zip);
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("out");
+        unzip_store_bytes(&cursor.into_inner(), &dest, &Job::untracked()).unwrap();
+        let mut names: Vec<String> = crate::host_fs::read_dir(&dest)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["header", POSITIONS_FILE_NAME]);
+        assert_eq!(
+            crate::host_fs::read(dest.join("header").join("vault.header")).unwrap(),
+            b"header-bytes"
+        );
     }
 
     #[test]

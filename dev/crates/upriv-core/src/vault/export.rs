@@ -1873,6 +1873,45 @@ mode = "encrypted"
     }
 
     #[test]
+    fn a_store_holding_a_file_of_its_own_beside_the_store_exports_and_imports() {
+        let (_tmp, root) = vault_with_a_layout();
+        let stray = "WARNING-OF-ANOTHER-NAME.md";
+        crate::host_fs::write(
+            root.vault_store_dir("notes").unwrap().join(stray),
+            b"not ciphertext",
+        )
+        .unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let exported = export_store_zip(
+            &root,
+            "notes",
+            Default::default(),
+            out.path(),
+            &test_job_id(),
+        )
+        .unwrap();
+        let imported = crate::vault::import_store_from_archive_path(
+            &root,
+            sample_config("imp-store", "Imp store"),
+            exported.path.to_str().unwrap(),
+            false,
+            &test_job_id(),
+        )
+        .unwrap();
+        let store = root.vault_store_dir(&imported).unwrap();
+        assert!(!store.join(stray).host_exists());
+        assert!(store
+            .join(crate::store::STORE_DANGER_FILE_NAME)
+            .host_is_file());
+        open_vault(&root, &imported, b"pass-word-ok").unwrap();
+        assert_eq!(
+            crate::vault::fs::fs_read_file(&root, &imported, "/docs/hi.txt").unwrap(),
+            b"hello-export"
+        );
+        close_vault(&root, &imported).unwrap();
+    }
+
+    #[test]
     fn every_renamed_export_probes_and_imports_by_path() {
         let (_tmp, root) = vault_with_a_layout();
         let out = tempfile::tempdir().unwrap();
