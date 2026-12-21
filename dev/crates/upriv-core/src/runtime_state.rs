@@ -517,8 +517,7 @@ impl UnfinishedFileRecord {
             .is_some_and(|id| PartialIdentity::capture(path, file).as_ref().ok() == Some(id))
     }
     pub(crate) fn owns(&self, path: &Path) -> bool {
-        paths::open_nofollow(path, paths::NofollowMode::Read)
-            .is_ok_and(|f| self.matches_file(path, &f))
+        self.identity.as_ref().is_some_and(|id| id.matches(path))
     }
 
     /// The record of a file this device starts writing now.
